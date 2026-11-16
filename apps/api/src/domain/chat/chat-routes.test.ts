@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import Fastify from "fastify";
 import { registerChatRoutes } from "../../chat-routes";
-import { openMemoryDb } from "../../db/testing";
+import { openMemoryDb, seedAccounts } from "../../db/testing";
 import { registerRoutes } from "../../routes";
 import { CommandService } from "../commands";
 import { PlanningService } from "../planning";
@@ -12,7 +12,7 @@ import { createChatEngine } from "./create-engine";
 import { EventStore } from "../store";
 
 async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   await db.exec(`
     insert into projects (id, name, slug) values ('p1', 'One', 'one');
     insert into workstreams (id, project_id, title, branch) values ('ws1', 'p1', 'Work', 'b1');

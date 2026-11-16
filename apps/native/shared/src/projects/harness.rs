@@ -103,23 +103,34 @@ impl HarnessDraft {
             .then_some(self.default_harness.as_str())
     }
 
-    pub fn selected(&self, option: &HarnessInstanceOption) -> bool {
-        self.allows(&option.adapter)
-            && self
-                .accounts
-                .get(&option.adapter)
-                .map(String::as_str)
-                .unwrap_or("")
-                == option.profile_id.as_deref().unwrap_or("")
+    /// Whether `option` is the account the project runs its harness on: the
+    /// one it assigned, or, with none assigned, the harness's first account
+    /// in `options`, which is the one the control plane then uses.
+    pub fn selected(&self, option: &HarnessInstanceOption, options: &[HarnessInstanceOption]) -> bool {
+        if !self.allows(&option.adapter) {
+            return false;
+        }
+        match self.accounts.get(&option.adapter) {
+            Some(assigned) => Some(assigned.as_str()) == option.profile_id.as_deref(),
+            None => options
+                .iter()
+                .find(|other| other.adapter == option.adapter)
+                .is_some_and(|first| first.key == option.key),
+        }
     }
 
-    /// Checking an instance assigns its harness and pins its account;
-    /// unchecking is only possible on the selected instance, so clicking a
+    /// Checking an account assigns its harness and pins the account;
+    /// unchecking is only possible on the selected account, so clicking a
     /// sibling never disables the harness by accident.
-    pub fn toggle(&mut self, option: &HarnessInstanceOption, checked: bool) {
+    pub fn toggle(
+        &mut self,
+        option: &HarnessInstanceOption,
+        checked: bool,
+        options: &[HarnessInstanceOption],
+    ) {
         let adapter = option.adapter.clone();
         if !checked {
-            if !self.selected(option) {
+            if !self.selected(option, options) {
                 return;
             }
             self.allowed.retain(|a| *a != adapter);
@@ -132,10 +143,9 @@ impl HarnessDraft {
         if !self.allows(&adapter) {
             self.allowed.push(adapter.clone());
         }
-        match option.profile_id.as_deref().filter(|p| !p.is_empty()) {
-            None => self.accounts.remove(&adapter),
-            Some(profile) => self.accounts.insert(adapter, profile.to_owned()),
-        };
+        if let Some(profile) = option.profile_id.as_deref().filter(|p| !p.is_empty()) {
+            self.accounts.insert(adapter, profile.to_owned());
+        }
     }
 
     pub fn enable_all(&mut self, ready_adapters: &[String]) {
@@ -409,7 +419,8 @@ pub fn save_payload(project_id: &str, configuration: Map<String, Value>) -> Valu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{HarnessInstance, HarnessModel, HarnessProfile, ModelCatalog};
+    use crate::api::{HarnessInstance, HarnessModel, ModelCatalog};
+    use crate::harness::instances::tests::account;
     use crate::harness::{harness_instance_options, ready_harnesses};
 
     fn harness(id: &str, adapter_name: &str, profiles: &[&str]) -> Harness {
@@ -428,14 +439,7 @@ mod tests {
                     ..Default::default()
                 })
                 .collect(),
-            profiles: profiles
-                .iter()
-                .map(|p| HarnessProfile {
-                    id: (*p).into(),
-                    name: (*p).into(),
-                    ..Default::default()
-                })
-                .collect(),
+            profiles: profiles.iter().map(|p| account(p, p)).collect(),
             models: Some(ModelCatalog {
                 status: "ok".into(),
                 models: vec![HarnessModel {
@@ -457,8 +461,8 @@ mod tests {
     #[test]
     fn an_unset_policy_starts_with_every_ready_harness() {
         let ready_list = [
-            harness("claude-code", "claude", &[]),
-            harness("codex", "codex", &[]),
+            harness("claude-code", "claude", &["main"]),
+            harness("codex", "codex", &["main"]),
         ];
         let ready = ready_harnesses(&ready_list);
         let adapters = ready_adapters(&ready);
@@ -473,34 +477,43 @@ mod tests {
         let ready_list = [harness("claude-code", "claude", &["work", "home"])];
         let options = harness_instance_options(&ready_list, &HarnessPolicy::default());
         let titles: Vec<_> = options.iter().map(|o| o.account.clone()).collect();
-        assert_eq!(titles, ["work account", "home account", "ambient config"]);
+        assert_eq!(titles, ["work account", "home account"]);
 
         let adapters = ready_adapters(&ready_harnesses(&ready_list));
         let policy = HarnessPolicy::read(&config(json!({ "allowedHarnesses": [] })));
         let mut draft = HarnessDraft::initial(&policy, &adapters);
-        assert!(options.iter().all(|o| !draft.selected(o)));
+        assert!(options.iter().all(|o| !draft.selected(o, &options)));
 
-        draft.toggle(&options[0], true);
-        assert!(draft.selected(&options[0]));
+        draft.toggle(&options[1], true, &options);
+        assert!(draft.selected(&options[1], &options));
+        assert!(!draft.selected(&options[0], &options));
+        assert!(draft.dirty(&policy, &adapters));
         assert_eq!(
             draft.accounts.get("claude").map(String::as_str),
-            Some("work")
+            Some("home")
         );
-        draft.toggle(&options[1], true);
-        assert!(!draft.selected(&options[0]));
-        assert!(draft.selected(&options[1]));
+        draft.toggle(&options[0], true, &options);
+        assert!(draft.selected(&options[0], &options));
+        assert!(!draft.selected(&options[1], &options));
         // Unchecking a sibling that is not selected does nothing.
-        draft.toggle(&options[0], false);
+        draft.toggle(&options[1], false, &options);
         assert!(draft.allows("claude"));
         draft.default_harness = "claude".into();
-        draft.toggle(&options[1], false);
+        draft.toggle(&options[0], false, &options);
         assert!(!draft.allows("claude"));
         assert!(draft.accounts.is_empty());
         assert!(draft.default_harness.is_empty());
-        draft.toggle(&options[2], true);
-        assert!(draft.selected(&options[2]));
+    }
+
+    #[test]
+    fn an_allowed_harness_with_no_assigned_account_runs_on_its_first() {
+        let ready_list = [harness("claude-code", "claude", &["work", "home"])];
+        let options = harness_instance_options(&ready_list, &HarnessPolicy::default());
+        let adapters = ready_adapters(&ready_harnesses(&ready_list));
+        let draft = HarnessDraft::initial(&HarnessPolicy::default(), &adapters);
         assert!(draft.accounts.is_empty());
-        assert!(draft.dirty(&policy, &adapters));
+        assert!(draft.selected(&options[0], &options));
+        assert!(!draft.selected(&options[1], &options));
     }
 
     #[test]
@@ -537,7 +550,7 @@ mod tests {
 
     #[test]
     fn auto_approve_is_off_until_switched_on_and_saves_with_the_policy() {
-        let ready_list = [harness("claude-code", "claude", &[])];
+        let ready_list = [harness("claude-code", "claude", &["main"])];
         let ready = ready_harnesses(&ready_list);
         let configuration = config(json!({ "theme": "dark" }));
         let policy = HarnessPolicy::read(&configuration);
@@ -568,7 +581,7 @@ mod tests {
 
     #[test]
     fn an_unsupported_saved_model_is_named_until_it_is_changed() {
-        let list = [harness("claude-code", "claude", &[])];
+        let list = [harness("claude-code", "claude", &["main"])];
         let ready = ready_harnesses(&list);
         let mut draft = HarnessDraft {
             allowed: vec!["claude".into()],

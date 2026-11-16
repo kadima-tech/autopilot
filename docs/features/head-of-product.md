@@ -1,6 +1,14 @@
 # Head of Product
 
-Planning includes a Head of Product above the project managers. Its Conversation,
+The Head of Product lives in the Projects view, the home for everything above a
+single project. Its one front door is **Across projects › Head of Product** in
+the Projects sidebar; the `supervisor.open` intent and every "Open Head of
+Product" button resolve there. Planning's All Work tab no longer shows it:
+Planning works on one project, so All Work asks for a project and links here.
+(Layouts saved while it lived in Planning are re-routed: an intent target that
+no longer declares the intent follows the view that does.)
+
+Its Conversation,
 Project overview and Delegations tabs follow the selected `planning-views` option
 from directions v3 (`dver_14603c169d`) and the annotations on pinned spec v1
 (`dver_ef3d79e90a`, review `dreview_54d0cf5adf`). The native sidebar and shared

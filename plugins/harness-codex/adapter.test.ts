@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { codexArgs } from "./adapter";
+import { appServerArgs } from "./codex-app-server";
 
 const base = {
   resumeSessionId: null,
@@ -57,4 +58,21 @@ test("model, images, extra flags and the prompt all land after the subcommand", 
   assert.ok(args.join(" ").includes("--image /tmp/shot.png"));
   assert.equal(args.at(-2), "--foo");
   assert.equal(args.at(-1), base.prompt);
+});
+
+const NETWORK = "sandbox_workspace_write.network_access=true";
+
+test("the workspace sandbox is given network access, so the run can reach its tools", () => {
+  for (const args of [codexArgs(base), codexArgs({ ...base, resumeSessionId: "thread-123" }), appServerArgs("workspace-write")]) {
+    assert.equal(args[args.indexOf(NETWORK) - 1], "-c", args.join(" "));
+  }
+  assert.equal(codexArgs(base).at(-1), base.prompt, "the prompt stays last");
+  assert.deepEqual(appServerArgs("workspace-write").slice(-2), ["--listen", "stdio://"]);
+});
+
+test("the other sandboxes are left as they are", () => {
+  for (const sandbox of ["read-only", "danger-full-access"]) {
+    assert.ok(!codexArgs({ ...base, sandbox }).includes(NETWORK));
+    assert.deepEqual(appServerArgs(sandbox), ["app-server", "--listen", "stdio://"]);
+  }
 });

@@ -3,8 +3,8 @@
 
 use super::drag::CardDrag;
 use super::{field, icon_button, read, set_text};
-use autopilot_kit::cards::hint;
 use crate::PlanningScreen;
+use autopilot_kit::cards::hint;
 use autopilot_shared::design::{column_status, ProjectTask, TaskAssignee};
 use autopilot_shared::planning::board::{
     assign_payload, assignee_initials, assignee_title, blocked_label, ignorable, ignore_payload,
@@ -200,6 +200,7 @@ impl PlanningScreen {
         };
 
         let owner_id = id.clone();
+        let open_id = id.clone();
         let owner_chip: AnyElement = match &task.assignee {
             Some(assignee) => div()
                 .id(SharedString::from(format!("board-assignee-{id}")))
@@ -394,8 +395,14 @@ impl PlanningScreen {
                     .gap(px(6.))
                     .child(
                         div()
+                            .id(SharedString::from(format!("board-open-{id}")))
                             .flex_1()
                             .min_w_0()
+                            .cursor_pointer()
+                            .tooltip(tooltip("Open the task details"))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.open_task(open_id.clone(), cx)
+                            }))
                             .text_size(px(12.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color(base.text))

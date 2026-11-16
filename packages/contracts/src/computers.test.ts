@@ -98,3 +98,15 @@ test("a computer whose keys were all removed reads as removed; any approved key 
     "approved",
   );
 });
+
+test("a computer runs as many agents as its setting, its worker or the default says, in that order", async () => {
+  const { agentsPerComputer, DEFAULT_AGENTS_PER_COMPUTER, MAX_AGENTS_PER_COMPUTER } = await import("./index");
+  assert.equal(agentsPerComputer(null, {}), DEFAULT_AGENTS_PER_COMPUTER);
+  assert.equal(agentsPerComputer(null, { maxConcurrent: 2 }), 2);
+  assert.equal(agentsPerComputer(null, {}, "6"), 6, "the deployment's default applies when the worker asks for nothing");
+  assert.equal(agentsPerComputer(null, { maxConcurrent: 2 }, "6"), 2);
+  // What is set in the app wins over the worker's own setting.
+  assert.equal(agentsPerComputer(12, { maxConcurrent: 2 }, "6"), 12);
+  assert.equal(agentsPerComputer(0, { maxConcurrent: 0 }, ""), DEFAULT_AGENTS_PER_COMPUTER);
+  assert.equal(agentsPerComputer(10_000, null), MAX_AGENTS_PER_COMPUTER);
+});

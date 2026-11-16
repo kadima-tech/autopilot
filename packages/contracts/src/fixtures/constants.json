@@ -153,7 +153,7 @@
       "id": "autopilot.planning",
       "name": "Planning",
       "version": "1.0.0",
-      "description": "The PM, the board, notes and the Head of Product.",
+      "description": "The PM, the board, notes and memory.",
       "source": {
         "kind": "builtin"
       },
@@ -168,8 +168,7 @@
             "task.open",
             "notes.open",
             "pm.open",
-            "board.open",
-            "supervisor.open"
+            "board.open"
           ]
         },
         {
@@ -214,7 +213,7 @@
       "id": "autopilot.projects",
       "name": "Projects",
       "version": "1.0.0",
-      "description": "The project portfolio and each project's setup.",
+      "description": "The Head of Product, the project portfolio and each project's setup.",
       "source": {
         "kind": "builtin"
       },
@@ -229,7 +228,8 @@
             "project.open",
             "project.close",
             "project.settings.open",
-            "project.import"
+            "project.import",
+            "supervisor.open"
           ]
         },
         {
@@ -256,7 +256,7 @@
         {
           "id": "routing",
           "kind": "tab",
-          "title": "Routing",
+          "title": "Model routing",
           "slot": "autopilot.projects/detail",
           "handles": []
         },
@@ -284,7 +284,7 @@
         {
           "id": "agents",
           "kind": "tab",
-          "title": "Agents",
+          "title": "Agents & tools",
           "slot": "autopilot.projects/detail",
           "handles": []
         },
@@ -470,6 +470,7 @@
   "CREDENTIAL_AAD": "autopilot.harness-credential.v1",
   "CREDENTIAL_AEAD_ALGORITHM": "xchacha20poly1305-ietf",
   "DEFAULT_ACCESS_TOKEN_TTL_MS": 2700000,
+  "DEFAULT_AGENTS_PER_COMPUTER": 4,
   "DEFAULT_DESIGN_PACK_ID": "discovery-shotgun",
   "DEFAULT_LAYOUT": {
     "version": 1,
@@ -558,7 +559,7 @@
       "notes.open": "planning",
       "pm.open": "planning",
       "board.open": "planning",
-      "supervisor.open": "planning",
+      "supervisor.open": "projects",
       "project.open": "projects",
       "project.close": "projects",
       "project.settings.open": "projects",
@@ -944,6 +945,7 @@
   "INPUT_CONTEXT": "input.context",
   "INTEGRATIONS_SLOT": "autopilot.projects/integrations",
   "MANIFEST_VERSION": 1,
+  "MAX_AGENTS_PER_COMPUTER": 64,
   "MAX_ATTACHMENTS": 6,
   "MAX_ATTACHMENT_BYTES": 6291456,
   "MAX_ATTACHMENT_TOTAL_BYTES": 16777216,

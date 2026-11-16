@@ -8,7 +8,7 @@
     "dev:api": "pnpm --filter @autopilot/api dev",
     "dev:worker": "pnpm --filter @autopilot/runtime-agent dev",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @autopilot/contracts test && pnpm --filter @autopilot/runtime-agent test && pnpm --filter @autopilot/api test && pnpm --filter @autopilot/plugin-linear test && pnpm --filter @autopilot/plugin-github test && pnpm --filter @autopilot/plugin-gitlab test && pnpm --filter @autopilot/plugin-harness-claude test && pnpm --filter @autopilot/plugin-harness-codex test",
+    "test": "pnpm --filter @autopilot/contracts test && pnpm --filter @autopilot/runtime-agent test && pnpm --filter @autopilot/api test && pnpm --filter @autopilot/plugin-linear test && pnpm --filter @autopilot/plugin-github test && pnpm --filter @autopilot/plugin-gitlab test && pnpm --filter @autopilot/plugin-harness-claude test && pnpm --filter @autopilot/plugin-harness-codex test && pnpm --filter @autopilot/plugin-harness-dsh test",
     "native": "node scripts/native.mjs",
     "native:plugins": "node scripts/plugins.mjs",
     "native:build": "cargo build -p autopilot-engineering",

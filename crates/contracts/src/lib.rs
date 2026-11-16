@@ -35,7 +35,6 @@ pub mod environments;
 pub mod events;
 pub mod harness;
 pub mod harness_credentials;
-pub mod harness_instances;
 pub mod harness_settings;
 pub mod harnesses;
 pub mod mcp;

@@ -1,9 +1,8 @@
-import { spawn } from "node:child_process";
 import { execFile } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { appendLineChunk, appendTail } from "../buffers";
+import { harnessLimits, streamProcess, timeoutMessage, type HarnessLimits, type StreamProcessResult } from "../harness-process";
 import { openshellEnabled, runHarnessInOpenShell } from "../openshell";
 import { reportedUsageFromEvent } from "../usage-events";
 import type { AdapterContext, AdapterResult } from "./types";
@@ -331,7 +330,8 @@ export interface HarnessRunOptions {
   cwd: string;
   env: NodeJS.ProcessEnv;
   signal: AbortSignal;
-  timeoutMs?: number;
+  /** Overrides the configured limits (see `harnessLimits`). */
+  limits?: Partial<HarnessLimits>;
   onLine?: (line: string) => void;
   onStderr?: (chunk: string) => void;
   /**
@@ -341,19 +341,17 @@ export interface HarnessRunOptions {
   ctx?: AdapterContext;
 }
 
-export interface HarnessRunResult {
-  code: number;
-  stderr: string;
-  timedOut: boolean;
-  aborted: boolean;
+export interface HarnessRunResult extends StreamProcessResult {
+  /** The limits the run was held to, so a timeout can say which one it hit. */
+  limits: HarnessLimits;
 }
 
 /**
  * Spawn a harness and stream its stdout line by line.
  *
  * All harnesses here emit newline-delimited output (JSON or text). Keeping the
- * reading in one place means the timeout/abort/error semantics are identical
- * whichever CLI is being driven.
+ * reading in one place (`streamProcess`) means the timeout/abort/error
+ * semantics are identical whichever CLI is being driven.
  */
 export function runHarness(base: HarnessRunOptions): Promise<HarnessRunResult> {
   // Every harness reports consumption inside the same stream the adapter is
@@ -369,60 +367,11 @@ export function runHarness(base: HarnessRunOptions): Promise<HarnessRunResult> {
         },
       }
     : base;
+  const limits = harnessLimits(options.limits);
   if (options.ctx && openshellEnabled(options.ctx)) {
-    return runHarnessInOpenShell(options.ctx, options);
+    return runHarnessInOpenShell(options.ctx, options, limits).then((result) => ({ ...result, limits }));
   }
-  if (options.signal.aborted) {
-    return Promise.resolve({ code: 1, stderr: "cancelled by user", timedOut: false, aborted: true });
-  }
-
-  const timeoutMs = options.timeoutMs ?? Number(process.env.AUTOPILOT_HARNESS_TIMEOUT_MS ?? 20 * 60 * 1000);
-
-  return new Promise((resolve, reject) => {
-    const child = spawn(options.binary, options.args, {
-      cwd: options.cwd,
-      env: options.env,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-
-    let stderr = "";
-    let buffer = "";
-    let timedOut = false;
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGTERM");
-    }, timeoutMs);
-
-    child.stdout.on("data", (chunk: Buffer) => {
-      buffer = appendLineChunk(buffer, chunk.toString("utf8"), (line) => options.onLine?.(line));
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf8");
-      stderr = appendTail(stderr, text);
-      options.onStderr?.(text);
-    });
-
-    const abort = () => child.kill("SIGTERM");
-    options.signal.addEventListener("abort", abort, { once: true });
-
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      options.signal.removeEventListener("abort", abort);
-      reject(err);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      options.signal.removeEventListener("abort", abort);
-      if (buffer.trim()) options.onLine?.(buffer);
-      resolve({
-        code: code ?? 1,
-        stderr,
-        timedOut,
-        aborted: options.signal.aborted,
-      });
-    });
-  });
+  return streamProcess(options.binary, options.args, { ...options, limits }).then((result) => ({ ...result, limits }));
 }
 
 function parseJsonLine(line: string): unknown {
@@ -437,7 +386,7 @@ function parseJsonLine(line: string): unknown {
 
 export function failMessage(result: HarnessRunResult, harness: string, lastError: string): string {
   if (result.aborted) return "cancelled by user";
-  if (result.timedOut) return `${harness} timed out`;
+  if (result.timeout) return timeoutMessage(harness, result.timeout, result.limits);
   // Harness errors are often Rust/Node dumps where the first lines carry the
   // reason and the tail carries the payload, so keep both ends.
   const lines = result.stderr.split("\n").filter(Boolean);

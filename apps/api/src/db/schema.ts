@@ -716,6 +716,8 @@ create table if not exists runtimes (
   -- True only for rows that existed before per-device keys. Their first
   -- presented key is approved once (upgrade grandfathering), never silently.
   legacy_unclaimed  boolean not null default false,
+  -- How many agents it runs at once, when set in the app; null follows the worker or the default.
+  max_concurrent    integer,
   last_seen         timestamptz,
   created_at        timestamptz not null default now()
 );
@@ -1301,6 +1303,8 @@ create table if not exists chat_turns (
   expires_at       timestamptz,
   attempt          integer not null default 1,
   progress         text not null default '',
+  -- Why a queued turn has not started, when the dispatcher knows; cleared when it starts.
+  waiting          text,
   summary          text,
   error            text,
   -- Surface-specific fields; design keeps stage, request and notes here.
@@ -1339,6 +1343,7 @@ create table if not exists chat_pending_messages (
   request_key   text not null,
   position      bigint not null,
   text          text not null,
+  attachments   jsonb not null default '[]'::jsonb,
   mode          text not null default 'queue',
   status        text not null default 'pending',
   error         text,
@@ -1367,6 +1372,8 @@ export const MIGRATIONS: string[] = [
   // Distinguish a conflict-resolution turn from ordinary work. Old rows are
   // ordinary work, which is the safe default.
   `alter table runs add column if not exists mode text not null default 'work'`,
+  // Images wait with the message they were sent with.
+  `alter table chat_pending_messages add column if not exists attachments jsonb not null default '[]'::jsonb`,
   `create table if not exists planning_plans (
  project_id text primary key references projects(id) on delete cascade,
  body text not null, revision integer not null default 1,
@@ -2052,13 +2059,15 @@ export const MIGRATIONS: string[] = [
      (surface in ('planning','breakout') and conversation_id=chat_id))`,
   // Every turn of every chat, for readers that do not care which surface
   // stored it. Workstream turns are runs; their lease is fenced in memory.
+  `alter table chat_turns add column if not exists waiting text`,
+  // `waiting` is last: replacing a view may only add columns at its end.
   `create or replace view chat_turns_all as
      select id, surface, chat_id, request_key, status, adapter, model, profile_id, runtime_id,
-            epoch, expires_at, attempt, progress, summary, error, created_at, started_at, finished_at
+            epoch, expires_at, attempt, progress, summary, error, created_at, started_at, finished_at, waiting
        from chat_turns
      union all
      select id, 'workstream', workstream_id, null, status, adapter, coalesce(model, ''), profile_id, runtime_id,
-            0, null, attempt, '', summary, error, created_at, started_at, finished_at
+            0, null, attempt, '', summary, error, created_at, started_at, finished_at, null
        from runs`,
   // Per-device runtime identity. `legacy_unclaimed` is added with a true
   // default, which backfills every existing row, then the default is reset so
@@ -2074,6 +2083,7 @@ export const MIGRATIONS: string[] = [
   `alter table runtimes add column if not exists removed_at timestamptz`,
   `alter table runtimes add column if not exists key_changed_at timestamptz`,
   `alter table runtimes add column if not exists legacy_unclaimed boolean not null default true`,
+  `alter table runtimes add column if not exists max_concurrent integer`,
   `alter table runtimes alter column legacy_unclaimed set default false`,
   `update runtimes set approval_state = 'approved' where legacy_unclaimed = true and approval_state = 'pending'`,
   // Settings shows when a stored credential was last carried by a lease.

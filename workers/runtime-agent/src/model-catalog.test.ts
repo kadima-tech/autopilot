@@ -6,7 +6,7 @@ import { attachModelCatalogs, discoverModelCatalog, parseProviderModels, resetMo
 // the worker's discovery drives them.
 import { parseAntigravityModels } from "../../../plugins/harness-antigravity/module";
 import { claudeAmbientConfigDir, claudeAppStateFile } from "../../../plugins/harness-claude/claude-credentials";
-import { parseClaudeCachedModels } from "../../../plugins/harness-claude/module";
+import { parseClaudeCachedModels, parseClaudeCliModels } from "../../../plugins/harness-claude/module";
 import { parseGrokModels } from "../../../plugins/harness-grok/module";
 import { parseOpencodeModels } from "../../../plugins/harness-opencode/module";
 
@@ -215,6 +215,7 @@ test("Claude's live list comes from the CLI bootstrap endpoint, not /v1/models",
     {
       force: true,
       deps: {
+        claudeCliModels: async () => null,
         readClaudeOAuth: async () => ({
           accessToken: "oauth-token",
           refreshable: true,
@@ -256,6 +257,7 @@ test("Claude's default config reads its cache beside the directory, not inside i
     {
       force: true,
       deps: {
+        claudeCliModels: async () => null,
         readClaudeOAuth: async () => null,
         readJson: async (file: string) => {
           seen.push(file);
@@ -279,6 +281,7 @@ test("a failed Claude OAuth refresh keeps the account's cached list instead of a
     {
       force: true,
       deps: {
+        claudeCliModels: async () => null,
         readClaudeOAuth: async () => ({
           accessToken: "expired-token",
           refreshable: false,
@@ -347,6 +350,7 @@ test("a working variant account answers model discovery when the ambient login d
     {
       force: true,
       deps: {
+        claudeCliModels: async () => null,
         readClaudeOAuth: async (dir: string) => {
           tried.push(dir);
           return dir.includes("work")
@@ -386,6 +390,7 @@ test("a signed-out account's cached list does not hide a signed-in account's liv
     {
       force: true,
       deps: {
+        claudeCliModels: async () => null,
         readClaudeOAuth: async (dir: string) =>
           dir.includes("work")
             ? { accessToken: "work-token", refreshable: true, subscriptionType: "max", rateLimitTier: null, expiresAt: Date.now() + 60_000 }
@@ -413,4 +418,45 @@ test("a signed-out account's cached list does not hide a signed-in account's liv
     scan.catalogs.claude.models.map((model) => model.id),
     ["claude-opus-5-5", "claude-sonnet-5-5"],
   );
+});
+
+test("Claude's models are the ones its CLI reports for the account, not the additional-options endpoint", async () => {
+  resetModelCatalogCache();
+  const asked: Array<string | undefined> = [];
+  const result = await discoverModelCatalog(
+    harness({ id: "claude", name: "Claude Code", adapter: "claude" }),
+    "/Users/me/.claude-work",
+    {
+      force: true,
+      deps: {
+        claudeCliModels: async (binary: string, env: NodeJS.ProcessEnv) => {
+          assert.ok(binary);
+          asked.push(env.CLAUDE_CONFIG_DIR);
+          return {
+            models: [
+              { value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)", description: "Opus 5.5" },
+              { value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5", description: "For complex work and everyday tasks" },
+              { value: "fable", resolvedModel: "claude-fable-5-2", displayName: "Fable 5.2", description: "For your toughest challenges" },
+              { value: "claude-haiku-4-5-20251001", displayName: "Haiku 4.5" },
+              { displayName: "No value" },
+            ],
+          };
+        },
+        fetchJson: async () => {
+          throw new Error("the endpoint is not asked when the CLI answers");
+        },
+      },
+    },
+  );
+  assert.equal(result.status, "ok");
+  assert.equal(result.stale, false);
+  assert.deepEqual(
+    result.models.map((model) => [model.id, model.label]),
+    [["opus", "Opus 5.5"], ["fable", "Fable 5.2"], ["claude-haiku-4-5-20251001", "Haiku 4.5"]],
+  );
+  assert.equal(result.models[0]?.description, "For complex work and everyday tasks");
+  // It is asked as the account in question, by pointing it at that account's config folder.
+  assert.deepEqual(asked, ["/Users/me/.claude-work"]);
+  assert.deepEqual(parseClaudeCliModels({ models: "nope" }), []);
+  assert.deepEqual(parseClaudeCliModels(null), []);
 });

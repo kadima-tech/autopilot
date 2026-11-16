@@ -1,5 +1,6 @@
 import { offeredCapabilities } from "./runtime-capabilities";
 import {
+  agentsPerComputer,
   HARNESS_CATALOG,
   PROJECT_STAGES,
   effectiveProjectConfiguration,
@@ -8,6 +9,7 @@ import {
 } from "@autopilot/contracts";
 import { loadHarnessDefaults } from "./app-settings";
 import { annotateCredentialReadiness, annotateProfileCredentialStatus, buildHarnessInstances, type CredentialReadinessReport } from "./harness-instances";
+import { accountStates } from "./accounts";
 import { listProfiles, settingFields } from "./harness-profiles";
 import { safeModelCatalog } from "./model-selection";
 import { providerForRemote } from "./providers";
@@ -529,6 +531,8 @@ export async function listRuntimeViews(db: Db): Promise<RuntimeView[]> {
     createdAt: toIso(r.created_at) ?? new Date().toISOString(),
     capabilities: offeredCapabilities(r.capabilities),
     activeRuns: Number(r.active_runs ?? 0),
+    maxConcurrent: agentsPerComputer(r.max_concurrent, parseJson(r.capabilities), process.env.AUTOPILOT_MAX_CONCURRENT_RUNS),
+    maxConcurrentSetting: r.max_concurrent === null || r.max_concurrent === undefined ? null : Number(r.max_concurrent),
     publicKey: typeof r.public_key === "string" ? r.public_key : null,
     ...runtimeApprovalFields(r),
   }));
@@ -545,7 +549,8 @@ const STATUS_RANK: Record<string, number> = { ready: 3, broken: 2, missing: 1 };
  * keyed by account/credential instead of by machine.
  */
 export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
-  const [runtimes, profiles] = await Promise.all([listRuntimeViews(db), listProfiles(db)]);
+  const [runtimes, stored, states] = await Promise.all([listRuntimeViews(db), listProfiles(db), accountStates(db)]);
+  const profiles = stored.map((profile) => ({ ...profile, account: states.get(profile.id) }));
   const byId = new Map<string, HarnessView>();
   const candidatesById = new Map<string, HarnessConfigCandidate[]>();
   const importedPaths = new Set(profiles.map((p) => p.sourcePath).filter(Boolean) as string[]);
@@ -656,12 +661,13 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
     const built = buildHarnessInstances(view, instancesById.get(id) ?? view.instances, harnessProfiles);
     // Readiness and usage keys are control-plane annotations, never worker
     // claims: a runtime can only report whether decryption worked.
-    const instances = annotateCredentialReadiness(built, harnessProfiles, readiness);
+    const instances = annotateCredentialReadiness(built.instances, harnessProfiles, readiness);
     byId.set(id, {
       ...view,
       definition: harnessDefinition(id),
       profiles: annotateProfileCredentialStatus(harnessProfiles, instances),
       instances,
+      found: built.found,
       configCandidates: (candidatesById.get(id) ?? []).map((candidate) => ({
         ...candidate,
         alreadyImported: importedPaths.has(candidate.path),

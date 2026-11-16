@@ -63,7 +63,11 @@ pub fn prose(text_: impl Into<SharedString>) -> gpui::Div {
         .child(text_.into())
 }
 
-/// `.project-detail-columns`: a wide panel row, then two columns.
+/// The narrowest a column of [`columns`] gets before the pair stacks.
+const COLUMN_MIN: f32 = 280.;
+
+/// `.project-detail-columns`: a wide panel row, then two columns, which
+/// stack when the pane is too narrow for both.
 pub fn columns(wide: Vec<AnyElement>, pair: Vec<AnyElement>) -> gpui::Div {
     div()
         .flex()
@@ -72,10 +76,10 @@ pub fn columns(wide: Vec<AnyElement>, pair: Vec<AnyElement>) -> gpui::Div {
         .children(wide)
         .when(!pair.is_empty(), |el| {
             el.child(
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .children(pair.into_iter().map(|p| div().flex_1().min_w_0().child(p))),
+                div().flex().flex_wrap().gap(px(10.)).children(
+                    pair.into_iter()
+                        .map(|p| div().flex_1().min_w(px(COLUMN_MIN)).child(p)),
+                ),
             )
         })
 }

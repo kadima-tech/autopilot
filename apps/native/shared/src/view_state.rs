@@ -41,9 +41,11 @@ pub struct DesignState {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectsState {
-    /// The project page open; `None` is the portfolio.
+    /// The project page open; `None` is the cross-project home.
     pub detail_id: Option<String>,
     pub tab: Option<String>,
+    /// The cross-project home on show: the Head of Product or the portfolio.
+    pub home: Option<String>,
 }
 
 /// The flat state file from before views owned their state.
@@ -108,6 +110,8 @@ pub fn parse(text: &str) -> Option<ViewState> {
         serde_json::to_value(ProjectsState {
             detail_id: legacy.project_detail_id,
             tab: legacy.project_tab,
+            // The portfolio was the only home then.
+            home: Some(crate::projects::sections::Home::Portfolio.key().to_owned()),
         })
         .ok()?,
     );

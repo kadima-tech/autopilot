@@ -1,19 +1,20 @@
-import type {
-  HarnessCredentialStatus,
-  HarnessInstance,
-  HarnessProfile,
-  HarnessUsage,
-  HarnessUsageWindow,
+import {
+  isConfiguredAccount,
+  type HarnessCredentialStatus,
+  type HarnessInstance,
+  type HarnessProfile,
+  type HarnessUsage,
+  type HarnessUsageWindow,
 } from "@autopilot/contracts";
 import { credentialKeyForProfile } from "./harness-credentials";
 
 /**
- * Merge three sources of truth into the rows the sidebar renders:
+ * Merge two sources into the accounts clients list:
  *
- *  - instances reported by a runtime (one per config directory / account),
- *  - profiles the user imported (a profile names and snapshots an instance),
- *  - the installed harness itself, so an older runtime that predates instance
- *    reporting still gets a row instead of disappearing.
+ *  - the accounts the user set up (profiles with a stored credential), which
+ *    are what a run can use,
+ *  - the sign-ins and config folders a runtime reported, which are candidates
+ *    to set up unless they are one of those accounts.
  *
  * Kept pure and separate from SQL so the merge is testable without a database.
  */
@@ -214,99 +215,70 @@ function safeInstance(value: unknown, harness: HarnessRef): HarnessInstance | nu
   };
 }
 
+/** A harness's accounts as clients see them: what a run can use, and what was only found. */
+export interface BuiltInstances {
+  /** One row per configured account, with the usage a machine reported for it when one did. */
+  instances: HarnessInstance[];
+  /** Sign-ins and config folders machines reported that are not configured accounts. */
+  found: HarnessInstance[];
+}
+
+/**
+ * Split what the machines reported from what the user set up.
+ *
+ * Only a configured account (`isConfiguredAccount`) is offered for a run: it
+ * carries its own credential, so it works on every approved computer. What a
+ * machine merely has (its default sign-in, a config folder, a folder imported
+ * without a credential) is a candidate to set up and is listed separately.
+ */
 export function buildHarnessInstances(
   harness: HarnessRef,
   reported: unknown,
   profiles: HarnessProfile[],
-): HarnessInstance[] {
-  const instances: HarnessInstance[] = [];
-  const seen = new Set<string>();
-  const usedProfiles = new Set<string>();
-
+): BuiltInstances {
   const byPath = new Map<string, HarnessProfile>();
   for (const profile of profiles) {
     const key = pathKey(profile.sourcePath);
     if (key && !byPath.has(key)) byPath.set(key, profile);
   }
 
-  const push = (instance: HarnessInstance) => {
-    if (seen.has(instance.id)) return;
-    seen.add(instance.id);
-    instances.push(instance);
-  };
-
-  // Reported rows are kept separately from what is displayed: a settings-only
-  // profile still inherits the ambient account's plan even when the ambient row
-  // itself is not shown.
-  const reportedRows: HarnessInstance[] = [];
+  const instances: HarnessInstance[] = [];
+  const found: HarnessInstance[] = [];
+  const seen = new Set<string>();
+  const reportedFor = new Set<string>();
   for (const raw of Array.isArray(reported) ? reported : []) {
     const instance = safeInstance(raw, harness);
-    if (!instance) continue;
+    if (!instance || seen.has(instance.id)) continue;
+    seen.add(instance.id);
     const profile = instance.configPath ? byPath.get(pathKey(instance.configPath) ?? "") : undefined;
-    if (profile) usedProfiles.add(profile.id);
-    reportedRows.push({
-      ...instance,
-      name: profile?.name ?? instance.name,
-      profileId: profile?.id ?? instance.profileId ?? null,
-    });
-  }
-
-  if (profiles.length === 0) {
-    // Nothing has been imported yet, so every detected config is the user's
-    // actual configuration and is worth a row (including the allowance).
-    for (const instance of reportedRows) push(instance);
-  } else {
-    // Once at least one instance is enabled, only enabled instances are
-    // relevant. Discovered-but-unimported directories move to the import list.
-    for (const instance of reportedRows) {
-      if (instance.profileId) push(instance);
+    const row = { ...instance, name: profile?.name ?? instance.name, profileId: profile?.id ?? null };
+    if (profile && isConfiguredAccount(profile.account)) {
+      reportedFor.add(profile.id);
+      instances.push(row);
+    } else {
+      found.push(row);
     }
   }
 
-  // Older runtimes do not report instances at all. Keep the ambient row
-  // visible (and visibly lacking data) rather than dropping the harness from
-  // the UI; settings-only profiles below can then inherit from it.
-  if (instances.length === 0 && profiles.length === 0 && harness.installed) {
-    push({
-      id: `${harness.id}:ambient`,
-      harnessId: harness.id,
-      runtimeId: harness.runtimeId,
-      name: "Default",
-      account: null,
-      configPath: null,
-      profileId: null,
-      usage: unavailableUsage("This runtime has not reported account details yet."),
-    });
-  }
-
-  // A profile is a named configuration, but not every profile has a matching
-  // runtime report: settings-only profiles use the ambient account, and a
-  // profile imported while the runtime was offline has no usage yet.
+  // An account whose credential lives in the vault or with the broker has no
+  // folder on a machine, so no machine reports it. It is never given another
+  // sign-in's identity or allowance: that would label it as someone else's.
   for (const profile of profiles) {
-    if (usedProfiles.has(profile.id)) continue;
-    const key = pathKey(profile.sourcePath);
-    const source =
-      // Runtime reports put the ambient/default instance first, before variants.
-      profile.sourcePath === null
-        ? reportedRows[0]
-        : key
-          ? reportedRows.find((instance) => pathKey(instance.configPath) === key)
-          : undefined;
-    push({
+    if (!isConfiguredAccount(profile.account) || reportedFor.has(profile.id)) continue;
+    instances.push({
       id: `${harness.id}:profile:${profile.id}`,
       harnessId: harness.id,
-      runtimeId: source?.runtimeId ?? harness.runtimeId,
+      runtimeId: harness.runtimeId,
       name: profile.name,
-      account: source?.account ?? null,
+      account: null,
       configPath: profile.sourcePath ?? null,
       profileId: profile.id,
-      usage: source
-        ? { ...source.usage, detail: source.usage.detail ?? "Inherited from the matching configuration." }
-        : unavailableUsage("No usage has been reported for this configuration yet."),
+      usage: unavailableUsage("No usage has been reported for this account yet."),
     });
   }
 
-  const rank = (instance: HarnessInstance) =>
-    instance.name === "Default" ? 0 : instance.profileId ? 1 : 2;
-  return instances.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  const byName = (a: HarnessInstance, b: HarnessInstance) => a.name.localeCompare(b.name);
+  // The machine's default sign-in leads the candidates, then its other folders.
+  const rank = (instance: HarnessInstance) => (instance.configPath ? 1 : 0);
+  return { instances: instances.sort(byName), found: found.sort((a, b) => rank(a) - rank(b) || byName(a, b)) };
 }

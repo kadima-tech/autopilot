@@ -599,6 +599,7 @@ dependencies = [
 name = "autopilot-plugin-projects"
 version = "0.1.0"
 dependencies = [
+ "autopilot-chat",
  "autopilot-kit",
  "autopilot-plugin",
  "autopilot-shared",

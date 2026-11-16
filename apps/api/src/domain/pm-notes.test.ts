@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MAX_PROJECT_NOTE_BODY, type ProjectTaskView } from "@autopilot/contracts";
-import { openMemoryDb } from "../db/testing";
+import { openMemoryDb, seedAccounts } from "../db/testing";
 import { CommandService } from "./commands";
 import { PlanningService } from "./planning";
 import { EventStore } from "./store";
 import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
 
 async function fixture() {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   await db.rows(
     `insert into projects(id,name,slug) values
        ('p1','Onboarding','onboarding'),

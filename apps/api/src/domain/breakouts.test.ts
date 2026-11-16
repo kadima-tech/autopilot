@@ -3,6 +3,7 @@ import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { SCHEMA, MIGRATIONS } from "../db/schema";
 import type { Db } from "../db";
+import { seedAccounts } from "../db/testing";
 import { PlanningService } from "./planning";
 import { EventStore } from "./store";
 import { CommandService } from "./commands";
@@ -23,6 +24,7 @@ async function fixture() {
     },
     close: () => client.close(),
   };
+  await seedAccounts(db);
   await db.rows(`insert into projects(id,name,slug) values('p1','One','one'),('p2','Two','two')`);
   await db.rows(`insert into project_tasks(id,project_id,title) values('task1','p1','First task')`);
   await db.rows(

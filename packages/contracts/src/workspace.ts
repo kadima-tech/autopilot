@@ -329,7 +329,10 @@ export function resolveLayout(layout: Layout, plugins: readonly InstalledPlugin[
   const byId = new Map(views.map((view) => [view.id, view]));
   const intents: Record<string, string> = {};
   for (const [intent, viewId] of Object.entries(layout.intents)) {
-    if (byId.has(viewId)) intents[intent] = viewId;
+    // A target that no longer declares the intent (a saved layout from
+    // before the intent moved to another view) is dropped like a missing one.
+    const view = byId.get(viewId);
+    if (view && available.get(view.contribution)?.handles.includes(intent)) intents[intent] = viewId;
   }
   // An intent whose view went away moves to the first view that declares it.
   for (const view of views) {

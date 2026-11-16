@@ -23,6 +23,7 @@ export * from "./routing";
 export * from "./tool-approval";
 import { VisualEvidence } from "./visual-evidence";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
+import type { AccountState } from "./accounts";
 import { AttachmentRef, Id, ImageOutput, MAX_ATTACHMENTS, type AttachmentData } from "./attachments";
 export * from "./attachments";
 import {
@@ -1544,11 +1545,16 @@ export const CommandPayloads = {
    */
   "design.message.send": z.object({
     reviewId: Id,
-    text: z.string().trim().min(1, "Write a message first").max(20000),
+    text: z.string().trim().max(20000).default(""),
+    /** Images attached to this reply, sent to the model with it. */
+    attachments: z.array(ImageAttachmentInput).max(MAX_ATTACHMENTS).default([]),
     harness: z.string().trim().min(1).optional(),
     model: z.string().trim().max(200).optional(),
     /** An imported account of `harness`; the project's assigned account when omitted. */
     profileId: z.string().trim().min(1).max(200).optional(),
+  }).refine((value) => value.text.length > 0 || value.attachments.length > 0, {
+    message: "Write a message first",
+    path: ["text"],
   }),
   /**
    * Finalize the design step by choosing one of the visual options.
@@ -3321,6 +3327,8 @@ export interface HarnessProfile {
    */
   credentialStatus?: HarnessCredentialStatus;
   credentialDetail?: string | null;
+  /** What kind of account this is and whether it is usable; see `isConfiguredAccount`. Filled where harnesses are listed. */
+  account?: AccountState;
   createdAt: string;
 }
 
@@ -3339,8 +3347,13 @@ export interface HarnessView extends DetectedHarness {
   configCandidates: HarnessConfigCandidate[];
   /** Configurations already imported for this harness. */
   profiles: HarnessProfile[];
-  /** Accounts/configs detected on the reporting machines, with usage. */
+  /** The configured accounts a run can use, one row each, with usage where a machine reported it. */
   instances: HarnessInstance[];
+  /**
+   * Sign-ins and config folders found on the reporting machines that are not
+   * configured accounts. They are candidates to set up, never offered for a run.
+   */
+  found?: HarnessInstance[];
   /** Fields this harness accepts, common + specific. Drives the settings form. */
   settingsFields: HarnessSettingField[];
   /** Sandbox runtime available on the machine that reported this harness. */
@@ -3366,6 +3379,10 @@ export interface RuntimeView {
   createdAt: string;
   capabilities: Record<string, unknown>;
   activeRuns: number;
+  /** How many agents this computer runs at once: runs, PM turns and design stages together. */
+  maxConcurrent: number;
+  /** The limit set for it in the app; null when it follows the worker's own setting or the default. */
+  maxConcurrentSetting: number | null;
   /** Canonical X25519 public key; null until the runtime presents one. */
   publicKey: string | null;
   /** Derived from the presented public key; null until the runtime presents one. */
@@ -3730,7 +3747,6 @@ export * from "./design-review";
 export * from "./mcp";
 
 export * from "./bug-report";
-export * from "./harness-instances";
 export * from "./credential-broker";
 
 export * from "./prompt-parts";
@@ -3743,3 +3759,25 @@ export * from "./tools";
 
 export * from "./supervisor";
 export * from "./workspace";
+
+/** How many agents a computer runs at once when nothing says otherwise. */
+export const DEFAULT_AGENTS_PER_COMPUTER = 4;
+/** The most a computer may be set to run at once. */
+export const MAX_AGENTS_PER_COMPUTER = 64;
+
+/**
+ * How many agents a computer runs at once: the limit set for it in the app,
+ * else what its worker asks for, else the deployment's default, else
+ * `DEFAULT_AGENTS_PER_COMPUTER`. There is no limit per account or per
+ * harness; adding a computer adds capacity.
+ */
+export function agentsPerComputer(setting: unknown, capabilities: unknown, deploymentDefault?: unknown): number {
+  const whole = (value: unknown) => {
+    const number = Number(value);
+    return value !== null && value !== undefined && value !== "" && Number.isFinite(number) && number > 0
+      ? Math.min(Math.floor(number), MAX_AGENTS_PER_COMPUTER)
+      : null;
+  };
+  const advertised = capabilities && typeof capabilities === "object" ? (capabilities as Record<string, unknown>).maxConcurrent : null;
+  return whole(setting) ?? whole(advertised) ?? whole(deploymentDefault) ?? DEFAULT_AGENTS_PER_COMPUTER;
+}

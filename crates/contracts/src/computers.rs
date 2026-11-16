@@ -211,6 +211,24 @@ pub fn group_computers(keys: &[VaultDeviceView], harnesses_by_runtime: &BTreeMap
     computers
 }
 
+/// How many agents a computer runs at once when nothing says otherwise.
+pub const DEFAULT_AGENTS_PER_COMPUTER: i64 = 4;
+/// The most a computer may be set to run at once.
+pub const MAX_AGENTS_PER_COMPUTER: i64 = 64;
+
+/// How many agents a computer runs at once: the limit set for it in the app,
+/// else what its worker asks for, else the deployment's default, else
+/// [`DEFAULT_AGENTS_PER_COMPUTER`]. There is no limit per account or harness.
+pub fn agents_per_computer(setting: Option<&serde_json::Value>, capabilities: Option<&serde_json::Value>, deployment_default: Option<&serde_json::Value>) -> i64 {
+    let whole = |value: Option<&serde_json::Value>| {
+        let value = value.filter(|value| !value.is_null() && value.as_str() != Some(""))?;
+        let number = crate::schema::js_to_number(Some(value));
+        (number.is_finite() && number > 0.0).then(|| (number.floor() as i64).min(MAX_AGENTS_PER_COMPUTER))
+    };
+    let advertised = capabilities.and_then(|capabilities| capabilities.as_object()).and_then(|capabilities| capabilities.get("maxConcurrent"));
+    whole(setting).or_else(|| whole(advertised)).or_else(|| whole(deployment_default)).unwrap_or(DEFAULT_AGENTS_PER_COMPUTER)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,5 +243,14 @@ mod tests {
         assert_eq!(machine_id_from_raw("   "), None);
         assert_eq!(short_host_name(Some("Sjaaks-MacBook-Pro-2.home")), Some("sjaaks-macbook-pro-2".into()));
         assert_eq!(short_host_name(Some("localhost")), None);
+    }
+
+    #[test]
+    fn agents_per_computer_prefers_the_setting_then_the_worker() {
+        use serde_json::json;
+        assert_eq!(agents_per_computer(Some(&json!(8)), Some(&json!({ "maxConcurrent": 2 })), None), 8);
+        assert_eq!(agents_per_computer(None, Some(&json!({ "maxConcurrent": "3.7" })), None), 3);
+        assert_eq!(agents_per_computer(Some(&json!("")), None, Some(&json!(500))), 64);
+        assert_eq!(agents_per_computer(Some(&json!(0)), None, None), DEFAULT_AGENTS_PER_COMPUTER);
     }
 }

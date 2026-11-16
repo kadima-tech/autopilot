@@ -8,6 +8,7 @@ import { openshellEnabled } from "../../workers/runtime-agent/src/openshell";
 import { applyProfile } from "../../workers/runtime-agent/src/profile";
 import { agentToolEnv } from "../../workers/runtime-agent/src/tools";
 import { probeSandboxBackend, sandboxFallbackAllowed } from "../../workers/runtime-agent/src/sandbox";
+import { sandboxConfig } from "./sandbox-config";
 import { credentialEnv, extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, isolatedHome, linkInto, runHarness, setting, vaultCredential } from "../../workers/runtime-agent/src/adapters/shared";
 import type { Adapter, AdapterContext } from "../../workers/runtime-agent/src/adapters/types";
 
@@ -52,6 +53,7 @@ export function codexArgs(options: {
   // Autopilot's approval gate has already decided this run may execute. A Codex
   // approval request would only stall a headless run, so it never asks.
   args.push("-c", 'approval_policy="never"');
+  args.push(...sandboxConfig(options.sandbox));
 
   if (resuming) {
     if (options.sandbox === "danger-full-access") args.push("--dangerously-bypass-approvals-and-sandbox");

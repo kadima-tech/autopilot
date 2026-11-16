@@ -6,7 +6,7 @@ import { attachmentPayloads } from "../../attachments";
 import type { CommandService } from "../../commands";
 import { buildWorkerKickoffTask } from "../../design-handoff";
 import { profilePayload } from "../../harness-profiles";
-import { credentialHasCapacity, leaseCredentialFor, withCredentialSlot } from "../../harness-credentials";
+import { leaseCredentialFor } from "../../harness-credentials";
 import { issueBrokerCapability, resolveBilling } from "../../credential-broker";
 import { newId } from "../../ids";
 import { StaleLeaseError } from "../../lease-fence";
@@ -16,7 +16,8 @@ import type { GitGrant } from "../../git-http";
 import { baseRefFor, type RepoManager } from "../../repo-manager";
 import type { MemoryService } from "../../memory";
 import type { EventStore } from "../../store";
-import { checkHarnessAccess, OPENSHELL_UNAVAILABLE, openShellAvailable } from "../harness-resolver";
+import { configuredAccounts } from "../../accounts";
+import { checkHarnessAccess, queuedWithoutAccount, OPENSHELL_UNAVAILABLE, openShellAvailable } from "../harness-resolver";
 import { HARNESS_SPECS } from "../specs";
 import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
 import { effectiveConfiguration } from "../../app-settings";
@@ -288,18 +289,7 @@ export class WorkstreamTurnSource implements TurnSource {
         const resolved = await leaseCredentialFor(this.db, runtimeId, profileId);
         if (!resolved.ok) continue;
         busy.add(String(run.workstream_id));
-        if (resolved.credential) {
-          // One provider window belongs to the credential, not the machine.
-          // The lock makes the check and the claim one reservation, so two
-          // runtimes cannot both pass before either run is marked leased.
-          const claimed = await withCredentialSlot(profileId, async () => {
-            if (!(await credentialHasCapacity(this.db, profileId!, { runId: String(run.id) }))) return null;
-            return await this.grant(runtimeId, run, options, resolved.credential);
-          });
-          if (claimed) return claimed;
-          continue;
-        }
-        return await this.grant(runtimeId, run, options, null);
+        return await this.grant(runtimeId, run, options, resolved.credential);
       } catch (err) {
         this.leases.delete(run.id);
         await this.db.rows(`update runs set status = 'failed', error = $2, finished_at = now() where id = $1`, [
@@ -354,8 +344,11 @@ export class WorkstreamTurnSource implements TurnSource {
       projectHarnessPolicy(configuration),
       { adapter: String(run.adapter), profileId: run.profile_id ? String(run.profile_id) : null },
       (id) => profilePayload(this.db, id),
+      await configuredAccounts(this.db),
     );
     if ("error" in access) throw new Error(access.error);
+    // The lease delivers the run's own account, so a run queued without one cannot take another's here.
+    if (!run.profile_id && access.profileId) throw new Error(queuedWithoutAccount(String(run.adapter)));
     if (access.sandboxRequested && !openShellAvailable(await this.db.rows<Row>(`select capabilities from runtimes where status = 'online'`))) {
       throw new Error(OPENSHELL_UNAVAILABLE);
     }

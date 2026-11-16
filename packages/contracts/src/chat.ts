@@ -107,6 +107,8 @@ export interface ChatTurnState {
   /** The imported account the turn runs under; null for the ambient config. */
   profileId?: string | null;
   error: string | null;
+  /** Why a queued turn has not started, in a sentence, when the control plane knows. */
+  waiting?: string | null;
 }
 
 export interface ChatActivity {
@@ -163,6 +165,8 @@ export interface ChatDelivery {
 export interface ChatPendingMessage {
   id: string;
   text: string;
+  /** Images carried with this message while it waits. */
+  attachments: AttachmentRef[];
   mode: ChatDeliveryMode;
   status: "pending" | "delivering" | "failed";
   error: string | null;
@@ -722,7 +726,7 @@ function planningEntries(row: ChatEventRow, { context, superseded, configuration
   const p = row.payload;
   switch (row.type) {
     case "user.message": {
-      const entry = textEntry(row, "user", str(p.text));
+      const entry = textEntry(row, "user", str(p.text), p.attachments);
       const delivery = chatDelivery(p);
       return [delivery ? { ...entry, delivery } : entry];
     }
@@ -918,7 +922,7 @@ function designStreamEntries(row: ChatEventRow): ChatEntry[] {
   const p = row.payload;
   switch (row.type) {
     case "user.message":
-      return [textEntry(row, "user", str(p.text))];
+      return [textEntry(row, "user", str(p.text), p.attachments)];
     case "agent.message":
       return [textEntry(row, "agent", str(p.text))];
     case "agent.thinking":

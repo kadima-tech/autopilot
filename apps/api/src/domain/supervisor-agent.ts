@@ -1,12 +1,16 @@
 import path from "node:path";
-import { leaseChat, projectHarnessPolicy, SUPERVISOR_ID, type ChatRef, type SupervisorOverview } from "@autopilot/contracts";
+import { leaseChat, projectHarnessAccount, projectHarnessPolicy, SUPERVISOR_ID, type ChatRef, type SupervisorOverview } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { newId } from "./ids";
 import type { EventStore } from "./store";
 import { loadHarnessFallbackOrder } from "./app-settings";
-import { harnessAvailability, resolveHarness } from "./chat/harness-resolver";
+import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/harness-resolver";
+import { configuredAccounts } from "./accounts";
+import { profilePayload } from "./harness-profiles";
+import { credentialUnavailableReason, leaseCredentialFor } from "./harness-credentials";
+import { billChatTurn } from "./credential-broker";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
-import { ActiveTurns, claimTurn, fenceTurn, finishTurn, queuedTurns, runningTurns, expiredTurns } from "./chat/turn-store";
+import { ActiveTurns, claimTurn, fenceTurn, finishTurn, noteWaiting, queuedTurns, runningTurns, expiredTurns } from "./chat/turn-store";
 import type { TurnSource, LeaseFence, LeaseEventMessage, LeaseCompleteMessage, LeaseGrant } from "./chat/turn-source";
 import { ChatError, type ChatSendInput } from "./chat/engine";
 import { effectiveConfiguration } from "./app-settings";
@@ -28,7 +32,7 @@ export class SupervisorAgent implements TurnSource {
   async enqueue(input: ChatSendInput, overview: SupervisorOverview): Promise<{turnId: string} | null> {
     const runtimes = await this.db.rows<Row>(`select name,capabilities from runtimes where status='online' and capabilities->>'supervisorChat'='true' order by last_seen desc`);
     const resolved = resolveHarness(withFallbackOrder(HARNESS_SPECS.planning, await loadHarnessFallbackOrder(this.db)),
-      projectHarnessPolicy(await effectiveConfiguration(this.db, {})), {}, harnessAvailability(runtimes));
+      projectHarnessPolicy(await effectiveConfiguration(this.db, {})), {}, harnessAvailability(runtimes, await configuredAccounts(this.db)));
     // Still offer sourced reporting without an online agent. Never pretend the
     // fallback is an AI response, and never send the new role to an old worker.
     if ("error" in resolved) return null;
@@ -50,11 +54,31 @@ export class SupervisorAgent implements TurnSource {
     if (runtime?.capabilities?.supervisorChat !== true) return null;
     for (const turn of await queuedTurns(this.db,SURFACES)) {
       if (!adapters.includes(turn.adapter)) continue;
+      // The Head of Product runs on a configured account like every other agent, resolved when the
+      // turn is leased so it follows the accounts as they are now.
+      const projectConfiguration = await effectiveConfiguration(this.db, {});
+      const policy = projectHarnessPolicy(projectConfiguration);
+      const account = await checkHarnessAccess(HARNESS_SPECS.planning, policy,
+        { adapter: turn.adapter, profileId: projectHarnessAccount(policy, turn.adapter) },
+        id => profilePayload(this.db, id), await configuredAccounts(this.db));
+      if ("error" in account) { await this.finish(turn.id,"failed","",account.error); continue; }
+      const { profile, profileId } = account;
+      // A runtime that cannot open the credential leaves the turn for one that can.
+      const delivered = await leaseCredentialFor(this.db, runtimeId, profileId);
+      if (!delivered.ok) {
+        const reason = credentialUnavailableReason(delivered.error);
+        await noteWaiting(this.db, turn.id, reason,
+          async () => this.store.publishChat([await this.event(turn.id,"turn.status",{status:"queued",waiting:reason})]));
+        continue;
+      }
       const leaseId = newId("slease");
       const claimed = await claimTurn(this.db,turn.id,runtimeId,leaseId);
       if (!claimed) continue;
       this.active.set(turn.id,runtimeId);
       try {
+        const billed = await billChatTurn(this.db, { turnId: turn.id, leaseId, adapter: turn.adapter, profileId,
+          profileSettings: profile?.settings, projectConfiguration });
+        if (!billed.ok) throw new Error(billed.error);
         const overview = await this.overview();
         // Context is resolved fresh at lease time. Historical messages are
         // retained only while every project they concern is still visible.
@@ -70,7 +94,8 @@ export class SupervisorAgent implements TurnSource {
         await this.event(turn.id,"turn.status",{status:"running"});
         return {type:"lease",purpose:"supervisor",chat:leaseChat("supervisor",{}),runId:turn.id,
           workstreamId:SUPERVISOR_ID,leaseId,epoch:claimed.epoch,adapter:turn.adapter,model:turn.model,
-          resumeSessionId:null,profile:null,tools:null,
+          resumeSessionId:null,profile,credential:billed.billing.mode==="subscription"?null:delivered.credential,
+          billing:billed.billing,...(billed.broker?{broker:billed.broker}:{}),tools:null,
           task:{title:"Head of Product",risk:"low",objective:JSON.stringify({portfolio:overview,transcript:transcript.reverse()})},
           workspace:{path:path.resolve(this.dataDir,"supervisor",turn.id),branch:"",baseBranch:"",baseRef:"",repoPath:""}};
       } catch(error) { await this.finish(turn.id,"failed","",String(error)); throw error; }

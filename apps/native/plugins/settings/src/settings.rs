@@ -22,11 +22,14 @@ use autopilot_shared::broker::{
     broker_unavailable_banner, vault_seal_banner, BrokerAccountView, BrokerSettingsView,
 };
 use autopilot_shared::client_identity;
+use autopilot_shared::harness::{accounts_unreported, found_candidates, CONTROL_PLANE_OUTDATED};
 use autopilot_shared::harness_credentials::{
     encrypt_harness_credential, prepare_vault_rotation, refresh_token_refusal, restore_vault_key,
     seal_vault_key_for_recipient, wrap_vault_key_for_recovery, CredentialSpec, CredentialToRotate,
     ComputerView, InstallableHarness, RotationRecipient, VaultDeviceView, VaultRecipient,
     VaultSettingsView, VaultView, REFRESH_TOKEN_REFUSAL,
+    agent_limit_choices,
+    pasted_secret,
 };
 use autopilot_shared::present::{
     audit_action_label, audit_actor, audit_subject, computer_detail, computer_roles_label,
@@ -985,7 +988,7 @@ impl SettingsScreen {
         let display_name = self.broker_name_input.read(cx).text().trim().to_owned();
         let account_id = self.broker_account_input.read(cx).text().trim().to_owned();
         let plan = self.broker_plan_input.read(cx).text().trim().to_owned();
-        let mut plaintext = self.broker_token_input.read(cx).text().trim().to_owned();
+        let mut plaintext = pasted_secret(self.broker_token_input.read(cx).text());
         if plaintext.is_empty() {
             self.broker_error = Some("Paste the refresh token from the re-login first.".to_owned());
             cx.notify();
@@ -1212,19 +1215,24 @@ impl SettingsScreen {
         if let Some(error) = self.broker_error.clone() {
             panel = panel.child(Banner::error(error));
         }
+        if accounts_unreported(&self.harnesses) {
+            panel = panel.child(Banner::warning(CONTROL_PLANE_OUTDATED));
+        }
         if self.accounts.is_empty() {
-            return panel
-                .child(EmptyNote::new("No accounts yet. Add one to run harnesses on your subscriptions or API keys."))
-                .into_any_element();
+            panel = panel.child(EmptyNote::new(
+                "No accounts yet. A harness runs only on an account you add here, with a subscription or an API key.",
+            ));
         }
         for account in &self.accounts {
             let billing = match (account.billing.as_deref(), account.kind.as_str()) {
                 (Some("subscription"), _) => "Subscription",
                 (Some("credits"), _) => "API credits",
-                (_, "local") => "This computer's login",
+                (_, "local") => "Not set up",
                 _ => "No credential",
             };
             let tone = match account.status.as_str() {
+                // A config imported from one computer has no credential of its own, so nothing runs on it.
+                "ready" if account.kind == "local" => DotTone::Warning,
                 "ready" => DotTone::Live,
                 "needs_reconnect" | "no_credential" => DotTone::Warning,
                 _ => DotTone::Idle,
@@ -1258,7 +1266,61 @@ impl SettingsScreen {
             }
             panel = panel.child(row);
         }
-        panel.into_any_element()
+        panel.children(self.found_accounts(cx)).into_any_element()
+    }
+
+    /// Sign-ins and config folders the computers have that no account covers:
+    /// candidates to set up. Nothing runs on one until it is added as an account.
+    fn found_accounts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let base = theme().base;
+        let candidates = found_candidates(&self.harnesses);
+        if candidates.is_empty() {
+            return None;
+        }
+        let rows = candidates.into_iter().enumerate().map(|(ix, candidate)| {
+            let harness_id = candidate.harness_id.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(7.))
+                .rounded(px(7.))
+                .border_1()
+                .border_color(color(base.line_soft))
+                .child(StatusDot::new(DotTone::Idle))
+                .child(div().child(candidate.title))
+                .child(Tag::new(candidate.harness_name))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(text::small())
+                        .text_color(color(base.dim))
+                        .child(candidate.detail),
+                )
+                .child(
+                    Button::new(SharedString::from(format!("account-set-up-{ix}")), "Set up").on_click(
+                        cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.open_add_account_for(Some(harness_id.clone()), window, cx)
+                        }),
+                    ),
+                )
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .pt(px(6.))
+                .child(section_head(
+                    "Found on your computers".to_owned(),
+                    Some("These sign-ins exist on a computer but are not accounts, so nothing runs on them. Set one up to add it as an account every computer can use."),
+                ))
+                .children(rows)
+                .into_any_element(),
+        )
     }
 
     /// Harnesses that declare at least one way to add an account.
@@ -1283,7 +1345,16 @@ impl SettingsScreen {
     }
 
     fn open_add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(harness) = self.account_harnesses().first().map(|harness| (*harness).clone()) else {
+        self.open_add_account_for(None, window, cx);
+    }
+
+    /// Open Add account on `harness_id` when it accepts accounts, else on the first harness that does.
+    fn open_add_account_for(&mut self, harness_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let offered = self.account_harnesses();
+        let chosen = harness_id
+            .and_then(|id| offered.iter().find(|harness| harness.id == id))
+            .or_else(|| offered.first());
+        let Some(harness) = chosen.map(|harness| (*harness).clone()) else {
             self.broker_error = Some("No harness that accepts accounts is installed on an online computer yet.".to_owned());
             cx.notify();
             return;
@@ -1361,7 +1432,7 @@ impl SettingsScreen {
         }
         let typed_name = self.broker_name_input.read(cx).text().trim().to_owned();
         let typed_account = self.broker_account_input.read(cx).text().trim().to_owned();
-        let mut typed_secret = self.broker_token_input.read(cx).text().trim().to_owned();
+        let mut typed_secret = pasted_secret(self.broker_token_input.read(cx).text());
         if !sign_in {
             let problem = if typed_secret.is_empty() {
                 Some("Paste the value first, or sign in.".to_owned())
@@ -2078,6 +2149,31 @@ impl SettingsScreen {
 
     /// Install a harness CLI on a computer's worker; the worker re-registers
     /// first, so the refreshed card already lists it.
+    /// Set how many agents a computer's worker runs at once. The control
+    /// plane applies it to the live connection, so it takes effect at once.
+    fn set_agent_limit(&mut self, runtime_id: String, limit: Option<i64>, cx: &mut Context<Self>) {
+        self.error = None;
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.set_runtime_limit(&runtime_id, limit),
+            |this, result, cx| {
+                match result {
+                    Ok(()) => this.refresh(cx),
+                    Err(error) => this.error = Some(error.panel_message("The limit could not be saved")),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// The worker on a computer, when it has one: the runtime one of its keys belongs to.
+    fn computer_worker(&self, computer: &ComputerView) -> Option<&Runtime> {
+        self.runtimes
+            .iter()
+            .find(|runtime| computer.keys.iter().any(|key| key.id == runtime.id))
+    }
+
     fn install_harness(&mut self, harness: InstallableHarness, cx: &mut Context<Self>) {
         if self.installing.is_some() {
             return;
@@ -2230,6 +2326,41 @@ impl SettingsScreen {
                     .text_color(color(base.faint))
                     .child(computer_detail(computer, now)),
             );
+        if let Some(worker) = self.computer_worker(computer) {
+            let (labels, values, selected) = agent_limit_choices(worker.max_concurrent_setting, worker.max_concurrent);
+            let runtime_id = worker.id.clone();
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.dim))
+                            .child(format!("Agents at once · {} running", worker.active_runs)),
+                    )
+                    .child(
+                        div().w(px(130.)).child(
+                            Select::new(SharedString::from(format!("computer-limit-{id}")))
+                                .compact()
+                                .options(labels)
+                                .selected(Some(selected))
+                                .on_select(cx.listener(move |this, ix: &usize, _, cx| {
+                                    if let Some(limit) = values.get(*ix) {
+                                        this.set_agent_limit(runtime_id.clone(), *limit, cx);
+                                    }
+                                })),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.faint))
+                            .child("Runs, PM turns and design stages together, across every harness and account."),
+                    ),
+            );
+        }
         if !computer.installable.is_empty() && state == RuntimeApprovalState::Approved && computer.online {
             let installing = self.installing.clone();
             card = card.child(

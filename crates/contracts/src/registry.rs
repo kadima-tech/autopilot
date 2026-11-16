@@ -181,6 +181,8 @@ constants! {
     "BUILTIN_PLUGINS" => workspace::builtin_plugins(),
     "CONTRIBUTION_KINDS" => workspace::CONTRIBUTION_KINDS,
     "DEFAULT_LAYOUT" => workspace::default_layout(),
+    "DEFAULT_AGENTS_PER_COMPUTER" => computers::DEFAULT_AGENTS_PER_COMPUTER,
+    "MAX_AGENTS_PER_COMPUTER" => computers::MAX_AGENTS_PER_COMPUTER,
     "INTEGRATIONS_SLOT" => workspace::INTEGRATIONS_SLOT,
     "MANIFEST_VERSION" => workspace::MANIFEST_VERSION,
     "PERMISSION_AGENTS_EXTEND" => workspace::PERMISSION_AGENTS_EXTEND,

@@ -58,6 +58,7 @@ pub mod intents {
     /// Show the PM, optionally on one conversation: `{ "conversation"? }`.
     pub const PM_OPEN: &str = "pm.open";
     pub const BOARD_OPEN: &str = "board.open";
+    /// Show the Head of Product, which supervises every project.
     pub const SUPERVISOR_OPEN: &str = "supervisor.open";
     /// Show a project's page: `{ "id" }`.
     pub const PROJECT_OPEN: &str = "project.open";

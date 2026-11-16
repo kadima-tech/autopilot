@@ -438,9 +438,17 @@ pub fn resolve_layout(layout: &Layout, plugins: &[InstalledPlugin]) -> Layout {
         .map(|(slot, entries)| (slot.clone(), entries.iter().filter(|entry| available.contains_key(*entry)).cloned().collect()))
         .collect();
 
-    let view_ids: HashSet<&str> = views.iter().map(|view| view.id.as_str()).collect();
+    // A target that no longer declares the intent (a layout saved before the
+    // intent moved to another view) is dropped like a missing one.
+    let declares = |intent: &str, view_id: &str| {
+        views
+            .iter()
+            .find(|view| view.id == view_id)
+            .and_then(|view| available.get(&view.contribution))
+            .is_some_and(|contribution| contribution.handles.iter().any(|handled| handled == intent))
+    };
     let mut intents: IndexMap<String, String> =
-        layout.intents.iter().filter(|(_, view)| view_ids.contains(view.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+        layout.intents.iter().filter(|(intent, view)| declares(intent, view)).map(|(k, v)| (k.clone(), v.clone())).collect();
     // An intent whose view went away moves to the first view that declares it.
     for view in &views {
         for intent in available.get(&view.contribution).map(|contribution| contribution.handles.as_slice()).unwrap_or_default() {

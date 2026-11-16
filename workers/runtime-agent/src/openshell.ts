@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { constants } from "node:fs";
 import {
   access,
@@ -20,7 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import type { DetectedSandbox } from "@autopilot/contracts";
 import type { AdapterContext } from "./adapters/types";
-import { appendLineChunk, appendTail } from "./buffers";
+import { streamProcess, type HarnessLimits, type StreamProcessResult } from "./harness-process";
 
 /**
  * NVIDIA OpenShell integration.
@@ -107,16 +107,8 @@ export interface SandboxRunOptions {
   cwd: string;
   env: NodeJS.ProcessEnv;
   signal: AbortSignal;
-  timeoutMs?: number;
   onLine?: (line: string) => void;
   onStderr?: (chunk: string) => void;
-}
-
-export interface SandboxRunResult {
-  code: number;
-  stderr: string;
-  timedOut: boolean;
-  aborted: boolean;
 }
 
 function nowIso(): string {
@@ -448,55 +440,6 @@ async function runCli(
   });
 }
 
-function spawnStreaming(binary: string, args: string[], options: {
-  cwd: string;
-  env: NodeJS.ProcessEnv;
-  signal: AbortSignal;
-  timeoutMs: number;
-  onLine?: (line: string) => void;
-  onStderr?: (chunk: string) => void;
-}): Promise<SandboxRunResult> {
-  return new Promise((resolve, reject) => {
-    if (options.signal.aborted) {
-      resolve({ code: 1, stderr: "cancelled by user", timedOut: false, aborted: true });
-      return;
-    }
-    const child = spawn(binary, args, { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "pipe"] });
-    let stderr = "";
-    let buffer = "";
-    let timedOut = false;
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGTERM");
-    }, options.timeoutMs);
-
-    child.stdout.on("data", (chunk: Buffer) => {
-      buffer = appendLineChunk(buffer, chunk.toString("utf8"), (line) => options.onLine?.(line));
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf8");
-      stderr = appendTail(stderr, text);
-      options.onStderr?.(text);
-    });
-
-    const abort = () => child.kill("SIGTERM");
-    options.signal.addEventListener("abort", abort, { once: true });
-
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      options.signal.removeEventListener("abort", abort);
-      reject(err);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      options.signal.removeEventListener("abort", abort);
-      if (buffer.trim()) options.onLine?.(buffer);
-      resolve({ code: code ?? 1, stderr, timedOut, aborted: options.signal.aborted });
-    });
-  });
-}
-
 /* ------------------------------------------------------------------ */
 /* Filesystem sync                                                     */
 /* ------------------------------------------------------------------ */
@@ -739,7 +682,8 @@ async function locateDownloadedWorkspace(dir: string): Promise<string> {
 export async function runHarnessInOpenShell(
   ctx: AdapterContext,
   options: SandboxRunOptions,
-): Promise<SandboxRunResult> {
+  limits: HarnessLimits,
+): Promise<StreamProcessResult> {
   if (options.signal.aborted) throw new Error("cancelled by user");
 
   const sandbox = await detectOpenShell();
@@ -748,7 +692,6 @@ export async function runHarnessInOpenShell(
   }
 
   const image = sandboxImage(ctx);
-  const timeoutMs = options.timeoutMs ?? Number(process.env.AUTOPILOT_HARNESS_TIMEOUT_MS ?? 20 * 60 * 1000);
   const name = sandboxName(ctx.runId);
   const staging = await mkdtemp(path.join(os.tmpdir(), "autopilot-openshell-"));
   const upload = path.join(staging, "workspace");
@@ -825,8 +768,10 @@ export async function runHarnessInOpenShell(
       "--workdir",
       SANDBOX_WORKDIR,
       "--no-login-shell",
+      // The sandbox enforces only the total; silence is watched here, where
+      // the output arrives.
       "--timeout",
-      String(Math.max(1, Math.ceil(timeoutMs / 1000))),
+      String(Math.max(1, Math.ceil(limits.maxMs / 1000))),
       "--",
       sandboxBinary,
       ...args,
@@ -836,11 +781,11 @@ export async function runHarnessInOpenShell(
       message: `Running ${sandboxBinary} inside OpenShell (Landlock + default-deny egress)`,
     });
 
-    const result = await spawnStreaming(openShellBinary(), command, {
+    const result = await streamProcess(openShellBinary(), command, {
       cwd: ctx.worktree,
       env: { ...process.env, ...secretEnv, NO_COLOR: "1", CI: "1" },
       signal: options.signal,
-      timeoutMs,
+      limits,
       onLine: options.onLine,
       onStderr: options.onStderr,
     });

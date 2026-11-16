@@ -17,7 +17,7 @@ export const codex: HarnessDefinition = {
       type: "select",
       options: ["workspace-write", "read-only", "danger-full-access"],
       default: "workspace-write",
-      help: "Codex's sandbox policy (--sandbox). The worktree is the writable root. Approval is handled by Autopilot before the run, so Codex always runs with approval_policy=never.",
+      help: "Codex's sandbox policy (--sandbox). The worktree is the writable root; workspace-write is given network access so the run can reach Autopilot's tools. Approval is handled by Autopilot before the run, so Codex always runs with approval_policy=never.",
     },
   ],
   shortName: "Codex",

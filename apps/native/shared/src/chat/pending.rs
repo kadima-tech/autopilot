@@ -87,6 +87,8 @@ pub struct PendingMessage {
     pub id: String,
     #[serde(deserialize_with = "de::string")]
     pub text: String,
+    /// `AttachmentRef`s recorded with a message that carried images.
+    pub attachments: Vec<Value>,
     pub mode: DeliveryMode,
     /// `pending`, `delivering` or `failed`.
     #[serde(deserialize_with = "de::string")]
@@ -117,6 +119,29 @@ impl PendingMessage {
     /// Edit, remove and switching mode are refused once delivery started.
     pub fn editable(&self) -> bool {
         matches!(self.status.as_str(), "pending" | "failed")
+    }
+
+    /// The images waiting with this message, so a queued send never looks
+    /// like text only.
+    pub fn attachment_line(&self) -> Option<String> {
+        if self.attachments.is_empty() {
+            return None;
+        }
+        let names: Vec<&str> = self
+            .attachments
+            .iter()
+            .filter_map(|attachment| attachment.get("name").and_then(Value::as_str))
+            .filter(|name| !name.is_empty())
+            .take(3)
+            .collect();
+        let count = self.attachments.len();
+        let noun = if count == 1 { "image" } else { "images" };
+        let detail = if names.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", names.join(", "))
+        };
+        Some(format!("{count} {noun} attached{detail}"))
     }
 
     /// The status beside the badge.
@@ -271,6 +296,7 @@ mod tests {
         .unwrap();
         assert_eq!(parsed.mode, DeliveryMode::Steer);
         assert!(parsed.editable());
+        assert_eq!(parsed.attachment_line(), None);
         let odd: PendingMessage = serde_json::from_value(json!({ "mode": "later" })).unwrap();
         assert_eq!(odd.mode, DeliveryMode::Queue);
     }
@@ -299,6 +325,24 @@ mod tests {
         assert_eq!(
             message(DeliveryMode::Steer, "failed").pill_status(),
             "failed"
+        );
+    }
+
+    #[test]
+    fn a_pending_message_shows_the_images_waiting_with_it() {
+        let mut image = message(DeliveryMode::Queue, "pending");
+        image.attachments = vec![
+            json!({ "id": "att_1", "name": "checkout.png" }),
+            json!({ "id": "att_2", "name": "cart.png" }),
+        ];
+        assert_eq!(
+            image.attachment_line().as_deref(),
+            Some("2 images attached · checkout.png, cart.png")
+        );
+        image.attachments.truncate(1);
+        assert_eq!(
+            image.attachment_line().as_deref(),
+            Some("1 image attached · checkout.png")
         );
     }
 

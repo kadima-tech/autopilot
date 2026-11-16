@@ -114,9 +114,6 @@ impl View for PlanningView {
                     screen.show_pm(intent.text("conversation").map(str::to_owned), cx)
                 }
                 intents::BOARD_OPEN => screen.show_board(cx),
-                // The Head of Product is what Planning shows on All Work,
-                // which the intent's scope has already selected.
-                intents::SUPERVISOR_OPEN => {}
                 // ⌘N on the board is its own ticket dialog, not New task.
                 intents::NEW_ITEM => {}
                 _ => return false,

@@ -697,12 +697,26 @@ pub struct DesignTicketStart {
     pub notes: String,
 }
 
-#[contract]
+fn message_or_image(value: &Value) -> Vec<crate::schema::Issue> {
+    let text = value.get("text").and_then(Value::as_str).unwrap_or_default();
+    let images = value.get("attachments").and_then(Value::as_array).map_or(0, Vec::len);
+    if crate::js::length(text) > 0 || images > 0 {
+        Vec::new()
+    } else {
+        vec![crate::schema::Issue::custom(vec![crate::schema::PathSegment::from("text")], "Write a message first")]
+    }
+}
+
+/// Reply to the design agent: text, images, or both.
+#[contract(refine = message_or_image)]
 pub struct DesignMessageSend {
     #[contract(id)]
     pub review_id: String,
-    #[contract(trim, min(1, "Write a message first"), max = 20000)]
+    #[contract(trim, max = 20000, default)]
     pub text: String,
+    /// Images attached to this reply, sent to the model with it.
+    #[contract(max = MAX_ATTACHMENTS, default)]
+    pub attachments: Vec<ImageAttachmentInput>,
     #[contract(trim, min = 1)]
     pub harness: Option<String>,
     #[contract(trim, max = 200)]

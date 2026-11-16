@@ -10,6 +10,7 @@ pub mod nav;
 pub mod new_task;
 pub mod other_tabs;
 pub mod panel;
+pub mod pm_report;
 pub mod screen;
 pub mod sidebar;
 pub mod tracker_panel;

@@ -13,7 +13,7 @@ import {
   type DesignGroundingScreenCapture,
 } from "./design-grounding";
 import { EventStore } from "./store";
-import { openMemoryDb } from "../db/testing";
+import { openMemoryDb, seedAccounts } from "../db/testing";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -104,7 +104,7 @@ function collector(db: Db, overrides: { capture?: DesignGroundingScreenCapture |
 }
 
 test("grounding assembly captures screenshots at a named commit with the component, token and convention inventory", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
 
@@ -138,7 +138,7 @@ test("grounding assembly captures screenshots at a named commit with the compone
 });
 
 test("grounding is scoped to the feature and degrades to explicit missing evidence when nothing can be captured", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db, { repo: false, runtime: false });
 
@@ -186,7 +186,7 @@ test("a named state without a route is reported missing instead of screenshotted
 });
 
 test("a capture failure marks the pass provisional with the exact route that failed", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
 
@@ -213,7 +213,7 @@ test("a capture failure marks the pass provisional with the exact route that fai
 });
 
 test("a stored pack is reused so every stage cites the same commit", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
   await db.rows(
@@ -242,7 +242,7 @@ test("a stored pack is reused so every stage cites the same commit", async (t) =
 });
 
 test("the artifact carries authoritative provenance, screenshots and reuse/change/add and validates", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
   const grounding = await collector(db).collect({
@@ -309,7 +309,7 @@ test("the artifact carries authoritative provenance, screenshots and reuse/chang
 });
 
 test("a proposal cannot claim an uninventoried component or add a pattern without justification", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
   const grounding = await collector(db).collect({
@@ -392,7 +392,7 @@ test("a proposal cannot claim an uninventoried component or add a pattern withou
 });
 
 test("starting a design ticket stores the pack on the review and emits a current-state artifact", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
   await db.rows(
@@ -433,7 +433,7 @@ test("starting a design ticket stores the pack on the review and emits a current
 });
 
 test("the design worker objective carries the grounding pack and its usage contract", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
   await db.rows(
@@ -476,7 +476,7 @@ test("the design worker objective carries the grounding pack and its usage contr
 });
 
 test("a pass with no collector writes a provisional pack onto the review", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db, { repo: false, runtime: false });
   await db.rows(

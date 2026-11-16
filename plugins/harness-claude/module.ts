@@ -1,9 +1,12 @@
+import { spawn } from "node:child_process";
+import os from "node:os";
 import path from "node:path";
 import type { DetectedHarness, HarnessInstance, HarnessModel, HarnessModelCatalog, HarnessUsage, HarnessUsageWindow } from "@autopilot/contracts";
 import { runClaude } from "./adapter";
 import { claudeAmbientConfigDir, claudeAppStateFile, claudeConfigDir, claudeDefaultConfigDir, readClaudeOAuth } from "./claude-credentials";
 import { num, readJsonFile, recordOf, text } from "../../workers/runtime-agent/src/util/json";
 import { homeDir, samePath } from "../../workers/runtime-agent/src/util/paths";
+import { harnessBinary } from "../../workers/runtime-agent/src/harnesses";
 import { allowanceOf, bool, emptyUsage, fetchUsageJson, percent, percentWindow, usageError } from "../../workers/runtime-agent/src/harness-modules/usage-kit";
 import { dedupe, emptyHarnessModelCatalog, fromId, modelId, parseProviderModels, type ModelProbeDeps } from "../../workers/runtime-agent/src/harness-modules/model-kit";
 import type { WorkerHarnessModule } from "../../workers/runtime-agent/src/harness-modules/types";
@@ -137,6 +140,75 @@ export async function probeClaudeUsage(instance: HarnessInstance): Promise<Harne
   return parseClaudeUsage(result.body, credentials.subscriptionType, credentials.rateLimitTier);
 }
 
+/** Claude Code starts slower than a one-shot command: it loads its settings before it answers. */
+const CLAUDE_CLI_TIMEOUT_MS = 20_000;
+
+/** The models Claude Code itself offers for the account it is signed in to, from its `initialize` answer. */
+export function parseClaudeCliModels(payload: unknown): HarnessModel[] {
+  const rows = recordOf(payload)?.models;
+  if (!Array.isArray(rows)) return [];
+  const models: HarnessModel[] = [];
+  for (const row of rows) {
+    const entry = recordOf(row);
+    const id = modelId(entry?.value);
+    // "default" is whatever the account is configured for, which the picker already offers as the harness default.
+    if (!entry || !id || id === "default") continue;
+    const label = modelId(entry.displayName) ?? id;
+    const description = modelId(entry.description);
+    models.push(fromId(id, label, description ? { description } : {}));
+  }
+  return dedupe(models);
+}
+
+/**
+ * Ask Claude Code which models it offers, the way its own SDK does: start it
+ * in stream mode and send an `initialize` control request. No prompt is sent,
+ * so nothing is spent. Null when it does not answer (an older CLI, a crash).
+ */
+export function askClaudeCliModels(binary: string, env: NodeJS.ProcessEnv): Promise<unknown> {
+  return new Promise((resolve) => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(binary, ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"], {
+        // A scratch directory, so no project's settings, hooks or instructions are loaded for a question about the account.
+        cwd: os.tmpdir(),
+        env: { ...env, NO_COLOR: "1", CI: "1" },
+        stdio: ["pipe", "pipe", "ignore"],
+      });
+    } catch {
+      resolve(null);
+      return;
+    }
+    let buffer = "";
+    let settled = false;
+    const finish = (value: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.kill("SIGKILL");
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(null), CLAUDE_CLI_TIMEOUT_MS);
+    child.on("error", () => finish(null));
+    child.on("exit", () => finish(null));
+    child.stdout?.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString();
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.includes('"control_response"')) continue;
+        try {
+          finish(recordOf(recordOf(JSON.parse(line))?.response)?.response ?? null);
+        } catch {
+          // Not the answer; keep reading.
+        }
+      }
+    });
+    child.stdin?.on("error", () => finish(null));
+    child.stdin?.write(`${JSON.stringify({ type: "control_request", request_id: "models", request: { subtype: "initialize" } })}\n`);
+  });
+}
+
 /** Claude Code caches extra model options in its app-state file. */
 export function parseClaudeCachedModels(payload: unknown): HarnessModel[] {
   if (!payload || typeof payload !== "object") return [];
@@ -193,6 +265,19 @@ export async function probeClaudeModels(
   deps: ModelProbeDeps,
 ): Promise<HarnessModelCatalog> {
   const dir = configPath ? claudeConfigDir(configPath) : claudeAmbientConfigDir();
+  // Claude Code is the authority on what it offers this account: the same list its own
+  // model picker shows. The endpoint below returns only the account's additional
+  // options, so it is the fallback for a CLI that does not answer.
+  const ask = (deps.claudeCliModels as typeof askClaudeCliModels | undefined) ?? askClaudeCliModels;
+  const reported = parseClaudeCliModels(
+    await ask(harnessBinary(harness.id, harness.path || harness.id), {
+      ...process.env,
+      ...(configPath ? { CLAUDE_CONFIG_DIR: dir, ...claudeModule.configEnv?.(dir) } : {}),
+    }),
+  );
+  if (reported.length > 0) {
+    return { status: "ok", models: reported, stale: false, checkedAt: new Date().toISOString(), detail: null };
+  }
   // The default directory keeps its app state beside it (`~/.claude.json`);
   // variants keep it inside. Looking in the wrong place is why a valid local
   // cache was treated as "not signed in".

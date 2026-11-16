@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
 import { SUPERVISOR_ID, type SupervisorOverview } from "@autopilot/contracts";
-import { openMemoryDb } from "../db/testing";
+import { openMemoryDb, seedAccounts } from "../db/testing";
 import { registerSupervisorRoutes } from "../supervisor-routes";
 import { registerChatRoutes } from "../chat-routes";
 import { registerAuth } from "./auth";
@@ -14,7 +14,7 @@ import { SupervisorService } from "./supervisor";
 import { createChatEngine } from "./chat/create-engine";
 
 async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await db.exec(`insert into projects(id,name,slug) values('one','Atlas','atlas'),('two','Beacon','beacon'),('three','Cedar','cedar'),('four','Drift','drift');
     insert into workstreams(id,project_id,title,branch,status) values('w1','one','Atlas work','b1','blocked'),('w2','two','Beacon work','b2','failed'),('w3','three','Cedar work','b3','completed');
@@ -142,6 +142,9 @@ test("a supervisor-capable runtime answers portfolio questions without project t
   assert.deepEqual(lease.chat!.toolGrants,[]);
   assert.equal(lease.tools,null);
   assert.equal(lease.workspace.repoPath,"");
+  // It runs on a configured account, never on whatever the runtime's machine is signed in to.
+  assert.ok(lease.profile);
+  assert.equal((lease as { billing?: { mode: string } }).billing?.mode,"credits");
   assert.match(lease.task.objective,/Atlas/);
   assert.match(lease.task.objective,/Which projects need my attention/);
   const fence = {runId:lease.runId,leaseId:lease.leaseId,epoch:lease.epoch};

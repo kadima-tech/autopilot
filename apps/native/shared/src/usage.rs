@@ -441,7 +441,8 @@ mod tests {
             Some(None),
             Some("claude/default"),
         );
-        assert_eq!(ambient.label, "Claude Code · ambient config");
+        // A run from before accounts were required names only its harness.
+        assert_eq!(ambient.label, "Claude Code");
         assert_eq!(
             ambient.model, None,
             "the default sentinel is not a model name"

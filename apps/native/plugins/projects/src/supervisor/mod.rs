@@ -1,5 +1,7 @@
-//! The G2-selected supervisor detail panel. The chat entity, inspected source
-//! and dispatch binding survive all three tabs and project drill-downs.
+//! The Head of Product, on the Projects screen: its conversation first, with
+//! Project overview and Delegations as detail tabs. The chat entity,
+//! inspected source and dispatch binding survive all three tabs and project
+//! drill-downs.
 mod backend;
 
 use autopilot_kit::cards::{card, dim, hint, row, title};
@@ -70,7 +72,8 @@ impl SupervisorScreen {
         })
         .detach();
         let chat = chat_view(source, widgets, links, cx);
-        chat.update(cx, |chat, cx| chat.set_transcript(Transcript::Hidden, cx));
+        // Conversation first; a detail tab replaces it only when chosen.
+        chat.update(cx, |chat, cx| chat.set_transcript(Transcript::Full, cx));
         cx.observe(&chat, |_, _, cx| cx.notify()).detach();
         cx.spawn(async move |this, cx| loop {
             cx.background_executor()
@@ -86,7 +89,7 @@ impl SupervisorScreen {
             chat,
             routing,
             overview: None,
-            tab: 1,
+            tab: 0,
             tab_focus: std::array::from_fn(|_| cx.focus_handle()),
             selected: None,
             loading: false,

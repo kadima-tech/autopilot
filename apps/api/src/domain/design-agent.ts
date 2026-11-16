@@ -2,16 +2,18 @@ import path from "node:path";
 import { CHAT_AGENT_STREAM_TYPES, projectHarnessAccount, projectHarnessPolicy, type ChatStoredEvent, type ControlToWorker, type DesignQuestion, type WorkerToControl, leaseChat } from "@autopilot/contracts";
 import { parseHarnessQuestions } from "./design-artifact-errors";
 import type { Db } from "../db";
+import { configuredAccounts } from "./accounts";
 import { checkHarnessAccess } from "./chat/harness-resolver";
 import { HARNESS_SPECS } from "./chat/specs";
 import { newId } from "./ids";
-import { ActiveTurns, DESIGN_TURN_COLUMNS, claimTurn, expiredTurns, fenceTurn, finishTurn, queuedTurns, runningTurns } from "./chat/turn-store";
+import { ActiveTurns, DESIGN_TURN_COLUMNS, claimTurn, expiredTurns, fenceTurn, finishTurn, noteWaiting, queuedTurns, runningTurns } from "./chat/turn-store";
 import { profilePayload } from "./harness-profiles";
-import { credentialHasCapacity, leaseCredentialFor, withCredentialSlot } from "./harness-credentials";
+import { credentialUnavailableReason, leaseCredentialFor } from "./harness-credentials";
 import { billChatTurn } from "./credential-broker";
 import { effectiveConfiguration } from "./app-settings";
 import { recordDesignQuestions, runDesignStage, type DesignStageExecution, type DesignStageRequest } from "./design-review";
 import type { EventStore } from "./store";
+import { attachmentPayloadsForTurn } from "./attachments";
 
 const DESIGN = ["design"] as const;
 
@@ -45,13 +47,13 @@ export class DesignAgentService {
         [turnId, request.reviewId, request.harness, String(request.model ?? ""), request.profileId ?? null,
           JSON.stringify({ stage: request.stage, request, notes: request.notes ?? "" })],
       );
-      if (notes) {
+      if (notes || request.attachments.length) {
         storedMessages.push(
           await this.store.appendChat(
             { surface: "design", id: request.reviewId },
             turnId,
             "user.message",
-            { text: notes },
+            { text: notes, attachments: request.attachments },
             { db },
           ),
         );
@@ -83,6 +85,7 @@ export class DesignAgentService {
         policy,
         { adapter: job.harness, profileId: job.profile_id ? String(job.profile_id) : projectHarnessAccount(policy, job.harness) },
         (id) => profilePayload(this.db, id),
+        await configuredAccounts(this.db),
       );
       if ("error" in account) {
         await this.fail(job.id, account.error);
@@ -90,13 +93,17 @@ export class DesignAgentService {
       }
       const { profile, profileId } = account;
       const delivered = await leaseCredentialFor(this.db, runtimeId, profileId);
-      if (!delivered.ok) continue;
+      if (!delivered.ok) {
+        const reason = credentialUnavailableReason(delivered.error);
+        await noteWaiting(this.db, job.id, reason, async () =>
+          this.store.publishChat([
+            await this.store.appendChat({ surface: "design", id: job.review_id }, job.id, "turn.status", { status: "queued", waiting: reason }),
+          ]),
+        );
+        continue;
+      }
       const leaseId = newId("designlease");
-      // Design shares the account window with every other surface.
-      const claimed = await withCredentialSlot(profileId, async () => {
-        if (profileId && !(await credentialHasCapacity(this.db, profileId))) return null;
-        return await claimTurn(this.db, job.id, runtimeId, leaseId, { progress: "Designing…" });
-      });
+      const claimed = await claimTurn(this.db, job.id, runtimeId, leaseId, { progress: "Designing…" });
       if (!claimed) continue;
       this.active.set(job.id, runtimeId);
       try {
@@ -115,6 +122,7 @@ export class DesignAgentService {
           continue;
         }
         this.changed();
+        const attachments = await attachmentPayloadsForTurn(this.db, "design", String(job.review_id), String(job.id));
         return {
           type: "lease", purpose: "design", chat: leaseChat("design"), runId: job.id, workstreamId: job.review_id,
           leaseId, epoch: Number(claimed.epoch), adapter: job.harness, model: String(object(job.request).model ?? ""),
@@ -122,7 +130,7 @@ export class DesignAgentService {
           billing: billed.billing,
           ...(billed.broker ? { broker: billed.broker } : {}),
           resumeSessionId: null,
-          task: { title: `Design: ${job.stage}`, objective: object(job.request).objective, risk: "low" },
+          task: { title: `Design: ${job.stage}`, objective: object(job.request).objective, risk: "low", attachments },
           workspace: { path: path.resolve(this.dataDir, "design", job.review_id, job.id), branch: "", baseBranch: "", baseRef: "", repoPath: "" },
         };
       } catch (err) {

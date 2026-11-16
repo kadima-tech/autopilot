@@ -1,17 +1,18 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { CHAT_AGENT_STREAM_TYPES, chatDelivery, chatEntriesFromEvents, deliveryNote, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, withDesignDecision, wrapPlanningContext, PM_REPORT_EVENT, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type ChatDelivery, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, leaseChat } from "@autopilot/contracts";
+import { CHAT_AGENT_STREAM_TYPES, chatDelivery, chatEntriesFromEvents, deliveryNote, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, ImageAttachmentInput, MAX_ATTACHMENTS, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, withDesignDecision, wrapPlanningContext, PM_REPORT_EVENT, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type ChatDelivery, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, leaseChat } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandService } from "./commands";
 import type { EventStore } from "./store";
 import { newId } from "./ids";
-import { ActiveTurns, claimTurn, expiredTurns, fenceTurn, finishTurn, queuedTurns, runningTurns } from "./chat/turn-store";
+import { ActiveTurns, claimTurn, expiredTurns, fenceTurn, finishTurn, noteWaiting, queuedTurns, runningTurns } from "./chat/turn-store";
 import { profilePayload } from "./harness-profiles";
-import { credentialHasCapacity, leaseCredentialFor, withCredentialSlot } from "./harness-credentials";
+import { credentialUnavailableReason, leaseCredentialFor } from "./harness-credentials";
 import { billChatTurn } from "./credential-broker";
 import { effectiveConfiguration } from "./app-settings";
+import { configuredAccounts } from "./accounts";
 import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/harness-resolver";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { loadHarnessFallbackOrder } from "./app-settings";
@@ -33,6 +34,7 @@ import { createConfigurationRequest } from "./configuration";
 import type { MemoryService } from "./memory";
 import { MemoryToolSchema, type MemorySelection } from "@autopilot/contracts";
 import { checkToolAccess, leaseHasPinnedTools, pinLeaseTools, resolveLeaseToolGrants } from "./tools";
+import { attachmentPayloadsForTurn, attachmentRefs, insertAttachments, prepareAttachments } from "./attachments";
 
 type Row = Record<string, any>;
 const object = (v: any) => typeof v === "string" ? JSON.parse(v) : v ?? {};
@@ -51,12 +53,17 @@ function contextReadError(err: unknown): Error {
  * are recorded on the turn, which keeps the retry auditable.
  */
 export const messageSchema = z.object({
-  text: z.string().trim().min(1).max(30000),
+  text: z.string().trim().max(30000).default(""),
+  /** Images attached to this reply; a message may be image-only. */
+  attachments: z.array(ImageAttachmentInput).max(MAX_ATTACHMENTS).default([]),
   requestId: keySchema,
   adapter: z.string().trim().min(1).max(80).optional(),
   model: z.string().trim().min(1).max(160).optional(),
   /** An imported account of `adapter`; the project's assigned account when omitted. */
   profileId: z.string().trim().min(1).max(200).optional(),
+}).refine((value) => value.text.length > 0 || value.attachments.length > 0, {
+  message: "Write a message first",
+  path: ["text"],
 });
 export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan", "refine", "note", "memory", "config"]), input: z.unknown().optional() });
 /**
@@ -674,6 +681,9 @@ export class PlanningService {
     }
     const existing = await this.db.one<Row>(`select id from chat_turns where conversation_id=$1 and request_key=$2`,[id,body.requestId]);
     if (existing) return {turnId:existing.id};
+    const prepared = prepareAttachments(body.attachments);
+    const attachments = attachmentRefs(prepared);
+    if (!body.text && attachments.length === 0) throw new Error("Write a message first");
     const config = await this.settings(c.project_id);
     const project = await this.db.one<Row>(`select configuration from projects where id=$1`,[c.project_id]);
     const policy = projectHarnessPolicy(await effectiveConfiguration(this.db, project!.configuration));
@@ -681,16 +691,17 @@ export class PlanningService {
     // A per-turn harness wins over the project setting. An explicitly chosen
     // harness must be usable; silently routing it elsewhere would make the
     // failed-model retry a lie.
+    const accounts = await configuredAccounts(this.db);
     const resolved = resolveHarness(
       withFallbackOrder(HARNESS_SPECS.planning, await loadHarnessFallbackOrder(this.db)),
       policy,
       { adapter: body.adapter, model: body.model, surface: { adapter: config.adapter, model: config.model } },
-      harnessAvailability(runtimes),
+      harnessAvailability(runtimes, accounts),
     );
     if ("error" in resolved) throw new Error(resolved.error);
     const { adapter } = resolved;
     if (body.profileId && body.adapter !== adapter) throw new Error("Choose the harness for this account before sending.");
-    const access = await checkHarnessAccess(HARNESS_SPECS.planning, policy, { adapter, profileId: body.profileId ?? projectHarnessAccount(policy, adapter) }, (profileId) => profilePayload(this.db, profileId));
+    const access = await checkHarnessAccess(HARNESS_SPECS.planning, policy, { adapter, profileId: body.profileId ?? projectHarnessAccount(policy, adapter) }, (profileId) => profilePayload(this.db, profileId), accounts);
     if ("error" in access) throw new Error(access.error);
     const model = resolved.model ?? "";
     const turnId = newId("pturn");
@@ -705,7 +716,8 @@ export class PlanningService {
         if (duplicate) { queuedId = duplicate.id; return; }
         throw new Error("The PM is still responding. Wait or stop this turn before sending another message.");
       }
-      await this.event(c,turnId,"user.message",{text:body.text,...(options.delivery?{delivery:options.delivery}:{})},db);
+      await insertAttachments(db, prepared, {});
+      await this.event(c,turnId,"user.message",{text:body.text,attachments,...(options.delivery?{delivery:options.delivery}:{})},db);
       await this.event(c,turnId,"turn.status",{status:"queued"},db);
     }).catch(async err=>{if(await this.db.one(`select id from chat_turns where conversation_id=$1 and status in ('queued','running')`,[id]))throw new Error("The PM is still responding. Wait or stop this turn before sending another message.");throw err;});
     this.changed(c.project_id,id);
@@ -761,23 +773,19 @@ export class PlanningService {
       const projectRow=await this.db.one<Row>(`select configuration from projects where id=$1`,[c.project_id]);
       const projectConfiguration=await effectiveConfiguration(this.db,projectRow?.configuration);
       const policy=projectHarnessPolicy(projectConfiguration);
-      const account=await checkHarnessAccess(HARNESS_SPECS.planning,policy,{adapter:t.adapter,profileId:t.profile_id?String(t.profile_id):projectHarnessAccount(policy,t.adapter)},id=>profilePayload(this.db,id));
+      const account=await checkHarnessAccess(HARNESS_SPECS.planning,policy,{adapter:t.adapter,profileId:t.profile_id?String(t.profile_id):projectHarnessAccount(policy,t.adapter)},id=>profilePayload(this.db,id),await configuredAccounts(this.db));
       if("error" in account){const failure=new Error(account.error);await this.finish(t.id,"failed","",String(failure));throw failure;}
       const {profile,profileId}=account;
       const delivered=await leaseCredentialFor(this.db,runtimeId,profileId);
-      if(!delivered.ok)continue;
+      if(!delivered.ok){const reason=credentialUnavailableReason(delivered.error);await noteWaiting(this.db,t.id,reason,()=>this.event(c,t.id,"turn.status",{status:"queued",waiting:reason}));continue;}
       const leaseId = newId("please"), token = randomBytes(32).toString("hex");
-      // A planning turn consumes the same provider window as a workstream run
-      // on that credential. Check and claim under one lock so two runtimes
-      // cannot both take the single slot.
-      const claimed = await withCredentialSlot(profileId, async () => {
-        if (profileId && !(await credentialHasCapacity(this.db, profileId))) return null;
-        return await claimTurn(this.db, t.id, runtimeId, leaseId, { token });
-      });
+      const claimed = await claimTurn(this.db, t.id, runtimeId, leaseId, { token });
       if (!claimed) continue;
       this.active.set(t.id,runtimeId);
       try {
-        const transcript = (await this.transcript(planningChatRef(String(c.id), c.kind), { limit: 80, types: ["user.message","agent.message","action.proposed","action.result"] })).reverse().map(e=>({type:e.type,payload:e.payload}));
+        const chatRef = planningChatRef(String(c.id), c.kind);
+        const transcript = (await this.transcript(chatRef, { limit: 80, types: ["user.message","agent.message","action.proposed","action.result"] })).reverse().map(e=>({type:e.type,payload:e.payload}));
+        const attachments = await attachmentPayloadsForTurn(this.db, chatRef.surface, String(c.id), String(t.id));
         const memory = await this.selectMemoryForTurn(c.project_id, t.id, transcript);
         const snapshot = await this.context(c.project_id, memory ?? undefined);
         const breakout = c.kind === "breakout" ? await this.breakoutForConversation(String(c.id)) : null;
@@ -810,8 +818,8 @@ export class PlanningService {
           billing:billed.billing,...(billed.broker?{broker:billed.broker}:{}),resumeSessionId:null,
           tools,
           task:breakout
-            ? {title:`Breakout: ${breakout.title}`,risk:"low",objective:breakoutObjective(breakout,String(parent?.title??"Project manager"),snapshot,transcript)}
-            : {title:`Project manager: ${snapshot.project.name}`,risk:"low",objective:planningObjective(snapshot,transcript)},
+            ? {title:`Breakout: ${breakout.title}`,risk:"low",objective:breakoutObjective(breakout,String(parent?.title??"Project manager"),snapshot,transcript),attachments}
+            : {title:`Project manager: ${snapshot.project.name}`,risk:"low",objective:planningObjective(snapshot,transcript),attachments},
           workspace:{path:path.resolve(this.dataDir,breakout?"breakouts":"planning",c.id,t.id),branch:"",baseBranch:"",baseRef:"",repoPath:""}};
       } catch(err) {await this.finish(t.id,"failed","",String(err));throw err;}
     }

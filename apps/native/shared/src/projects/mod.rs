@@ -14,6 +14,7 @@ pub mod integrations;
 pub mod mcp;
 pub mod new_design;
 pub mod new_task;
+pub mod sections;
 pub mod tools;
 
 use crate::api::{Project, Repository, Workstream};
@@ -224,7 +225,8 @@ pub fn card_repositories(project: &Project) -> (&[Repository], usize) {
 /* Project page                                                          */
 /* -------------------------------------------------------------------- */
 
-/// The web's project tabs, in its order.
+/// The project page's tabs, by the keys layouts and state files use.
+/// Where each one is shown is [`sections`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DetailTab {
     #[default]
@@ -259,11 +261,11 @@ impl DetailTab {
             DetailTab::Overview => "Overview",
             DetailTab::Environments => "Environments",
             DetailTab::Design => "Design",
-            DetailTab::Routing => "Routing",
+            DetailTab::Routing => "Model routing",
             DetailTab::Repositories => "Repositories",
             DetailTab::Harnesses => "Harnesses",
             DetailTab::Integrations => "Integrations",
-            DetailTab::Agents => "Agents",
+            DetailTab::Agents => "Agents & tools",
             DetailTab::Rules => "Rules",
             DetailTab::Skills => "Skills",
         }
@@ -564,11 +566,11 @@ mod tests {
                 "Overview",
                 "Environments",
                 "Design",
-                "Routing",
+                "Model routing",
                 "Repositories",
                 "Harnesses",
                 "Integrations",
-                "Agents",
+                "Agents & tools",
                 "Rules",
                 "Skills"
             ]

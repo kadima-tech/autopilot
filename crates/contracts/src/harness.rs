@@ -238,6 +238,9 @@ pub struct HarnessProfile {
     pub credential_status: Option<HarnessCredentialStatus>,
     #[contract(optional)]
     pub credential_detail: Option<Option<String>>,
+    /// What kind of account this is and whether it is usable.
+    #[contract(optional)]
+    pub account: Option<crate::accounts::AccountState>,
     pub created_at: String,
 }
 
@@ -250,7 +253,12 @@ pub struct HarnessView {
     pub runtime_id: Option<String>,
     pub config_candidates: Vec<HarnessConfigCandidate>,
     pub profiles: Vec<HarnessProfile>,
+    /// The configured accounts a run can use, with usage where a machine reported it.
     pub instances: Vec<HarnessInstance>,
+    /// Sign-ins and config folders found that are not configured accounts:
+    /// candidates to set up, never offered for a run.
+    #[contract(optional)]
+    pub found: Option<Vec<HarnessInstance>>,
     /// Fields this harness accepts, common + specific.
     pub settings_fields: Vec<HarnessSettingField>,
     #[contract(optional)]

@@ -209,6 +209,9 @@ pub struct ChatTurnState {
     #[contract(optional)]
     pub profile_id: Option<Option<String>>,
     pub error: Option<String>,
+    /// Why a queued turn has not started, in a sentence, when the control plane knows.
+    #[contract(optional)]
+    pub waiting: Option<Option<String>>,
 }
 
 #[view]
@@ -314,6 +317,8 @@ pub enum ChatPendingStatus {
 pub struct ChatPendingMessage {
     pub id: String,
     pub text: String,
+    /// Images carried with this message while it waits.
+    pub attachments: Vec<crate::attachments::AttachmentRef>,
     pub mode: ChatDeliveryMode,
     pub status: ChatPendingStatus,
     pub error: Option<String>,
@@ -976,7 +981,7 @@ impl ChatProjection for PlanningProjection {
         let p = &row.payload;
         match row.kind.as_str() {
             "user.message" => {
-                let mut entry = text_entry(row, ChatRole::User, s(p.get("text")), None);
+                let mut entry = text_entry(row, ChatRole::User, s(p.get("text")), p.get("attachments"));
                 entry.delivery = chat_delivery(Some(p));
                 vec![entry]
             }
@@ -1310,7 +1315,7 @@ impl ChatProjection for DesignStreamProjection {
     fn entries(&self, row: &ChatEventRow, _state: &()) -> Vec<ChatEntry> {
         let p = &row.payload;
         match row.kind.as_str() {
-            "user.message" => vec![text_entry(row, ChatRole::User, s(p.get("text")), None)],
+            "user.message" => vec![text_entry(row, ChatRole::User, s(p.get("text")), p.get("attachments"))],
             "agent.message" => vec![text_entry(row, ChatRole::Agent, s(p.get("text")), None)],
             "agent.thinking" => vec![thinking_entry(row)],
             "tool.call" => vec![widget_entry(row, ChatRole::Agent, WidgetKind::ToolCall, payload_value(row), None)],

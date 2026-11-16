@@ -956,6 +956,10 @@ pub struct RuntimeView {
     pub created_at: String,
     pub capabilities: Map<String, Value>,
     pub active_runs: i64,
+    /// How many agents this computer runs at once: runs, PM turns and design stages together.
+    pub max_concurrent: i64,
+    /// The limit set for it in the app; null when it follows the worker or the default.
+    pub max_concurrent_setting: Option<i64>,
     pub public_key: Option<String>,
     pub fingerprint: Option<String>,
     pub approval_state: RuntimeApprovalState,

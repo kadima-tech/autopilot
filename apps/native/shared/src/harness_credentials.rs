@@ -53,6 +53,44 @@ impl CredentialSpec {
 }
 
 /* ------------------------------------------------------------------ */
+/* Settings input                                                      */
+/* ------------------------------------------------------------------ */
+
+/// The limits offered for how many agents a computer runs at once.
+pub const AGENT_LIMITS: [i64; 10] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32];
+
+/// The choices for one computer's limit: "follow the default" first, then
+/// [`AGENT_LIMITS`], plus the current setting when it is not one of them.
+/// Returns the labels, the value each stands for, and the one selected.
+pub fn agent_limit_choices(setting: Option<i64>, effective: i64) -> (Vec<String>, Vec<Option<i64>>, usize) {
+    let mut values: Vec<Option<i64>> = vec![None];
+    values.extend(AGENT_LIMITS.iter().copied().map(Some));
+    if let Some(custom) = setting.filter(|value| !AGENT_LIMITS.contains(value)) {
+        values.push(Some(custom));
+        values[1..].sort();
+    }
+    let labels = values
+        .iter()
+        .map(|value| match value {
+            // Without a setting the effective limit is the default in force.
+            None if setting.is_none() && effective > 0 => format!("Default ({effective})"),
+            None => "Default".to_owned(),
+            Some(limit) => limit.to_string(),
+        })
+        .collect();
+    let selected = values.iter().position(|value| *value == setting).unwrap_or(0);
+    (labels, values, selected)
+}
+
+/// A pasted token or key as it should be stored. Copying one a terminal
+/// wrapped over several lines brings its line breaks and indentation along,
+/// and a credential stored with them is rejected by the vendor. No token or
+/// key contains white space, so all of it is removed.
+pub fn pasted_secret(value: &str) -> String {
+    value.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/* ------------------------------------------------------------------ */
 /* Vault-key rotation                                                  */
 /* ------------------------------------------------------------------ */
 
@@ -175,6 +213,33 @@ mod tests {
             "../../../../packages/contracts/src/harness-credentials.vectors.json"
         ))
         .expect("the shared credential vectors parse")
+    }
+
+    #[test]
+    fn a_computers_limit_is_the_default_or_one_of_the_offered_numbers() {
+        let (labels, values, selected) = agent_limit_choices(None, 4);
+        assert_eq!(labels[0], "Default (4)");
+        assert_eq!(values[0], None);
+        assert_eq!(selected, 0);
+        assert_eq!(values.len(), AGENT_LIMITS.len() + 1);
+
+        let (labels, values, selected) = agent_limit_choices(Some(8), 8);
+        assert_eq!(labels[0], "Default");
+        assert_eq!(values[selected], Some(8));
+
+        // A limit set some other way is still shown, in order.
+        let (labels, values, selected) = agent_limit_choices(Some(5), 5);
+        assert_eq!(values[selected], Some(5));
+        assert_eq!(labels[selected], "5");
+        assert_eq!(values[selected - 1], Some(4));
+        assert_eq!(values[selected + 1], Some(6));
+    }
+
+    #[test]
+    fn a_pasted_token_loses_the_line_breaks_a_terminal_added() {
+        assert_eq!(pasted_secret("  sk-ant-oat01-AbC\n  dEf_123\r\n  xyz \n"), "sk-ant-oat01-AbCdEf_123xyz");
+        assert_eq!(pasted_secret("sk-live-1"), "sk-live-1");
+        assert_eq!(pasted_secret(" \n"), "");
     }
 
     #[test]

@@ -635,19 +635,6 @@ export async function leaseCredentialFor(
 }
 
 /**
- * How many runs one credential may have in flight.
- *
- * Several runtimes sharing a credential consume one provider window, so the
- * default is one. The control plane cannot see the provider's remaining
- * allowance from the lease alone; serialising the account is the safe default,
- * and an operator can raise it once the provider's window is known.
- */
-export function maxRunsPerCredential(): number {
-  const configured = Number(process.env.AUTOPILOT_MAX_RUNS_PER_CREDENTIAL);
-  return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 1;
-}
-
-/**
  * The stable key for the unit an allowance belongs to.
  *
  * A profile is the credential the API stores, so every runtime that runs that
@@ -658,64 +645,9 @@ export function credentialKeyForProfile(profileId: string | null | undefined): s
   return profileId ? `credential:${profileId}` : null;
 }
 
-/**
- * In-process mutex per credential, so the capacity check and the claim that
- * fills the slot cannot interleave between two runtimes.
- *
- * The control plane is one process today (one replica, `stop-first`), which is
- * the same scope as its in-memory lease table. A future multi-process control
- * plane needs the same reservation in the database; until then this closes the
- * async gap between `credentialHasCapacity` and `grant`.
- */
-const credentialSlotLocks = new Map<string, Promise<void>>();
-
-export async function withCredentialSlot<T>(
-  profileId: string | null,
-  work: () => Promise<T>,
-): Promise<T> {
-  const key = credentialKeyForProfile(profileId);
-  if (!key) return work();
-  const previous = credentialSlotLocks.get(key) ?? Promise.resolve();
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const queued = previous.then(() => gate);
-  credentialSlotLocks.set(key, queued);
-  await previous;
-  try {
-    return await work();
-  } finally {
-    release();
-    if (credentialSlotLocks.get(key) === queued) credentialSlotLocks.delete(key);
-  }
-}
-
-/**
- * Whether this credential has a free in-flight slot.
- *
- * Workstream runs and chat turns (planning/design) share the same account
- * window, so both are counted. Passing the caller's own id keeps a turn from
- * blocking itself after it was claimed.
- */
-export async function credentialHasCapacity(
-  db: Db,
-  profileId: string,
-  except: { runId?: string; turnId?: string } = {},
-): Promise<boolean> {
-  const attached = await db.one<Row>(`select 1 as present from harness_credentials where profile_id = $1 limit 1`, [profileId]);
-  if (!attached) return true;
-  const runs = await db.one<Row>(
-    `select count(*)::int as active from runs
-      where profile_id = $1 and id <> $2 and status in ('leased','running')`,
-    [profileId, except.runId ?? ""],
-  );
-  const turns = await db.one<Row>(
-    `select count(*)::int as active from chat_turns
-      where profile_id = $1 and id <> $2 and status = 'running'`,
-    [profileId, except.turnId ?? ""],
-  );
-  return Number(runs?.active ?? 0) + Number(turns?.active ?? 0) < maxRunsPerCredential();
+/** Why a turn is waiting for a computer that can use its account, as the chat shows it. */
+export function credentialUnavailableReason(detail: string): string {
+  return `Waiting for a computer that can open this account's credential (${detail}).`;
 }
 
 /** Credential metadata for the harness views, grouped by profile. */

@@ -79,6 +79,7 @@ fn pending(id: &str, body: &str, mode: DeliveryMode, status: &str, error: Option
     PendingMessage {
         id: id.into(),
         text: body.into(),
+        attachments: Vec::new(),
         mode,
         status: status.into(),
         error: error.map(str::to_owned),

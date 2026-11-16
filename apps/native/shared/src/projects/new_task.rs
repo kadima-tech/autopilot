@@ -197,7 +197,8 @@ pub fn created_workstream(result: Option<&Value>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{HarnessInstance, HarnessModel, HarnessProfile, HarnessUsage, ModelCatalog};
+    use crate::api::{HarnessInstance, HarnessModel, HarnessUsage, ModelCatalog};
+    use crate::harness::instances::tests::account;
     use crate::harness::{InstanceChoice, HARNESS_DEFAULT_MODEL};
 
     fn harness(adapter: &str, profiles: &[&str]) -> Harness {
@@ -220,13 +221,7 @@ mod tests {
                 .collect(),
             profiles: profiles
                 .iter()
-                .map(|p| HarnessProfile {
-                    id: (*p).into(),
-                    name: format!("{p} account"),
-                    file_count: 3,
-                    credentials: Vec::new(),
-                    ..Default::default()
-                })
+                .map(|p| account(p, &format!("{p} account")))
                 .collect(),
             models: Some(ModelCatalog {
                 status: "ok".into(),
@@ -354,7 +349,7 @@ mod tests {
 
     #[test]
     fn an_unsupported_model_blocks_the_start() {
-        let fleet = vec![harness("claude", &[])];
+        let fleet = vec![harness("claude", &["work"])];
         let projects = vec![project(
             "a",
             json!({ "defaultHarness": "claude", "harnessModels": { "claude": "sonnet-3" } }),
@@ -429,11 +424,11 @@ mod tests {
             .unwrap();
         assert_eq!(explicit["model"], "default");
 
+        // A harness named without an account is not a choice any more.
         selection.choose(InstanceChoice::Instance("claude".into()), &ctx);
-        let ambient = resolved
+        assert!(resolved
             .payload("T", "", Risk::Low, &[], &selection, &ctx)
-            .unwrap();
-        assert!(ambient.get("profileId").is_none());
+            .is_err());
 
         selection.choose(InstanceChoice::Scripted, &ctx);
         let scripted = resolved

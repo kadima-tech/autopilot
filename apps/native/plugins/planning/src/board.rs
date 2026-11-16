@@ -7,6 +7,7 @@
 
 mod card;
 mod column;
+mod detail;
 mod drag;
 mod toolbar;
 
@@ -49,6 +50,9 @@ pub struct BoardState {
     notice: Option<String>,
     /// The card a task reference opened.
     focused: Option<String>,
+    /// The task whose details page is open.
+    open: Option<String>,
+    runs_expanded: bool,
     /// Each column's virtualized card list, by status.
     lists: RefCell<HashMap<&'static str, KeyedList>>,
 }
@@ -102,6 +106,8 @@ impl BoardState {
             error: None,
             notice: None,
             focused: None,
+            open: None,
+            runs_expanded: false,
             lists: RefCell::default(),
         }
     }
@@ -226,6 +232,9 @@ impl PlanningScreen {
                 }))
                 .into_any_element();
         };
+        if let Some(id) = self.board.open.clone() {
+            return self.render_task_detail(&id, cx);
+        }
         let filters = self.board.filters.clone();
         let view = board_view(tasks, &project, &self.project_name(), &filters);
         let banners = self

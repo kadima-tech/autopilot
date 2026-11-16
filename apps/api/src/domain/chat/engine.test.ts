@@ -3,7 +3,7 @@ import test from "node:test";
 import Fastify from "fastify";
 import type { ChatRef } from "@autopilot/contracts";
 import { registerChatRoutes } from "../../chat-routes";
-import { openMemoryDb } from "../../db/testing";
+import { openMemoryDb, seedAccounts } from "../../db/testing";
 import { registerPlanningRoutes } from "../../planning-routes";
 import { registerRoutes } from "../../routes";
 import { CommandService } from "../commands";
@@ -16,7 +16,7 @@ import { ChatError } from "./engine";
 type Row = Record<string, any>;
 
 async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   await db.exec(`
     insert into projects (id, name, slug) values ('p1', 'One', 'one');
     insert into runtimes (id, name, token, status, capabilities)
@@ -145,7 +145,7 @@ test("design: a busy review refuses a reply, stop cancels the stage without bloc
 
   await assert.rejects(f.engine.decide(ref, { widget: "design.gate", targetId: "nope", decision: "approved" }), /not found/);
   await assert.rejects(f.engine.decide(ref, { widget: "approval", targetId: "x", decision: "approved" }), /no approval decisions/);
-  await assert.rejects(f.engine.send(ref, { text: "x", requestKey: "img", attachments: [{}] }), /attachments/);
+  await assert.rejects(f.engine.send(ref, { text: "x", requestKey: "img", attachments: [{}] }), /not a supported image type/);
   const view = await f.engine.view(ref);
   assert.equal(view.turn?.status, "cancelled");
   assert.equal(view.spec.output?.file, "design-artifact.json");

@@ -212,6 +212,14 @@ impl PendingTray {
                     ),
             )
             .child(body)
+            .when_some(message.attachment_line(), |el, line| {
+                el.child(
+                    div()
+                        .text_size(text::small())
+                        .text_color(color(base.dim))
+                        .child(line),
+                )
+            })
             .child(
                 div()
                     .flex()

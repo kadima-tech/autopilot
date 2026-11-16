@@ -18,6 +18,20 @@ pub enum AccountStatus {
     NoCredential,
 }
 
+/// What kind of account a profile is and whether it can be used, as far as the control plane knows.
+#[view]
+pub struct AccountState {
+    pub kind: AccountKind,
+    pub status: AccountStatus,
+}
+
+/// Whether an account is configured: a credential stored through its harness,
+/// in working order. Only a configured account is offered for a run; a config
+/// found on one computer is a candidate to set up, not an account.
+pub fn is_configured_account(account: Option<&AccountState>) -> bool {
+    account.is_some_and(|account| account.kind != AccountKind::Local && account.status == AccountStatus::Ready)
+}
+
 /// A harness profile plus the credential it runs with.
 #[view]
 pub struct AccountView {
