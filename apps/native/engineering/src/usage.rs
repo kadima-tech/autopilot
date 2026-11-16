@@ -11,7 +11,7 @@ use autopilot_kit::screen::{self, section_head};
 use crate::shell::status_bar::HarnessSegment;
 use autopilot_shared::api::{ApiClient, Harness, UsageReport};
 use autopilot_shared::harness::shared_usage_groups;
-use autopilot_shared::present::{self, harness_tone, now_seconds, plural};
+use autopilot_shared::present::{self, harness_tone, now_seconds, plural, Tone};
 use autopilot_shared::usage::{self, ActiveHarness};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
@@ -752,9 +752,9 @@ pub fn harness_segment(harnesses: &[Harness], active: &ActiveHarness) -> Harness
     let status = active.status(harnesses);
     let allowance = active.allowance(harnesses);
     let (summary, tone, stale) = match &allowance {
-        Some(allowance) => (allowance.summary.clone(), allowance.tone.into(), allowance.stale),
-        None if active.adapter.is_none() => ("every account".to_owned(), DotTone::Idle, false),
-        None => ("usage not reported".to_owned(), DotTone::Idle, false),
+        Some(allowance) => (allowance.summary.clone(), allowance.tone, allowance.stale),
+        None if active.adapter.is_none() => ("every account".to_owned(), Tone::Faint, false),
+        None => ("usage not reported".to_owned(), Tone::Faint, false),
     };
     HarnessSegment {
         label: status.label,

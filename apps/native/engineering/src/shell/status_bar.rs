@@ -8,6 +8,7 @@
 //! and the Help menu, the event cursor is not shown at all, and the control
 //! plane's origin is in the connection tooltip.
 
+use autopilot_shared::present::Tone;
 use autopilot_shared::usage::HarnessHealth;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{tooltip, DotTone, StatusDot};
@@ -28,7 +29,7 @@ pub struct HarnessSegment {
     /// The active instance's plan and daily/weekly meters, or a plain
     /// statement that it reported none.
     pub allowance: String,
-    pub allowance_tone: DotTone,
+    pub allowance_tone: Tone,
     pub stale: bool,
 }
 
@@ -48,16 +49,6 @@ impl HarnessSegment {
     /// Healthy is the default, so only a problem needs a word beside the dot.
     fn health_word(&self) -> Option<&'static str> {
         (self.health != HarnessHealth::Healthy).then(|| self.health.label())
-    }
-
-    fn allowance_color(&self) -> u32 {
-        let base = theme().base;
-        match self.allowance_tone {
-            DotTone::Live => base.green,
-            DotTone::Warning => base.amber,
-            DotTone::Error => base.red,
-            DotTone::Idle | DotTone::Accent => base.dim,
-        }
     }
 
     fn tooltip(&self) -> String {
@@ -169,7 +160,7 @@ impl RenderOnce for StatusBar {
             let (text_, allowance, allowance_color, stale) = (
                 harness.text(),
                 harness.allowance.clone(),
-                harness.allowance_color(),
+                theme().tone(harness.allowance_tone),
                 harness.stale,
             );
             let trigger = div()
@@ -289,7 +280,7 @@ mod tests {
             health: HarnessHealth::Healthy,
             detail: "v2.1 · 2 accounts".to_owned(),
             allowance: "Claude Max · 5h 42% · wk 12%".to_owned(),
-            allowance_tone: DotTone::Live,
+            allowance_tone: Tone::Green,
             stale: false,
         }
     }
@@ -320,7 +311,7 @@ mod tests {
     fn a_stale_reading_is_marked_in_the_line_and_the_tooltip() {
         let mut segment = segment();
         segment.stale = true;
-        segment.allowance_tone = DotTone::Warning;
+        segment.allowance_tone = Tone::Amber;
         assert!(segment.tooltip().contains("stale"));
     }
 
