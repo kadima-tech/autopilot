@@ -172,9 +172,13 @@ export async function unmergedPaths(worktree: string): Promise<UnmergedPath[]> {
   return [...byPath.values()].sort((left, right) => left.path.localeCompare(right.path));
 }
 
-/** A real unresolved conflict still has a marker line; a resolved file does not. */
+/**
+ * A real unresolved conflict has an opening and a closing marker line. A lone
+ * `=======` (a Markdown heading underline, say) is ordinary content, and
+ * treating it as a conflict made a correctly resolved file abort the merge.
+ */
 export function hasConflictMarkers(text: string): boolean {
-  return /^(?:<{7}(?: .*)?|={7}|\|{7}(?: .*)?|>{7}(?: .*)?)$/m.test(text);
+  return /^<{7}(?: .*)?$/m.test(text) && /^>{7}(?: .*)?$/m.test(text);
 }
 
 async function conflictDiagnosis(worktree: string, conflicts: UnmergedPath[]): Promise<string> {
@@ -252,7 +256,10 @@ export async function commitWorktreeChanges(
   const status = await git(worktree, "diff", "--cached", "--name-only");
   if (!status && !mergeHead) return null;
 
-  await git(worktree, "commit", "-m", subject);
+  // The platform's commit must not depend on the repository's own tooling: a
+  // pre-commit or commit-msg hook, or a signing key the runtime lacks, would
+  // otherwise fail a conflict fix that is already resolved.
+  await git(worktree, "-c", "commit.gpgsign=false", "commit", "--no-verify", "-m", subject);
   const sha = await git(worktree, "rev-parse", "HEAD");
   const parents = (await git(worktree, "show", "-s", "--format=%P", "HEAD")).split(" ").filter(Boolean);
   const committedSubject = await git(worktree, "log", "-1", "--format=%s");

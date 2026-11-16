@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -181,5 +181,27 @@ test("the writable git roots are this worktree's admin dir and shared stores, no
     assert.equal(dirs.includes(linked), false, "the grant is metadata, not a second writable checkout");
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a resolved file that keeps a lone ======= line and a failing pre-commit hook still commit", async () => {
+  const repo = conflictedRepo();
+  try {
+    writeFileSync(path.join(repo.work, "app.txt"), "Title\n=======\nresolved\n");
+    const hook = path.join(git(repo.work, ["rev-parse", "--git-path", "hooks"]).trim(), "pre-commit");
+    const hookPath = path.isAbsolute(hook) ? hook : path.join(repo.work, hook);
+    mkdirSync(path.dirname(hookPath), { recursive: true });
+    writeFileSync(hookPath, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+
+    const events: Array<{ type: string; payload: Record<string, any> }> = [];
+    await finalizeRun(context(repo.work, (type, payload) => events.push({ type, payload })), {
+      lastText: "Resolved",
+      toolCalls: 1,
+      fallbackSummary: "done",
+    });
+    const commit = events.find((event) => event.type === "git.commit");
+    assert.equal((commit?.payload.parents as string[]).length, 2);
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true });
   }
 });
