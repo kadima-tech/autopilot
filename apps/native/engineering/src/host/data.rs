@@ -243,6 +243,8 @@ impl AppWindow {
                         StreamMessage::Other(kind) if kind == "board" => self.load_tasks(cx),
                         StreamMessage::Other(kind) if kind == "runtime" => self.load_machines(cx),
                         StreamMessage::Other(kind) if kind == "workspace" => {
+                            // Which harnesses are offered follows the plugins in effect.
+                            self.load_machines(cx);
                             self.load_workspace(cx)
                         }
                         _ => {}

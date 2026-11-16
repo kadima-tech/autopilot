@@ -3,7 +3,7 @@ import test from "node:test";
 import Fastify from "fastify";
 import type { Db } from "../db";
 import { EventStore } from "./store";
-import { openMemoryDb } from "../db/testing";
+import { openMemoryDb, seedAccounts } from "../db/testing";
 import { CommandService } from "./commands";
 import type { RepoManager } from "./repo-manager";
 import {
@@ -102,7 +102,7 @@ async function select(db: Db, policyId: string) {
 }
 
 test("creating a policy uses the shared registry and a live starter graph", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
 
@@ -120,7 +120,7 @@ test("creating a policy uses the shared registry and a live starter graph", asyn
 });
 
 test("a policy is validated before it is saved, with readable reasons", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
 
@@ -137,7 +137,7 @@ test("a policy is validated before it is saved, with readable reasons", async (t
 });
 
 test("the selected policy is dry-run against the live catalog with its path", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
   const created = await createRoutingPolicy(db, "proj_1", graph());
@@ -166,7 +166,7 @@ test("the selected policy is dry-run against the live catalog with its path", as
 });
 
 test("automatic routing is returned as null, and an invalid selection is refused", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
   assert.equal(
@@ -187,7 +187,7 @@ test("automatic routing is returned as null, and an invalid selection is refused
 });
 
 test("a new task records the policy id and node path, and an explicit choice wins", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
   const created = await createRoutingPolicy(db, "proj_1", graph());
@@ -229,7 +229,7 @@ test("a new task records the policy id and node path, and an explicit choice win
 });
 
 test("a running workstream keeps the model it started with when the policy changes", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
   const first = await createRoutingPolicy(db, "proj_1", graph("claude/opus"));
@@ -266,7 +266,7 @@ test("a running workstream keeps the model it started with when the policy chang
 });
 
 test("the routing HTTP surface validates, dry-runs and saves the selection", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
   const app = Fastify();

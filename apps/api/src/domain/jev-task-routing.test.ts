@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Db } from "../db";
-import { openMemoryDb } from "../db/testing";
+import { openMemoryDb, seedAccounts } from "../db/testing";
 import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
 import type { RepoManager } from "./repo-manager";
@@ -110,7 +110,7 @@ async function create(db: Db, deps: JevDeps, extra: Record<string, unknown> = {}
 }
 
 test("Jev chooses a model from the active harness's live list and records why", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
   await storeKey(db);
@@ -138,7 +138,7 @@ test("Jev chooses a model from the active harness's live list and records why", 
 });
 
 test("an explicit model bypasses Jev and wins", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
   await storeKey(db);
@@ -159,7 +159,7 @@ test("an explicit model bypasses Jev and wins", async (t) => {
 });
 
 test("a project's saved model bypasses Jev and wins", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db, { harnessModels: { claude: "opus" } });
   await storeKey(db);
@@ -178,7 +178,7 @@ test("a project's saved model bypasses Jev and wins", async (t) => {
 });
 
 test("routing off keeps the saved model choice and does not call Jev", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db, { autoRouteModels: false, harnessModels: { claude: "opus" } });
   await storeKey(db);
@@ -201,7 +201,7 @@ test("routing off keeps the saved model choice and does not call Jev", async (t)
 });
 
 test("routing off without a saved model records the off mode instead of a silent Jev default", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db, { autoRouteModels: false });
   await storeKey(db);
@@ -222,7 +222,7 @@ test("routing off without a saved model records the off mode instead of a silent
 });
 
 test("an unconfigured Jev still starts work on the harness default and records the fallback", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
   let calls = 0;
@@ -245,7 +245,7 @@ test("an unconfigured Jev still starts work on the harness default and records t
 });
 
 test("an unsupported Jev choice falls back instead of running a model the harness lacks", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
   await storeKey(db);
@@ -260,7 +260,7 @@ test("an unsupported Jev choice falls back instead of running a model the harnes
 });
 
 test("a slow Jev call is bounded and still starts the run", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
   await storeKey(db);
@@ -283,7 +283,7 @@ test("a slow Jev call is bounded and still starts the run", async (t) => {
 });
 
 test("a rejected key is visible as a fallback and never leaks into the record", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
   await storeKey(db);
@@ -301,7 +301,7 @@ test("a rejected key is visible as a fallback and never leaks into the record", 
 });
 
 test("project.routing.save switches routing off, keeps saved choices, stores/revokes the key without returning it", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db, { harnessModels: { claude: "opus" } });
   const commands = service(db, { env: {} });

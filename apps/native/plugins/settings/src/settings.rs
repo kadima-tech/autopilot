@@ -22,6 +22,7 @@ use autopilot_shared::broker::{
     broker_unavailable_banner, vault_seal_banner, BrokerAccountView, BrokerSettingsView,
 };
 use autopilot_shared::client_identity;
+use autopilot_shared::harness::{accounts_unreported, found_candidates, CONTROL_PLANE_OUTDATED};
 use autopilot_shared::harness_credentials::{
     encrypt_harness_credential, prepare_vault_rotation, refresh_token_refusal, restore_vault_key,
     seal_vault_key_for_recipient, wrap_vault_key_for_recovery, CredentialSpec, CredentialToRotate,
@@ -1211,19 +1212,24 @@ impl SettingsScreen {
         if let Some(error) = self.broker_error.clone() {
             panel = panel.child(Banner::error(error));
         }
+        if accounts_unreported(&self.harnesses) {
+            panel = panel.child(Banner::warning(CONTROL_PLANE_OUTDATED));
+        }
         if self.accounts.is_empty() {
-            return panel
-                .child(EmptyNote::new("No accounts yet. Add one to run harnesses on your subscriptions or API keys."))
-                .into_any_element();
+            panel = panel.child(EmptyNote::new(
+                "No accounts yet. A harness runs only on an account you add here, with a subscription or an API key.",
+            ));
         }
         for account in &self.accounts {
             let billing = match (account.billing.as_deref(), account.kind.as_str()) {
                 (Some("subscription"), _) => "Subscription",
                 (Some("credits"), _) => "API credits",
-                (_, "local") => "This computer's login",
+                (_, "local") => "Not set up",
                 _ => "No credential",
             };
             let tone = match account.status.as_str() {
+                // A config imported from one computer has no credential of its own, so nothing runs on it.
+                "ready" if account.kind == "local" => DotTone::Warning,
                 "ready" => DotTone::Live,
                 "needs_reconnect" | "no_credential" => DotTone::Warning,
                 _ => DotTone::Idle,
@@ -1257,7 +1263,61 @@ impl SettingsScreen {
             }
             panel = panel.child(row);
         }
-        panel.into_any_element()
+        panel.children(self.found_accounts(cx)).into_any_element()
+    }
+
+    /// Sign-ins and config folders the computers have that no account covers:
+    /// candidates to set up. Nothing runs on one until it is added as an account.
+    fn found_accounts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let base = theme().base;
+        let candidates = found_candidates(&self.harnesses);
+        if candidates.is_empty() {
+            return None;
+        }
+        let rows = candidates.into_iter().enumerate().map(|(ix, candidate)| {
+            let harness_id = candidate.harness_id.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(7.))
+                .rounded(px(7.))
+                .border_1()
+                .border_color(color(base.line_soft))
+                .child(StatusDot::new(DotTone::Idle))
+                .child(div().child(candidate.title))
+                .child(Tag::new(candidate.harness_name))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(text::small())
+                        .text_color(color(base.dim))
+                        .child(candidate.detail),
+                )
+                .child(
+                    Button::new(SharedString::from(format!("account-set-up-{ix}")), "Set up").on_click(
+                        cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.open_add_account_for(Some(harness_id.clone()), window, cx)
+                        }),
+                    ),
+                )
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .pt(px(6.))
+                .child(section_head(
+                    "Found on your computers".to_owned(),
+                    Some("These sign-ins exist on a computer but are not accounts, so nothing runs on them. Set one up to add it as an account every computer can use."),
+                ))
+                .children(rows)
+                .into_any_element(),
+        )
     }
 
     /// Harnesses that declare at least one way to add an account.
@@ -1282,7 +1342,16 @@ impl SettingsScreen {
     }
 
     fn open_add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(harness) = self.account_harnesses().first().map(|harness| (*harness).clone()) else {
+        self.open_add_account_for(None, window, cx);
+    }
+
+    /// Open Add account on `harness_id` when it accepts accounts, else on the first harness that does.
+    fn open_add_account_for(&mut self, harness_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let offered = self.account_harnesses();
+        let chosen = harness_id
+            .and_then(|id| offered.iter().find(|harness| harness.id == id))
+            .or_else(|| offered.first());
+        let Some(harness) = chosen.map(|harness| (*harness).clone()) else {
             self.broker_error = Some("No harness that accepts accounts is installed on an online computer yet.".to_owned());
             cx.notify();
             return;

@@ -62,10 +62,9 @@ impl HarnessInstanceOption {
         if self.credential_ready() {
             return "Profile credential (vault)";
         }
-        match (&self.profile_id, self.config_path.as_deref()) {
-            (_, Some(path)) if !path.trim().is_empty() => path,
-            (None, _) => "Uses the ambient sign-in",
-            (Some(_), _) => "Imported config",
+        match self.config_path.as_deref() {
+            Some(path) if !path.trim().is_empty() => path,
+            _ => "Credential stored with the account",
         }
     }
 
@@ -88,7 +87,6 @@ impl HarnessInstanceOption {
     pub fn plan(&self) -> String {
         match self.usage.as_ref().and_then(HarnessUsage::plan_label) {
             Some(plan) => plan.to_owned(),
-            None if self.profile_id.is_none() => "ambient configuration".to_owned(),
             None => "usage not reported".to_owned(),
         }
     }
@@ -105,11 +103,12 @@ fn non_empty(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|v| !v.is_empty())
 }
 
-/// Harness by harness, in the harnesses' order: imported configs (the
-/// project's assigned one first), then the ambient config. A harness the
-/// project pins an account for has no ambient option, since the server would
-/// apply the pinned account anyway. Harnesses that are not ready or that the
-/// project does not allow are left out.
+/// The accounts a run may use, harness by harness in the harnesses' order,
+/// the project's assigned one first. Only configured accounts are listed
+/// ([`HarnessProfile::is_configured`]): what a machine is merely signed in
+/// to is not offered, because a run on it works on that machine at best.
+/// Harnesses that are not ready or that the project does not allow are left
+/// out, and so is one with no configured account.
 pub fn harness_instance_options(
     harnesses: &[Harness],
     policy: &HarnessPolicy,
@@ -148,9 +147,10 @@ pub fn harness_instance_options(
             project_account,
         };
 
-        let mut imported: Vec<HarnessInstanceOption> = harness
+        let mut accounts: Vec<HarnessInstanceOption> = harness
             .profiles
             .iter()
+            .filter(|profile| profile.is_configured())
             .map(|profile| {
                 let instance = harness
                     .instances
@@ -167,27 +167,55 @@ pub fn harness_instance_options(
                 )
             })
             .collect();
-        imported.sort_by_key(|o| !o.project_account);
-        options.extend(imported);
-
-        if pinned.is_none() {
-            let ambient = harness.instances.iter().find(|row| {
-                non_empty(row.config_path.as_deref()).is_none()
-                    && non_empty(row.profile_id.as_deref()).is_none()
-            });
-            options.push(option(
-                None,
-                non_empty(ambient.and_then(|i| i.account.as_deref()))
-                    .unwrap_or("ambient config")
-                    .to_owned(),
-                ambient,
-                None,
-                None,
-                false,
-            ));
-        }
+        accounts.sort_by_key(|o| !o.project_account);
+        options.extend(accounts);
     }
     options
+}
+
+/// A sign-in or config folder found on a computer that is not a configured
+/// account: something to set up, never something to run on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundCandidate {
+    pub harness_id: String,
+    pub harness_name: String,
+    /// The signed-in identity when the machine reported one, else its name.
+    pub title: String,
+    /// Where it is: the folder, or that it is the machine's own sign-in, and the runtime.
+    pub detail: String,
+}
+
+/// What the computers have that no account covers yet, harness by harness.
+/// Only harnesses that accept accounts are listed: there is nothing to set
+/// up for the others.
+pub fn found_candidates(harnesses: &[Harness]) -> Vec<FoundCandidate> {
+    harnesses
+        .iter()
+        .filter(|harness| {
+            harness
+                .definition
+                .as_ref()
+                .is_some_and(|definition| !definition.credentials.is_empty())
+        })
+        .flat_map(|harness| {
+            harness.found.iter().map(|found| {
+                let place = non_empty(found.config_path.as_deref())
+                    .map_or_else(|| "This computer's own sign-in".to_owned(), str::to_owned);
+                let detail = match non_empty(found.runtime_id.as_deref()) {
+                    Some(runtime) => format!("{place} · {runtime}"),
+                    None => place,
+                };
+                FoundCandidate {
+                    harness_id: harness.id.clone(),
+                    harness_name: harness.name.clone(),
+                    title: non_empty(found.account.as_deref())
+                        .unwrap_or(found.name.as_str())
+                        .to_owned(),
+                    detail,
+                }
+            })
+        })
+        .collect()
 }
 
 /// Every account of one harness, whatever the project allows: the choices
@@ -481,18 +509,26 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn claude() -> Harness {
-        let profile = |id: &str, name: &str| HarnessProfile {
+    /// A configured account: a profile with a working stored credential.
+    pub(crate) fn account(id: &str, name: &str) -> HarnessProfile {
+        HarnessProfile {
             id: id.into(),
             name: name.into(),
             file_count: 3,
-            credentials: Vec::new(),
+            account: Some(crate::api::AccountState {
+                kind: "vault".into(),
+                status: "ready".into(),
+            }),
             ..Default::default()
-        };
+        }
+    }
+
+    /// Two configured accounts, one with usage a machine reported, beside
+    /// the machine's own sign-in, which is only a candidate.
+    pub(crate) fn claude() -> Harness {
         Harness {
-            profiles: vec![profile("prof_work", "work"), profile("prof_home", "home")],
-            instances: vec![
-                HarnessInstance {
+            profiles: vec![account("prof_work", "work"), account("prof_home", "home")],
+            instances: vec![HarnessInstance {
                     id: "i1".into(),
                     harness_id: "claude".into(),
                     runtime_id: Some("rt_1".into()),
@@ -502,17 +538,16 @@ pub(crate) mod tests {
                     profile_id: Some("prof_work".into()),
                     usage: usage(),
                     ..Default::default()
-                },
-                HarnessInstance {
-                    id: "i0".into(),
-                    harness_id: "claude".into(),
-                    runtime_id: Some("rt_1".into()),
-                    name: "ambient".into(),
-                    account: Some("me@example.com".into()),
-                    usage: usage(),
-                    ..Default::default()
-                },
-            ],
+            }],
+            found: vec![HarnessInstance {
+                id: "i0".into(),
+                harness_id: "claude".into(),
+                runtime_id: Some("rt_1".into()),
+                name: "Default".into(),
+                account: Some("me@example.com".into()),
+                usage: usage(),
+                ..Default::default()
+            }],
             ..harness("claude", "Claude Code", "claude")
         }
     }
@@ -522,9 +557,19 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn each_imported_config_and_the_ambient_config_is_an_option() {
+    fn only_configured_accounts_are_options() {
+        // Codex is ready on a machine but has no account, so it offers nothing.
+        let imported = HarnessProfile {
+            account: Some(crate::api::AccountState {
+                kind: "local".into(),
+                status: "ready".into(),
+            }),
+            ..account("prof_imported", "imported")
+        };
+        let mut with_import = claude();
+        with_import.profiles.push(imported);
         let options = harness_instance_options(
-            &[claude(), harness("codex", "Codex", "codex")],
+            &[with_import, harness("codex", "Codex", "codex")],
             &policy(json!({})),
         );
         let rows: Vec<(String, String)> =
@@ -532,8 +577,6 @@ pub(crate) mod tests {
         let expected = [
             ("claude:prof_work", "Claude Code · sjaak@kadima.tech"),
             ("claude:prof_home", "Claude Code · home"),
-            ("claude", "Claude Code · me@example.com"),
-            ("codex", "Codex · ambient config"),
         ];
         assert_eq!(
             rows,
@@ -548,14 +591,30 @@ pub(crate) mod tests {
             "Claude Code · sjaak@kadima.tech — Claude Max"
         );
         assert_eq!(options[0].identity(), "~/.claude-work");
-        assert_eq!(options[2].identity(), "Uses the ambient sign-in");
-        assert_eq!(options[3].plan(), "ambient configuration");
+        assert_eq!(options[1].identity(), "Credential stored with the account");
         assert_eq!(options[1].plan(), "usage not reported");
         assert_eq!(options[0].harness_line(), "Claude Code v2.1.0 · rt_1");
     }
 
     #[test]
-    fn a_projects_assigned_account_comes_first_and_replaces_the_ambient_option() {
+    fn an_account_that_needs_attention_is_not_offered() {
+        let state = |kind: &str, status: &str| HarnessProfile {
+            account: Some(crate::api::AccountState {
+                kind: kind.into(),
+                status: status.into(),
+            }),
+            ..account("p", "p")
+        };
+        assert!(state("broker", "ready").is_configured());
+        assert!(!state("broker", "needs_reconnect").is_configured());
+        assert!(!state("vault", "no_credential").is_configured());
+        assert!(!state("local", "ready").is_configured());
+        let unknown = HarnessProfile { account: None, ..account("p", "p") };
+        assert!(!unknown.is_configured(), "an older server says nothing, so nothing is offered");
+    }
+
+    #[test]
+    fn a_projects_assigned_account_comes_first() {
         let policy = policy(json!({
             "allowedHarnesses": ["claude"],
             "harnessAccounts": {"claude": "prof_home"},
@@ -565,12 +624,46 @@ pub(crate) mod tests {
         let keys: Vec<&str> = options.iter().map(|o| o.key.as_str()).collect();
         assert_eq!(keys, ["claude:prof_home", "claude:prof_work"]);
         assert!(options[0].project_account);
-        // The settings tab still offers every account, ambient included.
+        // The settings tab offers every account in its own order.
         let accounts: Vec<String> = harness_accounts(&claude())
             .into_iter()
             .map(|o| o.key)
             .collect();
-        assert_eq!(accounts, ["claude:prof_work", "claude:prof_home", "claude"]);
+        assert_eq!(accounts, ["claude:prof_work", "claude:prof_home"]);
+    }
+
+    #[test]
+    fn what_a_computer_has_is_listed_as_a_candidate_for_harnesses_that_take_accounts() {
+        let takes_accounts = |mut harness: Harness| {
+            harness.definition = Some(
+                serde_json::from_value(json!({
+                    "id": harness.id,
+                    "name": harness.name,
+                    "credentials": [{ "id": "token", "label": "Token", "billing": "credits", "storage": "vault" }],
+                }))
+                .expect("a definition"),
+            );
+            harness
+        };
+        let mut found_folder = claude();
+        found_folder.found.push(HarnessInstance {
+            name: "personal".into(),
+            config_path: Some("~/.claude-personal".into()),
+            ..Default::default()
+        });
+        // The same sign-ins on a harness with no way to add an account are not offered for setup.
+        let no_methods = Harness { found: found_folder.found.clone(), ..harness("dsh", "DSH", "dsh") };
+        let rows: Vec<(String, String)> = found_candidates(&[takes_accounts(found_folder), no_methods])
+            .into_iter()
+            .map(|candidate| (candidate.title, candidate.detail))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("me@example.com".to_owned(), "This computer's own sign-in · rt_1".to_owned()),
+                ("personal".to_owned(), "~/.claude-personal".to_owned()),
+            ]
+        );
     }
 
     #[test]
@@ -596,10 +689,8 @@ pub(crate) mod tests {
             run_label(&list, "claude", Some("prof_work")),
             "Claude Code · sjaak@kadima.tech"
         );
-        assert_eq!(
-            run_label(&list, "claude", None),
-            "Claude Code · me@example.com"
-        );
+        // A run from before accounts were required names only its harness.
+        assert_eq!(run_label(&list, "claude", None), "Claude Code");
         assert_eq!(run_label(&list, "claude", Some("gone")), "Claude Code");
         assert_eq!(run_label(&list, "codex", None), "codex");
     }
@@ -652,6 +743,9 @@ pub(crate) mod tests {
             windows: vec![window("five_hour", 41.)],
             ..Default::default()
         };
+        // The same account as a second runtime reports it.
+        let second = HarnessInstance { id: "i2".into(), ..harness.instances[0].clone() };
+        harness.instances.push(second);
         harness.instances[1].usage_key = Some("credential:prof_work".into());
         harness.instances[1].credential_status = Some("ready".into());
         harness.instances[1].runtime_id = Some("rt_2".into());

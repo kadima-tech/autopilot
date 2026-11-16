@@ -12,6 +12,7 @@ import { profilePayload } from "./harness-profiles";
 import { credentialHasCapacity, leaseCredentialFor, withCredentialSlot } from "./harness-credentials";
 import { billChatTurn } from "./credential-broker";
 import { effectiveConfiguration } from "./app-settings";
+import { configuredAccounts } from "./accounts";
 import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/harness-resolver";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { loadHarnessFallbackOrder } from "./app-settings";
@@ -681,16 +682,17 @@ export class PlanningService {
     // A per-turn harness wins over the project setting. An explicitly chosen
     // harness must be usable; silently routing it elsewhere would make the
     // failed-model retry a lie.
+    const accounts = await configuredAccounts(this.db);
     const resolved = resolveHarness(
       withFallbackOrder(HARNESS_SPECS.planning, await loadHarnessFallbackOrder(this.db)),
       policy,
       { adapter: body.adapter, model: body.model, surface: { adapter: config.adapter, model: config.model } },
-      harnessAvailability(runtimes),
+      harnessAvailability(runtimes, accounts),
     );
     if ("error" in resolved) throw new Error(resolved.error);
     const { adapter } = resolved;
     if (body.profileId && body.adapter !== adapter) throw new Error("Choose the harness for this account before sending.");
-    const access = await checkHarnessAccess(HARNESS_SPECS.planning, policy, { adapter, profileId: body.profileId ?? projectHarnessAccount(policy, adapter) }, (profileId) => profilePayload(this.db, profileId));
+    const access = await checkHarnessAccess(HARNESS_SPECS.planning, policy, { adapter, profileId: body.profileId ?? projectHarnessAccount(policy, adapter) }, (profileId) => profilePayload(this.db, profileId), accounts);
     if ("error" in access) throw new Error(access.error);
     const model = resolved.model ?? "";
     const turnId = newId("pturn");
@@ -761,7 +763,7 @@ export class PlanningService {
       const projectRow=await this.db.one<Row>(`select configuration from projects where id=$1`,[c.project_id]);
       const projectConfiguration=await effectiveConfiguration(this.db,projectRow?.configuration);
       const policy=projectHarnessPolicy(projectConfiguration);
-      const account=await checkHarnessAccess(HARNESS_SPECS.planning,policy,{adapter:t.adapter,profileId:t.profile_id?String(t.profile_id):projectHarnessAccount(policy,t.adapter)},id=>profilePayload(this.db,id));
+      const account=await checkHarnessAccess(HARNESS_SPECS.planning,policy,{adapter:t.adapter,profileId:t.profile_id?String(t.profile_id):projectHarnessAccount(policy,t.adapter)},id=>profilePayload(this.db,id),await configuredAccounts(this.db));
       if("error" in account){const failure=new Error(account.error);await this.finish(t.id,"failed","",String(failure));throw failure;}
       const {profile,profileId}=account;
       const delivered=await leaseCredentialFor(this.db,runtimeId,profileId);

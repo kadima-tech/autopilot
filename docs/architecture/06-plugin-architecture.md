@@ -269,6 +269,16 @@ a worker fills it, and its module registry
 (`workers/runtime-agent/src/plugins.ts`). `scripted` is not a plugin: it is
 the platform's own test double.
 
+**A harness is offered only when it has a configured account.** A harness's
+definition declares how an account for it is added (`credentials`: a vault
+token or key, or a broker subscription), and an account added that way is
+the only thing a run uses (`isConfiguredAccount`,
+`packages/contracts/src/accounts.ts`). The control plane routes only to
+harnesses that have one (`harnessAvailability`), every run resolves to one
+(`resolveHarnessAccount`: the one named, the project's, else the harness's
+first), and clients list only those. What a worker finds on its computer is
+served separately as `HarnessView.found`: candidates to set up, never run on.
+
 **Which harnesses are offered is the control plane's decision.** A worker
 loads every built-in harness plugin it has and reports what it finds. The
 control plane cuts every report down to the harnesses its plugins in effect

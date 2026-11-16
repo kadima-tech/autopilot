@@ -12,7 +12,7 @@ import { CommandService } from "./commands";
 import { startBuiltinPlugins } from "../plugins/testing";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
-import { openMemoryDb } from "../db/testing";
+import { configureAccount, openMemoryDb, seedAccounts } from "../db/testing";
 
 const run = promisify(execFile);
 
@@ -36,7 +36,7 @@ test("continuing a workstream keeps the planning-task and issue link", async (t)
   const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-fork-task-"));
   const repoPath = path.join(root, "repo");
   const dataDir = path.join(root, "data");
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   await startBuiltinPlugins(db);
   t.after(async () => {
     await db.close();
@@ -96,7 +96,7 @@ test("moving a Linear-backed card to In Progress claims the ticket and starts an
   const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-autostart-"));
   const repoPath = path.join(root, "repo");
   const dataDir = path.join(root, "data");
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   await startBuiltinPlugins(db);
   t.after(async () => {
     await db.close();
@@ -227,7 +227,7 @@ async function startFixture(
   const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-board-start-"));
   const repoPath = path.join(root, "repo");
   const dataDir = path.join(root, "data");
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   await startBuiltinPlugins(db);
   t.after(async () => {
     await db.close();
@@ -543,7 +543,7 @@ test("project autonomy requiring approval creates exactly one pending approval",
 test("continuing on another harness drops the last run's account; the same harness keeps it", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-fork-account-"));
   const repoPath = path.join(root, "repo");
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   await startBuiltinPlugins(db);
   t.after(async () => {
     await db.close();
@@ -564,6 +564,7 @@ test("continuing on another harness drops the last run's account; the same harne
   await db.rows(
     `insert into harness_profiles (id, harness_id, name) values ('prof_codex','codex','work'), ('prof_scripted','scripted','alt')`,
   );
+  await configureAccount(db, "prof_codex", "codex");
   for (const [ws, adapter, profile] of [
     ["ws_codex", "codex", "prof_codex"],
     ["ws_scripted", "scripted", "prof_scripted"],

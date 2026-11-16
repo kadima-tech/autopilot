@@ -59,112 +59,70 @@ function profile(overrides: Partial<HarnessProfile> = {}): HarnessProfile {
   };
 }
 
-test("a profile takes the name and identity of the detected instance it points at", () => {
-  const rows = buildHarnessInstances(harness, [instance()], [profile()]);
+const vault = { kind: "vault", status: "ready" } as const;
+const local = { kind: "local", status: "ready" } as const;
 
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].id, "rt_local:claude:/Users/me/.claude-work");
-  assert.equal(rows[0].name, "Work account");
-  assert.equal(rows[0].profileId, "prof_work");
-  assert.equal(rows[0].account, "work@example.com");
-  assert.equal(rows[0].usage.windows[0].usedPercent, 42);
-});
+test("only an account with a stored credential is offered; what a machine has is a candidate", () => {
+  const ambient = instance({ id: "rt_local:claude", name: "Default", configPath: null, account: "personal@example.com" });
+  const work = instance();
+  const imported = profile({ account: local });
+  const added = profile({ id: "prof_token", name: "Team token", sourcePath: null, account: vault });
 
-test("a profile inherits the allowance of its own config, not the ambient default", () => {
-  const ambient = instance({
-    id: "rt_local:claude:/Users/me/.claude",
-    name: "Default",
-    configPath: "/Users/me/.claude",
-    account: "personal@example.com",
-    usage: usage({ subscription: "pro", plan: "Claude Pro" }),
-  });
-  const work = instance({ usage: usage({ subscription: "max", plan: "Claude Max" }) });
+  const built = buildHarnessInstances(harness, [work, ambient], [imported, added]);
 
-  const rows = buildHarnessInstances(harness, [ambient, work], [profile()]);
-
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].id, "rt_local:claude:/Users/me/.claude-work");
-  assert.equal(rows[0].account, "work@example.com");
-  assert.equal(rows[0].usage.plan, "Claude Max");
-});
-
-test("an imported config the runtime has not reported still appears, without inventing usage", () => {
-  const rows = buildHarnessInstances(harness, [], [profile({ sourcePath: "/Users/me/.claude-old" })]);
-
-  // Only the enabled instance is shown; the ambient row is not an enabled config.
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].profileId, "prof_work");
-  assert.equal(rows[0].configPath, "/Users/me/.claude-old");
-  assert.equal(rows[0].usage.status, "unavailable");
-  assert.equal(rows[0].usage.windows.length, 0);
-});
-
-test("a settings-only profile shows the ambient account's plan and allowance", () => {
-  const ambient = instance({
-    id: "rt_local:claude:/Users/me/.claude",
-    name: "Default",
-    configPath: "/Users/me/.claude",
-    account: "personal@example.com",
-    usage: usage({ subscription: "pro", plan: "Claude Pro" }),
-  });
-  const settingsOnly = profile({
-    id: "prof_fast",
-    name: "Fast mode",
-    sourcePath: null,
-    fileCount: 0,
-  });
-
-  const rows = buildHarnessInstances(harness, [ambient], [settingsOnly]);
-
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].name, "Fast mode");
-  assert.equal(rows[0].profileId, "prof_fast");
-  assert.equal(rows[0].account, "personal@example.com");
-  assert.equal(rows[0].usage.plan, "Claude Pro");
-});
-
-test("unimported detected configs are hidden once an instance is enabled", () => {
-  const personal = instance({
-    id: "rt_local:claude:/Users/me/.claude",
-    name: "Default",
-    configPath: "/Users/me/.claude",
-    account: "personal@example.com",
-  });
-  const work = instance({ id: "rt_local:claude:/Users/me/.claude-work" });
-
-  const rows = buildHarnessInstances(harness, [personal, work], [profile()]);
-
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].id, "rt_local:claude:/Users/me/.claude-work");
-  assert.equal(rows[0].profileId, "prof_work");
-});
-
-test("with no enabled instances every detected config stays visible", () => {
-  const personal = instance({
-    id: "rt_local:claude:/Users/me/.claude",
-    name: "Default",
-    configPath: "/Users/me/.claude",
-  });
-  const work = instance({ id: "rt_local:claude:/Users/me/.claude-work" });
-
-  const rows = buildHarnessInstances(harness, [personal, work], []);
-
+  assert.deepEqual(built.instances.map((row) => [row.profileId, row.name]), [["prof_token", "Team token"]]);
+  // The default sign-in leads, then the folders; an import without a credential is still only a candidate.
   assert.deepEqual(
-    rows.map((row) => row.id),
-    ["rt_local:claude:/Users/me/.claude", "rt_local:claude:/Users/me/.claude-work"],
+    built.found.map((row) => [row.id, row.name, row.profileId]),
+    [
+      ["rt_local:claude", "Default", null],
+      ["rt_local:claude:/Users/me/.claude-work", "Work account", "prof_work"],
+    ],
   );
 });
 
-test("an installed harness with no instance report keeps a labelled default row", () => {
-  const rows = buildHarnessInstances(harness, [], []);
+test("an added account is never given another sign-in's identity or allowance", () => {
+  const ambient = instance({
+    id: "rt_local:claude",
+    name: "Default",
+    configPath: null,
+    account: "personal@example.com",
+    usage: usage({ plan: "Claude Pro" }),
+  });
+  const added = profile({ id: "prof_token", name: "Team token", sourcePath: null, account: vault });
 
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].name, "Default");
-  assert.equal(rows[0].usage.status, "unavailable");
+  const [row] = buildHarnessInstances(harness, [ambient], [added]).instances;
+
+  assert.equal(row?.id, "claude:profile:prof_token");
+  assert.equal(row?.account, null);
+  assert.equal(row?.usage.status, "unavailable");
+  assert.equal(row?.runtimeId, "rt_local");
+});
+
+test("an account set up from a machine's folder keeps that folder's identity and allowance", () => {
+  const work = instance({ usage: usage({ plan: "Claude Max" }) });
+  const built = buildHarnessInstances(harness, [work], [profile({ account: vault })]);
+
+  assert.equal(built.found.length, 0);
+  assert.equal(built.instances.length, 1);
+  assert.equal(built.instances[0]?.id, "rt_local:claude:/Users/me/.claude-work");
+  assert.equal(built.instances[0]?.name, "Work account");
+  assert.equal(built.instances[0]?.account, "work@example.com");
+  assert.equal(built.instances[0]?.usage.plan, "Claude Max");
+});
+
+test("an account that needs attention, or a profile with no credential, is not offered", () => {
+  const profiles = [
+    profile({ id: "a", sourcePath: null, account: { kind: "broker", status: "needs_reconnect" } }),
+    profile({ id: "b", sourcePath: null, account: { kind: "broker", status: "revoked" } }),
+    profile({ id: "c", sourcePath: null, account: { kind: "local", status: "no_credential" } }),
+    profile({ id: "d", sourcePath: null }),
+  ];
+  assert.deepEqual(buildHarnessInstances(harness, [], profiles), { instances: [], found: [] });
 });
 
 test("instances from another harness are ignored and malformed usage is coerced", () => {
-  const rows = buildHarnessInstances(
+  const { found: rows } = buildHarnessInstances(
     harness,
     [
       instance({ id: "other", harnessId: "codex" }),

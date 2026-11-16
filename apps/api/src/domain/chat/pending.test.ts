@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { deliveryNote, type ChatRef } from "@autopilot/contracts";
 import type { Db } from "../../db";
-import { openMemoryDb } from "../../db/testing";
+import { openMemoryDb, seedAccounts } from "../../db/testing";
 import { CommandService } from "../commands";
 import { PlanningService } from "../planning";
 import { EventStore } from "../store";
@@ -12,7 +12,7 @@ import { ChatError, STEER_REASON } from "./engine";
 type Row = Record<string, any>;
 
 async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   await db.exec(`
     insert into projects (id, name, slug) values ('p1', 'One', 'one');
     insert into runtimes (id, name, token, status, capabilities)

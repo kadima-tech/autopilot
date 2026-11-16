@@ -2,6 +2,7 @@ import path from "node:path";
 import { CHAT_AGENT_STREAM_TYPES, projectHarnessAccount, projectHarnessPolicy, type ChatStoredEvent, type ControlToWorker, type DesignQuestion, type WorkerToControl, leaseChat } from "@autopilot/contracts";
 import { parseHarnessQuestions } from "./design-artifact-errors";
 import type { Db } from "../db";
+import { configuredAccounts } from "./accounts";
 import { checkHarnessAccess } from "./chat/harness-resolver";
 import { HARNESS_SPECS } from "./chat/specs";
 import { newId } from "./ids";
@@ -83,6 +84,7 @@ export class DesignAgentService {
         policy,
         { adapter: job.harness, profileId: job.profile_id ? String(job.profile_id) : projectHarnessAccount(policy, job.harness) },
         (id) => profilePayload(this.db, id),
+        await configuredAccounts(this.db),
       );
       if ("error" in account) {
         await this.fail(job.id, account.error);

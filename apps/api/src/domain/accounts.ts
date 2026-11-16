@@ -2,6 +2,8 @@ import {
   harnessCredentialMethods,
   harnessDefinition,
   harnessShortName,
+  isConfiguredAccount,
+  type AccountState,
   type AccountView,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
@@ -74,8 +76,8 @@ export async function listAccounts(db: Db): Promise<AccountView[]> {
       detail: method
         ? null
         : sourcePath
-          ? `Uses the sign-in in ${sourcePath}, so it runs only on that computer.`
-          : "No credential yet; add one so every computer can use it.",
+          ? `Imported from ${sourcePath} on one computer. It has no credential of its own, so nothing runs on it until you add one.`
+          : "No credential yet, so nothing runs on it. Add one so every computer can use it.",
       plan: null,
       brokerAccountId: null,
       sourcePath,
@@ -86,4 +88,32 @@ export async function listAccounts(db: Db): Promise<AccountView[]> {
     out.push(fromBroker(broker, null, String(broker.display_name || harnessShortName(String(broker.harness_id)))));
   }
   return out;
+}
+
+/** Each profile's account state, by profile id. */
+export async function accountStates(db: Db): Promise<Map<string, AccountState>> {
+  const states = new Map<string, AccountState>();
+  for (const account of await listAccounts(db)) {
+    if (account.profileId) states.set(account.profileId, { kind: account.kind, status: account.status });
+  }
+  return states;
+}
+
+/** The configured accounts of each harness, by harness id, in the order they are offered. */
+export type HarnessAccounts = ReadonlyMap<string, readonly string[]>;
+
+export async function configuredAccounts(db: Db): Promise<HarnessAccounts> {
+  // Oldest first, the order clients list a harness's accounts in, so "the first account" is the same one everywhere.
+  const [listed, order] = await Promise.all([
+    listAccounts(db),
+    db.rows<Row>(`select id from harness_profiles order by created_at asc, id asc`),
+  ]);
+  const position = new Map(order.map((row, index) => [String(row.id), index]));
+  const at = (account: AccountView) => position.get(account.profileId ?? "") ?? Number.MAX_SAFE_INTEGER;
+  const accounts = new Map<string, string[]>();
+  for (const account of listed.sort((a, b) => at(a) - at(b))) {
+    if (!account.profileId || !isConfiguredAccount(account)) continue;
+    accounts.set(account.harnessId, [...(accounts.get(account.harnessId) ?? []), account.profileId]);
+  }
+  return accounts;
 }

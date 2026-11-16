@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { openMemoryDb } from "../db/testing";
+import { openMemoryDb, seedAccounts } from "../db/testing";
 import { EventStore } from "./store";
 import { MemoryService } from "./memory";
 import { MemoryContentError } from "./memory-content";
@@ -8,7 +8,7 @@ import { PlanningService } from "./planning";
 import { CommandService } from "./commands";
 
 async function fixture() {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   await db.rows(`insert into projects(id,name,slug) values('p1','One','one'),('p2','Two','two')`);
   await db.rows(`insert into planning_conversations(id,project_id,title,kind) values('pconv_1','p1','PM','pm')`);
   await db.rows(`insert into chat_turns(id,surface,chat_id,conversation_id,adapter,model,status) values('pturn_1','planning','pconv_1','pconv_1','claude','sonnet','completed')`);
@@ -334,7 +334,7 @@ test("a starting-context snapshot is immutable after a correction", async (t) =>
 
 
 test("only a PM turn can assess memory, and a PM turn receives a bounded cited selection", async (t) => {
-  const db = await openMemoryDb();
+  const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await db.rows(`insert into projects(id,name,slug) values('p1','One','one')`);
   await db.rows(`insert into runtimes(id,name,token,status,capabilities) values('rt','Runtime','secret','online',$1::jsonb)`,[JSON.stringify({adapters:["codex"],models:["codex/default"]})]);

@@ -47,6 +47,7 @@ import type { Db } from "../db";
 import { toIso } from "../db";
 import type { AppUpdater } from "./app-update";
 import { effectiveConfiguration, loadHarnessFallbackOrder, saveAppSettings } from "./app-settings";
+import { configuredAccounts } from "./accounts";
 import {
   revokeConfigurationValue,
   saveConfigurationValue,
@@ -1301,7 +1302,7 @@ export class CommandService {
       withFallbackOrder(HARNESS_SPECS.workstream, await loadHarnessFallbackOrder(this.db)),
       policy,
       request,
-      harnessAvailability(runtimes),
+      harnessAvailability(runtimes, await configuredAccounts(this.db)),
     );
     if ("error" in resolved) return resolved;
     return this.applyModelRouting(resolved, policy, context);
@@ -1591,6 +1592,7 @@ export class CommandService {
         projectProfileId: projectHarnessAccount(harnessPolicy, adapter),
       },
       (id) => profilePayload(this.db, id),
+      await configuredAccounts(this.db),
     );
     if ("error" in account) return { ok: false, error: account.error };
     const { profileId, sandboxRequested } = account;
@@ -2148,6 +2150,7 @@ export class CommandService {
       policy,
       { adapter, profileId: routing.notice ? projectHarnessAccount(policy, adapter) : (previous?.profile_id ?? null) },
       (id) => profilePayload(this.db, id),
+      await configuredAccounts(this.db),
     );
     if ("error" in account) return { ok: false, error: account.error };
     const sandboxError = account.sandboxRequested ? await this.sandboxUnavailable() : null;
