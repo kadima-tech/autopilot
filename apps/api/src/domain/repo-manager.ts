@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { mkdir, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { forgeGitEnv } from "./providers";
@@ -8,6 +9,14 @@ const run = promisify(execFile);
 
 /** Generous: the control plane may be a small machine cloning a large repository. */
 export const GIT_NETWORK_TIMEOUT_MS = 30 * 60 * 1000;
+
+/** A clone or fetch that was stopped at the network timeout. */
+export class GitTimeoutError extends Error {}
+
+/** Whether git's error says the forge refused the request or could not authenticate it. */
+export function forgeRefused(gitError: string): boolean {
+  return /repository not found|authentication failed|could not read (username|password)|permission denied \(|access denied|error: 40[13]\b/i.test(gitError);
+}
 
 /** `timeoutMs` bounds a network operation (clone, fetch); 0 means no limit. */
 async function git(args: string[], cwd?: string, extraEnv: NodeJS.ProcessEnv = {}, timeoutMs = 0): Promise<string> {
@@ -30,7 +39,7 @@ async function git(args: string[], cwd?: string, extraEnv: NodeJS.ProcessEnv = {
   } catch (err) {
     if (timeoutMs > 0 && (err as { killed?: boolean }).killed) {
       const operation = args.includes("clone") ? "clone" : "fetch";
-      throw new Error(
+      throw new GitTimeoutError(
         `git ${operation} did not finish within ${formatTimeout(timeoutMs)} and was stopped; the remote may be unreachable or too slow`,
       );
     }
@@ -121,12 +130,35 @@ export class RepoManager {
       }
       if (!present) {
         if (!remoteUrl) throw new Error("No remote URL or local source path to clone from");
-        await mkdir(path.dirname(target), { recursive: true });
-        await git(["clone", "--bare", remoteUrl, target], undefined, await forgeGitEnv(remoteUrl), this.networkTimeoutMs);
+        await this.cloneMirror(remoteUrl, target);
       }
       await this.ensureMirrorConfig(target);
       return target;
     });
+  }
+
+  /**
+   * Clone into a sibling directory and rename it into place, so a clone that
+   * is killed half-way never leaves a `target` that blocks the next attempt.
+   * The caller has established that `target` is not a repository: whatever is
+   * there, and any partial an earlier attempt left, is removed first.
+   */
+  private async cloneMirror(remoteUrl: string, target: string): Promise<void> {
+    const reposDir = path.join(this.dataDir, "repos");
+    const name = path.basename(target);
+    if (path.dirname(target) !== reposDir) throw new Error(`Refusing to clone outside ${reposDir}: ${target}`);
+    await mkdir(reposDir, { recursive: true });
+    for (const entry of await readdir(reposDir)) {
+      if (entry === name || entry.startsWith(`${name}.partial-`)) await rm(path.join(reposDir, entry), { recursive: true, force: true });
+    }
+    const partial = `${target}.partial-${randomUUID()}`;
+    try {
+      await git(["clone", "--bare", remoteUrl, partial], undefined, await forgeGitEnv(remoteUrl), this.networkTimeoutMs);
+      await rename(partial, target);
+    } catch (err) {
+      await rm(partial, { recursive: true, force: true });
+      throw err;
+    }
   }
 
   /**

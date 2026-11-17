@@ -108,6 +108,17 @@ pub fn turn_status(
     })
 }
 
+/// Whether the newest entry of `entries` that carries an error already says
+/// `error`, so the same words are not repeated under the transcript.
+pub fn transcript_shows_error(entries: &[ChatEntry], error: &str) -> bool {
+    let error = error.trim();
+    let shown = entries.iter().rev().find_map(|entry| {
+        let shown = entry.widget.as_ref()?.text("error");
+        (!shown.trim().is_empty()).then_some(shown)
+    });
+    !error.is_empty() && shown.is_some_and(|shown| shown.trim() == error)
+}
+
 /// Seconds without new evidence after which a working turn is reported as
 /// observed rather than described.
 const SILENT_AFTER: i64 = 120;
@@ -318,7 +329,7 @@ impl StatusFacts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::ChatActivity;
+    use crate::chat::{ChatActivity, ChatWidgetData, WidgetKind};
 
     fn turn(status: &str) -> ChatTurnState {
         ChatTurnState {
@@ -339,6 +350,34 @@ mod tests {
             })),
             ..Default::default()
         }
+    }
+
+    fn run_failed(error: &str) -> ChatEntry {
+        ChatEntry {
+            widget: Some(ChatWidgetData {
+                kind: WidgetKind::RunStatus,
+                data: serde_json::json!({ "status": "failed", "error": error }),
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_error_the_transcript_ends_on_is_already_shown() {
+        let entries = [
+            run_failed("No runtime."),
+            run_failed("  Could not prepare repository.\n"),
+            entry("2026-01-01T00:00:00Z", "Bash", false),
+        ];
+        assert!(transcript_shows_error(&entries, " Could not prepare repository. "));
+        assert!(
+            !transcript_shows_error(&entries, "No runtime."),
+            "an earlier turn's failure is not this one's"
+        );
+        assert!(!transcript_shows_error(&entries, "Something else."));
+        assert!(!transcript_shows_error(&entries[2..], "No runtime."));
+        assert!(!transcript_shows_error(&[], "No runtime."));
+        assert!(!transcript_shows_error(&[run_failed("")], ""));
     }
 
     #[test]

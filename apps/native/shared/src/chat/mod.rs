@@ -30,7 +30,9 @@ pub use pending::{held_line, Delivery, DeliveryMode, PendingAction, PendingMessa
 pub use autopilot_contracts::chat::latest_thinking_line;
 pub use activity::{activity_failed, group_title, running_calls};
 pub use labels::RoleLabels;
-pub use status::{turn_status, StatusFacts, StatusKind, StatusLine, TurnPhase, TurnStatus};
+pub use status::{
+    transcript_shows_error, turn_status, StatusFacts, StatusKind, StatusLine, TurnPhase, TurnStatus,
+};
 pub use tool::{ToolBody, ToolCall, ToolContent, ToolMeta};
 pub use workstream::workstream_composer;
 

@@ -12,7 +12,7 @@ import type { AppUpdater } from "./app-update";
 import { WorkstreamTurnSource } from "./chat/sources/workstream";
 import { CommandService } from "./commands";
 import { setForges, type RepoProvider } from "./providers";
-import { RepoManager } from "./repo-manager";
+import { GitTimeoutError, RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 
 const run = promisify(execFile);
@@ -139,6 +139,42 @@ test("a preparation failure fails the run on its workstream, naming the account 
   assert.equal(event?.payload.error, failed.error);
   assert.equal(await ready(f.db, created.workstreamId), false);
   assert.equal(await f.claim(), null);
+});
+
+test("a preparation failure the forge did not cause is reported without account advice", async (t) => {
+  const f = await fixture(t);
+  await f.db.rows(`update repos set source_path = null, remote_url = 'https://forge.example/acme/app.git' where id = 'repo_1'`);
+  const failure = async (error: Error) => {
+    f.repos.failure = error;
+    const created = await f.create();
+    f.repos.release();
+    await f.commands.preparationSettled();
+    return (await runStatus(f.db, created.runId)).error;
+  };
+
+  assert.equal(
+    await failure(new Error("fatal: destination path '/data/repos/repo_1.git' already exists and is not an empty directory")),
+    `Could not prepare repository "web": fatal: destination path '/data/repos/repo_1.git' already exists and is not an empty directory.`,
+  );
+  assert.equal(
+    await failure(new GitTimeoutError("git clone did not finish within 30 minutes and was stopped; the remote may be unreachable or too slow")),
+    `Could not prepare repository "web": git clone did not finish within 30 minutes and was stopped; the remote may be unreachable or too slow. Retry the run once the remote is reachable.`,
+  );
+});
+
+test("a repository with nothing to clone from says to add a remote or a source path", async (t) => {
+  const f = await fixture(t);
+  await f.db.rows(`update repos set source_path = null where id = 'repo_1'`);
+  f.repos.failure = new Error("No remote URL or local source path to clone from");
+
+  const created = await f.create();
+  f.repos.release();
+  await f.commands.preparationSettled();
+
+  assert.equal(
+    (await runStatus(f.db, created.runId)).error,
+    `Could not prepare repository "web": No remote URL or local source path to clone from. Add a remote or local source path to it and retry.`,
+  );
 });
 
 test("a restart re-prepares a workstream left mid-preparation, or fails its run", async (t) => {

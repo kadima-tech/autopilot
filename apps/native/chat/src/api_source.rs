@@ -13,8 +13,8 @@ use crate::write::Outcome;
 use autopilot_shared::api::{idempotency_key, run_command, ApiClient, ApiError, ApiResult};
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{
-    held_line, ChatEntry, ChatRef, ChatTurnState, ChatView, ComposerSpec, ConfigurationScope,
-    PendingAction, PendingMessage,
+    held_line, transcript_shows_error, ChatEntry, ChatRef, ChatTurnState, ChatView, ComposerSpec,
+    ConfigurationScope, PendingAction, PendingMessage,
 };
 use autopilot_shared::harness::{HarnessSelection, InstanceChoice, PickerSpec, RequestFields};
 use autopilot_shared::stream::StreamMessage;
@@ -461,7 +461,7 @@ impl ApiChatSource {
             )
         });
         self.view.turn_error = turn
-            .and_then(|turn| turn_error(turn, self.composer.harness_picker))
+            .and_then(|turn| turn_error(turn, &self.view.entries, self.composer.harness_picker))
             .or_else(|| self.extras.error.clone());
         self.view.pending = self.pending.clone();
         self.view.held = held_line(
@@ -496,15 +496,21 @@ impl ApiChatSource {
 }
 
 /// The failed turn's error, with the web's hint when it names a model and
-/// the composer can change it.
-fn turn_error(turn: &ChatTurnState, can_change_harness: bool) -> Option<String> {
+/// the composer can change it. An error the transcript already ends on is
+/// not repeated; its hint still shows.
+fn turn_error(
+    turn: &ChatTurnState,
+    entries: &[ChatEntry],
+    can_change_harness: bool,
+) -> Option<String> {
     let error = turn.error.as_deref()?.trim();
     if error.is_empty() || turn.is_active() {
         return None;
     }
-    Some(if can_change_harness && turn.status == "failed" && !turn.adapter.is_empty() {
+    let error = (!transcript_shows_error(entries, error)).then_some(error);
+    let hint = (can_change_harness && turn.status == "failed" && !turn.adapter.is_empty()).then(|| {
         format!(
-            "{error} Last attempt: {} / {}. Change the harness below if that is what failed, then send a follow-up.",
+            "Last attempt: {} / {}. Change the harness below if that is what failed, then send a follow-up.",
             turn.adapter,
             if turn.model.is_empty() {
                 "default"
@@ -512,9 +518,12 @@ fn turn_error(turn: &ChatTurnState, can_change_harness: bool) -> Option<String> 
                 &turn.model
             }
         )
-    } else {
-        error.to_owned()
-    })
+    });
+    match (error, hint) {
+        (Some(error), Some(hint)) => Some(format!("{error} {hint}")),
+        (Some(error), None) => Some(error.to_owned()),
+        (None, hint) => hint,
+    }
 }
 
 impl ChatSource for ApiChatSource {
@@ -768,19 +777,47 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            turn_error(&turn("failed", Some("No runtime.")), true),
+            turn_error(&turn("failed", Some("No runtime.")), &[], true),
             Some("No runtime. Last attempt: codex / default. Change the harness below if that is what failed, then send a follow-up.".to_owned())
         );
         assert_eq!(
-            turn_error(&turn("failed", Some("No runtime.")), false),
+            turn_error(&turn("failed", Some("No runtime.")), &[], false),
             Some("No runtime.".to_owned()),
             "no hint where the composer has no picker to change"
         );
         assert_eq!(
-            turn_error(&turn("cancelled", Some("Stopped.")), true),
+            turn_error(&turn("cancelled", Some("Stopped.")), &[], true),
             Some("Stopped.".to_owned())
         );
-        assert_eq!(turn_error(&turn("running", Some("x")), true), None);
-        assert_eq!(turn_error(&turn("failed", None), true), None);
+        assert_eq!(turn_error(&turn("running", Some("x")), &[], true), None);
+        assert_eq!(turn_error(&turn("failed", None), &[], true), None);
+    }
+
+    #[test]
+    fn an_error_the_transcript_ends_on_is_not_repeated_under_it() {
+        let turn = |adapter: &str| ChatTurnState {
+            status: "failed".into(),
+            adapter: adapter.into(),
+            error: Some("No runtime.".into()),
+            ..Default::default()
+        };
+        let transcript = [ChatEntry {
+            widget: Some(autopilot_shared::chat::ChatWidgetData {
+                kind: autopilot_shared::chat::WidgetKind::RunStatus,
+                data: serde_json::json!({ "status": "failed", "error": "No runtime." }),
+            }),
+            ..Default::default()
+        }];
+        assert_eq!(turn_error(&turn("codex"), &transcript, false), None);
+        assert_eq!(
+            turn_error(&turn("codex"), &transcript, true),
+            Some("Last attempt: codex / default. Change the harness below if that is what failed, then send a follow-up.".to_owned()),
+            "the hint is not in the transcript"
+        );
+        assert_eq!(
+            turn_error(&turn(""), &[], false),
+            Some("No runtime.".to_owned()),
+            "a surface whose transcript has no failed entry still shows it"
+        );
     }
 }

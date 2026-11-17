@@ -142,7 +142,7 @@ import {
 import { imagesFromEvents } from "./run-images";
 import { getProvider, parseRepoSlug, providerForRemote } from "./providers";
 import { checkToolAccess, leaseHasPinnedTools } from "./tools";
-import { baseRefFor, type RepoManager } from "./repo-manager";
+import { baseRefFor, forgeRefused, GitTimeoutError, type RepoManager } from "./repo-manager";
 import { failUnleasedRun } from "./chat/sources/workstream";
 import {
   installPlugin,
@@ -1318,7 +1318,8 @@ export class CommandService {
       repoPath = await this.repos.prepareMirror(String(repo.id), sourcePath, repo.remote_url ?? null);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
-      throw new Error(`Could not prepare repository "${repo.name}": ${detail}. ${await this.cloneAdvice(repo.remote_url)}`);
+      const advice = await this.cloneAdvice(err, repo.remote_url);
+      throw new Error(`Could not prepare repository "${repo.name}": ${detail}.${advice ? ` ${advice}` : ""}`);
     }
     // "Start from the latest main" has to be enforced here, not only promised
     // in the prompt: the mirror's own branch can be arbitrarily old.
@@ -1338,9 +1339,14 @@ export class CommandService {
     await this.repos.createBranch(repoPath, String(ws.branch), baseRef);
   }
 
-  /** What to change when the control plane could not clone a repository. */
-  private async cloneAdvice(remoteUrl: string | null): Promise<string> {
+  /**
+   * What to change when the control plane could not clone a repository; empty
+   * when the failure is local and git's own words are all there is to say.
+   */
+  private async cloneAdvice(err: unknown, remoteUrl: string | null): Promise<string> {
     if (!remoteUrl) return "Add a remote or local source path to it and retry.";
+    if (err instanceof GitTimeoutError) return "Retry the run once the remote is reachable.";
+    if (!forgeRefused(err instanceof Error ? err.message : String(err))) return "";
     const provider = await providerForRemote(remoteUrl);
     const status = await provider.detect().catch(() => null);
     if (!status?.account) {
