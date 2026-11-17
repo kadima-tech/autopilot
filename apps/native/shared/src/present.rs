@@ -19,9 +19,8 @@ pub use credentials::{
     CredentialProfile, RuntimeVaultState,
 };
 pub use machines::{
-    harness_rows, harness_tone, login_command, runtime_approval_detail, runtime_approval_tone,
-    runtime_detail, runtime_fingerprint, runtime_key_changed_notice, runtimes_online, shell_quote,
-    HarnessRow,
+    harness_tone, login_command, runtime_approval_detail, runtime_approval_tone,
+    runtime_fingerprint, runtime_key_changed_notice, runtimes_online, shell_quote,
 };
 pub use open_projects::{close_guard, tab_layout, CloseGuard, OpenProjects, SwitcherItem};
 pub use projects::{filter_projects, organizations, project_filter, ProjectFilters, ProjectScope};

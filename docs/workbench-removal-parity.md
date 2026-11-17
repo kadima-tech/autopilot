@@ -35,7 +35,7 @@ client store. Deep links used `?screen=&project=&workstream=`.
 | Capability | Native equivalent | Disposition |
 | --- | --- | --- |
 | Sidebar status groups, archived, attention rows | `shell/sidebar.rs`, `present::sidebar_groups` | Covered |
-| Runtimes and harness rows, usage, attention badges | `shell/sidebar.rs`, `present::harness_rows` | Covered |
+| Runtimes and harness status, usage, attention badges | Settings › Computers / Accounts, the status bar's Harness & usage popover | Covered |
 | Search box, command palette, `⌘K` | `palette.rs`, `view/search.rs` | Covered |
 | New task dialog from the sidebar, `⌘N` | `projects/new_task.rs`, `view/search.rs` | Covered |
 | Workstream header: status, branch, diffstat, tests, PR number, objective | `view.rs` | Covered |
@@ -46,7 +46,7 @@ client store. Deep links used `?screen=&project=&workstream=`.
 | Details tab: worktree path, run metadata, configuration | Branch, tests, diffstat and PR are in the native header; full details are not | Gap: accepted loss, port proposed as a follow-up |
 | Update chip and auto-update panel (`/api/updates`) | None | Gap: accepted loss; update the checkout and restart the native app. Port proposed as a follow-up |
 | Project filter menu: organisations, active only, search | Native tabs are explicit open membership; palette/project switcher searches | Gap: accepted loss; native's explicit tabs are the replacement |
-| Harness detail panel: install, login command, settings, detailed usage | Sidebar harness rows show status and usage; the full panel is not ported | Gap: accepted loss, port proposed as a follow-up |
+| Harness detail panel: install, login command, settings, detailed usage | Settings › Accounts shows accounts and sign-in; the Harness & usage popover shows status, usage and login commands; the full panel is not ported | Gap: accepted loss, port proposed as a follow-up |
 | OpenShell install from the harness panel | None; install it on the runtime host | Gap: accepted loss, included in the harness-panel follow-up |
 | Browser notification / deep link to a workstream | Native notifications, Dock badge, menu-bar item, `--workstream` | Covered natively |
 | Bug report from the current screen | `bug_report.rs`, `view/report.rs` | Covered; URLs now name the native route |

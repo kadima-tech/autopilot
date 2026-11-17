@@ -2,13 +2,13 @@
 //! and the archive. Rendering lives in `crate::shell`.
 
 use super::EngineeringScreen;
-use autopilot_kit::nav::{self, RowRef, HARNESSES, RUNTIMES};
-use autopilot_kit::sidebar::{Group, Row};
+use autopilot_kit::nav::{self, RowRef};
 use autopilot_kit::sidebar::Sidebar;
+use autopilot_kit::sidebar::{Group, Row};
 use autopilot_plugin::HostRequest;
 use autopilot_shared::api::Workstream;
 use autopilot_shared::present::{
-    harness_rows, project_filter, sidebar_groups, GroupKey, ProjectFilters, SidebarGroup,
+    project_filter, sidebar_groups, GroupKey, ProjectFilters, SidebarGroup,
 };
 use autopilot_ui::{list, DotTone};
 use gpui::Context;
@@ -141,19 +141,12 @@ impl EngineeringScreen {
             })
             .collect();
 
-        let (harnesses, instances, sign_in) = harness_rows(&self.app.harnesses);
         let (toggle, select) = (cx.entity().downgrade(), cx.entity().downgrade());
         let (search, new_task) = (self.host.clone(), self.host.clone());
         Sidebar {
             on_search: Rc::new(move |_, _| search.request(HostRequest::OpenPalette)),
             on_new_task: Rc::new(move |_, _| new_task.request(HostRequest::NewTask)),
             groups: models,
-            runtimes: self.app.runtimes.clone(),
-            runtimes_open: self.group_open(RUNTIMES),
-            harnesses,
-            harness_instances: instances,
-            harness_sign_in: sign_in,
-            harnesses_open: self.group_open(HARNESSES),
             on_toggle: Rc::new(move |key, open, _, cx| {
                 let _ = toggle.update(cx, |this, cx| this.toggle_group(key, open, cx));
             }),
