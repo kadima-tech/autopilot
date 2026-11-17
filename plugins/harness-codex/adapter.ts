@@ -3,7 +3,7 @@ import { rm } from "node:fs/promises";
 import path from "node:path";
 import { BROKER_REFRESH_BUDGET_MS } from "@autopilot/contracts";
 import { mintAccessToken } from "../../workers/runtime-agent/src/broker-client";
-import { runCodexAppServer } from "./codex-app-server";
+import { codexToolItem, runCodexAppServer, type CodexToolItem } from "./codex-app-server";
 import { openshellEnabled } from "../../workers/runtime-agent/src/openshell";
 import { applyProfile } from "../../workers/runtime-agent/src/profile";
 import { agentToolEnv } from "../../workers/runtime-agent/src/tools";
@@ -11,6 +11,7 @@ import { probeSandboxBackend, sandboxFallbackAllowed } from "../../workers/runti
 import { sandboxConfig } from "./sandbox-config";
 import { credentialEnv, extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, isolatedHome, linkInto, runHarness, setting, vaultCredential } from "../../workers/runtime-agent/src/adapters/shared";
 import type { Adapter, AdapterContext } from "../../workers/runtime-agent/src/adapters/types";
+import { ToolCalls } from "../../workers/runtime-agent/src/adapters/tool-calls";
 
 /**
  * Codex CLI.
@@ -169,6 +170,7 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
   if (usingBroker) {
     ctx.emit("run.progress", { message: `Starting Codex app-server (sandbox: ${sandbox})`, step: 1, total: 3 });
     let result: Awaited<ReturnType<typeof runCodexAppServer>>;
+    const appServerTools = new ToolCalls(ctx.emit);
     try {
       result = await runCodexAppServer({
         binary,
@@ -190,14 +192,8 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
         onEvent: (event) => {
           if (event.type === "message" && event.text) ctx.emit("agent.message", { text: event.text });
           else if (event.type === "thinking" && event.text) ctx.emit("agent.thinking", { text: event.text });
-          else if (event.type === "tool") {
-            ctx.emit("tool.call", {
-              name: event.name ?? "tool",
-              args: event.args ?? {},
-              ok: event.ok !== false,
-              output: event.output ?? "",
-            });
-          } else if (event.type === "progress" && event.text) {
+          else if (event.type === "tool" && event.tool) reportCodexTool(appServerTools, event.tool, Boolean(event.started));
+          else if (event.type === "progress" && event.text) {
             ctx.emit("run.progress", { message: event.text });
           } else if (event.type === "error" && event.text) {
             ctx.emit("agent.message", { text: `Error: ${event.text}` });
@@ -226,12 +222,30 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
 
   ctx.emit("run.progress", { message: `Starting Codex (sandbox: ${sandbox})`, step: 1, total: 3 });
 
-  let lastText = "";
-  let lastError = "";
-  let lastThinking = "";
-  let toolCalls = 0;
+  const stream = codexExecStream(ctx);
 
-  const onLine = (line: string) => {
+  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine: stream.onLine, ctx });
+  if (result.code !== 0) throw new Error(failMessage(result, "codex", stream.lastError));
+
+  return finalizeRun(ctx, {
+    lastText: stream.lastText,
+    toolCalls: stream.tools.count,
+    fallbackSummary: "Codex finished without file changes.",
+  });
+};
+
+function reportCodexTool(tools: ToolCalls, tool: CodexToolItem, started: boolean): void {
+  if (started) tools.started(tool);
+  else tools.completed(tool, tool);
+}
+
+/** Maps `codex exec --json` lines to events; `runCodex` reads what it gathered. */
+export function codexExecStream(ctx: Pick<AdapterContext, "emit" | "resumeSessionId">, now?: () => number) {
+  const tools = new ToolCalls(ctx.emit, now);
+  const stream = { lastText: "", lastError: "", tools, onLine };
+  let lastThinking = "";
+
+  function onLine(line: string) {
     let event: any;
     try {
       event = JSON.parse(line);
@@ -252,8 +266,8 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
       return;
     }
     if (event.type === "error") {
-      lastError = String(event.message ?? event.error?.message ?? "unknown error");
-      ctx.emit("agent.message", { text: `Error: ${lastError}` });
+      stream.lastError = String(event.message ?? event.error?.message ?? "unknown error");
+      ctx.emit("agent.message", { text: `Error: ${stream.lastError}` });
       return;
     }
 
@@ -273,42 +287,35 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
 
     if (item.type === "agent_message" && (event.type === "item.completed" || event.type === "item.updated")) {
       if (String(item.text ?? "").trim()) {
-        lastText = String(item.text);
-        ctx.emit("agent.message", { text: lastText });
+        stream.lastText = String(item.text);
+        ctx.emit("agent.message", { text: stream.lastText });
       }
       return;
     }
 
+    const tool = codexToolItem(item);
+    if (tool && (event.type === "item.started" || event.type === "item.completed")) {
+      reportCodexTool(tools, tool, event.type === "item.started");
+      return;
+    }
+
     if (event.type === "item.completed") {
-      if (item.type === "command_execution" || item.type === "mcp_tool_call" || item.type === "web_search") {
-        toolCalls += 1;
-        ctx.emit("tool.call", {
-          name: item.type === "command_execution" ? "shell" : String(item.tool ?? item.type),
-          args: item.arguments ?? { command: item.command ?? "" },
-          ok: item.status !== "failed" && item.exit_code !== 1,
-          output: String(item.aggregated_output ?? item.output ?? "").slice(0, 2000),
-        });
-        return;
-      }
       if (item.type === "file_change") {
         for (const change of item.changes ?? []) {
           ctx.emit("run.progress", { message: `${change.kind ?? "edit"} ${change.path ?? ""}` });
         }
-        if (item.status === "failed") lastError = "Codex reported a failed file change";
+        if (item.status === "failed") stream.lastError = "Codex reported a failed file change";
         return;
       }
       if (item.type === "error") {
-        lastError = String(item.message ?? item.text ?? "unknown error");
-        ctx.emit("agent.message", { text: `Error: ${lastError}` });
+        stream.lastError = String(item.message ?? item.text ?? "unknown error");
+        ctx.emit("agent.message", { text: `Error: ${stream.lastError}` });
       }
     }
-  };
+  }
 
-  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine, ctx });
-  if (result.code !== 0) throw new Error(failMessage(result, "codex", lastError));
-
-  return finalizeRun(ctx, { lastText, toolCalls, fallbackSummary: "Codex finished without file changes." });
-};
+  return stream;
+}
 
 /** Codex reasoning items have carried text and summary in different shapes. */
 function reasoningText(item: any): string {

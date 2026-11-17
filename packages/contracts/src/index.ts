@@ -501,6 +501,20 @@ const diffstat = z.object({
   deletions: z.number(),
 });
 
+const fileChange = {
+  path: z.string(),
+  additions: z.number().default(0),
+  deletions: z.number().default(0),
+};
+
+const toolEdit = z.object({ ...fileChange, diff: z.string().default("") });
+/** What one tool call changed in a file: `file.changed`'s counts plus the unified diff. */
+export type ToolEdit = z.infer<typeof toolEdit>;
+
+const lineRange = z.object({ start: z.number(), end: z.number() });
+/** 1-based, inclusive line numbers. */
+export type LineRange = z.infer<typeof lineRange>;
+
 export const EventPayloads = {
   "workstream.created": z.object({
     projectId: Id,
@@ -679,13 +693,17 @@ export const EventPayloads = {
     args: z.record(z.string(), z.unknown()).default({}),
     ok: z.boolean().default(true),
     output: z.string().default(""),
+    /** Shared by a call's `started` event and its `completed` one. */
+    callId: z.string().optional(),
+    /** Absent on events that predate pairing, whose empty `output` may mean "not recorded". */
+    phase: z.enum(["started", "completed"]).optional(),
+    durationMs: z.number().optional(),
+    exitCode: z.number().optional(),
+    /** The lines a file read returned. */
+    range: lineRange.optional(),
+    edit: toolEdit.optional(),
   }),
-  "file.changed": z.object({
-    runId: Id,
-    path: z.string(),
-    additions: z.number().default(0),
-    deletions: z.number().default(0),
-  }),
+  "file.changed": z.object({ runId: Id, ...fileChange }),
   "git.commit": z.object({
     runId: Id,
     sha: z.string(),
@@ -896,6 +914,14 @@ export function capEventPayload(
     const cappedArgs = capToolArgs(next.args);
     if (cappedArgs !== next.args) {
       next.args = cappedArgs;
+      changed = true;
+    }
+  }
+  const edit = tool ? (next.edit as { diff?: unknown } | null | undefined) : undefined;
+  if (edit && typeof edit.diff === "string") {
+    const diff = capEventText(edit.diff, limits!.output!);
+    if (diff !== edit.diff) {
+      next.edit = { ...edit, diff };
       changed = true;
     }
   }

@@ -15,6 +15,7 @@ import { effectiveConfiguration } from "./app-settings";
 import { configuredAccounts } from "./accounts";
 import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/harness-resolver";
 import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
+import { agentStreamRows } from "./chat/agent-stream";
 import { loadHarnessFallbackOrder } from "./app-settings";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
@@ -717,6 +718,7 @@ export class PlanningService {
         latestPage: options.before === undefined,
       }),
       page.events,
+      { live: options.before === undefined && detail.turn?.status === "running" },
     );
     return { entries, hasOlder: page.hasMore, turn: detail.turn };
   }
@@ -885,19 +887,8 @@ export class PlanningService {
       if (msg.event.type==="agent.message" && typeof payload.text==="string") {
         // Every update is kept; readers show the latest per turn.
         await this.event(chat,t.id,"agent.message",{text:payload.text.slice(0,100000)});
-      } else if (CHAT_AGENT_STREAM_TYPES.has(msg.event.type)) {
-        await this.event(chat,t.id,msg.event.type,payload);
       }
-      if (msg.event.type==="run.progress" || msg.event.type==="tool.call") {
-        // The PM workspace shows intent, never raw shell arguments; the raw call stays in the chat store.
-        const args=payload.args && typeof payload.args==="object" ? payload.args : {};
-        const command=String(args.command??args.cmd??(typeof payload.args==="string"?payload.args:""));
-        const operation=command.match(/autopilot\s+planning\s+(context|focus|action|plan)\b/)?.[1];
-        const labels:Record<string,string>={context:"Reviewing project context",focus:"Highlighting an item for you",action:"Preparing a project change",plan:"Updating the project plan"};
-        const message=operation?labels[operation]:msg.event.type==="run.progress"?String(payload.message??""):"";
-        if(message && !/^(bash|shell|working|agent progress)$/i.test(message.trim()))
-          await this.event(chat,t.id,"agent.progress",{message:message.slice(0,500)});
-      }
+      for (const row of agentStreamRows(msg.event.type,payload)) await this.event(chat,t.id,row.type,row.payload);
       this.changed((await this.conversation(t.conversation_id)).project_id,t.conversation_id);
     }
     return false;

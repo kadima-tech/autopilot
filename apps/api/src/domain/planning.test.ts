@@ -444,6 +444,12 @@ test('PM turns keep the full agent stream while the PM transcript reads one answ
  assert.equal(detail.events.find(e=>e.type==='agent.progress')?.payload.message,'Reviewing project context');
  const chat=await f.service.chatEntries({surface:'planning',id:f.conversation.id});
  assert.deepEqual(chat.entries.filter(e=>e.eventType==='agent.message').map(e=>e.text),['Draft, finished']);
+ const activity=chat.entries.find(e=>e.kind==='activity')!.activity!;
+ assert.deepEqual(activity.entries.map(e=>e.widget!.data),[
+  {name:'bash',ok:true,status:'completed',content:'withheld'},
+  {message:'Reviewing project context'},
+ ],'the PM chat shows the call and its intent, never the command or its output');
+ assert.doesNotMatch(JSON.stringify(chat.entries),/autopilot planning context|Considering the board/);
  await assert.rejects(f.service.chatEntries({surface:'breakout',id:f.conversation.id}),/not found/);
  await f.service.handle('rt',{type:'planning.complete',runId:f.lease.runId,leaseId:f.lease.leaseId,epoch:f.lease.epoch,status:'completed',summary:'Summary'});
  assert.equal((await f.db.one<any>(`select count(*)::int as n from events where chat_id=$1 and type='agent.message'`,[f.conversation.id]))?.n,2,'the summary is not added when the turn already answered');

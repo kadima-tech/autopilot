@@ -257,6 +257,7 @@ constants! {
     "HARNESS_SETTING_KEYS" => harness_settings::HARNESS_SETTING_KEYS,
     "IMAGE_TOOL_PROMPT" => prompt_parts::image_tool_prompt(),
     "INPUT_CONTEXT" => routing::INPUT_CONTEXT,
+    "INTENT_ACTIVITY_TYPES" => chat::INTENT_ACTIVITY_TYPES,
     "MAX_ATTACHMENTS" => attachments::MAX_ATTACHMENTS,
     "MAX_ATTACHMENT_BYTES" => attachments::MAX_ATTACHMENT_BYTES,
     "MAX_ATTACHMENT_TOTAL_BYTES" => attachments::MAX_ATTACHMENT_TOTAL_BYTES,

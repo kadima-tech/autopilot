@@ -157,6 +157,38 @@ test("a supervisor-capable runtime answers portfolio questions without project t
   assert.equal(view.turn?.status,"completed");
 });
 
+test("the Head of Product chat shows the agent working from the moment the question is sent", async t => {
+  const f = await fixture(t);
+  await f.db.rows(`update runtimes set capabilities=capabilities || '{"supervisorChat":true}'::jsonb where id='runtime'`);
+  const queued = await f.engine.send(f.ref, {text:"Where are we?",requestKey:"stream"});
+  const lease = (await f.supervisor.agent.claimNext("runtime",["codex"]))!;
+  const fence = {runId:lease.runId,leaseId:lease.leaseId,epoch:lease.epoch};
+  const send = (type: string, payload: Record<string, unknown>) => f.supervisor.agent.onEvent("runtime",{...fence,event:{type,payload}});
+  await send("run.progress",{message:"Reading the portfolio"});
+  await send("tool.call",{name:"shell",callId:"c1",phase:"started",args:{command:"cat portfolio.json"}});
+  await send("tool.call",{name:"shell",callId:"c1",phase:"completed",output:"{\"secret\":1}",exitCode:0,durationMs:40});
+  await send("agent.thinking",{text:"Atlas looks stuck"});
+  await send("agent.message",{text:"Unchecked draft"});
+
+  const live = await f.engine.view(f.ref);
+  assert.equal(live.turn?.status,"running");
+  const question = live.entries.find(e=>e.role==="user")!;
+  assert.equal(question.turnId,queued.turnId,"the question carries its turn, so elapsed time starts when it was sent");
+  const activity = live.entries.find(e=>e.kind==="activity")!;
+  assert.equal(activity.turnId,queued.turnId);
+  assert.equal(activity.activity!.live,true);
+  assert.deepEqual(activity.activity!.entries.map(e=>e.widget!.data),[
+    {message:"Reading the portfolio"},
+    {name:"shell",ok:true,status:"completed",content:"withheld",callId:"c1",durationMs:40,exitCode:0},
+  ]);
+  assert.doesNotMatch(JSON.stringify(live.entries),/portfolio\.json|secret|Atlas looks stuck|Unchecked draft/);
+
+  await f.supervisor.agent.onComplete("runtime",{...fence,status:"completed",summary:"Atlas is blocked."});
+  const done = await f.engine.view(f.ref);
+  assert.deepEqual(done.entries.filter(e=>e.kind!=="widget").map(e=>e.kind==="activity"?"activity":e.text),["Where are we?","activity","Atlas is blocked."]);
+  assert.equal(done.entries.find(e=>e.kind==="activity")!.activity!.live,false);
+});
+
 test("supervisor answer is withheld when its project visibility changes mid-turn", async t => {
   const f = await fixture(t);
   await f.db.rows(`update runtimes set capabilities=capabilities || '{"supervisorChat":true}'::jsonb where id='runtime'`);

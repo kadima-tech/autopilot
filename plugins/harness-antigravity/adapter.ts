@@ -2,6 +2,7 @@ import path from "node:path";
 import { agentToolEnv } from "../../workers/runtime-agent/src/tools";
 import { extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, runHarness, sessionHome, setting } from "../../workers/runtime-agent/src/adapters/shared";
 import type { Adapter, AdapterContext } from "../../workers/runtime-agent/src/adapters/types";
+import { ToolCalls } from "../../workers/runtime-agent/src/adapters/tool-calls";
 
 /**
  * Antigravity (the Gemini CLI successor, binary `agy`).
@@ -39,11 +40,24 @@ export const runAntigravity: Adapter = async (ctx: AdapterContext) => {
 
   ctx.emit("run.progress", { message: `Starting Antigravity (${mode}, effort ${effort})`, step: 1, total: 3 });
 
-  let lastText = "";
-  let lastError = "";
-  let toolCalls = 0;
+  const stream = antigravityStream(ctx);
 
-  const onLine = (line: string) => {
+  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine: stream.onLine, ctx });
+  if (result.code !== 0) throw new Error(failMessage(result, "agy", stream.lastError));
+
+  return finalizeRun(ctx, {
+    lastText: stream.lastText,
+    toolCalls: stream.tools.count,
+    fallbackSummary: "Antigravity finished without file changes.",
+  });
+};
+
+/** Maps `agy -p` output lines to events; `runAntigravity` reads what it gathered. */
+export function antigravityStream(ctx: Pick<AdapterContext, "emit">, now?: () => number) {
+  const tools = new ToolCalls(ctx.emit, now);
+  const stream = { lastText: "", lastError: "", tools, onLine };
+
+  function onLine(line: string) {
     let event: any = null;
     try {
       event = JSON.parse(line);
@@ -54,8 +68,8 @@ export const runAntigravity: Adapter = async (ctx: AdapterContext) => {
     if (event) {
       const type = String(event.type ?? "");
       if (type === "error") {
-        lastError = String(event.message ?? event.error ?? "unknown error");
-        ctx.emit("agent.message", { text: `Error: ${lastError}` });
+        stream.lastError = String(event.message ?? event.error ?? "unknown error");
+        ctx.emit("agent.message", { text: `Error: ${stream.lastError}` });
         return;
       }
       const reasoning =
@@ -68,30 +82,19 @@ export const runAntigravity: Adapter = async (ctx: AdapterContext) => {
       }
       const text = event.text ?? event.content ?? event.message?.text;
       if (typeof text === "string" && text.trim()) {
-        lastText = text;
+        stream.lastText = text;
         ctx.emit("agent.message", { text });
         return;
       }
-      if (event.tool || /tool/i.test(type)) {
-        toolCalls += 1;
-        ctx.emit("tool.call", {
-          name: String(event.tool ?? event.name ?? "tool"),
-          args: event.arguments ?? event.input ?? {},
-          ok: event.status !== "error",
-          output: String(event.output ?? "").slice(0, 2000),
-        });
-      }
+      if (event.tool || /tool/i.test(type)) tools.observe(event);
       return;
     }
 
     const text = line.trim();
     if (!text) return;
-    lastText = text;
+    stream.lastText = text;
     ctx.emit("agent.message", { text });
-  };
+  }
 
-  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine, ctx });
-  if (result.code !== 0) throw new Error(failMessage(result, "agy", lastError));
-
-  return finalizeRun(ctx, { lastText, toolCalls, fallbackSummary: "Antigravity finished without file changes." });
-};
+  return stream;
+}

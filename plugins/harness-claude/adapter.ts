@@ -23,6 +23,14 @@ import {
 import { credentialEnv, isolatedHome, linkInto, vaultCredential } from "../../workers/runtime-agent/src/adapters/shared";
 import path from "node:path";
 import type { Adapter, AdapterContext } from "../../workers/runtime-agent/src/adapters/types";
+import {
+  editFromHunks,
+  editFromStrings,
+  ToolCalls,
+  worktreePath,
+  type PatchHunk,
+  type ToolCallResult,
+} from "../../workers/runtime-agent/src/adapters/tool-calls";
 
 /** Permission presets that never stop to ask a human. */
 const NON_INTERACTIVE_PERMISSION_MODES = new Set(["acceptEdits", "bypassPermissions", "dontAsk", "plan"]);
@@ -134,11 +142,68 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
 
   ctx.emit("run.progress", { message: `Starting Claude Code (${model ?? "default model"})`, step: 1, total: 3 });
 
-  let lastText = "";
-  let lastError = "";
-  let toolCalls = 0;
+  const stream = claudeStream(ctx, permissionMode);
 
-  const onLine = (line: string) => {
+  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine: stream.onLine, ctx });
+
+  if (result.code !== 0) throw new Error(failMessage(result, "claude", stream.lastError));
+
+  return finalizeRun(ctx, {
+    lastText: stream.lastText,
+    toolCalls: stream.tools.count,
+    fallbackSummary: "Claude Code finished without file changes.",
+  });
+};
+
+/** Claude's Bash tool reports a non-zero exit as an error result that starts with the code. */
+const EXIT_CODE = /^Exit code (\d+)/;
+
+function eventTime(event: any): number | undefined {
+  const at = Date.parse(String(event.timestamp ?? ""));
+  return Number.isFinite(at) ? at : undefined;
+}
+
+/**
+ * What a tool result adds beyond its text. `structured` is the tool's own
+ * result object, which Claude sends beside the content block.
+ */
+function claudeToolResult(
+  call: { name: string; args: Record<string, unknown> } | undefined,
+  block: any,
+  structured: any,
+  worktree: string,
+): ToolCallResult {
+  const failed = Boolean(block.is_error);
+  const result: ToolCallResult = { ok: !failed, output: block.content };
+  if (!call) return result;
+  const detail = structured && typeof structured === "object" ? structured : {};
+  const file = worktreePath(worktree, String(detail.filePath ?? call.args.file_path ?? ""));
+
+  if (call.name === "Bash") {
+    const reported = failed ? EXIT_CODE.exec(String(typeof block.content === "string" ? block.content : ""))?.[1] : undefined;
+    if (reported) result.exitCode = Number(reported);
+    // A foreground command that did not fail exited 0; a background one has not exited yet.
+    else if (!failed && !call.args.run_in_background) result.exitCode = 0;
+  }
+  if (call.name === "Read" && typeof detail.file?.startLine === "number" && typeof detail.file?.numLines === "number") {
+    result.range = { start: detail.file.startLine, end: detail.file.startLine + Math.max(1, detail.file.numLines) - 1 };
+  }
+  if (failed || !file) return result;
+  const hunks: PatchHunk[] = Array.isArray(detail.structuredPatch) ? detail.structuredPatch : [];
+  if (hunks.length > 0) result.edit = editFromHunks(file, hunks);
+  else if (detail.type === "create" && typeof detail.content === "string") result.edit = editFromStrings(file, "", detail.content);
+  else if (typeof call.args.old_string === "string" && typeof call.args.new_string === "string") {
+    result.edit = editFromStrings(file, call.args.old_string, call.args.new_string);
+  }
+  return result;
+}
+
+/** Maps Claude's stream-json lines to events; `runClaude` reads what it gathered. */
+export function claudeStream(ctx: Pick<AdapterContext, "emit" | "resumeSessionId" | "worktree">, permissionMode: string, now?: () => number) {
+  const tools = new ToolCalls(ctx.emit, now);
+  const stream = { lastText: "", lastError: "", tools, onLine };
+
+  function onLine(line: string) {
     let event: any;
     try {
       event = JSON.parse(line);
@@ -164,57 +229,48 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
         if ((block.type === "thinking" || block.type === "reasoning") && String(thinking ?? "").trim()) {
           ctx.emit("agent.thinking", { text: String(thinking) });
         } else if (block.type === "text" && String(block.text ?? "").trim()) {
-          lastText = String(block.text);
-          ctx.emit("agent.message", { text: lastText });
+          stream.lastText = String(block.text);
+          ctx.emit("agent.message", { text: stream.lastText });
         } else if (block.type === "tool_use") {
-          toolCalls += 1;
-          ctx.emit("tool.call", { name: String(block.name ?? "tool"), args: block.input ?? {}, ok: true, output: "" });
+          tools.started(
+            { callId: block.id ? String(block.id) : undefined, name: String(block.name ?? "tool"), args: block.input },
+            eventTime(event),
+          );
         }
       }
       return;
     }
 
     if (event.type === "user") {
-      // Tool results come back as user messages; surface failures only.
-      for (const block of event.message?.content ?? []) {
-        if (block.type === "tool_result" && block.is_error) {
-          ctx.emit("tool.call", {
-            name: "tool_result",
-            args: {},
-            ok: false,
-            output: String(block.content ?? "").slice(0, 2000),
-          });
-        }
+      const content = Array.isArray(event.message?.content) ? event.message.content : [];
+      const results = content.filter((block: any) => block?.type === "tool_result");
+      // The structured result describes the message's one tool result.
+      const structured = results.length === 1 ? (event.tool_use_result ?? event.toolUseResult) : undefined;
+      for (const block of results) {
+        const callId = block.tool_use_id ? String(block.tool_use_id) : undefined;
+        tools.completed({ callId }, claudeToolResult(tools.pending(callId), block, structured, ctx.worktree), eventTime(event));
       }
       return;
     }
 
     if (event.type === "result") {
       if (event.is_error || (event.subtype && event.subtype !== "success")) {
-        lastError = String(event.result ?? event.error ?? event.subtype ?? "run failed");
-        ctx.emit("agent.message", { text: `Error: ${lastError}` });
+        stream.lastError = String(event.result ?? event.error ?? event.subtype ?? "run failed");
+        ctx.emit("agent.message", { text: `Error: ${stream.lastError}` });
       } else if (typeof event.result === "string" && event.result.trim()) {
-        lastText = event.result;
+        stream.lastText = event.result;
       }
       return;
     }
 
     if (event.type === "error") {
-      lastError = String(event.error?.message ?? event.message ?? "unknown error");
-      ctx.emit("agent.message", { text: `Error: ${lastError}` });
+      stream.lastError = String(event.error?.message ?? event.message ?? "unknown error");
+      ctx.emit("agent.message", { text: `Error: ${stream.lastError}` });
     }
-  };
+  }
 
-  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine, ctx });
-
-  if (result.code !== 0) throw new Error(failMessage(result, "claude", lastError));
-
-  return finalizeRun(ctx, {
-    lastText,
-    toolCalls,
-    fallbackSummary: "Claude Code finished without file changes.",
-  });
-};
+  return stream;
+}
 
 function env_or(value: string | undefined, fallback: string): string {
   return value && value.trim() ? value : fallback;

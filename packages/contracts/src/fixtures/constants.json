@@ -954,6 +954,10 @@
   "IMAGE_TOOL_PROMPT": "## Show the visual change\n\nIf the task changes a user interface, capture a screenshot and publish it so the user can see the result without opening the app:\n\n    autopilot image add /absolute/path/to/screenshot.png --caption \"What this shows\"\n\nPublish one image per state worth reviewing (before/after, desktop/mobile). It appears in the run activity and on the completed task.\n\nA change to anything the user can see (UI, layout, rendering, styles, the desktop or native surface) is expected to end with at least one screenshot captured from the running app after your change. If you cannot capture one (no runnable app, no display, the capture failed), do not attach a placeholder, an old image or an unrelated one; say why instead:\n\n    autopilot image unavailable --reason \"Why no screenshot could be captured\"\n\nThe completion report then states that the visual evidence is missing. Documentation, tests and backend-only changes need no screenshot. A screenshot is evidence of the result, not a substitute for tests.",
   "INPUT_CONTEXT": "input.context",
   "INTEGRATIONS_SLOT": "autopilot.projects/integrations",
+  "INTENT_ACTIVITY_TYPES": [
+    "agent.progress",
+    "tool.call"
+  ],
   "MANIFEST_VERSION": 1,
   "MAX_AGENTS_PER_COMPUTER": 64,
   "MAX_ATTACHMENTS": 6,

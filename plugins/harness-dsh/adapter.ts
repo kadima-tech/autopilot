@@ -4,6 +4,7 @@ import { openshellEnabled } from "../../workers/runtime-agent/src/openshell";
 import { agentToolEnv } from "../../workers/runtime-agent/src/tools";import { probeSandboxBackend, sandboxFallbackAllowed } from "../../workers/runtime-agent/src/sandbox";
 import { credentialEnv, extraArgs, failMessage, finalizeRun, harnessBinary, runHarness, sessionHome, setting, vaultCredential, writableGitDirs } from "../../workers/runtime-agent/src/adapters/shared";
 import type { Adapter, AdapterContext } from "../../workers/runtime-agent/src/adapters/types";
+import { ToolCalls } from "../../workers/runtime-agent/src/adapters/tool-calls";
 
 /**
  * DeepSeek Harness (`dsh`).
@@ -162,12 +163,24 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
 
   ctx.emit("run.progress", { message: `Starting DeepSeek Harness (profile ${profile})`, step: 1, total: 3 });
 
-  let lastText = "";
-  let lastError = "";
-  let toolCalls = 0;
-  const toolNames = new Map<string, string>();
+  const stream = dshStream(ctx);
 
-  const onLine = (line: string) => {
+  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine: stream.onLine, ctx });
+  if (result.code !== 0) throw new Error(failMessage(result, "dsh", stream.lastError));
+
+  return finalizeRun(ctx, {
+    lastText: stream.lastText,
+    toolCalls: stream.tools.count,
+    fallbackSummary: "DeepSeek Harness finished without file changes.",
+  });
+};
+
+/** Maps `dsh headless --json` lines to events; `runDsh` reads what it gathered. */
+export function dshStream(ctx: Pick<AdapterContext, "emit" | "resumeSessionId">, now?: () => number) {
+  const tools = new ToolCalls(ctx.emit, now);
+  const stream = { lastText: "", lastError: "", tools, onLine };
+
+  function onLine(line: string) {
     let event: any;
     try {
       event = JSON.parse(line);
@@ -197,45 +210,40 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
       case "text": {
         const text = String(event.text ?? "");
         if (text.trim()) {
-          lastText = text;
+          stream.lastText = text;
           ctx.emit("agent.message", { text });
         }
         return;
       }
-      case "tool_call": {
-        toolCalls += 1;
-        const name = String(event.tool ?? event.name ?? "tool");
-        if (typeof event.callId === "string") toolNames.set(event.callId, name);
-        ctx.emit("tool.call", {
-          name,
-          args: asRecord(event.input ?? event.arguments),
-          ok: true,
-          output: "",
+      case "tool_call":
+        tools.started({
+          callId: typeof event.callId === "string" ? event.callId : undefined,
+          name: String(event.tool ?? event.name ?? "tool"),
+          args: event.input ?? event.arguments,
         });
         return;
-      }
-      case "tool_result": {
-        const name = toolNames.get(String(event.callId ?? "")) ?? "tool";
-        const status = String(event.status ?? "completed");
-        ctx.emit("tool.call", {
-          name,
-          args: {},
-          ok: status !== "error",
-          output: String(event.result ?? event.output ?? "").slice(0, 2000),
-        });
+      case "tool_result":
+        tools.completed(
+          { callId: typeof event.callId === "string" ? event.callId : undefined },
+          {
+            ok: String(event.status ?? "completed") !== "error",
+            output: event.result ?? event.output,
+            exitCode: event.exitCode ?? event.exit_code,
+            durationMs: event.durationMs ?? event.duration_ms,
+          },
+        );
         return;
-      }
       case "final": {
         const kind = String(event.reason?.kind ?? "");
         if (kind === "error") {
-          lastError = String(event.reason?.error?.message ?? "run failed");
-          ctx.emit("agent.message", { text: `Error: ${lastError}` });
+          stream.lastError = String(event.reason?.error?.message ?? "run failed");
+          ctx.emit("agent.message", { text: `Error: ${stream.lastError}` });
         } else if (typeof event.text === "string" && event.text.trim()) {
           // `text` events already carried the streamed answer; only emit the
           // terminal answer when it adds something (e.g. the uncapped tail).
-          const duplicate = event.text === lastText;
-          lastText = event.text;
-          if (!duplicate) ctx.emit("agent.message", { text: lastText, final: true });
+          const duplicate = event.text === stream.lastText;
+          stream.lastText = event.text;
+          if (!duplicate) ctx.emit("agent.message", { text: stream.lastText, final: true });
         }
         return;
       }
@@ -244,29 +252,13 @@ export const runDsh: Adapter = async (ctx: AdapterContext) => {
         // to a progress line rather than a lost tool call.
         const text = event.text ?? event.content ?? event.message?.text;
         if (typeof text === "string" && text.trim()) {
-          lastText = text;
+          stream.lastText = text;
           ctx.emit("agent.message", { text });
         }
-        if (event.tool || event.type === "tool") {
-          toolCalls += 1;
-          ctx.emit("tool.call", {
-            name: String(event.tool?.name ?? event.tool ?? event.name ?? "tool"),
-            args: asRecord(event.input ?? event.tool?.input ?? event.arguments),
-            ok: event.status !== "error",
-            output: String(event.output ?? "").slice(0, 2000),
-          });
-        }
+        if (event.tool || event.type === "tool") tools.observe(event);
       }
     }
-  };
+  }
 
-  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine, ctx });
-  if (result.code !== 0) throw new Error(failMessage(result, "dsh", lastError));
-
-  return finalizeRun(ctx, { lastText, toolCalls, fallbackSummary: "DeepSeek Harness finished without file changes." });
-};
-
-/** Tool arguments must be an object: the event contract rejects scalars. */
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  return stream;
 }

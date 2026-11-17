@@ -110,8 +110,75 @@ trailing item and the turn is running), places `anchored` entries by
 | `workstreamProjection` | `DetailPane` `condenseActivity`, `firstTaskPromptSeq`, `renderEvent`, `summarizeActivity`/`latestActivity`, `RunCompleted.runsWithAgentAnswer` | `runId` becomes `turnId`. The opening `task.created` becomes the user's prompt. `groupTimeline` (:1053) is unused in DetailPane and was not ported. |
 | `planningProjection(context)` | `lib/planning.ts` `planningConversationEntries` plus PlanningWorkspace's card rules (:249-273, :302) | Refinement sessions without an event are anchored; pending proposals without an event trail. Both only on the newest page. |
 
+The core also folds tool calls and keeps bursts whole:
+
+- A later `tool.call` row with the same turn and `callId` folds into the first,
+  which keeps its seq and place. The burst's count, summary and entries
+  therefore see one row per call.
+- A row that projects to nothing (a superseded `agent.message` draft, a
+  `turn.status` row) does not split the burst around it; if it belongs to the
+  burst's turn it still ends the burst's duration.
+
+#### Tool calls
+
+The `tool.call` event payload is
+
+```ts
+{ runId, name, args, ok, output,           // as before; `output` capped at 64,000 characters
+  callId?: string,                         // shared by a call's two events
+  phase?: "started" | "completed",         // absent on events stored before pairing
+  durationMs?: number, exitCode?: number,
+  range?: { start, end },                  // 1-based inclusive lines a file read returned
+  edit?: { path, additions, deletions, diff } } // `file.changed`'s fields plus a unified diff, capped like `output`
+```
+
+Every harness adapter reports calls through `ToolCalls`
+(`workers/runtime-agent/src/adapters/tool-calls.ts`), under one rule: emit a
+`started` event when the stream announces a call, emit a `completed` event
+with the same `callId` when its result arrives, and send `completed` alone
+when the harness only reports finished calls. The result event carries no
+`args`; the fold takes them from the call. Duration is the harness's own
+figure when it gives one, otherwise the time between the two events.
+
+A `tool.call` entry's widget data is a `ToolCallView`, built only by
+`toolCallView(payload, show)`:
+
+```ts
+{ name, ok, status: "started" | "completed",
+  content: "recorded" | "missing" | "withheld",
+  callId?, durationMs?, exitCode?,
+  intent?, args?, command?, output?, range?, edit? }
+```
+
+`content` separates the three cases a client must not confuse: `recorded`
+(`output` is what the call printed, even when empty), `missing` (no result was
+captured: a call still running, or an event from before pairing with no
+output) and `withheld`.
+
+#### Activity on each surface
+
+| Surface | Activity types | Tool calls |
+|---|---|---|
+| Workstream | `WORKSTREAM_ACTIVITY_TYPES` | full |
+| Design | `WORKSTREAM_ACTIVITY_TYPES` (its store holds `agent.thinking`, `tool.call`, `run.progress`) | full |
+| PM, breakout | `INTENT_ACTIVITY_TYPES`: `agent.progress`, `tool.call` | `withheld` |
+| Head of Product | `INTENT_ACTIVITY_TYPES` | `withheld` |
+
+On an intent surface `toolCallView(payload, "intent")` keeps the tool's name,
+status, duration and exit code and drops `intent`, `args`, `command`,
+`output`, `range` and `edit`; reasoning and raw `run.progress` rows stay in
+the store and out of the transcript. That is the whole rule and the only
+place it is written. `intentActivityEntries(row)` projects both row types for
+the PM, breakout and Head of Product chats.
+
+`agentStreamRows` (`apps/api/src/domain/chat/agent-stream.ts`) decides what
+those chats store for one streamed worker event: the raw event, plus the
+`agent.progress` intent line. The Head of Product stores them as they arrive
+with the turn id; its `agent.message` is still published only at completion,
+after project scope is rechecked.
+
 `chatEntriesFromWorkstreamEvents(events, { live })` and
-`chatEntriesFromPlanning(events, detail, { breakouts, latestPage })` are thin
+`chatEntriesFromPlanning(events, detail, { breakouts, latestPage, live })` are thin
 wrappers. After S1 every surface projects stored chat rows through the same
 core. `chatEntriesFromDesign(review)` stays only for design conversations
 derived from the review record (and its legacy fallback), which cannot be
@@ -390,7 +457,9 @@ with `planning_events_legacy`.
   `run.progress`), plus the `agent.progress` intent rows as before. The PM
   detail endpoint and the prompt transcript still read the old view: no raw
   stream and the latest `agent.message` per turn. `planningProjection` shows
-  the latest `agent.message` per turn too.
+  the latest `agent.message` per turn too, with the turn's `agent.progress`
+  and `tool.call` rows folded into intent-only activity (see "Activity on
+  each surface").
 - Design stores the same agent stream types with `chat_id = review id` and
   `turn_id = execution id`. Old reviews stay derived.
 - EventStore: `appendChat(ref, turnId, type, payload, { db? })`,

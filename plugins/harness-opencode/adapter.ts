@@ -4,6 +4,7 @@ import { applyProfile } from "../../workers/runtime-agent/src/profile";
 import { agentToolEnv } from "../../workers/runtime-agent/src/tools";
 import { credentialEnv, failMessage, finalizeRun, harnessBinary, runHarness, sessionHome } from "../../workers/runtime-agent/src/adapters/shared";
 import type { Adapter, AdapterContext } from "../../workers/runtime-agent/src/adapters/types";
+import { editFromDiff, ToolCalls, worktreePath } from "../../workers/runtime-agent/src/adapters/tool-calls";
 
 /**
  * Harnesses keep mutable state (session DB, logs, snapshots, tool output) under
@@ -34,11 +35,16 @@ interface OpenCodeEvent {
     type?: string;
     text?: string;
     tool?: string;
+    callID?: string;
     state?: {
       status?: string;
       input?: Record<string, unknown>;
       output?: string;
+      error?: string;
       title?: string;
+      time?: { start?: number; end?: number };
+      /** Tool-specific: a shell's `exit`, an edit's unified `diff`. */
+      metadata?: { exit?: number; diff?: string; filediff?: { file?: string } };
     };
   };
 }
@@ -85,11 +91,51 @@ export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
     CI: "1",
   };
 
-  let stdoutError = "";
-  let lastText = "";
-  let toolCalls = 0;
+  const stream = openCodeStream(ctx);
 
+  const result = await runHarness({
+    binary,
+    args: [
+      "run",
+      "--format",
+      "json",
+      "--dir",
+      ctx.worktree,
+      "-m",
+      model,
+      ...(ctx.resumeSessionId ? ["--session", ctx.resumeSessionId] : []),
+      prompt,
+    ],
+    cwd: ctx.worktree,
+    env,
+    signal: ctx.signal,
+    onLine: stream.onLine,
+    ctx,
+  });
+
+  if (result.aborted) throw new Error("cancelled by user");
+  if (result.timeout) throw new Error(failMessage(result, "opencode", ""));
+  if (result.code !== 0) {
+    // The CLI reports actionable failures on stdout as error events, not stderr.
+    const detail = stream.lastError || result.stderr.split("\n").filter(Boolean).slice(-6).join("\n") || "no output";
+    throw new Error(`opencode exited with ${result.code}: ${detail}`);
+  }
+
+  // One commit path for every adapter: finalizeRun also excludes .autopilot/
+  // scratch and any platform-materialised attachments from the commit.
+  return finalizeRun(ctx, {
+    lastText: stream.lastText,
+    toolCalls: stream.tools.count,
+    fallbackSummary: "OpenCode finished without file changes.",
+  });
+};
+
+/** Maps `opencode run --format json` lines to events; `runOpenCode` reads what it gathered. */
+export function openCodeStream(ctx: Pick<AdapterContext, "emit" | "resumeSessionId" | "worktree">) {
+  const tools = new ToolCalls(ctx.emit);
+  const stream = { lastText: "", lastError: "", tools, onLine };
   let reportedSession = false;
+
   const onEvent = (evt: OpenCodeEvent) => {
     const type = String(evt.type ?? "");
     const part = evt.part;
@@ -111,21 +157,28 @@ export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
     if (type === "text") {
       const text = part?.text ?? "";
       if (text.trim()) {
-        lastText = text;
+        stream.lastText = text;
         ctx.emit("agent.message", { text });
       }
       return;
     }
 
     if (type === "tool_use") {
-      toolCalls += 1;
       const state = part?.state ?? {};
-      ctx.emit("tool.call", {
-        name: part?.tool ?? "tool",
-        args: state.input ?? {},
-        ok: state.status !== "error",
-        output: String(state.output ?? "").slice(0, 4000),
-      });
+      const { start, end } = state.time ?? {};
+      const diff = state.metadata?.diff;
+      const file = worktreePath(ctx.worktree, String(state.metadata?.filediff?.file ?? state.input?.filePath ?? ""));
+      // The CLI prints a tool part once, when the call has finished.
+      tools.completed(
+        { callId: part?.callID, name: part?.tool ?? "tool", args: state.input },
+        {
+          ok: state.status !== "error",
+          output: state.output ?? state.error,
+          exitCode: state.metadata?.exit,
+          durationMs: typeof start === "number" && typeof end === "number" ? end - start : undefined,
+          edit: typeof diff === "string" && diff && file ? editFromDiff(file, diff) : undefined,
+        },
+      );
       if (state.title) {
         ctx.emit("run.progress", { message: `${part?.tool ?? "tool"}: ${state.title}` });
       }
@@ -134,8 +187,8 @@ export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
 
     if (type === "error") {
       const message = evt.error?.data?.message ?? evt.error?.name ?? "unknown error";
-      stdoutError = evt.error?.data?.ref ? `${message} (ref ${evt.error.data.ref})` : message;
-      ctx.emit("agent.message", { text: `Error: ${stdoutError}` });
+      stream.lastError = evt.error?.data?.ref ? `${message} (ref ${evt.error.data.ref})` : message;
+      ctx.emit("agent.message", { text: `Error: ${stream.lastError}` });
       return;
     }
 
@@ -147,48 +200,14 @@ export const runOpenCode: Adapter = async (ctx: AdapterContext) => {
     }
   };
 
-  const onLine = (line: string) => {
+  function onLine(line: string) {
     if (!line.trim()) return;
     try {
       onEvent(JSON.parse(line) as OpenCodeEvent);
     } catch {
       /* Harness may print non-JSON noise; ignore it. */
     }
-  };
-
-  const result = await runHarness({
-    binary,
-    args: [
-      "run",
-      "--format",
-      "json",
-      "--dir",
-      ctx.worktree,
-      "-m",
-      model,
-      ...(ctx.resumeSessionId ? ["--session", ctx.resumeSessionId] : []),
-      prompt,
-    ],
-    cwd: ctx.worktree,
-    env,
-    signal: ctx.signal,
-    onLine,
-    ctx,
-  });
-
-  if (result.aborted) throw new Error("cancelled by user");
-  if (result.timeout) throw new Error(failMessage(result, "opencode", ""));
-  if (result.code !== 0) {
-    // The CLI reports actionable failures on stdout as error events, not stderr.
-    const detail = stdoutError || result.stderr.split("\n").filter(Boolean).slice(-6).join("\n") || "no output";
-    throw new Error(`opencode exited with ${result.code}: ${detail}`);
   }
 
-  // One commit path for every adapter: finalizeRun also excludes .autopilot/
-  // scratch and any platform-materialised attachments from the commit.
-  return finalizeRun(ctx, {
-    lastText,
-    toolCalls,
-    fallbackSummary: "OpenCode finished without file changes.",
-  });
-};
+  return stream;
+}

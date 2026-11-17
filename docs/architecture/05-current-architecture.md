@@ -304,7 +304,8 @@ native workstream.message
 12. **Harness execution and commit.** For example, Claude's adapter builds
     `claude -p … --output-format stream-json` and maps system/init, assistant
     text, thinking and tool blocks into `session.started`, `agent.message`,
-    `agent.thinking` and `tool.call` (`plugins/harness-claude/adapter.ts:39-203`). All adapters
+    `agent.thinking` and `tool.call` (`claudeStream` in `plugins/harness-claude/adapter.ts`;
+    tool calls and their results are paired by `ToolCalls` in `adapters/tool-calls.ts`). All adapters
     use `runHarness()` to spawn the CLI and stream stdout lines
     (`adapters/shared.ts:300-378`). `finalizeRun()` commits the worktree, emits
     `git.commit` and `file.changed`, and returns the summary (`shared.ts:399-430`).

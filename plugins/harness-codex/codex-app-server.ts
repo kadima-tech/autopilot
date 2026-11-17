@@ -21,10 +21,38 @@ import { harnessLimits, harnessWatchdog, timeoutMessage, type HarnessLimits } fr
 export interface CodexAppServerEvent {
   type: "message" | "thinking" | "tool" | "progress" | "error";
   text?: string;
-  name?: string;
-  args?: unknown;
-  ok?: boolean;
-  output?: string;
+  tool?: CodexToolItem;
+  /** The tool item was announced; its result follows under the same `callId`. */
+  started?: boolean;
+}
+
+/** A tool item, in one shape for `codex exec --json` (snake case) and the app-server (camel case). */
+export interface CodexToolItem {
+  callId?: string;
+  name: string;
+  args: unknown;
+  ok: boolean;
+  output: string;
+  exitCode?: number;
+  durationMs?: number;
+}
+
+const CODEX_TOOL_ITEMS = /^(command_?execution|mcp_?tool_?call|web_?search)$/i;
+
+export function codexToolItem(item: any): CodexToolItem | null {
+  const type = String(item?.type ?? "");
+  if (!CODEX_TOOL_ITEMS.test(type)) return null;
+  const exitCode = item.exitCode ?? item.exit_code;
+  const durationMs = item.durationMs ?? item.duration_ms;
+  return {
+    callId: typeof item.id === "string" && item.id ? item.id : undefined,
+    name: /^command/i.test(type) ? "shell" : String(item.tool ?? item.server ?? type),
+    args: item.arguments ?? { command: item.command ?? "" },
+    ok: item.status !== "failed" && (typeof exitCode !== "number" || exitCode === 0),
+    output: String(item.aggregatedOutput ?? item.aggregated_output ?? item.output ?? ""),
+    ...(typeof exitCode === "number" ? { exitCode } : {}),
+    ...(typeof durationMs === "number" ? { durationMs } : {}),
+  };
 }
 
 export interface CodexAppServerOptions {
@@ -246,18 +274,8 @@ function emitItem(item: any, eventType: string, onEvent: (event: CodexAppServerE
     if (text.trim()) onEvent({ type: "thinking", text });
     return "";
   }
-  if (completed && (type === "commandExecution" || type === "command_execution" || type === "mcpToolCall" || type === "mcp_tool_call" || type === "webSearch" || type === "web_search")) {
-    onEvent({
-      type: "tool",
-      name:
-        type === "commandExecution" || type === "command_execution"
-          ? "shell"
-          : String(item.tool ?? item.server ?? type),
-      args: item.arguments ?? { command: item.command ?? "" },
-      ok: item.status !== "failed" && item.exitCode !== 1 && item.exit_code !== 1,
-      output: String(item.aggregatedOutput ?? item.aggregated_output ?? item.output ?? "").slice(0, 2000),
-    });
-  }
+  const tool = codexToolItem(item);
+  if (tool && (completed || eventType.endsWith("/started"))) onEvent({ type: "tool", tool, started: !completed });
   if (completed && (type === "fileChange" || type === "file_change")) {
     for (const change of item.changes ?? []) {
       onEvent({ type: "progress", text: `${change.kind ?? "edit"} ${change.path ?? ""}` });
@@ -295,7 +313,7 @@ export async function runCodexAppServer(options: CodexAppServerOptions): Promise
 
   const emit = (event: CodexAppServerEvent) => {
     if (event.type === "message" && event.text) lastText = event.text;
-    if (event.type === "tool") toolCalls += 1;
+    if (event.type === "tool" && !event.started) toolCalls += 1;
     options.onEvent(event);
   };
 

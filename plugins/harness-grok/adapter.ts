@@ -6,6 +6,7 @@ import { applyProfile } from "../../workers/runtime-agent/src/profile";
 import { agentToolEnv } from "../../workers/runtime-agent/src/tools";
 import { credentialEnv, extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, isolatedHome, linkInto, listSetting, runHarness, setting, vaultCredential } from "../../workers/runtime-agent/src/adapters/shared";
 import type { Adapter, AdapterContext } from "../../workers/runtime-agent/src/adapters/types";
+import { ToolCalls } from "../../workers/runtime-agent/src/adapters/tool-calls";
 
 /**
  * Grok Build.
@@ -94,19 +95,32 @@ export const runGrok: Adapter = async (ctx: AdapterContext) => {
 
   ctx.emit("run.progress", { message: `Starting Grok Build (${model ?? "default model"})`, step: 1, total: 3 });
 
-  let lastText = "";
-  let lastError = "";
-  let toolCalls = 0;
+  const stream = grokStream(ctx);
 
-  const onLine = (line: string) => {
+  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine: stream.onLine, ctx });
+  if (result.code !== 0) throw new Error(failMessage(result, "grok", stream.lastError));
+
+  return finalizeRun(ctx, {
+    lastText: stream.lastText,
+    toolCalls: stream.tools.count,
+    fallbackSummary: "Grok finished without file changes.",
+  });
+};
+
+/** Maps Grok's streaming-json lines to events; `runGrok` reads what it gathered. */
+export function grokStream(ctx: Pick<AdapterContext, "emit">, now?: () => number) {
+  const tools = new ToolCalls(ctx.emit, now);
+  const stream = { lastText: "", lastError: "", tools, onLine };
+
+  function onLine(line: string) {
     let event: any;
     try {
       event = JSON.parse(line);
     } catch {
       // streaming-json should always parse; fall back to treating it as text.
       if (line.trim()) {
-        lastText = line.trim();
-        ctx.emit("agent.message", { text: lastText });
+        stream.lastText = line.trim();
+        ctx.emit("agent.message", { text: stream.lastText });
       }
       return;
     }
@@ -114,8 +128,8 @@ export const runGrok: Adapter = async (ctx: AdapterContext) => {
     const type = String(event.type ?? "");
 
     if (type === "error") {
-      lastError = String(event.message ?? event.error ?? "unknown error");
-      ctx.emit("agent.message", { text: `Error: ${lastError}` });
+      stream.lastError = String(event.message ?? event.error ?? "unknown error");
+      ctx.emit("agent.message", { text: `Error: ${stream.lastError}` });
       return;
     }
 
@@ -132,25 +146,14 @@ export const runGrok: Adapter = async (ctx: AdapterContext) => {
 
     const text = event.text ?? event.content ?? event.delta?.text ?? event.message?.text;
     if (typeof text === "string" && text.trim()) {
-      lastText = text;
+      stream.lastText = text;
       ctx.emit("agent.message", { text });
       return;
     }
 
     const tool = event.tool ?? event.name ?? event.call?.tool ?? event.message?.tool;
-    if (tool || /tool/i.test(type)) {
-      toolCalls += 1;
-      ctx.emit("tool.call", {
-        name: String(tool ?? "tool"),
-        args: event.arguments ?? event.input ?? event.call?.arguments ?? {},
-        ok: event.status !== "error",
-        output: String(event.output ?? event.result ?? "").slice(0, 2000),
-      });
-    }
-  };
+    if (tool || /tool/i.test(type)) tools.observe(event);
+  }
 
-  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine, ctx });
-  if (result.code !== 0) throw new Error(failMessage(result, "grok", lastError));
-
-  return finalizeRun(ctx, { lastText, toolCalls, fallbackSummary: "Grok finished without file changes." });
-};
+  return stream;
+}

@@ -277,6 +277,31 @@ pub struct AgentImageMissing {
     pub reason: String,
 }
 
+/// What one tool call changed in a file: `file.changed`'s counts plus the unified diff.
+#[contract]
+pub struct ToolEdit {
+    pub path: String,
+    #[contract(default)]
+    pub additions: f64,
+    #[contract(default)]
+    pub deletions: f64,
+    #[contract(default)]
+    pub diff: String,
+}
+
+/// 1-based, inclusive line numbers.
+#[contract]
+pub struct LineRange {
+    pub start: f64,
+    pub end: f64,
+}
+
+#[contract]
+pub enum ToolCallPhase {
+    Started,
+    Completed,
+}
+
 #[contract]
 pub struct ToolCall {
     #[contract(id)]
@@ -288,6 +313,15 @@ pub struct ToolCall {
     pub ok: bool,
     #[contract(default)]
     pub output: String,
+    /// Shared by a call's `started` event and its `completed` one.
+    pub call_id: Option<String>,
+    /// Absent on events that predate pairing, whose empty `output` may mean "not recorded".
+    pub phase: Option<ToolCallPhase>,
+    pub duration_ms: Option<f64>,
+    pub exit_code: Option<f64>,
+    /// The lines a file read returned.
+    pub range: Option<LineRange>,
+    pub edit: Option<ToolEdit>,
 }
 
 #[contract]
@@ -603,6 +637,10 @@ pub fn cap_event_payload(kind: &str, payload: &Map<String, Value>) -> Map<String
             let capped = cap_tool_args(args);
             next.insert("args".to_string(), capped);
         }
+        let max = limits.iter().find(|(field, _)| *field == "output").map_or(usize::MAX, |(_, max)| *max);
+        if let Some(Value::String(diff)) = next.get_mut("edit").and_then(|edit| edit.get_mut("diff")) {
+            *diff = cap_event_text(diff, max);
+        }
     }
     next
 }
@@ -631,6 +669,36 @@ mod tests {
         let content = capped["args"]["content"].as_str().unwrap();
         assert!(content.contains("characters truncated"));
         assert!(crate::js::length(content) < 9_000);
+    }
+
+    #[test]
+    fn a_tool_diff_is_bounded_like_its_output() {
+        let payload = json!({ "runId": "r", "name": "Edit", "edit": { "path": "a.rs", "diff": "x".repeat(70_000) } });
+        let capped = cap_event_payload("tool.call", payload.as_object().unwrap());
+        let diff = capped["edit"]["diff"].as_str().unwrap();
+        assert!(diff.contains("characters truncated"));
+        assert!(crate::js::length(diff) < 65_000);
+        assert_eq!(capped["edit"]["path"], "a.rs");
+    }
+
+    #[test]
+    fn a_tool_call_parses_with_and_without_the_pairing_fields() {
+        let old = parse_event("tool.call", Some(&json!({ "runId": "r", "name": "Read" }))).unwrap();
+        let EventPayload::ToolCall(old) = old else { panic!("a tool call") };
+        assert_eq!((old.call_id, old.phase, old.duration_ms, old.range), (None, None, None, None));
+        let new = parse_event(
+            "tool.call",
+            Some(&json!({
+                "runId": "r", "name": "Bash", "callId": "c1", "phase": "completed", "durationMs": 8000, "exitCode": 0,
+                "range": { "start": 84, "end": 91 }, "edit": { "path": "a.rs", "additions": 2, "deletions": 1 },
+            })),
+        )
+        .unwrap();
+        let EventPayload::ToolCall(new) = new else { panic!("a tool call") };
+        assert_eq!(new.phase, Some(ToolCallPhase::Completed));
+        assert_eq!(new.exit_code, Some(0.0));
+        assert_eq!(new.range, Some(LineRange { start: 84.0, end: 91.0 }));
+        assert_eq!(new.edit.unwrap().diff, "");
     }
 
     #[test]

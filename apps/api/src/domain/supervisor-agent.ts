@@ -13,6 +13,7 @@ import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { ActiveTurns, claimTurn, fenceTurn, finishTurn, noteWaiting, queuedTurns, runningTurns, expiredTurns } from "./chat/turn-store";
 import type { TurnSource, LeaseFence, LeaseEventMessage, LeaseCompleteMessage, LeaseGrant } from "./chat/turn-source";
 import { ChatError, type ChatSendInput } from "./chat/engine";
+import { agentStreamRows } from "./chat/agent-stream";
 import { effectiveConfiguration } from "./app-settings";
 
 type Row = Record<string, any>;
@@ -108,9 +109,9 @@ export class SupervisorAgent implements TurnSource {
   }
   async onHeartbeat(runtime: string, message: LeaseFence) { await fenceTurn(this.db,SURFACES,runtime,message); }
   async onEvent(runtime: string, message: LeaseEventMessage) {
-    await fenceTurn(this.db,SURFACES,runtime,message);
-    // No action proposals, tool calls or engineering output are accepted here.
-    // Publish the final answer atomically at completion after rechecking scope.
+    const turn = await fenceTurn(this.db,SURFACES,runtime,message);
+    // The answer itself is still published only at completion, after scope is rechecked.
+    for (const row of agentStreamRows(message.event.type,message.event.payload)) await this.event(turn.id,row.type,row.payload);
   }
   async onComplete(runtime: string, message: LeaseCompleteMessage) {
     const turn = await fenceTurn(this.db,SURFACES,runtime,message);

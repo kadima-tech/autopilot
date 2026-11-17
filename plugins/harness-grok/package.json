@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --import ../../workers/runtime-agent/src/test-setup.ts --test *.test.ts"
   },
   "dependencies": {
     "@autopilot/contracts": "workspace:*",
