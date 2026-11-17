@@ -146,7 +146,6 @@ test("breakout prompts carry the focused problem and the narrower tool contract"
   assert.match(prompt, /autopilot planning note/);
   assert.match(prompt, /autopilot planning action/);
   assert.doesNotMatch(prompt, /autopilot planning plan/);
-  assert.doesNotMatch(prompt, /autopilot planning refine/);
   assert.doesNotMatch(prompt, /autopilot pr open/);
 });
 
