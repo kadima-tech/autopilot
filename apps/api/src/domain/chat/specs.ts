@@ -270,7 +270,7 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
   breakout: {
     surface: "breakout",
     harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
-    tools: ["planning.context", "planning.focus", "planning.action", "planning.note"],
+    tools: ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note"],
     prompt: ["role.breakout", "tool.planning.breakout"],
     widgets: ["planning.action", "planning.breakout", "planning.focus", "run.progress", "tool.call", "error"],
     composer: {

@@ -117,10 +117,15 @@ impl ChatWidget for Refinement {
         let notes = session["notes"].as_array().cloned().unwrap_or_default();
         let actions = data.data["actions"].as_array().cloned().unwrap_or_default();
         let completed = text_at(session, "status") == "completed";
+        let working = data.data["workingSession"].as_bool().unwrap_or(false);
         let pending = pending_proposals(session);
         let all = PlanningTarget::Refinement {
             session_id: session_id.clone(),
             action_id: None,
+        }
+        .key();
+        let working_target = PlanningTarget::WorkingSession {
+            session_id: session_id.clone(),
         }
         .key();
 
@@ -224,7 +229,13 @@ impl ChatWidget for Refinement {
                         "{} {}",
                         notes.len(),
                         if notes.len() == 1 { "note" } else { "notes" }
-                    ))),
+                    )))
+                    .when(!working, |el| {
+                        el.child(
+                            decide(ctx, &working_target, OPEN, "Open working session")
+                                .primary(),
+                        )
+                    }),
             )
             .child(hint(
                 "One draft per ticket. Discuss, revise, split or merge it in the conversation; nothing is created until you approve it.",

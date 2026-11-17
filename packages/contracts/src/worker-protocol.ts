@@ -140,7 +140,7 @@ export interface LeaseToolUrls {
 const PLANNING_CONTEXT_OBJECTIVE =
   "Read {path} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
 const BREAKOUT_CONTEXT_OBJECTIVE =
-  "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel and propose new tickets; plan, refinement, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
+  "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel, propose new tickets and work the refinement sessions this breakout holds; plan, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
 const DESIGN_CONTEXT_OBJECTIVE =
   "Read {path} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.";
 
@@ -181,7 +181,7 @@ const SURFACE_LEASES: Record<ChatSurface, Omit<LeaseChat, "toolGrants" | "prompt
   breakout: {
     surface: "breakout",
     promptParts: ["role.breakout", "tool.planning.breakout"],
-    tools: ["planning.context", "planning.focus", "planning.action", "planning.note"],
+    tools: ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note"],
     workspace: "scratch",
     contextFile: { file: "project-context.txt", objective: BREAKOUT_CONTEXT_OBJECTIVE },
     activity: "intent-only",

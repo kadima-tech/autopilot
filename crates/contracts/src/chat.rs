@@ -1121,10 +1121,10 @@ fn is_refine_note(action: &PlanningAction) -> bool {
 }
 
 /// A session with the full actions behind its proposals.
-fn refinement_data(session: &NoteRefinementSession, actions: &[PlanningAction]) -> Value {
+fn refinement_data(session: &NoteRefinementSession, actions: &[PlanningAction], working_session: bool) -> Value {
     let ids: HashSet<&str> = session.notes.iter().flat_map(|note| note.proposals.iter().map(|proposal| proposal.action_id.as_str())).collect();
     let actions: Vec<&PlanningAction> = actions.iter().filter(|action| ids.contains(action.id.as_str())).collect();
-    json!({ "session": session, "actions": actions })
+    json!({ "session": session, "actions": actions, "workingSession": working_session })
 }
 
 /// The PM and breakout transcript.
@@ -1219,7 +1219,7 @@ impl ChatProjection for PlanningProjection {
             "refinement.started" => {
                 let session = context.refinements.iter().find(|item| p.get("sessionId") == Some(&Value::String(item.id.clone())));
                 match session {
-                    Some(session) => vec![widget_entry(row, ChatRole::Agent, WidgetKind::PlanningRefinement, refinement_data(session, &context.actions), None)],
+                    Some(session) => vec![widget_entry(row, ChatRole::Agent, WidgetKind::PlanningRefinement, refinement_data(session, &context.actions, context.breakout.is_some()), None)],
                     None => vec![],
                 }
             }
@@ -1261,7 +1261,7 @@ impl ChatProjection for PlanningProjection {
             .into_iter()
             .map(|session| {
                 let mut entry = ChatEntry::bare(format!("refinement-{}", session.id), None, None, session.created_at.clone(), ChatRole::Agent, ChatEntryKind::Widget);
-                entry.widget = Some(ChatWidget { kind: WidgetKind::PlanningRefinement, data: refinement_data(session, &self.context.actions) });
+                entry.widget = Some(ChatWidget { kind: WidgetKind::PlanningRefinement, data: refinement_data(session, &self.context.actions, self.context.breakout.is_some()) });
                 entry
             })
             .collect()
