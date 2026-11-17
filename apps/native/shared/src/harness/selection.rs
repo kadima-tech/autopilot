@@ -9,7 +9,7 @@ use super::catalog::{
 };
 use super::instances::{
     harness_accounts, harness_instance_key, harness_instance_options, run_label,
-    HarnessInstanceOption,
+    short_instance_labels, HarnessInstanceOption,
 };
 use super::policy::HarnessPolicy;
 use super::{harness_for, normalize_model, HARNESS_DEFAULT_MODEL, SCRIPTED};
@@ -173,6 +173,9 @@ pub enum ModelPart {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerView {
     pub instance_labels: Vec<String>,
+    /// The same rows for a tight row: no usage, and the account only where
+    /// a harness is offered on several.
+    pub instance_short_labels: Vec<String>,
     pub instance_choices: Vec<InstanceChoice>,
     pub instance_selected: Option<usize>,
     /// The chosen instance, short (no usage).
@@ -378,11 +381,14 @@ impl HarnessSelection {
         let spec = ctx.spec;
         let options = ctx.options();
         let mut labels = Vec::new();
+        let mut short_labels = Vec::new();
         let mut choices = Vec::new();
         if let Some(label) = &spec.default_label {
             labels.push(label.clone());
+            short_labels.push(label.clone());
             choices.push(InstanceChoice::Default);
         }
+        short_labels.extend(short_instance_labels(&options));
         for option in &options {
             labels.push(option.label_with_usage());
             choices.push(InstanceChoice::Instance(option.key.clone()));
@@ -400,21 +406,20 @@ impl HarnessSelection {
             }
             _ => None,
         };
-        if let Some(label) = &missing {
-            labels.push(label.clone());
-            choices.push(self.choice.clone());
-        }
-        match &spec.scripted_label {
-            Some(label) => {
-                labels.push(label.clone());
-                choices.push(InstanceChoice::Scripted);
-            }
+        let scripted = match &spec.scripted_label {
+            Some(label) => Some(label.as_str()),
             // A run on the test double still shows what it ran on.
-            None if self.choice == InstanceChoice::Scripted => {
-                labels.push(SCRIPTED_FORK_LABEL.to_owned());
-                choices.push(InstanceChoice::Scripted);
-            }
-            None => {}
+            None if self.choice == InstanceChoice::Scripted => Some(SCRIPTED_FORK_LABEL),
+            None => None,
+        };
+        let trailing = [
+            missing.as_deref().map(|label| (label, self.choice.clone())),
+            scripted.map(|label| (label, InstanceChoice::Scripted)),
+        ];
+        for (label, choice) in trailing.into_iter().flatten() {
+            labels.push(label.to_owned());
+            short_labels.push(label.to_owned());
+            choices.push(choice);
         }
         let instance_selected = choices.iter().position(|c| *c == self.choice);
         let instance_label = match &self.choice {
@@ -477,6 +482,7 @@ impl HarnessSelection {
         };
         PickerView {
             instance_labels: labels,
+            instance_short_labels: short_labels,
             instance_choices: choices,
             instance_selected,
             instance_label,
@@ -570,6 +576,15 @@ mod tests {
                 "Claude Code · sjaak@kadima.tech — Claude Max",
                 "Claude Code · home",
                 "Codex · team",
+            ]
+        );
+        assert_eq!(
+            view.instance_short_labels,
+            [
+                "Project default",
+                "Claude Code · sjaak@kadima.tech",
+                "Claude Code · home",
+                "Codex",
             ]
         );
         assert_eq!(view.instance_selected, Some(0));

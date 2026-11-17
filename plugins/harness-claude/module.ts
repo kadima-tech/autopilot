@@ -143,6 +143,25 @@ export async function probeClaudeUsage(instance: HarnessInstance): Promise<Harne
 /** Claude Code starts slower than a one-shot command: it loads its settings before it answers. */
 const CLAUDE_CLI_TIMEOUT_MS = 20_000;
 
+/**
+ * A model's name with its version. An older Claude Code names only the family
+ * ("Opus") and keeps the version in the description or the resolved model id.
+ */
+export function claudeModelLabel(label: string, description: string | null, resolvedModel: string | null): string {
+  if (/\d/.test(label)) return label;
+  if (description?.startsWith(`${label} `)) {
+    const version = description.slice(label.length + 1).match(/^\d+(\.\d+)*/);
+    if (version) return `${label} ${version[0]}`;
+  }
+  // `claude-haiku-4-5-20251001`: the family, its version parts, then an optional release date.
+  const resolved = resolvedModel?.match(/^claude-([a-z]+)((?:-\d{1,2})+)(?:-\d{8})?$/);
+  if (resolved && resolved[1] === label.toLowerCase()) {
+    const family = `${resolved[1].charAt(0).toUpperCase()}${resolved[1].slice(1)}`;
+    return `${family} ${resolved[2].slice(1).replaceAll("-", ".")}`;
+  }
+  return label;
+}
+
 /** The models Claude Code itself offers for the account it is signed in to, from its `initialize` answer. */
 export function parseClaudeCliModels(payload: unknown): HarnessModel[] {
   const rows = recordOf(payload)?.models;
@@ -153,8 +172,8 @@ export function parseClaudeCliModels(payload: unknown): HarnessModel[] {
     const id = modelId(entry?.value);
     // "default" is whatever the account is configured for, which the picker already offers as the harness default.
     if (!entry || !id || id === "default") continue;
-    const label = modelId(entry.displayName) ?? id;
     const description = modelId(entry.description);
+    const label = claudeModelLabel(modelId(entry.displayName) ?? id, description, modelId(entry.resolvedModel));
     models.push(fromId(id, label, description ? { description } : {}));
   }
   return dedupe(models);
@@ -229,7 +248,7 @@ export function parseClaudeCachedModels(payload: unknown): HarnessModel[] {
       if (!id) continue;
       const label = modelId(entry.label ?? entry.display_name ?? entry.displayName);
       const description = modelId(entry.description);
-      models.push(fromId(id, label ?? id, description ? { description } : {}));
+      models.push(fromId(id, label ? claudeModelLabel(label, description, id) : id, description ? { description } : {}));
     }
   }
   return dedupe(models);

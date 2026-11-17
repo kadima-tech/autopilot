@@ -2,19 +2,29 @@
 //! output, a read excerpt, an edit's diff, a read that recorded nothing, a
 //! call still running and a withheld one, over the status line.
 //!
-//!   cargo run -p autopilot-chat --example transcript [-- --state working] [--capture out.png]
+//!   cargo run -p autopilot-chat --example transcript [-- --state working] [--pm] [--capture out.png]
+//!
+//! `--pm` gives the composer a project manager's bottom row: the harness
+//! picker, the autonomy policy and the tool-approval choice.
 //!
 //! `--state` is one of working, silent, queued, waiting, completed, failed,
 //! interrupted, unavailable, restoring, empty, loading, error.
 
 use autopilot_chat::ChatView;
-use autopilot_chat::{chat_view, widgets, ChatSource, ChatViewModel, Outcome, SendMode};
+use autopilot_chat::{
+    chat_view, widgets, ChatSource, ChatViewModel, HarnessChoice, Outcome, PolicyControl, SendMode,
+};
+use autopilot_shared::api::{AccountState, Harness, HarnessModel, HarnessProfile, ModelCatalog};
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::bug_report::iso_from_millis;
 use autopilot_shared::chat::{
     turn_status, workstream_composer, ChatActivity, ChatEntry, ChatEntryKind, ChatRole,
     ChatTurnState, ChatWidgetData, ComposerSpec, WidgetKind,
 };
+use autopilot_shared::harness::{
+    HarnessPolicy, HarnessSelection, InstanceChoice, PickerContext, PickerSpec,
+};
+use autopilot_shared::planning::{AUTONOMY, AUTONOMY_HINT};
 use autopilot_shared::present::now_seconds;
 use autopilot_ui::harness;
 use autopilot_ui::markdown::LinkHandler;
@@ -34,6 +44,52 @@ const BURST: &str = "activity:t1:3";
 struct Fixed {
     view: ChatViewModel,
     composer: ComposerSpec,
+    /// The fleet a project manager's composer picks from; `None` leaves the
+    /// composer without its bottom-row controls.
+    fleet: Option<Vec<Harness>>,
+}
+
+fn ready(id: &str, name: &str, models: &[(&str, &str)]) -> Harness {
+    Harness {
+        id: id.into(),
+        name: name.into(),
+        installed: true,
+        status: "ready".into(),
+        adapter: Some(id.into()),
+        profiles: vec![HarnessProfile {
+            id: format!("prof_{id}"),
+            name: "work".into(),
+            account: Some(AccountState {
+                kind: "vault".into(),
+                status: "ready".into(),
+            }),
+            ..Default::default()
+        }],
+        models: Some(ModelCatalog {
+            status: "ok".into(),
+            models: models
+                .iter()
+                .map(|(id, label)| HarnessModel {
+                    id: (*id).into(),
+                    label: (*label).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn fleet() -> Vec<Harness> {
+    vec![
+        ready(
+            "claude",
+            "Claude Code",
+            &[("opus", "Opus 5.5"), ("fable", "Fable 5.2"), ("haiku", "Haiku 4.5")],
+        ),
+        ready("codex", "Codex", &[("gpt-5", "GPT-5")]),
+    ]
 }
 
 impl ChatSource for Fixed {
@@ -42,6 +98,26 @@ impl ChatSource for Fixed {
     }
     fn composer(&self) -> &ComposerSpec {
         &self.composer
+    }
+    fn harness(&self, _: &App) -> Option<HarnessChoice> {
+        let harnesses = self.fleet.as_ref()?;
+        let (policy, spec) = (HarnessPolicy::default(), PickerSpec::chat());
+        let ctx = PickerContext {
+            harnesses,
+            runtimes: &[],
+            policy: &policy,
+            spec: &spec,
+            now: now_seconds(),
+        };
+        let selection =
+            HarnessSelection::new(InstanceChoice::Instance("claude:prof_claude".into()), "opus");
+        Some(HarnessChoice {
+            view: selection.view(&ctx),
+            fixed: None,
+        })
+    }
+    fn auto_approve(&self, _: &App) -> Option<bool> {
+        self.fleet.as_ref().map(|_| true)
     }
     fn send(
         &mut self,
@@ -254,12 +330,14 @@ fn main() {
     let mut capture: Option<PathBuf> = None;
     let mut state = "working".to_owned();
     let mut collapsed = false;
+    let mut pm = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--capture" => capture = args.next().map(PathBuf::from),
             "--state" => state = args.next().unwrap_or_default(),
             "--collapsed" => collapsed = true,
+            "--pm" => pm = true,
             _ => {}
         }
     }
@@ -279,6 +357,7 @@ fn main() {
                 let source = cx.new(|_| Fixed {
                     view: model(&state),
                     composer: workstream_composer(),
+                    fleet: pm.then(fleet),
                 });
                 let chat = chat_view(
                     source,
@@ -286,6 +365,15 @@ fn main() {
                     LinkHandler::new(|_, _| {}),
                     cx,
                 );
+                if pm {
+                    let policy = PolicyControl {
+                        labels: AUTONOMY.iter().map(|(_, label)| (*label).into()).collect(),
+                        tooltip: AUTONOMY_HINT.into(),
+                        selected: Some(2),
+                        on_select: Rc::new(|_, _, _| {}),
+                    };
+                    chat.update(cx, |chat, cx| chat.set_policy(Some(policy), cx));
+                }
                 if !collapsed {
                     let open = [BURST, "bash", "read", "write", "missing", "failed", "running"];
                     chat.update(cx, |chat, cx| {

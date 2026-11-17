@@ -107,7 +107,7 @@ test("Claude's local cache is only used as a real model source", () => {
       modelAccessCache: ["claude-opus-4-6"],
     }),
     [
-      { id: "claude-fable-5-1[1m]", label: "Fable", description: "Fable 5.1" },
+      { id: "claude-fable-5-1[1m]", label: "Fable 5.1", description: "Fable 5.1" },
       { id: "claude-opus-4-6", label: "claude-opus-4-6" },
     ],
   );

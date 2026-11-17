@@ -556,7 +556,7 @@ detail panel.
     card, which posts `projectTask.assign`. The filters and identity are kept
     in the `--state` file (`planningBoard`), as the web keeps them in
     `localStorage`. New task and Spawn stay in web ("New task in web").
-  - The header's autonomy **Segmented** saves the policy with the settings
+  - The composer's autonomy **Select** saves the policy with the settings
     dialog's `PUT` (every other saved field sent back unchanged).
   - The right panel lists only the project's `running`, `in_progress`,
     `ready_for_review` and `ready_to_merge` workstreams (from the snapshot and

@@ -132,6 +132,8 @@ pub const AUTONOMY: [(&str, &str); 3] = [
     ("delegate", "Delegate within limits"),
 ];
 
+pub const AUTONOMY_HINT: &str = "What the project manager may do without asking";
+
 /// The settings `PUT` the web's settings dialog sends, with only the autonomy
 /// changed; every other saved field goes back as it was.
 pub fn autonomy_settings(settings: &Value, autonomy: &str) -> Value {

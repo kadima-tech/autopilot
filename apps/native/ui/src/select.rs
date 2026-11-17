@@ -19,6 +19,7 @@ pub struct Select {
     options: Vec<SharedString>,
     selected: Option<usize>,
     placeholder: SharedString,
+    display: Option<SharedString>,
     disabled: bool,
     compact: bool,
     upward: bool,
@@ -35,6 +36,7 @@ impl Select {
             options: Vec::new(),
             selected: None,
             placeholder: SharedString::default(),
+            display: None,
             disabled: false,
             compact: false,
             upward: false,
@@ -91,6 +93,13 @@ impl Select {
         self
     }
 
+    /// What the trigger reads instead of the chosen option's menu row, where
+    /// the row is too wordy for it.
+    pub fn display(mut self, text: impl Into<SharedString>) -> Self {
+        self.display = Some(text.into());
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -112,6 +121,7 @@ impl RenderOnce for Select {
         let current = self
             .selected
             .and_then(|ix| self.options.get(ix).cloned())
+            .map(|chosen| self.display.clone().unwrap_or(chosen))
             .unwrap_or(self.placeholder.clone());
         let focus = self.focus.clone();
         let focused = focus
@@ -126,7 +136,7 @@ impl RenderOnce for Select {
             .id(self.id.clone())
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(if quiet { 5. } else { 8. }))
             .min_w_0()
             .px(px(if quiet {
                 6.
