@@ -53,6 +53,20 @@ pub trait WorkerHarness: Send + Sync {
     fn ambient_instance(&self, _runtime_id: &str) -> Option<HarnessInstance> {
         None
     }
+
+    /// A command the harness CLI runs back into the worker during a run (an
+    /// auth provider, say), reached as `autopilot-worker harness-helper <id> …`.
+    /// Returns the exit code; `None` when this harness has no helper.
+    async fn helper(&self, _args: &[String]) -> Option<i32> {
+        None
+    }
+}
+
+/// The shell command that runs this harness's [`WorkerHarness::helper`]
+/// through the worker binary, for a CLI that takes a command line.
+pub fn helper_command(harness_id: &str) -> anyhow::Result<String> {
+    let exe = std::env::current_exe()?;
+    Ok(format!("{} harness-helper {harness_id}", serde_json::to_string(&exe.display().to_string())?))
 }
 
 /// A built-in plugin's worker half: the harnesses it declares and the code
@@ -94,4 +108,22 @@ pub fn worker_harness_problem(definitions: &[HarnessDefinition], harnesses: &[Ar
         }
     }
     None
+}
+
+/// The environment that points a harness CLI at one config directory: the
+/// variable its definition declares (the parent for a nested layout such as
+/// `XDG_CONFIG_HOME/opencode`), plus whatever the harness adds.
+pub fn harness_config_env(harness: &dyn WorkerHarness, config_path: Option<&Path>) -> Env {
+    let mut env = crate::env::process_env();
+    let Some(path) = config_path else { return env };
+    let layout = autopilot_contracts::harnesses::harness_definition(harness.id()).and_then(|definition| definition.config_layout);
+    if let Some(layout) = layout {
+        if let Some(variable) = layout.config_dir_env.filter(|v| !v.is_empty()) {
+            let nested = layout.subdir.as_deref().is_some_and(|s| !s.is_empty());
+            let dir = if nested { path.parent().unwrap_or(path) } else { path };
+            env.insert(variable, dir.display().to_string());
+        }
+    }
+    env.extend(harness.config_env(path));
+    env
 }

@@ -1,0 +1,207 @@
+//! OpenCode on the worker: `opencode run --format json`, and its CLI's own
+//! model list.
+
+use std::path::Path;
+use std::sync::{Arc, LazyLock};
+
+use async_trait::async_trait;
+use autopilot_contracts::harness::{DetectedHarness, HarnessModel, HarnessModelCatalog};
+use autopilot_worker_kit::binaries::harness_binary;
+use autopilot_worker_kit::env::{merged, process_env};
+use autopilot_worker_kit::git::finalize_run;
+use autopilot_worker_kit::harness::{definitions_from_json, harness_config_env};
+use autopilot_worker_kit::homes::session_home;
+use autopilot_worker_kit::json::str_of;
+use autopilot_worker_kit::models::{clean_lines, cli_model_catalog, dedupe, from_id, strip_bullet, ModelProbe};
+use autopilot_worker_kit::profile::apply_profile;
+use autopilot_worker_kit::run::{credential_env, fail_message, run_harness, HarnessRun};
+use autopilot_worker_kit::tools::agent_tool_env;
+use autopilot_worker_kit::{AdapterContext, AdapterResult, WorkerHarness, WorkerPlugin};
+use regex::Regex;
+use serde_json::{json, Value};
+
+const DEFINITION: &str = include_str!("../../../../../plugins/harness-opencode/definition.json");
+
+pub struct OpenCode;
+
+#[async_trait]
+impl WorkerHarness for OpenCode {
+    fn id(&self) -> &'static str {
+        "opencode"
+    }
+
+    async fn run(&self, ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
+        run(ctx).await
+    }
+
+    async fn models(&self, harness: &DetectedHarness, config_path: Option<&Path>, probe: &dyn ModelProbe) -> Option<anyhow::Result<HarnessModelCatalog>> {
+        let env = harness_config_env(self, config_path);
+        Some(Ok(cli_model_catalog(harness, &["models".into()], parse_opencode_models, &env, probe).await))
+    }
+}
+
+/// The plugin `autopilot.harness-opencode`.
+pub fn plugin() -> WorkerPlugin {
+    WorkerPlugin { id: "autopilot.harness-opencode", definitions: definitions_from_json(DEFINITION), harnesses: vec![Arc::new(OpenCode)] }
+}
+
+/// `opencode models` prints one `provider/model` per line; metadata lines
+/// are ignored rather than turned into fake models.
+pub fn parse_opencode_models(text: &str) -> Vec<HarnessModel> {
+    static MODEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.:/@+-]+)$").unwrap());
+    let models = clean_lines(text).iter().map(|raw| strip_bullet(raw)).filter(|line| MODEL.is_match(line)).map(|line| from_id(&line, None)).collect();
+    dedupe(models)
+}
+
+#[derive(Default)]
+struct Stream {
+    error: String,
+    last_text: String,
+    tool_calls: usize,
+    reported_session: bool,
+}
+
+/// The platform — not the harness — owns the worktree, branch and commit.
+/// OpenCode is pointed at a directory we created and told to work there.
+///
+/// Verified against `opencode run --format json`: newline-delimited events
+/// `{ type: "step_start" | "step_finish" | "text" | "tool_use" | "error", part? }`
+/// with tool state under `part.state` and errors under `error.data`.
+async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
+    let binary = harness_binary("opencode", "opencode");
+    let model = if ctx.model.contains('/') {
+        ctx.model.clone()
+    } else {
+        autopilot_worker_kit::env::raw_var("OPENCODE_MODEL").unwrap_or_else(|| "opencode/big-pickle".into())
+    };
+    // Workstream-scoped: OpenCode keeps its sessions in XDG_DATA_HOME, so a
+    // per-run directory would make the next turn's `--session` unresolvable.
+    let home = session_home(ctx, "opencode-home").await?;
+    for dir in ["data", "cache", "state"] {
+        tokio::fs::create_dir_all(home.join(dir)).await?;
+    }
+    ctx.step(format!("Starting OpenCode ({model})"), 1, 3);
+    // An imported profile wins over the ambient config.
+    let profile_env = match ctx.profile.as_ref() {
+        Some(profile) => apply_profile(&ctx.worktree, profile, ctx.is_scratch()).await?,
+        None => Default::default(),
+    };
+    let tool_env = agent_tool_env(ctx).await?;
+    let env = merged(
+        merged(merged(merged(process_env(), profile_env), tool_env), credential_env(ctx)),
+        [
+            ("XDG_DATA_HOME", home.join("data").display().to_string()),
+            ("XDG_CACHE_HOME", home.join("cache").display().to_string()),
+            ("XDG_STATE_HOME", home.join("state").display().to_string()),
+            ("NO_COLOR", "1".into()),
+            ("CI", "1".into()),
+        ],
+    );
+    let mut args: Vec<String> = vec!["run".into(), "--format".into(), "json".into(), "--dir".into(), ctx.worktree.display().to_string(), "-m".into(), model];
+    if let Some(session) = ctx.resume_session_id.as_ref() {
+        args.extend(["--session".into(), session.clone()]);
+    }
+    args.push(ctx.prompt.combined.clone());
+
+    let mut stream = Stream::default();
+    let mut on_line = |line: &str| {
+        if let Ok(event) = serde_json::from_str::<Value>(line) {
+            handle_event(ctx, &mut stream, &event);
+        }
+    };
+    let result = run_harness(
+        ctx,
+        HarnessRun { binary, args, cwd: ctx.worktree.clone(), env, idle: None, max: None, on_line: &mut on_line, on_stderr: None },
+    )
+    .await?;
+    if result.aborted {
+        anyhow::bail!("cancelled by user");
+    }
+    if result.timeout.is_some() {
+        anyhow::bail!(fail_message(&result, "opencode", ""));
+    }
+    if result.code != 0 {
+        // The CLI reports actionable failures on stdout as error events.
+        let lines: Vec<&str> = result.stderr.split('\n').filter(|l| !l.is_empty()).collect();
+        let tail = lines[lines.len().saturating_sub(6)..].join("\n");
+        let detail = [stream.error.as_str(), tail.as_str(), "no output"].into_iter().find(|text| !text.is_empty()).unwrap_or_default();
+        anyhow::bail!("opencode exited with {}: {detail}", result.code);
+    }
+    finalize_run(ctx, &stream.last_text, stream.tool_calls, "OpenCode finished without file changes.").await
+}
+
+fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Value) {
+    let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
+    let part = event.get("part");
+    if let Some(session) = event.get("sessionID").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        if !stream.reported_session {
+            stream.reported_session = true;
+            ctx.emit("session.started", json!({ "sessionId": session, "resumable": true, "resumed": ctx.resume_session_id.is_some() }));
+        }
+    }
+    let part_text = || part.and_then(|p| p.get("text")).and_then(Value::as_str).unwrap_or_default().to_owned();
+    if kind == "reasoning" || part.and_then(|p| p.get("type")).and_then(Value::as_str) == Some("reasoning") {
+        // Reasoning is context for the user, not the answer.
+        let text = part_text();
+        if !text.trim().is_empty() {
+            ctx.emit("agent.thinking", json!({ "text": text }));
+        }
+        return;
+    }
+    match kind {
+        "text" => {
+            let text = part_text();
+            if !text.trim().is_empty() {
+                stream.last_text = text.clone();
+                ctx.emit("agent.message", json!({ "text": text }));
+            }
+        }
+        "tool_use" => {
+            stream.tool_calls += 1;
+            let tool = part.and_then(|p| p.get("tool")).and_then(Value::as_str).unwrap_or("tool");
+            let state = part.and_then(|p| p.get("state"));
+            let field = |key: &str| state.and_then(|s| s.get(key)).filter(|v| !v.is_null());
+            ctx.emit(
+                "tool.call",
+                json!({
+                    "name": tool,
+                    "args": field("input").cloned().unwrap_or_else(|| json!({})),
+                    "ok": field("status").and_then(Value::as_str) != Some("error"),
+                    "output": autopilot_contracts::js::truncate(&str_of(field("output")), 4000),
+                }),
+            );
+            if let Some(title) = field("title").map(|t| str_of(Some(t))).filter(|t| !t.is_empty()) {
+                ctx.progress(format!("{tool}: {title}"));
+            }
+        }
+        "error" => {
+            let error = event.get("error");
+            let message = error
+                .and_then(|e| e.pointer("/data/message").filter(|v| !v.is_null()).or(e.get("name")).filter(|v| !v.is_null()))
+                .map(|v| str_of(Some(v)))
+                .unwrap_or_else(|| "unknown error".into());
+            stream.error = match error.and_then(|e| e.pointer("/data/ref")).map(|v| str_of(Some(v))).filter(|r| !r.is_empty()) {
+                Some(reference) => format!("{message} (ref {reference})"),
+                None => message,
+            };
+            ctx.emit("agent.message", json!({ "text": format!("Error: {}", stream.error) }));
+        }
+        "step_finish" => {
+            if let Some(reason) = part.and_then(|p| p.get("reason")).and_then(Value::as_str).filter(|r| !r.is_empty() && *r != "stop") {
+                ctx.step(format!("step {reason}"), 1, 3);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_output_becomes_a_deduped_native_id_list() {
+        let models = parse_opencode_models("Available models:\n- opencode/big-pickle\nanthropic/claude-sonnet-4\nopencode/big-pickle\n\u{1b}[2mnot a model\u{1b}[0m\n");
+        assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["opencode/big-pickle", "anthropic/claude-sonnet-4"]);
+    }
+}

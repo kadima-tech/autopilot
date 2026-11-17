@@ -112,9 +112,34 @@ pub fn from_id(id: &str, label: Option<&str>) -> HarnessModel {
     HarnessModel { id: id.to_owned(), label: label.to_owned(), description: None, default: None }
 }
 
+static BULLET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([*•]|[-–—])\s+").unwrap());
+
 pub fn strip_bullet(line: &str) -> String {
-    static BULLET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([*•]|[-–—])\s+").unwrap());
     BULLET.replace(line, "").trim().to_owned()
+}
+
+/// A list item line (`- x`, `* x`, `• x`).
+pub fn is_bullet(line: &str) -> bool {
+    BULLET.is_match(line)
+}
+
+/// A CLI's list heading (`Available models:`), never a model.
+pub fn is_list_heading(line: &str) -> bool {
+    static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(available models|models)[:.]?$").unwrap());
+    HEADING.is_match(line)
+}
+
+/// The id in a `Default model: <id>` line.
+pub fn default_model_line(line: &str) -> Option<String> {
+    static DEFAULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^default model:\s*(\S*)").unwrap());
+    DEFAULT.captures(line).map(|caps| caps[1].to_owned())
+}
+
+/// Strip a trailing `(default)` marker; `true` when there was one.
+pub fn strip_default_mark(line: &str) -> (String, bool) {
+    static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*\(default\)$").unwrap());
+    let marked = MARK.is_match(line);
+    (MARK.replace(line, "").into_owned(), marked)
 }
 
 /// Provider model endpoints differ only in wrapper key; normalise all of them.

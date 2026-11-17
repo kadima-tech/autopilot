@@ -18,6 +18,7 @@ pub mod harness;
 pub mod homes;
 pub mod http;
 pub mod json;
+pub mod loose;
 pub mod models;
 pub mod openshell;
 pub mod paths;

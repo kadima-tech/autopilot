@@ -1,0 +1,51 @@
+//! Codex CLI on the worker: `codex exec --json` for API-key and machine
+//! logins, `codex app-server` for subscription runs through the credential
+//! broker, plus its ChatGPT account, plan usage and model list.
+
+mod adapter;
+pub mod app_server;
+mod auth;
+mod probes;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use autopilot_contracts::harness::{DetectedHarness, HarnessInstance, HarnessModelCatalog, HarnessUsage};
+use autopilot_worker_kit::harness::definitions_from_json;
+use autopilot_worker_kit::models::ModelProbe;
+use autopilot_worker_kit::{AdapterContext, AdapterResult, WorkerHarness, WorkerPlugin};
+
+pub use adapter::{codex_args, sandbox_config, CodexArgs};
+
+const DEFINITION: &str = include_str!("../../../../../plugins/harness-codex/definition.json");
+
+pub struct Codex;
+
+#[async_trait]
+impl WorkerHarness for Codex {
+    fn id(&self) -> &'static str {
+        "codex"
+    }
+
+    async fn run(&self, ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
+        adapter::run(ctx).await
+    }
+
+    async fn account(&self, config_dir: &Path) -> Option<String> {
+        auth::read_codex_auth(config_dir, None, false).await.account
+    }
+
+    async fn usage(&self, instance: &HarnessInstance) -> Option<anyhow::Result<HarnessUsage>> {
+        Some(Ok(probes::usage(instance).await))
+    }
+
+    async fn models(&self, harness: &DetectedHarness, config_path: Option<&Path>, probe: &dyn ModelProbe) -> Option<anyhow::Result<HarnessModelCatalog>> {
+        Some(Ok(probes::models(harness, config_path, probe).await))
+    }
+}
+
+/// The plugin `autopilot.harness-codex`.
+pub fn plugin() -> WorkerPlugin {
+    WorkerPlugin { id: "autopilot.harness-codex", definitions: definitions_from_json(DEFINITION), harnesses: vec![Arc::new(Codex)] }
+}

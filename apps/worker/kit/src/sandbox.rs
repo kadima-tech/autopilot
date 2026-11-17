@@ -59,3 +59,16 @@ pub async fn probe_sandbox_backend(force: bool) -> SandboxBackend {
     *cache().lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), backend.clone()));
     backend
 }
+
+/// Whether a run with no configured sandbox mode must fall back to an
+/// unconfined one because this host cannot start a sandbox backend. When it
+/// must, the run says so in its progress and the worker log.
+pub async fn unconfined_fallback(ctx: &crate::AdapterContext, harness: &str) -> bool {
+    let backend = probe_sandbox_backend(false).await;
+    let fallback = !backend.usable && sandbox_fallback_allowed();
+    if fallback {
+        ctx.progress(format!("Host cannot start a sandbox backend ({}) — running with workspace boundary only", backend.detail));
+        ctx.log(&format!("{harness}: sandbox unusable, using danger-full-access ({})", backend.detail));
+    }
+    fallback
+}

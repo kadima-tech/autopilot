@@ -164,3 +164,17 @@ pub fn cache_home(fallback: &Path) -> String {
 pub fn event_text(event: &Value, key: &str) -> String {
     crate::json::str_of(event.get(key))
 }
+
+/// Whether this run pays from a subscription through the credential broker.
+/// A subscription run without a broker capability cannot start: it must never
+/// fall back to a local login or to credits.
+pub fn subscription_billing(ctx: &AdapterContext) -> anyhow::Result<bool> {
+    use autopilot_contracts::credential_broker::BillingMode;
+    let subscription = ctx.billing.as_ref().is_some_and(|billing| billing.mode == BillingMode::Subscription);
+    if subscription && (ctx.broker.is_none() || ctx.control_base.is_none()) {
+        anyhow::bail!(
+            "subscription usage is selected but the control plane did not issue a broker capability; start a new run or switch the run to API credits"
+        );
+    }
+    Ok(subscription)
+}

@@ -698,6 +698,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "autopilot-worker-harness-antigravity"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "autopilot-contracts",
+ "autopilot-worker-kit",
+ "regex",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "autopilot-worker-harness-claude"
 version = "0.1.0"
 dependencies = [
@@ -709,6 +722,60 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "unicode-normalization",
+]
+
+[[package]]
+name = "autopilot-worker-harness-codex"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "autopilot-contracts",
+ "autopilot-worker-kit",
+ "futures",
+ "libc",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "autopilot-worker-harness-dsh"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "autopilot-contracts",
+ "autopilot-worker-kit",
+ "regex",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "autopilot-worker-harness-grok"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "autopilot-contracts",
+ "autopilot-worker-kit",
+ "regex",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "autopilot-worker-harness-opencode"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "autopilot-contracts",
+ "autopilot-worker-kit",
+ "regex",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

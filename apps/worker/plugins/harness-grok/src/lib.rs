@@ -1,0 +1,280 @@
+//! Grok Build on the worker: `grok -p … --output-format streaming-json`, its
+//! CLI's model list, and the broker helper Grok calls for a subscription token.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use autopilot_contracts::harness::{DetectedHarness, HarnessModel, HarnessModelCatalog};
+use autopilot_worker_kit::binaries::harness_binary;
+use autopilot_worker_kit::env::{merged, process_env};
+use autopilot_worker_kit::git::finalize_run;
+use autopilot_worker_kit::harness::{definitions_from_json, harness_config_env, helper_command};
+use autopilot_worker_kit::homes::{isolated_home, link_into, remove_path, Link};
+use autopilot_worker_kit::loose::{read_loose, Loose, LooseShape};
+use autopilot_worker_kit::models::{
+    clean_lines, cli_model_catalog, dedupe, default_model_line, from_id, is_bullet, is_list_heading, model_id_str, strip_bullet, strip_default_mark, ModelProbe,
+};
+use autopilot_worker_kit::paths::home_dir;
+use autopilot_worker_kit::profile::apply_profile;
+use autopilot_worker_kit::run::{cache_home, credential_env, extra_args, fail_message, harness_model, list_setting, run_harness, subscription_billing, vault_credential, HarnessRun};
+use autopilot_worker_kit::tools::agent_tool_env;
+use autopilot_worker_kit::{AdapterContext, AdapterResult, WorkerHarness, WorkerPlugin};
+use serde_json::{json, Value};
+
+const DEFINITION: &str = include_str!("../../../../../plugins/harness-grok/definition.json");
+
+pub struct Grok;
+
+#[async_trait]
+impl WorkerHarness for Grok {
+    fn id(&self) -> &'static str {
+        "grok"
+    }
+
+    async fn run(&self, ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
+        run(ctx).await
+    }
+
+    async fn models(&self, harness: &DetectedHarness, config_path: Option<&Path>, probe: &dyn ModelProbe) -> Option<anyhow::Result<HarnessModelCatalog>> {
+        let env = harness_config_env(self, config_path);
+        Some(Ok(cli_model_catalog(harness, &["models".into()], parse_grok_models, &env, probe).await))
+    }
+
+    async fn helper(&self, _args: &[String]) -> Option<i32> {
+        Some(broker_helper().await)
+    }
+}
+
+/// The plugin `autopilot.harness-grok`.
+pub fn plugin() -> WorkerPlugin {
+    WorkerPlugin { id: "autopilot.harness-grok", definitions: definitions_from_json(DEFINITION), harnesses: vec![Arc::new(Grok)] }
+}
+
+/// `grok models` prints a "Default model:" line and a bulleted list; the list
+/// is the catalog and the default marker stays presentation metadata.
+pub fn parse_grok_models(text: &str) -> Vec<HarnessModel> {
+    let lines = clean_lines(text);
+    let default_id = lines.iter().find_map(|line| default_model_line(line).filter(|id| !id.is_empty()));
+    let mut models = Vec::new();
+    for raw in &lines {
+        if default_model_line(raw).is_some() || !is_bullet(raw) {
+            continue;
+        }
+        let line = strip_bullet(raw);
+        if line.is_empty() || is_list_heading(&line) {
+            continue;
+        }
+        let (bare, marked) = strip_default_mark(&line);
+        let is_default = marked || Some(&line) == default_id.as_ref();
+        if let Some(id) = model_id_str(&bare) {
+            let mut model = from_id(&id, Some(&id));
+            if is_default {
+                model.default = Some(true);
+            }
+            models.push(model);
+        }
+    }
+    dedupe(models)
+}
+
+#[derive(Default)]
+struct Stream {
+    last_text: String,
+    last_error: String,
+    tool_calls: usize,
+}
+
+/// Grok Build. Unlike the others it takes the working directory as `--cwd`.
+/// Headless runs cannot answer prompts and Autopilot's gate has already
+/// decided, so `--always-approve` is always passed.
+async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
+    let binary = harness_binary("grok", "grok");
+    let model = harness_model(ctx, "grok");
+    let mut args: Vec<String> = vec![
+        "-p".into(),
+        ctx.prompt.combined.clone(),
+        "--output-format".into(),
+        "streaming-json".into(),
+        "--cwd".into(),
+        ctx.worktree.display().to_string(),
+        "--always-approve".into(),
+    ];
+    if let Some(model) = model.as_ref() {
+        args.extend(["--model".into(), model.clone()]);
+    }
+    for rule in list_setting(ctx, "allow") {
+        args.extend(["--allow".into(), rule]);
+    }
+    args.extend(extra_args(ctx));
+
+    let using_vault = vault_credential(ctx);
+    // A subscription run never reads a local login: Grok runs our helper,
+    // which asks the broker for a token.
+    let using_broker = subscription_billing(ctx)?;
+    let ambient = autopilot_worker_kit::env::raw_var("GROK_HOME").map(PathBuf::from).unwrap_or_else(|| home_dir().join(".grok"));
+    let credential_source = match ctx.profile_source().map(PathBuf::from) {
+        Some(source) if source.exists() => source,
+        _ => ambient,
+    };
+    let credentials: Vec<Link> = if using_vault || using_broker {
+        Vec::new()
+    } else if ctx.profile.is_some() {
+        vec![Link::file(credential_source.join("auth.json"))]
+    } else {
+        vec![Link::file(credential_source.join("auth.json")), Link::file(credential_source.join("config.toml"))]
+    };
+    let (home, _) = isolated_home(ctx, "grok-home", &credentials).await?;
+    let profile_env = match ctx.profile.as_ref() {
+        Some(profile) => apply_profile(&ctx.worktree, profile, ctx.is_scratch()).await?,
+        None => Default::default(),
+    };
+    let tool_env = agent_tool_env(ctx).await?;
+    let grok_home = profile_env.get("GROK_HOME").map(PathBuf::from).unwrap_or_else(|| home.clone());
+    let linked = if using_vault || using_broker { Vec::new() } else { link_into(&grok_home, &credentials).await? };
+    if !linked.is_empty() {
+        ctx.progress(format!("Grok credentials linked: {}", linked.join(", ")));
+    }
+    if using_vault {
+        if let Some(credential) = ctx.credential.as_ref() {
+            ctx.progress(format!("Using the profile credential {}; no local Grok auth.json is read.", credential.env_var));
+        }
+    }
+    if using_broker {
+        // A stale login from an earlier credits run must not shadow the broker.
+        remove_path(&grok_home.join("auth.json")).await;
+        let label = ctx.billing.as_ref().map(|billing| billing.label.clone()).unwrap_or_default();
+        ctx.progress(format!("Billing: {label}. Grok mints through the credential broker; no local login is read."));
+    }
+
+    let mut env = merged(merged(merged(merged(process_env(), profile_env), tool_env), credential_env(ctx)), [
+        ("GROK_HOME", grok_home.display().to_string()),
+        ("XDG_CACHE_HOME", cache_home(&home)),
+        ("NO_COLOR", "1".into()),
+    ]);
+    if using_broker {
+        // An ambient API key would silently switch the run to credits.
+        env.remove("XAI_API_KEY");
+        env.remove("GROK_CODE_XAI_API_KEY");
+        let base = ctx.control_base.as_deref().unwrap_or_default().trim_end_matches('/');
+        env.insert("GROK_AUTH_PROVIDER_COMMAND".into(), helper_command("grok")?);
+        env.insert("GROK_AUTH_PROVIDER_LABEL".into(), "Autopilot broker".into());
+        env.insert("AUTOPILOT_BROKER_MINT_URL".into(), format!("{base}/api/broker/mint"));
+        env.insert("AUTOPILOT_BROKER_MINT_TOKEN".into(), ctx.broker.as_ref().map(|b| b.token.clone()).unwrap_or_default());
+        env.insert("AUTOPILOT_BROKER_BUDGET_MS".into(), "3500".into());
+    }
+
+    ctx.step(format!("Starting Grok Build ({})", model.as_deref().unwrap_or("default model")), 1, 3);
+    let mut stream = Stream::default();
+    let mut on_line = |line: &str| handle_line(ctx, &mut stream, line);
+    let result = run_harness(
+        ctx,
+        HarnessRun { binary, args, cwd: ctx.worktree.clone(), env, idle: None, max: None, on_line: &mut on_line, on_stderr: None },
+    )
+    .await?;
+    if result.code != 0 {
+        anyhow::bail!(fail_message(&result, "grok", &stream.last_error));
+    }
+    finalize_run(ctx, &stream.last_text, stream.tool_calls, "Grok finished without file changes.").await
+}
+
+/// Where Grok's stream keeps each piece.
+const SHAPE: LooseShape = LooseShape {
+    reasoning: &["/text", "/content", "/delta/text"],
+    text: &["/text", "/content", "/delta/text", "/message/text"],
+    tool_trigger: &["/tool", "/name", "/call/tool", "/message/tool"],
+    tool_name: &["/tool", "/name", "/call/tool", "/message/tool"],
+    tool_args: &["/arguments", "/input", "/call/arguments"],
+    tool_output: &["/output", "/result"],
+};
+
+fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str) {
+    let Ok(event) = serde_json::from_str::<Value>(line) else {
+        // streaming-json should always parse; otherwise treat it as text.
+        if !line.trim().is_empty() {
+            stream.last_text = line.trim().to_owned();
+            ctx.emit("agent.message", json!({ "text": stream.last_text }));
+        }
+        return;
+    };
+    match read_loose(&event, &SHAPE) {
+        Loose::Error(message) => {
+            stream.last_error = message;
+            ctx.emit("agent.message", json!({ "text": format!("Error: {}", stream.last_error) }));
+        }
+        Loose::Thinking(text) => ctx.emit("agent.thinking", json!({ "text": text })),
+        Loose::Text(text) => {
+            stream.last_text = text.clone();
+            ctx.emit("agent.message", json!({ "text": text }));
+        }
+        Loose::Tool { name, args, ok, output } => {
+            stream.tool_calls += 1;
+            ctx.emit("tool.call", json!({ "name": name, "args": args, "ok": ok, "output": output }));
+        }
+        Loose::Other => {}
+    }
+}
+
+/// Grok's `auth_provider_command`: Grok runs it on a background refresh
+/// (`GROK_AUTH_EXPIRED=1`) and kills it after a few seconds, so it prints one
+/// JSON object and never waits for input. stderr only carries messages that
+/// never contain the capability or a token.
+pub async fn broker_helper() -> i32 {
+    let fail = |message: &str| {
+        eprintln!("autopilot broker helper: {message}");
+        1
+    };
+    let url = std::env::var("AUTOPILOT_BROKER_MINT_URL").unwrap_or_default();
+    let token = std::env::var("AUTOPILOT_BROKER_MINT_TOKEN").unwrap_or_default();
+    let budget: f64 = std::env::var("AUTOPILOT_BROKER_BUDGET_MS").unwrap_or_else(|_| "3500".into()).parse().unwrap_or(f64::NAN);
+    if url.is_empty() {
+        return fail("AUTOPILOT_BROKER_MINT_URL is not set");
+    }
+    if token.is_empty() {
+        return fail("AUTOPILOT_BROKER_MINT_TOKEN is not set");
+    }
+    if !budget.is_finite() || budget <= 0.0 || budget > 6000.0 {
+        return fail("AUTOPILOT_BROKER_BUDGET_MS must be between 1 and 6000");
+    }
+    let force = std::env::var("GROK_AUTH_EXPIRED").as_deref() == Ok("1");
+    let request = autopilot_worker_kit::http::client()
+        .post(&url)
+        .bearer_auth(&token)
+        .json(&json!({ "forceRefresh": force }))
+        .timeout(Duration::from_millis(budget as u64));
+    let response = match request.send().await {
+        Ok(response) => response,
+        Err(err) if err.is_timeout() => return fail(&format!("broker did not answer within {budget}ms")),
+        Err(_) => return fail("broker request failed"),
+    };
+    let status = response.status();
+    let body: Value = response.json().await.unwrap_or_else(|_| json!({}));
+    let Some(access) = body.get("accessToken").and_then(Value::as_str).filter(|t| status.is_success() && !t.is_empty()) else {
+        let error = body.get("error").and_then(Value::as_str).filter(|e| !e.is_empty()).map(str::to_owned);
+        return fail(&error.unwrap_or_else(|| format!("broker answered HTTP {}", status.as_u16())));
+    };
+    let expires = body.get("expiresAt").and_then(Value::as_str).and_then(autopilot_contracts::js::parse_date_ms);
+    let seconds = match expires {
+        Some(at) => (((at - autopilot_contracts::js::now_ms()) / 1000.0).floor() as i64).max(30),
+        None => 30 * 60,
+    };
+    // Grok accepts a bare token or this JSON; expires_in stops a stale token
+    // being reused after the broker's own expiry.
+    println!("{}", json!({ "access_token": access, "expires_in": seconds, "issuer": "autopilot-broker" }));
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_reported_default_is_marked_without_inventing_models() {
+        let models = parse_grok_models("You are not authenticated.\n\nDefault model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n  - grok-4.5\n");
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["grok-4.6", "grok-4.5"]);
+        assert_eq!(models[0].default, Some(true));
+        assert_eq!(models[1].default, None);
+    }
+}
