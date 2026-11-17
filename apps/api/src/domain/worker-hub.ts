@@ -138,6 +138,9 @@ const SANDBOX_INSTALL_TIMEOUT_MS = 20 * 60_000;
 const MODEL_REFRESH_TIMEOUT_MS = 30_000;
 const HARNESS_INSTALL_TIMEOUT_MS = 10 * 60_000;
 
+/** How often the hub looks for grantable work even if no event announced it. */
+const DISPATCH_SWEEP_MS = 5000;
+
 /**
  * C3 — the worker protocol.
  *
@@ -158,6 +161,7 @@ export class WorkerHub {
   /** Requests to one runtime (installs, model refreshes) by request id. */
   private runtimeRequests = new Map<string, RuntimeRequestWaiter>();
   private timer: NodeJS.Timeout | null = null;
+  private sweepTimer: NodeJS.Timeout | null = null;
   private ticking = false;
   private dispatchPending = false;
   private stopped = false;
@@ -169,7 +173,7 @@ export class WorkerHub {
    * in-memory lease-expiry check while a lease is actually held.
    */
   private readonly onStoreMessage = (msg: StreamMessage) => {
-    if ((msg.kind === "event" && msg.event.type === "run.queued") || msg.kind === "planning" || msg.kind === "design") this.wake();
+    if ((msg.kind === "event" && msg.event.type === "run.queued") || msg.kind === "planning" || msg.kind === "design" || msg.kind === "board") this.wake();
   };
 
   constructor(
@@ -243,12 +247,18 @@ export class WorkerHub {
     this.wss = new WebSocketServer({ server, path: "/api/worker" });
     this.wss.on("connection", (ws) => this.onConnection(ws));
     this.store.bus.on("message", this.onStoreMessage);
+    // Self-heal: a missed event must not strand queued work, so sweep for
+    // grantable work on a slow timer as well.
+    this.sweepTimer = setInterval(() => this.wake(), DISPATCH_SWEEP_MS);
+    this.sweepTimer.unref?.();
     this.wake();
   }
 
   stop() {
     this.stopped = true;
     this.store.bus.off("message", this.onStoreMessage);
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
+    this.sweepTimer = null;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     for (const pending of this.runtimeRequests.values()) {
@@ -846,7 +856,10 @@ export class WorkerHub {
         }
       }
     } catch {
-      /* a failed pass must not stop the hub; the next wake retries */
+      // A failed pass must not lose the work it was about to grant: ask for
+      // another pass shortly instead of waiting for an unrelated wake.
+      this.dispatchPending = true;
+      this.schedule(2000);
     } finally {
       this.ticking = false;
     }
