@@ -18,7 +18,12 @@ export const GIT_ENV = {
 };
 
 export async function git(cwd: string, ...args: string[]): Promise<string> {
-  const { stdout } = await run("git", args, { cwd, env: GIT_ENV, maxBuffer: 32 * 1024 * 1024 });
+  return gitWithEnv(cwd, {}, ...args);
+}
+
+/** `git` with extra environment for this one command (a forge credential, say). */
+export async function gitWithEnv(cwd: string, env: Record<string, string>, ...args: string[]): Promise<string> {
+  const { stdout } = await run("git", args, { cwd, env: { ...GIT_ENV, ...env }, maxBuffer: 32 * 1024 * 1024 });
   return stdout.trim();
 }
 

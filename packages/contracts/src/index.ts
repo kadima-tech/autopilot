@@ -3734,6 +3734,16 @@ export type ControlToWorker =
       };
     }
   | { type: "cancel"; runId: string }
+  | {
+      /**
+       * These workstreams were archived: remove the worktrees this `git`
+       * transport runtime keeps for them. Sent when a workstream is archived
+       * and, for the ones archived while it was away, when a runtime connects.
+       * The repository cache stays; a later run re-creates the worktree.
+       */
+      type: "workspaces.release";
+      workstreamIds: string[];
+    }
   | { type: "error"; message: string };
 
 export * from "./planning";
@@ -3754,6 +3764,7 @@ export * from "./chat";
 export * from "./pm-reports";
 export * from "./visual-evidence";
 export * from "./worker-protocol";
+export * from "./git-access";
 export * from "./runtime-identity";
 export * from "./tools";
 

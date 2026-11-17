@@ -232,6 +232,8 @@ interface RuntimeSink {
   installHarness(runtimeId: string, harnessId: string): Promise<{ ok: boolean; detail: string }>;
   /** Push a fresh sealed vault copy and credential probes to approved connections. */
   pushVault(): Promise<void>;
+  /** Tell connected `git` transport runtimes to remove their worktrees for these archived workstreams. */
+  releaseWorkspaces(workstreamIds: string[]): void;
 }
 
 type Row = Record<string, any>;
@@ -2423,13 +2425,16 @@ export class CommandService {
   /**
    * Hide a workstream (and its branch) from the normal lists.
    *
-   * This is intentionally not a delete: the event log, branch, worktree and
-   * runs stay intact, so archiving is reversible and history remains readable
-   * from the archive.
+   * This is intentionally not a delete: the event log, branch and runs stay
+   * intact, so archiving is reversible and history remains readable from the
+   * archive. The checkouts are only a cache of the branch, so they go: the
+   * control plane's (`releaseWorkstream`) and every `git` transport worker's
+   * (`workspaces.release`). A restored workstream's next run re-creates them.
    */
   private async setArchived(workstreamId: string, archived: boolean, actorId: string): Promise<CommandResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
+    if (archived) await this.releaseCheckouts(ws);
 
     await this.store.append(
       workstreamId,
@@ -2443,6 +2448,30 @@ export class CommandService {
     );
 
     return { ok: true, result: { workstreamId, archived, branch: ws.branch } };
+  }
+
+  /**
+   * Remove an archived workstream's checkouts. A run still in flight keeps its
+   * worktree (removing it would pull the floor from under the harness); the
+   * checkout then stays until the workstream is archived again. Best-effort:
+   * a failure is logged and never blocks the archive.
+   */
+  private async releaseCheckouts(ws: Row): Promise<void> {
+    const workstreamId = String(ws.id);
+    const active = await this.db.one<Row>(
+      `select 1 from runs where workstream_id = $1 and status in ('leased','running') limit 1`,
+      [workstreamId],
+    );
+    if (active) return;
+    const repo = ws.repo_id ? await this.db.one<Row>(`select mirror_path from repos where id = $1`, [ws.repo_id]) : null;
+    if (repo?.mirror_path && ws.branch) {
+      try {
+        await this.repos.releaseWorkstream(String(repo.mirror_path), workstreamId, String(ws.branch), `Archived: ${ws.title ?? workstreamId}`.slice(0, 120));
+      } catch (err) {
+        console.warn(`[api] could not remove the checkout of archived workstream ${workstreamId}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    this.hub?.releaseWorkspaces([workstreamId]);
   }
 
   /**

@@ -9,11 +9,12 @@ import test from "node:test";
 import { promisify } from "node:util";
 import Fastify from "fastify";
 import { WebSocket } from "ws";
-import { runtimeFingerprint, type ControlToWorker } from "@autopilot/contracts";
+import { openForgeGitAccess, runtimeFingerprint, type ControlToWorker } from "@autopilot/contracts";
 import { openMemoryDb } from "../db/testing";
 import { registerGitRoutes } from "../git-routes";
 import type { CommandService } from "./commands";
 import { GitHttpBackend } from "./git-http";
+import { setForges, type RepoProvider } from "./providers";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import { WorkerHub } from "./worker-hub";
@@ -155,8 +156,10 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, options: Opt
       hub.wake();
     },
     async connect(runtimeId: string, worker: { workspaces?: string[]; installId: string | null }) {
-      const { publicKey } = generateKeyPairSync("x25519");
+      const { publicKey, privateKey } = generateKeyPairSync("x25519");
       const spki = publicKey.export({ type: "spki", format: "der" });
+      const pkcs8 = privateKey.export({ type: "pkcs8", format: "der" });
+      const secretKey = pkcs8.subarray(pkcs8.length - 32).toString("base64url");
       const key = `x25519:${spki.subarray(spki.length - 32).toString("base64url")}`;
       const fingerprint = runtimeFingerprint(key)!;
       await db.rows(
@@ -191,7 +194,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, options: Opt
       });
       await until(() => fake.received.some((msg) => msg.type === "hello.ok"));
       fake.send({ type: "workspace.probe", installId: worker.installId });
-      return fake;
+      return Object.assign(fake, { secretKey });
     },
     /** A clone the way a worker makes one: fetch the lease's refs with its token. */
     async workerClone(lease: Lease, name = "clone") {
@@ -232,6 +235,50 @@ test("a runtime on another disk that supports git gets git leases", async (t) =>
   assert.equal(lease.git?.headSha, await f.repos.revParse(f.mirror, "refs/heads/ws/one"));
   assert.equal(lease.git?.baseRef, "refs/heads/main");
   assert.equal(lease.git?.pushRef, "refs/autopilot/runs/run_g");
+  // A repository without a network remote has no forge to fetch from.
+  assert.equal(lease.git?.forge, undefined);
+});
+
+test("a git lease names the forge and seals its credential to that runtime alone", async (t) => {
+  const f = await fixture(t);
+  setForges([
+    {
+      id: "fake-forge",
+      label: "Fake forge",
+      matchesRemote: (host: string) => host === "forge.example",
+      gitEnv: async () => ({ FAKE_FORGE_TOKEN: "tok-123", GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_2: "credential.helper", GIT_CONFIG_VALUE_2: "store" }),
+    } as unknown as RepoProvider,
+  ]);
+  t.after(() => setForges([]));
+  await f.db.rows(`update repos set remote_url = 'https://forge.example/acme/app.git' where id = 'repo_1'`);
+  const worker = await f.connect("rt_forge", { workspaces: ["git"], installId: null });
+  await f.queueRun("run_f");
+  const lease = await worker.nextLease();
+  assert.equal(lease.git?.forge?.url, "https://forge.example/acme/app.git");
+  assert.ok(lease.git?.forge?.access, "the credential travels sealed");
+  assert.doesNotMatch(JSON.stringify(lease), /tok-123/);
+  assert.deepEqual(await openForgeGitAccess(lease.git!.forge!.access!, worker.secretKey), {
+    env: { FAKE_FORGE_TOKEN: "tok-123" },
+    config: [["credential.helper", "store"]],
+  });
+});
+
+test("archived workstreams are released on git runtimes, now and when they reconnect", async (t) => {
+  const f = await fixture(t);
+  await f.db.rows(`insert into workstreams (id, project_id, title, branch, archived) values ('ws_old', 'proj_1', 'Old', 'ws/old', true)`);
+  const remote = await f.connect("rt_git", { workspaces: ["git"], installId: null });
+  const shared = await f.connect("rt_shared", { workspaces: ["shared", "git"], installId: "api-install" });
+  const releases = (worker: FakeWorker) =>
+    worker.received.filter((msg): msg is Extract<ControlToWorker, { type: "workspaces.release" }> => msg.type === "workspaces.release");
+
+  await until(() => releases(remote).length > 0);
+  assert.deepEqual(releases(remote)[0]!.workstreamIds, ["ws_old"]);
+
+  f.hub.releaseWorkspaces(["ws_new"]);
+  await until(() => releases(remote).length > 1);
+  assert.deepEqual(releases(remote)[1]!.workstreamIds, ["ws_new"]);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(releases(shared).length, 0, "a shared runtime works in the control plane's checkout");
 });
 
 test("an older runtime on another disk, or a control plane without git, gets no leases", async (t) => {

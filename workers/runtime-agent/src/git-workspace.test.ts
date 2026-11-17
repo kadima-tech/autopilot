@@ -7,11 +7,12 @@ import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { leaseChat } from "@autopilot/contracts";
+import { randomBytes } from "node:crypto";
+import { leaseChat, sealForgeGitAccess, sealedBoxPublicKey } from "@autopilot/contracts";
 import { runScripted } from "./adapters/scripted";
 import type { AdapterContext } from "./adapters/types";
-import { runChatLease, type Lease } from "./chat-runner";
-import { controlBaseFromUrl, rebaseControlUrl } from "./git-workspace";
+import { runChatLease, type ChatRunnerDeps, type Lease } from "./chat-runner";
+import { controlBaseFromUrl, rebaseControlUrl, releaseGitWorktrees } from "./git-workspace";
 
 const run = promisify(execFile);
 const ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
@@ -62,7 +63,13 @@ function gitLease(mirror: string, headSha: string, overrides: Partial<Lease> = {
   };
 }
 
-async function runLease(lease: Lease, dataDir: string, adapter = runScripted, controller = new AbortController()) {
+async function runLease(
+  lease: Lease,
+  dataDir: string,
+  adapter = runScripted,
+  controller = new AbortController(),
+  extra: Partial<ChatRunnerDeps> = {},
+) {
   const sent: Array<Record<string, any>> = [];
   let seen: AdapterContext | null = null;
   await runChatLease(lease, controller, {
@@ -77,6 +84,7 @@ async function runLease(lease: Lease, dataDir: string, adapter = runScripted, co
     log: () => {},
     heartbeatMs: 60_000,
     git: { dataDir, controlBase: "https://control.example:8443/prefix" },
+    ...extra,
   });
   return { sent, seen: seen as AdapterContext | null, complete: sent.find((msg) => msg.type === "complete")! };
 }
@@ -251,4 +259,89 @@ test("a pinned design sent inline is written into the worker's worktree", async 
   assert.equal(await readFile(file, "utf8"), "# The pinned spec\n");
   assert.match(result.seen?.prompt.combined ?? "", new RegExp(file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   assert.equal(result.complete.headSha, start);
+});
+
+/** A bare repository standing in for the forge, one commit ahead of the mirror's base. */
+async function forgeAhead(cp: { root: string; mirror: string }) {
+  const forge = path.join(cp.root, "forge.git");
+  await git(cp.root, "clone", "-q", "--bare", cp.mirror, forge);
+  const scratch = path.join(cp.root, "forge-work");
+  await git(cp.root, "clone", "-q", forge, scratch);
+  await writeFile(path.join(scratch, "upstream.txt"), "landed on the forge after the mirror fetched\n");
+  await git(scratch, "add", ".");
+  await git(scratch, "commit", "-q", "-m", "upstream");
+  await git(scratch, "push", "-q", "origin", "HEAD:main");
+  return { forge, main: await git(forge, "rev-parse", "main") };
+}
+
+test("a git lease fetches the base from the forge, with the credential sealed to this runtime", async (t) => {
+  const cp = await controlPlane(t);
+  const { forge, main } = await forgeAhead(cp);
+  const start = await git(cp.mirror, "rev-parse", "refs/heads/ws/feature");
+  // The forge's URL only resolves through the sealed git configuration, so a
+  // completed fetch proves the worker opened and applied the credential.
+  const forgeUrl = "https://forge.example/acme/app.git";
+  const secretKey = Buffer.from(randomBytes(32)).toString("base64url");
+  const access = await sealForgeGitAccess(
+    { env: { AUTOPILOT_TEST_FORGE_TOKEN: "s3cret-token" }, config: [[`url.${pathToFileURL(forge)}.insteadOf`, forgeUrl]] },
+    await sealedBoxPublicKey(secretKey),
+  );
+  const lease = gitLease(cp.mirror, start);
+  const logs: string[] = [];
+  const result = await runLease(
+    { ...lease, git: { ...lease.git!, forge: { url: forgeUrl, access } } },
+    cp.dataDir,
+    runScripted,
+    new AbortController(),
+    { runtimeSecretKey: () => secretKey, log: (msg) => logs.push(msg) },
+  );
+  assert.equal(result.complete.status, "completed", result.complete.error);
+  const worktree = path.join(cp.dataDir, "worktrees", "ws_1", "home");
+  assert.equal(await git(worktree, "rev-parse", "refs/remotes/origin/main"), main);
+  assert.notEqual(main, await git(cp.mirror, "rev-parse", "main"));
+  assert.equal(logs.some((line) => line.includes("could not fetch")), false, logs.join("\n"));
+  // The credential is never written into the worktree's configuration.
+  assert.doesNotMatch(await readFile(path.join(cp.dataDir, "repos", "repo_1.git", "config"), "utf8"), /forge|s3cret/);
+});
+
+test("a forge the worker cannot reach falls back to the control plane's base", async (t) => {
+  const cp = await controlPlane(t);
+  const start = await git(cp.mirror, "rev-parse", "refs/heads/ws/feature");
+  const lease = gitLease(cp.mirror, start);
+  const logs: string[] = [];
+  const result = await runLease(
+    { ...lease, git: { ...lease.git!, forge: { url: pathToFileURL(path.join(cp.root, "missing.git")).toString(), access: null } } },
+    cp.dataDir,
+    runScripted,
+    new AbortController(),
+    { log: (msg) => logs.push(msg) },
+  );
+  assert.equal(result.complete.status, "completed", result.complete.error);
+  const worktree = path.join(cp.dataDir, "worktrees", "ws_1", "home");
+  assert.equal(await git(worktree, "rev-parse", "refs/remotes/origin/main"), await git(cp.mirror, "rev-parse", "main"));
+  assert.ok(logs.some((line) => line.includes("fetching the base from the control plane")), logs.join("\n"));
+});
+
+test("releasing an archived workstream removes its worktree and branch but keeps the repository cache", async (t) => {
+  const cp = await controlPlane(t);
+  const start = await git(cp.mirror, "rev-parse", "refs/heads/ws/feature");
+  const result = await runLease(gitLease(cp.mirror, start), cp.dataDir);
+  assert.equal(result.complete.status, "completed", result.complete.error);
+  const config = { dataDir: cp.dataDir, controlBase: "https://control.example" };
+  const repo = path.join(cp.dataDir, "repos", "repo_1.git");
+  const root = path.join(cp.dataDir, "worktrees", "ws_1");
+
+  assert.deepEqual(await releaseGitWorktrees(config, ["ws_1"], new Set(["ws_1"])), []);
+  assert.ok(existsSync(root), "a workstream with a running lease keeps its worktree");
+
+  assert.deepEqual(await releaseGitWorktrees(config, ["ws_1", "ws_never_here"]), ["ws_1"]);
+  assert.equal(existsSync(root), false);
+  assert.ok(existsSync(repo));
+  assert.equal(await git(repo, "worktree", "list", "--porcelain").then((out) => out.includes(root)), false);
+  await assert.rejects(git(repo, "rev-parse", "--verify", "refs/heads/ws/feature"));
+
+  // A restored workstream's next lease checks it out again.
+  const again = await runLease(gitLease(cp.mirror, start, { runId: "run_2", leaseId: "lease_2" }), cp.dataDir);
+  assert.equal(again.complete.status, "completed", again.complete.error);
+  assert.ok(existsSync(path.join(root, "home")));
 });

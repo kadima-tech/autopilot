@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use crate::chat::{ChatActivityMode, ChatOutputKind, ChatOutputSpec, ChatSurface, ChatWorkspace, ToolGrantId};
 use crate::prompt_parts::PromptPartId;
+use crate::harness_credentials::SealedBoxEnvelope;
 use crate::tools::LeaseToolGrant;
 use crate::{contract, view};
 
@@ -74,9 +75,21 @@ pub struct LeaseGit {
     pub push_ref: String,
     /// Bearer token for the endpoint, valid while the lease is.
     pub token: String,
+    /// The forge remote the worker fetches the repository itself from.
+    #[contract(optional)]
+    pub forge: Option<LeaseGitForge>,
     /// After an interrupted attempt, the commit subject that keeps what it left.
     #[contract(optional)]
     pub keep: Option<String>,
+}
+
+/// Where a `git` transport worker fetches the repository itself from.
+#[view]
+pub struct LeaseGitForge {
+    /// The forge's clone URL.
+    pub url: String,
+    /// The forge credential sealed to the runtime's public key; null without one.
+    pub access: Option<SealedBoxEnvelope>,
 }
 
 /// Run-scoped tool endpoints as v1 leases carry them.

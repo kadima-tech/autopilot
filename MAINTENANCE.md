@@ -2,6 +2,12 @@
 
 ## Maintenance Log
 
+### 2026-11-17 — Git workers fetch from the forge; archiving removes checkouts
+
+- **Changed:** a `git` transport lease now names the repository's forge (`lease.git.forge`), with the forge's git credential sealed to the runtime's X25519 key. The worker fetches the base branch from the forge and only the workstream's own commits from the API. If the forge can't be reached, it falls back to the API's mirror and logs why.
+- **Added:** archiving a workstream removes the API's checkout (`DATA_DIR/worktrees/<id>`, with leftovers committed to the branch first) and sends git runtimes `workspaces.release`, which removes their worktree and local branch. Runtimes that were offline get the 500 most recently archived workstreams on reconnect. This replaces "nothing prunes worker clones" from 2026-11-12; the per-repository bare caches still stay.
+- **Consolidated:** the three `GIT_CONFIG_*` builders (GitHub plugin, `git-http.ts`, worker) now use `gitConfigEnv` in `packages/contracts/src/git-access.ts`.
+
 ### 2026-11-16 — Removed the Electron and Tauri shells; added the Rust contracts crate
 
 - **Removed:** `apps/desktop` (Electron) and `apps/tauri`, with their scripts (`app:*`, `tauri:*`, `scripts/bundle-app.mjs`), the CI step, the Dockerfile copy, the ignore entries and their lockfile entries (548 lines). The bug-report `shell` enum still accepts `tauri`/`electron`, so reports already stored keep validating.

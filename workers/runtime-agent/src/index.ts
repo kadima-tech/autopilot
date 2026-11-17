@@ -14,7 +14,7 @@ import { attachModelCatalogs } from "./model-catalog";
 import { detectOpenShell, sandboxSignature } from "./openshell";
 import { installOpenShell } from "./openshell-install";
 import { runChatLease, type Lease } from "./chat-runner";
-import { controlBaseFromUrl, type GitTransportConfig } from "./git-workspace";
+import { controlBaseFromUrl, releaseGitWorktrees, type GitTransportConfig } from "./git-workspace";
 import { attachUsage, detectInstances, instanceSignature } from "./usage";
 import { loadOrCreateRuntimeIdentity, type RuntimeIdentity } from "./identity";
 import { credentialProbeResult, unsealVaultKey } from "./run-credential";
@@ -65,6 +65,8 @@ let socket: WebSocket | null = null;
 /** What the connected control plane speaks; a run that outlives a reconnect follows the new one. */
 let controlProtocol = 1;
 const active = new Map<string, AbortController>();
+/** The workstream of each running lease, by run id; its worktree is not released while it runs. */
+const activeWorkstreams = new Map<string, string>();
 /** Keeps the machine awake while a run is in flight. */
 const sleepGuard = createSleepGuard();
 let lastHarnessSignature = "";
@@ -136,6 +138,7 @@ function send(msg: Record<string, unknown>) {
 async function handleLease(lease: Lease) {
   const controller = new AbortController();
   active.set(lease.runId, controller);
+  activeWorkstreams.set(lease.runId, lease.workstreamId);
   sleepGuard.update(active.size);
   try {
     await vaultReady;
@@ -149,10 +152,24 @@ async function handleLease(lease: Lease) {
       vaultKey: () => vaultKey,
       vaultError: () => vaultError,
       controlBase: controlBaseFromUrl(CONTROL_URL),
+      runtimeSecretKey: () => runtimeIdentity?.secretKey ?? null,
     });
   } finally {
     active.delete(lease.runId);
+    activeWorkstreams.delete(lease.runId);
     sleepGuard.update(active.size);
+  }
+}
+
+/** Remove the worktrees of archived workstreams, except where a lease is still running. */
+async function handleWorkspacesRelease(workstreamIds: string[]) {
+  const ids = workstreamIds.filter((id): id is string => typeof id === "string" && id.length > 0);
+  if (ids.length === 0) return;
+  try {
+    const released = await releaseGitWorktrees(gitTransport, ids, new Set(activeWorkstreams.values()));
+    if (released.length > 0) log(`removed the worktrees of ${released.length} archived workstream(s)`);
+  } catch (err) {
+    log(`could not remove archived worktrees: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -417,6 +434,9 @@ function connect() {
         break;
       case "models.refresh":
         void handleModelsRefresh(String(msg.requestId ?? ""), typeof msg.harnessId === "string" ? msg.harnessId : undefined);
+        break;
+      case "workspaces.release":
+        void handleWorkspacesRelease(Array.isArray(msg.workstreamIds) ? msg.workstreamIds : []);
         break;
       case "cancel": {
         const controller = active.get(msg.runId);

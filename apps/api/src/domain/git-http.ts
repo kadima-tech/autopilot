@@ -4,6 +4,7 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { promisify } from "node:util";
+import { gitConfigEnv, type GitConfigEntry } from "@autopilot/contracts";
 
 const run = promisify(execFile);
 
@@ -136,8 +137,8 @@ export class GitHttpBackend {
     return null;
   }
 
-  private config(service: GitService, grant: GitGrant): Array<[string, string]> {
-    const config: Array<[string, string]> = [
+  private config(service: GitService, grant: GitGrant): GitConfigEntry[] {
+    const config: GitConfigEntry[] = [
       ["http.getanyfile", "false"],
       ["http.uploadpack", "true"],
       ["http.receivepack", service === "git-receive-pack" ? "true" : "false"],
@@ -174,8 +175,7 @@ export class GitHttpBackend {
       REMOTE_ADDR: req.socket.remoteAddress ?? "",
       AUTOPILOT_PUSH_REF: grant.pushRef,
       GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_COUNT: String(config.length),
-      ...Object.fromEntries(config.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]])),
+      ...gitConfigEnv(config),
     };
     if (req.headers["content-length"]) env.CONTENT_LENGTH = String(req.headers["content-length"]);
     if (req.headers["content-encoding"]) env.HTTP_CONTENT_ENCODING = String(req.headers["content-encoding"]);

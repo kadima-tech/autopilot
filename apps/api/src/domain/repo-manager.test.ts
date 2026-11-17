@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -90,4 +91,32 @@ test("a branch that merged the base is mergeable; an unreadable head is unknown 
   const unknown = await manager.checkMerge(mirror, base.ref, "refs/heads/missing");
   assert.equal(unknown.conflict, null);
   assert.ok(unknown.detail, "git's reason is reported");
+});
+
+test("releasing an archived workstream removes its checkout and keeps its leftovers on the branch", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-mirror-release-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "source");
+  await git(root, "init", "-q", "-b", "main", source);
+  await writeFile(path.join(source, "README.md"), "# base\n");
+  await git(source, "add", "-A");
+  await git(source, "commit", "-qm", "base");
+
+  const manager = new RepoManager(path.join(root, "data"));
+  const mirror = await manager.ensureMirror("repo_test", source);
+  const home = manager.homePath("ws_1");
+  await manager.createWorktree({ repoPath: mirror, worktreePath: home, branch: "ws/one", baseRef: "refs/heads/main" });
+  await writeFile(path.join(home, "unfinished.txt"), "work nobody committed\n");
+
+  const kept = await manager.releaseWorkstream(mirror, "ws_1", "ws/one", "Archived: One");
+  assert.ok(kept, "the uncommitted work is committed before the checkout goes");
+  assert.equal(existsSync(path.dirname(home)), false);
+  assert.equal((await manager.worktreeList(mirror)).some((entry) => entry.path.includes("ws_1")), false);
+  assert.equal(await manager.revParse(mirror, "refs/heads/ws/one"), kept);
+  assert.equal(await manager.readFileAt(mirror, "ws/one", "unfinished.txt"), "work nobody committed");
+
+  // Releasing again is harmless, and a restored workstream's next run checks the branch out again.
+  assert.equal(await manager.releaseWorkstream(mirror, "ws_1", "ws/one", "Archived: One"), null);
+  await manager.resetTo(mirror, home, "ws/one");
+  assert.equal(await manager.currentSha(home), kept);
 });

@@ -1,6 +1,7 @@
 import type { ChatSurface, ToolGrantId } from "./chat";
 import type { PromptPartId } from "./prompt-parts";
 import type { LeaseToolGrant } from "./tools";
+import type { SealedBoxEnvelope } from "./harness-credentials";
 
 /**
  * Worker protocol versions.
@@ -69,11 +70,31 @@ export interface LeaseGit {
   /** Bearer token for the endpoint, valid while the lease is. */
   token: string;
   /**
+   * The repository's forge remote. The worker fetches the base branch (and so
+   * nearly all of the repository's objects) from there, and only the
+   * workstream's own commits from the control plane. Absent for a repository
+   * without a network remote; the worker then fetches everything from `url`.
+   */
+  forge?: LeaseGitForge;
+  /**
    * Set when the previous attempt was interrupted: the commit subject under
    * which the worker keeps what that attempt left in its own worktree (and any
    * unpushed commits on top of `headSha`) instead of resetting it away.
    */
   keep?: string;
+}
+
+/** Where a `git` transport worker fetches the repository itself from. */
+export interface LeaseGitForge {
+  /** The forge's clone URL (`https://github.com/owner/name.git`, `git@…`). */
+  url: string;
+  /**
+   * The forge credential (`ForgeGitAccess`) sealed to this runtime's public
+   * key, so it never crosses the connection in the clear. Null when the forge
+   * has no credential or the runtime has no key; a public repository still
+   * fetches.
+   */
+  access: SealedBoxEnvelope | null;
 }
 
 /** Run-scoped tool endpoints as v1 leases carry them (`AgentToolAccess`). */
