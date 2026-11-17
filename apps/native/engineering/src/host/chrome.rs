@@ -7,9 +7,7 @@ use crate::shell::{OpenTab, StatusBar, TopBar, TopBarActions};
 use crate::usage::{UsageEvent, UsagePanel};
 use autopilot_plugin::{intents, Intent};
 use autopilot_shared::harness::HarnessPolicy;
-use autopilot_shared::present::{
-    close_guard, project_filter, runtimes_online, ProjectFilters, ProjectScope,
-};
+use autopilot_shared::present::{close_guard, runtimes_online, ProjectScope};
 use autopilot_shared::usage::ActiveHarness;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, Dialog, Tag};
@@ -78,9 +76,9 @@ impl AppWindow {
         ActiveHarness::default()
     }
 
-    pub(crate) fn open_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_usage(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.sync_shell(cx);
-        self.usage.update(cx, |usage, cx| usage.open(window, cx));
+        self.usage.update(cx, |usage, cx| usage.toggle(cx));
     }
 
     pub(super) fn on_usage_event(
@@ -98,7 +96,7 @@ impl AppWindow {
                     None => Intent::new(intents::PROJECT_CLOSE),
                 };
                 self.host().intent(intent);
-                self.usage.update(cx, |usage, cx| usage.dismiss(cx));
+                self.usage.update(cx, |usage, cx| usage.close(cx));
             }
             UsageEvent::Refresh => {
                 self.load_machines(cx);
@@ -248,40 +246,43 @@ impl AppWindow {
         Some(dialog.into_any_element())
     }
 
-    pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> StatusBar {
-        let app = self.app(cx);
-        let view = cx.entity().downgrade();
-        let report =
-            crate::bug_report::trigger(self.bug_report.read(cx).preparing(), move |window, cx| {
-                let _ = view.update(cx, |view, cx| view.report_bug(window, cx));
-            });
-        let harness = crate::usage::harness_segment(&app.harnesses, &self.active_harness(cx));
-        let usage = self.usage.read(cx).usage_segment();
-        let press = || {
-            let view = cx.entity().downgrade();
-            Rc::new(move |window: &mut Window, cx: &mut App| {
-                let _ = view.update(cx, |view, cx| view.open_usage(window, cx));
-            })
+    pub(super) fn render_status_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> StatusBar {
+        let (connection, runtimes, origin, note, harness) = {
+            let app = self.app(cx);
+            (
+                self.connection.clone(),
+                runtimes_online(&app.runtimes),
+                SharedString::from(self.client.base().to_owned()),
+                self.note.clone().map(Into::into),
+                crate::usage::harness_segment(&app.harnesses, &self.active_harness(cx)),
+            )
         };
-        let visible = project_filter(
-            &app.workstreams,
-            &app.projects,
-            &ProjectFilters::default(),
-            &app.scope,
-        )
-        .len();
+        let usage_popover: Vec<AnyElement> = self
+            .usage
+            .update(cx, |usage, cx| usage.popover(window, cx))
+            .into_iter()
+            .flatten()
+            .collect();
+        let view = cx.entity().downgrade();
+        let press = Rc::new(move |window: &mut Window, cx: &mut App| {
+            let _ = view.update(cx, |view, cx| view.open_usage(window, cx));
+        });
+        let report_view = cx.entity().downgrade();
+        let report = crate::bug_report::trigger(
+            self.bug_report.read(cx).preparing(),
+            move |window, cx| {
+                let _ = report_view.update(cx, |view, cx| view.report_bug(window, cx));
+            },
+        );
         StatusBar {
-            report: Some(report),
-            connection: self.connection.clone(),
-            cursor: self.cursor,
-            runtimes: runtimes_online(&app.runtimes),
-            workstreams: visible,
-            origin: self.client.base().to_owned().into(),
-            note: self.note.clone().map(Into::into),
+            connection,
+            runtimes,
+            origin,
+            note,
             harness: Some(harness),
-            usage,
-            on_harness: Some(press()),
-            on_usage: Some(press()),
+            on_harness: Some(press),
+            usage_popover,
+            report: Some(report),
         }
     }
 }

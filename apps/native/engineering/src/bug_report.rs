@@ -13,9 +13,8 @@ use autopilot_ui::{
     harness, hint_text, Banner, Button, Checkbox, Dialog, Field, InputEvent, TextInput,
 };
 use gpui::{
-    actions, div, img, prelude::*, px, svg, AnyElement, App, ClickEvent, Context, Entity,
-    FocusHandle, Focusable, Image, ImageFormat, KeyBinding, ObjectFit, SharedString, Subscription,
-    Window,
+    actions, div, img, prelude::*, px, svg, AnyElement, App, ClickEvent, Context, Entity, FocusHandle,
+    Focusable, Image, ImageFormat, KeyBinding, ObjectFit, SharedString, Subscription, Window,
 };
 use std::sync::Arc;
 use std::time::Duration;

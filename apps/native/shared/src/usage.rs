@@ -5,7 +5,7 @@
 //! zero: it is `—` in a compact line and an explicit sentence in the detail.
 
 use crate::api::{Harness, HarnessUsage, RunUsage, UsageReport, UsageTotals};
-use crate::harness::instances::run_label;
+use crate::harness::instances::{active_usage_group, allowance_meters, allowance_summary, AllowanceMeter};
 use crate::harness::is_harness_default_model;
 use crate::present::{plural, Tone};
 
@@ -82,6 +82,37 @@ impl ActiveHarness {
             self.model.as_deref(),
         )
     }
+
+    /// The one instance whose allowance the compact bar shows: the active
+    /// account's own plan and windows, or the harness's first account when the
+    /// exact profile is unknown. `None` while routing is automatic.
+    pub fn allowance(&self, harnesses: &[Harness]) -> Option<ActiveAllowance> {
+        let adapter = self.adapter.as_deref().map(str::trim)?;
+        if adapter.is_empty() {
+            return None;
+        }
+        let harness = harnesses.iter().find(|harness| {
+            harness.installed
+                && (harness.adapter.as_deref() == Some(adapter) || harness.id == adapter)
+        })?;
+        let profile = self.profile.as_ref().and_then(|profile| profile.as_deref());
+        let group = active_usage_group(harness, profile)?;
+        Some(ActiveAllowance {
+            summary: allowance_summary(&group.usage),
+            tone: account_tone(&group.usage),
+            stale: group.usage.stale,
+            meters: allowance_meters(&group.usage),
+        })
+    }
+}
+
+/// The compact bar's allowance for the active instance.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActiveAllowance {
+    pub summary: String,
+    pub tone: Tone,
+    pub stale: bool,
+    pub meters: Vec<AllowanceMeter>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,19 +124,43 @@ pub struct HarnessStatusView {
     pub detail: String,
 }
 
+/// The model's display title from the harness's live catalog, falling back to
+/// the short model id.
+fn model_title(harness: &Harness, model: Option<&str>) -> Option<String> {
+    let raw = model?.trim();
+    if raw.is_empty() || is_harness_default_model(raw) {
+        return None;
+    }
+    let id = raw.rsplit('/').next().unwrap_or(raw).trim();
+    if let Some(catalog) = &harness.models {
+        if let Some(entry) = catalog.models.iter().find(|entry| {
+            entry.id == id || entry.id == raw || (!entry.label.is_empty() && entry.label == id)
+        }) {
+            let label = entry.label.trim();
+            if !label.is_empty() {
+                return Some(label.to_owned());
+            }
+        }
+    }
+    model_label(Some(raw))
+}
+
 /// Describe the harness a run in the current context used.
 ///
 /// `adapter` is the run's adapter (or the project's default). `None` means
 /// automatic routing, which is healthy while at least one harness is ready.
 /// `profile` is the run's account when it is known (`Some(None)` is the
-/// ambient config); the label is then the instance's, as every picker shows it.
+/// ambient config); it selects the credential state but never appears in the
+/// label. The label is the harness's own name and, when one is set, the
+/// model's catalog title — never the account's email address.
 pub fn harness_status(
     harnesses: &[Harness],
     adapter: Option<&str>,
     profile: Option<Option<&str>>,
     model: Option<&str>,
 ) -> HarnessStatusView {
-    let model = model_label(model);
+    let model_id = model;
+    let mut model = model_label(model_id);
     let Some(adapter) = adapter.map(str::trim).filter(|adapter| !adapter.is_empty()) else {
         let ready = harnesses
             .iter()
@@ -159,10 +214,8 @@ pub fn harness_status(
         };
     };
 
-    let label = match profile {
-        Some(profile) => run_label(harnesses, adapter, profile),
-        None => harness.name.clone(),
-    };
+    model = model_title(harness, model_id).or(model);
+    let label = harness.name.clone();
     if harness.status != "ready" {
         let detail = if harness.detail.trim().is_empty() {
             format!("The harness reports {}.", harness.status)
@@ -407,6 +460,9 @@ mod tests {
             {
                 "id": "claude", "name": "Claude Code", "installed": true, "status": "ready",
                 "adapter": "claude", "version": "2.1",
+                "models": { "status": "ok", "models": [
+                    { "id": "opus", "label": "Opus 4.5" }
+                ] },
                 "instances": [{ "id": "i1", "harnessId": "claude", "name": "Work",
                                 "usage": { "status": "ok", "plan": "Max" } }]
             },
@@ -425,7 +481,7 @@ mod tests {
     fn health_is_derived_from_the_detected_harness() {
         let status = harness_status(&harnesses(), Some("claude"), None, Some("claude/opus"));
         assert_eq!(status.label, "Claude Code");
-        assert_eq!(status.model.as_deref(), Some("opus"));
+        assert_eq!(status.model.as_deref(), Some("Opus 4.5"));
         assert_eq!(status.health, HarnessHealth::Healthy);
         assert_eq!(status.detail, "v2.1 · 1 account");
 
@@ -453,6 +509,37 @@ mod tests {
             ambient.model, None,
             "the default sentinel is not a model name"
         );
+    }
+
+    #[test]
+    fn the_active_instance_has_one_compact_allowance() {
+        let mut harnesses = harnesses();
+        harnesses[0].instances[0].usage.windows = vec![crate::api::UsageWindow {
+            key: "five_hour".into(),
+            label: "5-hour window".into(),
+            used_percent: Some(42.0),
+            ..Default::default()
+        }];
+        let active = ActiveHarness {
+            adapter: Some("claude".into()),
+            profile: Some(Some("prof_work".into())),
+            model: Some("claude/opus".into()),
+        };
+        // The profile is unknown to this fixture, so the harness's first
+        // account stands in rather than hiding the summary.
+        let allowance = active.allowance(&harnesses).unwrap();
+        assert_eq!(allowance.summary, "Max · 5h 42%");
+        assert_eq!(allowance.tone, Tone::Green);
+        assert_eq!(allowance.meters.len(), 1);
+        assert_eq!(allowance.meters[0].line, "42%");
+
+        let auto = ActiveHarness::default();
+        assert!(auto.allowance(&harnesses).is_none());
+        let missing = ActiveHarness {
+            adapter: Some("grok".into()),
+            ..Default::default()
+        };
+        assert!(missing.allowance(&harnesses).is_none());
     }
 
     #[test]
