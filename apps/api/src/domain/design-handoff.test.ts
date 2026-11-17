@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -73,6 +73,28 @@ test("a ticket with an approved pinned design gets an authoritative reference an
     "# Checkout spec\n\nThe approved pinned design.",
     "the worker can read the exact pinned artifact from its worktree",
   );
+});
+
+test("without a worktree on the control plane the pinned design travels inline and nothing is written", async (t) => {
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
+  await seed(db);
+  const before = process.cwd();
+  const elsewhere = await mkdtemp(path.join(os.tmpdir(), "autopilot-design-inline-"));
+  process.chdir(elsewhere);
+  t.after(async () => {
+    process.chdir(before);
+    await rm(elsewhere, { recursive: true, force: true });
+  });
+
+  const task = await buildWorkerKickoffTask(db, "ptask_feature", null, { objective: "Build it." }, { includeBody: true });
+  const relative = path.join(".autopilot", "design", "dreview_1", "dver_spec-v2.md");
+  assert.equal(task.design?.relativePath, relative);
+  assert.equal(task.design?.path, relative, "the worker replaces it with the path in its own checkout");
+  assert.equal(task.design?.body, "# Checkout spec\n\nThe approved pinned design.");
+  assert.deepEqual(await readdir(elsewhere), []);
+
+  await assert.rejects(buildWorkerKickoffTask(db, "ptask_feature", null, { objective: "Build it." }), /has no worktree to materialise the artifact in/);
 });
 
 test("a ticket without design keeps today's kick-off object unchanged", async (t) => {

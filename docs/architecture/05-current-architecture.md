@@ -173,6 +173,16 @@ ref and fast-forwards the workstream worktree
 (`sources/workstream.ts:134-153`). The token may only push that ref, and
 deletions are refused (`git-http.ts:27-46`).
 
+That is a `mirror` workstream. A `forge` workstream (`workstreams.workspace_mode`,
+fixed at the first claim by `decideWorkspaceClaim` in
+`domain/forge-workspace.ts`) has no mirror, checkout or `/api/git` traffic at
+all: a git runtime that advertises `forgeWorkspace` fetches the base and the
+branch from the forge, pushes the branch back there, and reports the head,
+diffstat, changed paths and conflict verdict with `complete`. The API keeps
+`workstreams.head_sha`, asks the forge for comparisons (`RepoProvider.compare`)
+and mergeability, and never runs git for it. `docs/deployment.md` lists what
+each mode does.
+
 ### Data stores and source-of-truth summary
 
 - **DB:** PGlite for local installs or Postgres via `DATABASE_URL`
@@ -215,11 +225,11 @@ native workstream.message
   → CommandService.messageWorkstream
   → startContinuation: new tasks + runs rows, task.created/routing.decided/run.queued
   → WorkerHub wake + dispatch
-  → workstream claim: reset worktree, create lease/epoch, run.leased
+  → workstream claim: fix the workspace mode; mirror: prepare the mirror once, reset worktree; create lease/epoch, run.leased
   → runtime-agent runChatLease → adapter → harness CLI
   → event stream + platform commit → complete(headSha)
   → WorkstreamTurnSource.onComplete → completeRun
-  → diff + fast-forward + run.completed + auto PR + projection
+  → mirror: diffstat + fast-forward; forge: head_sha + the worker's report; run.completed + auto PR + projection
   → SSE event/workstream → native transcript and status
 ```
 
@@ -594,7 +604,7 @@ credential).
 | Worker socket blips | Hub keeps leases for the 60s TTL; on `hello` it calls `adopt()` and reconstructs the in-memory lease | Running harness process, event history | `[inference]` `adopt()` reconstructs no `git` block or push ref, so a git-transport completion after a blip is not integrated; the run can report `completed` with the pushed work missing | `worker-hub.ts:564-592`; `sources/workstream.ts:173-197, 155-171` |
 | Worker process dies / is killed | Socket closes; leases remain until TTL; then `expire()` marks the run `stalled` and appends `run.stalled` | Worktree/clone, event log, task/run rows | In-flight harness state; `[inference]` a bare-metal orphan child can keep writing after the worker dies | `worker-hub.ts:564-592`; `sources/workstream.ts:228-243` |
 | Worker graceful `SIGINT` | Aborts all controllers, closes socket, exits immediately (`index.ts:319-323`) | Committed worktree changes; DB events already sent | `[inference]` The async `complete(cancelled)` send usually does not flush before `process.exit`; the API treats it as a dead worker and stalls after TTL | `index.ts:319-323`; `chat-runner.ts:178-200` |
-| Repository preparation fails or is interrupted | `task.create` returns before the mirror, base fetch and branch exist; `prepareWorkstream` does them afterwards with `workstreams.repo_ready = false`, and `claimNext` skips such runs. A failure fails the queued run (`run.failed`); a restart or a later queued run starts preparation again (`preparePending`) | Workstream, task and run rows; events | Nothing: the mirror steps are idempotent | `commands.ts` `prepareWorkstream`; `sources/workstream.ts` `claimNext` |
+| Repository preparation fails or is interrupted | `task.create` only records the workstream (`repo_ready = false`, no mode). The first claim by a runtime that needs the mirror fixes `workspace_mode = 'mirror'` and starts `prepareWorkstream` (mirror, base fetch, branch); the run stays queued until `repo_ready`. A failure fails the queued run (`run.failed`) and clears the mode; a restart resumes preparing `mirror` workstreams with a queued run (`preparePending`) and a later claim starts it again. A `forge` workstream is never prepared | Workstream, task and run rows; events | Nothing: the mirror steps are idempotent | `commands.ts` `prepareWorkstream`; `sources/workstream.ts` `claimNext` |
 | API restart | All in-memory leases are gone; boot `recover()` marks every `leased`/`running` run `stalled` and appends `run.stalled` | DB, event log, worktrees, attachments; git-mode worker clones | The in-flight harnesses are fenced when they next write; non-workstream turns are failed with a message | `server.ts:113-118`; `sources/workstream.ts:206-226`; `planning.ts:809-815`; `design-agent.ts:176` |
 | `completeRun` throws | `[inference]` Depending on the point of failure: run row terminal but no terminal event; or run row `leased` with the lease already deleted; no expiry path covers the latter | DB rows/events already written | Workstream can be stuck `running` or blocked by a phantom `leased` run until a restart/reconciler | `sources/workstream.ts:155-171`; `commands.ts:5261-5312` |
 | Forge/provider failure | `change.failed`/`recordChangeFailure`; the run remains completed | Completed run and branch | No PR; user must retry or open manually | `commands.ts:2418-2482, 5317-5340` |

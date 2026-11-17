@@ -11,7 +11,7 @@ use crate::harness::{DetectedHarness, DetectedSandbox, HarnessConfigCandidate, H
 use crate::harness_credentials::{HarnessCredentialProbe, LeaseCredential, SealedBoxEnvelope};
 use crate::runtime_identity::RuntimeApprovalState;
 use crate::views::ReportedRunUsage;
-use crate::worker_protocol::{LeaseChat, LeaseGit, LeasePurpose, WorkspaceTransport};
+use crate::worker_protocol::{LeaseChat, LeaseGit, LeasePurpose, WorkspaceDiffStat, WorkspaceTransport};
 use crate::view;
 
 /// A run-scoped capability the worker hands to the harness; the token
@@ -57,6 +57,9 @@ pub struct WorkerCapabilities {
     /// Transports this runtime can run leases with; absent means `["shared"]`.
     #[contract(optional)]
     pub workspaces: Option<Vec<WorkspaceTransport>>,
+    /// Runs forge workspace leases; older workers must not receive one.
+    #[contract(optional)]
+    pub forge_workspace: Option<bool>,
 }
 
 #[view]
@@ -129,9 +132,17 @@ pub struct LeaseComplete {
     /// v1 design leases: the same contents under their old name.
     #[contract(optional)]
     pub artifact: Option<Value>,
-    /// Git transport: the commit pushed to `git.pushRef`.
+    /// Git transport: the commit pushed; for a forge workspace, the branch head on the forge.
     #[contract(optional)]
     pub head_sha: Option<String>,
+    /// Forge workspace: the branch against its base.
+    #[contract(optional)]
+    pub diff_stat: Option<WorkspaceDiffStat>,
+    #[contract(optional)]
+    pub changed_paths: Option<Vec<String>>,
+    /// Forge workspace, conflict-fix run: whether the base merges cleanly; null when git could not tell.
+    #[contract(optional)]
+    pub merges_cleanly: Option<Option<bool>>,
     #[contract(optional)]
     pub usage: Option<ReportedRunUsage>,
 }
@@ -360,6 +371,9 @@ pub struct Lease {
 #[view]
 pub struct CancelRequest {
     pub run_id: String,
+    /// A steering interrupt: a forge workspace keeps and pushes its unfinished work.
+    #[contract(optional)]
+    pub keep_work: Option<bool>,
 }
 
 /// Workstreams that were archived: a `git` transport runtime removes its worktrees for them.
@@ -425,13 +439,46 @@ mod tests {
         assert_eq!(ok.protocol, Some(2));
         assert_eq!(ok.vault, VaultDelivery::default());
         let cancel: ControlToWorker = serde_json::from_value(json!({ "type": "cancel", "runId": "r" })).unwrap();
-        assert_eq!(cancel, ControlToWorker::Cancel(CancelRequest { run_id: "r".into() }));
+        assert_eq!(cancel, ControlToWorker::Cancel(CancelRequest { run_id: "r".into(), keep_work: None }));
         let release: ControlToWorker =
             serde_json::from_value(json!({ "type": "workspaces.release", "workstreamIds": ["ws_a"] })).unwrap();
         assert_eq!(
             release,
             ControlToWorker::WorkspacesRelease(WorkspacesRelease { workstream_ids: vec!["ws_a".into()] })
         );
+    }
+
+    #[test]
+    fn a_lease_git_block_reads_as_mirror_unless_it_says_forge() {
+        let mirror = json!({
+            "url": "/api/git/repo_1.git", "repoId": "repo_1", "branch": "ws/one", "headSha": "abc",
+            "baseRef": null, "pushRef": "refs/autopilot/runs/r", "token": "t"
+        });
+        let parsed: LeaseGit = serde_json::from_value(mirror.clone()).unwrap();
+        assert!(matches!(parsed, LeaseGit::Mirror(_)));
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), mirror);
+
+        let forge = json!({
+            "mode": "forge", "repoId": "repo_1", "branch": "ws/one", "baseBranch": "main", "expectedHead": null,
+            "forge": { "url": "https://forge.example/acme/app.git", "access": null }
+        });
+        let parsed: LeaseGit = serde_json::from_value(forge.clone()).unwrap();
+        let LeaseGit::Forge(workspace) = &parsed else { panic!("forge") };
+        assert_eq!(workspace.expected_head, None);
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), forge);
+    }
+
+    #[test]
+    fn a_completion_without_the_forge_report_still_reads() {
+        let raw = json!({ "type": "complete", "surface": "workstream", "runId": "r", "leaseId": "l", "epoch": 1, "status": "completed", "headSha": "abc" });
+        let message: WorkerToControl = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&message).unwrap(), raw);
+        let reported = json!({
+            "type": "complete", "surface": "workstream", "runId": "r", "leaseId": "l", "epoch": 1, "status": "completed",
+            "headSha": "abc", "diffStat": { "files": 2, "additions": 5, "deletions": 1 }, "changedPaths": ["a.ts"], "mergesCleanly": null
+        });
+        let message: WorkerToControl = serde_json::from_value(reported.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&message).unwrap(), reported);
     }
 
     #[test]

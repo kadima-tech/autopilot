@@ -310,20 +310,27 @@ async function excludeScratchDir(worktree: string): Promise<void> {
  * scratch: the platform excludes it from the commit, and the file is marked
  * read-only so the snapshot is not mistaken for editable source.
  */
-async function materialise(
-  worktree: string,
-  design: ResolvedPinnedDesign,
-): Promise<{ file: string; mock: string | null }> {
-  const extension = design.format === "html" ? "html" : "md";
-  const dir = path.join(path.resolve(worktree), ".autopilot", "design", safeSegment(design.reviewId));
-  const name = `${safeSegment(design.versionId)}-v${design.version}`;
-  const file = path.join(dir, `${name}.${extension}`);
-  const mock = design.mock ? path.join(dir, `${name}-mock.html`) : null;
-  await mkdir(dir, { recursive: true });
+async function materialise(worktree: string, design: ResolvedPinnedDesign, files: DesignFiles): Promise<void> {
+  await mkdir(path.dirname(files.file), { recursive: true });
   await excludeScratchDir(worktree);
-  await writeSnapshot(file, design.body);
-  if (mock && design.mock) await writeSnapshot(mock, design.mock);
-  return { file, mock };
+  await writeSnapshot(files.file, design.body);
+  if (files.mock && design.mock) await writeSnapshot(files.mock, design.mock);
+}
+
+interface DesignFiles {
+  file: string;
+  mock: string | null;
+}
+
+/** Where the pinned design's files go under `root`; relative paths when `root` is empty. */
+function designFiles(root: string, design: ResolvedPinnedDesign): DesignFiles {
+  const extension = design.format === "html" ? "html" : "md";
+  const dir = path.join(root, ".autopilot", "design", safeSegment(design.reviewId));
+  const name = `${safeSegment(design.versionId)}-v${design.version}`;
+  return {
+    file: path.join(dir, `${name}.${extension}`),
+    mock: design.mock ? path.join(dir, `${name}-mock.html`) : null,
+  };
 }
 
 async function writeSnapshot(file: string, contents: string): Promise<void> {
@@ -340,6 +347,10 @@ async function writeSnapshot(file: string, contents: string): Promise<void> {
  * Throws instead of returning a partial reference when the ticket points at a
  * missing, draft or unreadable artifact, so the lease is never granted and the
  * worker never has to guess.
+ *
+ * Without a worktree on the control plane (a forge workspace) nothing is
+ * written here: with `includeBody` the design travels inline under relative
+ * paths, and the worker writes it into its own checkout.
  */
 export async function prepareDesignHandoff(
   db: Db,
@@ -350,14 +361,15 @@ export async function prepareDesignHandoff(
   if (!projectTaskId) return null;
   const design = await resolvePinnedDesign(db, projectTaskId);
   if (!design) return null;
-  if (!worktree?.trim()) {
+  const root = worktree?.trim() ? path.resolve(worktree) : "";
+  if (!root && !options.includeBody) {
     throw new Error(
       `This ticket has a pinned design (review \`${design.reviewId}\`, version \`${design.versionId}\`), ` +
         "but this run has no worktree to materialise the artifact in. Start the ticket with a repository so the worker can read the design.",
     );
   }
-  const { file, mock } = await materialise(worktree, design);
-  const root = path.resolve(worktree);
+  const { file, mock } = designFiles(root, design);
+  if (root) await materialise(root, design, { file, mock });
   return {
     reviewId: design.reviewId,
     versionId: design.versionId,

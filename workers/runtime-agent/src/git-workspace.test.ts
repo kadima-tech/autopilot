@@ -8,10 +8,10 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
-import { leaseChat, sealForgeGitAccess, sealedBoxPublicKey } from "@autopilot/contracts";
+import { leaseChat, sealForgeGitAccess, sealedBoxPublicKey, type LeaseGitMirror } from "@autopilot/contracts";
 import { runScripted } from "./adapters/scripted";
 import type { AdapterContext } from "./adapters/types";
-import { runChatLease, type ChatRunnerDeps, type Lease } from "./chat-runner";
+import { KEEP_WORK, runChatLease, type ChatRunnerDeps, type Lease } from "./chat-runner";
 import { controlBaseFromUrl, rebaseControlUrl, releaseGitWorktrees } from "./git-workspace";
 
 const run = promisify(execFile);
@@ -37,6 +37,18 @@ async function controlPlane(t: { after(fn: () => Promise<void>): void }) {
   return { root, mirror, dataDir: path.join(root, "worker-data") };
 }
 
+function mirrorGit(mirror: string, headSha: string): LeaseGitMirror {
+  return {
+    url: pathToFileURL(mirror).toString(),
+    repoId: "repo_1",
+    branch: "ws/feature",
+    headSha,
+    baseRef: "refs/heads/main",
+    pushRef: "refs/autopilot/runs/run_1",
+    token: "token-1",
+  };
+}
+
 function gitLease(mirror: string, headSha: string, overrides: Partial<Lease> = {}): Lease {
   return {
     type: "lease",
@@ -49,15 +61,7 @@ function gitLease(mirror: string, headSha: string, overrides: Partial<Lease> = {
     task: { title: "Add greeting", objective: "Add a greeting helper", risk: "low" },
     profile: null,
     chat: leaseChat("workstream", {}),
-    git: {
-      url: pathToFileURL(mirror).toString(),
-      repoId: "repo_1",
-      branch: "ws/feature",
-      headSha,
-      baseRef: "refs/heads/main",
-      pushRef: "refs/autopilot/runs/run_1",
-      token: "token-1",
-    },
+    git: mirrorGit(mirror, headSha),
     workspace: { path: "/control-plane/only/path", transport: "git", branch: "ws/feature", baseRef: "ws/feature", baseBranch: "main", repoPath: "" },
     ...overrides,
   };
@@ -123,7 +127,7 @@ test("a git lease clones into the worker's data dir, starts at the lease head, a
       runId: "run_2",
       leaseId: "lease_2",
       task: { title: "Add greeting", objective: "Also say goodbye", risk: "low" },
-      git: { ...gitLease(cp.mirror, pushed).git!, headSha: pushed, pushRef: "refs/autopilot/runs/run_2", token: "token-2" },
+      git: { ...mirrorGit(cp.mirror, pushed), pushRef: "refs/autopilot/runs/run_2", token: "token-2" },
     }),
     cp.dataDir,
   );
@@ -182,7 +186,7 @@ test("a retry after an interrupted attempt keeps the worktree's leftovers instea
       runId,
       leaseId: `lease_${runId}`,
       adapter: "idle",
-      git: { ...gitLease(cp.mirror, start).git!, pushRef: `refs/autopilot/runs/${runId}`, token: `token-${runId}`, ...(keep ? { keep } : {}) },
+      git: { ...mirrorGit(cp.mirror, start), pushRef: `refs/autopilot/runs/${runId}`, token: `token-${runId}`, ...(keep ? { keep } : {}) },
     });
   let seenHalf = false;
   const retry = await runLease(retryLease("run_2", "Interrupted: Add greeting"), cp.dataDir, async (ctx) => {
@@ -346,4 +350,195 @@ test("releasing an archived workstream removes its worktree and leaves the bare 
   const again = await runLease(gitLease(cp.mirror, start, { runId: "run_2", leaseId: "lease_2" }), cp.dataDir);
   assert.equal(again.complete.status, "completed", again.complete.error);
   assert.ok(existsSync(path.join(root, "home")));
+});
+
+/** A bare repository standing in for the forge of a forge workspace: it has the base and no workstream branch. */
+async function forgeRepo(cp: { root: string; mirror: string }) {
+  const forge = path.join(cp.root, "forge.git");
+  await git(cp.root, "clone", "-q", "--bare", cp.mirror, forge);
+  await git(forge, "update-ref", "-d", "refs/heads/ws/feature");
+  const head = () => git(forge, "rev-parse", "--verify", "-q", "refs/heads/ws/feature").catch(() => null);
+  /** Someone else pushes a commit to the forge: on top of `onto`, replacing whatever the branch held. */
+  const pushElsewhere = async (file: string, onto: string, branch = "ws/feature") => {
+    const scratch = await mkdtemp(path.join(cp.root, "elsewhere-"));
+    await git(scratch, "clone", "-q", forge, "work");
+    const work = path.join(scratch, "work");
+    await git(work, "checkout", "-q", "-B", "side", onto);
+    await writeFile(path.join(work, file), `${file}\n`);
+    await git(work, "add", ".");
+    await git(work, "commit", "-q", "-m", `Elsewhere: ${file}`);
+    await git(work, "push", "-q", "--force", "origin", `HEAD:refs/heads/${branch}`);
+    return git(work, "rev-parse", "HEAD");
+  };
+  return { forge, url: pathToFileURL(forge).toString(), main: await git(forge, "rev-parse", "main"), head, pushElsewhere };
+}
+
+function forgeLease(url: string, expectedHead: string | null, overrides: Partial<Lease> = {}): Lease {
+  return gitLease("", "", {
+    git: { mode: "forge", repoId: "repo_1", branch: "ws/feature", baseBranch: "main", expectedHead, forge: { url, access: null } },
+    ...overrides,
+  });
+}
+
+/** An adapter that commits one file, as a harness's finalizer does. */
+const commits = (file: string, body = `${file}\n`) => async (ctx: AdapterContext) => {
+  await writeFile(path.join(ctx.worktree, file), body);
+  await git(ctx.worktree, "add", "-A");
+  await git(ctx.worktree, "commit", "-q", "-m", `Add ${file}`);
+  return { summary: `added ${file}` };
+};
+
+test("a forge lease starts a new branch from the forge's base and pushes it straight to the forge", async (t) => {
+  const cp = await controlPlane(t);
+  const f = await forgeRepo(cp);
+
+  const idle = await runLease(forgeLease(f.url, null, { adapter: "idle" }), cp.dataDir, async () => ({ summary: "looked around" }));
+  assert.equal(idle.complete.status, "completed", idle.complete.error);
+  assert.equal(idle.complete.headSha, undefined);
+  assert.deepEqual(idle.complete.diffStat, { files: 0, additions: 0, deletions: 0 });
+  assert.equal(await f.head(), null, "a branch with nothing on it is not created on the forge");
+
+  const first = await runLease(forgeLease(f.url, null, { adapter: "one" }), cp.dataDir, commits("one.txt", "1\n2\n"));
+  assert.equal(first.complete.status, "completed", first.complete.error);
+  const worktree = path.join(cp.dataDir, "worktrees", "ws_1", "home");
+  assert.equal(first.seen?.worktree, worktree);
+  const pushed = await f.head();
+  assert.equal(first.complete.headSha, pushed);
+  assert.equal(await git(f.forge, "rev-parse", `${pushed}^`), f.main);
+  assert.deepEqual(first.complete.diffStat, { files: 1, additions: 2, deletions: 0 });
+  assert.deepEqual(first.complete.changedPaths, ["one.txt"]);
+  assert.equal("mergesCleanly" in first.complete, false);
+  // The agent's own `git fetch origin` reads the forge, and nothing points at the control plane.
+  assert.equal(await git(worktree, "config", "remote.origin.url"), f.url);
+  assert.equal(await git(worktree, "config", "--get-all", "http.extraHeader").catch(() => ""), "");
+  await git(worktree, "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main");
+});
+
+test("a forge lease continues the forge's branch from the expected head, or from what was pushed on top of it", async (t) => {
+  const cp = await controlPlane(t);
+  const f = await forgeRepo(cp);
+  const first = await runLease(forgeLease(f.url, null, { adapter: "one" }), cp.dataDir, commits("one.txt"));
+  const head = first.complete.headSha as string;
+
+  const second = await runLease(forgeLease(f.url, head, { adapter: "two", runId: "run_2" }), cp.dataDir, commits("two.txt"));
+  assert.equal(second.complete.status, "completed", second.complete.error);
+  const next = second.complete.headSha as string;
+  assert.equal(next, await f.head());
+  assert.equal(await git(f.forge, "rev-parse", `${next}^`), head);
+  assert.deepEqual(second.complete.diffStat, { files: 2, additions: 2, deletions: 0 }, "the whole branch against its base");
+  assert.deepEqual(second.complete.changedPaths, ["one.txt", "two.txt"]);
+
+  // The control plane still expects the second head, and someone pushed a commit on top of it.
+  const onTop = await f.pushElsewhere("human.txt", next);
+  const third = await runLease(forgeLease(f.url, next, { adapter: "idle", runId: "run_3" }), cp.dataDir, async (ctx) => ({
+    summary: existsSync(path.join(ctx.worktree, "human.txt")) ? "saw it" : "missed it",
+  }));
+  assert.equal(third.complete.status, "completed", third.complete.error);
+  assert.equal(third.complete.summary, "saw it");
+  assert.equal(third.complete.headSha, onTop);
+});
+
+test("a forge lease refuses a branch that no longer contains the expected head, or that is gone", async (t) => {
+  const cp = await controlPlane(t);
+  const f = await forgeRepo(cp);
+  const first = await runLease(forgeLease(f.url, null, { adapter: "one" }), cp.dataDir, commits("one.txt"));
+  const head = first.complete.headSha as string;
+
+  const rewritten = await f.pushElsewhere("rewrite.txt", f.main);
+  let ran = false;
+  const refused = await runLease(forgeLease(f.url, head, { adapter: "never", runId: "run_2" }), cp.dataDir, async () => {
+    ran = true;
+    return { summary: "built on someone else's history" };
+  });
+  assert.equal(refused.complete.status, "failed");
+  assert.match(refused.complete.error, new RegExp(`is at ${rewritten.slice(0, 12)}, which does not contain ${head.slice(0, 12)}`));
+  assert.equal(ran, false);
+  assert.equal(refused.complete.headSha, undefined);
+  assert.equal(await f.head(), rewritten);
+
+  await git(f.forge, "update-ref", "-d", "refs/heads/ws/feature");
+  const gone = await runLease(forgeLease(f.url, head, { adapter: "never", runId: "run_3" }), cp.dataDir, async () => ({ summary: "" }));
+  assert.equal(gone.complete.status, "failed");
+  assert.match(gone.complete.error, /has no branch ws\/feature, but this workstream's last run left it at/);
+
+  const unreachable = pathToFileURL(path.join(cp.root, "missing.git")).toString();
+  const down = await runLease(forgeLease(unreachable, null, { adapter: "never", runId: "run_4" }), cp.dataDir, async () => ({ summary: "" }));
+  assert.equal(down.complete.status, "failed");
+  assert.match(down.complete.error, /^Could not fetch main from .*missing\.git: /, "a forge lease has no control plane to fall back to");
+});
+
+test("a forge push is refused when the branch moved on the forge during the run", async (t) => {
+  const cp = await controlPlane(t);
+  const f = await forgeRepo(cp);
+  const first = await runLease(forgeLease(f.url, null, { adapter: "one" }), cp.dataDir, commits("one.txt"));
+  const head = first.complete.headSha as string;
+
+  let moved = "";
+  const raced = await runLease(forgeLease(f.url, head, { adapter: "two", runId: "run_2" }), cp.dataDir, async (ctx) => {
+    moved = await f.pushElsewhere("meanwhile.txt", head);
+    return commits("two.txt")(ctx);
+  });
+  assert.equal(raced.complete.status, "failed");
+  assert.match(raced.complete.error, /^Could not push ws\/feature to .*The branch moved on the forge while this run worked/);
+  assert.equal(await f.head(), moved, "the other push is not overwritten");
+  assert.equal(raced.complete.headSha, undefined);
+});
+
+test("an interrupted forge lease pushes its partial work only when told to keep it", async (t) => {
+  const cp = await controlPlane(t);
+  const f = await forgeRepo(cp);
+  const interrupted = (reason?: string) => {
+    const controller = new AbortController();
+    return runLease(
+      forgeLease(f.url, null, { adapter: "partial" }),
+      cp.dataDir,
+      async (ctx) => {
+        await writeFile(path.join(ctx.worktree, "half.txt"), "half done\n");
+        controller.abort(reason);
+        throw new Error("cancelled by user");
+      },
+      controller,
+    );
+  };
+
+  const stopped = await interrupted();
+  assert.equal(stopped.complete.status, "cancelled");
+  assert.equal(stopped.complete.headSha, undefined);
+  assert.equal(await f.head(), null, "a plain cancel leaves the forge alone");
+
+  const steered = await interrupted(KEEP_WORK);
+  assert.equal(steered.complete.status, "cancelled");
+  assert.equal(steered.complete.headSha, await f.head());
+  assert.match(await git(f.forge, "log", "-1", "--format=%s", "ws/feature"), /^Interrupted: Add greeting/);
+  assert.equal(await git(f.forge, "show", "ws/feature:half.txt"), "half done");
+});
+
+test("a forge conflict fix reports whether the base now merges, and pushes only a branch that does", async (t) => {
+  const cp = await controlPlane(t);
+  const f = await forgeRepo(cp);
+  const first = await runLease(forgeLease(f.url, null, { adapter: "one" }), cp.dataDir, commits("package.json", '{"name":"ours"}\n'));
+  const head = first.complete.headSha as string;
+  const base = await f.pushElsewhere("package.json", f.main, "main");
+
+  const conflictFix = (runId: string, adapter: (ctx: AdapterContext) => Promise<{ summary: string }>) =>
+    runLease(forgeLease(f.url, head, { adapter: "fix", runId, conflictFix: true }), cp.dataDir, adapter);
+
+  const gaveUp = await conflictFix("run_2", async () => ({ summary: "could not resolve it" }));
+  assert.equal(gaveUp.complete.status, "completed", gaveUp.complete.error);
+  assert.equal(gaveUp.complete.mergesCleanly, false);
+  assert.equal(gaveUp.complete.headSha, head);
+
+  // Unresolved again, with a commit this time: it stays off the forge.
+  const stillConflicting = await conflictFix("run_3", commits("notes.txt"));
+  assert.equal(stillConflicting.complete.mergesCleanly, false);
+  assert.equal(stillConflicting.complete.headSha, head);
+  assert.equal(await f.head(), head);
+
+  const resolved = await conflictFix("run_4", async (ctx) => {
+    await git(ctx.worktree, "merge", "-q", "-X", "ours", "--no-edit", "origin/main");
+    return { summary: "merged the base" };
+  });
+  assert.equal(resolved.complete.mergesCleanly, true);
+  assert.equal(resolved.complete.headSha, await f.head());
+  assert.equal(await git(f.forge, "merge-base", "--is-ancestor", base, "ws/feature").then(() => true), true);
 });

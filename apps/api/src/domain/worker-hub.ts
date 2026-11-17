@@ -122,6 +122,8 @@ interface SocketEntry {
   mode: WorkspaceMode;
   /** What the runtime advertised in `capabilities.workspaces`. */
   transports: WorkspaceTransport[];
+  /** It advertised `capabilities.forgeWorkspace`: it can be leased a branch that lives on the forge. */
+  forgeWorkspace: boolean;
   protocol: number;
   /** Only an approved device key is admitted to lease dispatch. */
   approved: boolean;
@@ -308,7 +310,7 @@ export class WorkerHub {
     if (!runtimeId) return;
     const entry = this.sockets.get(runtimeId);
     if (entry && entry.ws.readyState === WebSocket.OPEN) {
-      this.send(entry.ws, { type: "cancel", runId });
+      this.send(entry.ws, { type: "cancel", runId, ...(this.commands.isInterrupted?.(runId) ? { keepWork: true } : {}) });
     }
   }
 
@@ -508,6 +510,7 @@ export class WorkerHub {
             max: agentsPerComputer(runtime?.max_concurrent, msg.capabilities, process.env.AUTOPILOT_MAX_CONCURRENT_RUNS),
             mode: existing?.ws === ws ? existing.mode : this.workspaceProbe === null ? "shared" : null,
             transports: advertisedTransports(msg.capabilities as Record<string, unknown>),
+            forgeWorkspace: msg.capabilities?.forgeWorkspace === true,
             protocol,
             approved: identity.approved,
           });
@@ -926,6 +929,12 @@ export class WorkerHub {
       slots.push({ entry, adapters: (offeredCapabilities(runtime?.capabilities).adapters as string[]) ?? [], drained: false });
     }
 
+    const leasing = [...this.sockets.values()].filter(
+      (entry) => entry.approved && entry.ws.readyState === WebSocket.OPEN && (entry.mode === "shared" || entry.mode === "git"),
+    );
+    const pushesToForge = (entry: SocketEntry) => entry.mode === "git" && entry.forgeWorkspace;
+    const fleet = { forge: leasing.some(pushesToForge), mirror: leasing.some((entry) => !pushesToForge(entry)) };
+
     let granted = false;
     for (let progress = true; progress; ) {
       progress = false;
@@ -940,7 +949,7 @@ export class WorkerHub {
           (source, err) => {
             console.warn(`[api] could not lease a ${source.surface} turn: ${err instanceof Error ? err.message : String(err)}`);
           },
-          { transport },
+          { transport, forgeWorkspace: slot.entry.forgeWorkspace, fleet },
         );
         if (!claim) {
           slot.drained = true;

@@ -1,5 +1,6 @@
 import {
   remoteHost,
+  type BranchComparison,
   type ChangeRequest,
   type ChangeRequestInput,
   type ChangeRequestStatus,
@@ -52,6 +53,10 @@ class LocalProvider implements RepoProvider {
 
   async mergeChangeRequest(_input: MergeChangeRequestInput): Promise<MergeChangeRequestResult> {
     throw new Error("the local mirror cannot merge a pull request — use Integrate to fast-forward into the base branch");
+  }
+
+  async compare(): Promise<BranchComparison> {
+    throw new Error("the local mirror has no forge to compare branches on");
   }
 }
 

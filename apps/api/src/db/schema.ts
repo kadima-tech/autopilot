@@ -539,6 +539,8 @@ create table if not exists workstreams (
   imported_session jsonb,
   external_path text,
   repo_ready   boolean not null default true,
+  workspace_mode text,
+  head_sha     text,
   stats        jsonb not null default '{}'::jsonb,
   archived     boolean not null default false,
   created_at   timestamptz not null default now(),
@@ -591,6 +593,7 @@ create table if not exists runs (
   billing_label     text,
   billing_source    text,
   broker_account_id text,
+  waiting        text,
   created_at     timestamptz not null default now()
 );
 
@@ -1458,6 +1461,10 @@ export const MIGRATIONS: string[] = [
   // False while a new workstream's mirror, base and branch are still being
   // prepared; its runs are not leased until then.
   `alter table workstreams add column if not exists repo_ready boolean not null default true`,
+  // Where the branch lives: 'forge' (the worker pushes it there; the control
+  // plane keeps only head_sha) or 'mirror'. Null until a runtime first claims it.
+  `alter table workstreams add column if not exists workspace_mode text`,
+  `alter table workstreams add column if not exists head_sha text`,
   // A workstream can execute one planning task. The FK is nullable because
   // imported/standalone workstreams were never planned on the board.
   `alter table workstreams add column if not exists project_task_id text references project_tasks(id) on delete set null`,
@@ -2092,6 +2099,7 @@ export const MIGRATIONS: string[] = [
   // Every turn of every chat, for readers that do not care which surface
   // stored it. Workstream turns are runs; their lease is fenced in memory.
   `alter table chat_turns add column if not exists waiting text`,
+  `alter table runs add column if not exists waiting text`,
   // `waiting` is last: replacing a view may only add columns at its end.
   `create or replace view chat_turns_all as
      select id, surface, chat_id, request_key, status, adapter, model, profile_id, runtime_id,
@@ -2099,7 +2107,7 @@ export const MIGRATIONS: string[] = [
        from chat_turns
      union all
      select id, 'workstream', workstream_id, null, status, adapter, coalesce(model, ''), profile_id, runtime_id,
-            0, null, attempt, '', summary, error, created_at, started_at, finished_at, null
+            0, null, attempt, '', summary, error, created_at, started_at, finished_at, waiting
        from runs`,
   // Per-device runtime identity. `legacy_unclaimed` is added with a true
   // default, which backfills every existing row, then the default is reset so

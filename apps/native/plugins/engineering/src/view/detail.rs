@@ -519,6 +519,9 @@ impl EngineeringScreen {
             .when(!diff.commits.is_empty(), |el| {
                 el.child(format!("{} commits", diff.commits.len()))
             })
+            .when_some(diff.partial_note().map(str::to_owned), |el, note| {
+                el.child(div().text_color(color(theme().base.amber)).child(note))
+            })
             .when(detail.diff_stale, |el| {
                 el.child(
                     div()

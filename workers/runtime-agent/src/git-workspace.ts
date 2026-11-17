@@ -1,15 +1,26 @@
 import { existsSync } from "node:fs";
 import { appendFile, chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { AgentToolAccess, DesignHandoffFile, DesignHandoffReference, ForgeGitAccess, LeaseChat, LeaseGit } from "@autopilot/contracts";
-import { forgeGitAccessEnv } from "@autopilot/contracts";
+import type {
+  AgentToolAccess,
+  DesignHandoffFile,
+  DesignHandoffReference,
+  ForgeGitAccess,
+  LeaseChat,
+  LeaseGit,
+  LeaseGitForgeWorkspace,
+  LeaseGitMirror,
+  WorkspaceDiffStat,
+} from "@autopilot/contracts";
+import { MAX_REPORTED_CHANGED_PATHS, forgeGitAccessEnv } from "@autopilot/contracts";
 import { commitWorktreeChanges, git, gitWithEnv } from "./adapters/shared";
 
 /**
  * Leases run with the `git` workspace transport: the worker does not share the
  * control plane's disk, so it keeps its own clones and scratch directories.
- * The repository comes straight from its forge (`lease.git.forge`); only the
- * workstream's own commits move over the control plane's smart-HTTP endpoint.
+ * The repository comes straight from its forge (`lease.git.forge`). Where the
+ * workstream's own commits go depends on `lease.git.mode`: to the forge as
+ * well (`forge`), or over the control plane's smart-HTTP endpoint (`mirror`).
  *
  * Layout under the worker's data directory:
  *   repos/<repoId>.git                 bare cache, one per repository
@@ -111,43 +122,35 @@ function forgeFetchEnv(access: ForgeGitAccess | null | undefined): Record<string
 export interface PrepareGitOptions {
   /** The opened forge credential (`lease.forge.access`); null for a public repository. */
   forgeAccess?: ForgeGitAccess | null;
-  /** Told why the forge could not be used, before falling back to the control plane. */
+  /** Mirror lease: told why the forge could not be used, before falling back to the control plane. */
   onForgeFallback?: (reason: string) => void;
 }
 
-/**
- * Fetch the workstream and put its worktree on the branch, at the lease's
- * head, clean.
- *
- * The repository itself comes from the forge (`lease.forge`): the base
- * branch, and with it nearly every object, is fetched from there, so the
- * control plane only serves the workstream's own commits (git negotiates and
- * sends just what the cache lacks). When the forge cannot be reached, the base
- * comes from the control plane's mirror as before.
- *
- * The base is fetched as `refs/remotes/origin/<base>` and the remote's
- * refspec maps only `refs/remotes/origin/*`, so an agent's own
- * `git fetch origin <base>` (the conflict-fix exception) cannot overwrite
- * that fresh base with the mirror's possibly older `refs/heads/<base>`.
- */
-export async function prepareGitWorktree(
-  config: GitTransportConfig,
-  workstreamId: string,
-  lease: LeaseGit,
-  baseBranch: string,
-  options: PrepareGitOptions = {},
-): Promise<string> {
-  const repoDir = repoCachePath(config, lease.repoId);
-  const worktree = path.join(workstreamPath(config, workstreamId), "home");
-  const url = controlUrl(config.controlBase, lease.url);
+/** A workstream checked out for a lease. */
+export interface PreparedGitWorktree {
+  path: string;
+  /** Forge lease: the branch's head on the forge when it was fetched, which the push must still find there; null when the forge had no such branch. */
+  forgeHead: string | null;
+}
 
+function short(sha: string): string {
+  return sha.slice(0, 12);
+}
+
+/** The last lines git wrote before failing; its first lines are progress. */
+function gitFailure(err: unknown): string {
+  const detail = err instanceof Error ? (err as { stderr?: string }).stderr || err.message : String(err);
+  return detail.trim().split("\n").filter(Boolean).slice(-2).join(" ");
+}
+
+async function ensureRepoCache(repoDir: string, originUrl: string, originRefspec: string): Promise<void> {
   if (!(await isRepository(repoDir))) {
     await rm(repoDir, { recursive: true, force: true });
     await mkdir(repoDir, { recursive: true });
     await git(repoDir, "init", "--quiet", "--bare");
   }
-  await git(repoDir, "config", "--replace-all", "remote.origin.url", url);
-  await git(repoDir, "config", "--replace-all", "remote.origin.fetch", "+refs/remotes/origin/*:refs/remotes/origin/*");
+  await git(repoDir, "config", "--replace-all", "remote.origin.url", originUrl);
+  await git(repoDir, "config", "--replace-all", "remote.origin.fetch", originRefspec);
   // Harness sandboxes may write objects and refs but not the repository root,
   // where auto-gc would write; the same reason the control plane's mirror sets it.
   await git(repoDir, "config", "gc.auto", "0");
@@ -163,7 +166,28 @@ export async function prepareGitWorktree(
     await mkdir(path.dirname(exclude), { recursive: true });
     await appendFile(exclude, `${excluded && !excluded.endsWith("\n") ? "\n" : ""}.autopilot/\n`);
   }
+}
 
+/**
+ * Fetch a mirror lease and return the commit its worktree starts at.
+ *
+ * The repository itself comes from the forge (`lease.forge`): the base
+ * branch, and with it nearly every object, is fetched from there, so the
+ * control plane only serves the workstream's own commits (git negotiates and
+ * sends just what the cache lacks). When the forge cannot be reached, the base
+ * comes from the control plane's mirror as before.
+ *
+ * The base is fetched as `refs/remotes/origin/<base>` and the remote's
+ * refspec maps only `refs/remotes/origin/*`, so an agent's own
+ * `git fetch origin <base>` (the conflict-fix exception) cannot overwrite
+ * that fresh base with the mirror's possibly older `refs/heads/<base>`.
+ */
+async function fetchFromControlPlane(
+  repoDir: string,
+  lease: LeaseGitMirror,
+  baseBranch: string,
+  options: PrepareGitOptions,
+): Promise<string> {
   const wantsBase = Boolean(baseBranch && baseBranch !== lease.branch);
   let baseFromForge = false;
   if (lease.forge && wantsBase) {
@@ -179,8 +203,7 @@ export async function prepareGitWorktree(
       );
       baseFromForge = true;
     } catch (err) {
-      const detail = err instanceof Error ? ((err as { stderr?: string }).stderr || err.message) : String(err);
-      options.onForgeFallback?.(detail.trim().split("\n").filter(Boolean).slice(-2).join(" "));
+      options.onForgeFallback?.(gitFailure(err));
     }
   }
 
@@ -190,24 +213,112 @@ export async function prepareGitWorktree(
   }
   await git(repoDir, "-c", `http.extraHeader=${authHeader(lease.token)}`, "fetch", "--quiet", "--no-tags", "origin", ...refspecs);
   await git(repoDir, "cat-file", "-e", `${lease.headSha}^{commit}`);
+  return lease.headSha;
+}
 
-  let start = lease.headSha;
+/**
+ * Fetch a forge lease's base and branch from the forge, and return where the
+ * worktree starts and what the forge's branch is at.
+ *
+ * A branch the forge does not have starts from the base. One it has must be
+ * the commit the control plane expects or a descendant of it (someone pushed
+ * on top, or an earlier run's completion never arrived): anything else was
+ * rewritten elsewhere, and building on it would silently drop the workstream's
+ * own history, so the run fails instead. Nothing falls back to the control
+ * plane, which has no copy of the repository.
+ */
+async function fetchFromForge(
+  repoDir: string,
+  lease: LeaseGitForgeWorkspace,
+  options: PrepareGitOptions,
+): Promise<{ start: string; forgeHead: string | null }> {
+  const { url } = lease.forge;
+  const env = forgeFetchEnv(options.forgeAccess);
+  const forge = async (what: string, ...args: string[]) => {
+    try {
+      return await gitWithEnv(repoDir, env, ...args);
+    } catch (err) {
+      throw new Error(`Could not ${what} ${url}: ${gitFailure(err)}`);
+    }
+  };
+  const base = `refs/remotes/origin/${lease.baseBranch}`;
+  const branch = `refs/remotes/origin/${lease.branch}`;
+  await forge(`fetch ${lease.baseBranch} from`, "fetch", "--quiet", "--no-tags", url, `+refs/heads/${lease.baseBranch}:${base}`);
+
+  const listed = await forge(`look up ${lease.branch} on`, "ls-remote", "--heads", url, `refs/heads/${lease.branch}`);
+  if (!listed) {
+    if (lease.expectedHead) {
+      throw new Error(
+        `${url} has no branch ${lease.branch}, but this workstream's last run left it at ${short(lease.expectedHead)}. ` +
+          "It was deleted on the forge: restore it, or start the ticket again as a new workstream.",
+      );
+    }
+    await git(repoDir, "update-ref", "-d", branch).catch(() => undefined);
+    return { start: await git(repoDir, "rev-parse", `${base}^{commit}`), forgeHead: null };
+  }
+
+  await forge(`fetch ${lease.branch} from`, "fetch", "--quiet", "--no-tags", url, `+refs/heads/${lease.branch}:${branch}`);
+  const forgeHead = await git(repoDir, "rev-parse", `${branch}^{commit}`);
+  if (lease.expectedHead && forgeHead !== lease.expectedHead) {
+    const builds = await git(repoDir, "merge-base", "--is-ancestor", lease.expectedHead, forgeHead).then(
+      () => true,
+      () => false,
+    );
+    if (!builds) {
+      throw new Error(
+        `${lease.branch} on ${url} is at ${short(forgeHead)}, which does not contain ${short(lease.expectedHead)}, the commit this workstream's last run left there. ` +
+          "The branch was rewritten outside Autopilot, so this run will not build on it: restore it, or start the ticket again as a new workstream.",
+      );
+    }
+  }
+  return { start: forgeHead, forgeHead };
+}
+
+/**
+ * Fetch the workstream and put its worktree on the branch, at the commit the
+ * lease starts from, clean.
+ */
+export async function prepareGitWorktree(
+  config: GitTransportConfig,
+  workstreamId: string,
+  lease: LeaseGit,
+  baseBranch: string,
+  options: PrepareGitOptions = {},
+): Promise<PreparedGitWorktree> {
+  const repoDir = repoCachePath(config, lease.repoId);
+  const worktree = path.join(workstreamPath(config, workstreamId), "home");
+  let start: string;
+  let forgeHead: string | null = null;
+  if (lease.mode === "forge") {
+    // Mapped as a normal clone maps it, so an agent's own `git fetch origin <base>` reads the forge.
+    await ensureRepoCache(repoDir, lease.forge.url, "+refs/heads/*:refs/remotes/origin/*");
+    ({ start, forgeHead } = await fetchFromForge(repoDir, lease, options));
+  } else {
+    await ensureRepoCache(repoDir, controlUrl(config.controlBase, lease.url), "+refs/remotes/origin/*:refs/remotes/origin/*");
+    start = await fetchFromControlPlane(repoDir, lease, baseBranch, options);
+  }
+
   if (!(await isRepository(worktree))) {
     await rm(worktree, { recursive: true, force: true });
     await git(repoDir, "worktree", "prune");
     await mkdir(path.dirname(worktree), { recursive: true });
-    await git(repoDir, "worktree", "add", "--quiet", "--force", "-B", lease.branch, worktree, lease.headSha);
+    await git(repoDir, "worktree", "add", "--quiet", "--force", "-B", lease.branch, worktree, start);
   } else {
-    if (lease.keep) start = (await keptHead(worktree, lease)) ?? start;
+    if (lease.keep) start = (await keptHead(worktree, lease.branch, start, lease.keep)) ?? start;
     await git(worktree, "checkout", "--quiet", "--force", "-B", lease.branch, start);
   }
   await git(worktree, "reset", "--quiet", "--hard", start);
   // Ignored paths (the .autopilot scratch area) survive, as on the control plane.
   await git(worktree, "clean", "-fd", "--quiet");
-  // Per worktree, so concurrent workstreams of one repository each push with
-  // their own lease token, and so an agent's `git fetch origin` is authorised.
-  await git(worktree, "config", "--worktree", "--replace-all", "http.extraHeader", authHeader(lease.token));
-  return worktree;
+  if (lease.mode === "forge") {
+    // A lease token left by an earlier mirror lease must not be sent to the forge.
+    await git(worktree, "config", "--worktree", "--unset-all", "http.extraHeader").catch(() => undefined);
+  } else {
+    // Per worktree, so concurrent workstreams of one repository each push with
+    // their own lease token, and so an agent's `git fetch origin` is authorised.
+    await git(worktree, "config", "--worktree", "--replace-all", "http.extraHeader", authHeader(lease.token));
+  }
+  return { path: worktree, forgeHead };
 }
 
 /**
@@ -246,48 +357,138 @@ export async function releaseGitWorktrees(
 
 /**
  * Where a retry starts when the previous attempt was interrupted: the
- * worktree's own HEAD, after committing its leftovers, as long as that builds
- * on the lease's head on the lease's branch. The completion push then carries
- * the kept work to the control plane. Null (start from the lease's head) when
- * the worktree moved elsewhere or holds a merge in progress.
+ * worktree's own HEAD, after committing its leftovers under `keep`, as long as
+ * that builds on `start` on the lease's branch. The completion push then
+ * carries the kept work. Null (start from `start`) when the worktree moved
+ * elsewhere or holds a merge in progress.
  */
-async function keptHead(worktree: string, lease: LeaseGit): Promise<string | null> {
+async function keptHead(worktree: string, branch: string, start: string, keep: string): Promise<string | null> {
   try {
-    if ((await git(worktree, "rev-parse", "--abbrev-ref", "HEAD")) !== lease.branch) return null;
+    if ((await git(worktree, "rev-parse", "--abbrev-ref", "HEAD")) !== branch) return null;
     const head = await git(worktree, "rev-parse", "HEAD");
-    const builds = await git(worktree, "merge-base", "--is-ancestor", lease.headSha, head).then(
-      () => true,
-      () => false,
-    );
-    if (!builds) return null;
+    if (!(await isAncestor(worktree, start, head))) return null;
     if (await git(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD").catch(() => "")) return null;
     if (await git(worktree, "ls-files", "--unmerged")) return null;
-    await commitWorktreeChanges(worktree, lease.keep!);
+    await commitWorktreeChanges(worktree, keep);
     return await git(worktree, "rev-parse", "HEAD");
   } catch {
     return null;
   }
 }
 
+function isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean> {
+  return git(cwd, "merge-base", "--is-ancestor", ancestor, descendant).then(
+    () => true,
+    () => false,
+  );
+}
+
+/** What a completion push left on the branch; the `complete` message carries it. */
+export interface GitPushReport {
+  /** The pushed commit. For a forge lease, the branch's head on the forge; absent when the branch is not there. */
+  headSha?: string;
+  diffStat?: WorkspaceDiffStat;
+  changedPaths?: string[];
+  mergesCleanly?: boolean | null;
+}
+
+export interface PushGitOptions {
+  /** Commit uncommitted work under this subject first: an interrupted turn keeps its work. */
+  keepPartial?: string;
+  /** Forge lease: the opened forge credential. */
+  forgeAccess?: ForgeGitAccess | null;
+  /** Forge lease: the run was to make the branch mergeable, so it is pushed only when it is. */
+  conflictFix?: boolean;
+}
+
 /**
- * Push the worktree's HEAD to the lease's push ref and return it.
- *
- * Returns the lease's head unchanged when nothing was committed. With
- * `keepPartial`, uncommitted work is committed first (an interrupted turn
- * keeps its work, as the control plane does for a shared worktree).
+ * Push the worktree's HEAD to where the lease's commits go and report it: a
+ * mirror lease's own ref on the control plane, or the branch on the forge.
  */
 export async function pushGitWorktree(
-  worktree: string,
+  prepared: PreparedGitWorktree,
   lease: LeaseGit,
-  options: { keepPartial?: string } = {},
-): Promise<string> {
+  options: PushGitOptions = {},
+): Promise<GitPushReport> {
+  const worktree = prepared.path;
   if (options.keepPartial) {
     await commitWorktreeChanges(worktree, options.keepPartial.slice(0, 120)).catch(() => null);
   }
   const head = await git(worktree, "rev-parse", "HEAD");
-  if (head === lease.headSha) return head;
-  await git(worktree, "push", "--quiet", "--force", "origin", `HEAD:${lease.pushRef}`);
-  return head;
+  if (lease.mode === "forge") return pushToForge(prepared, lease, head, options);
+  if (head !== lease.headSha) await git(worktree, "push", "--quiet", "--force", "origin", `HEAD:${lease.pushRef}`);
+  return { headSha: head };
+}
+
+/**
+ * Push HEAD to the forge's branch and measure it against the base.
+ *
+ * The push is leased on the head fetched at the start, so a branch that moved
+ * on the forge meanwhile is refused rather than overwritten. A branch with
+ * nothing on it is not created, and a conflict fix that still conflicts is
+ * not pushed: the control plane fails that run on `mergesCleanly`.
+ */
+async function pushToForge(
+  prepared: PreparedGitWorktree,
+  lease: LeaseGitForgeWorkspace,
+  head: string,
+  options: PushGitOptions,
+): Promise<GitPushReport> {
+  const worktree = prepared.path;
+  const { url } = lease.forge;
+  const env = forgeFetchEnv(options.forgeAccess);
+  const base = `refs/remotes/origin/${lease.baseBranch}`;
+
+  let mergesCleanly: boolean | null | undefined;
+  if (options.conflictFix) {
+    // The base may have moved while the agent worked; judge against where it is now.
+    await gitWithEnv(worktree, env, "fetch", "--quiet", "--no-tags", url, `+refs/heads/${lease.baseBranch}:${base}`).catch(() => undefined);
+    mergesCleanly = await mergesInto(worktree, base, head);
+  }
+
+  let forgeHead = prepared.forgeHead;
+  const nothingNew = forgeHead === null && (await git(worktree, "rev-list", "--count", `${base}..${head}`)) === "0";
+  if (head !== forgeHead && !nothingNew && mergesCleanly !== false && mergesCleanly !== null) {
+    try {
+      await gitWithEnv(
+        worktree,
+        env,
+        "push",
+        "--quiet",
+        `--force-with-lease=refs/heads/${lease.branch}:${forgeHead ?? ""}`,
+        url,
+        `HEAD:refs/heads/${lease.branch}`,
+      );
+    } catch (err) {
+      const detail = gitFailure(err);
+      const moved = /stale info/.test(detail) ? " The branch moved on the forge while this run worked, so its commits were not pushed over it." : "";
+      throw new Error(`Could not push ${lease.branch} to ${url}: ${detail}.${moved} The forge credential needs push rights to the repository.`);
+    }
+    forgeHead = head;
+  }
+
+  const changes = (await git(worktree, "diff", "--numstat", "--no-renames", `${base}...${head}`))
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.split("\t"));
+  const total = (column: number) => changes.reduce((sum, change) => sum + (Number(change[column]) || 0), 0);
+  return {
+    ...(forgeHead ? { headSha: forgeHead } : {}),
+    diffStat: { files: changes.length, additions: total(0), deletions: total(1) },
+    changedPaths: changes.map((change) => change[2] ?? "").slice(0, MAX_REPORTED_CHANGED_PATHS),
+    ...(mergesCleanly === undefined ? {} : { mergesCleanly }),
+  };
+}
+
+/** Whether `base` merges into `head` without a conflict; null when git could not tell (old git, missing ref). */
+async function mergesInto(worktree: string, base: string, head: string): Promise<boolean | null> {
+  if (await isAncestor(worktree, base, head)) return true;
+  try {
+    await git(worktree, "merge-tree", "--write-tree", "--quiet", base, head);
+    return true;
+  } catch (err) {
+    return (err as { code?: unknown }).code === 1 ? false : null;
+  }
 }
 
 /** Write a pinned design the control plane sent inline, and point the reference at the copy. */

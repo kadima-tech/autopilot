@@ -60,9 +60,52 @@ pub enum WorkspaceTransport {
     Git,
 }
 
-/// Where a `git` transport worker fetches a workstream from and pushes it to.
+/// How many changed paths a `complete` message lists at most.
+pub const MAX_REPORTED_CHANGED_PATHS: i64 = 500;
+
+/// Where a workstream's branch lives for a `git` transport lease.
+#[contract]
+pub enum LeaseGitMode {
+    Mirror,
+    Forge,
+}
+
+/// What a `git` transport worker needs to check a workstream out and hand its
+/// commits back; a lease without `mode` is a mirror lease.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum LeaseGit {
+    Forge(LeaseGitForgeWorkspace),
+    Mirror(LeaseGitMirror),
+}
+
+/// The branch lives on the forge; the control plane is sent only commit ids.
 #[view]
-pub struct LeaseGit {
+pub struct LeaseGitForgeWorkspace {
+    pub mode: LeaseGitMode,
+    pub repo_id: String,
+    pub branch: String,
+    pub base_branch: String,
+    /// The head the control plane last recorded; null before the first push.
+    pub expected_head: Option<String>,
+    pub forge: LeaseGitForge,
+    #[contract(optional)]
+    pub keep: Option<String>,
+}
+
+/// A branch against its base, measured on the worker.
+#[view]
+pub struct WorkspaceDiffStat {
+    pub files: i64,
+    pub additions: i64,
+    pub deletions: i64,
+}
+
+/// The branch lives in the control plane's mirror, behind its git endpoint.
+#[view]
+pub struct LeaseGitMirror {
+    #[contract(optional)]
+    pub mode: Option<LeaseGitMode>,
     /// The control plane's git endpoint, as a path resolved against the control URL.
     pub url: String,
     pub repo_id: String,
@@ -83,7 +126,7 @@ pub struct LeaseGit {
     pub keep: Option<String>,
 }
 
-/// Where a `git` transport worker fetches the repository itself from.
+/// The repository's forge remote, as a `git` transport worker reaches it.
 #[view]
 pub struct LeaseGitForge {
     /// The forge's clone URL.

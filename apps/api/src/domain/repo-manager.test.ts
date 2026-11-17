@@ -57,6 +57,31 @@ test("a bare mirror is configured so fetch origin <base> updates origin/<base>",
   assert.equal(gc.stdout.trim(), "0", "auto-gc stays in the platform, not the sandboxed agent");
 });
 
+test("a mirror's git is bounded to fit a small control plane, and a diffstat needs no patch", async (t) => {
+  const f = await cloneFixture(t);
+  const mirror = await f.manager.ensureMirror("repo_test", f.remote);
+  const config = async (key: string) => (await git(mirror, "config", "--get", key)).stdout.trim();
+  assert.deepEqual(
+    await Promise.all(
+      ["pack.threads", "pack.windowMemory", "pack.deltaCacheSize", "core.packedGitLimit", "core.packedGitWindowSize", "core.deltaBaseCacheLimit"].map(config),
+    ),
+    ["1", "64m", "32m", "128m", "16m", "32m"],
+  );
+
+  const work = path.join(f.root, "work");
+  await git(f.root, "clone", "-q", mirror, work);
+  await writeFile(path.join(work, "README.md"), "# base\nmore\n");
+  await writeFile(path.join(work, "new.txt"), "one\ntwo\n");
+  await git(work, "add", "-A");
+  await git(work, "commit", "-qm", "change");
+  await git(work, "push", "-q", "origin", "HEAD:refs/heads/ws/change");
+  const stat = { files: 2, additions: 3, deletions: 0 };
+  assert.deepEqual(await f.manager.diffStat(mirror, "main", "ws/change"), stat);
+  const { patch, ...counted } = await f.manager.diff(mirror, "main", "ws/change");
+  assert.deepEqual(counted, stat);
+  assert.match(patch, /\+more/);
+});
+
 async function cloneFixture(t: { after(fn: () => Promise<void>): void }) {
   const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-mirror-clone-"));
   t.after(() => rm(root, { recursive: true, force: true }));

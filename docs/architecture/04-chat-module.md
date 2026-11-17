@@ -411,7 +411,8 @@ with `planning_events_legacy`.
   API serves `git http-backend`, otherwise none (no leases, as before). The
   mode goes to `claimNext(runtimeId, adapters, { transport })`, and the hub
   marks every lease to a git runtime `workspace.transport: "git"`. A
-  workstream lease also gets `git: LeaseGit { url, repoId, branch, headSha,
+  workstream lease also gets `git: LeaseGit`, in one of two shapes (below);
+  this paragraph describes the `mirror` one, `{ url, repoId, branch, headSha,
   baseRef, pushRef, token }` (a pinned design travels inline as `body` and
   `relativePath`, and a written spec brings the chosen option's HTML with it
   as `mock`). The chat runner then works in the worker's data
@@ -426,6 +427,31 @@ with `planning_events_legacy`.
   cancel discards pushed work, a steering interrupt keeps it, matching a
   shared worktree. Covered by `apps/api/src/domain/git-transport.test.ts`
   and `workers/runtime-agent/src/git-workspace.test.ts`.
+- **Forge workspaces** (additive; `capabilities.forgeWorkspace: true`).
+  `claimNext` also receives `forgeWorkspace` and `fleet` (which modes some
+  connected runtime takes), and `decideWorkspaceClaim`
+  (`domain/forge-workspace.ts`) decides per candidate: the first claim fixes
+  `workstreams.workspace_mode`, to `forge` for a git runtime with the
+  capability when the repository's remote is on a registered forge with a
+  credential that seals to it, otherwise to `mirror`; later claims skip a
+  workstream whose mode the runtime does not take, and a run no connected
+  runtime can take records why in `runs.waiting` (the turn's `waiting`). A
+  `mirror` claim on an unprepared workstream starts `prepareWorkstream` and
+  leaves the run queued. A `forge` lease carries `git: { mode: "forge",
+  repoId, branch, baseBranch, expectedHead, forge: { url, access } }`, with no
+  endpoint or token, `workspace.path: ""`, no `worktrees` row and the pinned
+  design inline only. The worker fetches base and branch from the forge,
+  refuses a branch that does not contain `expectedHead`, pushes
+  `HEAD:refs/heads/<branch>` with `--force-with-lease` on the fetched head,
+  and reports `headSha`, `diffStat`, `changedPaths` and (conflict fix)
+  `mergesCleanly` on `complete`. `completeRun` stores `head_sha` and takes the
+  diffstat, visual-evidence paths and conflict verdict from that report;
+  `openChangeFor`, `integrate` and `reconcileMergedChange` ask the provider
+  (`RepoProvider.compare`, the change request's mergeability) instead of the
+  mirror. `cancel` carries `keepWork` for a steering interrupt, because the
+  worker's push is the integration: without it a cancelled turn pushes
+  nothing. Covered by `apps/api/src/domain/forge-workspace.test.ts`, which
+  runs with a repository manager that throws on every git call.
 - The tool shim is table-driven: each verb and alias names one grant and the
   lease's `toolGrants` give its URL. A verb without a grant is refused locally
   ("not available on this run"). Breakouts are granted context, focus, action

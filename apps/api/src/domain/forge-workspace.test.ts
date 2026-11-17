@@ -1,0 +1,462 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import Fastify from "fastify";
+import { openForgeGitAccess, parseCommand, sealedBoxPublicKey, type ChangeRequestStatus, type ControlToWorker } from "@autopilot/contracts";
+import type { Db } from "../db";
+import { openMemoryDb } from "../db/testing";
+import { registerRoutes } from "../routes";
+import type { AppUpdater } from "./app-update";
+import { WorkstreamTurnSource } from "./chat/sources/workstream";
+import type { ClaimOptions } from "./chat/turn-source";
+import { CommandService } from "./commands";
+import {
+  comparisonDiff,
+  decideWorkspaceClaim,
+  fixedWorkspaceMode,
+  forgeTerminalMessage,
+  workspaceWaitReason,
+  type WorkspaceClaimInput,
+} from "./forge-workspace";
+import { decideIntegration } from "./integration";
+import { setForges, type BranchComparison, type RepoProvider } from "./providers";
+import { RepoManager } from "./repo-manager";
+import { EventStore } from "./store";
+
+type Row = Record<string, any>;
+type Lease = Extract<ControlToWorker, { type: "lease" }>;
+
+const REMOTE = "https://forge.example/acme/app.git";
+const GIT_WORKER: ClaimOptions = { transport: "git", forgeWorkspace: true };
+const HEAD_1 = "1".repeat(40);
+const HEAD_2 = "2".repeat(40);
+
+test("the first claim fixes the mode: forge only for a git runtime that can push to the repository's forge", () => {
+  const claim = (input: Partial<WorkspaceClaimInput>) =>
+    decideWorkspaceClaim({ fixed: null, transport: "git", forgeWorkspace: true, forgeProvider: true, forgeCredential: true, ...input });
+
+  assert.deepEqual(claim({}), { mode: "forge" });
+  assert.deepEqual(claim({ transport: "shared" }), { mode: "mirror" });
+  assert.deepEqual(claim({ forgeWorkspace: false }), { mode: "mirror" }, "a worker older than forge workspaces is leased as before");
+  assert.deepEqual(claim({ forgeProvider: false }), { mode: "mirror" }, "no remote, or a remote on no registered forge");
+  assert.deepEqual(claim({ forgeCredential: false }), { mode: "mirror" });
+
+  assert.deepEqual(claim({ fixed: "forge" }), { mode: "forge" });
+  assert.deepEqual(claim({ fixed: "forge", forgeCredential: false }), { mode: "forge" }, "the lease then fails for want of a credential");
+  assert.deepEqual(claim({ fixed: "forge", transport: "shared" }), { skip: "forge" });
+  assert.deepEqual(claim({ fixed: "forge", forgeWorkspace: false }), { skip: "forge" });
+
+  assert.deepEqual(claim({ fixed: "mirror", transport: "shared" }), { mode: "mirror" });
+  assert.deepEqual(claim({ fixed: "mirror", forgeProvider: false }), { mode: "mirror" }, "a git runtime still takes a repository with no forge");
+  assert.deepEqual(claim({ fixed: "mirror", forgeWorkspace: false }), { mode: "mirror" });
+  assert.deepEqual(claim({ fixed: "mirror" }), { skip: "mirror" }, "its commits are not on the forge");
+});
+
+test("a workstream prepared with no mode recorded is a mirror workstream", () => {
+  assert.equal(fixedWorkspaceMode({ workspace_mode: null, repo_ready: false }), null);
+  assert.equal(fixedWorkspaceMode({ workspace_mode: null, repo_ready: true }), "mirror");
+  assert.equal(fixedWorkspaceMode({ workspace_mode: "forge", repo_ready: false }), "forge");
+  assert.equal(fixedWorkspaceMode({ workspace_mode: "mirror", repo_ready: false }), "mirror");
+});
+
+test("a forge workspace merges without a mirror base to sync", () => {
+  const input = {
+    capabilities: { push: true, changeRequests: true },
+    hasChangeRequest: true,
+    mergeableState: "mergeable",
+    localBaseSha: null,
+    remoteBaseSha: null,
+  };
+  assert.equal(decideIntegration(input).action, "refuse");
+  assert.equal(decideIntegration({ ...input, mirror: false }).action, "merge-pr");
+  assert.equal(decideIntegration({ ...input, mirror: false, mergeableState: "conflicting" }).action, "refuse");
+  assert.equal(decideIntegration({ ...input, mirror: false, mergeableState: "merged" }).action, "sync-merged-pr");
+});
+
+/** A repository manager on which every git operation throws, and is recorded. */
+function noGitRepos(dataDir: string) {
+  const used: string[] = [];
+  const paths = new Set(["mirrorPath", "homePath", "runPath"]);
+  const repos = new Proxy(new RepoManager(dataDir), {
+    get(target, property, receiver) {
+      const value = Reflect.get(target, property, receiver);
+      if (typeof value !== "function" || paths.has(String(property))) return value;
+      return () => {
+        used.push(String(property));
+        throw new Error(`the control plane ran git (${String(property)})`);
+      };
+    },
+  });
+  return { repos, used };
+}
+
+const COMPARISON: BranchComparison = {
+  aheadBy: 1,
+  behindBy: 0,
+  files: [
+    { path: "src/a.ts", additions: 9, deletions: 1, status: "modified" },
+    { path: "README.md", additions: 1, deletions: 0, status: "added" },
+  ],
+  commits: [{ sha: HEAD_1, subject: "Add checkout" }],
+  patch: "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b",
+  truncated: false,
+  url: "https://forge.example/acme/app/compare/main...ws",
+};
+
+function fakeForge() {
+  const calls: string[] = [];
+  const state = {
+    comparison: COMPARISON as BranchComparison | Error,
+    credential: true,
+    change: {
+      provider: "fake-forge",
+      number: 7,
+      url: "https://forge.example/acme/app/pull/7",
+      state: "open",
+      merged: false,
+      mergeable: true,
+      mergeableState: "mergeable",
+      headBranch: null,
+      headSha: HEAD_2,
+      baseSha: "b".repeat(40),
+      mergeCommitSha: null,
+    } as ChangeRequestStatus,
+  };
+  const provider = {
+    id: "fake-forge",
+    label: "Fake forge",
+    matchesRemote: (host: string) => host === "forge.example",
+    gitEnv: async () => (state.credential ? { FAKE_FORGE_TOKEN: "tok-123" } : {}),
+    detect: async () => ({
+      id: "fake-forge",
+      label: "Fake forge",
+      available: true,
+      account: "octo",
+      host: "forge.example",
+      detail: "",
+      capabilities: { push: true, changeRequests: true },
+    }),
+    push: async () => {
+      calls.push("push");
+      throw new Error("the control plane pushed a forge workspace's branch");
+    },
+    compare: async (_remoteUrl: string, base: string, head: string) => {
+      calls.push(`compare ${base}...${head}`);
+      if (state.comparison instanceof Error) throw state.comparison;
+      return state.comparison;
+    },
+    createChangeRequest: async (input: { head: string; base: string }) => {
+      calls.push(`open ${input.head} -> ${input.base}`);
+      return { number: 7, url: state.change.url, state: "open", provider: "fake-forge" };
+    },
+    getChangeRequest: async () => state.change,
+    markChangeRequestReady: async () => state.change,
+    mergeChangeRequest: async (input: { sha?: string | null }) => {
+      calls.push(`merge ${input.sha}`);
+      return { merged: true, sha: "c".repeat(40), message: "merged" };
+    },
+  } satisfies RepoProvider;
+  return { provider, calls, state };
+}
+
+async function fixture(t: { after(fn: () => Promise<void>): void }) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-forge-workspace-"));
+  const db = await openMemoryDb();
+  const store = new EventStore(db);
+  const { repos, used } = noGitRepos(path.join(root, "data"));
+  const commands = new CommandService(db, store, repos, {} as AppUpdater);
+  commands.attachHub({ wake() {}, releaseWorkspaces() {}, cancelRun() {} } as unknown as Parameters<CommandService["attachHub"]>[0]);
+  const forge = fakeForge();
+  setForges([forge.provider]);
+  t.after(async () => {
+    setForges([]);
+    await commands.preparationSettled();
+    await db.close();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const secretKey = randomBytes(32).toString("base64url");
+  await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
+  await db.rows(
+    `insert into repos (id, project_id, name, mirror_path, remote_url, default_branch) values ('repo_1','proj_1','web',$1,$2,'main')`,
+    [repos.mirrorPath("repo_1"), REMOTE],
+  );
+  await db.rows(
+    `insert into runtimes (id, name, status, token, capabilities, public_key) values ('rt_1','Studio','online','token',$1::jsonb,$2)`,
+    [JSON.stringify({ adapters: ["scripted"] }), await sealedBoxPublicKey(secretKey)],
+  );
+
+  const source = new WorkstreamTurnSource(db, store, commands, repos, "http://127.0.0.1:0");
+  const create = async () => {
+    const result = await commands.execute({
+      type: "task.create",
+      payload: { projectId: "proj_1", repoId: "repo_1", title: "Add checkout", adapter: "scripted" },
+    } as any);
+    assert.equal(result.ok, true, result.error);
+    return result.result as { workstreamId: string; runId: string; branch: string };
+  };
+  /** A second run on a workstream, as a follow-up message queues one. */
+  const queueRun = async (workstreamId: string, runId: string, mode = "work") => {
+    await db.rows(`insert into tasks (id, workstream_id, title) values ($1, $2, 'Follow up')`, [`task_${runId}`, workstreamId]);
+    await db.rows(
+      `insert into runs (id, task_id, workstream_id, adapter, status, mode) values ($1, $2, $3, 'scripted', 'queued', $4)`,
+      [runId, `task_${runId}`, workstreamId, mode],
+    );
+  };
+  const complete = (lease: Lease, fields: Record<string, unknown>) =>
+    source.onComplete("rt_1", {
+      runId: lease.runId,
+      leaseId: lease.leaseId,
+      epoch: lease.epoch,
+      status: "completed",
+      summary: "done",
+      ...fields,
+    } as Parameters<WorkstreamTurnSource["onComplete"]>[1]);
+  return {
+    root,
+    db,
+    commands,
+    repos,
+    used,
+    forge,
+    secretKey,
+    source,
+    create,
+    queueRun,
+    complete,
+    claim: (options: ClaimOptions = GIT_WORKER) => source.claimNext("rt_1", ["scripted"], options),
+  };
+}
+
+const workstream = async (db: Db, id: string) => (await db.one<Row>(`select * from workstreams where id = $1`, [id]))!;
+const runRow = async (db: Db, id: string) => (await db.one<Row>(`select * from runs where id = $1`, [id]))!;
+
+test("a forge workspace runs, opens its pull request and merges without the control plane touching git", async (t) => {
+  const f = await fixture(t);
+  const created = await f.create();
+  assert.equal((await workstream(f.db, created.workstreamId)).workspace_mode, null);
+
+  const lease = (await f.claim())!;
+  assert.equal(lease.runId, created.runId, "no repository preparation stands between the task and its lease");
+  assert.deepEqual(
+    { ...lease.git, forge: { ...lease.git!.forge, access: null } },
+    { mode: "forge", repoId: "repo_1", branch: created.branch, baseBranch: "main", expectedHead: null, forge: { url: REMOTE, access: null } },
+  );
+  assert.deepEqual(await openForgeGitAccess(lease.git!.forge!.access!, f.secretKey), { env: { FAKE_FORGE_TOKEN: "tok-123" }, config: [] });
+  assert.doesNotMatch(JSON.stringify(lease), /\/api\/git|tok-123/);
+  assert.equal(lease.workspace.path, "");
+  const leased = await workstream(f.db, created.workstreamId);
+  assert.deepEqual([leased.workspace_mode, leased.repo_ready, leased.head_sha], ["forge", false, null]);
+  assert.equal((await f.db.rows(`select id from worktrees`)).length, 0);
+
+  await f.complete(lease, { headSha: HEAD_1, diffStat: { files: 2, additions: 10, deletions: 1 }, changedPaths: ["src/a.ts", "README.md"] });
+  assert.equal((await runRow(f.db, created.runId)).status, "completed");
+  const completed = await f.db.one<Row>(`select payload from events where run_id = $1 and type = 'run.completed'`, [created.runId]);
+  assert.deepEqual(completed?.payload.diffstat, { files: 2, additions: 10, deletions: 1 });
+  const opened = await workstream(f.db, created.workstreamId);
+  assert.equal(opened.head_sha, HEAD_1);
+  assert.equal(opened.pr_url, "https://forge.example/acme/app/pull/7");
+  assert.deepEqual(f.forge.calls, [`compare main...${created.branch}`, `open ${created.branch} -> main`]);
+
+  // A follow-up run starts from the recorded head, and its push is the pull request's update.
+  await f.queueRun(created.workstreamId, "run_2");
+  const second = (await f.claim())!;
+  assert.equal(second.git?.mode === "forge" && second.git.expectedHead, HEAD_1);
+  assert.equal((await runRow(f.db, "run_2")).base_sha, HEAD_1);
+  await f.complete(second, { headSha: HEAD_2, diffStat: { files: 3, additions: 12, deletions: 1 }, changedPaths: ["src/b.ts"] });
+  assert.equal((await workstream(f.db, created.workstreamId)).head_sha, HEAD_2);
+  assert.equal(f.forge.calls.length, 2, "an open pull request is not pushed to or reopened");
+
+  const merged = await f.commands.execute({ type: "workstream.integrate", payload: { workstreamId: created.workstreamId } } as any);
+  assert.equal(merged.ok, true, merged.error);
+  assert.deepEqual(merged.result, { branch: "main", sha: "c".repeat(40), mergedSha: "c".repeat(40), action: "merge-pr" });
+  assert.equal(f.forge.calls.at(-1), `merge ${HEAD_2}`);
+  const done = await workstream(f.db, created.workstreamId);
+  assert.equal(done.pr_status.mergeCommitSha, "c".repeat(40));
+  assert.equal(done.status, "done");
+
+  const archived = await f.commands.execute({ type: "workstream.archive", payload: { workstreamId: created.workstreamId } } as any);
+  assert.equal(archived.ok, true, archived.error);
+
+  assert.deepEqual(f.used, [], "no clone, fetch, checkout, merge or diff ran on the control plane");
+  assert.equal(existsSync(path.join(f.root, "data")), false, "nothing was written under the data directory");
+  assert.equal(f.forge.calls.includes("push"), false);
+});
+
+test("adding a forge repository to a project clones nothing", async (t) => {
+  const f = await fixture(t);
+  const created = await f.commands.execute(
+    parseCommand({ type: "project.create", payload: { name: "Second", remoteUrl: "https://forge.example/acme/other.git" } }),
+  );
+  assert.equal(created.ok, true, created.error);
+  assert.deepEqual(f.used, []);
+
+  // A remote on no registered forge has only the mirror to live in, so it is still cloned up front.
+  const elsewhere = await f.commands.execute(
+    parseCommand({ type: "project.create", payload: { name: "Third", remoteUrl: "https://git.example/acme/other.git" } }),
+  );
+  assert.equal(elsewhere.ok, false);
+  assert.deepEqual(f.used, ["prepareMirror"]);
+});
+
+test("a pull request merged on the forge finishes a forge workspace without a mirror", async (t) => {
+  const f = await fixture(t);
+  const created = await f.create();
+  await f.complete((await f.claim())!, { headSha: HEAD_1, diffStat: { files: 1, additions: 1, deletions: 0 } });
+
+  const change = { ...f.forge.state.change, merged: true, state: "closed", mergeableState: "merged", mergeCommitSha: "d".repeat(40) };
+  const synced = await f.commands.reconcileMergedChange(created.workstreamId, "provider-sync", change);
+  assert.deepEqual(synced, { ok: true, result: { branch: "main", sha: "d".repeat(40), action: "sync-merged-pr" } });
+  assert.equal((await workstream(f.db, created.workstreamId)).status, "done");
+  assert.deepEqual(f.used, []);
+});
+
+test("a run that pushed nothing opens no pull request, and a branch with nothing ahead says so", async (t) => {
+  const f = await fixture(t);
+  const created = await f.create();
+  await f.complete((await f.claim())!, { diffStat: { files: 0, additions: 0, deletions: 0 }, changedPaths: [] });
+  assert.equal((await runRow(f.db, created.runId)).status, "completed");
+  assert.equal((await workstream(f.db, created.workstreamId)).head_sha, null);
+  assert.deepEqual(f.forge.calls, [], "the branch is not on the forge, so there is nothing to compare or open");
+
+  f.forge.state.comparison = { ...COMPARISON, aheadBy: 0, files: [], commits: [], patch: "" };
+  const manual = await f.commands.execute({ type: "workstream.openChange", payload: { workstreamId: created.workstreamId } } as any);
+  assert.equal(manual.ok, false);
+  assert.match(manual.error ?? "", /has no commits beyond the latest main/);
+  assert.deepEqual(f.used, []);
+});
+
+test("a conflict fix on a forge workspace passes only when the worker reports a clean merge", async (t) => {
+  const f = await fixture(t);
+  const created = await f.create();
+  await f.complete((await f.claim())!, { headSha: HEAD_1, diffStat: { files: 1, additions: 1, deletions: 0 } });
+
+  await f.queueRun(created.workstreamId, "run_conflict", "conflict_fix");
+  await f.complete((await f.claim())!, { headSha: HEAD_1, mergesCleanly: false });
+  const failed = await runRow(f.db, "run_conflict");
+  assert.equal(failed.status, "failed");
+  assert.match(failed.error, /still conflicts with origin\/main\. The branch was not pushed/);
+
+  await f.queueRun(created.workstreamId, "run_unknown", "conflict_fix");
+  await f.complete((await f.claim())!, { headSha: HEAD_1 });
+  assert.match((await runRow(f.db, "run_unknown")).error, /Could not verify whether .* still conflicts/);
+
+  await f.queueRun(created.workstreamId, "run_fixed", "conflict_fix");
+  await f.complete((await f.claim())!, { headSha: HEAD_2, mergesCleanly: true, diffStat: { files: 1, additions: 2, deletions: 0 } });
+  assert.equal((await runRow(f.db, "run_fixed")).status, "completed");
+  assert.equal((await workstream(f.db, created.workstreamId)).head_sha, HEAD_2);
+  assert.deepEqual(f.used, []);
+});
+
+test("a workstream goes only to runtimes that take its mode, and a run nobody can take says why", async (t) => {
+  const f = await fixture(t);
+  const waiting = async (runId: string) => (await f.db.one<Row>(`select waiting from chat_turns_all where id = $1`, [runId]))?.waiting;
+
+  // On the forge: a runtime sharing the control plane's disk, or a worker older than forge workspaces, never gets it.
+  const onForge = await f.create();
+  await f.db.rows(`update workstreams set workspace_mode = 'forge' where id = $1`, [onForge.workstreamId]);
+  assert.equal(await f.claim({ transport: "shared", fleet: { forge: true, mirror: true } }), null);
+  assert.equal(await waiting(onForge.runId), null, "a runtime that can take it is connected, so it is not stuck");
+  assert.equal(await f.claim({ transport: "git", forgeWorkspace: false }), null);
+  assert.equal(await waiting(onForge.runId), workspaceWaitReason("forge"));
+  assert.equal((await runRow(f.db, onForge.runId)).status, "queued");
+
+  // In flight from before: its branch is in the mirror only, so a forge runtime must not start it from the base.
+  await f.db.rows(`update workstreams set workspace_mode = null, repo_ready = true where id = $1`, [onForge.workstreamId]);
+  assert.equal(await f.claim({ ...GIT_WORKER, fleet: { forge: true, mirror: false } }), null);
+  assert.equal(await waiting(onForge.runId), workspaceWaitReason("mirror"));
+  assert.match(workspaceWaitReason("mirror"), /Start the ticket again as a new workstream/);
+  assert.equal((await workstream(f.db, onForge.workstreamId)).workspace_mode, null, "a skipped claim fixes nothing");
+  assert.deepEqual(f.used, []);
+});
+
+test("a worker older than forge workspaces is leased through the mirror, as before", async (t) => {
+  const f = await fixture(t);
+  const created = await f.create();
+
+  assert.equal(await f.claim({ transport: "git", forgeWorkspace: false }), null, "the mirror is prepared first");
+  await f.commands.preparationSettled();
+  assert.deepEqual(f.used, ["prepareMirror"], "the first mirror claim, not task creation, clones");
+  const failed = await runRow(f.db, created.runId);
+  assert.equal(failed.status, "failed");
+  assert.match(failed.error, /Could not prepare repository "web"/);
+  assert.equal((await workstream(f.db, created.workstreamId)).workspace_mode, null, "a failed preparation leaves the mode open");
+});
+
+test("a forge workspace whose credential is gone fails the lease instead of falling back", async (t) => {
+  const f = await fixture(t);
+  const created = await f.create();
+  await f.complete((await f.claim())!, { headSha: HEAD_1, diffStat: { files: 1, additions: 1, deletions: 0 } });
+
+  f.forge.state.credential = false;
+  await f.queueRun(created.workstreamId, "run_2");
+  assert.equal(await f.claim(), null);
+  const failed = await runRow(f.db, "run_2");
+  assert.equal(failed.status, "failed");
+  assert.match(failed.error, /lives on Fake forge, and the control plane has no Fake forge credential/);
+  assert.deepEqual(f.used, []);
+});
+
+test("the diff routes answer a forge workspace from the forge's comparison, and say when it is partial", async (t) => {
+  const f = await fixture(t);
+  const created = await f.create();
+  await f.complete((await f.claim())!, { headSha: HEAD_1, diffStat: { files: 2, additions: 10, deletions: 1 } });
+  await f.queueRun(created.workstreamId, "run_2");
+  await f.claim();
+
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+  const stub = {} as any;
+  registerRoutes(app, {
+    db: f.db,
+    store: stub,
+    commands: f.commands,
+    repos: f.repos,
+    updates: stub,
+    changes: stub,
+    terminals: { create: async () => assert.fail("a terminal was opened on the control plane") } as any,
+    noteCaptures: stub,
+    hub: stub,
+  });
+  const get = async (url: string) => (await app.inject({ method: "GET", url })).json();
+
+  f.forge.calls.length = 0;
+  assert.deepEqual(await get(`/api/workstreams/${created.workstreamId}/diff`), {
+    patch: COMPARISON.patch,
+    files: 2,
+    additions: 10,
+    deletions: 1,
+    numstat: [
+      { path: "src/a.ts", additions: 9, deletions: 1 },
+      { path: "README.md", additions: 1, deletions: 0 },
+    ],
+    commits: COMPARISON.commits,
+    base: "main",
+    head: created.branch,
+    compareUrl: COMPARISON.url,
+  });
+  const ofRun = await get(`/api/runs/run_2/diff`);
+  assert.equal(ofRun.base, HEAD_1);
+  assert.deepEqual(f.forge.calls, [`compare main...${created.branch}`, `compare ${HEAD_1}...${created.branch}`]);
+
+  f.forge.state.comparison = { ...COMPARISON, truncated: true };
+  const partial = await get(`/api/workstreams/${created.workstreamId}/diff`);
+  assert.equal(partial.truncated, true);
+  assert.equal(partial.note, `Fake forge returned only part of this change (2 files). See all of it at ${COMPARISON.url}`);
+  assert.deepEqual(comparisonDiff("Fake forge", { ...COMPARISON, truncated: true }, "main", created.branch), partial);
+
+  f.forge.state.comparison = new Error("Fake forge could not compare main with ws: Not Found");
+  const missing = await get(`/api/workstreams/${created.workstreamId}/diff`);
+  assert.equal(missing.patch, "");
+  assert.match(missing.note, /Could not read the changes from Fake forge: .*Not Found/);
+
+  const terminal = await app.inject({ method: "POST", url: `/api/workstreams/${created.workstreamId}/terminals`, payload: {} });
+  assert.equal(terminal.statusCode, 400);
+  assert.equal(terminal.json().error, forgeTerminalMessage("Studio"));
+  assert.match(forgeTerminalMessage("Studio"), /lives on Studio, the computer that last ran it/);
+  assert.deepEqual(f.used, []);
+});

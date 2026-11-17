@@ -1,7 +1,10 @@
 import {
   execTool,
   parseRepoSlug,
+  refPath,
   remoteHost,
+  unifiedPatch,
+  type BranchComparison,
   type ChangeRequest,
   type ChangeRequestInput,
   type ChangeRequestStatus,
@@ -199,6 +202,77 @@ class GitLabProvider implements RepoProvider {
       message: payload.state === "merged" ? "merged" : "merge accepted",
     };
   }
+
+  async compare(remoteUrl: string, base: string, head: string): Promise<BranchComparison> {
+    const slug = parseRepoSlug(remoteUrl);
+    if (!slug) throw new Error(`Cannot parse the GitLab project from "${remoteUrl}"`);
+    const token = await this.token();
+    if (!token) throw new Error("GitLab is not authenticated");
+
+    const query = new URLSearchParams({ from: base, to: head });
+    const res = await fetch(`${this.baseUrl}/api/v4/projects/${encodeURIComponent(slug)}/repository/compare?${query}`, {
+      headers: { "private-token": token },
+    });
+    const payload = (await res.json().catch(() => ({}))) as GitLabComparison;
+    if (!res.ok) {
+      throw new Error(`GitLab could not compare ${base} with ${head}: ${payload.message ?? payload.error ?? `HTTP ${res.status}`}`);
+    }
+
+    const diffs = payload.diffs ?? [];
+    const commits = payload.commits ?? [];
+    const status = (diff: GitLabDiff) =>
+      diff.new_file ? "added" : diff.deleted_file ? "removed" : diff.renamed_file ? "renamed" : "modified";
+    return {
+      aheadBy: commits.length,
+      files: diffs.map((diff) => ({
+        path: String(diff.new_path ?? diff.old_path ?? ""),
+        ...changedLines(diff.diff ?? ""),
+        status: status(diff),
+      })),
+      commits: commits.map((commit) => ({ sha: String(commit.id ?? ""), subject: String(commit.title ?? "") })).reverse(),
+      patch: unifiedPatch(
+        diffs.map((diff) => ({
+          path: String(diff.new_path ?? diff.old_path ?? ""),
+          previousPath: diff.old_path ?? null,
+          status: status(diff),
+          hunks: diff.diff ?? "",
+        })),
+      ),
+      truncated: Boolean(payload.compare_timeout) || diffs.some((diff) => diff.too_large || diff.collapsed),
+      url: String(payload.web_url ?? `${this.baseUrl}/${slug}/-/compare/${refPath(base)}...${refPath(head)}`),
+    };
+  }
+}
+
+interface GitLabDiff {
+  old_path?: string;
+  new_path?: string;
+  diff?: string;
+  new_file?: boolean;
+  renamed_file?: boolean;
+  deleted_file?: boolean;
+  too_large?: boolean;
+  collapsed?: boolean;
+}
+
+interface GitLabComparison {
+  commits?: Array<{ id?: string; title?: string }>;
+  diffs?: GitLabDiff[];
+  compare_timeout?: boolean;
+  web_url?: string;
+  message?: string;
+  error?: string;
+}
+
+/** GitLab sends hunks without counts; added and removed lines are the ones a hunk marks. */
+function changedLines(hunks: string): { additions: number; deletions: number } {
+  let additions = 0;
+  let deletions = 0;
+  for (const line of hunks.split("\n")) {
+    if (line.startsWith("+") && !line.startsWith("+++")) additions += 1;
+    else if (line.startsWith("-") && !line.startsWith("---")) deletions += 1;
+  }
+  return { additions, deletions };
 }
 
 interface GitLabMergeRequest {

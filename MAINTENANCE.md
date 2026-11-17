@@ -2,6 +2,19 @@
 
 ## Maintenance Log
 
+### 2026-11-17 — Forge workspaces: the control plane stops handling repository contents
+
+- **Why:** the API container on the Pi (512 MB) kept being OOM-killed (exit 137). For a worker with its own checkout it still cloned the repository, checked out a working copy at every lease, packed over `/api/git`, merged, diffed and pushed.
+- **Changed:** a workstream now has a mode, fixed by the first runtime that claims it. `forge` (a git runtime advertising `forgeWorkspace`, a repository on a registered forge with a credential): the worker fetches from and pushes to the forge, and the API keeps only the branch name and `workstreams.head_sha`. `mirror` (everything else): the previous model. Starting a ticket and adding a forge repository no longer clone anything; the mirror is prepared when a `mirror` claim first needs it.
+- **Bounded:** mirrors get `pack.threads=1`, `pack.windowMemory=64m`, `pack.deltaCacheSize=32m`, `core.packedGitLimit=128m`, `core.packedGitWindowSize=16m`, `core.deltaBaseCacheLimit=32m` (applied the next time a mirror is opened through `ensureMirror`/`setRemote`), and a run's diffstat no longer builds the patch.
+- **Left on disk, on purpose:** existing mirrors (`DATA_DIR/repos/<repoId>.git`, and any `*.partial-*` an interrupted clone left) and checkouts (`DATA_DIR/worktrees/<workstreamId>`) are not deleted or migrated. Workstreams started before this stay `mirror` and still need their mirror.
+- **Removing them by hand** (the operator decides; nothing does this automatically). A mirror is safe to remove once no unarchived workstream of that repository is `mirror`:
+  1. List what still needs a mirror: `select r.id, r.name, count(*) from workstreams w join repos r on r.id = w.repo_id where not w.archived and coalesce(w.workspace_mode, case when w.repo_ready then 'mirror' end) = 'mirror' group by 1, 2;`
+  2. Check those branches are on the forge or no longer wanted; a `mirror` branch that was never pushed exists only in that mirror.
+  3. Stop the API (or make sure no run is active), then remove `DATA_DIR/repos/<repoId>.git` and the matching `DATA_DIR/worktrees/<workstreamId>` directories. On the Pi: `docker run --rm -v autopilot_autopilot_data:/data alpine rm -rf /data/repos/<repoId>.git`.
+  4. Nothing else needs changing: `repos.mirror_path` may point at a missing directory, and a later `mirror` claim clones it again.
+- **Watch after deploy:** `/data/repos` should gain nothing for forge repositories, and `why-api-restarts.py` should show no new kill. Branches now appear on the forge before a pull request exists.
+
 ### 2026-11-17 — Git workers fetch from the forge; archiving removes checkouts
 
 - **Changed:** a `git` transport lease now names the repository's forge (`lease.git.forge`), with the forge's git credential sealed to the runtime's X25519 key. The worker fetches the base branch from the forge and only the workstream's own commits from the API. If the forge can't be reached, it falls back to the API's mirror and logs why.

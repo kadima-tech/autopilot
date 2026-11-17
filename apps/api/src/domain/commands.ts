@@ -101,6 +101,7 @@ import {
   type JevDeps,
 } from "./jev-routing";
 import { validateModelChoice } from "./model-selection";
+import { forgeReport, type WorkspaceReport } from "./forge-workspace";
 import { decideIntegration } from "./integration";
 import {
   advanceProjectTaskForDelivery,
@@ -1256,9 +1257,10 @@ export class CommandService {
   private preparing = new Map<string, Promise<void>>();
 
   /**
-   * Prepare a new workstream's repository off the request that created it:
-   * a clone or fetch can take minutes. Its runs are not leased until this
-   * succeeds; a failure fails the queued run, which is where the user sees it.
+   * Prepare a `mirror` workstream's repository off the dispatch pass that
+   * first claimed it: a clone or fetch can take minutes. Its runs are not
+   * leased until this succeeds; a failure fails the queued run, which is where
+   * the user sees it, and lets the next claim choose the mode again.
    */
   prepareWorkstream(workstreamId: string): Promise<void> {
     const running = this.preparing.get(workstreamId);
@@ -1276,6 +1278,7 @@ export class CommandService {
             [workstreamId],
           );
           for (const run of queued) await failUnleasedRun(this.db, this.store, run, error);
+          await this.db.rows(`update workstreams set workspace_mode = null where id = $1 and not repo_ready`, [workstreamId]);
           if (queued.length === 0) console.warn(`[api] could not prepare the repository of ${workstreamId}: ${error}`);
         },
       )
@@ -1288,13 +1291,14 @@ export class CommandService {
   }
 
   /**
-   * Start preparing every workstream a queued run is waiting on: after a
-   * restart, an approval, or a retry of a run whose preparation failed.
+   * After a restart: resume preparing the `mirror` workstreams a queued run is
+   * waiting on. One no runtime has claimed yet is left alone, so nothing is
+   * cloned for a workstream that turns out to live on its forge.
    */
   async preparePending(): Promise<void> {
     const waiting = await this.db.rows<Row>(
       `select w.id from workstreams w
-        where not w.repo_ready
+        where not w.repo_ready and w.workspace_mode = 'mirror'
           and exists (select 1 from runs r where r.workstream_id = w.id and r.status = 'queued')`,
     );
     for (const ws of waiting) void this.prepareWorkstream(String(ws.id));
@@ -1832,7 +1836,6 @@ export class CommandService {
 
     await this.store.append(workstreamId, events, actorId);
     if (projectTaskId) this.boardChanged();
-    void this.prepareWorkstream(workstreamId);
 
     return {
       ok: true,
@@ -2513,7 +2516,7 @@ export class CommandService {
     );
     if (active) return;
     const repo = ws.repo_id ? await this.db.one<Row>(`select mirror_path from repos where id = $1`, [ws.repo_id]) : null;
-    if (repo?.mirror_path && ws.branch) {
+    if (repo?.mirror_path && ws.branch && ws.workspace_mode !== "forge") {
       try {
         await this.repos.releaseWorkstream(String(repo.mirror_path), workstreamId, String(ws.branch), `Archived: ${ws.title ?? workstreamId}`.slice(0, 120));
       } catch (err) {
@@ -2614,19 +2617,21 @@ export class CommandService {
 
     const repoPath = this.repos.mirrorPath(repo.id);
     const baseBranch = ws.base_branch ?? "main";
+    const forgeMode = ws.workspace_mode === "forge";
     try {
-      // A PR is not "ready" if it conflicts. Check against the freshly fetched
-      // base before pushing, so a conflicting branch is never presented as an
-      // open change request.
-      const base = await this.repos.fetchBase(repoPath, repo.remote_url, baseBranch);
-      if ((await this.repos.commitsAhead(repoPath, base.ref, ws.branch)) === 0) {
+      // The worker already pushed a forge workspace's branch, so the forge
+      // answers what the mirror would. A conflict then shows on the change
+      // request itself, which is where the provider reports mergeability.
+      const ahead = forgeMode
+        ? (await provider.compare(repo.remote_url, baseBranch, ws.branch)).aheadBy
+        : await this.commitsAheadOfFetchedBase(repoPath, repo.remote_url, baseBranch, ws.branch);
+      if (ahead === 0) {
         return {
           ok: false,
           error: `${ws.branch} has no commits beyond the latest ${baseBranch}, so there is nothing to review. Archive the workstream instead.`,
         };
       }
-      const conflict = await this.repos.hasMergeConflict(repoPath, base.ref, ws.branch);
-      if (conflict === true) {
+      if (ahead === "conflict") {
         return {
           ok: false,
           error: `The branch conflicts with the latest ${baseBranch}. Resolve the conflict and rerun before opening a pull request.`,
@@ -2637,10 +2642,12 @@ export class CommandService {
       return { ok: false, error: `Could not verify ${ws.branch} against the latest ${baseBranch}: ${detail}` };
     }
 
-    try {
-      await provider.push(repoPath, ws.branch, repo.remote_url);
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    if (!forgeMode) {
+      try {
+        await provider.push(repoPath, ws.branch, repo.remote_url);
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
     }
 
     const stats = (typeof ws.stats === "string" ? JSON.parse(ws.stats) : ws.stats) ?? {};
@@ -2711,6 +2718,23 @@ export class CommandService {
     };
   }
 
+  /**
+   * A mirror branch against the freshly fetched base: how many commits it is
+   * ahead (null when unreadable), or "conflict". A PR is not "ready" if it
+   * conflicts, so this runs before the push.
+   */
+  private async commitsAheadOfFetchedBase(
+    repoPath: string,
+    remoteUrl: string,
+    baseBranch: string,
+    branch: string,
+  ): Promise<number | null | "conflict"> {
+    const base = await this.repos.fetchBase(repoPath, remoteUrl, baseBranch);
+    const ahead = await this.repos.commitsAhead(repoPath, base.ref, branch);
+    if (ahead === 0) return 0;
+    return (await this.repos.hasMergeConflict(repoPath, base.ref, branch)) === true ? "conflict" : ahead;
+  }
+
   /** Record a failure without turning a completed run into a failed one. */
   private async recordChangeFailure(run: Row, ws: Row, error: string, automatic: boolean): Promise<void> {
     await this.store.append(
@@ -2769,6 +2793,8 @@ export class CommandService {
 
     const repoPath = this.repos.mirrorPath(repo.id);
     if (ws.pr_url) {
+      // The worker's own push already moved a forge workspace's review head.
+      if (ws.workspace_mode === "forge") return;
       // Keep the existing review current after a follow-up turn. A push failure
       // is reported but never rewrites the run outcome.
       try {
@@ -3195,8 +3221,10 @@ export class CommandService {
     const defaultBranch = input.defaultBranch?.trim() || "main";
     const repoId = newId("repo");
     let mirrorPath = this.repos.mirrorPath(repoId);
+    // A forge repository is cloned only once a workstream needs the mirror; one worked on from the forge never does.
+    const onForge = Boolean(remoteUrl) && !sourcePath && (await providerForRemote(remoteUrl)).id !== "local";
 
-    if (remoteUrl || sourcePath) {
+    if ((remoteUrl || sourcePath) && !onForge) {
       try {
         mirrorPath = await this.repos.prepareMirror(repoId, sourcePath, remoteUrl);
       } catch (err) {
@@ -5007,6 +5035,13 @@ export class CommandService {
     if (!repo) return { ok: false, error: "Unknown repository" };
     if (!repo.remote_url) return { ok: false, error: "This repository has no remote to sync from" };
 
+    // A forge workspace has no mirror to advance: the provider's word that it merged is the whole sync.
+    if (ws.workspace_mode === "forge") {
+      const sha = change?.mergeCommitSha ?? "";
+      await this.recordMergedChange(ws, change, sha, actorId);
+      return { ok: true, result: { branch: ws.base_branch, sha, action: "sync-merged-pr" } };
+    }
+
     const repoPath = this.repos.mirrorPath(repo.id);
     try {
       // Fetch before touching the mirror: the merge commit exists only on the
@@ -5041,36 +5076,49 @@ export class CommandService {
         };
       }
 
-      if (change) {
-        const mergedStatus: ChangeRequestStatus = {
-          ...change,
-          state: getProvider(change.provider)?.mergedState ?? "closed",
-          merged: true,
-          draft: false,
-          mergeable: true,
-          mergeableState: "merged",
-        };
-        await this.db.rows(`update workstreams set pr_status = $2::jsonb where id = $1`, [
-          ws.id,
-          JSON.stringify(mergedStatus),
-        ]);
-      }
-
-      await this.store.append(
-        ws.id,
-        [{ type: "workstream.integrated", payload: { branch: ws.base_branch, sha: fetched.sha } }],
-        actorId,
-      );
-      // The provider confirmed the merge; only now does the ticket become Done.
-      if (await advanceProjectTaskForDelivery(this.db, ws.project_task_id, "done")) {
-        this.boardChanged();
-      }
+      await this.recordMergedChange(ws, change, fetched.sha, actorId);
       return {
         ok: true,
         result: { branch: ws.base_branch, sha: fetched.sha, action: "sync-merged-pr" },
       };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * Record a provider-confirmed merge: the workstream is integrated and its
+   * ticket becomes Done.
+   *
+   * The provider's own verdict is cached before the projection broadcasts the
+   * workstream as done, so every view keeps showing "merged" rather than the
+   * pre-merge "clean" it was reading a moment ago.
+   */
+  private async recordMergedChange(
+    ws: Row,
+    change: ChangeRequestStatus | null | undefined,
+    sha: string,
+    actorId: string,
+    mergeCommitSha?: string | null,
+  ): Promise<void> {
+    if (change) {
+      const mergedStatus: ChangeRequestStatus = {
+        ...change,
+        state: getProvider(change.provider)?.mergedState ?? "closed",
+        merged: true,
+        draft: false,
+        mergeable: true,
+        mergeableState: "merged",
+        ...(mergeCommitSha === undefined ? {} : { mergeCommitSha }),
+      };
+      await this.db.rows(`update workstreams set pr_status = $2::jsonb where id = $1`, [
+        ws.id,
+        JSON.stringify(mergedStatus),
+      ]);
+    }
+    await this.store.append(ws.id, [{ type: "workstream.integrated", payload: { branch: ws.base_branch, sha } }], actorId);
+    if (await advanceProjectTaskForDelivery(this.db, ws.project_task_id, "done")) {
+      this.boardChanged();
     }
   }
 
@@ -5196,6 +5244,10 @@ export class CommandService {
       `The ${noun} #${number} for this workstream conflicts with the latest ${base}.`,
       `This is an Autopilot merge-conflict run. Resolve the conflict on this branch:`,
       `1. Fetch the latest base with \`git fetch origin +refs/heads/${base}:refs/remotes/origin/${base}\`.`,
+      // On a forge workspace `origin` is the forge, and the harness may hold no credential for it.
+      ...(ws.workspace_mode === "forge"
+        ? [`   If the forge refuses that fetch, carry on: \`origin/${base}\` was fetched when this run started.`]
+        : []),
       `2. Start the merge without committing it: \`git merge --no-ff --no-commit origin/${base}\`.`,
       `3. Resolve every conflicted file, then stage the resolved files with \`git add\`. Do not leave conflict markers.`,
       `4. Run the checks that cover the resolved files.`,
@@ -5239,13 +5291,15 @@ export class CommandService {
     const prNumber = changeRequestNumber(ws.pr_number, ws.pr_url);
     const repoRef = { slug: parseRepoSlug(repo.remote_url ?? null) ?? repo.name, remoteUrl: repo.remote_url ?? null };
     const repoPath = this.repos.mirrorPath(repo.id);
+    // A forge workspace has no mirror: nothing is fetched, pushed or fast-forwarded here.
+    const forgeMode = ws.workspace_mode === "forge";
 
     let remoteBaseSha: string | null = null;
     let localBaseSha: string | null = null;
 
     // Fetch before comparing anything. A stale mirror is not evidence that the
     // real base branch is where the review is.
-    if (capabilities.changeRequests) {
+    if (capabilities.changeRequests && !forgeMode) {
       if (!repo.remote_url) return { ok: false, error: "This repository has a review provider but no remote URL to fetch" };
       try {
         remoteBaseSha = (await this.repos.fetchBase(repoPath, repo.remote_url, ws.base_branch)).sha;
@@ -5258,9 +5312,10 @@ export class CommandService {
     }
 
     try {
-      localBaseSha = (await this.repos.hasRef(repoPath, `refs/heads/${ws.base_branch}`))
-        ? await this.repos.revParse(repoPath, `refs/heads/${ws.base_branch}`)
-        : null;
+      localBaseSha =
+        !forgeMode && (await this.repos.hasRef(repoPath, `refs/heads/${ws.base_branch}`))
+          ? await this.repos.revParse(repoPath, `refs/heads/${ws.base_branch}`)
+          : null;
     } catch (err) {
       return { ok: false, error: `Could not read local ${ws.base_branch}: ${err instanceof Error ? err.message : String(err)}` };
     }
@@ -5280,8 +5335,10 @@ export class CommandService {
       // through a stale head. Read once before pushing so a change the provider
       // already merged is synced instead of pushed to a dead head branch.
       try {
-        let settled = (await provider.getChangeRequest(repoRef, prNumber)) as ChangeState;
-        if (!settled.merged) {
+        let settled = (
+          forgeMode ? await this.readSettledChange(provider, repoRef, prNumber) : await provider.getChangeRequest(repoRef, prNumber)
+        ) as ChangeState;
+        if (!settled.merged && !forgeMode) {
           await provider.push(repoPath, ws.branch, repo.remote_url, ws.branch);
           // GitHub (and GitLab) recompute mergeability asynchronously after a
           // ref update and answer null in the meantime. Reading once right after
@@ -5308,6 +5365,7 @@ export class CommandService {
       draft: change?.draft === true,
       localBaseSha,
       remoteBaseSha,
+      mirror: !forgeMode,
     });
     if (decision.action === "refuse") return { ok: false, error: decision.reason };
 
@@ -5368,6 +5426,11 @@ export class CommandService {
       if (!merged.merged) {
         return { ok: false, error: `${provider.label} did not merge the change request: ${merged.message}` };
       }
+      if (forgeMode) {
+        const sha = merged.sha ?? "";
+        await this.recordMergedChange(ws, change, sha, actorId, merged.sha ?? change.mergeCommitSha ?? null);
+        return { ok: true, result: { branch: ws.base_branch, sha, mergedSha: sha, action: decision.action } };
+      }
 
       // The merge commit exists only on the provider; fetch it before touching
       // the mirror, then require the target branch to have actually moved.
@@ -5390,31 +5453,7 @@ export class CommandService {
         };
       }
 
-      // Cache the provider's own verdict before the projection broadcasts the
-      // workstream as done, so every view keeps showing "merged" rather than
-      // the pre-merge "clean" it was reading a moment ago.
-      const mergedStatus: ChangeRequestStatus = {
-        ...change,
-        state: getProvider(change.provider)?.mergedState ?? "closed",
-        merged: true,
-        draft: false,
-        mergeable: true,
-        mergeableState: "merged",
-        mergeCommitSha: merged.sha ?? targetAfter,
-      };
-      await this.db.rows(`update workstreams set pr_status = $2::jsonb where id = $1`, [
-        ws.id,
-        JSON.stringify(mergedStatus),
-      ]);
-
-      await this.store.append(
-        workstreamId,
-        [{ type: "workstream.integrated", payload: { branch: ws.base_branch, sha: targetAfter } }],
-        actorId,
-      );
-      if (await advanceProjectTaskForDelivery(this.db, ws.project_task_id, "done")) {
-        this.boardChanged();
-      }
+      await this.recordMergedChange(ws, change, targetAfter, actorId, merged.sha ?? targetAfter);
       return {
         ok: true,
         result: { branch: ws.base_branch, sha: targetAfter, mergedSha: merged.sha ?? targetAfter, action: decision.action },
@@ -5468,10 +5507,14 @@ export class CommandService {
     summary: string,
     error: string | undefined,
     reportedUsage?: ReportedRunUsage | null,
+    reported?: WorkspaceReport,
   ): Promise<void> {
     const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
     if (!run) return;
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [run.workstream_id]);
+    // The worker pushed a forge workspace's branch itself and measured it; nothing below reads a repository for one.
+    const forge = ws?.workspace_mode === "forge" ? forgeReport(reported) : null;
+    if (forge?.headSha) await this.db.rows(`update workstreams set head_sha = $2 where id = $1`, [ws!.id, forge.headSha]);
 
     // Consumption is recorded with the terminal state. Every field is
     // independent: a harness can report tokens but no price, and a harness that
@@ -5506,8 +5549,8 @@ export class CommandService {
     // work is still worth keeping: commit it and fast-forward it into the
     // workstream branch before the follow-up turn starts from that branch.
     const wasInterrupted = this.interrupted.delete(runId);
-    let preservedPartial = false;
-    if (wasInterrupted && ws?.repo_id && run.worktree_path && run.branch) {
+    let preservedPartial = Boolean(wasInterrupted && forge?.headSha && forge.headSha !== run.base_sha);
+    if (wasInterrupted && !forge && ws?.repo_id && run.worktree_path && run.branch) {
       try {
         const committed = await this.repos.commitAll(run.worktree_path, `Interrupted: ${ws.title}`.slice(0, 120));
         if (committed) {
@@ -5530,19 +5573,23 @@ export class CommandService {
     // afterwards. An agent that aborted (or quietly did nothing) must not leave
     // a green run pointing at a branch the provider still reports as conflicting.
     if (run.mode === "conflict_fix" && status === "completed" && ws?.repo_id && run.branch) {
-      const repo = await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
-      if (repo?.remote_url) {
+      const unresolved = (conflict: boolean | null, detail?: string) => {
+        if (conflict === false) return;
+        finalStatus = "failed";
+        integrationError =
+          conflict === true
+            ? `The conflict-fix run finished without making ${run.branch} mergeable: it still conflicts with origin/${ws.base_branch}. The branch was not pushed; the worktree was left unchanged.`
+            : `Could not verify whether ${run.branch} still conflicts with origin/${ws.base_branch}; the branch was not pushed.${detail ? ` git said: ${detail}` : ""}`;
+      };
+      const repo = forge ? null : await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
+      if (forge) {
+        unresolved(forge.mergesCleanly === null ? null : !forge.mergesCleanly);
+      } else if (repo?.remote_url) {
         try {
           const repoPath = this.repos.mirrorPath(repo.id);
           const base = await this.repos.fetchBase(repoPath, repo.remote_url, String(ws.base_branch ?? "main"));
           const { conflict, detail } = await this.repos.checkMerge(repoPath, base.ref, run.branch);
-          if (conflict !== false) {
-            finalStatus = "failed";
-            integrationError =
-              conflict === true
-                ? `The conflict-fix run finished without making ${run.branch} mergeable: it still conflicts with origin/${ws.base_branch}. The branch was not pushed; the worktree was left unchanged.`
-                : `Could not verify whether ${run.branch} still conflicts with origin/${ws.base_branch}; the branch was not pushed.${detail ? ` git said: ${detail}` : ""}`;
-          }
+          unresolved(conflict, detail);
         } catch (err) {
           finalStatus = "failed";
           integrationError = `Could not verify the resolved branch against origin/${ws.base_branch}: ${
@@ -5552,13 +5599,17 @@ export class CommandService {
       }
     }
 
-    if (ws?.repo_id && run.branch && finalStatus === "completed") {
+    if (forge && finalStatus === "completed") {
+      diffstat = forge.diffStat;
+      changedPaths = forge.changedPaths;
+      // Without a head the branch is not on the forge, so there is nothing a pull request could show.
+      integrated = Boolean(forge.headSha);
+    } else if (ws?.repo_id && run.branch && finalStatus === "completed") {
       const repo = await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
       if (repo) {
         const repoPath = this.repos.mirrorPath(repo.id);
         try {
-          const diff = await this.repos.diff(repoPath, run.base_sha ?? ws.base_branch, run.branch);
-          diffstat = { files: diff.files, additions: diff.additions, deletions: diff.deletions };
+          diffstat = await this.repos.diffStat(repoPath, run.base_sha ?? ws.base_branch, run.branch);
           changedPaths = await this.repos.diffNames(repoPath, run.base_sha ?? ws.base_branch, run.branch);
         } catch {
           /* diff is advisory */

@@ -42,7 +42,7 @@ async function fixture(t: test.TestContext, changedPaths: string[]) {
   const repos = {
     mirrorPath: () => "/tmp/none",
     homePath: () => "/tmp/none-home",
-    diff: async () => ({ patch: "", files: changedPaths.length, additions: changedPaths.length, deletions: 0 }),
+    diffStat: async () => ({ files: changedPaths.length, additions: changedPaths.length, deletions: 0 }),
     diffNames: async () => changedPaths,
     mergeFastForward: async () => undefined,
   };

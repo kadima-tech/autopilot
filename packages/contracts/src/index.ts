@@ -38,7 +38,7 @@ import { DESIGN_DECISION_MAX_REASON, DesignDecisionSchema } from "./planning";
 import { ConfigurationScope, MAX_CONFIGURATION_VALUE } from "./configuration";
 import type { ChatSurface } from "./chat";
 import type { LeasePurpose } from "./worker-protocol";
-import type { LeaseChat, LeaseGit, WorkspaceTransport } from "./worker-protocol";
+import type { LeaseChat, LeaseGit, WorkspaceDiffStat, WorkspaceTransport } from "./worker-protocol";
 import type { RuntimeApprovalState } from "./runtime-identity";
 import {
   CredentialCiphertextSchema,
@@ -3497,6 +3497,8 @@ export type WorkerHello = {
     supervisorChat?: boolean;
     /** Workspace transports this runtime can run leases with; absent means `["shared"]`. */
     workspaces?: WorkspaceTransport[];
+    /** Runs `LeaseGit.mode: "forge"` leases; older workers must not receive one. */
+    forgeWorkspace?: boolean;
   };
 };
 
@@ -3515,8 +3517,18 @@ export type WorkerLeaseMessageV2 =
       error?: string;
       /** Parsed contents of the lease's declared `chat.output` file. */
       output?: unknown;
-      /** Git transport: the commit pushed to `git.pushRef`, or the lease's `headSha` when nothing changed. */
+      /**
+       * Git transport: the commit pushed to `git.pushRef`, or the lease's
+       * `headSha` when nothing changed. For a forge workspace, the head of the
+       * branch on the forge; absent when the branch does not exist there.
+       */
       headSha?: string;
+      /** Forge workspace: the branch against its base (`git diff <base>...HEAD`). */
+      diffStat?: WorkspaceDiffStat;
+      /** Forge workspace: the paths that diff touches, at most `MAX_REPORTED_CHANGED_PATHS`. */
+      changedPaths?: string[];
+      /** Forge workspace, conflict-fix run: whether the latest base merges into the head without a conflict; null when git could not tell. */
+      mergesCleanly?: boolean | null;
       /** What the harness reported it consumed; absent when the protocol predates tracking. */
       usage?: ReportedRunUsage;
     };
@@ -3759,7 +3771,12 @@ export type ControlToWorker =
         repoPath: string;
       };
     }
-  | { type: "cancel"; runId: string }
+  | {
+      type: "cancel";
+      runId: string;
+      /** The run was interrupted to steer it: a forge workspace keeps and pushes its unfinished work. Absent means discard. */
+      keepWork?: boolean;
+    }
   | {
       /**
        * These workstreams were archived: remove the worktrees this `git`

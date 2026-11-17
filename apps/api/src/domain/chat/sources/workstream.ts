@@ -1,5 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
-import type { AgentToolAccess, ChatRef, EventInput, LeaseGit, LeaseGitForge } from "@autopilot/contracts";
+import type { AgentToolAccess, ChatRef, EventInput, LeaseGit, LeaseGitForge, LeaseGitForgeWorkspace, LeaseGitMirror } from "@autopilot/contracts";
 import {
   leaseChat,
   parseEvent,
@@ -18,6 +18,7 @@ import { leaseCredentialFor } from "../../harness-credentials";
 import { issueBrokerCapability, resolveBilling } from "../../credential-broker";
 import { newId } from "../../ids";
 import { StaleLeaseError } from "../../lease-fence";
+import { decideWorkspaceClaim, fixedWorkspaceMode, workspaceWaitReason, type WorkspaceMode } from "../../forge-workspace";
 import { forgeGitEnv, providerForRemote, remoteHost } from "../../providers";
 import { pinLeaseTools, resolveLeaseToolGrants } from "../../tools";
 import type { GitGrant } from "../../git-http";
@@ -39,8 +40,8 @@ interface Lease {
   workstreamId: string;
   epoch: number;
   expiresAt: number;
-  /** Set for a `git` transport lease: what its token may read and write. */
-  git?: LeaseGit;
+  /** Set for a `git` transport lease on a mirror workstream: what its token may read and write. */
+  git?: LeaseGitMirror;
 }
 
 function sameToken(left: string, right: string): boolean {
@@ -185,6 +186,7 @@ export class WorkstreamTurnSource implements TurnSource {
     // Dropped first: the token stops working before the pushed ref is read.
     this.leases.delete(msg.runId);
     let { status, error } = msg;
+    // A forge workspace has no `lease.git`: its commits are already on the forge.
     if (lease.git) {
       const refused = await this.integratePushed(lease, msg);
       if (refused) {
@@ -193,7 +195,12 @@ export class WorkstreamTurnSource implements TurnSource {
       }
     }
     await this.db.rows(`update leases set status = 'completed' where id = $1`, [lease.leaseId]);
-    await this.commands.completeRun(msg.runId, status, msg.summary ?? "", error, msg.usage ?? null);
+    await this.commands.completeRun(msg.runId, status, msg.summary ?? "", error, msg.usage ?? null, {
+      headSha: msg.headSha,
+      diffStat: msg.diffStat,
+      changedPaths: msg.changedPaths,
+      mergesCleanly: msg.mergesCleanly,
+    });
     this.store.bus.emit("message", { kind: "runtime" });
     return { surface: "workstream", id: lease.workstreamId };
   }
@@ -278,20 +285,18 @@ export class WorkstreamTurnSource implements TurnSource {
   }
 
   async claimNext(runtimeId: string, adapters: string[], options: ClaimOptions = { transport: "shared" }): Promise<LeaseGrant | null> {
-    // A run queued later on a workstream whose repository was never prepared (an
-    // approval, a retry after a failed clone) starts the preparation here.
-    void this.commands.preparePending?.().catch(() => undefined);
     // One run per workstream: two runs on the same branch would race the
     // fast-forward back into the workstream home, and the later one would review
     // a tree the other is still writing.
     const candidates = await this.db.rows<Row>(
       `select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
+              w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode,
               w.project_task_id as ws_project_task_id, t.title as task_title,
               t.objective as task_objective, t.risk as task_risk, t.routing as task_routing
          from runs r
          join workstreams w on w.id = r.workstream_id
          join tasks t on t.id = r.task_id
-        where r.status = 'queued' and w.repo_ready
+        where r.status = 'queued'
         order by r.created_at asc
         limit 50`,
     );
@@ -301,6 +306,7 @@ export class WorkstreamTurnSource implements TurnSource {
         (row) => String(row.workstream_id),
       ),
     );
+    const forgeAccess = new Map<string, Promise<{ provider: boolean; credential: boolean }>>();
     for (const run of candidates) {
       if (this.inFlight.has(run.id) || this.leases.has(run.id)) continue;
       if (busy.has(String(run.workstream_id))) continue;
@@ -315,8 +321,31 @@ export class WorkstreamTurnSource implements TurnSource {
         const profileId = run.profile_id ? String(run.profile_id) : null;
         const resolved = await leaseCredentialFor(this.db, runtimeId, profileId);
         if (!resolved.ok) continue;
+        const repoId = run.ws_repo_id ? String(run.ws_repo_id) : "";
+        if (repoId && !forgeAccess.has(repoId)) forgeAccess.set(repoId, this.forgeAccess(runtimeId, repoId, options));
+        const forge = (await forgeAccess.get(repoId)) ?? { provider: false, credential: false };
+        const claim = decideWorkspaceClaim({
+          fixed: fixedWorkspaceMode(run),
+          transport: options.transport,
+          forgeWorkspace: options.forgeWorkspace === true,
+          forgeProvider: forge.provider,
+          forgeCredential: forge.credential,
+        });
+        if ("skip" in claim) {
+          await this.noteWaiting(run, options.fleet?.[claim.skip] ? null : workspaceWaitReason(claim.skip));
+          continue;
+        }
+        await this.db.rows(`update workstreams set workspace_mode = $2 where id = $1 and workspace_mode is null`, [
+          run.workstream_id,
+          claim.mode,
+        ]);
+        if (claim.mode === "mirror" && run.repo_ready !== true) {
+          // Cloning can take minutes: the run stays queued and the hub is woken when the mirror is ready.
+          void this.commands.prepareWorkstream?.(String(run.workstream_id));
+          continue;
+        }
         busy.add(String(run.workstream_id));
-        return await this.grant(runtimeId, run, options, resolved.credential);
+        return await this.grant(runtimeId, run, options, resolved.credential, claim.mode);
       } catch (err) {
         this.leases.delete(run.id);
         const error = err instanceof Error ? err.message : String(err);
@@ -326,6 +355,25 @@ export class WorkstreamTurnSource implements TurnSource {
       }
     }
     return null;
+  }
+
+  /** Record why a queued run cannot be leased (null: it can again), and tell its chat when that is news. */
+  private async noteWaiting(run: Row, reason: string | null): Promise<void> {
+    const changed = await this.db.one<Row>(
+      `update runs set waiting = $2 where id = $1 and status = 'queued' and waiting is distinct from $2 returning id`,
+      [run.id, reason],
+    );
+    if (changed) this.store.bus.emit("message", { kind: "chat", surface: "workstream", id: String(run.workstream_id) });
+  }
+
+  /** Whether a runtime that pushes to forges could work on this repository from its forge. */
+  private async forgeAccess(runtimeId: string, repoId: string, options: ClaimOptions): Promise<{ provider: boolean; credential: boolean }> {
+    if (options.transport !== "git" || !options.forgeWorkspace) return { provider: false, credential: false };
+    const repo = await this.db.one<Row>(`select remote_url, provider from repos where id = $1`, [repoId]);
+    const forge = await this.forgeRemote(runtimeId, repo?.remote_url);
+    if (!forge) return { provider: false, credential: false };
+    const provider = await providerForRemote(forge.url, repo?.provider ?? null);
+    return { provider: provider.id !== "local", credential: forge.access !== null };
   }
 
   /**
@@ -378,7 +426,7 @@ export class WorkstreamTurnSource implements TurnSource {
    * The `git` block for a worker that cannot see the mirror: the branch tip it
    * starts from, the base it may merge, and a ref of its own to push to.
    */
-  private async gitLease(runtimeId: string, run: Row, repo: Row, branch: string, keep: string | undefined): Promise<LeaseGit> {
+  private async gitLease(runtimeId: string, run: Row, repo: Row, branch: string, keep: string | undefined): Promise<LeaseGitMirror> {
     const mirror = this.repos.mirrorPath(String(repo.id));
     const baseBranch = String(run.ws_base ?? "main");
     // A conflict fix merges the latest base. A git worker fetches it from the
@@ -397,6 +445,7 @@ export class WorkstreamTurnSource implements TurnSource {
     }
     const pushRef = `refs/autopilot/runs/${run.id}`;
     await this.repos.deleteRef(mirror, pushRef);
+    const forge = await this.forgeRemote(runtimeId, repo.remote_url);
     return {
       url: `/api/git/${repo.id}.git`,
       repoId: String(repo.id),
@@ -405,31 +454,58 @@ export class WorkstreamTurnSource implements TurnSource {
       baseRef,
       pushRef,
       token: randomUUID(),
-      ...(await this.forgeSource(runtimeId, repo.remote_url)),
+      ...(forge ? { forge } : {}),
+      ...(keep ? { keep } : {}),
+    };
+  }
+
+  /** The `git` block of a forge workspace. A missing credential fails the lease: no mirror holds the branch to fall back to. */
+  private async forgeLease(
+    runtimeId: string,
+    run: Row,
+    repo: Row,
+    branch: string,
+    expectedHead: string | null,
+    keep: string | undefined,
+  ): Promise<LeaseGitForgeWorkspace> {
+    const forge = await this.forgeRemote(runtimeId, repo.remote_url);
+    if (!forge?.access) {
+      const provider = await providerForRemote(repo.remote_url ?? null, repo.provider ?? null);
+      throw new Error(
+        `${branch} lives on ${provider.label}, and the control plane has no ${provider.label} credential it can hand this computer for ${repo.remote_url}. ` +
+          `Connect ${provider.label} with an account that can push to the repository, check the computer is approved, then retry.`,
+      );
+    }
+    return {
+      mode: "forge",
+      repoId: String(repo.id),
+      branch,
+      baseBranch: String(run.ws_base ?? "main"),
+      expectedHead,
+      forge,
       ...(keep ? { keep } : {}),
     };
   }
 
   /**
-   * The forge remote a `git` transport worker fetches the repository itself
-   * from, so the control plane serves only the workstream's own commits.
+   * The repository's forge remote, or null when it has no network remote.
    *
    * The forge's git credential (for GitHub, the token the app's GitHub
    * connection or the environment provides) is sealed to the runtime's
    * approved public key: only that machine can open it, and it never crosses
-   * the connection in the clear. Without a key or a credential the worker
-   * still tries the forge, which works for a public repository, and falls back
-   * to the control plane.
+   * the connection in the clear. `access` is null without a key or a
+   * credential; a mirror lease then still tries the forge, which works for a
+   * public repository, and falls back to the control plane.
    */
-  private async forgeSource(runtimeId: string, remoteUrl: unknown): Promise<{ forge?: LeaseGitForge }> {
+  private async forgeRemote(runtimeId: string, remoteUrl: unknown): Promise<LeaseGitForge | null> {
     const url = typeof remoteUrl === "string" ? remoteUrl.trim() : "";
-    if (!url || !remoteHost(url)) return {};
+    if (!url || !remoteHost(url)) return null;
     const access = splitGitConfigEnv(await forgeGitEnv(url).catch(() => ({})));
     const runtime = await this.db.one<Row>(`select public_key from runtimes where id = $1`, [runtimeId]);
     const publicKey = runtime?.public_key ? String(runtime.public_key) : null;
     const hasCredential = Object.keys(access.env).length > 0 || access.config.length > 0;
     const sealed = hasCredential && publicKey ? await sealForgeGitAccess(access, publicKey).catch(() => null) : null;
-    return { forge: { url, access: sealed } };
+    return { url, access: sealed };
   }
 
   private async grant(
@@ -437,6 +513,7 @@ export class WorkstreamTurnSource implements TurnSource {
     run: Row,
     options: ClaimOptions,
     credential: LeaseGrant["credential"] = null,
+    mode: WorkspaceMode = "mirror",
   ): Promise<LeaseGrant> {
     await this.assertStillRunnable(run);
     const wsId = run.workstream_id;
@@ -456,9 +533,6 @@ export class WorkstreamTurnSource implements TurnSource {
       const repo = await this.db.one<Row>(`select * from repos where id = $1`, [project.repo_id]);
       if (repo) {
         repoRow = repo;
-        const repoPath = repo.mirror_path;
-        baseSha = await this.repos.revParse(repoPath, run.ws_branch);
-        worktreePath = this.repos.homePath(wsId);
         // Start each turn from the branch tip. An attempt that was interrupted
         // (platform restart, lost worker, harness failure) keeps what it wrote:
         // its uncommitted work is committed onto the branch first, so a retry
@@ -466,21 +540,28 @@ export class WorkstreamTurnSource implements TurnSource {
         // A deliberately cancelled attempt is still discarded.
         const interrupted = await this.interruptedAttempt(wsId, String(run.id));
         keep = interrupted ? `Interrupted: ${interrupted}`.slice(0, 120) : undefined;
-        await this.repos.resetTo(repoPath, worktreePath, run.ws_branch, keep);
-        await this.db.rows(`insert into worktrees (id, workstream_id, run_id, path, branch, base_ref) values ($1,$2,$3,$4,$5,$6)`, [
-          newId("wt"),
-          wsId,
-          run.id,
-          worktreePath,
-          branch,
-          baseSha,
-        ]);
+        if (mode === "forge") {
+          baseSha = project.head_sha ? String(project.head_sha) : null;
+        } else {
+          const repoPath = repo.mirror_path;
+          baseSha = await this.repos.revParse(repoPath, run.ws_branch);
+          worktreePath = this.repos.homePath(wsId);
+          await this.repos.resetTo(repoPath, worktreePath, run.ws_branch, keep);
+          await this.db.rows(`insert into worktrees (id, workstream_id, run_id, path, branch, base_ref) values ($1,$2,$3,$4,$5,$6)`, [
+            newId("wt"),
+            wsId,
+            run.id,
+            worktreePath,
+            branch,
+            baseSha,
+          ]);
+        }
       }
     }
 
-    const gitLease = options.transport === "git" && repoRow && worktreePath
-      ? await this.gitLease(runtimeId, run, repoRow, branch, keep)
-      : undefined;
+    let gitLease: LeaseGit | undefined;
+    if (mode === "forge" && repoRow) gitLease = await this.forgeLease(runtimeId, run, repoRow, branch, baseSha, keep);
+    else if (options.transport === "git" && repoRow && worktreePath) gitLease = await this.gitLease(runtimeId, run, repoRow, branch, keep);
 
     // A run-scoped tool token authorises exactly this lease. The image tool is
     // always available — a local repository can still produce a screenshot —
@@ -624,7 +705,7 @@ export class WorkstreamTurnSource implements TurnSource {
       workstreamId: wsId,
       epoch,
       expiresAt: Date.now() + WORKSTREAM_LEASE_TTL_MS,
-      ...(gitLease ? { git: gitLease } : {}),
+      ...(gitLease && gitLease.mode !== "forge" ? { git: gitLease } : {}),
     });
 
     await this.db.rows(
@@ -643,7 +724,7 @@ export class WorkstreamTurnSource implements TurnSource {
     await this.db.rows(
       `update runs set status = 'leased', runtime_id = $2, branch = $3, worktree_path = $4, base_sha = $5,
               billing_mode = $6, billing_label = $7, billing_source = $8, broker_account_id = $9,
-              started_at = coalesce(started_at, now())
+              started_at = coalesce(started_at, now()), waiting = null
         where id = $1`,
       [
         run.id,

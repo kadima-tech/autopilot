@@ -69,6 +69,12 @@ test("lease messages of both protocols read back to one kind and surface", () =>
   assert.deepEqual(readLeaseMessage({ type: "planning.event" }), { kind: "event", surface: "planning", protocol: 1 });
   assert.deepEqual(readLeaseMessage({ type: "design.complete" }), { kind: "complete", surface: "design", protocol: 1 });
   assert.deepEqual(readLeaseMessage({ type: "complete", surface: "design" }), { kind: "complete", surface: "design", protocol: 2 });
+  // A completion reads the same with or without what a forge workspace reports.
+  const completion = { type: "complete", surface: "workstream", runId: "r", leaseId: "l", epoch: 1, status: "completed", headSha: "abc" };
+  const read = { kind: "complete", surface: "workstream", protocol: 2 };
+  assert.deepEqual(readLeaseMessage(completion), read);
+  const reported = { ...completion, diffStat: { files: 1, additions: 2, deletions: 0 }, changedPaths: ["a.ts"], mergesCleanly: null };
+  assert.deepEqual(readLeaseMessage(reported), read);
   assert.deepEqual(readLeaseMessage({ type: "event", surface: "nope" }), { kind: "event", surface: null, protocol: 2 });
   assert.equal(readLeaseMessage({ type: "hello" }), null);
   assert.equal(readLeaseMessage({ type: "planning.hello" }), null);

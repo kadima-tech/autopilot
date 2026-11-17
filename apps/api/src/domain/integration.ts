@@ -30,6 +30,8 @@ export interface IntegrationInput {
   localBaseSha: string | null;
   /** `refs/remotes/origin/<base>` after an explicit fetch, or null. */
   remoteBaseSha: string | null;
+  /** False for a forge workspace: the control plane keeps no mirror, so there is no base to read or sync. */
+  mirror?: boolean;
 }
 
 export interface IntegrationDecision {
@@ -39,6 +41,7 @@ export interface IntegrationDecision {
 
 export function decideIntegration(input: IntegrationInput): IntegrationDecision {
   const { capabilities, hasChangeRequest, mergeableState, draft, localBaseSha, remoteBaseSha } = input;
+  const mirror = input.mirror !== false;
 
   // A linked change request is a promise to merge that PR/MR. A provider that
   // cannot do that must not fall back to moving the mirror and calling it done.
@@ -72,7 +75,7 @@ export function decideIntegration(input: IntegrationInput): IntegrationDecision 
     };
   }
 
-  if (remoteBaseSha === null) {
+  if (mirror && remoteBaseSha === null) {
     return {
       action: "refuse",
       reason: "The remote base branch could not be read after fetching from origin. Refusing to guess whether it moved.",
@@ -106,6 +109,10 @@ export function decideIntegration(input: IntegrationInput): IntegrationDecision 
       action: "refuse",
       reason: `The change request is not mergeable (state: ${state}); resolve it on the provider before merging.`,
     };
+  }
+
+  if (!mirror) {
+    return { action: "merge-pr", reason: "The change request is mergeable; its branch lives on the forge, so there is no mirror to sync." };
   }
 
   if (localBaseSha === null) {

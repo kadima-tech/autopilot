@@ -28,12 +28,17 @@ import {
   rebaseToolGrants,
   rebaseTools,
   scratchPath,
+  type GitPushReport,
   type GitTransportConfig,
+  type PreparedGitWorktree,
 } from "./git-workspace";
 import { writePlanningContext } from "./planning-context";
 import { prepareAttachments } from "./attachments";
 
 export type Lease = Extract<ControlToWorker, { type: "lease" }>;
+
+/** The abort reason of a `cancel` that said `keepWork`: the turn was interrupted to steer it. */
+export const KEEP_WORK = "keep-work";
 
 export interface ChatRunnerDeps {
   adapters: Record<string, Adapter>;
@@ -60,8 +65,9 @@ export interface ChatRunnerDeps {
 
 /**
  * Open the forge credential sealed to this runtime. Null when the lease has
- * none or it cannot be opened: the forge fetch is then tried without one
- * (a public repository) and falls back to the control plane.
+ * none or it cannot be opened: the forge is then tried without one (a public
+ * repository). A mirror lease falls back to the control plane; a forge lease
+ * fails with the forge's own refusal.
  */
 async function openForgeAccess(
   git: LeaseGit,
@@ -91,8 +97,9 @@ async function openForgeAccess(
  *
  * The workspace transport decides where the turn runs. `shared` uses the
  * control plane's path. `git` uses this worker's own data directory: a
- * git-worktree turn is fetched from the control plane first and pushed back
- * before `complete`, which then carries the pushed `headSha`.
+ * git-worktree turn is fetched first and pushed back before `complete` (to
+ * the control plane or to the forge, as `lease.git.mode` says), which then
+ * carries the pushed `headSha`.
  */
 export async function runChatLease(lease: Lease, controller: AbortController, deps: ChatRunnerDeps): Promise<void> {
   const { runId, workstreamId, leaseId, epoch, adapter, model, workspace, profile, resumeSessionId, billing, broker } = lease;
@@ -128,10 +135,11 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
     });
   };
 
-  let gitWorktree: string | null = null;
-  const pushed = async (keepPartial?: string): Promise<{ headSha?: string }> => {
+  let gitWorktree: PreparedGitWorktree | null = null;
+  let forgeAccess: ForgeGitAccess | null = null;
+  const pushed = async (keepPartial?: string): Promise<GitPushReport> => {
     if (!gitWorktree || !lease.git) return {};
-    return { headSha: await pushGitWorktree(gitWorktree, lease.git, { keepPartial }) };
+    return pushGitWorktree(gitWorktree, lease.git, { keepPartial, forgeAccess, conflictFix: lease.conflictFix === true });
   };
 
   try {
@@ -164,17 +172,18 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
         worktree = scratchPath(config, chat.surface, workstreamId, runId);
       } else {
         if (!lease.git) throw new Error("control plane did not provide a git workspace");
-        const forgeAccess = await openForgeAccess(lease.git, deps.runtimeSecretKey?.() ?? null, log);
+        forgeAccess = await openForgeAccess(lease.git, deps.runtimeSecretKey?.() ?? null, log);
         for (const value of Object.values(forgeAccess?.env ?? {})) redactor.add(value);
         emit("run.progress", {
           message: lease.git.forge ? "Fetching the repository from its forge" : "Fetching the workstream from the control plane",
           step: 1,
           total: 3,
         });
-        gitWorktree = worktree = await prepareGitWorktree(config, workstreamId, lease.git, workspace.baseBranch, {
+        gitWorktree = await prepareGitWorktree(config, workstreamId, lease.git, workspace.baseBranch, {
           forgeAccess,
           onForgeFallback: (reason) => log(`could not fetch ${lease.git?.forge?.url} directly (${reason}); fetching the base from the control plane`),
         });
+        worktree = gitWorktree.path;
         task = { ...task, design: await materialiseDesign(worktree, task.design) };
       }
       tools = rebaseTools(config.controlBase, tools);
@@ -293,11 +302,16 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
     message = redactor.text(message);
     const aborted = controller.signal.aborted;
     // Whatever the harness committed reaches the branch, as it does in a
-    // shared worktree; the control plane decides whether to integrate it.
-    const head = await pushed(aborted ? `Interrupted: ${lease.task.title}` : undefined).catch((pushError: unknown) => {
-      log(`could not push ${runId}: ${pushError instanceof Error ? pushError.message : String(pushError)}`);
-      return {};
-    });
+    // shared worktree; the control plane decides whether to integrate it. A
+    // forge push lands on the branch itself, so a cancelled turn's work is
+    // pushed only when the control plane asked to keep it.
+    const dropped = aborted && lease.git?.mode === "forge" && controller.signal.reason !== KEEP_WORK;
+    const head = dropped
+      ? {}
+      : await pushed(aborted ? `Interrupted: ${lease.task.title}` : undefined).catch((pushError: unknown): GitPushReport => {
+          log(`could not push ${runId}: ${pushError instanceof Error ? pushError.message : String(pushError)}`);
+          return {};
+        });
     deps.send({
       ...header("complete"),
       runId,

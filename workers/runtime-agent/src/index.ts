@@ -13,7 +13,7 @@ import { detectConfigCandidates, detectHarnesses, harnessSignature, recordVerifi
 import { attachModelCatalogs } from "./model-catalog";
 import { detectOpenShell, sandboxSignature } from "./openshell";
 import { installOpenShell } from "./openshell-install";
-import { runChatLease, type Lease } from "./chat-runner";
+import { KEEP_WORK, runChatLease, type Lease } from "./chat-runner";
 import { controlBaseFromUrl, releaseGitWorktrees, type GitTransportConfig } from "./git-workspace";
 import { attachUsage, detectInstances, instanceSignature } from "./usage";
 import { loadOrCreateRuntimeIdentity, type RuntimeIdentity } from "./identity";
@@ -309,6 +309,7 @@ function hello(
       protocol: WORKER_PROTOCOL_VERSION,
       supervisorChat: true,
       workspaces: ["shared", "git"],
+      forgeWorkspace: true,
       ...(MAX_CONCURRENT > 0 ? { maxConcurrent: MAX_CONCURRENT } : {}),
       harnesses,
       configCandidates,
@@ -442,7 +443,7 @@ function connect() {
         const controller = active.get(msg.runId);
         if (controller) {
           log(`cancel requested for ${msg.runId}`);
-          controller.abort();
+          controller.abort(msg.keepWork === true ? KEEP_WORK : undefined);
         }
         break;
       }

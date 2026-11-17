@@ -77,20 +77,30 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
     return result.result as { workstreamId: string; runId: string; branch: string };
   };
   const source_ = new WorkstreamTurnSource(db, store, commands, repos, "http://127.0.0.1:0");
-  return { root, db, store, repos, commands, create, claim: () => source_.claimNext("rt_1", ["scripted"]), wakes: () => wakes };
+  const claim = () => source_.claimNext("rt_1", ["scripted"]);
+  /** A task whose first claim, by a runtime that needs the mirror, has started its preparation. */
+  const start = async () => {
+    const created = await create();
+    assert.equal(await claim(), null, "a run is not leased while its repository is being prepared");
+    return created;
+  };
+  return { root, db, store, repos, commands, create, start, claim, wakes: () => wakes };
 }
 
 const runStatus = async (db: Db, runId: string) => (await db.one<Row>(`select status, error from runs where id = $1`, [runId]))!;
 const ready = async (db: Db, workstreamId: string) =>
   (await db.one<Row>(`select repo_ready from workstreams where id = $1`, [workstreamId]))?.repo_ready;
 
-test("creating a task returns before its repository is prepared, and the run waits for it", async (t) => {
+test("a task's repository is prepared when a runtime that needs the mirror first claims it, and the run waits for it", async (t) => {
   const f = await fixture(t);
 
   const created = await f.create();
   assert.equal(await ready(f.db, created.workstreamId), false);
   assert.equal((await runStatus(f.db, created.runId)).status, "queued");
+  await f.commands.preparationSettled();
+  assert.equal(f.repos.mirrorCalls, 0, "creating a task clones nothing");
   assert.equal(await f.claim(), null, "a run is not leased while its repository is being prepared");
+  assert.equal(await f.claim(), null);
 
 
   f.repos.release();
@@ -122,7 +132,7 @@ test("a preparation failure fails the run on its workstream, naming the account 
   await f.db.rows(`update repos set source_path = null, remote_url = 'https://forge.example/acme/app.git' where id = 'repo_1'`);
   f.repos.failure = new Error("fatal: repository not found");
 
-  const created = await f.create();
+  const created = await f.start();
   f.repos.release();
   await f.commands.preparationSettled();
 
@@ -146,7 +156,7 @@ test("a preparation failure the forge did not cause is reported without account 
   await f.db.rows(`update repos set source_path = null, remote_url = 'https://forge.example/acme/app.git' where id = 'repo_1'`);
   const failure = async (error: Error) => {
     f.repos.failure = error;
-    const created = await f.create();
+    const created = await f.start();
     f.repos.release();
     await f.commands.preparationSettled();
     return (await runStatus(f.db, created.runId)).error;
@@ -167,7 +177,7 @@ test("a repository with nothing to clone from says to add a remote or a source p
   await f.db.rows(`update repos set source_path = null where id = 'repo_1'`);
   f.repos.failure = new Error("No remote URL or local source path to clone from");
 
-  const created = await f.create();
+  const created = await f.start();
   f.repos.release();
   await f.commands.preparationSettled();
 
@@ -179,8 +189,9 @@ test("a repository with nothing to clone from says to add a remote or a source p
 
 test("a restart re-prepares a workstream left mid-preparation, or fails its run", async (t) => {
   const f = await fixture(t);
-  const first = await f.create();
-  const second = await f.create();
+  const first = await f.start();
+  const second = await f.start();
+  const unclaimed = await f.create();
 
   // The first process never finishes; a new one starts over the same database.
   const restarted = new CommandService(f.db, f.store, new RepoManager(path.join(f.root, "data")), {} as AppUpdater);
@@ -190,10 +201,12 @@ test("a restart re-prepares a workstream left mid-preparation, or fails its run"
     assert.equal(await ready(f.db, created.workstreamId), true);
     assert.equal((await runStatus(f.db, created.runId)).status, "queued");
   }
+  assert.equal(await ready(f.db, unclaimed.workstreamId), false, "a workstream no runtime has claimed may yet live on its forge");
 
-  const third = await f.create();
+  // As a runtime that needs the mirror left it when it claimed the run before the restart.
+  const third = unclaimed;
+  await f.db.rows(`update workstreams set workspace_mode = 'mirror', base_branch = 'missing' where id = $1`, [third.workstreamId]);
   await f.db.rows(`update repos set source_path = null, remote_url = $1 where id = 'repo_1'`, [path.join(f.root, "gone")]);
-  await f.db.rows(`update workstreams set base_branch = 'missing' where id = $1`, [third.workstreamId]);
   await restarted.preparePending();
   await restarted.preparationSettled();
   const failed = await runStatus(f.db, third.runId);

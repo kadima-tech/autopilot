@@ -62,12 +62,36 @@ export function baseRefFor(remoteUrl: string | null | undefined, baseBranch: str
   return remoteUrl?.trim() ? `refs/remotes/origin/${baseBranch}` : `refs/heads/${baseBranch}`;
 }
 
-export interface DiffResult {
-  patch: string;
+export interface DiffStat {
   files: number;
   additions: number;
   deletions: number;
 }
+
+export interface DiffResult extends DiffStat {
+  patch: string;
+}
+
+function parseShortstat(shortstat: string): DiffStat {
+  return {
+    files: Number(/(\d+) files? changed/.exec(shortstat)?.[1] ?? 0),
+    additions: Number(/(\d+) insertions?/.exec(shortstat)?.[1] ?? 0),
+    deletions: Number(/(\d+) deletions?/.exec(shortstat)?.[1] ?? 0),
+  };
+}
+
+/**
+ * Keeps git inside a 512 MB control plane: one pack thread, and caps on the
+ * delta window, the delta caches and how much pack data is mapped at once.
+ */
+const MIRROR_MEMORY_LIMITS: ReadonlyArray<readonly [string, string]> = [
+  ["pack.threads", "1"],
+  ["pack.windowMemory", "64m"],
+  ["pack.deltaCacheSize", "32m"],
+  ["core.packedGitLimit", "128m"],
+  ["core.packedGitWindowSize", "16m"],
+  ["core.deltaBaseCacheLimit", "32m"],
+];
 
 /**
  * C7 — worktree-centric workspace model.
@@ -193,6 +217,7 @@ export class RepoManager {
     // gc.log there, so the platform keeps maintenance for itself.
     await git(["-C", repoPath, "config", "gc.auto", "0"]);
     await git(["-C", repoPath, "config", "maintenance.auto", "false"]);
+    for (const [key, value] of MIRROR_MEMORY_LIMITS) await git(["-C", repoPath, "config", key, value]);
   }
 
   async hasRef(repoPath: string, ref: string): Promise<boolean> {
@@ -417,11 +442,12 @@ export class RepoManager {
 
   async diff(repoPath: string, base: string, head: string): Promise<DiffResult> {
     const patch = await git(["-C", repoPath, "diff", "--no-color", `${base}..${head}`]);
-    const shortstat = await git(["-C", repoPath, "diff", "--shortstat", `${base}..${head}`]).catch(() => "");
-    const files = Number(/(\d+) files? changed/.exec(shortstat)?.[1] ?? 0);
-    const additions = Number(/(\d+) insertions?/.exec(shortstat)?.[1] ?? 0);
-    const deletions = Number(/(\d+) deletions?/.exec(shortstat)?.[1] ?? 0);
-    return { patch, files, additions, deletions };
+    return { patch, ...(await this.diffStat(repoPath, base, head).catch(() => parseShortstat(""))) };
+  }
+
+  /** The counts of `diff` without building the patch, which for a large change is most of its memory. */
+  async diffStat(repoPath: string, base: string, head: string): Promise<DiffStat> {
+    return parseShortstat(await git(["-C", repoPath, "diff", "--shortstat", `${base}..${head}`]));
   }
 
   /**
@@ -433,10 +459,7 @@ export class RepoManager {
   async diffWorktree(worktreePath: string, base: string): Promise<DiffResult> {
     const patch = await git(["-C", worktreePath, "diff", "--no-color", base]);
     const shortstat = await git(["-C", worktreePath, "diff", "--shortstat", base]).catch(() => "");
-    const files = Number(/(\d+) files? changed/.exec(shortstat)?.[1] ?? 0);
-    const additions = Number(/(\d+) insertions?/.exec(shortstat)?.[1] ?? 0);
-    const deletions = Number(/(\d+) deletions?/.exec(shortstat)?.[1] ?? 0);
-    return { patch, files, additions, deletions };
+    return { patch, ...parseShortstat(shortstat) };
   }
 
   async diffNumstatWorktree(
