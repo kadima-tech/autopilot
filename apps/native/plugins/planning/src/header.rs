@@ -1,12 +1,12 @@
 //! The Planning screen's header: the project and conversation pickers, the
-//! autonomy policy and the tabs, and the note when there is no conversation.
+//! and the tabs, and the note when there is no conversation.
 
-use super::{Busy, PlanningScreen};
+use super::PlanningScreen;
 use autopilot_kit::screen::{header, ScreenEvent};
-use autopilot_shared::planning::{PlanningTab, AUTONOMY};
+use autopilot_shared::planning::PlanningTab;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Button, EmptyNote, Segmented, Tabs, Tag};
+use autopilot_ui::{Button, EmptyNote, Tabs, Tag};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Focusable, SharedString};
 
 impl PlanningScreen {
@@ -57,25 +57,9 @@ impl PlanningScreen {
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_context(cx)))
             .into_any_element(),
         );
-        let autonomy = self.overview.as_ref().and_then(|o| o.autonomy());
-        let saving = self.busy == Some(Busy::Autonomy);
         let sub = div()
             .child(Tag::new(kind))
             .child(self.project_name())
-            .when(is_pm && self.overview.is_some(), |el| {
-                let selected = AUTONOMY.iter().position(|(key, _)| Some(*key) == autonomy);
-                let mut policy = Segmented::new("planning-autonomy")
-                    .items(AUTONOMY.iter().map(|(_, label)| *label))
-                    .on_select(cx.listener(|this, ix: &usize, _, cx| {
-                        if let Some((key, _)) = AUTONOMY.get(*ix) {
-                            this.set_autonomy(key, cx);
-                        }
-                    }));
-                if let Some(ix) = selected {
-                    policy = policy.selected(ix);
-                }
-                el.child(policy).when(saving, |el| el.child("Saving…"))
-            })
             .when_some(breakout.as_ref(), |el, b| {
                 el.child(format!(
                     "Linked from {}",

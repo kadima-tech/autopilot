@@ -2,7 +2,7 @@
 //! items, the composer and a widget registry, over any [`ChatSource`].
 
 use crate::clock::ActivityClock;
-use crate::composer::{Composer, ComposerFocus, ComposerImages, VoiceControl, STOP_KEY};
+use crate::composer::{Composer, ComposerFocus, ComposerImages, PolicyControl, VoiceControl, STOP_KEY};
 use crate::keymap::{has_content, Phase, Rules};
 use crate::pending::{Editing, PendingTray};
 use crate::registry::{ChatActions, WidgetCx, WidgetRegistry};
@@ -86,6 +86,8 @@ pub struct ChatView<S: ChatSource> {
     pending_input: Entity<TextInput>,
     /// Press-to-talk and spoken replies, on chats that turn them on.
     voice: Option<Session>,
+    /// A policy switch the host owns, shown in the composer.
+    policy: Option<PolicyControl>,
 }
 
 /// The write key for storing a value; one protected reply at a time.
@@ -181,6 +183,7 @@ impl<S: ChatSource> ChatView<S> {
             pending_edit: None,
             pending_input,
             voice: None,
+            policy: None,
         };
         view.source_changed(cx);
         view
@@ -192,6 +195,11 @@ impl<S: ChatSource> ChatView<S> {
 
     pub fn focus_composer(&self, window: &mut Window, cx: &App) {
         window.focus(&self.input.focus_handle(cx));
+    }
+
+    pub fn set_policy(&mut self, policy: Option<PolicyControl>, cx: &mut Context<Self>) {
+        self.policy = policy;
+        cx.notify();
     }
 
     pub fn set_transcript(&mut self, transcript: Transcript, cx: &mut Context<Self>) {
@@ -1090,7 +1098,8 @@ impl<S: ChatSource> Render for ChatView<S> {
         .voice(self.voice_control(cx))
         .locked_text(placeholder)
         .blocked(blocked)
-        .advisory(advisory);
+        .advisory(advisory)
+        .policy(self.policy.clone());
         let approve_state = self.source.read(cx).auto_approve(cx);
         let approve_source = self.source.clone();
         composer = composer.auto_approve(approve_state, move |on, _, cx| {

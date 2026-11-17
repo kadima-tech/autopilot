@@ -34,5 +34,6 @@ pub use clock::ActivityClock;
 pub use keymap::{Phase, Rules, SendMode};
 pub use registry::{entry_kind, kinds, ChatActions, ChatWidget, WidgetCx, WidgetRegistry};
 pub use source::{ChatSource, ChatViewModel, HarnessChoice};
+pub use composer::PolicyControl;
 pub use view::{chat_view, ChatView, Transcript};
 pub use write::{decide_key, Outcome, WriteState};

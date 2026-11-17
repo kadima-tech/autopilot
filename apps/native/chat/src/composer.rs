@@ -14,7 +14,7 @@ use autopilot_ui::attachments::{ATTACH_LABEL, DROP_HINT};
 use autopilot_ui::harness_picker::{self, HarnessPicker};
 use autopilot_ui::text_input::Paste;
 use autopilot_ui::theme::{color, text, theme, translucent};
-use autopilot_ui::{Button, Checkbox, TextInput};
+use autopilot_ui::{Button, Checkbox, ChoiceBuilder, Segmented, TextInput};
 use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, Entity, ExternalPaths, FocusHandle,
     Focusable, Pixels, SharedString, Window,
@@ -27,6 +27,7 @@ type Stop = Rc<dyn Fn(&mut Window, &mut App)>;
 type PickInstance = Rc<dyn Fn(InstanceChoice, &mut Window, &mut App)>;
 type PickModel = Rc<dyn Fn(String, &mut Window, &mut App)>;
 type ToggleApprove = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+type SelectPolicy = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type DropFiles = Rc<dyn Fn(Vec<PathBuf>, &mut Window, &mut App)>;
 type VoiceCall = Rc<dyn Fn(&mut Window, &mut App)>;
 type TakePaste = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
@@ -45,6 +46,16 @@ pub struct ComposerImages {
     pub on_pick: Stop,
     pub on_drop: DropFiles,
     pub on_paste: TakePaste,
+}
+
+/// A switch between a few named policies, shown in the composer's bottom row
+/// (Planning's autonomy: Review changes, Manage board, Delegate within
+/// limits). `selected` is `None` until the saved value is known.
+#[derive(Clone)]
+pub struct PolicyControl {
+    pub labels: Vec<SharedString>,
+    pub selected: Option<usize>,
+    pub on_select: SelectPolicy,
 }
 
 pub const STOP_KEY: &str = "stop";
@@ -124,6 +135,7 @@ pub struct Composer {
     locked: SharedString,
     harness: Option<HarnessControl>,
     auto_approve: Option<(bool, ToggleApprove)>,
+    policy: Option<PolicyControl>,
     images: Option<ComposerImages>,
     voice: Option<VoiceControl>,
     focus: ComposerFocus,
@@ -158,6 +170,7 @@ impl Composer {
             locked: SharedString::default(),
             harness: None,
             auto_approve: None,
+            policy: None,
             images: None,
             voice: None,
             focus,
@@ -208,6 +221,12 @@ impl Composer {
         on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.auto_approve = state.map(|on| (on, Rc::new(on_toggle) as ToggleApprove));
+        self
+    }
+
+    /// A policy switch beside the picker; `None` hides it.
+    pub fn policy(mut self, policy: Option<PolicyControl>) -> Self {
+        self.policy = policy;
         self
     }
 
@@ -379,6 +398,17 @@ impl RenderOnce for Composer {
                 .on_toggle(move |checked: &bool, window, cx| toggle(*checked, window, cx))
         });
 
+        let policy = self.policy.map(|control| {
+            let select = control.on_select;
+            let mut segmented = Segmented::new("chat-policy")
+                .items(control.labels)
+                .on_select(move |ix: &usize, window, cx| select(*ix, window, cx));
+            if let Some(ix) = control.selected {
+                segmented = segmented.selected(ix);
+            }
+            segmented
+        });
+
         let speak = voice.as_ref().map(|control| {
             let toggle = control.on_speak.clone();
             Checkbox::new("chat-speak-replies", voice::SPEAK_LABEL)
@@ -539,6 +569,7 @@ impl RenderOnce for Composer {
                             .flex_wrap()
                             .gap(px(12.))
                             .children(selector)
+                            .children(policy)
                             .children(approve)
                             .children(speak),
                     )
