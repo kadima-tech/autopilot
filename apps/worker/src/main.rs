@@ -103,6 +103,22 @@ async fn harnesses(as_json: bool) -> i32 {
     0
 }
 
+/// Ctrl-C, or SIGTERM from a supervisor (Docker, launchd, systemd).
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
 async fn serve() -> i32 {
     if let Err(err) = registry::load() {
         log(&format!("could not load the harness plugins: {err:#}"));
@@ -134,7 +150,7 @@ async fn serve() -> i32 {
 
     let stopping = shared.clone();
     tokio::spawn(async move {
-        let _ = tokio::signal::ctrl_c().await;
+        stop_signal().await;
         for run in stopping.active.lock().unwrap_or_else(|p| p.into_inner()).values() {
             run.cancel.cancel();
         }

@@ -36,7 +36,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm --filter @autopilot/contracts test
-      - run: pnpm --filter @autopilot/runtime-agent test
       - run: pnpm --filter "./plugins/*" test
 
   # The Rust port of the contracts, held to the TypeScript by the generated
@@ -53,6 +52,23 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p autopilot-contracts
       - run: cargo clippy -p autopilot-contracts -p autopilot-contracts-derive --all-targets -- -D warnings
+
+  # The Rust worker: its kit, the harness plugins' worker halves and the OS
+  # layer it shares with the native app. The Codex app-server bridge test
+  # drives a fake app-server with Node.
+  worker-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p 'autopilot-worker*' -p autopilot-platform
+      - run: cargo clippy -p 'autopilot-worker*' -p autopilot-platform --all-targets -- -D warnings
 
   # The API suite is most of the test time; Node's own sharding splits its
   # files across runners.
@@ -114,7 +130,7 @@ jobs:
 
   publish:
     if: github.event_name != 'pull_request'
-    needs: [check, api-tests, smoke]
+    needs: [check, contracts-rust, worker-rust, api-tests, smoke]
     runs-on: ubuntu-latest
     # Publishes run one at a time per ref; a newer commit's publish replaces a
     # waiting older one, so `latest` always ends on the newest commit.
