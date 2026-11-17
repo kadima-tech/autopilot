@@ -1,15 +1,18 @@
 //! The transcript: entries oldest first, each with its local time, a "Load
 //! older" control while history remains, and stick-to-bottom scrolling.
 
+use crate::clock::{Clock, Face};
 use crate::registry::WidgetCx;
 use crate::source::ChatViewModel;
-use autopilot_shared::chat::{transcript_items, ChatEntry, TranscriptItem, TurnPhase};
-use autopilot_shared::present;
+use autopilot_shared::chat::{
+    transcript_items, ChatEntry, StatusFacts, StatusKind, StatusLine, TranscriptItem,
+};
+use autopilot_shared::present::{self, now_seconds};
 use autopilot_ui::theme::{color, text, theme, MONO_FONT};
-use autopilot_ui::{Button, Collapsible, CountTone, DotTone, EmptyNote, StatusDot};
+use autopilot_ui::{Button, Collapsible, CountTone, DotTone, Ring, StatusDot};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, Pixels, Point, ScrollHandle,
-    SharedString, Size, Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, Pixels,
+    Point, ScrollHandle, SharedString, Size, Window,
 };
 use std::rc::Rc;
 
@@ -22,26 +25,115 @@ pub fn at_bottom(offset: Point<Pixels>, max: Size<Pixels>) -> bool {
     -offset.y >= max.height - px(FOLLOW_SLACK)
 }
 
-pub type LoadOlder = Rc<dyn Fn(&mut Window, &mut App)>;
+/// A read the transcript asks its source for: an older page, or the newest
+/// page again.
+pub type Reader = Rc<dyn Fn(&mut Window, &mut App)>;
+
+pub struct Reads {
+    pub older: Reader,
+    pub newest: Reader,
+}
+
+/// The status line as a clock: its wording follows the time while a turn
+/// runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusFace(pub StatusFacts);
+
+impl Face for StatusFace {
+    fn live(&self) -> bool {
+        self.0.ticks()
+    }
+
+    fn render(&self, now: i64) -> AnyElement {
+        status_line(&self.0.line(now)).into_any_element()
+    }
+}
+
+pub type StatusClock = Clock<StatusFace>;
+
+/// The ring and label, the mono clock beside them, and the detail under.
+fn status_line(line: &StatusLine) -> gpui::Div {
+    let base = theme().base;
+    let small = |el: gpui::Div| el.text_size(text::control()).text_color(color(base.dim));
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .line_height(px(23.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .child(Ring::new(line.running))
+                .child(
+                    div()
+                        .ml(px(9.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(color(base.text))
+                        .child(line.label),
+                )
+                .when(!line.clock.is_empty(), |el| {
+                    el.child(
+                        small(div())
+                            .ml(px(12.))
+                            .font_family(MONO_FONT)
+                            .child(line.clock.clone()),
+                    )
+                }),
+        )
+        .child(small(div()).pl(px(21.)).child(line.detail.clone()))
+}
+
+/// A transcript with nothing in it: the status line says whether it is
+/// empty, still loading, or could not be read, and offers the read again.
+fn empty_state(model: &ChatViewModel, reload: Reader) -> AnyElement {
+    let kind = if model.loading {
+        StatusKind::Loading
+    } else if model.error.is_some() {
+        StatusKind::HistoryError
+    } else {
+        StatusKind::Empty
+    };
+    let cause = model.error.clone().filter(|_| kind == StatusKind::HistoryError);
+    div()
+        .flex_1()
+        .min_h_0()
+        .px(px(20.))
+        .py(px(12.))
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(8.))
+        .child(status_line(&StatusFacts::bare(kind).line(now_seconds())))
+        .when_some(cause, |el, cause| {
+            el.child(
+                div()
+                    .pl(px(21.))
+                    .text_size(text::control())
+                    .text_color(color(theme().base.faint))
+                    .child(cause),
+            )
+            .child(
+                Button::new("retry-history", "Retry history")
+                    .on_click(move |_: &ClickEvent, window, cx| reload(window, cx)),
+            )
+        })
+        .into_any_element()
+}
 
 pub fn render(
     model: &ChatViewModel,
     ctx: &WidgetCx,
     scroll: &ScrollHandle,
-    load_older: LoadOlder,
+    status: Option<&Entity<StatusClock>>,
+    reads: Reads,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     if model.entries.is_empty() {
-        let text = if model.loading {
-            "Loading activity…".to_owned()
-        } else if let Some(error) = &model.error {
-            format!("Could not load activity: {error}")
-        } else {
-            "No activity yet.".to_owned()
-        };
-        return EmptyNote::new(text).into_any_element();
+        return empty_state(model, reads.newest);
     }
+    let load_older = reads.older;
     let older = model.has_older.then(|| {
         div().flex().justify_center().py(px(6.)).child(
             Button::new("load-older", "Load older events")
@@ -79,8 +171,15 @@ pub fn render(
                     }
                 }),
         )
-        .children(turn_status_row(model, ctx))
-        .children(refresh_row(model.refreshing, model.error.as_deref()).map(|note| row("", note)))
+        .children(status.map(|status| row("", status.clone().into_any_element())))
+        .children(
+            // The status line already says a cached transcript is being restored.
+            refresh_row(
+                model.refreshing && status.is_none(),
+                model.error.as_deref(),
+            )
+            .map(|note| row("", note)),
+        )
         .children(model.turn_error.clone().map(|error| {
             row(
                 "",
@@ -115,56 +214,6 @@ pub fn refresh_row(refreshing: bool, error: Option<&str>) -> Option<AnyElement> 
             .child(text)
             .into_any_element(),
     )
-}
-
-/// Key of the turn status's clock in the chat view's clocks.
-pub const STATUS_CLOCK: &str = "turn-status";
-
-fn phase_tone(phase: TurnPhase) -> DotTone {
-    match phase {
-        TurnPhase::Queued => DotTone::Idle,
-        TurnPhase::Working => DotTone::Live,
-        TurnPhase::Waiting => DotTone::Warning,
-        TurnPhase::Completed => DotTone::Accent,
-        TurnPhase::Failed => DotTone::Error,
-        TurnPhase::Interrupted => DotTone::Warning,
-    }
-}
-
-/// One row under the transcript: the state of the latest turn, what it did
-/// last, and how long it has run (or ran). Live states say why when the
-/// control plane does; a stopped turn never shows a live clock.
-fn turn_status_row(model: &ChatViewModel, ctx: &WidgetCx) -> Option<AnyElement> {
-    let status = model.turn_status.as_ref()?;
-    let phase = status.phase;
-    let label = match (&model.status, phase) {
-        (Some(line), TurnPhase::Queued | TurnPhase::Working) => line.clone(),
-        _ => phase.label().to_owned(),
-    };
-    let faint = color(theme().base.faint);
-    let body = div()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .text_size(text::control())
-        .text_color(color(theme().base.dim))
-        .child(StatusDot::new(phase_tone(phase)))
-        .child(label)
-        .children(ctx.clocks.get(STATUS_CLOCK).cloned())
-        .children(
-            status
-                .recent
-                .clone()
-                .filter(|_| phase != TurnPhase::Failed)
-                .map(|recent| {
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_color(faint)
-                        .child(format!("· {recent}"))
-                }),
-        );
-    Some(row("", body.into_any_element()))
 }
 
 /// A folded run of PM reports that ask for a decision: one row with the

@@ -9,9 +9,12 @@
 //! The control plane projects every chat's entries (`/api/chat/:surface/:id`),
 //! so there is no projector here.
 
+pub mod activity;
 pub mod config;
+pub mod labels;
 pub mod pending;
 pub mod status;
+pub mod tool;
 pub mod workstream;
 
 use crate::de;
@@ -25,7 +28,10 @@ pub use config::{
 };
 pub use pending::{held_line, Delivery, DeliveryMode, PendingAction, PendingMessage};
 pub use autopilot_contracts::chat::latest_thinking_line;
-pub use status::{turn_status, TurnPhase, TurnStatus};
+pub use activity::{activity_failed, group_title, running_calls};
+pub use labels::RoleLabels;
+pub use status::{turn_status, StatusFacts, StatusKind, StatusLine, TurnPhase, TurnStatus};
+pub use tool::{ToolBody, ToolCall, ToolContent, ToolMeta};
 pub use workstream::workstream_composer;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -185,13 +185,17 @@ take every colour from `theme`. No colour literal lives outside `theme.rs`.
 |---|---|
 | `theme` | `theme()`: the shared tokens plus the state tints and component colours `styles.css` spells per rule (error, attention, button variants, code, diff); `text::*` type scale; `Theme::pill`, `Theme::tone` |
 | `button` | `Button` (plain / primary / danger; disabled; pending with `label…` or a custom pending label; `explains_when_disabled`; a `trailing` element such as a `Count`), `pending_label` |
-| `badge` | `Pill` (status colours), `Tag`, `Count` (neutral / attention / warning), `Keycap`, `mono` |
+| `badge` | `Pill` (status colours), `Tag`, `Count` (neutral / attention / warning), `Keycap`, `mono`, `role_label` (the speaker above a message) |
 | `status_dot` | `StatusDot` (live / idle / warning / error / accent); `DotTone::from(present::Tone)`, the one mapping every dot goes through (rules return a `Tone`) |
 | `banner` | `Banner::error` / `Banner::neutral` / `Banner::warning`, optional trailing action |
 | `empty_note` | `EmptyNote` (pane) and `.compact()` (inside a group) |
 | `panel` | `Panel`: a `Styled` + `ParentElement` flex column on `Surface::{Panel, Raised, Well}` |
 | `choice` | `Tabs` (underlined strip) and `Segmented`, sharing the `ChoiceBuilder` trait (`item`, `items`, `count`, `selected`, `on_select`) |
 | `collapsible` | `Collapsible`: group head with chevron, label, count and trailing slot; body while open; `on_toggle` |
+| `disclosure` | `Disclosure`: a quiet summary line with a ▶/▼ marker that opens into its children (a tab stop; Enter or Space toggles; no marker without `on_toggle`), and `nested(child)`, one level of the tree behind a hairline rule. The transcript's activity tree |
+| `code_block` | `code_block(text)`: a bordered `--panel` block of wrapping mono text, and `code_frame()`, the frame alone for rows such as a diff |
+| `diff` | `diff_row(parsed, ix)` and `DIFF_ROW_HEIGHT`: one row of a `present::parse_patch` diff. The Changes tab and an edit in the transcript draw the same rows |
+| `ring` | `Ring::new(running)`: the status line's 12px ring, round and accent while running, square and dim otherwise |
 | `list` | `SelectableList` (virtualised `uniform_list` with selection chrome, click and ↓/j ↑/k), the `SelectNext` / `SelectPrevious` actions, `bindings(context)` and the pure `step` |
 | `text_input` | `TextInput`, the field entity (IME, selection, clipboard; Enter / ⌘Enter emit `InputEvent::Submit`, never while an IME composition is open). `.multiline(rows)` wraps, grows to `rows`, then scrolls; Shift+Enter inserts a newline and ↑/↓ move between rows. `.min_rows(n)` starts it taller, `.max_len(n)` caps it at n UTF-16 units like `maxLength`. `.secret()` masks the content (one `*` per byte, so offsets stay aligned) and refuses copy and cut |
 | `markdown` | `markdown::render(text, id, &LinkHandler)`; the host decides what a link click does. `LinkHandler::new(open_url).with_tasks(directory, open_task)` resolves task references as they are laid out |
@@ -233,13 +237,32 @@ things; the chat owns everything else:
   entries by `prompt` / `answer` / `line` / `thinking` / `activity`. Anything
   without a widget gets the fallback (its event type, faint mono), so a new
   kind never vanishes. `widgets::builtins()` covers prompt, answer, line,
-  thinking, activity group (collapsible, nested entries rendered through the
-  registry), approval (Approve / Deny through `decide`), run status (with a
-  completed run's screenshots), image, diff summary and the agent's stream
-  (`widgets/agent_stream.rs`: tool call, progress, commit, test; plus the
-  file-changed row), so an activity group expands the same way on every
-  surface. A feature adds its own on top: `builtins().with(…)` (engineering:
-  pull request and attention, in `autopilot_kit::widgets`).
+  thinking, the activity tree, approval (Approve / Deny through `decide`),
+  run status (with a completed run's screenshots), image, diff summary and
+  the rest of the agent's stream (`widgets/agent_stream.rs`: progress,
+  commit, test; plus the file-changed row), so an activity group expands the
+  same way on every surface. A feature adds its own on top:
+  `builtins().with(…)` (engineering: pull request and attention, in
+  `autopilot_kit::widgets`).
+- **The activity tree.** `widgets/activity.rs` draws a burst as a tray
+  holding one `Disclosure` whose header is `chat::group_title` and whose
+  children are the burst's entries, each `nested` one level down.
+  `widgets/tool.rs` draws a `tool.call` entry from `chat::ToolCall`
+  (`shared/src/chat/tool.rs`), a reader over the `ToolCallView` the server
+  projects: `title`, `meta(running)` and `body(running)` decide the row, so
+  the three `content` cases cannot be confused. `recorded` opens into the
+  command and output, the numbered read excerpt (`excerpt`) or the edit's
+  diff (`autopilot_ui::diff_row`); `missing` opens into the "not recorded"
+  sentence; `withheld` never opens. `clip` bounds every block (`PREVIEW`,
+  `FULL`, `DIFF_ROWS`), so a 64,000-character output lays out at most 20
+  lines until its "Output" row is opened. A `started` call in a live burst
+  (`chat::running_calls`) gets a clock and reads `running`. Open rows are
+  keys in `ChatView`'s expanded set: the entry key, plus `<key>:output` and
+  `<key>:context` for the rows inside a call; `ChatView::expand` opens rows
+  from code.
+- **Role labels.** `chat::RoleLabels::of(entries)` says which entries carry
+  `YOU · CURRENT REQUEST`, `YOU` or `ASSISTANT`; the prompt and answer
+  widgets read it from `WidgetCx::labels`.
 - **A view.** `ChatView<S>` composes the timeline (local clocks, Load older,
   stick-to-bottom), the pinned items (attention cards, actionable only there)
   and the `Composer`, and tracks the one write in flight (`WriteState`).
@@ -292,9 +315,16 @@ the shared `HarnessCatalog` and the project's policy (`ChatBackend::project_id`)
 Until the user picks, the picker shows the instance and model of the last turn
 (`ChatTurnState.profileId`) and nothing is sent. A surface that keeps its
 harness says why (`ChatBackend::fixed_harness`), and the picker then shows the
-last turn's harness disabled. The source also derives the row under the
-transcript (`turn_status`: Queued, Working with its clock, Waiting for you,
-Completed, Failed, Interrupted) from the page's turn, for every surface.
+last turn's harness disabled. The source also derives `turn_status` (the
+phase, the latest activity, the first entry's time, the newest evidence and
+the retained duration) from the page's turn, for every surface. `ChatView`
+turns it into `StatusFacts` with the read state (a cached page is Restoring;
+a failed read during a live turn is Status unavailable) and keeps it in a
+`Clock<StatusFace>`, the same self-ticking entity as an activity's elapsed
+time, so the status line's clock and "last evidence Ns ago" advance without
+rebuilding the transcript. `StatusFacts::line(now)` holds every state's
+wording. An empty transcript shows the same line as Empty, Loading or
+History error, the last with "Retry history" (`ChatSource::reload`).
 
 Engineering's backend is `WorkstreamBackend` (`plugins/engineering/src/backend.rs`).
 The screen hands it each newer copy of the workstream, and `extras` reads that
@@ -800,6 +830,8 @@ pnpm native:build          # cargo build apps/native (debug)
 pnpm native:test           # autopilot-shared unit tests
 pnpm native:clippy
 cargo run -p autopilot-ui --example gallery   # in apps/native: every UI component
+# One turn with its activity tree open, no server; --state all|queued|completed|error|…
+cargo run -p autopilot-chat --example transcript -- --capture /abs/shot.png
 pnpm native:run -- --api http://127.0.0.1:3001 [--screen planning|design] [--workstream ws_…] [--tab changes]
 
 # Against a remote or token-protected control plane, with the token in the

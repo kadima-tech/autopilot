@@ -8,7 +8,9 @@
 
 use crate::clock::ActivityClock;
 use crate::write::WriteState;
-use autopilot_shared::chat::{ChatEntry, ChatEntryKind, ChatRole, ConfigurationRequestView};
+use autopilot_shared::chat::{
+    ChatEntry, ChatEntryKind, ChatRole, ConfigurationRequestView, RoleLabels,
+};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_ui::markdown::LinkHandler;
 use gpui::{AnyElement, App, Entity, Window};
@@ -75,9 +77,11 @@ pub struct WidgetCx<'a> {
     /// Rendering in the pinned area above the composer, where actionable
     /// items take their full card; the transcript keeps a one-line record.
     pub pinned: bool,
-    /// Live elapsed-time rows, one per activity entry, owned by the chat view
+    /// Live elapsed times, one per activity entry and running tool call, owned by the chat view
     /// so a tick repaints only that row.
     pub clocks: &'a HashMap<String, Entity<ActivityClock>>,
+    /// Which entries carry a speaker label, and which.
+    pub labels: &'a RoleLabels,
 }
 
 impl WidgetCx<'_> {

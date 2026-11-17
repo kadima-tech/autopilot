@@ -12,9 +12,11 @@ mod diff;
 pub mod images;
 mod message;
 mod run_status;
+mod tool;
 
 pub use activity::Activity;
-pub use agent_stream::{GitCommit, RunProgress, TestResult, ToolCall};
+pub use agent_stream::{GitCommit, RunProgress, TestResult};
+pub use tool::ToolCallRow;
 pub use approval::{Approval, ALWAYS_ALLOW, APPROVE, AUTO_APPROVE, DENY};
 pub use card::AttentionCard;
 pub use config::ConfigurationRequest;
@@ -27,7 +29,7 @@ use crate::registry::{ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::present::Tone;
 use autopilot_ui::mono;
-use autopilot_ui::theme::{color, text, theme};
+use autopilot_ui::theme::{color, text, theme, MONO_FONT};
 use gpui::{div, prelude::*, AnyElement, App, SharedString, Window};
 
 /// The registry with every built-in widget and the fallback.
@@ -44,7 +46,7 @@ pub fn builtins() -> WidgetRegistry {
         .with(Image)
         .with(DiffSummary::diff())
         .with(DiffSummary::file_changed())
-        .with(ToolCall)
+        .with(ToolCallRow)
         .with(RunProgress)
         .with(GitCommit)
         .with(TestResult)
@@ -84,11 +86,25 @@ pub fn tone_line(tone: Tone) -> gpui::Div {
 
 /// Faint trailing detail on a [`tone_line`], cut to one line.
 pub fn detail(text: impl Into<SharedString>) -> gpui::Div {
+    summary_text(text).text_color(color(theme().base.faint))
+}
+
+/// A disclosure row's title, cut to one line.
+pub fn summary_text(text: impl Into<SharedString>) -> gpui::Div {
     div()
         .min_w_0()
         .overflow_hidden()
         .whitespace_nowrap()
         .text_ellipsis()
-        .text_color(color(theme().base.faint))
         .child(text.into())
+}
+
+/// The mono, dim time and facts after a row's title: `8s · exit 0`.
+pub fn meta(content: impl IntoElement) -> gpui::Div {
+    div()
+        .flex_none()
+        .font_family(MONO_FONT)
+        .text_size(text::control())
+        .text_color(color(theme().base.dim))
+        .child(content)
 }

@@ -57,6 +57,7 @@ pub struct Button {
     tip: Option<SharedString>,
     focus: Option<FocusHandle>,
     tab_index: Option<isize>,
+    accent: bool,
 }
 
 impl Button {
@@ -75,6 +76,7 @@ impl Button {
             tip: None,
             focus: None,
             tab_index: None,
+            accent: false,
         }
     }
 
@@ -133,6 +135,12 @@ impl Button {
         self
     }
 
+    /// Accent-coloured label on the plain button: a jump, not a command.
+    pub fn accent(mut self) -> Self {
+        self.accent = true;
+        self
+    }
+
     /// Make the button a keyboard tab stop with a visible focus ring.
     pub fn focus_handle(mut self, handle: FocusHandle, tab_index: isize) -> Self {
         self.focus = Some(handle);
@@ -171,7 +179,11 @@ impl RenderOnce for Button {
             .border_1()
             .border_color(color(colors.border))
             .bg(color(colors.bg))
-            .text_color(color(colors.fg))
+            .text_color(color(if self.accent {
+                theme().base.accent
+            } else {
+                colors.fg
+            }))
             .text_size(text::control())
             .font_weight(if self.variant == ButtonVariant::Primary {
                 FontWeight::SEMIBOLD

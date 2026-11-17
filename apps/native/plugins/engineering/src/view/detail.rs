@@ -10,18 +10,16 @@ use autopilot_chat::{ApiChatSource, ChatView};
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
 use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, Workstream};
 use autopilot_shared::memory::WorkerMemoryContext;
-use autopilot_shared::present::{self, parse_patch, DiffLineKind, ParsedDiff};
+use autopilot_shared::present::{self, parse_patch, ParsedDiff};
 use autopilot_ui::prelude::*;
-use autopilot_ui::theme::{color, theme, MONO_FONT};
-use autopilot_ui::{mono, Banner, Button, ButtonVariant, EmptyNote, Pill, Tabs};
+use autopilot_ui::theme::{color, theme};
+use autopilot_ui::{diff_row, mono, Banner, Button, ButtonVariant, EmptyNote, Pill, Tabs};
 use gpui::{
     div, prelude::*, px, uniform_list, AnyElement, App, ClickEvent, Context, Entity, FontWeight,
 };
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-
-const DIFF_ROW_HEIGHT: f32 = 19.0;
 
 pub(super) enum DiffState {
     Idle,
@@ -691,84 +689,5 @@ impl EngineeringScreen {
             .child(self.render_detail_head(&ws, cx))
             .child(body)
             .into_any_element()
-    }
-}
-
-fn diff_row(parsed: &ParsedDiff, ix: usize) -> AnyElement {
-    let line = &parsed.lines[ix];
-    let number = |value: Option<u32>| value.map(|n| n.to_string()).unwrap_or_default();
-    let (base, diff) = (theme().base, theme().diff);
-    let (bg, fg, sign) = match line.kind {
-        DiffLineKind::Add => (Some(diff.add_bg), diff.add_fg, "+"),
-        DiffLineKind::Remove => (Some(diff.remove_bg), diff.remove_fg, "−"),
-        DiffLineKind::Hunk => (Some(diff.hunk_bg), base.accent, ""),
-        DiffLineKind::FileHeader => (Some(base.panel_2), base.text, ""),
-        DiffLineKind::Meta => (None, base.faint, ""),
-        DiffLineKind::Context => (None, base.dim, " "),
-    };
-    let gutter = |text: String| {
-        div()
-            .flex_none()
-            .w(px(44.))
-            .pr(px(6.))
-            .flex()
-            .justify_end()
-            .text_color(color(theme().base.faint))
-            .child(text)
-    };
-    let row = div()
-        .id(ix)
-        .w_full()
-        .h(px(DIFF_ROW_HEIGHT))
-        .flex()
-        .items_center()
-        .font_family(MONO_FONT)
-        .text_size(px(11.5))
-        .whitespace_nowrap()
-        .overflow_hidden()
-        .when_some(bg, |el, bg| el.bg(color(bg)));
-    match line.kind {
-        DiffLineKind::FileHeader => row
-            .px(px(12.))
-            .border_t_1()
-            .border_color(color(theme().base.line))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(color(fg))
-            .child(line.text.clone())
-            .when_some(
-                parsed.files.iter().find(|file| file.first_line == ix),
-                |el, file| {
-                    el.child(div().flex_1())
-                        .child(
-                            div()
-                                .pl(px(12.))
-                                .text_color(color(theme().base.green))
-                                .child(format!("+{}", file.additions)),
-                        )
-                        .child(
-                            div()
-                                .pl(px(6.))
-                                .text_color(color(theme().base.red))
-                                .child(format!("−{}", file.deletions)),
-                        )
-                },
-            )
-            .into_any_element(),
-        _ => row
-            .child(gutter(number(line.old)))
-            .child(gutter(number(line.new)))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(14.))
-                    .text_color(color(fg))
-                    .child(sign),
-            )
-            .child(
-                div()
-                    .text_color(color(fg))
-                    .child(line.text.replace('\t', "    ")),
-            )
-            .into_any_element(),
     }
 }

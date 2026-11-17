@@ -174,4 +174,7 @@ pub trait ChatSource: Sized + 'static {
     }
 
     fn load_older(&mut self, cx: &mut Context<Self>);
+
+    /// Read the newest page again after a load that failed.
+    fn reload(&mut self, _cx: &mut Context<Self>) {}
 }

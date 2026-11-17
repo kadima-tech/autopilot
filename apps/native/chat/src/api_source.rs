@@ -687,6 +687,12 @@ impl ChatSource for ApiChatSource {
         })
         .detach();
     }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        self.view.loading = self.view.entries.is_empty();
+        cx.notify();
+        self.refresh(cx);
+    }
 }
 
 #[cfg(test)]

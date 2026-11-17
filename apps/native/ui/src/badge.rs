@@ -66,6 +66,15 @@ impl RenderOnce for Tag {
     }
 }
 
+/// Who is speaking, above their message: `YOU`, `ASSISTANT`,
+/// `DESIGN AGENT · BRIEF`.
+pub fn role_label(label: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .text_size(text::small())
+        .text_color(color(theme().base.faint))
+        .child(label.into())
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CountTone {
     /// `.count`: how many items a group holds.
