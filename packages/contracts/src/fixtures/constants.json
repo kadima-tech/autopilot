@@ -655,6 +655,7 @@
   "DESIGN_DECISION_HEADING": "## Design decision",
   "DESIGN_DECISION_MAX_REASON": 2000,
   "DESIGN_DEFAULT_COUNT": 4,
+  "DESIGN_DEVIATION_RULE": "If you cannot build this design as shown, stop and report what blocks it; do not ship a design of your own in its place. In the pull request, state every difference from the design as \"Design deviations\" under Risks and follow-ups, or write \"Design deviations: none\".",
   "DESIGN_GATES": [
     {
       "id": "g1",
@@ -686,6 +687,7 @@
   "DESIGN_MAX_COUNT": 8,
   "DESIGN_MAX_QUESTIONS": 8,
   "DESIGN_MIN_COUNT": 1,
+  "DESIGN_MOCK_RULE": "The visual mock is the design the reviewer chose. Read it too and match its layout, placement, labels and states; where the written spec and the mock disagree, the mock wins.",
   "DESIGN_MODE_DEFINITIONS": [
     {
       "id": "annotated-spec",

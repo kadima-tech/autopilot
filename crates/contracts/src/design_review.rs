@@ -594,6 +594,19 @@ pub struct DesignHandoffReference {
     /// The artifact itself, sent only to a `git` transport worker.
     #[contract(optional)]
     pub body: Option<String>,
+    /// The visual the reviewer chose, when the pinned artifact is written text describing it.
+    #[contract(optional)]
+    pub mock: Option<DesignHandoffFile>,
+}
+
+/// One materialised file of a pinned design.
+#[view]
+pub struct DesignHandoffFile {
+    pub path: String,
+    #[contract(optional)]
+    pub relative_path: Option<String>,
+    #[contract(optional)]
+    pub body: Option<String>,
 }
 
 #[contract]

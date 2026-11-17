@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { Db } from "../db";
-import { buildWorkerKickoffTask } from "./design-handoff";
+import { buildWorkerKickoffTask, pinnedSpecMarker } from "./design-handoff";
 import { openMemoryDb } from "../db/testing";
 
 async function seed(db: Db): Promise<void> {
@@ -121,4 +121,69 @@ test("a version that is not the review pin is refused instead of handing over a 
     () => buildWorkerKickoffTask(db, "ptask_feature", worktree, { title: "x", objective: "y", risk: "low" }),
     /not the review's pinned version.*dver_spec.*Refusing|Re-attach the approved pinned spec/s,
   );
+});
+
+test("a ticket that kept only the marker in its text still resolves its pinned design", async (t) => {
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
+  await seed(db);
+  const worktree = await mkdtemp(path.join(os.tmpdir(), "autopilot-design-handoff-"));
+  t.after(async () => rm(worktree, { recursive: true, force: true }));
+  await db.rows(
+    `update project_tasks set objective = $1 where id = 'ptask_plain'`,
+    [`Synced from a tracker.\n\n${pinnedSpecMarker("dreview_1", "dver_spec")}`],
+  );
+
+  const task = await buildWorkerKickoffTask(db, "ptask_plain", worktree, { objective: "Build it." });
+  assert.equal(task.design?.versionId, "dver_spec");
+
+  await db.rows(`insert into projects (id, name, slug, configuration) values ('proj_2','Other','other','{}'::jsonb)`);
+  await db.rows(
+    `insert into project_tasks (id, project_id, title, objective, status, sort_order)
+     values ('ptask_other','proj_2','Elsewhere',$1,'backlog',0)`,
+    [pinnedSpecMarker("dreview_1", "dver_spec")],
+  );
+  const foreign = await buildWorkerKickoffTask(db, "ptask_other", worktree, { objective: "Build it." });
+  assert.equal(foreign.design, undefined, "a marker naming another project's review is ignored");
+});
+
+test("a written spec travels with the visual mock of the option the reviewer chose", async (t) => {
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
+  await seed(db);
+  const worktree = await mkdtemp(path.join(os.tmpdir(), "autopilot-design-handoff-"));
+  t.after(async () => rm(worktree, { recursive: true, force: true }));
+  const directions = (html: string) =>
+    JSON.stringify({
+      kind: "directions",
+      format: "markdown",
+      title: "Designs",
+      body: "",
+      options: [
+        { id: "opt_a", name: "A", summary: "Not chosen", html: "<p>other</p>" },
+        { id: "opt_b", name: "B", summary: "Chosen", html },
+      ],
+    });
+  await db.rows(
+    `insert into design_versions (id, review_id, stage, version, artifact, mode, harness, harness_reason, status)
+     values ('dver_dir1','dreview_1','directions',1,$1::jsonb,'annotated-spec','claude','test','approved'),
+            ('dver_dir2','dreview_1','directions',2,$2::jsonb,'annotated-spec','claude','test','draft')`,
+    [directions("<button>Voice</button>"), directions("<p>a later redraw</p>")],
+  );
+  await db.rows(`update design_versions set artifact = artifact || $1::jsonb where id = 'dver_spec'`, [
+    JSON.stringify({ meta: { optionId: "opt_b", directionId: "opt_b", iteration: 1 } }),
+  ]);
+
+  const task = await buildWorkerKickoffTask(db, "ptask_feature", worktree, { objective: "Build it." }, { includeBody: true });
+
+  const mock = task.design?.mock;
+  const relative = path.join(".autopilot", "design", "dreview_1", "dver_spec-v2-mock.html");
+  assert.equal(mock?.path, path.join(worktree, relative));
+  assert.equal(
+    await readFile(String(mock?.path), "utf8"),
+    "<button>Voice</button>",
+    "the version the spec was compiled from, not a later redraw",
+  );
+  assert.equal(mock?.relativePath, relative);
+  assert.equal(mock?.body, "<button>Voice</button>");
 });

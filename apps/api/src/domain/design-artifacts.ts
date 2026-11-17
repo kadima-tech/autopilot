@@ -735,108 +735,76 @@ function acceptanceCriteria(context: DesignStageContext): string {
   ].join("\n");
 }
 
-function specMarkdown(context: DesignStageContext, direction: DesignDirectionVariant): string {
-  const annotations = specAnnotations(context, direction) ?? [];
+const SPEC_VISUAL_NOTE =
+  "The chosen design is a visual mock. It is handed to the implementing agent together with this spec and is the source of truth for layout, placement, labels and states.";
+
+function impactLines(impact: DesignProposalImpact | undefined): string[] {
+  if (!impact) return [];
+  const group = (label: string, values: string[]) =>
+    values.length > 0 ? [`- **${label}:** ${values.join("; ")}`] : [];
+  const lines = [
+    ...group("Reuse", impact.reuse),
+    ...group("Change", impact.change),
+    ...group("Add", impact.add),
+    ...(impact.newPatternJustification ? [`- **Why a new pattern:** ${impact.newPatternJustification}`] : []),
+  ];
+  return lines.length > 0 ? ["## Reuse, change, add", "", ...lines, ""] : [];
+}
+
+/**
+ * The written spec for the design the reviewer chose. Everything in it comes
+ * from that option and the brief, so an implementing agent reads the feature's
+ * design and nothing else.
+ */
+function specMarkdown(
+  context: DesignStageContext,
+  direction: DesignDirectionVariant,
+  option: DesignVisualOption | undefined,
+): string {
+  const sections = extractSections(context.review.brief);
+  const problem = section(sections, "problem", "context", "why") ?? firstParagraph(context.review.brief);
+  const criteria = section(sections, "success", "acceptance", "outcome", "goal");
+  const outOfScope = section(sections, "non-goal", "not doing", "out of scope", "boundar");
+  const titled = (title: string, body: string | null | undefined) => (body?.trim() ? [`## ${title}`, "", body.trim(), ""] : []);
+  const context_ = context.review.designContext;
+  const existing = [
+    ...context_.screens.map((screen) => `- Screen: ${screen}`),
+    ...context_.patterns.map((pattern) => `- Pattern: ${pattern}`),
+    ...(context_.route ? [`- Entry: \`${context_.route}\``] : []),
+    ...(context_.evidence ? [`- Evidence: ${truncate(context_.evidence, 1200)}`] : []),
+  ];
   return [
     `# Design spec — ${context.review.title}`,
     "",
     reviewPrefix(context),
     "",
-    `**Chosen direction (G2):** ${direction.name}`,
+    `**Chosen design (G2):** ${direction.name}`,
     "",
     direction.summary,
     "",
-    "## Scope",
-    "",
-    context.review.intent === "iteration"
-      ? `Iterate on ${context.review.title} inside the existing route/components. The pinned spec is the change contract for that built surface.`
-      : `Build the ${context.review.title} surface as one feature-scoped design. The ticket that requested it is the implementation ticket; the design ticket owns the loop.`,
-    "",
-    context.review.intent === "iteration" ? "## Changes vs stays" : "## Existing patterns reused",
-    "",
-    context.review.intent === "iteration"
+    ...(option?.html ? ["## Visual", "", SPEC_VISUAL_NOTE, ""] : []),
+    ...titled("Design", option?.body),
+    ...(option?.annotations?.length
       ? [
-          "- **Changes:**",
-          contextBullets(context.review.designContext.screens, "  - The screens named in the brief."),
-          "- **Stays:**",
-          contextBullets(context.review.designContext.patterns, "  - Existing routes, permissions and keyboard paths."),
-          context.review.designContext.evidence
-            ? `- **Evidence:** ${truncate(context.review.designContext.evidence, 1200)}`
-            : "- **Evidence:** to be attached before G3.",
-        ].join("\n")
-      : [
-          contextBullets(context.review.designContext.patterns, "- Planning card, ticket detail and stage rail patterns."),
-          context.review.designContext.route
-            ? `- Entry: \`${context.review.designContext.route}\``
-            : "- Entry: the feature ticket that requested this design.",
-        ].join("\n"),
-    "",
-    "## Layout and flow",
-    "",
-    "1. **Project Design tab.** Lists reviews for the project with status, mode, pack, current stage and pending gate. Primary action: new review.",
-    "2. **Review header.** Shows project/ticket links, mode, pack, current gate and pinned spec id. No worker-start control.",
-    "3. **Stage rail.** Brief, Critique, Directions, Spec, Handoff. A stage is locked until its predecessor and gate are satisfied.",
-    "4. **Artifact panel.** Renders the selected version in its fixed format. Markdown is rendered as text; HTML runs in a sandboxed frame; image artifacts are only possible when a harness qualifies.",
-    "5. **Gate bar.** Approve or reject the pending gate with a note. G2 shows the directions and requires one choice. G3 pins the exact spec version.",
-    "6. **Ticket entry.** Starting from a ticket creates or opens a review attached to that ticket and the project.",
-    "",
-    "## Wireframe (low-fi)",
-    "",
-    "```text",
-    "+--------------------------------------------------------------+",
-    "| Project > Design                          [ New review ]     |",
-    "+---------------------+----------------------------------------+",
-    "| Reviews             | Review: <title>             G2 pending |",
-    "| - <title> G2        | Brief ✓  Critique ✓  Directions ● ...  |",
-    "| - <title> done      |----------------------------------------|",
-    "|                     | Artifact: directions v2                |",
-    "|                     | [variant cards + comparison table]     |",
-    "|                     |----------------------------------------|",
-    "|                     | Gate: choose one direction  [Approve]  |",
-    "+---------------------+----------------------------------------+",
-    "```",
-    "",
-    "## Annotations",
-    "",
-    ...annotations.map((annotation) => `- **${annotation.id} · ${annotation.target}** — ${annotation.note}`),
-    "",
-    "## States",
-    "",
-    "- **Empty:** no reviews yet; show modes and packs with availability so the first action is informed.",
-    "- **Loading:** skeleton/row placeholder; never render gate controls before versions load.",
-    "- **Blocked:** no qualified harness; show the reason and keep the review at the same stage without a version.",
-    "- **Gate rejected:** stage remains open; history records the rejection and note.",
-    "- **Handed off:** show the one implementation ticket and the pinned spec id; disable further stage runs.",
-    "- **Long content:** artifact panel scrolls independently; stage rail and gate bar stay visible.",
-    "- **Keyboard-only:** stage tabs, direction choice and gate actions are real buttons with visible focus.",
-    "",
-    "## Accessibility",
-    "",
-    "- Use a tablist for stages and `aria-selected` for the active version.",
-    "- Gate status is text, not colour alone; version status reads approved/draft.",
-    "- The HTML prototype frame is sandboxed and has an accessible title.",
-    "",
-    "## Data and API",
-    "",
-    "- `design_reviews` stores project/ticket attachment, mode, pack, current stage and pinned ids.",
-    "- `design_versions` is append-only; artifact content is never updated.",
-    "- `design_gate_decisions` records approved/rejected decisions and the chosen direction.",
-    "- Read endpoints expose capabilities, review summaries and one full review.",
-    "",
-    "## Acceptance criteria",
-    "",
-    acceptanceCriteria(context),
-    "",
-    "## Out of scope",
-    "",
-    "- Multi-reviewer approvals, comments and share links.",
-    "- Auto-implementation, worker start, Figma import/export.",
-    "- Arbitrary third-party skill installation.",
-    "",
-    "## Pin",
-    "",
-    "This spec is a draft until G3 approves it. G3 sets `pinned_spec_version_id`; handoff and the implementation ticket must use that exact version, not a later draft.",
-  ].join("\n");
+          "## Annotations",
+          "",
+          ...option.annotations.map((annotation) => `- **${annotation.id} · ${annotation.target}** — ${annotation.note}`),
+          "",
+        ]
+      : []),
+    ...titled("Problem", problem),
+    ...(existing.length > 0
+      ? [context.review.intent === "iteration" ? "## Existing surface this changes" : "## Existing patterns to reuse", "", ...existing, ""]
+      : []),
+    ...impactLines(option?.impact ?? direction.impact),
+    ...(direction.tradeoffs.length > 0
+      ? ["## Trade-offs accepted", "", ...direction.tradeoffs.map((tradeoff) => `- ${tradeoff}`), ""]
+      : []),
+    ...titled("Acceptance criteria", criteria),
+    ...titled("Out of scope", outOfScope),
+  ]
+    .join("\n")
+    .trimEnd();
 }
 
 function prototypeHtml(context: DesignStageContext, direction: DesignDirectionVariant): string {
@@ -936,7 +904,7 @@ function specArtifact(context: DesignStageContext): DesignArtifact {
       ? selectedOption.html
       : format === "html"
         ? prototypeHtml(context, direction)
-        : specMarkdown(context, direction);
+        : specMarkdown(context, direction, selectedOption);
   const source = [...context.priorVersions]
     .reverse()
     .find(
@@ -965,10 +933,11 @@ function specArtifact(context: DesignStageContext): DesignArtifact {
         : `Annotated spec — ${context.review.title}`,
     body,
     impact: selectedOption?.impact ?? direction.impact ?? directionImpact(context, direction),
-    annotations:
-      context.prototype || !selectedOption?.annotations?.length
-        ? specAnnotations(context, direction)
-        : selectedOption.annotations,
+    annotations: context.prototype
+      ? specAnnotations(context, direction)
+      : selectedOption?.annotations?.length
+        ? selectedOption.annotations
+        : [{ id: "A1", target: "Direction", note: `${direction.name} — ${direction.summary}` }],
     ...(prototype ? { prototype } : {}),
     meta: {
       generator: "builtin-v1",

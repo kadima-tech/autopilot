@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { appendFile, chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { AgentToolAccess, DesignHandoffReference, ForgeGitAccess, LeaseChat, LeaseGit } from "@autopilot/contracts";
+import type { AgentToolAccess, DesignHandoffFile, DesignHandoffReference, ForgeGitAccess, LeaseChat, LeaseGit } from "@autopilot/contracts";
 import { forgeGitAccessEnv } from "@autopilot/contracts";
 import { commitWorktreeChanges, git, gitWithEnv } from "./adapters/shared";
 
@@ -295,13 +295,20 @@ export async function materialiseDesign(
   worktree: string,
   design: DesignHandoffReference | undefined,
 ): Promise<DesignHandoffReference | undefined> {
-  if (!design?.body || !design.relativePath) return design;
-  const file = path.resolve(worktree, design.relativePath);
+  if (!design) return design;
+  const { mock, ...spec } = design;
+  const written = await materialiseDesignFile(worktree, spec);
+  return mock ? { ...written, mock: await materialiseDesignFile(worktree, mock) } : written;
+}
+
+async function materialiseDesignFile<T extends DesignHandoffFile>(worktree: string, sent: T): Promise<T> {
+  if (!sent.body || !sent.relativePath) return sent;
+  const file = path.resolve(worktree, sent.relativePath);
   if (!file.startsWith(path.resolve(worktree) + path.sep)) throw new Error("the pinned design's path leaves the worktree");
   await mkdir(path.dirname(file), { recursive: true });
   if (existsSync(file)) await rm(file, { force: true });
-  await writeFile(file, design.body, { encoding: "utf8", mode: 0o444 });
+  await writeFile(file, sent.body, { encoding: "utf8", mode: 0o444 });
   await chmod(file, 0o444).catch(() => undefined);
-  const { body: _body, ...reference } = design;
-  return { ...reference, path: file };
+  const { body: _body, ...reference } = sent;
+  return { ...reference, path: file } as T;
 }

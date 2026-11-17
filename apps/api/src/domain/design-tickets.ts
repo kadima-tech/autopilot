@@ -10,6 +10,7 @@ import {
   type ProjectTaskStatus,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { pinnedSpecMarker } from "./design-handoff";
 import { newId } from "./ids";
 
 type Row = Record<string, any>;
@@ -441,7 +442,7 @@ export async function setDesignTicketStatus(
 }
 
 function pinnedSpecNote(review: Row, spec: { id: string; version: number; title: string; mode: string }): string {
-  const marker = `<!-- design-spec:${String(review.id)}:${spec.id} -->`;
+  const marker = pinnedSpecMarker(String(review.id), spec.id);
   return [
     "## Pinned design spec",
     "",

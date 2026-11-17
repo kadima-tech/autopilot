@@ -185,7 +185,7 @@ test("the three human gates enforce stage order and hand off exactly one ticket"
   assert.equal(g3.status, "handed_off", "G3 pins the spec and hands off in one approval");
   assert.equal(g3.pinnedSpecVersionId, spec.id);
   assert.equal(g3.handoffProjectTaskId, "ptask_source", "the linked feature is the implementation ticket");
-  assert.match(g3.pinnedSpec.artifact.body, /Pin/);
+  assert.match(g3.pinnedSpec.artifact.body, /Chosen design \(G2\)/);
   assert.ok(g3.handoffVersionId);
   const handoffVersion = g3.versions.find((version: any) => version.stage === "handoff");
   assert.equal(handoffVersion.artifact.meta.pinnedSpecVersionId, spec.id);

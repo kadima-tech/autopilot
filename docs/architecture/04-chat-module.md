@@ -344,7 +344,8 @@ with `planning_events_legacy`.
   marks every lease to a git runtime `workspace.transport: "git"`. A
   workstream lease also gets `git: LeaseGit { url, repoId, branch, headSha,
   baseRef, pushRef, token }` (a pinned design travels inline as `body` and
-  `relativePath`). The chat runner then works in the worker's data
+  `relativePath`, and a written spec brings the chosen option's HTML with it
+  as `mock`). The chat runner then works in the worker's data
   directory: `worktrees/<workstream>/home` from a per-repository bare cache
   for git-worktree turns, `scratch/<surface>/<chat>/<turn>` for scratch
   turns, with tool URLs rebased onto the address it connected to. Before
