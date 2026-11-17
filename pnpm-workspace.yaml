@@ -1,7 +1,6 @@
 packages:
   - "apps/*"
   - "packages/*"
-  - "workers/*"
   - "plugins/*"
 
 # esbuild ships a platform binary and needs its install script to be run.

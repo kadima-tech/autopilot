@@ -196,3 +196,35 @@ fn handle_line(ctx: &AdapterContext, permission_mode: &str, stream: &mut Stream,
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use autopilot_worker_kit::testing::{context_with, Recorded};
+
+    /// Drives the real `claude` CLI on this machine's login; spends tokens.
+    /// `cargo test -p autopilot-worker-harness-claude -- --ignored`
+    #[tokio::test]
+    #[ignore]
+    async fn a_live_run_commits_what_claude_wrote() {
+        let dir = std::env::temp_dir().join(format!("autopilot-claude-live-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for args in [&["init", "-q"][..], &["commit", "-q", "--allow-empty", "-m", "start"]] {
+            autopilot_worker_kit::git::git(&dir, args).await.unwrap();
+        }
+        let sink = Arc::new(Recorded::default());
+        let mut ctx = context_with(&dir, sink.clone());
+        ctx.model = "claude/haiku".into();
+        ctx.prompt.task = "Create a file HELLO.md containing exactly the word hello. Do nothing else.".into();
+        ctx.task.title = "Add HELLO.md".into();
+        let result = super::run(&ctx).await.unwrap();
+        assert!(result.summary.contains("commit"), "{}", result.summary);
+        assert_eq!(std::fs::read_to_string(dir.join("HELLO.md")).unwrap().trim(), "hello");
+        let kinds: Vec<String> = sink.events.lock().unwrap().iter().map(|(kind, _)| kind.clone()).collect();
+        assert!(kinds.iter().any(|k| k == "session.started") && kinds.iter().any(|k| k == "git.commit"), "{kinds:?}");
+        assert!(!sink.usage.lock().unwrap().is_empty(), "usage is sniffed from the stream");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
