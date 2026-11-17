@@ -5,6 +5,8 @@ resolver = "2"
 members = [
     "crates/contracts",
     "crates/contracts/derive",
+    "apps/worker/kit",
+    "apps/worker/plugins/harness-claude",
     "apps/native/shared",
     "apps/native/ui",
     "apps/native/chat",

@@ -1,0 +1,166 @@
+//! Running a harness for a turn: settings, the credential environment, the
+//! spawn (locally or inside OpenShell) and the failure message.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::context::AdapterContext;
+use crate::env::Env;
+use crate::process::{harness_limits, stream_process, timeout_message, HarnessLimits, StreamHandlers, StreamResult};
+use crate::usage_events::reported_usage_from_event;
+
+/// One harness invocation.
+pub struct HarnessRun<'a> {
+    pub binary: String,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub env: Env,
+    /// Overrides the configured idle limit.
+    pub idle: Option<Duration>,
+    /// Overrides the configured total limit.
+    pub max: Option<Duration>,
+    pub on_line: &'a mut (dyn FnMut(&str) + Send),
+    pub on_stderr: Option<&'a mut (dyn FnMut(&str) + Send)>,
+}
+
+/// How a harness run ended, with the limits it was held to.
+#[derive(Debug, Clone)]
+pub struct HarnessRunResult {
+    pub result: StreamResult,
+    pub limits: HarnessLimits,
+}
+
+impl std::ops::Deref for HarnessRunResult {
+    type Target = StreamResult;
+    fn deref(&self) -> &StreamResult {
+        &self.result
+    }
+}
+
+/// Spawn a harness and stream its stdout line by line.
+///
+/// Every harness reports consumption inside the stream the adapter already
+/// reads, so it is sniffed here before the adapter's parser sees the line.
+/// A profile that enables OpenShell runs the same command inside a sandbox
+/// with an identical contract.
+pub async fn run_harness(ctx: &AdapterContext, run: HarnessRun<'_>) -> anyhow::Result<HarnessRunResult> {
+    let HarnessRun { binary, args, cwd, env, idle, max, on_line, on_stderr } = run;
+    let limits = harness_limits(idle, max);
+    let sink = ctx.sink.clone();
+    let mut sniff = |line: &str| {
+        on_line(line);
+        if let Some(usage) = crate::json::parse_json_line(line).as_ref().and_then(reported_usage_from_event) {
+            sink.report_usage(usage);
+        }
+    };
+    let handlers = StreamHandlers { on_line: &mut sniff, on_stderr };
+    let result = if crate::openshell::openshell_enabled(ctx) {
+        crate::openshell::run_harness_in_openshell(ctx, &binary, &args, &env, limits, handlers).await?
+    } else {
+        stream_process(&binary, &args, &cwd, &env, &ctx.cancel, limits, handlers)
+            .await
+            .map_err(|err| anyhow::anyhow!("spawn {binary} {}", spawn_code(&err)))?
+    };
+    Ok(HarnessRunResult { result, limits })
+}
+
+fn spawn_code(err: &std::io::Error) -> String {
+    match err.kind() {
+        std::io::ErrorKind::NotFound => "ENOENT".into(),
+        std::io::ErrorKind::PermissionDenied => "EACCES".into(),
+        _ => err.to_string(),
+    }
+}
+
+/// The error for a harness that did not exit cleanly. Harness errors are often
+/// dumps where the first lines carry the reason and the tail the payload, so
+/// both ends are kept.
+pub fn fail_message(result: &HarnessRunResult, harness: &str, last_error: &str) -> String {
+    if result.aborted {
+        return "cancelled by user".into();
+    }
+    if let Some(timeout) = result.timeout {
+        return timeout_message(harness, timeout, result.limits);
+    }
+    let lines: Vec<&str> = result.stderr.split('\n').filter(|line| !line.is_empty()).collect();
+    let detail = if !last_error.is_empty() {
+        last_error.to_owned()
+    } else if lines.is_empty() {
+        "no output".to_owned()
+    } else {
+        let mut kept: Vec<&str> = lines.iter().take(4).copied().collect();
+        if lines.len() > 8 {
+            kept.push("…");
+            kept.extend(&lines[lines.len() - 4..]);
+        }
+        kept.join("\n")
+    };
+    format!("{harness} exited with {}: {detail}", result.code)
+}
+
+/// The harness child's credential environment: one entry, never merged into
+/// the worker's own environment.
+pub fn credential_env(ctx: &AdapterContext) -> Env {
+    ctx.credential.as_ref().map(|credential| Env::from([(credential.env_var.clone(), credential.value.clone())])).unwrap_or_default()
+}
+
+/// Whether this run's account comes from the vault rather than the machine.
+pub fn vault_credential(ctx: &AdapterContext) -> bool {
+    ctx.credential.is_some()
+}
+
+/// A profile setting as text; `None` when unset, null or empty.
+pub fn setting(ctx: &AdapterContext, key: &str) -> Option<String> {
+    let value = ctx.profile.as_ref()?.settings.get(key)?;
+    let text = match value {
+        Value::Null => return None,
+        Value::String(text) => text.clone(),
+        other => autopilot_contracts::js::to_string(Some(other))?,
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+/// A profile setting as a flag (`true`, `"true"`, `1`, `"1"`).
+pub fn setting_flag(ctx: &AdapterContext, key: &str) -> bool {
+    let Some(value) = ctx.profile.as_ref().and_then(|profile| profile.settings.get(key)) else { return false };
+    matches!(value, Value::Bool(true)) || value.as_str().is_some_and(|text| text == "true" || text == "1") || value.as_f64() == Some(1.0)
+}
+
+/// A comma-separated setting as a list.
+pub fn list_setting(ctx: &AdapterContext, key: &str) -> Vec<String> {
+    setting(ctx, key).map(|value| value.split(',').map(str::trim).filter(|part| !part.is_empty()).map(str::to_owned).collect()).unwrap_or_default()
+}
+
+/// The model a harness should run with.
+///
+/// A profile's explicit setting wins; otherwise the run's model, with the
+/// adapter prefix (an Autopilot convention) stripped. The labelled harness
+/// default (`default`, `<adapter>/default`) means "do not pass a model".
+pub fn harness_model(ctx: &AdapterContext, adapter: &str) -> Option<String> {
+    let is_default = |value: &str| value == "default" || value == format!("{adapter}/default");
+    if let Some(configured) = setting(ctx, "model") {
+        return (!is_default(&configured)).then_some(configured);
+    }
+    let model = ctx.model.trim();
+    if model.is_empty() || is_default(model) {
+        return None;
+    }
+    Some(model.strip_prefix(&format!("{adapter}/")).unwrap_or(model).to_owned())
+}
+
+/// Extra CLI arguments from the profile, split on whitespace.
+pub fn extra_args(ctx: &AdapterContext) -> Vec<String> {
+    setting(ctx, "extraArgs").map(|value| value.split_whitespace().map(str::to_owned).collect()).unwrap_or_default()
+}
+
+/// The `XDG_CACHE_HOME` a run uses: the worker's own when set, else `fallback`.
+pub fn cache_home(fallback: &Path) -> String {
+    crate::env::var("XDG_CACHE_HOME").unwrap_or_else(|| fallback.display().to_string())
+}
+
+/// A string field of a stream event, `String(value ?? "")`.
+pub fn event_text(event: &Value, key: &str) -> String {
+    crate::json::str_of(event.get(key))
+}
