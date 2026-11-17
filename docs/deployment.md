@@ -111,8 +111,8 @@ worker connected to, not `AUTOPILOT_API_URL`.
 **Archiving cleans up checkouts.** Archiving a workstream removes the API's
 checkout (`DATA_DIR/worktrees/<id>`; uncommitted leftovers are first committed
 to the branch as `Archived: <title>`) and sends connected git runtimes
-`workspaces.release`, which removes their worktree and local branch. The bare
-caches stay. A runtime that was offline gets the most recently archived
+`workspaces.release`, which removes their worktree. The bare repositories are
+left as they are (refs and objects); pruning them is not done yet. A runtime that was offline gets the most recently archived
 workstreams when it next connects. A workstream with a run in flight keeps its
 checkouts. Restoring a workstream changes nothing on disk; its next run checks
 the branch out again.

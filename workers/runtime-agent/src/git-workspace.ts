@@ -213,8 +213,9 @@ export async function prepareGitWorktree(
 /**
  * Remove the worktrees this worker keeps for archived workstreams.
  *
- * Each worktree goes with its local branch and tracking ref; the repository
- * cache stays for the next workstream of the same repository. Workstreams in
+ * Only the workstream's own directory goes. The bare repository cache is left
+ * as it is (refs and objects included); pruning it is a separate concern, not
+ * done yet. Workstreams in
  * `busy` (a lease still running there) are skipped, and an id this worker
  * never checked out is a no-op. Returns the workstreams actually removed.
  */
@@ -230,21 +231,14 @@ export async function releaseGitWorktrees(
     if (!existsSync(root)) continue;
     const home = path.join(root, "home");
     let repoDir: string | null = null;
-    let branch: string | null = null;
     if (await isRepository(home)) {
       const common = await git(home, "rev-parse", "--git-common-dir").catch(() => "");
       repoDir = common ? path.resolve(home, common) : null;
-      branch = await git(home, "symbolic-ref", "--quiet", "--short", "HEAD").catch(() => null);
     }
+    // `worktree remove` and `prune` drop only this worktree's registration.
     if (repoDir) await git(repoDir, "worktree", "remove", "--force", home).catch(() => undefined);
     await rm(root, { recursive: true, force: true });
-    if (repoDir) {
-      await git(repoDir, "worktree", "prune").catch(() => undefined);
-      if (branch) {
-        await git(repoDir, "update-ref", "-d", `refs/heads/${branch}`).catch(() => undefined);
-        await git(repoDir, "update-ref", "-d", `refs/remotes/origin/${branch}`).catch(() => undefined);
-      }
-    }
+    if (repoDir) await git(repoDir, "worktree", "prune").catch(() => undefined);
     released.push(workstreamId);
   }
   return released;
