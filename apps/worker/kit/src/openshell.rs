@@ -134,7 +134,8 @@ pub async fn detect_openshell(force: bool) -> DetectedSandbox {
         checked_at: autopilot_contracts::js::now_iso(),
     };
     let candidates = match crate::env::raw_var("AUTOPILOT_OPENSHELL_BIN") {
-        Some(binary) => is_executable(Path::new(&binary)).then(|| vec![PathBuf::from(binary)]).unwrap_or_default(),
+        Some(binary) if is_executable(Path::new(&binary)) => vec![PathBuf::from(binary)],
+        Some(_) => Vec::new(),
         // The installer may use the snap on Linux; /snap/bin is not on every
         // service's PATH.
         None => which_all("openshell", &[PathBuf::from("/snap/bin"), home_dir().join(".cargo/bin")]),

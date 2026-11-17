@@ -52,7 +52,7 @@ pub async fn probe_sandbox_backend(force: bool) -> SandboxBackend {
         if probe.ok() {
             SandboxBackend { usable: true, detail: "sandbox-exec available".into() }
         } else {
-            let last = probe.stderr.split('\n').filter(|line| !line.is_empty()).last().unwrap_or("unknown error").to_owned();
+            let last = probe.stderr.split('\n').rfind(|line| !line.is_empty()).unwrap_or("unknown error").to_owned();
             SandboxBackend { usable: false, detail: format!("sandbox-exec cannot start here: {last}") }
         }
     };

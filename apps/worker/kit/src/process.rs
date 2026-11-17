@@ -64,7 +64,7 @@ pub fn harness_limits(idle: Option<Duration>, max: Option<Duration>) -> HarnessL
 fn duration(value: Duration) -> String {
     let ms = value.as_millis() as f64;
     let minutes = (ms / 60_000.0).round() as u64;
-    if minutes >= 120 && minutes % 60 == 0 {
+    if minutes >= 120 && minutes.is_multiple_of(60) {
         return format!("{} hours", minutes / 60);
     }
     if minutes >= 1 {

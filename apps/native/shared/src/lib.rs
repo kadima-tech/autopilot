@@ -70,7 +70,7 @@ pub mod images;
 pub mod layout;
 pub mod layout_edit;
 pub mod local_plugins;
-pub mod machine;
+pub use autopilot_platform::machine;
 pub mod markdown;
 pub mod memory;
 pub mod planning;

@@ -50,8 +50,30 @@ struct ToolConfig {
     token: String,
 }
 
+/// The environment variable the wrapper names its own directory in, where
+/// the run's configuration lives.
+const TOOL_DIR_ENV: &str = "AUTOPILOT_TOOL_DIR";
+
 fn wrapper(worker: &Path) -> String {
-    format!("#!/bin/sh\nexec {} tool \"$@\"\n", shell_quote(&worker.display().to_string()))
+    format!(
+        "#!/bin/sh\n{TOOL_DIR_ENV}=\"$(cd \"$(dirname \"$0\")\" && pwd)\" exec {} tool \"$@\"\n",
+        shell_quote(&worker.display().to_string())
+    )
+}
+
+/// `autopilot-worker tool <args>`: run the command, print its output and
+/// return its exit code.
+pub async fn tool_main(args: Vec<String>) -> i32 {
+    let dir = std::env::var_os(TOOL_DIR_ENV).map(PathBuf::from);
+    let mut stdin = std::io::stdin();
+    let outcome = run_tool_command(args, dir.as_deref(), &mut stdin).await;
+    for line in &outcome.stdout {
+        println!("{line}");
+    }
+    for line in &outcome.stderr {
+        eprintln!("{line}");
+    }
+    outcome.code
 }
 
 fn shell_quote(value: &str) -> String {

@@ -2,10 +2,9 @@
 //!
 //! The native app and a worker on the same computer hold separate keys, so the
 //! control plane needs one more fact to show them as one computer: a machine id
-//! both report. It is derived exactly like `machineIdFromRaw` in
-//! `packages/contracts/src/computers.ts` (a hash of the OS hardware id, so the
-//! raw id never leaves the machine), and a shared test vector keeps the two
-//! implementations in step.
+//! both report. It is derived with the contracts' `machine_id_from_raw` (a
+//! hash of the OS hardware id, so the raw id never leaves the machine), and
+//! both clients read it here.
 
 use std::process::Command;
 

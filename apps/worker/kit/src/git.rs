@@ -123,7 +123,7 @@ pub async fn assert_commit_size(worktree: &Path, limit: usize) -> anyhow::Result
             None => by_dir.push((dir, 1)),
         }
     }
-    by_dir.sort_by(|a, b| b.1.cmp(&a.1));
+    by_dir.sort_by_key(|entry| std::cmp::Reverse(entry.1));
     let largest = by_dir.iter().take(5).map(|(dir, count)| format!("{dir} ({count})")).collect::<Vec<_>>().join(", ");
     let _ = git(worktree, &["reset", "-q"]).await;
     bail!(
@@ -378,8 +378,8 @@ mod tests {
 
     #[test]
     fn unmerged_paths_group_by_file() {
-        let out = "100644 aaa 1\tb.txt\0100644 bbb 2\tb.txt\0100644 ccc 3\tb.txt\0100644 ddd 2\ta.txt\0";
-        let entries = parse_unmerged(out);
+        let out = ["100644 aaa 1\tb.txt", "100644 bbb 2\tb.txt", "100644 ccc 3\tb.txt", "100644 ddd 2\ta.txt", ""].join("\u{0}");
+        let entries = parse_unmerged(&out);
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].path, "a.txt");
         assert_eq!(entries[1], UnmergedPath { path: "b.txt".into(), base: Some("aaa".into()), ours: Some("bbb".into()), theirs: Some("ccc".into()) });
