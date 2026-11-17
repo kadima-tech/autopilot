@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { forgeGitEnv } from "./providers";
@@ -254,6 +254,30 @@ export class RepoManager {
         /* ignore */
       }
     });
+  }
+
+  /**
+   * Remove a workstream's checkout (`worktrees/<wsId>`, its home and any run
+   * worktrees) once its results are archived. The branch stays in the mirror,
+   * so a restored workstream's next run checks it out again.
+   *
+   * Uncommitted work in the home is committed onto the branch under `keep`
+   * first, when that is safe (see `keepLeftovers`), so archiving never throws
+   * work away. Returns the kept commit, if any.
+   */
+  async releaseWorkstream(repoPath: string, workstreamId: string, branch: string, keep: string): Promise<string | null> {
+    const home = this.homePath(workstreamId);
+    const kept = await this.withLock(repoPath, async () => {
+      const present = await git(["-C", home, "rev-parse", "--git-dir"]).then(() => true, () => false);
+      return present ? this.keepLeftovers(home, branch, keep) : null;
+    });
+    const root = path.dirname(home);
+    for (const worktree of await this.worktreeList(repoPath).catch(() => [])) {
+      if (worktree.path === root || worktree.path.startsWith(root + path.sep)) await this.removeWorktree(repoPath, worktree.path);
+    }
+    await rm(root, { recursive: true, force: true });
+    await this.withLock(repoPath, () => git(["-C", repoPath, "worktree", "prune"]).catch(() => ""));
+    return kept;
   }
 
   /**

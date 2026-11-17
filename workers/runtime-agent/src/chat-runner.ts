@@ -4,7 +4,10 @@ import {
   capEventPayload,
   chatForLease,
   leaseMessageHeader,
+  openForgeGitAccess,
   type ControlToWorker,
+  type ForgeGitAccess,
+  type LeaseGit,
   type LeaseMessageKind,
   type ReportedRunUsage,
 } from "@autopilot/contracts";
@@ -51,6 +54,31 @@ export interface ChatRunnerDeps {
   vaultError?: () => string | null;
   /** HTTP base of the control plane, used by broker minting and tool URLs. */
   controlBase?: string;
+  /** This runtime's X25519 secret key, which opens the forge credential a git lease seals to it. */
+  runtimeSecretKey?: () => string | null;
+}
+
+/**
+ * Open the forge credential sealed to this runtime. Null when the lease has
+ * none or it cannot be opened: the forge fetch is then tried without one
+ * (a public repository) and falls back to the control plane.
+ */
+async function openForgeAccess(
+  git: LeaseGit,
+  secretKey: string | null,
+  log: (msg: string) => void,
+): Promise<ForgeGitAccess | null> {
+  if (!git.forge?.access) return null;
+  if (!secretKey) {
+    log("the lease carries a forge credential but this runtime has no identity key to open it");
+    return null;
+  }
+  try {
+    return await openForgeGitAccess(git.forge.access, secretKey);
+  } catch {
+    log("could not open the forge credential sealed to this runtime; its key may have changed");
+    return null;
+  }
 }
 
 /**
@@ -136,8 +164,17 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
         worktree = scratchPath(config, chat.surface, workstreamId, runId);
       } else {
         if (!lease.git) throw new Error("control plane did not provide a git workspace");
-        emit("run.progress", { message: "Fetching the workstream from the control plane", step: 1, total: 3 });
-        gitWorktree = worktree = await prepareGitWorktree(config, workstreamId, lease.git, workspace.baseBranch);
+        const forgeAccess = await openForgeAccess(lease.git, deps.runtimeSecretKey?.() ?? null, log);
+        for (const value of Object.values(forgeAccess?.env ?? {})) redactor.add(value);
+        emit("run.progress", {
+          message: lease.git.forge ? "Fetching the repository from its forge" : "Fetching the workstream from the control plane",
+          step: 1,
+          total: 3,
+        });
+        gitWorktree = worktree = await prepareGitWorktree(config, workstreamId, lease.git, workspace.baseBranch, {
+          forgeAccess,
+          onForgeFallback: (reason) => log(`could not fetch ${lease.git?.forge?.url} directly (${reason}); fetching the base from the control plane`),
+        });
         task = { ...task, design: await materialiseDesign(worktree, task.design) };
       }
       tools = rebaseTools(config.controlBase, tools);

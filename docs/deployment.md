@@ -88,7 +88,15 @@ answers with what it read. The API log says which mode each runtime got
 (`shares this data directory`, `takes leases over git`, or `receives no leases`).
 
 **Git mode.** Each lease carries a `git` block: the endpoint, the branch, its
-tip, the base ref and a lease token. The worker keeps one bare cache per
+tip, the base ref, a lease token and, for a repository with a network remote,
+the forge (`forge.url`, plus the forge's git credential sealed to the runtime's
+approved X25519 key). The worker fetches the base branch, and with it nearly
+all of the repository, straight from the forge (GitHub via the app's GitHub
+connection, `GITHUB_TOKEN` or `gh`), so the API serves only the workstream's
+own commits. If the forge cannot be reached, the worker logs why and fetches
+the base from the API instead. The credential is opened in the worker's memory
+and passed to that one `git fetch`; it is never written to a git config file or
+given to the harness. The worker keeps one bare cache per
 repository and one worktree per workstream under `AUTOPILOT_WORKER_DATA_DIR`
 (default `DATA_DIR/runtimes/<id>` when `DATA_DIR` is set, else
 `~/.autopilot/runtimes/<id>`), checks out the lease's head, runs the harness and
@@ -99,6 +107,15 @@ runs the completion lifecycle (diff stats, pull request). PM, breakout and
 design turns need no repository: they run in the worker's `scratch/` directory
 with their context sent in the lease. Tool callbacks use the address the
 worker connected to, not `AUTOPILOT_API_URL`.
+
+**Archiving cleans up checkouts.** Archiving a workstream removes the API's
+checkout (`DATA_DIR/worktrees/<id>`; uncommitted leftovers are first committed
+to the branch as `Archived: <title>`) and sends connected git runtimes
+`workspaces.release`, which removes their worktree. The bare repositories are
+left as they are (refs and objects); pruning them is not done yet. A runtime that was offline gets the most recently archived
+workstreams when it next connects. A workstream with a run in flight keeps its
+checkouts. Restoring a workstream changes nothing on disk; its next run checks
+the branch out again.
 
 The endpoint is not behind the operator token. Each request needs the lease's
 own token, which works only for that lease's repository and only while the

@@ -183,8 +183,11 @@ neither corrupts the other's checkout.
 **Workspace transports (built).** The control plane's bare mirror stays the single source
 of truth. A runtime that shares `DATA_DIR` (proved by the install-id probe) works in the
 control plane's worktree by path (`shared`). Any other runtime that advertises `git` works
-in its own clone: it fetches from `/api/git/<repoId>.git` with a lease-scoped token and
-pushes only to `refs/autopilot/runs/<runId>`. The control plane still owns the branch: on
+in its own clone: it fetches the repository from its forge (the credential sealed to the
+runtime's key), only the workstream's own commits from `/api/git/<repoId>.git` with a
+lease-scoped token, and pushes only to `refs/autopilot/runs/<runId>`. Archiving a
+workstream removes its checkouts on the control plane and on every git runtime
+(`workspaces.release`). The control plane still owns the branch: on
 `complete` it checks the pushed ref against the reported `headSha` and fast-forwards the
 workstream branch itself, inside its own worktree, before the completion lifecycle. The
 token dies with the lease, so fencing covers git writes too: a stale or expired lease can

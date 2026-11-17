@@ -1,6 +1,14 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
-import type { AgentToolAccess, ChatRef, EventInput, LeaseGit } from "@autopilot/contracts";
-import { leaseChat, parseEvent, profileBillingMode, projectBillingMode, projectHarnessPolicy } from "@autopilot/contracts";
+import type { AgentToolAccess, ChatRef, EventInput, LeaseGit, LeaseGitForge } from "@autopilot/contracts";
+import {
+  leaseChat,
+  parseEvent,
+  profileBillingMode,
+  projectBillingMode,
+  projectHarnessPolicy,
+  sealForgeGitAccess,
+  splitGitConfigEnv,
+} from "@autopilot/contracts";
 import type { Db } from "../../../db";
 import { attachmentPayloads, runInputAttachmentIds } from "../../attachments";
 import type { CommandService } from "../../commands";
@@ -10,7 +18,7 @@ import { leaseCredentialFor } from "../../harness-credentials";
 import { issueBrokerCapability, resolveBilling } from "../../credential-broker";
 import { newId } from "../../ids";
 import { StaleLeaseError } from "../../lease-fence";
-import { providerForRemote } from "../../providers";
+import { forgeGitEnv, providerForRemote, remoteHost } from "../../providers";
 import { pinLeaseTools, resolveLeaseToolGrants } from "../../tools";
 import type { GitGrant } from "../../git-http";
 import { baseRefFor, type RepoManager } from "../../repo-manager";
@@ -358,11 +366,12 @@ export class WorkstreamTurnSource implements TurnSource {
    * The `git` block for a worker that cannot see the mirror: the branch tip it
    * starts from, the base it may merge, and a ref of its own to push to.
    */
-  private async gitLease(run: Row, repo: Row, branch: string, keep: string | undefined): Promise<LeaseGit> {
+  private async gitLease(runtimeId: string, run: Row, repo: Row, branch: string, keep: string | undefined): Promise<LeaseGit> {
     const mirror = this.repos.mirrorPath(String(repo.id));
     const baseBranch = String(run.ws_base ?? "main");
-    // A conflict fix merges the latest base; in a shared worktree the agent
-    // fetches it from the forge itself, here it comes from the mirror.
+    // A conflict fix merges the latest base. A git worker fetches it from the
+    // forge itself; the mirror is refreshed too, for the worker that falls back
+    // to it and for the merge check that reads the mirror afterwards.
     if (run.mode === "conflict_fix" && repo.remote_url) {
       await this.repos.fetchBase(mirror, String(repo.remote_url), baseBranch).catch(() => undefined);
     }
@@ -384,8 +393,31 @@ export class WorkstreamTurnSource implements TurnSource {
       baseRef,
       pushRef,
       token: randomUUID(),
+      ...(await this.forgeSource(runtimeId, repo.remote_url)),
       ...(keep ? { keep } : {}),
     };
+  }
+
+  /**
+   * The forge remote a `git` transport worker fetches the repository itself
+   * from, so the control plane serves only the workstream's own commits.
+   *
+   * The forge's git credential (for GitHub, the token the app's GitHub
+   * connection or the environment provides) is sealed to the runtime's
+   * approved public key: only that machine can open it, and it never crosses
+   * the connection in the clear. Without a key or a credential the worker
+   * still tries the forge, which works for a public repository, and falls back
+   * to the control plane.
+   */
+  private async forgeSource(runtimeId: string, remoteUrl: unknown): Promise<{ forge?: LeaseGitForge }> {
+    const url = typeof remoteUrl === "string" ? remoteUrl.trim() : "";
+    if (!url || !remoteHost(url)) return {};
+    const access = splitGitConfigEnv(await forgeGitEnv(url).catch(() => ({})));
+    const runtime = await this.db.one<Row>(`select public_key from runtimes where id = $1`, [runtimeId]);
+    const publicKey = runtime?.public_key ? String(runtime.public_key) : null;
+    const hasCredential = Object.keys(access.env).length > 0 || access.config.length > 0;
+    const sealed = hasCredential && publicKey ? await sealForgeGitAccess(access, publicKey).catch(() => null) : null;
+    return { forge: { url, access: sealed } };
   }
 
   private async grant(
@@ -435,7 +467,7 @@ export class WorkstreamTurnSource implements TurnSource {
     }
 
     const gitLease = options.transport === "git" && repoRow && worktreePath
-      ? await this.gitLease(run, repoRow, branch, keep)
+      ? await this.gitLease(runtimeId, run, repoRow, branch, keep)
       : undefined;
 
     // A run-scoped tool token authorises exactly this lease. The image tool is

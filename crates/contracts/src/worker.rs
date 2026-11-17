@@ -362,6 +362,12 @@ pub struct CancelRequest {
     pub run_id: String,
 }
 
+/// Workstreams that were archived: a `git` transport runtime removes its worktrees for them.
+#[view]
+pub struct WorkspacesRelease {
+    pub workstream_ids: Vec<String>,
+}
+
 #[view]
 pub struct ErrorMessage {
     pub message: String,
@@ -394,6 +400,8 @@ pub enum ControlToWorker {
     Lease(Box<Lease>),
     #[serde(rename = "cancel")]
     Cancel(CancelRequest),
+    #[serde(rename = "workspaces.release")]
+    WorkspacesRelease(WorkspacesRelease),
     #[serde(rename = "error")]
     Error(ErrorMessage),
 }
@@ -418,6 +426,12 @@ mod tests {
         assert_eq!(ok.vault, VaultDelivery::default());
         let cancel: ControlToWorker = serde_json::from_value(json!({ "type": "cancel", "runId": "r" })).unwrap();
         assert_eq!(cancel, ControlToWorker::Cancel(CancelRequest { run_id: "r".into() }));
+        let release: ControlToWorker =
+            serde_json::from_value(json!({ "type": "workspaces.release", "workstreamIds": ["ws_a"] })).unwrap();
+        assert_eq!(
+            release,
+            ControlToWorker::WorkspacesRelease(WorkspacesRelease { workstream_ids: vec!["ws_a".into()] })
+        );
     }
 
     #[test]

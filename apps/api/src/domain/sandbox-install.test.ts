@@ -13,6 +13,7 @@ function service(hub: {
   const commands = new CommandService({} as any, {} as any, {} as any, {} as any);
   commands.attachHub({
     installHarness: async () => ({ ok: false, detail: "not used here" }),
+    releaseWorkspaces: () => undefined,
     ...hub,
   });
   return commands;

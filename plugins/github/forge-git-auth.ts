@@ -13,6 +13,8 @@
  * rewritten to HTTPS whenever a token is available.
  */
 
+import { gitConfigEnv, type GitConfigEntry } from "@autopilot/contracts";
+
 const TOKEN_VAR = "AUTOPILOT_GITHUB_TOKEN";
 const GITHUB_HTTPS = "https://github.com/";
 const GITHUB_SSH_PREFIXES = ["git@github.com:", "ssh://git@github.com/"];
@@ -32,19 +34,13 @@ export function isGithubRemote(remoteUrl: string | null | undefined): boolean {
  * `GIT_CONFIG_*` entries the caller already set.
  */
 export function githubGitEnv(token: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const start = Number.parseInt(base.GIT_CONFIG_COUNT ?? "0", 10) || 0;
-  const entries: Array<[string, string]> = [
+  const entries: GitConfigEntry[] = [
     ["credential.https://github.com.helper", ""],
     [
       "credential.https://github.com.helper",
       `!f() { test "$1" = get && echo username=x-access-token && echo "password=$${TOKEN_VAR}"; }; f`,
     ],
-    ...GITHUB_SSH_PREFIXES.map((prefix): [string, string] => [`url.${GITHUB_HTTPS}.insteadOf`, prefix]),
+    ...GITHUB_SSH_PREFIXES.map((prefix): GitConfigEntry => [`url.${GITHUB_HTTPS}.insteadOf`, prefix]),
   ];
-  const env: NodeJS.ProcessEnv = { [TOKEN_VAR]: token, GIT_CONFIG_COUNT: String(start + entries.length) };
-  entries.forEach(([key, value], index) => {
-    env[`GIT_CONFIG_KEY_${start + index}`] = key;
-    env[`GIT_CONFIG_VALUE_${start + index}`] = value;
-  });
-  return env;
+  return { [TOKEN_VAR]: token, ...gitConfigEnv(entries, base) };
 }

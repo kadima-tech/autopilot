@@ -133,6 +133,8 @@ function advertisedTransports(capabilities: Record<string, unknown> | null | und
 }
 
 const HEARTBEAT_MS = 5000;
+/** How many archived workstreams a connecting `git` runtime is told to release. */
+const ARCHIVED_RELEASE_LIMIT = 500;
 /** The installer itself is capped at 15 minutes; leave room for transfer + cleanup. */
 const SANDBOX_INSTALL_TIMEOUT_MS = 20 * 60_000;
 const MODEL_REFRESH_TIMEOUT_MS = 30_000;
@@ -561,7 +563,9 @@ export class WorkerHub {
                     }; it stays connected but receives no leases`,
             );
           }
+          const becameGit = mode === "git" && entry.mode !== "git";
           entry.mode = mode;
+          if (becameGit && entry.approved) void this.releaseArchivedOn(entry);
           if (mode !== "none") this.wake();
           return;
         }
@@ -746,6 +750,30 @@ export class WorkerHub {
       runtimeId,
       JSON.stringify({ ...capabilities, sandbox }),
     ]);
+  }
+
+  /**
+   * Tell every approved `git` transport runtime to remove its worktrees for
+   * these archived workstreams. A `shared` runtime works in the control
+   * plane's own checkout, which the archive already removed.
+   */
+  releaseWorkspaces(workstreamIds: string[]): void {
+    if (workstreamIds.length === 0) return;
+    for (const entry of this.sockets.values()) {
+      if (entry.approved && entry.mode === "git") this.send(entry.ws, { type: "workspaces.release", workstreamIds });
+    }
+  }
+
+  /**
+   * A runtime that was away when workstreams were archived still holds their
+   * worktrees; send it the most recently archived ones when it connects. Its
+   * removal is idempotent, so ids it never checked out cost nothing.
+   */
+  private async releaseArchivedOn(entry: SocketEntry): Promise<void> {
+    const rows = await this.db
+      .rows<Row>(`select id from workstreams where archived = true order by updated_at desc limit ${ARCHIVED_RELEASE_LIMIT}`)
+      .catch(() => [] as Row[]);
+    if (rows.length > 0) this.send(entry.ws, { type: "workspaces.release", workstreamIds: rows.map((row) => String(row.id)) });
   }
 
   /** An operator approved this runtime; let its live socket take leases. */
