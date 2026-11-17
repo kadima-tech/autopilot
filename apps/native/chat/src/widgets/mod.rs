@@ -1,8 +1,10 @@
-//! The built-in widgets every chat can render. Feature widgets (a pull
+//! The built-in widgets every chat can render, the agent's stream (tool
+//! calls, progress, files, commits, tests) included. Feature widgets (a pull
 //! request, a planning action…) live with their feature and are registered on
 //! top of [`builtins`].
 
 mod activity;
+mod agent_stream;
 mod approval;
 mod card;
 mod config;
@@ -12,6 +14,7 @@ mod message;
 mod run_status;
 
 pub use activity::Activity;
+pub use agent_stream::{GitCommit, RunProgress, TestResult, ToolCall};
 pub use approval::{Approval, ALWAYS_ALLOW, APPROVE, AUTO_APPROVE, DENY};
 pub use card::AttentionCard;
 pub use config::ConfigurationRequest;
@@ -40,6 +43,11 @@ pub fn builtins() -> WidgetRegistry {
         .with(RunStatus)
         .with(Image)
         .with(DiffSummary::diff())
+        .with(DiffSummary::file_changed())
+        .with(ToolCall)
+        .with(RunProgress)
+        .with(GitCommit)
+        .with(TestResult)
 }
 
 /// An entry with no widget: its source event type, so nothing vanishes.

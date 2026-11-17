@@ -72,7 +72,7 @@ durable scheduler/state boundary — not a new UI or a new event model.
 | **API** | HTTP validation, command dispatch, event append, projection, read models, SSE, worker socket/leases, dispatch/fairness, repo mirrors/worktrees, branch integration, approvals, forge providers, change sync, chat engine | Harness process execution; harness credentials; native rendering; filesystem isolation between users | `apps/api/src/server.ts`, `routes.ts`, `domain/commands.ts`, `domain/worker-hub.ts`, `domain/store.ts`, `domain/projector.ts` |
 | **Worker / runtime** | Runtime registration and capability reports, harness detection, adapter execution, prompt/profile materialisation, run-scoped harness home, commit in the worktree, git push in git mode, OpenShell sandbox, usage capture | Scheduling policy, branch merge/PR, approval decision, durable run state | `workers/runtime-agent/src/index.ts`, `chat-runner.ts`, `adapters/*`, `git-workspace.ts`, `openshell.ts` |
 | **Harness adapters** | One function per CLI: build args/env, parse the harness's stream into `EventInput`, call `finalizeRun` | Shared protocol; the adapter is a plain function, not a capability-negotiating object | `workers/runtime-agent/src/adapters/types.ts`; registry in `index.ts:43-51` |
-| **Native app** | Rendering, local UI state, command forms, SSE cursor/reconnect, local chat projection, attention and sidebar grouping | Domain state, scheduling, git, credentials | `apps/native/plugins/engineering/src/view.rs`, `view/data.rs`, `chat_source.rs`; `apps/native/shared/src/api.rs`, `stream.rs`, `present/sidebar.rs` |
+| **Native app** | Rendering, local UI state, command forms, SSE cursor/reconnect, attention and sidebar grouping | Domain state, scheduling, git, credentials | `apps/native/plugins/engineering/src/view.rs`, `view/data.rs`, `backend.rs`; `apps/native/shared/src/api.rs`, `stream.rs`, `present/sidebar.rs` |
 | **Contracts** | Zod command/event/read schemas, worker wire types, chat projection helpers, prompt parts, PR skill, tool policy | Runtime component behaviour; native types are not generated from these | `packages/contracts/src/index.ts`, `chat.ts`, `worker-protocol.ts`, `harness-instances.ts`, `tools.ts`, `pr-skill.ts` |
 | **Data / evidence** | DB, event log, attachments, mirrors, worktrees, sessions, native state file | — | `apps/api/src/db/schema.ts`, `db/index.ts`, `domain/attachments.ts`, `domain/repo-manager.ts` |
 | **Forge providers** | GitHub/GitLab/local detection, push, PR/MR open/merge, mergeability polling | Harness execution | `apps/api/src/domain/providers/*`, `domain/change-sync.ts`, `domain/delivery.ts` |
@@ -223,8 +223,8 @@ native workstream.message
   → SSE event/workstream → native transcript and status
 ```
 
-1. **Native send.** `WorkstreamChatSource::send()`
-   (`apps/native/plugins/engineering/src/chat_source.rs:267-280`) builds
+1. **Native send.** `WorkstreamBackend::send()`
+   (`apps/native/plugins/engineering/src/backend.rs`) builds
    `Command::message()`. That produces the legacy `workstream.message` payload
    with `workstreamId`, `text`, `attachments` and optional `interrupt`
    (`apps/native/shared/src/actions.rs:413-427`). `ApiClient::command()` POSTs
@@ -338,10 +338,10 @@ native workstream.message
     `kind:"workstream"` and a final `snapshot` (`routes.ts:834-925`). Native's
     `LiveStream` parses SSE and reconnects with backoff from the highest seq
     (`apps/native/shared/src/stream.rs:149-215`).
-    `EngineeringView::handle_inbound()` applies snapshots, workstreams and events
-    (`plugins/engineering/src/view/data.rs:301-346`), and `WorkstreamChat::apply_event()`
-    merges the event and rebuilds the local transcript
-    (`chat_source.rs:69-76, 101-130`).
+    `EngineeringScreen::on_stream()` applies snapshots and workstreams
+    (`plugins/engineering/src/view/data.rs`) and passes the message to the
+    chat's `ApiChatSource`, which refetches `/api/chat/workstream/:id` when
+    `WorkstreamBackend::changed()` says it concerns this workstream.
 
 ### What is actually true at the end of the trace
 
@@ -357,12 +357,10 @@ native workstream.message
   after the run.
 - The **only durable record of the transcript** is `events`; the run row is an
   operational state record. That split is intentional but not atomic (section 3).
-- The **native app does not read `/api/chat/workstream/:id`** for the engineering
-  transcript. It reads `/api/workstreams/:id/events` and projects locally
-  (`chat_source.rs:1-2, 195-208`; `shared/src/chat/workstream.rs:26-30`). The
-  server has a second projection for the same surface
-  (`packages/contracts/src/chat.ts:555-572`, used by `chat-routes.ts`). They are
-  kept aligned by fixtures/tests, not by construction.
+- The **native app reads `/api/chat/workstream/:id`** for the engineering
+  transcript, like every other chat (`plugins/engineering/src/backend.rs`,
+  `chat/src/api_source.rs`). The one projection of the surface is the server's
+  (`packages/contracts/src/chat.ts`, used by `chat-routes.ts`).
 
 ---
 

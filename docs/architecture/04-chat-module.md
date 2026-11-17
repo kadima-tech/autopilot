@@ -5,8 +5,10 @@ and prompt parts (`packages/contracts/src/prompt-parts.ts`) exist, every chat is
 stored in `events` (S1), the worker runs every surface through one chat runner
 on worker protocol v2 (C4, C5), every leased turn goes through a `TurnSource`
 and PM, breakout and design turns share `chat_turns` (C6), and `chat.send`,
-`chat.stop` and `chat.decide` run through one `ChatEngine` (C7). The web and
-native clients do not use the engine yet. Line references are at `cdd0ca1`.
+`chat.stop` and `chat.decide` run through one `ChatEngine` (C7). The native client reads
+every chat, the workstream's included, from `GET /api/chat/:surface/:id`; its
+workstream writes still go through `workstream.message`, `approval.resolve`
+and `task.retry`, with `chat.stop` for Stop. Line references are at `cdd0ca1`.
 
 ## Why
 
@@ -117,8 +119,8 @@ backfilled.
 
 Parity is tested: the workstream fixture's expected grouping
 (`packages/contracts/src/fixtures/workstream-events.json`) is pinned to the
-former workbench's DetailPane functions, and the native projector is checked
-against it.
+former workbench's DetailPane functions. The native app has no projector; it
+shows the entries the server projected.
 
 ### Prompt parts (`packages/contracts/src/prompt-parts.ts`)
 
@@ -423,7 +425,8 @@ the section below describes its implementation.
   `examples/gallery.rs`. Moved from `plugins/engineering/src/view.rs:1645-1762`.
 - `autopilot-chat` (new, GPUI): `ChatView` entity, timeline, composer,
   `WidgetRegistry` and built-in widgets (prompt, answer, activity, line,
-  approval, run status, diff summary), from `view.rs:1332-1370`,
+  approval, run status, diff summary, and the agent's stream: tool call,
+  progress, file changed, commit, test), from `view.rs:1332-1370`,
   `:1478-1534`, `:1764-1846`, `:1196`.
 
   ```rust
@@ -440,6 +443,10 @@ the section below describes its implementation.
       fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, window: &mut Window, cx: &mut App) -> AnyElement;
   }
   ```
+- Every surface's chat is an `ApiChatSource` over `/api/chat/:surface/:id`
+  with a `ChatBackend` for its writes and pinned items: `WorkstreamBackend`
+  (`plugins/engineering/src/backend.rs`), `PlanningBackend`, `DesignBackend`
+  and the supervisor's.
 - `engineering` (later the app): TopBar (project picker from web
   `ProjectTabs.tsx:12`; views from `App.tsx:249-282`), StatusBar (from
   `App.tsx:352-375`), Sidebar (status groups, runtimes, harnesses from

@@ -374,6 +374,20 @@ impl Command {
         )
     }
 
+    /// Stop whatever turn is active in `chat`.
+    pub fn stop(chat: &crate::chat::ChatRef) -> Self {
+        Self::new(
+            "chat.stop",
+            json!({ "ref": chat }),
+            "Could not stop the run.",
+        )
+    }
+
+    /// Send the command: its result, else the server's refusal, else the fallback.
+    pub fn run(self, client: &crate::api::ApiClient) -> Result<Option<Value>, String> {
+        crate::api::run_command(client, self.kind, self.payload, &self.fallback_error)
+    }
+
     pub fn cancel(run_id: &str) -> Self {
         Self::new(
             "run.cancel",

@@ -43,7 +43,7 @@ impl Plugin for ProjectsPlugin {
                 // The Head of Product's conversation shows project managers'
                 // reports, the one widget it needs beyond the shared ones.
                 let widgets = chat.build(
-                    autopilot_kit::widgets::engineering().with(autopilot_kit::pm_report::Report),
+                    autopilot_chat::widgets::builtins().with(autopilot_kit::pm_report::Report),
                     cx,
                 );
                 ProjectsScreen::new(

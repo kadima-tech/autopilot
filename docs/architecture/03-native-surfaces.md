@@ -93,8 +93,8 @@ migration step.
 | `autopilot-ui` | `ui/` | yes | The component library every native screen builds from |
 | `autopilot-chat` | `chat/` | yes | The one chat module: timeline, composer, widget registry, over a pluggable source |
 | `autopilot-plugin` | `plugin/` | yes | The seam between the host and its plugins: `Plugin`, `Registry`, the `View` trait, `Intent`, the `Host` handle and the shared `Workspace` data. See [06-plugin-architecture.md](06-plugin-architecture.md) |
-| `autopilot-kit` | `kit/` | yes | What the built-in views share, so no view depends on another: `screen.rs` (the layout pieces, `fetch` / `fetch_in`, the one way a view runs a request off the UI thread, and the events a built-in screen sends the host), `cards.rs`, `panel.rs`, the workstream sidebar (`sidebar.rs`, `nav.rs`), the agent-stream chat widgets (`widgets.rs`), and the dialogs more than one view opens (`new_task.rs`, `harness_editor.rs`) |
-| `autopilot-plugin-engineering` | `plugins/engineering/` | yes | The Engineering view (`view.rs`: the `EngineeringScreen` struct, constructor and `Render`; its sidebar in `view/chrome.rs`; the workstream detail, its header actions, Changes and Memory tabs and their writes in `view/detail.rs`; its workstream list, selection and live events in `view/data.rs`), its chat source (`chat_source.rs`) and the "Continue in a new workstream" dialog (`fork.rs`) |
+| `autopilot-kit` | `kit/` | yes | What the built-in views share, so no view depends on another: `screen.rs` (the layout pieces, `fetch` / `fetch_in`, the one way a view runs a request off the UI thread, and the events a built-in screen sends the host), `cards.rs`, `panel.rs`, the workstream sidebar (`sidebar.rs`, `nav.rs`), the workstream chat's own widgets (`widgets.rs`: pull request and attention), and the dialogs more than one view opens (`new_task.rs`, `harness_editor.rs`) |
+| `autopilot-plugin-engineering` | `plugins/engineering/` | yes | The Engineering view (`view.rs`: the `EngineeringScreen` struct, constructor and `Render`; its sidebar in `view/chrome.rs`; the workstream detail, its header actions, Changes and Memory tabs and their writes in `view/detail.rs`; its workstream list, selection and what the stream says about them in `view/data.rs`), its chat backend (`backend.rs`) and the "Continue in a new workstream" dialog (`fork.rs`) |
 | `autopilot-plugin-planning` | `plugins/planning/` | yes | The Planning view: the screen's state, loads and `Render` in `lib.rs`, the chat backend in `backend.rs`, conversation picking, breakouts and autonomy in `conversations.rs`, the header in `header.rs`, the Memory tab in `memory.rs`, the other tabs in `tabs.rs`, and the Board in `board.rs` with `board/{toolbar,column,card,drag}.rs` |
 | `autopilot-plugin-design` | `plugins/design/` | yes | The Design view: the canvas tabs in `canvas.rs`, the live previews, gallery and full-screen viewer in `preview.rs`, and the inline answer form for a turn's questions in `questions.rs` (its wording and reply in `shared/src/design/questions.rs`) |
 | `autopilot-plugin-projects` | `plugins/projects/` | yes | The Projects view: the Head of Product in `supervisor/`, the portfolio in `overview.rs`, a project's page (header, area strip, Overview) in `detail.rs` and its grouped Settings in `settings.rs`, laid out by `shared/src/projects/sections.rs`; the shared tools' editor and grant dialogs in `tools/{editor,grant}.rs`. Its Integrations tab shows the panels the tracker plugins contribute |
@@ -113,7 +113,7 @@ does not style primitives itself. Each built-in screen is a plugin: its
 
 | Module | What it shares |
 |---|---|
-| `chat` | The unified chat model, mirrored from `packages/contracts/src/chat.ts` with its field names: `ChatSpec`, `ComposerSpec`, `ChatEntry`, `ChatActivity`, `ChatView`, `WidgetKind` (unknown kinds kept as `Other`). Plus the projection core and `workstream_entries`, a port of `chatEntriesFromWorkstreamEvents`, `workstream_composer` (the web's `WORKSTREAM_COMPOSER`), and `transcript_items`, which folds consecutive PM reports that need a decision into one expandable stack |
+| `chat` | The unified chat model, mirrored from `packages/contracts/src/chat.ts` with its field names: `ChatSpec`, `ComposerSpec`, `ChatEntry`, `ChatActivity`, `ChatView`, `WidgetKind` (unknown kinds kept as `Other`). There is no projector: the control plane projects every chat. Plus `workstream_composer` (the contracts' `WORKSTREAM_COMPOSER`), `turn_status` (the state of the latest turn, from its status and entries), and `transcript_items`, which folds consecutive PM reports that need a decision into one expandable stack |
 | `planning` | `/api/projects/:id/planning` (conversations, breakouts, autonomy, plan), `/api/planning/conversations/:id` (events and actions for History), `/api/projects/:id/notes`, creating a PM conversation, and the web's planning writes (`messages` with a request key and optional harness, `stop`, `actions/:id`, `refinements/:id/decisions`, `breakouts`, `PUT …/planning/settings` via `autonomy_settings`); the web's planning/breakout composer specs; `PlanningTab`; the active-work filter (`active_work`); the card targets (`PlanningTarget`), `open_decisions`, card wording (`action_title`, `apply_label`, `outcome_title`) and `history_entry` (a port of `planningHistoryEntry`); `planning::board`, the board's filters and scopes (`filterProjectTasks`, `taskAssignedTo`, `isTaskReadyToPickUp`), counts and wording, `assignee_initials`, and its moves (`reorderProjectTaskIds`, drop position and trigger, the `projectTask.reorder` / `.assign` / `.ignore` payloads, and `move_error` for a move that did not save) |
 | `design` | `/api/project-tasks` and `/api/design/reviews/:id` (versions with their artifacts, options, grounding, current state, gates, pinned spec); the design list's grouping and row wording (`design_tasks`, `design_groups`, `row_meta`, ports of `DesignWorkspace`); the planning board's columns and card wording (`board_columns`, `column_status`, `source_label`, `progress_label`, `stats_label`, ports of `ProjectTaskBoard`); `DesignTab`; `visual_options` (a port of the canvas's `visualOptions`), `pick_command` (`design.design.pick`), `reference_draft`, the grounding tag and warning; the review's `next_step` and its `/api/commands` call (`step_command`), `message_payload` and `design_composer`; `design::preview`: the viewer's `Proposal` (a port of `DesignProposal` with `from_option` / `from_version` and the format labels and hints), `preview_document` (the web's content security policy in front of the agent's HTML), the preview navigation policy, image artifact sources (`images::image_bytes` reads `/api/attachments/…` with the token) and gallery stepping |
 | `api` | Typed, lenient client for `/api/chat/:surface/:id` (`chat_view`, entries already projected by the server), `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runtimes`, `/api/harnesses` (with imported profiles) and `/api/providers`. `Project` carries the full `ProjectView` (stage, description, repositories with remote and default branch, counts, configuration, integrations, activity). Types mirror `packages/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal. Every `/api/commands` call a screen shows the outcome of goes through `run_command` / `command_outcome` (the result, else the server's refusal, else the caller's fallback), and a settings panel words a failed request with `ApiError::panel_message` |
@@ -235,8 +235,11 @@ things; the chat owns everything else:
   kind never vanishes. `widgets::builtins()` covers prompt, answer, line,
   thinking, activity group (collapsible, nested entries rendered through the
   registry), approval (Approve / Deny through `decide`), run status (with a
-  completed run's screenshots), image and diff summary; a feature adds its own
-  (engineering: tool call, progress, commit, test, pull request, attention).
+  completed run's screenshots), image, diff summary and the agent's stream
+  (`widgets/agent_stream.rs`: tool call, progress, commit, test; plus the
+  file-changed row), so an activity group expands the same way on every
+  surface. A feature adds its own on top: `builtins().with(…)` (engineering:
+  pull request and attention, in `autopilot_kit::widgets`).
 - **A view.** `ChatView<S>` composes the timeline (local clocks, Load older,
   stick-to-bottom), the pinned items (attention cards, actionable only there)
   and the `Composer`, and tracks the one write in flight (`WriteState`).
@@ -271,16 +274,9 @@ widget (a built-in) shows the agent's published image and caption; and the
 completed `run.status` adds "N screenshots" and the run's gallery
 (`payload.images`).
 
-Engineering's source is `WorkstreamChatSource` (`plugins/engineering/src/chat_source.rs`):
-the transcript is `workstream_entries` over `/api/workstreams/:id/events` plus
-live `event` messages, the workstream's open attention items are pinned
-(approval → approval widget, the rest → engineering's attention widget with
-Retry or Answer), and `send` / `decide` are `workstream.message`,
-`approval.resolve` and `task.retry`.
-
-Planning and design use the generic `ApiChatSource` (`chat/src/api_source.rs`).
+Every chat's source is the generic `ApiChatSource` (`chat/src/api_source.rs`).
 It reads `/api/chat/:surface/:id` (200 per page) and shows the entries as the
-server projected them, so there is no Rust projector for these surfaces. A
+server projected them, so the app has no projector of its own. A
 surface supplies a `ChatBackend`: its `ChatRef` and composer spec, `extras`
 (locked, pinned entries, open decisions, a status line, a blocking error, read
 beside each page), `send` / `stop` / `decide`, which stream messages mean the
@@ -294,16 +290,28 @@ accepts it or the harness changes, and gives the composer its
 `HarnessPicker` (`ChatSource::harness` / `pick_instance` / `pick_model`) from
 the shared `HarnessCatalog` and the project's policy (`ChatBackend::project_id`).
 Until the user picks, the picker shows the instance and model of the last turn
-(`ChatTurnState.profileId`) and nothing is sent.
+(`ChatTurnState.profileId`) and nothing is sent. A surface that keeps its
+harness says why (`ChatBackend::fixed_harness`), and the picker then shows the
+last turn's harness disabled. The source also derives the row under the
+transcript (`turn_status`: Queued, Working with its clock, Waiting for you,
+Completed, Failed, Interrupted) from the page's turn, for every surface.
+
+Engineering's backend is `WorkstreamBackend` (`plugins/engineering/src/backend.rs`).
+The screen hands it each newer copy of the workstream, and `extras` reads that
+copy without a request: archived is locked, and the open attention items are
+pinned (approval → approval widget, the rest → engineering's attention widget
+with Retry or Answer). The chat `changed` on the workstream's own `event` and
+`workstream` messages, its `kind:"chat"` hint and a reconnect's snapshot, so a
+live event costs one refetch of the newest page instead of being applied in
+place.
 
 | Surface | Read | Send | Stop | Decide | Widgets |
 |---|---|---|---|---|---|
+| Workstream (`plugins/engineering/src/backend.rs`) | `/api/chat/workstream/:id` + the screen's workstream | `workstream.message` `{workstreamId, text, attachments, interrupt?}` | `chat.stop` `{ref}` | `approval.resolve` (approve, deny, `remember`, `autoApprove`), `task.retry` `{runId}` | `change`, the pinned `attention` |
 | Planning / breakout (`plugins/planning/src`) | `/api/chat/{planning,breakout}/:id` | `POST /api/planning/conversations/:id/messages` `{text, requestId, adapter?, profileId?, model?}` | `POST …/:id/stop` | `…/actions/:id` `{decision}`, `…/refinements/:id/decisions` `{decision, actionIds?}`; breakout cards open the breakout locally | `planning.action` (proposal / outcome), `planning.refinement`, `planning.breakout`, `planning.focus` |
 | Design (`plugins/design/src`) | `/api/chat/design/:reviewId` + the review record | `design.message.send` `{reviewId, text, harness?, profileId?, model?}` | none (as the web) | the pinned next step: `design.stage.run` (start discovery), `design.gate.decide` g1/g3 approve; g2 and the options card switch to the Options tab locally | `design.brief`, `design.stage`, `design.question`, `design.gate`, `design.options` (summary with "Open the options"), `error`, the pinned `design.next` |
 
-Both registries start from engineering's agent-stream widgets (tool call,
-progress, files, commits, tests), so an activity group in a design turn
-expands the same way.
+Every registry is `widgets::builtins()` plus the surface's own widgets.
 
 ### Remote control planes
 

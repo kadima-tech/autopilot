@@ -3,8 +3,9 @@
 //!
 //! The server projects the entries, so this source shows them as they come:
 //! the newest page is refetched when the stream says the chat changed, and
-//! older pages are kept in front of it. Planning and design plug in their
-//! own backend (endpoints, pinned items, what counts as a change).
+//! older pages are kept in front of it. Every surface (workstream, planning,
+//! design, supervisor) plugs in its own backend: endpoints, pinned items,
+//! what counts as a change.
 
 use crate::keymap::SendMode;
 use crate::source::{ChatSource, ChatViewModel, HarnessChoice};
@@ -73,6 +74,12 @@ pub trait ChatBackend: Send + Sync + 'static {
     }
 
     fn composer(&self) -> ComposerSpec;
+
+    /// Why the chat keeps the harness of its last turn, where it does. The
+    /// composer then shows that harness disabled, with this as the reason.
+    fn fixed_harness(&self) -> Option<&'static str> {
+        None
+    }
 
     /// The running line, as the surface words it ("Project manager is
     /// working…").
@@ -281,6 +288,7 @@ impl ApiChatSource {
             }),
         };
         source.paint_cached();
+        source.sync_choice_from_turn(cx);
         source.refresh(cx);
         source
     }
@@ -453,7 +461,7 @@ impl ApiChatSource {
             )
         });
         self.view.turn_error = turn
-            .and_then(turn_error)
+            .and_then(|turn| turn_error(turn, self.composer.harness_picker))
             .or_else(|| self.extras.error.clone());
         self.view.pending = self.pending.clone();
         self.view.held = held_line(
@@ -487,13 +495,14 @@ impl ApiChatSource {
     }
 }
 
-/// The failed turn's error, with the web's hint when it names a model.
-fn turn_error(turn: &ChatTurnState) -> Option<String> {
+/// The failed turn's error, with the web's hint when it names a model and
+/// the composer can change it.
+fn turn_error(turn: &ChatTurnState, can_change_harness: bool) -> Option<String> {
     let error = turn.error.as_deref()?.trim();
     if error.is_empty() || turn.is_active() {
         return None;
     }
-    Some(if turn.status == "failed" && !turn.adapter.is_empty() {
+    Some(if can_change_harness && turn.status == "failed" && !turn.adapter.is_empty() {
         format!(
             "{error} Last attempt: {} / {}. Change the harness below if that is what failed, then send a follow-up.",
             turn.adapter,
@@ -522,16 +531,20 @@ impl ChatSource for ApiChatSource {
     }
 
     fn harness(&self, cx: &App) -> Option<HarnessChoice> {
-        if !self.composer.harness_picker {
+        let fixed = self.backend.fixed_harness();
+        if !self.composer.harness_picker && fixed.is_none() {
             return None;
         }
         self.with_context(cx, |ctx| HarnessChoice {
             view: self.selection.view(ctx),
-            fixed: None,
+            fixed: fixed.map(str::to_owned),
         })
     }
 
     fn pick_instance(&mut self, choice: InstanceChoice, cx: &mut Context<Self>) {
+        if self.backend.fixed_harness().is_some() {
+            return;
+        }
         let mut selection = self.selection.clone();
         if self
             .with_context(cx, |ctx| selection.choose(choice, ctx))
@@ -546,7 +559,7 @@ impl ChatSource for ApiChatSource {
     }
 
     fn pick_model(&mut self, model: String, cx: &mut Context<Self>) {
-        if model != self.selection.model {
+        if self.backend.fixed_harness().is_none() && model != self.selection.model {
             self.selection.choose_model(&model);
             self.touched = true;
             self.keys.reset();
@@ -749,14 +762,19 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            turn_error(&turn("failed", Some("No runtime."))),
+            turn_error(&turn("failed", Some("No runtime.")), true),
             Some("No runtime. Last attempt: codex / default. Change the harness below if that is what failed, then send a follow-up.".to_owned())
         );
         assert_eq!(
-            turn_error(&turn("cancelled", Some("Stopped."))),
+            turn_error(&turn("failed", Some("No runtime.")), false),
+            Some("No runtime.".to_owned()),
+            "no hint where the composer has no picker to change"
+        );
+        assert_eq!(
+            turn_error(&turn("cancelled", Some("Stopped.")), true),
             Some("Stopped.".to_owned())
         );
-        assert_eq!(turn_error(&turn("running", Some("x"))), None);
-        assert_eq!(turn_error(&turn("failed", None)), None);
+        assert_eq!(turn_error(&turn("running", Some("x")), true), None);
+        assert_eq!(turn_error(&turn("failed", None), true), None);
     }
 }

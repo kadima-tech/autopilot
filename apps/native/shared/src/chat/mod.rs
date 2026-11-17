@@ -6,13 +6,11 @@
 //! reader is lenient: an unknown widget kind or role still parses, so a newer
 //! server never blanks an older native client.
 //!
-//! - [`project`]: the surface-neutral projection core (activity bursts).
-//! - [`workstream`]: the workstream projection, a port of
-//!   `chatEntriesFromWorkstreamEvents`, and the workstream [`ComposerSpec`].
+//! The control plane projects every chat's entries (`/api/chat/:surface/:id`),
+//! so there is no projector here.
 
 pub mod config;
 pub mod pending;
-pub mod project;
 pub mod status;
 pub mod workstream;
 
@@ -26,9 +24,9 @@ pub use config::{
     MAX_CONFIGURATION_VALUE,
 };
 pub use pending::{held_line, Delivery, DeliveryMode, PendingAction, PendingMessage};
-pub use project::{latest_thinking_line, ChatEventRow};
+pub use autopilot_contracts::chat::latest_thinking_line;
 pub use status::{turn_status, TurnPhase, TurnStatus};
-pub use workstream::{workstream_composer, workstream_entries};
+pub use workstream::workstream_composer;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

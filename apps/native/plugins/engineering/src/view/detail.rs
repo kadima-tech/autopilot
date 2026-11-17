@@ -3,10 +3,10 @@
 
 use super::{EngineeringScreen, Tab};
 use autopilot_kit::cards::hint;
-use crate::chat_source::WorkstreamChatSource;
+use crate::backend::WorkstreamBackend;
 use autopilot_kit::screen;
 use autopilot_kit::screen::section_head;
-use autopilot_chat::ChatView;
+use autopilot_chat::{ApiChatSource, ChatView};
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
 use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, Workstream};
 use autopilot_shared::memory::WorkerMemoryContext;
@@ -19,6 +19,7 @@ use gpui::{
 };
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 const DIFF_ROW_HEIGHT: f32 = 19.0;
 
@@ -34,7 +35,8 @@ pub(super) enum DiffState {
 
 pub(super) struct Detail {
     pub(super) workstream_id: String,
-    pub(super) chat: Entity<ChatView<WorkstreamChatSource>>,
+    pub(super) chat: Entity<ChatView<ApiChatSource>>,
+    pub(super) backend: Arc<WorkstreamBackend>,
     pub(super) diff: DiffState,
     pub(super) diff_stale: bool,
     /// The immutable memory snapshot this workstream's latest run started
@@ -52,10 +54,15 @@ pub(super) struct Detail {
 }
 
 impl Detail {
-    pub(super) fn new(workstream_id: String, chat: Entity<ChatView<WorkstreamChatSource>>) -> Self {
+    pub(super) fn new(
+        workstream_id: String,
+        chat: Entity<ChatView<ApiChatSource>>,
+        backend: Arc<WorkstreamBackend>,
+    ) -> Self {
         Self {
             workstream_id,
             chat,
+            backend,
             diff: DiffState::Idle,
             diff_stale: false,
             memory: None,
@@ -69,7 +76,7 @@ impl Detail {
         }
     }
 
-    pub(super) fn source(&self, cx: &App) -> Entity<WorkstreamChatSource> {
+    pub(super) fn source(&self, cx: &App) -> Entity<ApiChatSource> {
         self.chat.read(cx).source().clone()
     }
 }

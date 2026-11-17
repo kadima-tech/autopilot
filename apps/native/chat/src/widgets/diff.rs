@@ -8,8 +8,8 @@ use autopilot_ui::mono;
 use autopilot_ui::theme::{color, theme};
 use gpui::{div, prelude::*, AnyElement, App, Window};
 
-/// Renders `diff` entries (`files`, `additions`, `deletions`) and, registered
-/// with [`DiffSummary::file_changed`], `file.changed` events (`path`, …).
+/// Renders `diff` entries (`files`, `additions`, `deletions`) and, as
+/// [`DiffSummary::file_changed`], `file.changed` events (`path`, …).
 pub struct DiffSummary {
     kind: &'static str,
 }

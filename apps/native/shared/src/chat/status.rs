@@ -56,7 +56,7 @@ pub fn turn_phase(turn: &ChatTurnState, decision_open: bool) -> Option<TurnPhase
         "running" | "leased" => TurnPhase::Working,
         "completed" => TurnPhase::Completed,
         "failed" => TurnPhase::Failed,
-        "cancelled" | "canceled" | "interrupted" | "lost" => TurnPhase::Interrupted,
+        "cancelled" | "canceled" | "interrupted" | "lost" | "stalled" => TurnPhase::Interrupted,
         _ => return None,
     })
 }
@@ -141,6 +141,7 @@ mod tests {
             ("completed", false, TurnPhase::Completed),
             ("failed", false, TurnPhase::Failed),
             ("cancelled", false, TurnPhase::Interrupted),
+            ("stalled", false, TurnPhase::Interrupted),
         ] {
             assert_eq!(turn_phase(&turn(status), open), Some(phase), "{status}");
         }

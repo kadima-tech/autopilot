@@ -122,6 +122,23 @@ test("the stream replays and streams other chats as kind chat, never as workstre
   );
 });
 
+test("a workstream's trailing activity is live while a worker holds the run", async (t) => {
+  const { db, store, app } = await fixture(t);
+  await db.exec(`
+    insert into tasks (id, workstream_id, title) values ('t1', 'ws1', 'Work');
+    insert into runs (id, task_id, workstream_id, adapter, status) values ('run1', 't1', 'ws1', 'codex', 'leased');
+  `);
+  await store.append("ws1", [
+    { type: "user.message", payload: { runId: "run1", text: "Fix the bug", attachments: [] } },
+    { type: "tool.call", payload: { runId: "run1", name: "bash", args: {}, ok: true, output: "ok" } },
+  ]);
+  const activity = async () =>
+    (await app.inject({ method: "GET", url: "/api/chat/workstream/ws1" })).json().entries.at(-1).activity;
+  assert.equal((await activity()).live, true);
+  await db.exec(`update runs set status = 'completed' where id = 'run1'`);
+  assert.notEqual((await activity()).live, true);
+});
+
 test("GET /api/chat returns projected entries per surface and rejects unknown chats", async (t) => {
   const { store, planning, app } = await fixture(t);
   await store.append("ws1", [

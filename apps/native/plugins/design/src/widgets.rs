@@ -4,7 +4,7 @@
 
 use super::questions::Slot;
 use autopilot_kit::cards::{self, card, decide, hint, prose, row, speaker, title};
-use autopilot_chat::widgets::{tone_line, AttentionCard};
+use autopilot_chat::widgets::{builtins, tone_line, AttentionCard};
 use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::design::questions::{ANSWERED, ANSWER_QUESTIONS, FORM_LABEL, OPEN, WAITING};
@@ -17,7 +17,7 @@ use serde_json::Value;
 
 /// The Design chat's own widgets.
 pub(super) fn set(form: Slot) -> WidgetRegistry {
-    autopilot_kit::widgets::engineering()
+    builtins()
         .with(Brief)
         .with(Stage { question: false })
         .with(Stage { question: true })

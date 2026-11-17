@@ -48,8 +48,10 @@ export class WorkstreamChatHandler implements ChatHandler {
 
   async project(ref: ChatRef, page: { before?: number; limit: number; turn: ChatTurnState | null }) {
     const stored = await this.store.readChat(ref, { before: page.before, limit: page.limit });
+    // A run stays `leased` for as long as a worker holds it; nothing moves it to `running`.
+    const live = page.turn?.status === "leased" || page.turn?.status === "running";
     return {
-      entries: chatEntriesFromEvents(workstreamProjection, stored.events, { live: page.turn?.status === "running" }),
+      entries: chatEntriesFromEvents(workstreamProjection, stored.events, { live }),
       hasOlder: stored.hasMore,
     };
   }
