@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -212,4 +212,21 @@ test("a plugin's tool is called by its key, and only when the run was granted it
   assert.match(ungranted.stderr, /example\.hello\.recall is not available on this run/);
   assert.match((await call("tool", "example.hello.remember", "{not json")).stderr, /invalid JSON input/);
   assert.equal(received.length, calls, "neither reached the control plane");
+});
+
+test("a control plane that does not answer times out with advice not to retry blindly", async (t) => {
+  const server = createServer(() => {});
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => {
+    server.closeAllConnections();
+    server.close(() => resolve());
+  }));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/planning`;
+  const { env, call } = await shim(t, [{ id: "planning.action", url }]);
+  const config = path.join(env.PATH!.split(path.delimiter)[0]!, "autopilot-tool.json");
+  await writeFile(config, JSON.stringify({ ...JSON.parse(await readFile(config, "utf8")), postTimeoutMs: 200 }));
+
+  const result = await call("planning", "action", "--input", "{}");
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /did not answer within .* may still be applying: do not retry it blindly.*autopilot planning context/);
 });

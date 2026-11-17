@@ -866,6 +866,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
 
     const base = String(ws.base_branch || repo.default_branch || "main");
     const head = String(ws.branch || "");
+    // Reading the mirror now would queue this request behind the clone.
+    if (ws.repo_ready === false) return empty("The repository is not prepared for this workstream yet.", base, head);
     if (!head) return empty("This workstream has no branch.", base);
 
     // An imported workstream may still live in Conductor's checkout, including
@@ -902,8 +904,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
 
     let repoPath = String(repo.mirror_path);
     try {
-      repoPath = await repos.ensureMirror(String(repo.id), source);
-      if (localSource && repo.remote_url) await repos.setRemote(repoPath, String(repo.remote_url));
+      repoPath = await repos.prepareMirror(String(repo.id), localSource, repo.remote_url ? String(repo.remote_url) : null);
     } catch (err) {
       return empty(`Could not prepare the repository mirror: ${err instanceof Error ? err.message : String(err)}`, base, head);
     }

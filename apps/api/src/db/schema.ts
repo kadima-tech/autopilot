@@ -538,6 +538,7 @@ create table if not exists workstreams (
   pr_status    jsonb,
   imported_session jsonb,
   external_path text,
+  repo_ready   boolean not null default true,
   stats        jsonb not null default '{}'::jsonb,
   archived     boolean not null default false,
   created_at   timestamptz not null default now(),
@@ -1454,6 +1455,9 @@ export const MIGRATIONS: string[] = [
   // holds changes that were never committed, so the diff view must read it
   // directly rather than pretending an empty mirror branch is the whole story.
   `alter table workstreams add column if not exists external_path text`,
+  // False while a new workstream's mirror, base and branch are still being
+  // prepared; its runs are not leased until then.
+  `alter table workstreams add column if not exists repo_ready boolean not null default true`,
   // A workstream can execute one planning task. The FK is nullable because
   // imported/standalone workstreams were never planned on the board.
   `alter table workstreams add column if not exists project_task_id text references project_tasks(id) on delete set null`,

@@ -125,6 +125,8 @@ async function main() {
 
   stage("seed");
   await ensureSeed(db, repos, DATA_DIR);
+  // Repository preparation runs in memory; restart what the previous process left unfinished.
+  await commands.preparePending();
   // A chat message sent during a turn waits as pending. Deliver what a restart
   // left behind a completed turn; one behind a failed turn stays held.
   const resumedPending = await chat.resumePending();

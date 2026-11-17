@@ -143,6 +143,7 @@ import { imagesFromEvents } from "./run-images";
 import { getProvider, parseRepoSlug, providerForRemote } from "./providers";
 import { checkToolAccess, leaseHasPinnedTools } from "./tools";
 import { baseRefFor, type RepoManager } from "./repo-manager";
+import { failUnleasedRun } from "./chat/sources/workstream";
 import {
   installPlugin,
   resetLayout,
@@ -234,6 +235,8 @@ interface RuntimeSink {
   pushVault(): Promise<void>;
   /** Tell connected `git` transport runtimes to remove their worktrees for these archived workstreams. */
   releaseWorkspaces(workstreamIds: string[]): void;
+  /** Ask for a dispatch pass. */
+  wake(): void;
 }
 
 type Row = Record<string, any>;
@@ -1233,10 +1236,7 @@ export class CommandService {
    * Omitting the id keeps the historical "first repository" behaviour; that is
    * the only sane default for projects created from a single checkout.
    */
-  private async repoFor(
-    projectId: string,
-    repoId?: string,
-  ): Promise<{ repo: Row | null; repoPath: string | null; error?: string }> {
+  private async repoFor(projectId: string, repoId?: string): Promise<{ repo: Row | null; error?: string }> {
     const repo = repoId
       ? await this.db.one<Row>(`select * from repos where id = $1 and project_id = $2`, [repoId, projectId])
       : await this.db.one<Row>(
@@ -1244,31 +1244,98 @@ export class CommandService {
           [projectId],
         );
     if (repoId && !repo) {
-      return { repo: null, repoPath: null, error: "The selected repository does not belong to this project" };
+      return { repo: null, error: "The selected repository does not belong to this project" };
     }
     if (!repo) {
-      return {
-        repo: null,
-        repoPath: null,
-        error: "This project has no repository yet. Add one before creating a task.",
-      };
+      return { repo: null, error: "This project has no repository yet. Add one before creating a task." };
     }
+    return { repo };
+  }
+
+  /** Workstreams whose repository is being prepared, by id. */
+  private preparing = new Map<string, Promise<void>>();
+
+  /**
+   * Prepare a new workstream's repository off the request that created it:
+   * a clone or fetch can take minutes. Its runs are not leased until this
+   * succeeds; a failure fails the queued run, which is where the user sees it.
+   */
+  prepareWorkstream(workstreamId: string): Promise<void> {
+    const running = this.preparing.get(workstreamId);
+    if (running) return running;
+    const work = this.prepareWorkstreamRepository(workstreamId)
+      .then(
+        async () => {
+          await this.db.rows(`update workstreams set repo_ready = true where id = $1`, [workstreamId]);
+          this.hub?.wake();
+        },
+        async (err) => {
+          const error = err instanceof Error ? err.message : String(err);
+          const queued = await this.db.rows<Row>(
+            `select id, workstream_id from runs where workstream_id = $1 and status = 'queued'`,
+            [workstreamId],
+          );
+          for (const run of queued) await failUnleasedRun(this.db, this.store, run, error);
+          if (queued.length === 0) console.warn(`[api] could not prepare the repository of ${workstreamId}: ${error}`);
+        },
+      )
+      .catch((err) => {
+        console.warn(`[api] repository preparation of ${workstreamId} did not settle: ${err instanceof Error ? err.message : String(err)}`);
+      })
+      .finally(() => this.preparing.delete(workstreamId));
+    this.preparing.set(workstreamId, work);
+    return work;
+  }
+
+  /**
+   * Start preparing every workstream a queued run is waiting on: after a
+   * restart, an approval, or a retry of a run whose preparation failed.
+   */
+  async preparePending(): Promise<void> {
+    const waiting = await this.db.rows<Row>(
+      `select w.id from workstreams w
+        where not w.repo_ready
+          and exists (select 1 from runs r where r.workstream_id = w.id and r.status = 'queued')`,
+    );
+    for (const ws of waiting) void this.prepareWorkstream(String(ws.id));
+  }
+
+  /** Resolves once no repository preparation is in flight. */
+  async preparationSettled(): Promise<void> {
+    while (this.preparing.size > 0) await Promise.all(this.preparing.values());
+  }
+
+  /** Mirror, fresh base and branch ref; the checkout is added when a run is leased. */
+  private async prepareWorkstreamRepository(workstreamId: string): Promise<void> {
+    const ws = await this.db.one<Row>(`select repo_id, branch, base_branch from workstreams where id = $1`, [workstreamId]);
+    const repo = ws?.repo_id ? await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]) : null;
+    if (!ws || !repo) return;
     // Imported Conductor projects point at the checkout that already has the
-    // objects, so the first task does not re-download the repository. The
-    // remote stays authoritative for pushes and base fetches.
-    const sourcePath = repo.source_path && existsSync(repo.source_path) ? repo.source_path : null;
+    // objects, so the first task does not re-download the repository.
+    const sourcePath = repo.source_path && existsSync(repo.source_path) ? String(repo.source_path) : null;
+    let repoPath: string;
     try {
-      const repoPath = await this.repos.ensureMirror(repo.id, sourcePath ?? repo.remote_url);
-      if (sourcePath && repo.remote_url) await this.repos.setRemote(repoPath, repo.remote_url);
-      return { repo, repoPath };
+      repoPath = await this.repos.prepareMirror(String(repo.id), sourcePath, repo.remote_url ?? null);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
-      return {
-        repo,
-        repoPath: null,
-        error: `Could not prepare repository "${repo.name}": ${detail}. ${await this.cloneAdvice(repo.remote_url)}`,
-      };
+      throw new Error(`Could not prepare repository "${repo.name}": ${detail}. ${await this.cloneAdvice(repo.remote_url)}`);
     }
+    // "Start from the latest main" has to be enforced here, not only promised
+    // in the prompt: the mirror's own branch can be arbitrarily old.
+    const baseBranch = String(ws.base_branch ?? "main");
+    const remoteUrl = repo.remote_url?.trim();
+    let baseRef = baseRefFor(remoteUrl, baseBranch);
+    if (remoteUrl) {
+      try {
+        baseRef = (await this.repos.fetchBase(repoPath, remoteUrl, baseBranch)).ref;
+      } catch (err) {
+        const detail = err instanceof Error ? err.message.split("\n").slice(-3).join(" ") : String(err);
+        throw new Error(
+          `Could not fetch the latest ${baseBranch} from the remote for ${repo.name}: ${detail}. Check the remote and base branch and retry.`,
+        );
+      }
+    }
+    await this.repos.createBranch(repoPath, String(ws.branch), baseRef);
   }
 
   /** What to change when the control plane could not clone a repository. */
@@ -1555,9 +1622,9 @@ export class CommandService {
     }
     const attachments = attachmentRefs(prepared);
 
-    const { repo, repoPath, error: repoError } = await this.repoFor(projectId, payload.repoId);
-    if (repoError || !repo || !repoPath) {
-      return { ok: false, error: repoError ?? "Could not prepare a repository for this task" };
+    const { repo, error: repoError } = await this.repoFor(projectId, payload.repoId);
+    if (repoError || !repo) {
+      return { ok: false, error: repoError ?? "Could not resolve a repository for this task" };
     }
     const workstreamId = newId("ws");
     const taskId = newId("task");
@@ -1623,31 +1690,6 @@ export class CommandService {
     const sandboxError = sandboxRequested ? await this.sandboxUnavailable() : null;
     if (sandboxError) return { ok: false, error: sandboxError };
 
-    if (repoPath) {
-      // "Start from the latest main" has to be enforced here, not only promised
-      // in the prompt. The mirror's own branch can be arbitrarily old; fetch the
-      // real base and create the workstream worktree from that ref.
-      const remoteUrl = repo?.remote_url?.trim();
-      let baseRef = baseRefFor(remoteUrl, baseBranch);
-      if (remoteUrl) {
-        try {
-          baseRef = (await this.repos.fetchBase(repoPath, remoteUrl, baseBranch)).ref;
-        } catch (err) {
-          const detail = err instanceof Error ? err.message.split("\n").slice(-3).join(" ") : String(err);
-          return {
-            ok: false,
-            error: `Could not fetch the latest ${baseBranch} from the remote for ${repo?.name ?? "this repository"}: ${detail}. The task was not created; check the remote and base branch and retry.`,
-          };
-        }
-      }
-      await this.repos.createWorktree({
-        repoPath,
-        worktreePath: this.repos.homePath(workstreamId),
-        branch,
-        baseRef,
-      });
-    }
-
     // Add Jev/automatic-routing attribution without replacing main's policy
     // record: a policy run and an automatic run both explain themselves.
     const routingAttribution = {
@@ -1670,8 +1712,8 @@ export class CommandService {
       await tx.rows(
         `insert into workstreams
            (id, project_id, project_task_id, repo_id, title, objective, status, branch, base_branch,
-            external_source, external_id)
-         values ($1,$2,$3,$4,$5,$6,'queued',$7,$8,$9,$10)`,
+            external_source, external_id, repo_ready)
+         values ($1,$2,$3,$4,$5,$6,'queued',$7,$8,$9,$10,false)`,
         [
           workstreamId,
           projectId,
@@ -1784,6 +1826,7 @@ export class CommandService {
 
     await this.store.append(workstreamId, events, actorId);
     if (projectTaskId) this.boardChanged();
+    void this.prepareWorkstream(workstreamId);
 
     return {
       ok: true,
@@ -3149,8 +3192,7 @@ export class CommandService {
 
     if (remoteUrl || sourcePath) {
       try {
-        mirrorPath = await this.repos.ensureMirror(repoId, sourcePath ?? remoteUrl);
-        if (sourcePath && remoteUrl) await this.repos.setRemote(mirrorPath, remoteUrl);
+        mirrorPath = await this.repos.prepareMirror(repoId, sourcePath, remoteUrl);
       } catch (err) {
         const detail = err instanceof Error ? err.message.split("\n").slice(-3).join(" ") : String(err);
         const source = sourcePath ?? remoteUrl;

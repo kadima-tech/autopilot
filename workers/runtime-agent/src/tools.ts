@@ -57,6 +57,7 @@ function runConfig() {
 const config = runConfig();
 const grants = config.grants || {};
 const token = process.env.AUTOPILOT_TOOL_TOKEN || config.token || "";
+const POST_TIMEOUT_MS = Number(config.postTimeoutMs) || 60000;
 const PLANNING_TOOLS = ["context", "focus", "action", "plan", "refine", "note", "config"];
 
 function usage(message) {
@@ -86,6 +87,7 @@ function post(url, payload, onSuccess) {
       "content-type": "application/json",
     },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(POST_TIMEOUT_MS),
   })
     .then(async (res) => {
       const data = await res.json().catch(() => ({ ok: false, error: "invalid response from Autopilot" }));
@@ -96,6 +98,14 @@ function post(url, payload, onSuccess) {
       onSuccess(data);
     })
     .catch((err) => {
+      if (err && err.name === "TimeoutError") {
+        console.error(
+          "autopilot: the control plane did not answer within " + Math.round(POST_TIMEOUT_MS / 1000) +
+            " seconds. The action may still be applying: do not retry it blindly. Check what was recorded first" +
+            " (for a planning tool, run: autopilot planning context) and retry only if it is missing.",
+        );
+        process.exit(1);
+      }
       console.error("autopilot: could not reach the control plane: " + (err && err.message ? err.message : String(err)));
       process.exit(1);
     });

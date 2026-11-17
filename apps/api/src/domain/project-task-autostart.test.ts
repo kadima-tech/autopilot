@@ -39,6 +39,7 @@ test("continuing a workstream keeps the planning-task and issue link", async (t)
   const db = await seedAccounts(await openMemoryDb());
   await startBuiltinPlugins(db);
   t.after(async () => {
+    await commands.preparationSettled();
     await db.close();
     await rm(root, { recursive: true, force: true });
   });
@@ -99,6 +100,7 @@ test("moving a Linear-backed card to In Progress claims the ticket and starts an
   const db = await seedAccounts(await openMemoryDb());
   await startBuiltinPlugins(db);
   t.after(async () => {
+    await commands.preparationSettled();
     await db.close();
     await rm(root, { recursive: true, force: true });
   });
@@ -230,6 +232,7 @@ async function startFixture(
   const db = await seedAccounts(await openMemoryDb());
   await startBuiltinPlugins(db);
   t.after(async () => {
+    await commands.preparationSettled();
     await db.close();
     await rm(root, { recursive: true, force: true });
   });
@@ -546,6 +549,7 @@ test("continuing on another harness drops the last run's account; the same harne
   const db = await seedAccounts(await openMemoryDb());
   await startBuiltinPlugins(db);
   t.after(async () => {
+    await commands.preparationSettled();
     await db.close();
     await rm(root, { recursive: true, force: true });
   });

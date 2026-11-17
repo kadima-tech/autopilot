@@ -74,8 +74,12 @@ Each must be at least 24 characters.
 ### Workspace transports: shared disk or git
 
 The API keeps the authoritative bare mirror of every repository and a worktree
-per workstream under `DATA_DIR`. A runtime reaches that work in one of two
-ways, chosen per runtime when it connects:
+per workstream under `DATA_DIR`. Starting a ticket does not wait for git: the
+mirror is cloned (if missing), the base fetched and the branch created after
+the request returns, and the run is leased once that is done; the worktree is
+checked out at that first lease. A failed clone or fetch (both stop after 30
+minutes) fails the run with the reason. A runtime reaches that work in one of
+two ways, chosen per runtime when it connects:
 
 | Mode | When | How a workstream turn runs |
 |---|---|---|

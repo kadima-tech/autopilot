@@ -51,6 +51,22 @@ function sameToken(left: string, right: string): boolean {
 
 export const WORKSTREAM_LEASE_TTL_MS = 60000;
 
+/** Fail a run that never reached a worker, and say why on its workstream. */
+export async function failUnleasedRun(
+  db: Db,
+  store: EventStore,
+  run: Row,
+  error: string,
+  shown = error,
+): Promise<void> {
+  const failed = await db.one<Row>(
+    `update runs set status = 'failed', error = $2, finished_at = now()
+      where id = $1 and status not in ('completed','failed','cancelled') returning id`,
+    [run.id, error],
+  );
+  if (failed) await store.append(run.workstream_id, [{ type: "run.failed", payload: { runId: run.id, error: shown } }], "system");
+}
+
 /**
  * Workstream turns are runs. Their lease lives in memory (mirrored in the
  * leases table) and is renewed by any traffic; the git, worktree and session
@@ -262,6 +278,9 @@ export class WorkstreamTurnSource implements TurnSource {
   }
 
   async claimNext(runtimeId: string, adapters: string[], options: ClaimOptions = { transport: "shared" }): Promise<LeaseGrant | null> {
+    // A run queued later on a workstream whose repository was never prepared (an
+    // approval, a retry after a failed clone) starts the preparation here.
+    void this.commands.preparePending?.().catch(() => undefined);
     // One run per workstream: two runs on the same branch would race the
     // fast-forward back into the workstream home, and the later one would review
     // a tree the other is still writing.
@@ -272,7 +291,7 @@ export class WorkstreamTurnSource implements TurnSource {
          from runs r
          join workstreams w on w.id = r.workstream_id
          join tasks t on t.id = r.task_id
-        where r.status = 'queued'
+        where r.status = 'queued' and w.repo_ready
         order by r.created_at asc
         limit 50`,
     );
@@ -300,15 +319,8 @@ export class WorkstreamTurnSource implements TurnSource {
         return await this.grant(runtimeId, run, options, resolved.credential);
       } catch (err) {
         this.leases.delete(run.id);
-        await this.db.rows(`update runs set status = 'failed', error = $2, finished_at = now() where id = $1`, [
-          run.id,
-          err instanceof Error ? err.message : String(err),
-        ]);
-        await this.store.append(
-          run.workstream_id,
-          [{ type: "run.failed", payload: { runId: run.id, error: `lease failed: ${err instanceof Error ? err.message : String(err)}` } }],
-          "system",
-        );
+        const error = err instanceof Error ? err.message : String(err);
+        await failUnleasedRun(this.db, this.store, run, error, `lease failed: ${error}`);
       } finally {
         this.inFlight.delete(run.id);
       }

@@ -14,6 +14,7 @@ import { EventStore } from "../store";
 import { WorkstreamTurnSource } from "./sources/workstream";
 import { harnessAvailability, resolveHarness, resolveHarnessAccount } from "./harness-resolver";
 import { HARNESS_SPECS, defaultHarnessFallbackOrder } from "./specs";
+import { fakeRepos } from "../testing";
 
 /**
  * Harness resolution matrix, exercised through each surface's real entry
@@ -56,16 +57,6 @@ const unrestricted: ProjectHarnessPolicy = {
   harnessModels: {},
   autoRouteModels: true,
 };
-
-function fakeRepos(): RepoManager {
-  return {
-    ensureMirror: async () => "/tmp/autopilot-test/repo.git",
-    setRemote: async () => {},
-    createWorktree: async () => {},
-    homePath: (workstreamId: string) => `/tmp/autopilot-test/${workstreamId}`,
-    fetchBase: async () => ({ ref: "refs/heads/main" }),
-  } as unknown as RepoManager;
-}
 
 function commandsFor(db: Db): CommandService {
   return new CommandService(db, new EventStore(db), fakeRepos(), {} as AppUpdater);

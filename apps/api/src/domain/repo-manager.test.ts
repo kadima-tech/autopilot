@@ -105,7 +105,9 @@ test("releasing an archived workstream removes its checkout and keeps its leftov
   const manager = new RepoManager(path.join(root, "data"));
   const mirror = await manager.ensureMirror("repo_test", source);
   const home = manager.homePath("ws_1");
-  await manager.createWorktree({ repoPath: mirror, worktreePath: home, branch: "ws/one", baseRef: "refs/heads/main" });
+  await manager.createBranch(mirror, "ws/one", "refs/heads/main");
+  assert.equal(existsSync(home), false, "creating the branch checks nothing out");
+  await manager.resetTo(mirror, home, "ws/one");
   await writeFile(path.join(home, "unfinished.txt"), "work nobody committed\n");
 
   const kept = await manager.releaseWorkstream(mirror, "ws_1", "ws/one", "Archived: One");
@@ -119,4 +121,34 @@ test("releasing an archived workstream removes its checkout and keeps its leftov
   assert.equal(await manager.releaseWorkstream(mirror, "ws_1", "ws/one", "Archived: One"), null);
   await manager.resetTo(mirror, home, "ws/one");
   assert.equal(await manager.currentSha(home), kept);
+});
+
+test("a clone or fetch that hangs is stopped with a clear error", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-mirror-timeout-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // A transport that never answers, without touching the network.
+  const hang = path.join(root, "hang.sh");
+  await writeFile(hang, "#!/bin/sh\nexec sleep 5 2>/dev/null\n", { mode: 0o755 });
+  const previous = { command: process.env.GIT_SSH_COMMAND, variant: process.env.GIT_SSH_VARIANT };
+  process.env.GIT_SSH_COMMAND = hang;
+  process.env.GIT_SSH_VARIANT = "ssh";
+  t.after(() => {
+    if (previous.command === undefined) delete process.env.GIT_SSH_COMMAND;
+    else process.env.GIT_SSH_COMMAND = previous.command;
+    if (previous.variant === undefined) delete process.env.GIT_SSH_VARIANT;
+    else process.env.GIT_SSH_VARIANT = previous.variant;
+  });
+
+  const source = path.join(root, "source");
+  await git(root, "init", "-q", "-b", "main", source);
+  await git(source, "commit", "-q", "--allow-empty", "-m", "base");
+  const manager = new RepoManager(path.join(root, "data"), 300);
+  const remote = "ssh://git@host.invalid/acme/app.git";
+
+  await assert.rejects(
+    manager.ensureMirror("repo_hang", remote),
+    /git clone did not finish within 300 ms and was stopped; the remote may be unreachable or too slow/,
+  );
+  const mirror = await manager.ensureMirror("repo_local", source);
+  await assert.rejects(manager.fetchBase(mirror, remote, "main"), /git fetch did not finish within 300 ms/);
 });

@@ -19,8 +19,8 @@ import {
   loadDesignCapabilities,
   loadDesignReviewView,
 } from "../src/domain/design-review";
-import type { RepoManager } from "../src/domain/repo-manager";
 import { EventStore } from "../src/domain/store";
+import { fakeRepos } from "../src/domain/testing";
 
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../docs/archive/design-self-review");
 
@@ -43,16 +43,6 @@ async function makeDb(): Promise<{ db: Db; client: PGlite }> {
   await db.exec(SCHEMA);
   for (const migration of MIGRATIONS) await db.exec(migration);
   return { db, client };
-}
-
-function fakeRepos(): RepoManager {
-  return {
-    ensureMirror: async () => "/tmp/autopilot-design-self-review/repo.git",
-    setRemote: async () => {},
-    createWorktree: async () => {},
-    homePath: (workstreamId: string) => `/tmp/autopilot-design-self-review/${workstreamId}`,
-    fetchBase: async () => ({ ref: "refs/heads/main" }),
-  } as unknown as RepoManager;
 }
 
 const brief = `# Design entry view
