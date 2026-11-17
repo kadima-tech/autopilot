@@ -1,22 +1,16 @@
-//! Pure navigation rules for the sidebar: which sections are open, and j/k
-//! movement through the open groups' rows.
+//! Pure navigation rules for the sidebar: which status groups are open, and
+//! j/k movement through the open groups' rows.
 
 use autopilot_shared::present::{GroupKey, SidebarGroup};
 use std::collections::BTreeMap;
 
-/// The sidebar sections beyond the status groups.
-pub const RUNTIMES: &str = "runtimes";
-pub const HARNESSES: &str = "harnesses";
-
-/// Whether a section is open: the user's choice, else its default (the
-/// status groups' own default; Runtimes starts open, Harnesses closed as on
-/// the web).
+/// Whether a group is open: the user's choice, else the status group's own
+/// default.
 pub fn is_open(key: &str, saved: &BTreeMap<String, bool>) -> bool {
-    saved.get(key).copied().unwrap_or_else(|| match key {
-        RUNTIMES => true,
-        HARNESSES => false,
-        _ => GroupKey::from_key(key).is_some_and(GroupKey::open_by_default),
-    })
+    saved
+        .get(key)
+        .copied()
+        .unwrap_or_else(|| GroupKey::from_key(key).is_some_and(GroupKey::open_by_default))
 }
 
 /// One selectable sidebar row, in display order.
@@ -79,16 +73,16 @@ mod tests {
     }
 
     #[test]
-    fn sections_use_the_saved_choice_or_their_default() {
+    fn groups_use_the_saved_choice_or_their_default() {
         let mut saved = BTreeMap::new();
         assert!(is_open("needs_action", &saved));
         assert!(!is_open("ready", &saved));
-        assert!(is_open(RUNTIMES, &saved));
-        assert!(!is_open(HARNESSES, &saved));
         saved.insert("ready".to_owned(), true);
-        saved.insert(HARNESSES.to_owned(), true);
+        saved.insert("backlog".to_owned(), false);
         assert!(is_open("ready", &saved));
-        assert!(is_open(HARNESSES, &saved));
+        assert!(!is_open("backlog", &saved));
+        // Only status groups have a default.
+        assert!(!is_open("not_a_group", &saved));
     }
 
     #[test]
