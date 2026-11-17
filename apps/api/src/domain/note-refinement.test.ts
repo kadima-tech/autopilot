@@ -5,6 +5,7 @@ import { openMemoryDb, seedAccounts } from "../db/testing";
 import { PlanningService } from "./planning";
 import { EventStore } from "./store";
 import { CommandService } from "./commands";
+import { createRefinementSession, openRefinementsForNotes } from "./note-refinement";
 import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
 import { getProjectTaskView } from "./project-tasks";
 
@@ -33,8 +34,27 @@ async function fixture() {
     assert.equal(result.ok, true, result.error);
     return result.result?.note as ProjectNoteView;
   };
-  const refine = async (input: unknown) =>
-    (await service.tool(token, { tool: "refine", input })).result as any;
+  // Starting a refinement opens a working session. Every later refinement
+  // operation runs on that breakout's lease, exactly as the agent would.
+  const sessionTokens = new Map<string, string>();
+  const refine = async (input: any) => {
+    if (input?.operation === "start") {
+      const result = (await service.tool(token, { tool: "refine", input })).result as any;
+      const sessionId = String(result.session.id);
+      await service.message(result.breakout.conversationId, {
+        text: "Work this refinement session",
+        requestId: `refine-${sessionId}`,
+      });
+      const breakoutLease = (await service.lease("rt", ["codex"]))!;
+      assert.equal(breakoutLease.purpose, "breakout");
+      sessionTokens.set(sessionId, breakoutLease.tools!.token);
+      return result;
+    }
+    const sessionId = String(input?.sessionId ?? "");
+    const sessionToken = sessionTokens.get(sessionId);
+    if (!sessionToken) throw new Error(`No working-session lease for ${sessionId}`);
+    return (await service.tool(sessionToken, { tool: "refine", input })).result as any;
+  };
   return { db, store, commands, service, conversation, lease, token, createNote, refine, close: () => db.close() };
 }
 
@@ -77,7 +97,7 @@ test("a single note becomes one pending high-level proposal and only approval cr
   );
   assert.deepEqual(counts, { tasks: 1, runs: 0, workstreams: 0, designs: 0 });
 
-  const detail = await f.service.detail(f.conversation.id);
+  const detail = await f.service.detail(started.session.conversationId);
   assert.equal(detail.actions.filter((a) => a.action.kind === "refine_note" && a.status === "pending").length, 1);
   assert.equal(detail.refinements[0]?.notes[0]?.state, "proposed");
   assert.equal(detail.refinements[0]?.notes[0]?.proposals[0]?.status, "pending");
@@ -109,7 +129,7 @@ test("a single note becomes one pending high-level proposal and only approval cr
     (await listProjectNoteViews(f.db, "p1", { status: "archived" })).map((item) => item.id),
     [note.id],
   );
-  const after = await f.service.detail(f.conversation.id);
+  const after = await f.service.detail(started.session.conversationId);
   assert.equal(after.refinements[0]?.notes[0]?.state, "promoted");
   assert.equal(after.refinements[0]?.notes[0]?.producedTickets.length, 1);
   // A repeated approval is idempotent at the proposal boundary: it never
@@ -190,7 +210,7 @@ test("rejecting a proposal creates nothing and leaves the note untouched", async
   assert.equal(unchanged.status, "raw");
   assert.equal(unchanged.revision, note.revision);
   assert.deepEqual(unchanged.producedTickets, []);
-  const detail = await f.service.detail(f.conversation.id);
+  const detail = await f.service.detail(started.session.conversationId);
   assert.equal(detail.actions.find((a) => a.id === proposed.actionIds[0])?.status, "dismissed");
 });
 
@@ -234,7 +254,7 @@ test("bulk approve and bulk reject have the same effect as individual decisions"
   assert.equal((await getProjectNoteView(f.db, "p1", second.id))!.status, "raw");
   assert.deepEqual((await getProjectNoteView(f.db, "p1", second.id))!.producedTickets, []);
 
-  const reloaded = await f.service.detail(f.conversation.id);
+  const reloaded = await f.service.detail(started.session.conversationId);
   assert.equal(reloaded.refinements[0]?.notes.find((note) => note.noteId === first.id)?.state, "promoted");
   assert.equal(reloaded.refinements[0]?.notes.find((note) => note.noteId === second.id)?.state, "proposed");
 });
@@ -340,7 +360,7 @@ test("refinement reads scoped context, stays in the conversation and rejects cro
 
   const loaded = await f.refine({ operation: "context", sessionId: started.session.id });
   assert.equal(loaded.notes[0]?.id, note.id);
-  const detail = await f.service.detail(f.conversation.id);
+  const detail = await f.service.detail(started.session.conversationId);
   assert.equal(detail.refinements[0]?.notes[0]?.noteId, note.id);
 });
 
@@ -394,7 +414,7 @@ test("a design-needed refinement proposal creates one linked design ticket and b
       }),
     ],
   });
-  const pending = await f.service.detail(f.conversation.id);
+  const pending = await f.service.detail(started.session.conversationId);
   const action = pending.actions.find((entry) => entry.id === proposed.actionIds[0]);
   assert.equal(action?.action.kind, "refine_note");
   assert.equal((action?.action as any).designDecision, "required");
@@ -490,6 +510,95 @@ test("an existing feature that lacks a design pass can be given one by an update
     Number((await f.db.one<any>(`select count(*)::int as n from project_tasks where kind = 'design'`))?.n ?? 0),
     1,
   );
+});
+
+test("an inline session is handed to one working session with its drafts and revisions intact", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const notes = [];
+  for (let index = 0; index < 5; index += 1) {
+    notes.push(await f.createNote(`Onboarding idea ${index + 1}`, `Rough onboarding thought ${index + 1}.`));
+  }
+
+  // A session that predates the working-session door lives in the PM thread.
+  // Its drafts and revision history are the shipped records, not a copy.
+  const inline = await createRefinementSession(f.db, {
+    projectId: "p1",
+    conversationId: f.conversation.id,
+    noteIds: notes.map((note) => note.id),
+  });
+  const proposed = (await f.service.tool(f.token, {
+    tool: "refine",
+    input: {
+      operation: "propose",
+      sessionId: inline.id,
+      proposals: notes.map((note, index) => proposal(note.id, `Onboarding draft ${index + 1}`)),
+    },
+  })).result as any;
+  assert.equal(proposed.actionIds.length, 5);
+  const firstAction = proposed.actionIds[0] as string;
+  const revised = (await f.service.tool(f.token, {
+    tool: "refine",
+    input: {
+      operation: "revise",
+      sessionId: inline.id,
+      actionId: firstAction,
+      reason: "The user challenged the first-run scope",
+      changes: { boundaries: "No product tour in the first release." },
+    },
+  })).result as any;
+  assert.deepEqual(revised.changed, ["boundaries"]);
+
+  // Opening the card's action moves the same session, drafts and history to
+  // the one breakout the Notes -> Refine door uses.
+  const opened = await f.service.openRefinementSession(f.conversation.id, inline.id);
+  assert.equal(opened.session.id, inline.id);
+  assert.equal(opened.session.conversationId, opened.breakout.conversationId);
+  assert.notEqual(opened.breakout.conversationId, f.conversation.id);
+
+  // The inline card is no longer live; the working session is the only one
+  // that holds these notes.
+  assert.equal((await f.service.detail(f.conversation.id)).refinements.length, 0);
+  const working = await f.service.detail(opened.breakout.conversationId);
+  const session = working.refinements.find((item) => item.id === inline.id);
+  assert.ok(session);
+  assert.equal(session.notes.length, 5);
+  assert.equal(
+    working.actions.filter((action) => action.action.kind === "refine_note" && action.status === "pending").length,
+    5,
+  );
+  const revisions = session.notes.flatMap((note) => note.proposals.flatMap((draft) => draft.revisions));
+  assert.equal(revisions.length, 1);
+  assert.match(revisions[0]!.reason, /challenged the first-run scope/);
+  assert.equal(
+    (await openRefinementsForNotes(f.db, "p1", notes.map((note) => note.id))).length,
+    1,
+    "the same note never sits in two live sessions",
+  );
+
+  // Reopening or starting again is idempotent: the same session, never a
+  // duplicate breakout or a second copy of the drafts.
+  const again = await f.service.openRefinementSession(f.conversation.id, inline.id);
+  assert.equal(again.breakout.conversationId, opened.breakout.conversationId);
+  const viaStart = await f.service.startRefinementSession(f.conversation.id, {
+    noteIds: notes.map((note) => note.id),
+  });
+  assert.equal(viaStart.session.id, inline.id);
+  assert.equal(viaStart.breakout.conversationId, opened.breakout.conversationId);
+  assert.equal(
+    Number((await f.db.one<any>(`select count(*)::int as n from note_refinement_sessions`))?.n),
+    1,
+  );
+
+  // Handing the session over changes nothing that was decided: five drafts
+  // are still pending, no ticket was created and no worker started.
+  const counts = await f.db.one<any>(
+    `select (select count(*)::int as tasks from project_tasks) as tasks,
+            (select count(*)::int as runs from runs) as runs,
+            (select count(*)::int as workstreams from workstreams) as workstreams,
+            (select count(*)::int as designs from design_reviews) as designs`,
+  );
+  assert.deepEqual(counts, { tasks: 1, runs: 0, workstreams: 0, designs: 0 });
 });
 
 test("a refinement session is a breakout the user works through: drafts are revised, split, merged and dropped before any decision", async (t) => {

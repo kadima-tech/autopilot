@@ -221,7 +221,14 @@ const BUILTIN_TOOLS: BuildinTool[] = [
   },
 ];
 
-const SEED_VERSION = 3;
+/**
+ * Bump when a built-in tool's role list grows.
+ *
+ * The seed is additive: it inserts a grant only when that tool/scope has no row
+ * at all. A revoked grant keeps its row, so an upgrade never resurrects it; a
+ * grant that was never seeded has no row, so an upgrade can add it.
+ */
+const SEED_VERSION = 4;
 const SEED_KEY = "toolCatalogSeedVersion";
 
 function asRecord(value: unknown): Record<string, unknown> {

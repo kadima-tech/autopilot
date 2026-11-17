@@ -40,8 +40,26 @@ async function fixture() {
   const token = lease.tools!.token;
   const create = async (input: unknown) =>
     (await service.tool(token, { tool: "note", input })).result as any;
-  const refine = async (input: unknown) =>
-    (await service.tool(token, { tool: "refine", input })).result as any;
+  // Starting a refinement opens a working session; later operations run on
+  // that breakout's lease.
+  const sessionTokens = new Map<string, string>();
+  const refine = async (input: any) => {
+    if (input?.operation === "start") {
+      const result = (await service.tool(token, { tool: "refine", input })).result as any;
+      const sessionId = String(result.session.id);
+      await service.message(result.breakout.conversationId, {
+        text: "Work this refinement session",
+        requestId: `refine-${sessionId}`,
+      });
+      const breakoutLease = (await service.lease("rt", ["codex"]))!;
+      sessionTokens.set(sessionId, breakoutLease.tools!.token);
+      return result;
+    }
+    const sessionId = String(input?.sessionId ?? "");
+    const sessionToken = sessionTokens.get(sessionId);
+    if (!sessionToken) throw new Error(`No working-session lease for ${sessionId}`);
+    return (await service.tool(sessionToken, { tool: "refine", input })).result as any;
+  };
   const counts = async () =>
     (await db.one<any>(
       `select (select count(*)::int from project_tasks) as tasks,

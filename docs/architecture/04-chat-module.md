@@ -454,8 +454,9 @@ with `planning_events_legacy`.
   runs with a repository manager that throws on every git call.
 - The tool shim is table-driven: each verb and alias names one grant and the
   lease's `toolGrants` give its URL. A verb without a grant is refused locally
-  ("not available on this run"). Breakouts are granted context, focus, action
-  and note only; the API still refuses plan and refine for them.
+  ("not available on this run"). Breakouts are granted context, focus, action,
+  refine and note; the API still refuses plan, board changes and worker starts
+  for them, and refine only works a session the breakout holds.
 
 ### Single chat store (S1, built)
 

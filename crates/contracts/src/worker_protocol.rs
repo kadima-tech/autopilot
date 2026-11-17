@@ -162,7 +162,7 @@ impl LeaseToolUrls {
 }
 
 const PLANNING_CONTEXT_OBJECTIVE: &str = "Read {path} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
-const BREAKOUT_CONTEXT_OBJECTIVE: &str = "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel and propose new tickets; plan, refinement, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
+const BREAKOUT_CONTEXT_OBJECTIVE: &str = "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel, propose new tickets and work the refinement sessions this breakout holds; plan, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
 const DESIGN_CONTEXT_OBJECTIVE: &str =
     "Read {path} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.";
 
@@ -216,7 +216,7 @@ fn surface_lease(surface: ChatSurface) -> SurfaceLease {
         },
         ChatSurface::Breakout => SurfaceLease {
             prompt_parts: &[P::RoleBreakout, P::ToolPlanningBreakout],
-            tools: &[T::PlanningContext, T::PlanningFocus, T::PlanningAction, T::PlanningNote],
+            tools: &[T::PlanningContext, T::PlanningFocus, T::PlanningAction, T::PlanningRefine, T::PlanningNote],
             workspace: ChatWorkspace::Scratch,
             context_file: Some(("project-context.txt", BREAKOUT_CONTEXT_OBJECTIVE)),
             output: None,

@@ -11,6 +11,7 @@ import {
   resolveLeaseToolGrants,
   resolveToolSecret,
   revokeToolGrant,
+  seedToolCatalog,
   setToolGrant,
   toolSecretRefs,
   updateToolDefinition,
@@ -46,6 +47,12 @@ test("the seeded catalog keeps the tools each role already had", async (t) => {
   const pm = byKey(tools, "planning.plan");
   assert.ok(pm.grants.some((grant) => grant.scopeId === "pm" && !grant.revokedAt));
   assert.ok(!pm.grants.some((grant) => grant.scopeId === "breakout" && !grant.revokedAt));
+
+  const refine = byKey(tools, "planning.refine");
+  assert.ok(
+    refine.grants.some((grant) => grant.scopeId === "breakout" && !grant.revokedAt),
+    "a breakout works the refinement sessions it holds",
+  );
 
   const config = byKey(tools, "planning.config");
   assert.equal(config.executable, true);
@@ -250,6 +257,47 @@ test("revocation is live and removes the tool from the next resolution and call"
   });
   assert.equal(image.ok, false);
   assert.match(image.error ?? "", /not granted/);
+});
+
+test("an upgrade adds a grant the old seed never had without reviving a revoked one", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+
+  // An install seeded at version 3 never had refine for the breakout role:
+  // the grant row is absent, exactly like a grant that was never issued.
+  await f.db.rows(`update app_settings set value = '3'::jsonb where key = 'toolCatalogSeedVersion'`);
+  const refine = byKey(await listToolDefinitions(f.db), "planning.refine");
+  await f.db.rows(
+    `delete from tool_grants where tool_id = $1 and scope_kind = 'role' and scope_id = 'breakout'`,
+    [refine.id],
+  );
+
+  // The operator revoked note capture for the breakout role. Revocation keeps
+  // the row, which is why an upgrade can leave it alone.
+  const note = byKey(await listToolDefinitions(f.db), "planning.note");
+  const revoked = note.grants.find((grant) => grant.scopeId === "breakout" && !grant.revokedAt);
+  assert.ok(revoked);
+  await revokeToolGrant(f.db, revoked.id);
+
+  await seedToolCatalog(f.db);
+
+  const after = await listToolDefinitions(f.db);
+  const upgraded = byKey(after, "planning.refine");
+  assert.ok(
+    upgraded.grants.some((grant) => grant.scopeId === "breakout" && !grant.revokedAt),
+    "the breakout grant is added by the newer seed",
+  );
+  const stillRevoked = byKey(after, "planning.note").grants.find(
+    (grant) => grant.scopeId === "breakout",
+  );
+  assert.ok(stillRevoked?.revokedAt, "a revoked grant stays revoked across the upgrade");
+  assert.equal(
+    after
+      .find((tool) => tool.key === "planning.note")!
+      .grants.filter((grant) => grant.scopeId === "breakout" && !grant.revokedAt).length,
+    0,
+    "an upgrade never recreates a grant the user revoked",
+  );
 });
 
 test("secrets are referenced, resolve from the existing store and never appear in a view", async (t) => {

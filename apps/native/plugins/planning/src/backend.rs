@@ -138,7 +138,11 @@ impl ChatBackend for PlanningBackend {
     fn local(&self, target: &str, _: &str) -> bool {
         matches!(
             PlanningTarget::parse(target),
-            Some(PlanningTarget::Breakout { .. } | PlanningTarget::Memory { .. })
+            Some(
+                PlanningTarget::Breakout { .. }
+                    | PlanningTarget::WorkingSession { .. }
+                    | PlanningTarget::Memory { .. }
+            )
         )
     }
 }
