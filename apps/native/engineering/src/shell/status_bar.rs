@@ -134,45 +134,50 @@ impl RenderOnce for StatusBar {
             usage_popover,
             report,
         } = self;
-        let (connection_tone, connection_word) = (connection.dot().0, connection.word());
+        let connection_word = connection.word();
         let problem = connection.problem().map(str::to_owned);
         let connection_hint = match &problem {
             Some(problem) => format!("Control plane: {origin} · {problem}"),
             None => format!("Control plane: {origin}"),
         };
-        let connection_block = div()
-            .id("status-connection")
-            .flex_none()
-            .min_w_0()
-            .max_w(px(360.))
-            .flex()
-            .items_center()
-            .gap(px(5.))
-            .tooltip(tooltip(connection_hint))
-            .child(StatusDot::new(connection_tone))
-            .when_some(connection_word, |el, word| el.child(word))
-            .when_some(problem, |el, problem| {
-                el.child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_color(color(base.amber))
-                        .child(problem),
-                )
-            });
+        // The connection dot is gone; while live and healthy the bar starts
+        // with the harness. A non-live state still says its word, and the
+        // tooltip keeps the control plane's origin reachable.
+        let connection_block = (connection_word.is_some() || problem.is_some()).then(|| {
+            div()
+                .id("status-connection")
+                .flex_none()
+                .min_w_0()
+                .max_w(px(360.))
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .tooltip(tooltip(connection_hint))
+                .when_some(connection_word, |el, word| el.child(word))
+                .when_some(problem, |el, problem| {
+                    el.child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_color(color(base.amber))
+                            .child(problem),
+                    )
+                })
+                .into_any_element()
+        });
 
         let harness = harness.map(|harness| {
             let press = on_harness;
-            let tooltip_text = harness.tooltip();
+            let tooltip_text = format!("{} · Control plane: {origin}", harness.tooltip());
             let (health_tone, health_word, health_color) = (
                 harness.tone(),
                 harness.health_word(),
                 theme().tone(harness.health.tone()),
             );
             let (text_, compact, allowance_color, stale, meters) = (
-                harness.text(),
+                harness.label.clone(),
                 harness.compact.clone(),
                 theme().tone(harness.allowance_tone),
                 harness.stale,
@@ -213,12 +218,6 @@ impl RenderOnce for StatusBar {
                         .on_click(move |_, window, cx| press(window, cx))
                 })
                 .child(div().flex_none().child(StatusDot::new(health_tone)))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(color(base.faint))
-                        .child("harness"),
-                )
                 .child(
                     div()
                         .min_w_0()
@@ -275,7 +274,7 @@ impl RenderOnce for StatusBar {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(connection_block)
+                    .when_some(connection_block, |el, block| el.child(block))
                     .when_some(harness, |el, harness| el.child(harness))
                     .when_some(note, |el, note| {
                         el.child(
@@ -346,8 +345,9 @@ mod tests {
     }
 
     #[test]
-    fn one_control_names_the_model_and_its_allowance() {
+    fn the_bar_names_only_the_harness_but_the_tooltip_keeps_the_model() {
         let segment = segment();
+        assert_eq!(segment.label, "Claude Code");
         assert_eq!(segment.text(), "Claude Code · opus");
         assert_eq!(segment.allowance, "Claude Max · 5h 42% · wk 12%");
         assert_eq!(segment.tone(), DotTone::Live);

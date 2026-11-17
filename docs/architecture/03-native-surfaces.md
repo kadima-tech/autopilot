@@ -358,11 +358,12 @@ expands the same way.
     default open state, empty notes, one Needs Action row per attention item,
     Archived loaded the first time it opens), then Runtimes and Harnesses.
     j/k (↓/↑) walk the rows of the open groups.
-  - Status bar: connection (with the control plane's origin in its tooltip,
-    and no word while live), one combined harness and allowance control, and
-    runtimes online plus **Report bug** (`bug_report.rs`, `view/report.rs`).
-    The combined control names the active harness and model title and shows
-    the 5h/weekly windows as small visual meters, with no plan or percentages;
+  - Status bar: connection word only while connecting/reconnecting/offline
+    (with the control plane's origin in its tooltip), one combined harness and
+    allowance control, and runtimes online plus **Report bug**
+    (`bug_report.rs`, `view/report.rs`). The combined control shows the active
+    harness's dot and name (no "harness" label and no model name) and the
+    5h/weekly windows as small visual meters, with no plan or percentages;
     pressing it opens the anchored "Harness & usage" popover with one row per
     harness × account/credential instance (named by the account title, not its
     email; shared accounts appear once, an instance that reports nothing says
