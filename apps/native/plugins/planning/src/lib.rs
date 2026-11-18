@@ -23,9 +23,10 @@ use autopilot_chat::{
     ApiChatSource, ChatSource, ChatView, PolicyControl, Transcript, WidgetRegistry,
 };
 use autopilot_kit::screen::{self, ScreenEvent};
+use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::ChatSlot;
-use autopilot_shared::api::{ApiClient, Workstream};
+use autopilot_shared::api::{ApiClient, Project, Workstream};
 use autopilot_shared::design::ProjectTask;
 use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::memory::{MemoryDetail, MemorySearchResponse, WorkerMemoryContext};
@@ -122,6 +123,10 @@ pub struct PlanningScreen {
     breakout_title: Entity<TextInput>,
     breakout_problem: Entity<TextInput>,
     board: board::BoardState,
+    /// The selected project, for its playbook: what a reviewer can run.
+    project_record: Option<Project>,
+    /// Run the tests, run the app and take a screenshot from a ticket.
+    verify: Entity<VerifyPanel>,
 }
 
 impl EventEmitter<ScreenEvent> for PlanningScreen {}
@@ -173,7 +178,10 @@ impl PlanningScreen {
         let tabs = PlanningTab::PRIMARY.to_vec();
         let tab_focus = tabs.iter().map(|_| cx.focus_handle()).collect();
         let tabs_scroll = gpui::ScrollHandle::new();
+        let verify = cx.new(|_| VerifyPanel::new(client.clone()));
         Self {
+            project_record: None,
+            verify,
             client,
             links,
             registry,
@@ -289,6 +297,12 @@ impl PlanningScreen {
             self.load(cx);
             self.load_tab(cx);
         }
+        cx.notify();
+    }
+
+    /// The selected project's record, for the playbook the ticket's checks read.
+    pub fn set_project_record(&mut self, project: Option<Project>, cx: &mut Context<Self>) {
+        self.project_record = project;
         cx.notify();
     }
 

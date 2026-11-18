@@ -31,6 +31,7 @@ import { HARNESS_SPECS } from "../specs";
 import { captureRunTaskSnapshot } from "../../run-task-snapshot";
 import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
 import { effectiveConfiguration } from "../../app-settings";
+import { playbookPrompt, projectPlaybook } from "../../project-playbook";
 
 type Row = Record<string, any>;
 
@@ -686,6 +687,9 @@ export class WorkstreamTurnSource implements TurnSource {
       projectTaskId: run.ws_project_task_id ?? null,
       attachments,
     });
+    // The project's own instructions (toolchains, how to run, test and
+    // screenshot it, and its rules) reach every engineering run.
+    task.objective += playbookPrompt(projectPlaybook(projectConfiguration));
     // The memory snapshot is taken once, before the harness starts. A retry
     // reusing this run gets the same starting note, not a later correction.
     if (this.memory && project?.project_id) {

@@ -43,6 +43,12 @@
           "slot": "autopilot.engineering/detail"
         },
         {
+          "id": "verify",
+          "kind": "tab",
+          "title": "Check",
+          "slot": "autopilot.engineering/detail"
+        },
+        {
           "id": "all-work",
           "kind": "command",
           "title": "All Work",

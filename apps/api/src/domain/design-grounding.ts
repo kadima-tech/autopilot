@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import WebSocket from "ws";
-import { DesignGroundingSchema } from "@autopilot/contracts";
+import { DesignGroundingSchema, fillCommandPlaceholders, splitCommandLine } from "@autopilot/contracts";
 import type {
   DesignArtifact,
   DesignContext,
@@ -23,6 +23,7 @@ import type {
 import type { Db } from "../db";
 import { attachmentPayloads } from "./attachments";
 import { newId } from "./ids";
+import { projectPlaybook } from "./project-playbook";
 
 type Row = Record<string, any>;
 
@@ -46,6 +47,11 @@ export interface DesignGroundingScreenCapture {
     clicks?: string[];
   }): Promise<void>;
   describe?(): string;
+  /**
+   * False when the backend renders the product itself (a native app run from a
+   * command) and so needs no running product URL. Defaults to true.
+   */
+  needsUrl?: boolean;
 }
 
 export interface DesignGroundingCollector {
@@ -302,7 +308,7 @@ async function insertGroundingAttachment(
   return { id, url: `/api/attachments/${encodeURIComponent(id)}` };
 }
 
-function inventoryTokens(css: string): DesignGroundingToken[] {
+function inventoryTokens(css: string, source: string): DesignGroundingToken[] {
   const root = /:root\s*\{([\s\S]*?)\}/i.exec(css)?.[1] ?? css;
   const tokens: DesignGroundingToken[] = [];
   const seen = new Set<string>();
@@ -313,14 +319,35 @@ function inventoryTokens(css: string): DesignGroundingToken[] {
     tokens.push({
       name,
       value: match[2]!.trim().slice(0, 500),
-      source: configuredSource("AUTOPILOT_GROUNDING_TOKEN_SOURCE"),
+      source,
     });
   }
   return tokens;
 }
 
 function componentNameFromPath(file: string): string {
-  return path.basename(file).replace(/\.(tsx|ts|jsx|js)$/i, "");
+  return path.basename(file).replace(/\.(tsx|ts|jsx|js|rs)$/i, "");
+}
+
+/**
+ * Where a product keeps its components and tokens when nothing is configured.
+ * A design pass must not depend on an operator setting environment variables
+ * before the designer can see the product, so the pack looks for the usual
+ * layouts (a `components` directory, a Rust `ui/src` crate, a tokens or theme
+ * stylesheet) in the tree itself. Configuration still wins when it is set.
+ */
+const AUTO_COMPONENT_FILE = /(?:^|\/)(?:components|ui\/src)\/[^/]+\.(?:tsx|rs)$/i;
+const AUTO_COMPONENT_SKIP = /(?:^|\/)(?:lib|mod|main|theme|tests?)\.rs$|\.(?:test|spec)\.tsx$/i;
+const AUTO_TOKEN_FILE = /(?:tokens?|theme|styles?|variables)\.css$/i;
+
+export function discoverComponentFiles(tree: string[]): string[] {
+  return tree.filter((file) => AUTO_COMPONENT_FILE.test(file) && !AUTO_COMPONENT_SKIP.test(file) && !file.includes("node_modules/"));
+}
+
+export function discoverTokenSource(tree: string[]): string {
+  const candidates = tree.filter((file) => AUTO_TOKEN_FILE.test(file) && !file.includes("node_modules/"));
+  const preferred = candidates.find((file) => /tokens?\.css$/i.test(file)) ?? candidates[0];
+  return preferred ?? "";
 }
 
 function normalizeName(value: string): string {
@@ -388,12 +415,12 @@ async function collectInventory(
   }
 
   const capped = tree.slice(0, MAX_TREE_FILES);
-  const tokenSource = configuredSource("AUTOPILOT_GROUNDING_TOKEN_SOURCE");
+  const tokenSource = configuredSource("AUTOPILOT_GROUNDING_TOKEN_SOURCE") || discoverTokenSource(capped);
   const appShellSource = configuredSource("AUTOPILOT_GROUNDING_APP_SOURCE");
   const componentDir = configuredSource("AUTOPILOT_GROUNDING_COMPONENT_DIR");
   const componentFiles = componentDir
     ? capped.filter((file) => file.startsWith(`${componentDir}/`) && /\.tsx$/i.test(file))
-    : [];
+    : discoverComponentFiles(capped);
 
   const declared = new Set(context.components.map(normalizeName).filter(Boolean));
   const selected = new Set<string>();
@@ -413,6 +440,9 @@ async function collectInventory(
     for (const name of appShellComponents(appSource)) {
       const file = componentFiles.find((candidate) => componentNameFromPath(candidate) === name);
       if (file) selected.add(file);
+    }
+    if (selected.size === 0) {
+      for (const file of componentFiles.slice(0, 60)) selected.add(file);
     }
     if (appSource) {
       missing.push({
@@ -451,7 +481,7 @@ async function collectInventory(
       kind: "component",
       detail: componentDir
         ? `No components could be inventoried under ${componentDir} at ${shortCommit(commit)}.`
-        : "No component directory is configured, so no component inventory was captured.",
+        : "No component directory is configured and none was found in the repository tree, so no component inventory was captured.",
     });
   }
 
@@ -463,7 +493,7 @@ async function collectInventory(
   } else {
     try {
       const css = await repos.readFileAt(repoPath, commit, tokenSource);
-      tokens.push(...inventoryTokens(css));
+      tokens.push(...inventoryTokens(css, tokenSource));
     } catch {
       missing.push({
         kind: "token",
@@ -694,18 +724,32 @@ export function createDesignGroundingCollector(
       }
 
       const { provenance, repoPath } = resolved;
+      // How to screenshot is the project's own knowledge (its playbook), not a
+      // global setting. The command runs in the project's checkout.
+      const playbook = projectPlaybook(
+        (await db.one<Row>(`select configuration from projects where id = $1`, [input.projectId]))?.configuration,
+      );
+      let capture = options.capture;
+      let captureMissing: string | null = null;
+      if (playbook.capture) {
+        const cwd = typeof repo.source_path === "string" && repo.source_path ? repo.source_path : undefined;
+        if (cwd) capture = createCommandScreenshotCapture(playbook.capture, cwd);
+        else captureMissing = "The project's playbook names a screenshot command, but the repository has no local checkout to run it in.";
+      }
       const inventory = await collectInventory(repos, repoPath, provenance.commit, input.context);
       const missing: DesignGroundingMissing[] = [...inventory.missing];
       const notes: string[] = [...inventory.notes];
       const screens: DesignGroundingScreen[] = [];
 
-      if (!runtimeUrl) {
+      const needsUrl = capture?.needsUrl !== false;
+      if (captureMissing) missing.push({ kind: "runtime", detail: captureMissing });
+      if (needsUrl && !runtimeUrl) {
         missing.push({
           kind: "runtime",
           detail:
-            "The running product URL is not configured, so no screenshots could be captured. Set AUTOPILOT_WORKBENCH_URL or provide the product URL.",
+            "No way to screenshot the product is configured, so no screenshots could be captured. Add a screenshot command to the project's playbook (any app, native or web).",
         });
-      } else if (!options.capture) {
+      } else if (!capture) {
         missing.push({
           kind: "runtime",
           detail:
@@ -713,7 +757,7 @@ export function createDesignGroundingCollector(
         });
       }
 
-      const captured = Boolean(runtimeUrl && options.capture);
+      const captured = Boolean(capture && (runtimeUrl || !needsUrl));
       if (captured) {
         const dir = await mkdtemp(path.join(os.tmpdir(), "autopilot-grounding-"));
         try {
@@ -734,10 +778,10 @@ export function createDesignGroundingCollector(
               });
               continue;
             }
-            const url = screenUrl(runtimeUrl!, screen.route);
+            const url = runtimeUrl ? screenUrl(runtimeUrl, screen.route) : screen.route;
             const outFile = path.join(dir, `${slug(screen.name)}.png`);
             try {
-              await options.capture!.capture({
+              await capture!.capture({
                 url,
                 outFile,
                 width: SCREEN_WIDTH,
@@ -886,7 +930,9 @@ export async function ensureDesignGrounding(
   if (!row) return null;
 
   const existing = normalizeDesignGrounding(row.grounding);
-  if (existing) return existing;
+  // A pack that captured nothing is not evidence worth keeping for the life of
+  // the pass: a later stage retries it when a collector is available.
+  if (existing && !(collector && existing.status === "unavailable")) return existing;
 
   const context = parseJson(row.context) as DesignContext;
   const normalizedContext: DesignContext = {
@@ -1357,3 +1403,41 @@ export function createChromeScreenshotCapture(): DesignGroundingScreenCapture | 
   };
 }
 
+
+/**
+ * Screenshot any product by running an operator-configured command.
+ *
+ * The project's playbook (`capture`) names a command that writes one PNG:
+ * `{out}` is replaced by the file to write and `{route}` by the screen's route
+ * or name (`{url}` by the product URL when one is set). It is how a native
+ * app is grounded, for example `pnpm native -- --capture {out} --capture-delay-ms 4000 --exit-after-capture --screen {route}`.
+ * The command is split into arguments and run without a shell.
+ */
+export function createCommandScreenshotCapture(commandLine: string, cwd?: string): DesignGroundingScreenCapture | null {
+  const argv = splitCommandLine(commandLine.trim());
+  if (argv.length === 0) return null;
+  return {
+    needsUrl: false,
+    describe: () => `Command (${argv[0]})`,
+    async capture(input) {
+      const [bin, ...args] = fillCommandPlaceholders(argv, { out: input.outFile, route: input.url, url: input.url });
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(bin!, args, { cwd, stdio: ["ignore", "ignore", "pipe"] });
+        let stderr = "";
+        child.stderr.on("data", (chunk) => (stderr = (stderr + String(chunk)).slice(-500)));
+        const timer = setTimeout(() => child.kill("SIGKILL"), input.timeoutMs ?? 120_000);
+        child.once("error", reject);
+        child.once("close", (code) => {
+          clearTimeout(timer);
+          if (code === 0) resolve();
+          else reject(new Error(`the capture command exited with ${code}${stderr ? `: ${stderr.trim()}` : ""}`));
+        });
+      });
+    },
+  };
+}
+
+/** The environment's fallback backend for a web product with no playbook: headless Chrome. */
+export function createConfiguredScreenCapture(): DesignGroundingScreenCapture | null {
+  return createChromeScreenshotCapture();
+}

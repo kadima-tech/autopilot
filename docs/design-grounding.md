@@ -37,7 +37,7 @@ replace the design system, the component source or the repository model.
 5. A named state with no route is reported as missing; it is never replaced by a
    screenshot of a different screen with the state's name attached.
 
-The running product is `AUTOPILOT_WORKBENCH_URL`. It is unset by default; the
+Screens are captured by the project's own screenshot command, in its playbook (`configuration.playbook.capture`, set with `project.update`): a command that writes one PNG, with `{out}` and `{route}` placeholders, run without a shell in the repository's local checkout (for the Autopilot app, `pnpm native -- --capture {out} --capture-delay-ms 4000 --exit-after-capture --screen {route}`). The playbook also holds `toolchains`, `run`, `runFake`, `runReal`, `test` and `rules`, which design (and later engineering) agents receive as the project's README-level instructions. A web product with no playbook falls back to headless Chrome at `AUTOPILOT_WORKBENCH_URL`. Components and tokens are found in the repository tree when no source is configured. The running product's URL is `AUTOPILOT_WORKBENCH_URL`. It is unset by default; the
 same applies to `AUTOPILOT_GROUNDING_COMPONENT_DIR`,
 `AUTOPILOT_GROUNDING_TOKEN_SOURCE` and `AUTOPILOT_GROUNDING_APP_SOURCE`. Point
 them at the product a design pass is grounding. Without them, the pack records
@@ -79,3 +79,21 @@ to their Markdown body. Harness bodies are preserved verbatim; their structured
 5. Confirm the artifact body and `currentState.provenance` cite the same commit.
 6. Pick a direction whose `impact.add` is non-empty; the canvas must show its
    `whyExistingInsufficient` text before G3 is available.
+
+## The project playbook beyond design
+
+`configuration.playbook` (`toolchains`, `run`, `runFake`, `runReal`, `test`,
+`capture`, `rules`) is the project's own instructions. Besides design passes,
+every engineering run receives it in its prompt, and a reviewer can run it
+before approving work:
+
+- `workstream.verify` (`action`: `test`, `run`, `fake`, `real`, `capture`;
+  `route` for a capture) sends a `workspace.exec` to the runtime that ran the
+  workstream. The runtime runs the playbook command, without a shell, in that
+  workstream's checkout. A test or capture waits and answers with the exit
+  status, the output tail and (capture) the PNG; a run starts the app and
+  returns. The PNG is stored as the latest run's published image, so it shows
+  on the ticket with the run's other screenshots.
+- The native Engineering view has a **Check** tab and the ticket page a
+  **Check this work** section; both show only the operations the playbook has a
+  command for, and say so when it has none.

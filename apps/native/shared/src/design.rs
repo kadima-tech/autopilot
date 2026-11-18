@@ -1113,6 +1113,20 @@ impl DesignReview {
             })
     }
 
+    /// The brief the Brief tab shows: the newest brief version the agent
+    /// wrote (a revision after requested changes supersedes the earlier one),
+    /// falling back to the original request until a version exists. Returns
+    /// the text and a key that changes with every new version.
+    pub fn current_brief(&self) -> (String, String) {
+        match self
+            .latest("brief")
+            .filter(|version| !version.artifact.body.trim().is_empty())
+        {
+            Some(version) => (version.artifact.body.clone(), version.id.clone()),
+            None => (self.brief.clone(), "request".to_owned()),
+        }
+    }
+
     /// The funnel strip's model. A record from an older control plane has no
     /// session and reads as an unfilled exploration rather than an error.
     pub fn session(&self) -> DesignSession {
@@ -1882,6 +1896,19 @@ mod tests {
             artifact: serde_json::from_value(artifact).unwrap(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn brief_tab_shows_the_newest_brief_version() {
+        let mut review = review(None);
+        review.brief = "original request".into();
+        assert_eq!(review.current_brief().0, "original request");
+        for n in 1..=2 {
+            let mut v = set(n, json!({ "body": format!("brief v{n}") }));
+            v.stage = "brief".into();
+            review.versions.push(v);
+        }
+        assert_eq!(review.current_brief(), ("brief v2".into(), "d2".into()));
     }
 
     #[test]
