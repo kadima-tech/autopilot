@@ -72,7 +72,7 @@ mirror (bare) ──fetch──> refs/remotes/origin/main
 packages/contracts/src/pr-skill.ts   PULL_REQUEST_SKILL + composeAgentPrompt()
                 │
                 ▼
-workers/runtime-agent/adapters/shared.ts   buildPrompt(ctx)
+apps/worker/src/lease.rs   compose_run_prompt(…)
                 │
                 ├── Claude Code        (claude -p <prompt>)
                 ├── Codex              (codex exec <prompt>)

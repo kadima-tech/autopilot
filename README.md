@@ -11,6 +11,8 @@ locally with no cloud services and no Docker.
 
 ## Run it
 
+Node 22+ with pnpm and Rust 1.90+ (the worker and the native app are Rust):
+
 ```sh
 pnpm install
 pnpm dev
@@ -27,7 +29,7 @@ pnpm native
 | Process | What it does |
 |---|---|
 | `api` | Fastify control plane, PGlite (embedded Postgres 17), event log, worktree manager |
-| `worker` | Runtime agent — enrolls, leases jobs, runs the harness adapter, streams events |
+| `worker` | The Rust worker (`autopilot-worker`, built by `pnpm dev`) — enrolls, leases jobs, runs the harness, streams events |
 
 `pnpm native` builds the native Rust app and attaches it to that API (or starts
 the stack itself when nothing is running). The native app is the only client;
@@ -61,7 +63,9 @@ Other commands:
 ```sh
 pnpm reset        # wipe .data (database, repos, worktrees) and start fresh
 pnpm typecheck    # tsc across all packages
-pnpm test         # contracts, worker, API and plugin tests
+pnpm test         # contracts, API and plugin tests
+pnpm worker:test  # the Rust worker, its kit and its harness plugins
+pnpm harnesses    # what the worker detects on this machine
 pnpm native:test  # native crate tests
 pnpm contracts:test   # Rust contracts, replayed against the TypeScript fixtures
 pnpm native:build # build the native binary
@@ -556,7 +560,11 @@ apps/api/src/domain/
   views.ts                read models
 apps/native/              native GPUI client (Engineering, Planning, Design, Projects)
 packages/contracts/       zod schemas + the portable PR skill shared by api and worker
-workers/runtime-agent/    runtime daemon + adapters (scripted, opencode, …) + OpenShell backend
+crates/contracts/         the same contracts in Rust, for the worker and the native app
+crates/platform/          OS secure store and machine id, shared by the native app and the worker
+apps/worker/              the Rust worker: control loop, leases, detection, identity, vault
+apps/worker/kit/          what a harness's worker half is written against (process, git, tools, probes, OpenShell)
+apps/worker/plugins/      each harness plugin's worker half, compiled into the worker
 skills/pull-request/      the checked-in agent contract for branches and PRs
 ```
 

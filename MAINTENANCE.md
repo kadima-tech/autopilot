@@ -2,6 +2,15 @@
 
 ## Maintenance Log
 
+### 2026-11-18 — Ported the worker to Rust; removed the TypeScript worker
+
+- **Replaced:** `workers/runtime-agent` (TypeScript) with `apps/worker`, the `autopilot-worker` binary. It covers the same ground: the protocol, the runtime identity, the vault, detection, usage, model catalogs, the git transport, the lease runner, the scripted adapter, the installers, OpenShell, and the `autopilot` tool command, which is now the binary itself instead of a generated Node script. `pnpm dev`, `pnpm native` (via `scripts/worker.mjs`), the worker image and CI all build and run it.
+- **Compatibility:** a runtime key the TypeScript worker stored (`v1:` + PKCS#8 in the same keychain item or file) still opens, so an approved runtime stays approved.
+- **Plugins:** each harness's worker half is a Rust crate under `apps/worker/plugins`. Each harness definition moved to `plugins/harness-*/definition.json`, so the server half and the worker read one source. The built-in harness manifests dropped their `worker` entry. JavaScript worker plugins (worker plugin API v1, `plugins.update`) are no longer loaded; the control plane still packages them until the API port decides their future.
+- **Consolidated:** the OS secret store and the machine id moved from `apps/native/shared` into `crates/platform`, which both clients now use. `git-access.ts` and `Date#toISOString` were ported to `crates/contracts`.
+- **Verified:** scripted runs end to end over the shared and git transports, a live Claude Code run, and `deploy/docker/smoke-test.sh` on locally built images.
+- **Watch:** a harness CLI's stream format changes now mean a Rust change in its crate. The Codex app-server test needs `node` (it drives `tests/fake-codex-app-server.mjs`).
+
 ### 2026-11-17 — Git workers fetch from the forge; archiving removes checkouts
 
 - **Changed:** a `git` transport lease now names the repository's forge (`lease.git.forge`), with the forge's git credential sealed to the runtime's X25519 key. The worker fetches the base branch from the forge and only the workstream's own commits from the API. If the forge can't be reached, it falls back to the API's mirror and logs why.
@@ -160,6 +169,6 @@
 - **Trigger:** any change under `packages/contracts/src`, including one that arrives by merging `main` (first seen merging #297 on 2026-11-16).
 - **How:** run `pnpm --filter @autopilot/contracts fixtures`, then `pnpm contracts:test`. The conformance test names every schema with no Rust counterpart and every case Rust answers differently; the constants test does the same for exported constants, and the prompts test for composed prompts. Port until all three pass, and `pnpm contracts:clippy` is clean. A new zod feature (as `z.looseObject` and keyed `z.record` were) goes into `crates/contracts/src/schema.rs`; probe zod for its exact messages first.
 - **Watch:** if the generator throws "no conformance sample for regex", add a sample for the new pattern in `packages/contracts/scripts/conformance.ts`.
-- **Recurs:** with every contract change until the API and the worker are in Rust.
+- **Recurs:** with every contract change until the API is in Rust (the worker is, since 2026-11-18).
 
-Other candidates to watch: harness CLI upgrades in the worker image, token rotation, and bumping `gpui` (re-check the pinned helper crates and `docs/architecture/03-native-surfaces.md`).
+Other candidates to watch: harness CLI upgrades in the worker image (a changed stream format is a change in that harness's crate under `apps/worker/plugins`), token rotation, and bumping `gpui` (re-check the pinned helper crates and `docs/architecture/03-native-surfaces.md`).

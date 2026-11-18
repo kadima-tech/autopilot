@@ -8,7 +8,7 @@ it, including the pull-request skill it points to.
 The native Rust app in `apps/native` (`pnpm native`) is the only client. The
 TypeScript workbench and the Electron and Tauri shells have been removed; new
 screens, controls and client behaviour belong in the native Rust app. The API,
-worker and contracts remain shared.
+worker and contracts remain shared. The worker is Rust (`apps/worker`).
 
 ## Code structure
 
