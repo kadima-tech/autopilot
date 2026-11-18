@@ -70,7 +70,7 @@ test("an engineering kick-off points at the authoritative pinned design and how 
 });
 
 test("the rules cover the platform contract", () => {
-  for (const phrase of ["platform handles git", "unattended", "pull/merge request", "subagent"]) {
+  for (const phrase of ["platform handles git", "Nobody is watching this run", "pull/merge request", "subagent"]) {
     assert.match(AUTOPILOT_RULES, new RegExp(phrase, "i"));
   }
 });

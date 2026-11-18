@@ -100,8 +100,14 @@ version:
   Screen Recording permission (macOS lets a process read its own window). Run
   `pnpm native -- --capture /abs/shot.png --capture-delay-ms 4000
   --exit-after-capture [--screen … --workstream ws_…]` against a running
-  `pnpm dev` stack (or `--api <url>`), then `autopilot image add`. Without a
-  stack, `cargo run -p autopilot-ui --example gallery` shows
+  `pnpm dev` stack (or `--api <url>`), then `autopilot image add`. No stack is
+  running in an agent's run, so start your own: `PORT=3055
+  DATA_DIR=.data-preview/<name> pnpm dev` in the background, create the data
+  the screen needs through its API (`POST /api/commands`), capture with
+  `--api http://127.0.0.1:3055`, then stop it and delete that data directory.
+  A view that needs a live agent session can be rendered from a fixture
+  instead, as `cargo run -p autopilot-chat --example transcript -- --capture
+  <png>` does; `cargo run -p autopilot-ui --example gallery` shows
   the UI components. Never claim a screenshot is infeasible without trying
   this; if it truly fails, give the real error to `autopilot image unavailable`.
   Details: `docs/architecture/03-native-surfaces.md`.
