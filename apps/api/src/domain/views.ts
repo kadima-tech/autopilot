@@ -8,7 +8,15 @@ import {
   harnessDefinition,
 } from "@autopilot/contracts";
 import { loadHarnessDefaults } from "./app-settings";
-import { annotateCredentialReadiness, annotateProfileCredentialStatus, buildHarnessInstances, type CredentialReadinessReport } from "./harness-instances";
+import {
+  annotateCredentialReadiness,
+  annotateProfileCredentialStatus,
+  buildHarnessInstances,
+  offlineUsage,
+  preferredUsage,
+  safeUsage,
+  type CredentialReadinessReport,
+} from "./harness-instances";
 import { accountStates } from "./accounts";
 import { listProfiles, settingFields } from "./harness-profiles";
 import { safeModelCatalog } from "./model-selection";
@@ -21,6 +29,7 @@ import type {
   DetectedHarness,
   HarnessConfigCandidate,
   HarnessInstance,
+  HarnessUsage,
   HarnessView,
   ProjectRepositoryView,
   ProjectStage,
@@ -556,6 +565,7 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
   const importedPaths = new Set(profiles.map((p) => p.sourcePath).filter(Boolean) as string[]);
   const instancesById = new Map<string, HarnessInstance[]>();
   const readiness = new Map<string, Record<string, CredentialReadinessReport>>();
+  const profileUsage = new Map<string, HarnessUsage>();
 
   for (const spec of HARNESS_CATALOG) {
     byId.set(spec.id, {
@@ -599,20 +609,17 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
       }
       readiness.set(runtime.id, reports);
     }
+    const rawProfileUsage = runtime.capabilities?.profileUsage;
+    if (rawProfileUsage && typeof rawProfileUsage === "object" && !Array.isArray(rawProfileUsage)) {
+      for (const [profileId, value] of Object.entries(rawProfileUsage as Record<string, unknown>)) {
+        const usage = runtime.status !== "online" ? offlineUsage(safeUsage(value)) : safeUsage(value);
+        profileUsage.set(profileId, preferredUsage(profileUsage.get(profileId), usage));
+      }
+    }
     for (const instance of detectedInstances) {
       if (!instance || typeof instance.harnessId !== "string") continue;
       const marked =
-        runtime.status !== "online" && instance.usage?.status === "ok"
-          ? {
-              ...instance,
-              usage: {
-                ...instance.usage,
-                stale: true,
-                detail:
-                  instance.usage.detail ?? "The runtime is offline; showing the last reported allowance.",
-              },
-            }
-          : instance;
+        runtime.status !== "online" && instance.usage ? { ...instance, usage: offlineUsage(instance.usage) } : instance;
       const list = instancesById.get(marked.harnessId) ?? [];
       if (!list.some((existing) => existing.id === marked.id)) list.push(marked);
       instancesById.set(marked.harnessId, list);
@@ -658,7 +665,7 @@ export async function listHarnessViews(db: Db): Promise<HarnessView[]> {
 
   for (const [id, view] of byId) {
     const harnessProfiles = profiles.filter((profile) => profile.harnessId === id);
-    const built = buildHarnessInstances(view, instancesById.get(id) ?? view.instances, harnessProfiles);
+    const built = buildHarnessInstances(view, instancesById.get(id) ?? view.instances, harnessProfiles, profileUsage);
     // Readiness and usage keys are control-plane annotations, never worker
     // claims: a runtime can only report whether decryption worked.
     const instances = annotateCredentialReadiness(built.instances, harnessProfiles, readiness);

@@ -87,6 +87,27 @@ export function safeUsage(value: unknown): HarnessUsage {
   };
 }
 
+/** Mark an allowance from a runtime that is offline: the last report, no longer live. */
+export function offlineUsage(usage: HarnessUsage): HarnessUsage {
+  if (usage.status !== "ok") return usage;
+  return {
+    ...usage,
+    stale: true,
+    detail: usage.detail ?? "The runtime is offline; showing the last reported allowance.",
+  };
+}
+
+/**
+ * The better of two reports of one account's allowance: a live reading beats
+ * a stale one, any reading beats none, and the newer of two alike wins.
+ */
+export function preferredUsage(a: HarnessUsage | undefined, b: HarnessUsage): HarnessUsage {
+  if (!a) return b;
+  const rank = (usage: HarnessUsage) => (usage.status === "ok" ? (usage.stale ? 2 : 3) : usage.status === "error" ? 1 : 0);
+  if (rank(a) !== rank(b)) return rank(a) > rank(b) ? a : b;
+  return (b.fetchedAt ?? "") > (a.fetchedAt ?? "") ? b : a;
+}
+
 function pathKey(value: string | null | undefined): string | null {
   if (!value) return null;
   const slashed = value.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -235,6 +256,8 @@ export function buildHarnessInstances(
   harness: HarnessRef,
   reported: unknown,
   profiles: HarnessProfile[],
+  /** What runtimes read with each configured account's own credential, by profile id. */
+  profileUsage: ReadonlyMap<string, HarnessUsage> = new Map(),
 ): BuiltInstances {
   const byPath = new Map<string, HarnessProfile>();
   for (const profile of profiles) {
@@ -254,7 +277,8 @@ export function buildHarnessInstances(
     const row = { ...instance, name: profile?.name ?? instance.name, profileId: profile?.id ?? null };
     if (profile && isConfiguredAccount(profile.account)) {
       reportedFor.add(profile.id);
-      instances.push(row);
+      const own = profileUsage.get(profile.id);
+      instances.push(own ? { ...row, usage: preferredUsage(row.usage, own) } : row);
     } else {
       found.push(row);
     }
@@ -273,7 +297,7 @@ export function buildHarnessInstances(
       account: null,
       configPath: profile.sourcePath ?? null,
       profileId: profile.id,
-      usage: unavailableUsage("No usage has been reported for this account yet."),
+      usage: profileUsage.get(profile.id) ?? unavailableUsage("No usage has been reported for this account yet."),
     });
   }
 

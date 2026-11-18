@@ -31,18 +31,21 @@ const USAGE_CACHE_MS = 5 * 60_000;
 
 const usageCache = new Map<string, { at: number; usage: HarnessUsage }>();
 
-async function usageFor(instance: HarnessInstance): Promise<HarnessUsage> {
-  const cacheKey = `${instance.harnessId}:${instance.configPath ?? instance.id}`;
+/**
+ * One allowance read through the shared cache. Successful reads are stable for
+ * the provider's cooldown window; a missing sign-in should recover quickly
+ * once the user logs in, not in five minutes. A failed refresh keeps the last
+ * good numbers, clearly marked stale — blanking a meter is worse than showing
+ * yesterday's value with a warning.
+ */
+export async function cachedUsage(cacheKey: string, probe: () => Promise<HarnessUsage>): Promise<HarnessUsage> {
   const cached = usageCache.get(cacheKey);
-  // Successful reads are stable for the provider's cooldown window; a missing
-  // sign-in should recover quickly once the user logs in, not in five minutes.
   const ttl = cached?.usage.status === "ok" ? USAGE_CACHE_MS : 60_000;
   if (cached && Date.now() - cached.at < ttl) return cached.usage;
 
   let usage: HarnessUsage;
   try {
-    const probe = workerHarness(instance.harnessId)?.usage;
-    usage = probe ? await probe(instance) : emptyUsage("No usage source for this harness yet.");
+    usage = await probe();
   } catch (err) {
     usage = emptyUsage(
       `Usage probe failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -50,14 +53,26 @@ async function usageFor(instance: HarnessInstance): Promise<HarnessUsage> {
     );
   }
 
-  // A failed refresh should keep the last good numbers, clearly marked stale —
-  // blanking a meter is worse than showing yesterday's value with a warning.
   if (cached && usage.status !== "ok") {
     usage = { ...cached.usage, stale: true, detail: usage.detail };
   }
 
   usageCache.set(cacheKey, { at: Date.now(), usage });
   return usage;
+}
+
+/** Drop a cached allowance, so the next read asks the provider again. */
+export function forgetUsage(cacheKey: string): void {
+  usageCache.delete(cacheKey);
+}
+
+export const NO_USAGE_SOURCE = "No usage source for this harness yet.";
+
+function usageFor(instance: HarnessInstance): Promise<HarnessUsage> {
+  return cachedUsage(`${instance.harnessId}:${instance.configPath ?? instance.id}`, async () => {
+    const probe = workerHarness(instance.harnessId)?.usage;
+    return probe ? await probe(instance) : emptyUsage(NO_USAGE_SOURCE);
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -157,30 +172,30 @@ export async function attachUsage(instances: HarnessInstance[]): Promise<Harness
   );
 }
 
+/** Change signature of one allowance: ignores probe timestamps but moves when a meter does. */
+export function usageSignature(usage: HarnessUsage): string {
+  const windows = usage.windows
+    .map(
+      (window) =>
+        `${window.key}:${window.usedPercent ?? ""}:${window.remaining ?? ""}:${window.limit ?? ""}:` +
+        `${window.resetsAt ?? ""}:${window.unlimited ? "unlimited" : ""}`,
+    )
+    .join(",");
+  return [
+    usage.status,
+    usage.subscription ?? "",
+    usage.plan ?? "",
+    usage.allowance,
+    usage.stale ? "stale" : "",
+    usage.detail ?? "",
+    windows,
+  ].join(":");
+}
+
 /** Change signature that ignores probe timestamps but moves when a meter does. */
 export function instanceSignature(instances: HarnessInstance[]): string {
   return instances
-    .map((instance) => {
-      const windows = instance.usage.windows
-        .map(
-          (window) =>
-            `${window.key}:${window.usedPercent ?? ""}:${window.remaining ?? ""}:${window.limit ?? ""}:` +
-            `${window.resetsAt ?? ""}:${window.unlimited ? "unlimited" : ""}`,
-        )
-        .join(",");
-      return [
-        instance.id,
-        instance.name,
-        instance.account ?? "",
-        instance.usage.status,
-        instance.usage.subscription ?? "",
-        instance.usage.plan ?? "",
-        instance.usage.allowance,
-        instance.usage.stale ? "stale" : "",
-        instance.usage.detail ?? "",
-        windows,
-      ].join(":");
-    })
+    .map((instance) => [instance.id, instance.name, instance.account ?? "", usageSignature(instance.usage)].join(":"))
     .sort()
     .join("|");
 }

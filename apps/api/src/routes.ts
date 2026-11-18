@@ -474,6 +474,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       oauthScope: body.oauthScope,
     });
     if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
+    void hub.pushVault().catch(() => undefined);
     return { ok: true, account: result.account };
   });
 
@@ -497,6 +498,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
         oauthScope: body.oauthScope ?? existing.oauth_scope,
       });
       if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
+      void hub.pushVault().catch(() => undefined);
       return { ok: true, account: result.account };
     },
   );
@@ -506,6 +508,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
       const result = await revokeBrokerAccount(db, req.params.id);
       if (!result.ok) return reply.code(404).send({ ok: false, error: result.error });
+      // Connected runtimes learn the change, so they read (or stop reading) its allowance.
+      void hub.pushVault().catch(() => undefined);
       return { ok: true, account: result.account };
     },
   );

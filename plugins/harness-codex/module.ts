@@ -8,7 +8,7 @@ import { homeDir } from "../../workers/runtime-agent/src/util/paths";
 import { allowanceOf, arrayOf, bool, emptyUsage, fetchUsageJson, iso, percent, usageError, windowLabel } from "../../workers/runtime-agent/src/harness-modules/usage-kit";
 import { emptyHarnessModelCatalog, parseJsonOutput, parseProviderModels, sanitizeDetail, type ModelProbeDeps } from "../../workers/runtime-agent/src/harness-modules/model-kit";
 import { harnessConfigEnv } from "../../workers/runtime-agent/src/harness-modules/config-env";
-import type { WorkerHarnessModule } from "../../workers/runtime-agent/src/harness-modules/types";
+import type { UsageCredential, WorkerHarnessModule } from "../../workers/runtime-agent/src/harness-modules/types";
 
 /** Codex CLI: its ChatGPT account, plan usage and model list. */
 
@@ -119,33 +119,47 @@ export function parseCodexUsage(payload: unknown, fallbackPlan: string | null = 
   };
 }
 
-export async function probeCodexUsage(instance: HarnessInstance): Promise<HarnessUsage> {
-  const dir = instance.configPath ?? path.join(homeDir(), ".codex");
-  const auth = await readCodexAuth(dir);
-  if (!auth.accessToken) {
-    if (auth.apiKey) {
-      return {
-        ...emptyUsage(
-          "Codex is signed in with an API key; requests are billed per token and have no subscription allowance.",
-        ),
-        subscription: "api",
-        plan: "OpenAI API",
-      };
-    }
-    return emptyUsage("No Codex sign-in found — run `codex login` to enable usage.");
-  }
+/** An API key has no allowance: requests are billed per token. */
+function codexApiKeyUsage(): HarnessUsage {
+  return {
+    ...emptyUsage(
+      "Codex is signed in with an API key; requests are billed per token and have no subscription allowance.",
+    ),
+    subscription: "api",
+    plan: "OpenAI API",
+  };
+}
 
+/** The ChatGPT plan's windows for one access token. */
+async function fetchCodexUsage(accessToken: string, accountId: string | null, fallbackPlan: string | null = null): Promise<HarnessUsage> {
   const headers: Record<string, string> = {
-    Authorization: `Bearer ${auth.accessToken}`,
+    Authorization: `Bearer ${accessToken}`,
     Accept: "application/json",
   };
-  if (auth.accountId) headers["ChatGPT-Account-Id"] = auth.accountId;
+  if (accountId) headers["ChatGPT-Account-Id"] = accountId;
 
   const result = await fetchUsageJson(CODEX_USAGE_URL, headers);
   if (result.error) {
     return { ...emptyUsage(usageError("Codex", result), "error"), fetchedAt: new Date().toISOString() };
   }
-  return parseCodexUsage(result.body);
+  return parseCodexUsage(result.body, fallbackPlan);
+}
+
+export async function probeCodexUsage(instance: HarnessInstance): Promise<HarnessUsage> {
+  const dir = instance.configPath ?? path.join(homeDir(), ".codex");
+  const auth = await readCodexAuth(dir);
+  if (!auth.accessToken) {
+    if (auth.apiKey) return codexApiKeyUsage();
+    return emptyUsage("No Codex sign-in found — run `codex login` to enable usage.");
+  }
+  return fetchCodexUsage(auth.accessToken, auth.accountId);
+}
+
+/** A configured account: a ChatGPT sign-in the broker holds, or an OpenAI API key. */
+export async function probeCodexCredentialUsage(credential: UsageCredential): Promise<HarnessUsage | null> {
+  if (credential.kind === "broker") return fetchCodexUsage(credential.value, credential.accountId, credential.plan);
+  if (credential.kind === "openai_api_key") return codexApiKeyUsage();
+  return null;
 }
 
 export function codexCredentials(configPath: string | null, deps: ModelProbeDeps): Promise<CodexAuth> {
@@ -227,5 +241,6 @@ export const codexModule: WorkerHarnessModule = {
   adapter: runCodex,
   account: async (dir) => (await readCodexAuth(dir)).account,
   usage: probeCodexUsage,
+  credentialUsage: probeCodexCredentialUsage,
   models: probeCodexModels,
 };
