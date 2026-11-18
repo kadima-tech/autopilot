@@ -46,6 +46,11 @@ export interface DesignGroundingScreenCapture {
     clicks?: string[];
   }): Promise<void>;
   describe?(): string;
+  /**
+   * False when the backend renders the product itself (a native app run from a
+   * command) and so needs no running product URL. Defaults to true.
+   */
+  needsUrl?: boolean;
 }
 
 export interface DesignGroundingCollector {
@@ -723,11 +728,12 @@ export function createDesignGroundingCollector(
       const notes: string[] = [...inventory.notes];
       const screens: DesignGroundingScreen[] = [];
 
-      if (!runtimeUrl) {
+      const needsUrl = options.capture?.needsUrl !== false;
+      if (needsUrl && !runtimeUrl) {
         missing.push({
           kind: "runtime",
           detail:
-            "The running product URL is not configured, so no screenshots could be captured. Set AUTOPILOT_WORKBENCH_URL or provide the product URL.",
+            "No way to screenshot the product is configured, so no screenshots could be captured. Set AUTOPILOT_GROUNDING_CAPTURE_COMMAND (any app, native or web) or AUTOPILOT_WORKBENCH_URL (a web product).",
         });
       } else if (!options.capture) {
         missing.push({
@@ -737,7 +743,7 @@ export function createDesignGroundingCollector(
         });
       }
 
-      const captured = Boolean(runtimeUrl && options.capture);
+      const captured = Boolean(options.capture && (runtimeUrl || !needsUrl));
       if (captured) {
         const dir = await mkdtemp(path.join(os.tmpdir(), "autopilot-grounding-"));
         try {
@@ -758,7 +764,7 @@ export function createDesignGroundingCollector(
               });
               continue;
             }
-            const url = screenUrl(runtimeUrl!, screen.route);
+            const url = runtimeUrl ? screenUrl(runtimeUrl, screen.route) : screen.route;
             const outFile = path.join(dir, `${slug(screen.name)}.png`);
             try {
               await options.capture!.capture({
@@ -1383,3 +1389,50 @@ export function createChromeScreenshotCapture(): DesignGroundingScreenCapture | 
   };
 }
 
+
+/** Split a command line into arguments, honouring single and double quotes. No shell is involved. */
+export function splitCommandLine(line: string): string[] {
+  return [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((match) => match[1] ?? match[2] ?? match[3] ?? "");
+}
+
+/**
+ * Screenshot any product by running an operator-configured command.
+ *
+ * `AUTOPILOT_GROUNDING_CAPTURE_COMMAND` names a command that writes one PNG:
+ * `{out}` is replaced by the file to write and `{route}` by the screen's route
+ * or name (`{url}` by the product URL when one is set). It is how a native
+ * app is grounded, for example the Autopilot app's own
+ * `pnpm native -- --capture {out} --capture-delay-ms 4000 --exit-after-capture --screen {route}`.
+ * The command is split into arguments and run without a shell.
+ */
+export function createCommandScreenshotCapture(commandLine: string): DesignGroundingScreenCapture | null {
+  const argv = splitCommandLine(commandLine.trim());
+  if (argv.length === 0) return null;
+  return {
+    needsUrl: false,
+    describe: () => `Command (${argv[0]})`,
+    async capture(input) {
+      const fill = (arg: string) =>
+        arg.replaceAll("{out}", input.outFile).replaceAll("{route}", input.url).replaceAll("{url}", input.url);
+      const [bin, ...args] = argv.map(fill);
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(bin!, args, { stdio: ["ignore", "ignore", "pipe"] });
+        let stderr = "";
+        child.stderr.on("data", (chunk) => (stderr = (stderr + String(chunk)).slice(-500)));
+        const timer = setTimeout(() => child.kill("SIGKILL"), input.timeoutMs ?? 120_000);
+        child.once("error", reject);
+        child.once("close", (code) => {
+          clearTimeout(timer);
+          if (code === 0) resolve();
+          else reject(new Error(`the capture command exited with ${code}${stderr ? `: ${stderr.trim()}` : ""}`));
+        });
+      });
+    },
+  };
+}
+
+/** The screenshot backend the environment configures: a command first, else headless Chrome. */
+export function createConfiguredScreenCapture(): DesignGroundingScreenCapture | null {
+  const command = configuredSource("AUTOPILOT_GROUNDING_CAPTURE_COMMAND");
+  return (command && createCommandScreenshotCapture(command)) || createChromeScreenshotCapture();
+}

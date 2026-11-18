@@ -1,6 +1,6 @@
 import type { DesignStageExecution } from "./design-review";
 import {
-  createChromeScreenshotCapture,
+  createConfiguredScreenCapture,
   createDesignGroundingCollector,
   type DesignGroundingCollector,
 } from "./design-grounding";
@@ -322,7 +322,7 @@ export class CommandService {
       repos: this.repos,
       runtimeUrl: process.env.AUTOPILOT_WORKBENCH_URL?.trim() || null,
       runtimeCommit,
-      capture: createChromeScreenshotCapture(),
+      capture: createConfiguredScreenCapture(),
     });
     return { ...this.designExecution, grounding };
   }

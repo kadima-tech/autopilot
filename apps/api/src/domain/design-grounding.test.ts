@@ -8,7 +8,9 @@ import {
   attachGroundingToArtifact,
   discoverComponentFiles,
   discoverTokenSource,
+  createCommandScreenshotCapture,
   createDesignGroundingCollector,
+  splitCommandLine,
   deliverDesignGrounding,
   ensureDesignGrounding,
   requestedGroundingScreens,
@@ -539,4 +541,29 @@ test("grounding finds components and tokens in the tree when nothing is configur
   assert.deepEqual(discoverComponentFiles(tree), ["apps/native/ui/src/button.rs", "web/src/components/Card.tsx"]);
   assert.equal(discoverTokenSource(tree), "apps/native/shared/src/theme.tokens.css");
   assert.equal(discoverTokenSource(["README.md"]), "");
+});
+
+test("a native product is grounded by a capture command, with no product URL", async (t) => {
+  const db = await seedAccounts(await openMemoryDb());
+  t.after(async () => db.close());
+  await seedProject(db);
+  const script = `require("fs").writeFileSync(process.argv[1], Buffer.from("${PNG}", "base64")); if (process.argv[2] !== "design") process.exit(3)`;
+  const capture = createCommandScreenshotCapture(`node -e '${script}' {out} {route}`);
+  assert.ok(capture);
+  assert.deepEqual(splitCommandLine(`a "b c" 'd e' f`), ["a", "b c", "d e", "f"]);
+  const grounding = await createDesignGroundingCollector({
+    db,
+    repos: fakeRepos(),
+    runtimeUrl: null,
+    runtimeCommit: COMMIT,
+    capture,
+  }).collect({
+    projectId: "proj_1",
+    reviewId: "dreview_1",
+    title: "Design the design screen",
+    intent: "new_feature",
+    context: { ...CONTEXT, route: "design", screens: [] },
+  });
+  assert.ok(!grounding.missing.some((entry) => entry.kind === "runtime"), JSON.stringify(grounding.missing));
+  assert.ok(grounding.screens.some((screen) => screen.captured), JSON.stringify(grounding.screens));
 });

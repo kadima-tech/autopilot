@@ -37,7 +37,7 @@ replace the design system, the component source or the repository model.
 5. A named state with no route is reported as missing; it is never replaced by a
    screenshot of a different screen with the state's name attached.
 
-The running product is `AUTOPILOT_WORKBENCH_URL`. It is unset by default; the
+Screens are captured by `AUTOPILOT_GROUNDING_CAPTURE_COMMAND` (any product, web or native: a command that writes one PNG, with `{out}` and `{route}` placeholders, run without a shell; for the Autopilot app, `pnpm native -- --capture {out} --capture-delay-ms 4000 --exit-after-capture --screen {route}`) or, for a web product, by headless Chrome at `AUTOPILOT_WORKBENCH_URL`. Components and tokens are found in the repository tree when no source is configured. The running product's URL is `AUTOPILOT_WORKBENCH_URL`. It is unset by default; the
 same applies to `AUTOPILOT_GROUNDING_COMPONENT_DIR`,
 `AUTOPILOT_GROUNDING_TOKEN_SOURCE` and `AUTOPILOT_GROUNDING_APP_SOURCE`. Point
 them at the product a design pass is grounding. Without them, the pack records
