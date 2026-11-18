@@ -2,7 +2,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import {
   leaseChat, projectHarnessAccount, projectHarnessPolicy, SUPERVISOR_ID, VOICE_CHAT_ID,
-  type ChatRef, type LeaseToolGrant, type SupervisorOverview,
+  type ChatRef, type LeaseToolGrant, type SupervisorOverview, type VoiceVia,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { newId } from "./ids";
@@ -17,6 +17,7 @@ import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { ActiveTurns, claimTurn, fenceTurn, finishTurn, noteWaiting, queuedTurns, runningTurns, expiredTurns } from "./chat/turn-store";
 import type { TurnSource, LeaseFence, LeaseEventMessage, LeaseCompleteMessage, LeaseGrant } from "./chat/turn-source";
 import { ChatError, type ChatSendInput } from "./chat/engine";
+import { toIso } from "../db";
 import { agentStreamRows } from "./chat/agent-stream";
 import { effectiveConfiguration } from "./app-settings";
 
@@ -26,12 +27,20 @@ const SURFACES = ["supervisor"] as const;
 /** The chats on the supervisor surface: the Head of Product's and the voice agent's. */
 export const SUPERVISOR_CHAT_IDS: readonly string[] = [SUPERVISOR_ID, VOICE_CHAT_ID];
 export const supervisorRef = (id: string): ChatRef => ({ surface: "supervisor", id });
+export const supervisorBusyMessage = (voice: boolean) =>
+  `${voice ? "The voice agent" : "The Head of Product"} is still responding. Wait or stop this turn before sending.`;
 
 /** What the voice chat adds to a supervisor turn. Without it a voice message gets the sourced fallback. */
 export interface VoiceTurns {
   grants(): LeaseToolGrant[];
-  /** The context a voice turn's agent reads: the message, what it is about and the conversation. */
-  objective(turn: Row, transcript: Row[], overview: SupervisorOverview): Promise<Record<string, unknown>>;
+  /** What a voice turn's agent is given: the instruction, then the message, what it is about and the conversation. */
+  objective(turn: Row, transcript: Row[], overview: SupervisorOverview): Promise<string>;
+  /** Answer a message without the agent when a fast tier can; otherwise the turn data for the agent's turn. */
+  answer(input: ChatSendInput, overview: SupervisorOverview): Promise<{ turnId: string } | { escalated: Record<string, unknown> }>;
+  /** The overview read for a turn's message, kept for its lease and tool calls. */
+  queued(turnId: string, overview: SupervisorOverview): void;
+  overview(turnId: string): Promise<SupervisorOverview>;
+  ended(turnId: string): void;
 }
 
 /** Conversation turns on the supervisor surface, using the shared harness resolver, runner,
@@ -44,10 +53,12 @@ export class SupervisorAgent implements TurnSource {
   private voice: VoiceTurns | null = null;
   constructor(private db: Db, private store: EventStore, private overview: () => Promise<SupervisorOverview>, private dataDir: string) {}
   attachVoice(voice: VoiceTurns) { this.voice = voice; }
+  get voiceTurns() { return this.voice; }
   get activeCount() { return this.active.size; }
   activeForRuntime(id: string) { return this.active.forRuntime(id); }
 
-  async enqueue(ref: ChatRef, input: ChatSendInput, overview: SupervisorOverview): Promise<{turnId: string} | null> {
+  /** `turnData` is what the voice chat's fast tiers recorded before handing the message to the agent. */
+  async enqueue(ref: ChatRef, input: ChatSendInput, overview: SupervisorOverview, turnData: Record<string, unknown> = {}): Promise<{turnId: string} | null> {
     const voice = ref.id === VOICE_CHAT_ID;
     if (voice && !this.voice) return null;
     const runtimes = await this.db.rows<Row>(`select name,capabilities from runtimes where status='online' and capabilities->>'supervisorChat'='true'
@@ -62,12 +73,13 @@ export class SupervisorAgent implements TurnSource {
     const events = await this.db.tx(async db => {
       const inserted = await db.one(`insert into chat_turns(id,surface,chat_id,request_key,adapter,model,data)
         values($1,'supervisor',$2,$3,$4,$5,$6::jsonb) on conflict do nothing returning id`,
-        [turnId,ref.id,input.requestKey,resolved.adapter,resolved.model??"",JSON.stringify({projectIds,...(input.voice?{voice:input.voice}:{})})]);
-      if (!inserted) throw new ChatError(`${voice?"The voice agent":"The Head of Product"} is still responding. Wait or stop this turn before sending.`,409);
+        [turnId,ref.id,input.requestKey,resolved.adapter,resolved.model??"",JSON.stringify({projectIds,...(input.voice?{voice:input.voice}:{}),...turnData})]);
+      if (!inserted) throw new ChatError(supervisorBusyMessage(voice),409);
       return [await this.store.appendChat(ref,turnId,"user.message",{text:input.text,projectIds,...(input.voice?{origin:input.voice.origin}:{})},{db}),
         await this.store.appendChat(ref,turnId,"turn.status",{status:"queued",projectIds},{db})];
     });
     this.store.publishChat(events);
+    if (voice) this.voice?.queued(turnId,overview);
     return {turnId};
   }
   async claimNext(runtimeId: string, adapters: string[]): Promise<LeaseGrant | null> {
@@ -103,7 +115,7 @@ export class SupervisorAgent implements TurnSource {
         const billed = await billChatTurn(this.db, { turnId: turn.id, leaseId, adapter: turn.adapter, profileId,
           profileSettings: profile?.settings, projectConfiguration });
         if (!billed.ok) throw new Error(billed.error);
-        const overview = await this.overview();
+        const overview = voice ? await voice.overview(turn.id) : await this.overview();
         // Context is resolved fresh at lease time. Historical messages are
         // retained only while every project they concern is still visible.
         const ids = overview.projects.map(p=>p.id);
@@ -124,7 +136,7 @@ export class SupervisorAgent implements TurnSource {
           billing:billed.billing,...(billed.broker?{broker:billed.broker}:{}),
           ...(voice&&token
             ? {chat:leaseChat("supervisor",{voice:true,toolGrants:voice.grants()}),tools:{openChangeUrl:null,imageUrl:"",token},
-               task:{title:"Voice",risk:"low" as const,objective:JSON.stringify(await voice.objective(turn,transcript,overview))}}
+               task:{title:"Voice",risk:"low" as const,objective:await voice.objective(turn,transcript,overview)}}
             : {chat:leaseChat("supervisor",{}),tools:null,
                task:{title:"Head of Product",risk:"low" as const,objective:JSON.stringify({portfolio:overview,transcript:transcript.map(({type,text})=>({type,text}))})}}),
           workspace:{path:path.resolve(this.dataDir,"supervisor",turn.id),branch:"",baseBranch:"",baseRef:"",repoPath:""}};
@@ -150,7 +162,8 @@ export class SupervisorAgent implements TurnSource {
   }
   async onComplete(runtime: string, message: LeaseCompleteMessage) {
     const turn = await fenceTurn(this.db,SURFACES,runtime,message);
-    const visible = (await this.overview()).projects.map(p=>p.id);
+    // Only the ids matter here; the overview's reports are not worth reading again.
+    const visible = (await this.db.rows<Row>(`select id from projects`)).map(p=>String(p.id));
     if ((turn.data?.projectIds??[]).some((id:string)=>!visible.includes(id))) {
       await this.finish(turn.id,"failed","","Project access changed while this answer was prepared. Ask again for a current report.");
     } else await this.finish(turn.id,message.status,message.summary??"",message.error);
@@ -159,8 +172,16 @@ export class SupervisorAgent implements TurnSource {
   private async finish(id: string, status: "completed"|"failed"|"cancelled", summary: string, error?: string) {
     const turn = await finishTurn(this.db,id,status,{summary:summary||null,error:error??null});
     this.active.delete(id);
+    this.voice?.ended(id);
     if (!turn) return;
-    if (summary && status === "completed") await this.event(id,"agent.message",{text:summary,final:true});
+    let via: VoiceVia | null = null;
+    if (turn.chat_id === VOICE_CHAT_ID && status === "completed") {
+      const agent = Date.parse(toIso(turn.finished_at)!) - Date.parse(toIso(turn.created_at)!);
+      via = { tier: 2, ms: Math.max(0, Math.round(Number(turn.data?.timings?.fast ?? 0) + agent)) };
+      await this.db.rows(`update chat_turns set data=jsonb_set(data,'{timings}',coalesce(data->'timings','{}'::jsonb)||$2::jsonb) where id=$1`,
+        [id, JSON.stringify({ agent, total: via.ms })]);
+    }
+    if (summary && status === "completed") await this.event(id,"agent.message",{text:summary,final:true,...(via?{via}:{})});
     await this.event(id,"turn.status",{status,error:error??null});
   }
   async cancel(id: string) {

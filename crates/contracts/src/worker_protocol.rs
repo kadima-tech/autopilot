@@ -163,7 +163,6 @@ impl LeaseToolUrls {
 
 const PLANNING_CONTEXT_OBJECTIVE: &str = "Read {path} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
 const BREAKOUT_CONTEXT_OBJECTIVE: &str = "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel, propose new tickets and work the refinement sessions this breakout holds; plan, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
-const VOICE_CONTEXT_OBJECTIVE: &str = "Read {path} for the conversation so far and the latest message. Answer that message, using your tools for anything about projects, tickets, workstreams or what is waiting on the user.";
 const DESIGN_CONTEXT_OBJECTIVE: &str =
     "Read {path} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.";
 
@@ -255,7 +254,8 @@ pub fn lease_chat(surface: ChatSurface, options: &LeaseChatOptions) -> LeaseChat
     let mut lease = surface_lease(surface);
     let voice = surface == ChatSurface::Supervisor && options.voice;
     if voice {
-        lease.context_file = Some(("voice-context.txt", VOICE_CONTEXT_OBJECTIVE));
+        // A voice turn's context is small and arrives in the objective, saving the model a file read before it can answer.
+        lease.context_file = None;
     }
     let mut parts: Vec<PromptPartId> = if surface == ChatSurface::Workstream && options.conflict_fix {
         let mut parts = vec![P::RulesWorktree, P::RulesConflictFix];

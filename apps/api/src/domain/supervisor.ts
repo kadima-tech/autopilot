@@ -151,7 +151,10 @@ export class SupervisorService implements ChatHandler {
     const overview = await this.overview();
     const projectIds = overview.projects.map(p => p.id);
     if (!input.supervisorTarget) {
-      const queued = await this.agent.enqueue(ref,input,overview);
+      const voice = ref.id === VOICE_CHAT_ID ? this.agent.voiceTurns : null;
+      const fast = voice ? await voice.answer(input, overview) : null;
+      if (fast && "turnId" in fast) return fast;
+      const queued = await this.agent.enqueue(ref,input,overview,fast?.escalated);
       if (queued) return queued;
     }
     let result: Record<string, unknown> = {};

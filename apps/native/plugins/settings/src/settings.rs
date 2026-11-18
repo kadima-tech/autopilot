@@ -185,7 +185,10 @@ impl SettingsScreen {
             cx.observe(&broker_plan_input, |_, _, cx| cx.notify()),
             cx.observe(&broker_token_input, |_, _, cx| cx.notify()),
         ];
-        let voice = cx.new(crate::voice::VoicePanel::new);
+        let voice = {
+            let client = client.clone();
+            cx.new(|cx| crate::voice::VoicePanel::new(client, cx))
+        };
         let voice_events = cx.subscribe(&voice, |_, _, event: &ScreenEvent, cx| cx.emit(event.clone()));
         let mut screen = Self {
             voice,

@@ -870,8 +870,10 @@ aloud and goes where the agent points. No chat composer has a voice control.
   Speaking → Listening → Waiting`, plus `Unavailable(reason)`. It returns
   `Action`s (start or stop listening for the wake phrase, start or stop a
   capture, transcribe, send, stop the turn, speak, stop speaking, navigate,
-  fetch models). Its submodules hold the wire types (`voice/target.rs`:
-  `VoiceTarget`, the message body, `VoiceEvent`), the settings and what
+  fetch models). Its submodules hold the wire (`voice/target.rs`: the
+  message body and `VoiceEvent`; `VoiceTarget`, `VoiceView` and `VoiceVia`
+  are `autopilot-contracts` types, not copies), what the window is showing
+  and how a reply's tier is worded (`voice/view.rs`), the settings and what
   Settings and the host exchange (`voice/settings.rs`), the model manifest
   and downloader (`voice/models.rs`, `voice/models.json`) and the choice of
   system voice (`voice/say.rs`). `speakable` keeps Markdown, code, links,
@@ -884,10 +886,15 @@ aloud and goes where the agent points. No chat composer has a voice control.
 - `engineering/src/voice.rs` is `VoiceService`, an entity the host creates
   beside the usage panel. It runs the machine, carries out its actions and
   renders the popover. `engineering/src/host/voice.rs` maps a `VoiceTarget`
-  to navigation and keeps the views and the state file in step.
+  to navigation and keeps the views and the state file in step. It also
+  gives the service the current view (`voice::view::current`: the view on
+  show, the project tab and what that view has open) on every change of
+  voice state, so each command is sent with it.
 - Settings → Voice (`plugins/settings/src/voice.rs`) reads
   `Workspace::voice` (a `voice::settings::Snapshot`) and asks for changes
   with `HostRequest::Voice`. Settings do not depend on the voice crate.
+  Its Fast answers panel saves the install-wide Jev key through
+  `app.settings.update` and shows only whether one exists.
 
 **Timing.** After the wake phrase the machine is `Listening` with a
 15-second deadline. Speech holds the deadline off; a 0.8 s pause (Silero

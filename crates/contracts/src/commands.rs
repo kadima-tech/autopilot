@@ -770,6 +770,9 @@ pub struct AppSettingsUpdate {
     pub harness_fallback_order: Option<Vec<String>>,
     /// Replaces the global harness defaults; validated by `parse_harness_defaults`.
     pub harness_defaults: Option<Map<String, Value>>,
+    /// The install-wide Jev key: write-only; null or empty revokes it.
+    #[contract(max = 512)]
+    pub jev_api_key: Option<Option<String>>,
 }
 
 #[contract]

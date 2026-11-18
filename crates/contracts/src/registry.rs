@@ -102,6 +102,7 @@ named! {
     "schema:VoiceOrigin" => crate::voice::VoiceOrigin,
     "schema:VoiceTargetKind" => crate::voice::VoiceTargetKind,
     "schema:VoiceTargetSchema" => crate::voice::VoiceTarget,
+    "schema:VoiceView" => crate::voice::VoiceView,
     "schema:Layout" => crate::workspace::Layout,
     "schema:LayoutView" => crate::workspace::LayoutView,
     "schema:PluginClient" => crate::workspace::PluginClient,

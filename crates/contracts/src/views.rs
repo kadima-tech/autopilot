@@ -728,6 +728,7 @@ pub struct ProjectHarnessPolicy {
 #[crate::contract]
 pub enum JevKeySource {
     Project,
+    Install,
     Environment,
 }
 
@@ -941,6 +942,15 @@ pub struct AppSettings {
     pub harness_fallback_order: Option<Vec<String>>,
     #[contract(optional)]
     pub harness_defaults: Option<HarnessSettings>,
+    /// Whether a Jev key is available to everything that spans projects (voice); never the key.
+    #[contract(optional)]
+    pub jev: Option<InstallJevView>,
+}
+
+#[view]
+pub struct InstallJevView {
+    pub configured: bool,
+    pub source: Option<JevKeySource>,
 }
 
 /* ------------------------------------------------------------------ */

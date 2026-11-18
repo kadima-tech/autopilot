@@ -1274,7 +1274,14 @@
       "taskId"
     ],
     "settings": [],
-    "needs-you": []
+    "needs-you": [],
+    "notes": [
+      "projectId"
+    ],
+    "head-of-product": [],
+    "settings-section": [
+      "section"
+    ]
   },
   "WORKER_PLUGIN_API_VERSION": 1,
   "WORKER_PROTOCOL_VERSION": 2,

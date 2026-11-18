@@ -1105,6 +1105,14 @@ pub fn command_outcome(
 }
 
 /// `POST /api/commands` read through [`command_outcome`].
+/// `AppSettings.jev`; a control plane from before it reports no key.
+fn read_install_jev(settings: &Value) -> crate::voice::InstallJevView {
+    settings
+        .get("jev")
+        .and_then(|jev| serde_json::from_value(jev.clone()).ok())
+        .unwrap_or(crate::voice::InstallJevView { configured: false, source: None })
+}
+
 pub fn run_command(
     client: &ApiClient,
     kind: &str,
@@ -1400,9 +1408,28 @@ impl ApiClient {
         request_key: &str,
         origin: crate::voice::Origin,
         about: Option<&crate::voice::VoiceTarget>,
+        view: Option<&crate::voice::VoiceView>,
     ) -> ApiResult<Value> {
-        let body = crate::voice::target::message_body(text, request_key, origin, about);
+        let body = crate::voice::target::message_body(text, request_key, origin, about, view);
         self.send_json("POST", "/api/voice/messages", body)
+    }
+
+    /// Whether an install-wide Jev key is available (`GET /api/settings`); never the key.
+    pub fn install_jev(&self) -> ApiResult<crate::voice::InstallJevView> {
+        let settings: Value = self.get_json("/api/settings")?;
+        Ok(read_install_jev(&settings))
+    }
+
+    /// Save the install-wide Jev key, or revoke it with `None`. Write-only:
+    /// the answer says whether a key now exists.
+    pub fn save_install_jev_key(&self, key: Option<&str>) -> Result<crate::voice::InstallJevView, String> {
+        let saved = run_command(
+            self,
+            "app.settings.update",
+            serde_json::json!({ "jevApiKey": key }),
+            "Could not save the Jev key.",
+        )?;
+        Ok(read_install_jev(saved.as_ref().and_then(|result| result.get("settings")).unwrap_or(&Value::Null)))
     }
 
     /// `POST /api/voice/stop`: stop the voice agent's running turn.

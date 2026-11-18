@@ -1646,6 +1646,8 @@ export const CommandPayloads = {
     harnessFallbackOrder: z.array(z.string().trim().min(1).max(80)).max(32).optional(),
     /** Replaces the global harness defaults; validated by `parseHarnessDefaults`. */
     harnessDefaults: z.record(z.string(), z.unknown()).optional(),
+    /** The install-wide Jev key: write-only, never returned; null or empty revokes it. */
+    jevApiKey: z.string().max(512).nullable().optional(),
   }),
   "app.update": z.object({}),
   /** Add a plugin to the workspace, or replace the installed version of it. */
@@ -2661,6 +2663,9 @@ export interface ProjectHarnessPolicy {
   autoRouteModels: boolean;
 }
 
+/** Where a Jev key comes from: the project's own, the one saved for the whole install, or `JEV_API_KEY`. */
+export type JevKeySource = "project" | "install" | "environment";
+
 /**
  * How this project's model routing is configured, for the UI and the routing
  * record. The Jev API key itself is never part of this view.
@@ -2669,7 +2674,7 @@ export interface ProjectRoutingView {
   autoRouteModels: boolean;
   jev: {
     configured: boolean;
-    source: "project" | "environment" | null;
+    source: JevKeySource | null;
     /** The decision model requested from Jev. */
     model: string;
     /** Documented production endpoint, possibly overridden by JEV_API_URL. */
@@ -2948,6 +2953,8 @@ export interface AppSettings {
   harnessFallbackOrder?: string[];
   /** Harness setup every project inherits unless it overrides a value. */
   harnessDefaults?: HarnessSettings;
+  /** Whether a Jev key is available to everything that spans projects (voice); never the key. */
+  jev?: { configured: boolean; source: Exclude<JevKeySource, "project"> | null };
 }
 
 /* ------------------------------------------------------------------ */

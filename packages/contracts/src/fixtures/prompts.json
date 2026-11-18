@@ -721,10 +721,6 @@
    "surface": "supervisor",
    "workspace": "scratch",
    "activity": "intent-only",
-   "contextFile": {
-    "file": "voice-context.txt",
-    "objective": "Read {path} for the conversation so far and the latest message. Answer that message, using your tools for anything about projects, tickets, workstreams or what is waiting on the user."
-   },
    "promptParts": [
     "role.voice"
    ],

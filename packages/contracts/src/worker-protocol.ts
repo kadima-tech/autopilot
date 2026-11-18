@@ -144,9 +144,6 @@ const BREAKOUT_CONTEXT_OBJECTIVE =
 const DESIGN_CONTEXT_OBJECTIVE =
   "Read {path} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.";
 
-const VOICE_CONTEXT_OBJECTIVE =
-  "Read {path} for the conversation so far and the latest message. Answer that message, using your tools for anything about projects, tickets, workstreams or what is waiting on the user.";
-
 const TOOL_URL: Record<ToolGrantId, keyof LeaseToolUrls> = {
   "pr.open": "openChangeUrl",
   "image.add": "imageUrl",
@@ -225,7 +222,9 @@ export function leaseChat(
 ): LeaseChat {
   const { tools: grantable, promptParts, ...lease } = SURFACE_LEASES[surface];
   const voice = surface === "supervisor" && options.voice === true;
-  const rest = voice ? { ...lease, contextFile: { file: "voice-context.txt", objective: VOICE_CONTEXT_OBJECTIVE } } : lease;
+  // A voice turn's context is small and arrives in the objective, saving the model a file read before it can answer.
+  const { contextFile, ...inline } = lease;
+  const rest = voice ? inline : lease;
   const parts: PromptPartId[] =
     surface === "workstream" && options.conflictFix
       ? ["rules.worktree", "rules.conflict-fix", ...promptParts.slice(1)]

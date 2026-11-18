@@ -4,7 +4,7 @@ import { MAX_AGENTS_PER_COMPUTER, PROJECT_NOTE_STATUSES, parseCommand } from "@a
 import type { Db } from "./db";
 import { toIso } from "./db";
 import type { AppUpdater } from "./domain/app-update";
-import { loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
+import { appSettingsView, loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
 import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import type { EnvironmentService } from "./domain/environments";
@@ -92,7 +92,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return Number(row?.n ?? 0);
   };
 
-  app.get("/api/settings", async () => loadAppSettings(db));
+  app.get("/api/settings", async () => appSettingsView(db));
 
   const saveSettings = async (body: unknown, reply: FastifyReply) => {
     let command;
