@@ -12,8 +12,9 @@ pub const RATE: u32 = 16_000;
 /// Kept from before a capture starts: the wake phrase is recognised about
 /// half a second after it ends, and a command often follows without a pause.
 const PREROLL: usize = RATE as usize / 2;
-/// Silence kept in front of a command, so its first word is not clipped.
-const LEAD_IN: usize = RATE as usize;
+/// Quiet kept on each side of a command, so no word is clipped. More than
+/// this and a small speech model hears nothing in a one-word answer.
+const MARGIN: usize = RATE as usize * 3 / 10;
 /// A command longer than this is cut off and sent as it is.
 const MAX_COMMAND: usize = RATE as usize * 30;
 /// macOS hands a process without microphone access digital silence, not an
@@ -32,6 +33,14 @@ pub trait SpeechGate: Send {
     fn accept(&mut self, samples: &[f32]) -> bool;
     /// Forget what was heard; a new command is starting.
     fn reset(&mut self);
+    /// How many samples of speech it sits through before saying speech started.
+    fn onset(&self) -> usize {
+        0
+    }
+    /// How many samples of silence it sits through before saying speech ended.
+    fn hangover(&self) -> usize {
+        0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +57,8 @@ struct Capture {
     speaking: bool,
     /// Speech has been heard since the capture started.
     spoken: bool,
+    /// How much was buffered when the gate last said speech ended.
+    paused_at: Option<usize>,
 }
 
 pub struct Pipeline {
@@ -91,18 +102,20 @@ impl Pipeline {
         let excess = self.recent.len().saturating_sub(PREROLL);
         self.recent.drain(..excess);
 
+        let lead_in = MARGIN + self.gate.onset();
         if let Some(capture) = &mut self.capture {
             capture.samples.extend_from_slice(samples);
             let speech = self.gate.accept(samples);
             if speech && !capture.speaking {
                 heard.push(Heard::SpeechStarted);
             } else if capture.speaking && !speech {
+                capture.paused_at = Some(capture.samples.len());
                 heard.push(Heard::UtteranceEnded);
             }
             capture.speaking = speech;
             capture.spoken |= speech;
             if !capture.spoken {
-                let excess = capture.samples.len().saturating_sub(LEAD_IN);
+                let excess = capture.samples.len().saturating_sub(lead_in);
                 capture.samples.drain(..excess);
             } else if speech && capture.samples.len() >= MAX_COMMAND {
                 capture.speaking = false;
@@ -120,6 +133,7 @@ impl Pipeline {
             samples: Vec::new(),
             speaking: false,
             spoken: false,
+            paused_at: None,
         };
         if after_wake {
             capture.samples.extend(self.recent.iter());
@@ -135,17 +149,66 @@ impl Pipeline {
         self.capture = None;
     }
 
-    /// End the capture and hand over what it holds; `None` when there was
-    /// none, or it never heard speech.
+    /// End the capture and hand over what it holds, without the silence the
+    /// gate waited through; `None` when there was none, or it never heard
+    /// speech.
     pub fn take_clip(&mut self) -> Option<Clip> {
         let capture = self.capture.take()?;
+        let end = match capture.paused_at {
+            Some(at) if !capture.speaking => {
+                at.saturating_sub(self.gate.hangover().saturating_sub(MARGIN))
+            }
+            _ => capture.samples.len(),
+        };
         capture
             .spoken
-            .then(|| Clip::from_mono(&capture.samples, RATE))
+            .then(|| Clip::from_mono(&capture.samples[..end], RATE))
     }
 
     pub fn capturing(&self) -> bool {
         self.capture.is_some()
+    }
+
+    /// Play a recording through the pipeline the way the app drives it, for
+    /// the tests and measurements that have no microphone: a follow-up
+    /// captured after a second of quiet or, with `after_wake`, whatever
+    /// follows the moment the wake phrase is recognised. An error says why
+    /// the app would have had nothing to transcribe.
+    pub fn replay(&mut self, speech: &[f32], after_wake: bool) -> Result<Clip, &'static str> {
+        const CHUNK: usize = RATE as usize / 100;
+        let quiet = vec![0.0005f32; RATE as usize * 3];
+        if !after_wake {
+            self.start_capture(false);
+        }
+        let (mut woken, mut ended) = (!after_wake, false);
+        for chunk in quiet[..RATE as usize]
+            .chunks(CHUNK)
+            .chain(speech.chunks(CHUNK))
+            .chain(quiet.chunks(CHUNK))
+        {
+            for heard in self.feed(chunk) {
+                match heard {
+                    Heard::Wake if !woken => {
+                        woken = true;
+                        self.start_capture(true);
+                    }
+                    Heard::UtteranceEnded => ended = true,
+                    _ => {}
+                }
+            }
+            if ended {
+                break;
+            }
+        }
+        let clip = self.take_clip();
+        for chunk in quiet.chunks(CHUNK) {
+            self.feed(chunk);
+        }
+        match clip {
+            _ if !woken => Err("the wake phrase was not heard"),
+            Some(clip) if ended => Ok(clip),
+            _ => Err("no command was heard"),
+        }
     }
 }
 
@@ -163,22 +226,38 @@ mod tests {
     }
 
     /// Speech is any chunk louder than 0.5; counts its resets.
-    struct FakeGate(Arc<Mutex<usize>>);
+    struct FakeGate {
+        resets: Arc<Mutex<usize>>,
+        hangover: usize,
+    }
+    /// How long the fake takes to notice speech.
+    const ONSET: usize = 800;
     impl SpeechGate for FakeGate {
         fn accept(&mut self, samples: &[f32]) -> bool {
             samples.last().is_some_and(|sample| sample.abs() > 0.5)
         }
         fn reset(&mut self) {
-            *self.0.lock().unwrap() += 1;
+            *self.resets.lock().unwrap() += 1;
+        }
+        fn onset(&self) -> usize {
+            ONSET
+        }
+        fn hangover(&self) -> usize {
+            self.hangover
         }
     }
 
-    fn pipeline() -> (Pipeline, Arc<Mutex<usize>>) {
+    fn pipeline_with_hangover(hangover: usize) -> (Pipeline, Arc<Mutex<usize>>) {
         let resets = Arc::new(Mutex::new(0));
-        (
-            Pipeline::new(Box::new(FakeWake), Box::new(FakeGate(resets.clone()))),
-            resets,
-        )
+        let gate = FakeGate {
+            resets: resets.clone(),
+            hangover,
+        };
+        (Pipeline::new(Box::new(FakeWake), Box::new(gate)), resets)
+    }
+
+    fn pipeline() -> (Pipeline, Arc<Mutex<usize>>) {
+        pipeline_with_hangover(0)
     }
 
     const QUIET: [f32; 1_600] = [0.01; 1_600];
@@ -211,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn silence_before_a_command_is_trimmed_to_a_second() {
+    fn silence_before_a_command_is_trimmed_to_the_margin() {
         let (mut pipeline, _) = pipeline();
         pipeline.start_capture(false);
         for _ in 0..100 {
@@ -220,7 +299,28 @@ mod tests {
         pipeline.feed(&LOUD);
         pipeline.feed(&QUIET);
         let clip = pipeline.take_clip().expect("a clip");
-        assert_eq!(clip.samples.len(), LEAD_IN + 2 * 1_600);
+        assert_eq!(clip.samples.len(), MARGIN + ONSET + 2 * 1_600);
+    }
+
+    #[test]
+    fn the_silence_the_gate_waited_through_is_cut_down_to_the_margin() {
+        let (mut pipeline, _) = pipeline_with_hangover(MARGIN + 1_600);
+        pipeline.start_capture(false);
+        pipeline.feed(&LOUD);
+        assert_eq!(pipeline.feed(&QUIET), [Heard::UtteranceEnded]);
+        pipeline.feed(&QUIET);
+        assert_eq!(pipeline.take_clip().expect("a clip").samples.len(), 1_600);
+
+        let (mut pipeline, _) = pipeline_with_hangover(MARGIN + 1_600);
+        pipeline.start_capture(false);
+        pipeline.feed(&LOUD);
+        pipeline.feed(&QUIET);
+        pipeline.feed(&LOUD);
+        assert_eq!(
+            pipeline.take_clip().expect("a clip").samples.len(),
+            3 * 1_600,
+            "speech that resumed is kept whole"
+        );
     }
 
     #[test]
@@ -264,6 +364,21 @@ mod tests {
                 .count();
         }
         assert_eq!(ended, 1);
+    }
+
+    #[test]
+    fn a_recording_replays_as_a_follow_up_or_after_the_wake_phrase() {
+        let (mut pipeline, _) = pipeline();
+        let clip = pipeline.replay(&LOUD, false).expect("a follow-up");
+        assert_eq!(clip.samples.len(), MARGIN + ONSET + 1_600 + 160);
+        assert!(!pipeline.capturing());
+
+        assert_eq!(pipeline.replay(&QUIET, false), Err("no command was heard"));
+        assert_eq!(pipeline.replay(&LOUD, true), Err("the wake phrase was not heard"));
+        let mut phrase = [0.8f32; 3_200];
+        phrase[0] = 9.;
+        let clip = pipeline.replay(&phrase, true).expect("a command after the phrase");
+        assert!(clip.samples.len() > 3_200, "it starts before the phrase was recognised");
     }
 
     #[test]

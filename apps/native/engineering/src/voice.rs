@@ -14,14 +14,15 @@ use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::voice::models::{self, manifest, Http};
 use autopilot_shared::voice::settings::{Command, Snapshot};
 use autopilot_shared::voice::{
-    self as rules, Action, Origin, State, Unavailable, Voice, VoiceEvent, VoiceSettings,
-    VoiceTarget,
+    self as rules, Action, Origin, Remedy, State, SttEngine, Unavailable, Voice, VoiceEvent,
+    VoiceSettings, VoiceTarget,
 };
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{clamped, hint_text, popover, Banner, Button, ChoiceBuilder, Segmented};
 use autopilot_voice::listener::Listener;
 use autopilot_voice::pipeline::Heard;
 use autopilot_voice::sherpa::{SileroGate, SherpaWake};
+use autopilot_voice::stt;
 use autopilot_voice::tts::{installed_voices, Say, TextToSpeech, Utterance};
 use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::StreamExt;
@@ -64,6 +65,9 @@ pub struct VoiceService {
     listener: Option<Listener>,
     /// Which microphone start is current; a slower, older one is dropped.
     start: u64,
+    /// A model download is running; a second one would fight it for the
+    /// same folder.
+    fetching: bool,
     speaking: Option<(u64, Box<dyn Utterance>)>,
     clock: Instant,
     signals: UnboundedSender<Signal>,
@@ -103,6 +107,7 @@ impl VoiceService {
             snapshot: Snapshot::default(),
             listener: None,
             start: 0,
+            fetching: false,
             speaking: None,
             clock: Instant::now(),
             signals,
@@ -123,7 +128,7 @@ impl VoiceService {
     fn models_ready(&self) -> bool {
         self.root
             .as_deref()
-            .is_some_and(|root| manifest().ready(root))
+            .is_some_and(|root| manifest().ready(root, self.settings.engine))
     }
 
     /// Voice mode as the views see it.
@@ -142,7 +147,7 @@ impl VoiceService {
             models: self
                 .root
                 .as_deref()
-                .map(|root| manifest().status(root))
+                .map(|root| manifest().status(root, self.settings.engine))
                 .unwrap_or_default(),
             voices: std::mem::take(&mut self.snapshot.voices),
         };
@@ -168,6 +173,7 @@ impl VoiceService {
             Action::StopWake => {
                 self.start += 1;
                 self.listener = None;
+                stt::unload();
             }
             Action::StartCapture { after_wake } => {
                 if let Some(listener) = &self.listener {
@@ -220,11 +226,14 @@ impl VoiceService {
                 .download_failed("this Mac has no home directory to keep them in");
             return;
         };
-        let signals = self.signals.clone();
+        if std::mem::replace(&mut self.fetching, true) {
+            return;
+        }
+        let (signals, engine) = (self.signals.clone(), self.settings.engine);
         cx.background_executor()
             .spawn(async move {
                 let progress = signals.clone();
-                let result = manifest().fetch_missing(&root, &Http, &mut |percent| {
+                let result = manifest().fetch_missing(&root, engine, &Http, &mut |percent| {
                     let _ = progress.unbounded_send(Signal::Progress(percent));
                 });
                 let _ = signals.unbounded_send(Signal::Fetched(result));
@@ -236,6 +245,7 @@ impl VoiceService {
     fn start_listening(&mut self, cx: &mut Context<Self>) {
         self.start += 1;
         let (start, signals, root) = (self.start, self.signals.clone(), self.root.clone());
+        let engine = self.engine();
         cx.background_executor()
             .spawn(async move {
                 let heard = signals.clone();
@@ -255,8 +265,13 @@ impl VoiceService {
                         .map_err(Unavailable::from)
                     });
                 let _ = signals.unbounded_send(Signal::Listening(start, listener));
+                engine.warm();
             })
             .detach();
+    }
+
+    fn engine(&self) -> Box<dyn stt::SpeechToText> {
+        stt::engine(&self.settings, self.root.as_deref())
     }
 
     fn transcribe(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -264,7 +279,7 @@ impl VoiceService {
             let actions = self.machine.transcribed(id, "", self.now());
             return self.perform(actions, cx);
         };
-        let engine = autopilot_voice::stt::engine(&self.settings);
+        let engine = self.engine();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -301,15 +316,29 @@ impl VoiceService {
                 self.machine.download_progress(percent);
                 Vec::new()
             }
-            Signal::Fetched(Ok(skipped)) => {
-                for why in skipped {
-                    eprintln!("[native] an optional voice model was skipped: {why}");
+            Signal::Fetched(result) => {
+                self.fetching = false;
+                let waiting = matches!(
+                    self.machine.state(),
+                    State::Unavailable(Unavailable::Downloading { .. })
+                );
+                match result {
+                    // The engine was changed while its models were downloading.
+                    Ok(_) if waiting && !self.models_ready() => {
+                        self.fetch_models(cx);
+                        Vec::new()
+                    }
+                    Ok(skipped) => {
+                        for why in skipped {
+                            eprintln!("[native] an optional voice model was skipped: {why}");
+                        }
+                        self.machine.models_ready()
+                    }
+                    Err(why) => {
+                        self.machine.download_failed(why);
+                        Vec::new()
+                    }
                 }
-                self.machine.models_ready()
-            }
-            Signal::Fetched(Err(why)) => {
-                self.machine.download_failed(why);
-                Vec::new()
             }
             Signal::Voices(voices) => {
                 self.snapshot.voices = voices;
@@ -365,20 +394,70 @@ impl VoiceService {
         match command {
             Command::Enable(on) => self.set_enabled(on, cx),
             Command::Settings(settings) => {
+                let engine_changed = settings.engine != self.settings.engine;
                 self.settings = VoiceSettings {
                     enabled: self.settings.enabled,
                     ..settings
                 };
-                self.perform(Vec::new(), cx);
+                let actions = if engine_changed {
+                    self.machine.dismiss_problem();
+                    self.follow_engine()
+                } else {
+                    Vec::new()
+                };
+                self.perform(actions, cx);
             }
             Command::RemoveModels => {
                 self.set_enabled(false, cx);
+                stt::unload();
                 if let Some(root) = &self.root {
                     if let Err(error) = manifest().remove(root) {
                         eprintln!("[native] could not remove the voice models: {error}");
                     }
                 }
                 self.perform(Vec::new(), cx);
+            }
+        }
+    }
+
+    /// Start over, downloading what is missing, as turning the mode off and
+    /// on would.
+    fn restart(&mut self) -> Vec<Action> {
+        self.speaking = None;
+        let mut actions = self.machine.turn_off();
+        actions.extend(self.machine.turn_on(self.models_ready()));
+        actions
+    }
+
+    /// The engine was changed while the mode is on: get the models it needs,
+    /// or start now that nothing is missing any more.
+    fn follow_engine(&mut self) -> Vec<Action> {
+        match self.machine.state() {
+            State::Off | State::Unavailable(Unavailable::Downloading { .. }) => Vec::new(),
+            State::Unavailable(why) if why.remedy().is_none() => Vec::new(),
+            State::Unavailable(_) => self.restart(),
+            _ if self.models_ready() => {
+                stt::unload();
+                Vec::new()
+            }
+            _ => self.restart(),
+        }
+    }
+
+    /// The user pressed the fix offered beside a problem.
+    fn remedy(&mut self, remedy: Remedy, cx: &mut Context<Self>) {
+        self.machine.dismiss_problem();
+        match remedy {
+            Remedy::UseOfflineModel => self.apply(
+                Command::Settings(VoiceSettings {
+                    engine: SttEngine::Offline,
+                    ..self.settings.clone()
+                }),
+                cx,
+            ),
+            Remedy::Retry => {
+                let actions = self.restart();
+                self.perform(actions, cx);
             }
         }
     }
@@ -502,10 +581,23 @@ impl VoiceService {
             .clone()
             .filter(|_| unavailable.is_none())
             .map(|problem| {
-                clamped(&problem, 3)
+                clamped(&problem, 4)
                     .text_size(text::small())
                     .text_color(color(base.amber))
             });
+        let remedy = match &state {
+            State::Unavailable(why) => why.remedy(),
+            _ => self.machine.remedy,
+        }
+        .map(|remedy| {
+            div().flex().child(
+                Button::new("voice-remedy", remedy.label())
+                    .primary()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.remedy(remedy, cx);
+                    })),
+            )
+        });
         let panel = popover::surface_above("voice-popover")
             .w(px(340.))
             .p(px(14.))
@@ -527,6 +619,7 @@ impl VoiceService {
             )
             .children(unavailable)
             .children(problem)
+            .children(remedy)
             .child(line(
                 "Last heard",
                 self.machine.heard.as_ref(),

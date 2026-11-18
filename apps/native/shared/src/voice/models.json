@@ -66,6 +66,58 @@
       "files": [{ "path": "silero_vad.onnx", "bytes": 643854 }],
       "licence": "MIT upstream (snakers4/silero-vad); not stated in the file",
       "licenceVerified": false
+    },
+    {
+      "id": "stt-parakeet-110m",
+      "name": "Speech to text · Parakeet TDT 110M",
+      "role": "stt",
+      "engine": "offline",
+      "required": true,
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2",
+      "bytes": 108035095,
+      "sha256": "f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b",
+      "archiveRoot": "sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8",
+      "files": [
+        { "path": "encoder.int8.onnx", "bytes": 131113202 },
+        { "path": "decoder.int8.onnx", "bytes": 3955863 },
+        { "path": "joiner.int8.onnx", "bytes": 1411403 },
+        { "path": "tokens.txt", "bytes": 9953 }
+      ],
+      "licence": "CC-BY-4.0 upstream (nvidia/parakeet-tdt_ctc-110m); not stated in the archive",
+      "licenceVerified": false,
+      "stt": {
+        "encoder": "encoder.int8.onnx",
+        "decoder": "decoder.int8.onnx",
+        "joiner": "joiner.int8.onnx",
+        "tokens": "tokens.txt",
+        "modelType": "nemo_transducer"
+      }
+    },
+    {
+      "id": "stt-parakeet-0.6b",
+      "name": "Speech to text · Parakeet TDT 0.6B v2 (larger)",
+      "role": "stt",
+      "engine": "offline-large",
+      "required": true,
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+      "bytes": 482440461,
+      "sha256": "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
+      "archiveRoot": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+      "files": [
+        { "path": "encoder.int8.onnx", "bytes": 652282309 },
+        { "path": "decoder.int8.onnx", "bytes": 7257753 },
+        { "path": "joiner.int8.onnx", "bytes": 1739080 },
+        { "path": "tokens.txt", "bytes": 9384 }
+      ],
+      "licence": "CC-BY-4.0, stated in the archive's README",
+      "licenceVerified": true,
+      "stt": {
+        "encoder": "encoder.int8.onnx",
+        "decoder": "decoder.int8.onnx",
+        "joiner": "joiner.int8.onnx",
+        "tokens": "tokens.txt",
+        "modelType": "nemo_transducer"
+      }
     }
   ]
 }

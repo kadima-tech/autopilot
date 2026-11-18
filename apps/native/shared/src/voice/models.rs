@@ -6,7 +6,10 @@
 //!
 //! The set is data. A model that is not `required` can be deleted from
 //! `models.json`, or fail to download, and voice mode still runs on the rest.
+//! A speech-to-text model is only needed, and only fetched, while the
+//! offline engine that runs it is the one chosen.
 
+use super::settings::SttEngine;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -26,6 +29,8 @@ pub enum Role {
     Wake,
     /// Tells speech from silence.
     Vad,
+    /// Turns a spoken command into text, for one of the offline engines.
+    Stt,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -42,6 +47,20 @@ pub struct WakeFiles {
     pub joiner: String,
     pub tokens: String,
     pub keywords: String,
+}
+
+/// A transducer speech-to-text model's files.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SttFiles {
+    pub encoder: String,
+    pub decoder: String,
+    pub joiner: String,
+    pub tokens: String,
+    /// sherpa-onnx's name for the kind of transducer, when the files do not
+    /// say: `nemo_transducer` for an NVIDIA NeMo export.
+    #[serde(default)]
+    pub model_type: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -66,6 +85,12 @@ pub struct Model {
     pub licence_verified: bool,
     #[serde(default)]
     pub wake: Option<WakeFiles>,
+    #[serde(default)]
+    pub stt: Option<SttFiles>,
+    /// The speech-to-text engine that runs it; `None` when every engine
+    /// needs it.
+    #[serde(default)]
+    pub engine: Option<SttEngine>,
 }
 
 /// How the wake detectors are tuned.
@@ -92,8 +117,23 @@ pub struct Installed {
     /// Bytes kept on disk once installed.
     pub bytes: u64,
     pub required: bool,
+    /// The chosen speech-to-text engine uses it.
+    pub needed: bool,
     pub licence: String,
     pub licence_verified: bool,
+}
+
+impl Installed {
+    /// Its state in words, with its size on disk.
+    pub fn state(&self) -> String {
+        let size = crate::bug_report::format_bytes(self.bytes as usize);
+        match (self.installed, self.needed, self.required) {
+            (true, ..) => format!("Downloaded · {size}"),
+            (false, false, _) => format!("Not downloaded · {size} · not used by the chosen engine"),
+            (false, true, true) => format!("Not downloaded · {size}"),
+            (false, true, false) => format!("Not downloaded · {size} · optional"),
+        }
+    }
 }
 
 /// The model set this build ships with.
@@ -125,6 +165,11 @@ impl Model {
         })
     }
 
+    /// Voice mode with `engine` uses this model.
+    pub fn needed_by(&self, engine: SttEngine) -> bool {
+        self.engine.is_none_or(|runs_it| runs_it == engine)
+    }
+
     pub fn kept_bytes(&self) -> u64 {
         self.files.iter().map(|file| file.bytes).sum()
     }
@@ -145,7 +190,7 @@ impl Model {
 }
 
 impl Manifest {
-    pub fn status(&self, root: &Path) -> Vec<Installed> {
+    pub fn status(&self, root: &Path, engine: SttEngine) -> Vec<Installed> {
         self.models
             .iter()
             .map(|model| Installed {
@@ -154,25 +199,36 @@ impl Manifest {
                 installed: model.installed(root),
                 bytes: model.kept_bytes(),
                 required: model.required,
+                needed: model.needed_by(engine),
                 licence: model.licence.clone(),
                 licence_verified: model.licence_verified,
             })
             .collect()
     }
 
-    /// Voice mode can run: every required model is installed.
-    pub fn ready(&self, root: &Path) -> bool {
+    /// Voice mode can run with `engine`: every required model it uses is
+    /// installed.
+    pub fn ready(&self, root: &Path, engine: SttEngine) -> bool {
         self.models
             .iter()
-            .filter(|model| model.required)
+            .filter(|model| model.required && model.needed_by(engine))
             .all(|model| model.installed(root))
     }
 
-    pub fn missing(&self, root: &Path) -> Vec<&Model> {
+    /// What `engine` uses and is not installed.
+    pub fn missing(&self, root: &Path, engine: SttEngine) -> Vec<&Model> {
         self.models
             .iter()
-            .filter(|model| !model.installed(root))
+            .filter(|model| model.needed_by(engine) && !model.installed(root))
             .collect()
+    }
+
+    /// The installed speech-to-text model `engine` runs, and its files.
+    pub fn stt(&self, root: &Path, engine: SttEngine) -> Option<(&Model, &SttFiles)> {
+        self.models
+            .iter()
+            .filter(|model| model.engine == Some(engine) && model.installed(root))
+            .find_map(|model| Some((model, model.stt.as_ref()?)))
     }
 
     /// The installed wake models, in the manifest's order.
@@ -191,16 +247,17 @@ impl Manifest {
         Some(model.file(root, &model.files.first()?.path))
     }
 
-    /// Fetch every model that is not installed, reporting whole percents of
-    /// the bytes to download. A model that is not required may fail; its
-    /// reason comes back with the success.
+    /// Fetch every model `engine` uses that is not installed, reporting whole
+    /// percents of the bytes to download. A model that is not required may
+    /// fail; its reason comes back with the success.
     pub fn fetch_missing(
         &self,
         root: &Path,
+        engine: SttEngine,
         source: &dyn Source,
         progress: &mut dyn FnMut(u8),
     ) -> Result<Vec<String>, String> {
-        let missing = self.missing(root);
+        let missing = self.missing(root, engine);
         let total: u64 = missing.iter().map(|model| model.bytes).sum::<u64>().max(1);
         let (mut before, mut shown, mut skipped) = (0u64, None, Vec::new());
         for model in missing {
@@ -370,6 +427,8 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    const OFFLINE: SttEngine = SttEngine::Offline;
+
     struct Fake(HashMap<String, Vec<u8>>);
 
     impl Source for Fake {
@@ -410,6 +469,8 @@ mod tests {
             licence: "MIT".into(),
             licence_verified: true,
             wake: None,
+            stt: None,
+            engine: None,
         }
     }
 
@@ -452,6 +513,86 @@ mod tests {
     }
 
     #[test]
+    fn each_offline_engine_has_one_model_and_no_other_engine_downloads_one() {
+        let manifest = manifest();
+        for model in &manifest.models {
+            let speech_to_text = model.role == Role::Stt;
+            assert_eq!(speech_to_text, model.stt.is_some(), "{}", model.id);
+            assert_eq!(speech_to_text, model.engine.is_some(), "{}", model.id);
+            assert!(!speech_to_text || model.required, "{}", model.id);
+        }
+        let needed = |engine: SttEngine| -> Vec<&str> {
+            manifest
+                .models
+                .iter()
+                .filter(|model| model.role == Role::Stt && model.needed_by(engine))
+                .map(|model| model.id.as_str())
+                .collect()
+        };
+        assert_eq!(needed(SttEngine::Offline), ["stt-parakeet-110m"]);
+        assert_eq!(needed(SttEngine::OfflineLarge), ["stt-parakeet-0.6b"]);
+        for engine in [SttEngine::Dictation, SttEngine::Command, SttEngine::ApiKey] {
+            assert!(needed(engine).is_empty(), "{engine:?}");
+        }
+        let download = |engine: SttEngine| -> u64 {
+            let nowhere = Path::new("/nonexistent");
+            manifest.missing(nowhere, engine).iter().map(|model| model.bytes).sum()
+        };
+        assert_eq!(download(SttEngine::Dictation), 51_156_276);
+        assert_eq!(download(SttEngine::Offline), 159_191_371);
+        assert_eq!(download(SttEngine::OfflineLarge), 533_596_737);
+    }
+
+    #[test]
+    fn a_speech_model_is_fetched_and_needed_only_for_the_engine_that_runs_it() {
+        let root = root("stt");
+        let vad = plain("vad", b"vad", true);
+        let small = Model {
+            role: Role::Stt,
+            engine: Some(SttEngine::Offline),
+            ..plain("small", b"small", true)
+        };
+        let large = Model {
+            role: Role::Stt,
+            engine: Some(SttEngine::OfflineLarge),
+            ..plain("large", b"large!", true)
+        };
+        let manifest = manifest_of(vec![vad.clone(), small.clone(), large.clone()]);
+        let source = serve(&[(&vad, b"vad"), (&small, b"small"), (&large, b"large!")]);
+
+        manifest
+            .fetch_missing(&root, SttEngine::Dictation, &source, &mut |_| {})
+            .unwrap();
+        assert!(manifest.ready(&root, SttEngine::Dictation));
+        assert!(!manifest.ready(&root, OFFLINE), "its model was not fetched");
+        assert!(!small.installed(&root) && !large.installed(&root));
+        let states: Vec<String> = manifest
+            .status(&root, SttEngine::Dictation)
+            .iter()
+            .map(Installed::state)
+            .collect();
+        assert_eq!(
+            states,
+            [
+                "Downloaded · 1 KB",
+                "Not downloaded · 1 KB · not used by the chosen engine",
+                "Not downloaded · 1 KB · not used by the chosen engine",
+            ]
+        );
+
+        manifest.fetch_missing(&root, OFFLINE, &source, &mut |_| {}).unwrap();
+        assert!(manifest.ready(&root, OFFLINE));
+        assert!(small.installed(&root) && !large.installed(&root));
+        assert!(!manifest.ready(&root, SttEngine::OfflineLarge));
+        assert_eq!(manifest.status(&root, OFFLINE)[2].state(), "Not downloaded · 1 KB · not used by the chosen engine");
+        assert_eq!(manifest.status(&root, SttEngine::OfflineLarge)[2].state(), "Not downloaded · 1 KB");
+
+        manifest.remove(&root).unwrap();
+        assert!(!small.installed(&root), "removing takes every model");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn a_download_must_match_its_pinned_size_and_checksum() {
         let model = plain("vad", b"weights", true);
         assert_eq!(model.verify(7, &sha(b"weights").to_uppercase()), Ok(()));
@@ -464,21 +605,21 @@ mod tests {
         let root = root("ok");
         let model = plain("vad", &[7u8; 200_000], true);
         let manifest = manifest_of(vec![model.clone()]);
-        assert!(!manifest.ready(&root));
+        assert!(!manifest.ready(&root, OFFLINE));
         assert_eq!(manifest.vad(&root), None);
 
         let mut seen = Vec::new();
         let skipped = manifest
-            .fetch_missing(&root, &serve(&[(&model, &[7u8; 200_000])]), &mut |p| seen.push(p))
+            .fetch_missing(&root, OFFLINE, &serve(&[(&model, &[7u8; 200_000])]), &mut |p| seen.push(p))
             .unwrap();
         assert!(skipped.is_empty());
         assert_eq!(seen.last(), Some(&100));
         assert!(seen.windows(2).all(|pair| pair[0] < pair[1]), "{seen:?}");
-        assert!(manifest.ready(&root));
+        assert!(manifest.ready(&root, OFFLINE));
         assert_eq!(manifest.vad(&root), Some(root.join("vad/vad.onnx")));
-        assert_eq!(manifest.status(&root)[0].bytes, 200_000);
+        assert_eq!(manifest.status(&root, OFFLINE)[0].bytes, 200_000);
         assert!(!staging(&root).join("vad").exists(), "the download is not kept");
-        assert!(manifest.missing(&root).is_empty());
+        assert!(manifest.missing(&root, OFFLINE).is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -488,11 +629,11 @@ mod tests {
         let model = plain("vad", b"the real weights", true);
         let manifest = manifest_of(vec![model.clone()]);
         let error = manifest
-            .fetch_missing(&root, &serve(&[(&model, b"something else!!")]), &mut |_| {})
+            .fetch_missing(&root, OFFLINE, &serve(&[(&model, b"something else!!")]), &mut |_| {})
             .unwrap_err();
         assert!(error.contains("pinned checksum"), "{error}");
         assert!(!model.dir(&root).exists());
-        assert!(!manifest.ready(&root));
+        assert!(!manifest.ready(&root, OFFLINE));
 
         let long = vec![1u8; 4_000_000];
         let error = install(&model, &root, &serve(&[(&model, &long)]), &mut |_| {}).unwrap_err();
@@ -506,19 +647,19 @@ mod tests {
         let (needed, extra) = (plain("needed", b"needed", true), plain("extra", b"extra", false));
         let manifest = manifest_of(vec![needed.clone(), extra.clone()]);
         let skipped = manifest
-            .fetch_missing(&root, &serve(&[(&needed, b"needed")]), &mut |_| {})
+            .fetch_missing(&root, OFFLINE, &serve(&[(&needed, b"needed")]), &mut |_| {})
             .unwrap();
         assert_eq!(skipped, ["the download answered 404"]);
-        assert!(manifest.ready(&root), "the required model is enough");
+        assert!(manifest.ready(&root, OFFLINE), "the required model is enough");
         assert_eq!(
-            manifest.status(&root).iter().map(|m| m.installed).collect::<Vec<_>>(),
+            manifest.status(&root, OFFLINE).iter().map(|m| m.installed).collect::<Vec<_>>(),
             [true, false]
         );
 
         manifest.remove(&root).unwrap();
-        assert!(!manifest.ready(&root));
+        assert!(!manifest.ready(&root, OFFLINE));
         let error = manifest
-            .fetch_missing(&root, &serve(&[(&extra, b"extra")]), &mut |_| {})
+            .fetch_missing(&root, OFFLINE, &serve(&[(&extra, b"extra")]), &mut |_| {})
             .unwrap_err();
         assert_eq!(error, "the download answered 404");
         manifest.remove(&root).unwrap();
@@ -534,24 +675,31 @@ mod tests {
         assert!(!model.installed(&root));
         std::fs::write(model.file(&root, "vad.onnx"), b"weights").unwrap();
         assert!(model.installed(&root));
-        assert_eq!(installed_size(&manifest_of(vec![model]).status(&root)), "1 KB");
+        assert_eq!(installed_size(&manifest_of(vec![model]).status(&root, OFFLINE)), "1 KB");
         let _ = std::fs::remove_dir_all(root);
     }
 
     /// The real downloads, into the directory named by
-    /// `AUTOPILOT_VOICE_TEST_DOWNLOAD`: about 51 MB from GitHub.
+    /// `AUTOPILOT_VOICE_TEST_DOWNLOAD`: about 534 MB from GitHub, every
+    /// engine's models.
     #[test]
     #[ignore = "downloads the real models"]
     fn the_published_downloads_match_their_pins() {
         let root = PathBuf::from(
             std::env::var("AUTOPILOT_VOICE_TEST_DOWNLOAD").expect("set AUTOPILOT_VOICE_TEST_DOWNLOAD"),
         );
-        let skipped = manifest()
-            .fetch_missing(&root, &Http, &mut |percent| println!("{percent}%"))
-            .expect("the required models install");
-        assert!(skipped.is_empty(), "{skipped:?}");
-        assert!(manifest().missing(&root).is_empty());
-        println!("{} kept", installed_size(&manifest().status(&root)));
+        for engine in [OFFLINE, SttEngine::OfflineLarge] {
+            let skipped = manifest()
+                .fetch_missing(&root, engine, &Http, &mut |percent| println!("{engine:?} {percent}%"))
+                .expect("the required models install");
+            assert!(skipped.is_empty(), "{skipped:?}");
+            assert!(manifest().missing(&root, engine).is_empty());
+        }
+        for model in manifest().status(&root, OFFLINE) {
+            assert!(model.installed, "{}", model.id);
+            println!("{}: {}", model.id, model.state());
+        }
+        println!("{} kept", installed_size(&manifest().status(&root, OFFLINE)));
     }
 
     #[cfg(target_os = "macos")]

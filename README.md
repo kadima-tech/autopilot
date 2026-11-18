@@ -61,23 +61,32 @@ on there and say "Hey Autopilot", then what you want; the app turns the
 command into text on this Mac, sends the text to the voice agent, reads the
 reply aloud and opens what the agent points at.
 
-- The first time it is turned on it downloads three small models (51 MB,
-  26 MB kept) from the sherpa-onnx releases on GitHub into
+- The first time it is turned on it downloads its models (159 MB, 157 MB
+  kept: 51 MB for the wake phrase and the speech detector, 108 MB for
+  speech to text) from the sherpa-onnx releases on GitHub into
   `~/Library/Application Support/tech.kadima.autopilot.native/voice/`,
   checks each against a pinned checksum, and shows the progress in the
   status bar. Nothing about you is sent, and nothing is downloaded at launch.
 - Audio: the wake phrase and the end of speech are detected on this Mac.
-  With the default engine (Apple's recogniser, on-device only) a command's
-  audio goes nowhere. Settings → Voice offers two others and says where
-  audio goes for each: your own Whisper command (also read from
+  The default speech-to-text engine, "On this Mac (offline model)", is
+  NVIDIA's Parakeet TDT 110M run by sherpa-onnx: a command's audio goes
+  nowhere and is never written to disk, and nothing in System Settings has
+  to be switched on. Settings → Voice offers four others and says where
+  audio goes for each: a larger offline model (Parakeet TDT 0.6B v2, 482 MB
+  more, right more often with names and numbers, about half a second slower and
+  about a gigabyte of memory), macOS Dictation (Apple's recogniser on this
+  Mac, which only works while Dictation is on under System Settings ›
+  Keyboard › Dictation), your own Whisper command (also read from
   `AUTOPILOT_TRANSCRIBE_COMMAND`), or a provider's API key (stored, not
-  wired up yet).
+  wired up yet). An engine is never switched for you: when macOS Dictation
+  is off, the voice popover says so and offers "Use the offline model".
 - The 15-second rules: after the wake phrase it stops listening when 15
   seconds pass without speech; after it finishes a reply it listens for 15
   seconds more, so a follow-up needs no wake phrase. Say "Hey Autopilot" to
   interrupt a reply, or "stop" / "cancel" to drop a command.
-- macOS asks for the microphone and for speech recognition. The development
-  bundle is signed ad hoc, so it asks again after every rebuild.
+- macOS asks for the microphone, and for speech recognition only when
+  macOS Dictation is the engine. The development bundle is signed ad hoc,
+  so it asks again after every rebuild.
 - To test the wake phrase: run `pnpm native`, turn voice mode on, wait for
   "Listening for “Hey Autopilot”", say the phrase and watch the control
   change to "Listening…". Try it at desk distance and across the room, and

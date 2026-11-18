@@ -50,6 +50,14 @@ pub enum Failure {
     NoMicrophone(String),
     /// macOS refused speech recognition.
     SpeechAccessDenied,
+    /// Dictation is switched off in System Settings; Apple's recogniser
+    /// refuses to run without it.
+    DictationOff,
+    /// Apple's recogniser cannot run here for another reason; the text says
+    /// which and what to do.
+    DictationUnavailable(String),
+    /// The offline speech model is not on this Mac.
+    ModelMissing,
     /// The chosen speech-to-text engine is not ready; the text says what to do.
     NotSetUp(String),
     /// The engine ran and failed.
@@ -61,9 +69,41 @@ impl Failure {
         match self {
             Failure::PermissionDenied => Unavailable::PermissionDenied.reason(),
             Failure::NoMicrophone(why) => Unavailable::NoMicrophone(why.clone()).reason(),
-            Failure::SpeechAccessDenied => "Speech recognition access is off. Allow Autopilot under System Settings › Privacy & Security › Speech Recognition, or choose another speech-to-text engine in Voice settings.".into(),
-            Failure::NotSetUp(why) => why.clone(),
+            Failure::SpeechAccessDenied => "Speech recognition access is off. Allow Autopilot under System Settings › Privacy & Security › Speech Recognition, or choose the offline model in Voice settings.".into(),
+            Failure::DictationOff => "macOS Dictation is off. Turn it on in System Settings › Keyboard › Dictation, or choose the offline model in Voice settings.".into(),
+            Failure::ModelMissing => "The offline speech model is not on this Mac. Retry to download it, or choose another engine in Voice settings.".into(),
+            Failure::DictationUnavailable(why) | Failure::NotSetUp(why) => why.clone(),
             Failure::Transcription(why) => format!("Speech to text failed: {why}"),
+        }
+    }
+
+    /// What the popover offers to do about it.
+    pub fn remedy(&self) -> Option<Remedy> {
+        match self {
+            Failure::SpeechAccessDenied
+            | Failure::DictationOff
+            | Failure::DictationUnavailable(_) => Some(Remedy::UseOfflineModel),
+            Failure::ModelMissing => Some(Remedy::Retry),
+            _ => None,
+        }
+    }
+}
+
+/// A fix the app can carry out itself, offered as a button beside the
+/// problem. It is never taken without the press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Remedy {
+    /// Switch speech to text to the offline model.
+    UseOfflineModel,
+    /// Download the missing models and start again.
+    Retry,
+}
+
+impl Remedy {
+    pub fn label(self) -> &'static str {
+        match self {
+            Remedy::UseOfflineModel => "Use the offline model",
+            Remedy::Retry => "Retry",
         }
     }
 }
@@ -99,9 +139,9 @@ impl Unavailable {
         match self {
             Unavailable::NoMicrophone(why) => format!("The microphone could not start: {why}"),
             Unavailable::PermissionDenied => "macOS is not letting Autopilot use the microphone.".into(),
-            Unavailable::ModelsMissing => "Voice mode was on, but the wake-phrase models are no longer on this Mac.".into(),
-            Unavailable::Downloading { .. } => "The wake-phrase models are downloading from the sherpa-onnx releases on GitHub. Nothing about you is sent.".into(),
-            Unavailable::DownloadFailed(why) => format!("The wake-phrase models could not be downloaded: {why}"),
+            Unavailable::ModelsMissing => "Voice mode is on, but not every model it needs is on this Mac.".into(),
+            Unavailable::Downloading { .. } => "The voice models are downloading from the sherpa-onnx releases on GitHub. Nothing about you is sent.".into(),
+            Unavailable::DownloadFailed(why) => format!("The voice models could not be downloaded: {why}"),
             Unavailable::EngineFailed(why) => format!("The wake-phrase engine could not start: {why}"),
         }
     }
@@ -111,11 +151,19 @@ impl Unavailable {
         match self {
             Unavailable::NoMicrophone(_) => "Connect or choose an input device in System Settings › Sound, then turn voice mode on again.",
             Unavailable::PermissionDenied => "Allow Autopilot under System Settings › Privacy & Security › Microphone, then turn voice mode on again.",
-            Unavailable::ModelsMissing => "Turn voice mode on again to download them (about 51 MB).",
+            Unavailable::ModelsMissing => "Retry to download them. Voice settings lists each one and its size.",
             Unavailable::Downloading { .. } => "Voice mode starts by itself when the download finishes.",
-            Unavailable::DownloadFailed(_) => "Check the connection, then turn voice mode on again.",
+            Unavailable::DownloadFailed(_) => "Check the connection, then retry.",
             Unavailable::EngineFailed(_) => "Remove the voice models in Voice settings and turn voice mode on again to fetch a fresh copy.",
         }
+    }
+
+    pub fn remedy(&self) -> Option<Remedy> {
+        matches!(
+            self,
+            Unavailable::ModelsMissing | Unavailable::DownloadFailed(_)
+        )
+        .then_some(Remedy::Retry)
     }
 }
 
@@ -244,11 +292,24 @@ pub struct Voice {
     pub reply: Option<String>,
     /// Why the last exchange ended without a reply.
     pub problem: Option<String>,
+    /// What the popover offers to do about `problem`.
+    pub remedy: Option<Remedy>,
 }
 
 impl Voice {
     pub fn state(&self) -> &State {
         &self.state
+    }
+
+    fn failed(&mut self, problem: String, remedy: Option<Remedy>) {
+        self.problem = Some(problem);
+        self.remedy = remedy;
+    }
+
+    /// The problem is dealt with; stop showing it.
+    pub fn dismiss_problem(&mut self) {
+        self.problem = None;
+        self.remedy = None;
     }
 
     fn id(&mut self) -> u64 {
@@ -266,7 +327,7 @@ impl Voice {
         if !startable {
             return Vec::new();
         }
-        self.problem = None;
+        self.dismiss_problem();
         if models_present {
             self.state = State::Waiting;
             vec![Action::StartWake]
@@ -410,7 +471,7 @@ impl Voice {
                     return self.idle();
                 }
                 self.heard = Some(text.clone());
-                self.problem = None;
+                self.dismiss_problem();
                 self.state = State::Thinking(Thinking::Sent {
                     since: now,
                     interjection: None,
@@ -445,7 +506,7 @@ impl Voice {
     pub fn transcription_failed(&mut self, id: u64, failure: Failure) -> Vec<Action> {
         match self.state.clone() {
             State::Thinking(Thinking::Transcribing { id: wanted, .. }) if wanted == id => {
-                self.problem = Some(failure.message());
+                self.failed(failure.message(), failure.remedy());
                 self.idle()
             }
             State::Thinking(Thinking::Sent {
@@ -478,7 +539,7 @@ impl Voice {
         if !matches!(self.state, State::Thinking(Thinking::Sent { .. })) {
             return Vec::new();
         }
-        self.problem = Some(format!("The command was not sent: {}", why.into()));
+        self.failed(format!("The command was not sent: {}", why.into()), None);
         let mut actions = vec![Action::StopCapture];
         actions.extend(self.idle());
         actions
@@ -499,7 +560,7 @@ impl Voice {
             return Vec::new();
         }
         self.reply = Some(text.to_owned());
-        self.problem = None;
+        self.dismiss_problem();
         match speakable(text) {
             Some(spoken) => {
                 let mut actions = vec![Action::StopCapture];
@@ -531,7 +592,7 @@ impl Voice {
         if !matches!(self.state, State::Thinking(Thinking::Sent { .. })) {
             return Vec::new();
         }
-        self.problem = Some(why.into());
+        self.failed(why.into(), None);
         let mut actions = vec![Action::StopCapture];
         actions.extend(self.speak(FAILED_LINE.to_owned()));
         actions
@@ -606,7 +667,7 @@ impl Voice {
                 actions
             }
             State::Thinking(Thinking::Sent { since, .. }) if now >= since + REPLY_TIMEOUT => {
-                self.problem = Some("No reply arrived.".into());
+                self.failed("No reply arrived.".into(), None);
                 let mut actions = vec![Action::StopCapture];
                 actions.extend(self.idle());
                 actions
@@ -996,6 +1057,57 @@ mod tests {
         );
         assert_eq!(voice.state(), &State::Waiting);
         assert!(voice.problem.as_deref().unwrap().contains("exit 1"));
+        assert_eq!(voice.remedy, None);
+    }
+
+    #[test]
+    fn dictation_being_off_leaves_the_wake_phrase_working_and_offers_the_offline_model() {
+        let (mut voice, id) = transcribing(0);
+        assert_eq!(voice.state().label(), "Thinking…");
+        assert_eq!(voice.transcription_failed(id, Failure::DictationOff), []);
+        assert_eq!(voice.state(), &State::Waiting, "not left thinking");
+        assert!(voice.problem.as_deref().unwrap().starts_with("macOS Dictation is off."));
+        assert_eq!(voice.remedy, Some(Remedy::UseOfflineModel));
+        assert_eq!(voice.tick(1_000_000), [], "nothing is pending");
+
+        assert_eq!(
+            voice.wake(2_000),
+            [Action::StartCapture { after_wake: true }],
+            "the next wake phrase starts a command as usual"
+        );
+        voice.speech_started();
+        let Action::Transcribe { id: next } = voice.utterance_ended()[0] else {
+            panic!("expected a transcription");
+        };
+        assert_eq!(
+            voice.transcription_failed(id, Failure::ModelMissing),
+            [],
+            "an answer for the older request changes nothing"
+        );
+        assert!(matches!(voice.state(), State::Thinking(_)));
+        assert_eq!(voice.remedy, Some(Remedy::UseOfflineModel));
+        voice.transcribed(next, "what needs me", 3_000);
+        assert_eq!((voice.problem.clone(), voice.remedy), (None, None), "a command that works clears it");
+
+        let (mut voice, id) = transcribing(0);
+        voice.transcription_failed(id, Failure::ModelMissing);
+        assert_eq!(voice.state(), &State::Waiting);
+        assert_eq!(voice.remedy, Some(Remedy::Retry));
+        voice.dismiss_problem();
+        assert_eq!((voice.problem.clone(), voice.remedy), (None, None));
+    }
+
+    #[test]
+    fn a_failed_transcription_moves_on_to_a_waiting_system_question() {
+        let (mut voice, id) = transcribing(0);
+        voice.prompt("Approve the deploy?", target(TargetKind::Approval));
+        let actions = voice.transcription_failed(id, Failure::DictationOff);
+        assert!(
+            matches!(&actions[..], [Action::Navigate(_), Action::Speak { .. }]),
+            "{actions:?}"
+        );
+        assert!(matches!(voice.state(), State::Speaking { .. }));
+        assert_eq!(voice.remedy, Some(Remedy::UseOfflineModel));
     }
 
     #[test]
@@ -1198,7 +1310,7 @@ mod tests {
         let cases = [
             (Unavailable::NoMicrophone("no input device".into()), "No microphone", "no input device"),
             (Unavailable::PermissionDenied, "Microphone access is off", "microphone"),
-            (Unavailable::ModelsMissing, "Voice models are missing", "no longer on this Mac"),
+            (Unavailable::ModelsMissing, "Voice models are missing", "not every model"),
             (Unavailable::Downloading { percent: 7 }, "Downloading voice models · 7%", "GitHub"),
             (Unavailable::DownloadFailed("timeout".into()), "Voice models did not download", "timeout"),
             (Unavailable::EngineFailed("bad model".into()), "Voice is unavailable", "bad model"),
@@ -1218,6 +1330,33 @@ mod tests {
             Unavailable::EngineFailed(_)
         ));
         assert!(Failure::SpeechAccessDenied.message().contains("Speech Recognition"));
+    }
+
+    #[test]
+    fn a_failure_the_app_can_fix_offers_to_and_the_others_do_not() {
+        assert_eq!(
+            Failure::DictationOff.message(),
+            "macOS Dictation is off. Turn it on in System Settings › Keyboard › Dictation, or choose the offline model in Voice settings."
+        );
+        for failure in [
+            Failure::DictationOff,
+            Failure::SpeechAccessDenied,
+            Failure::DictationUnavailable("No English.".into()),
+        ] {
+            assert_eq!(failure.remedy(), Some(Remedy::UseOfflineModel), "{failure:?}");
+        }
+        assert!(Failure::SpeechAccessDenied.message().contains("offline model"));
+        assert_eq!(Failure::ModelMissing.remedy(), Some(Remedy::Retry));
+        assert!(Failure::ModelMissing.message().contains("not on this Mac"));
+        assert_eq!(Failure::Transcription("x".into()).remedy(), None);
+        assert_eq!(Failure::NotSetUp("x".into()).remedy(), None);
+
+        assert_eq!(Unavailable::ModelsMissing.remedy(), Some(Remedy::Retry));
+        assert_eq!(Unavailable::DownloadFailed("x".into()).remedy(), Some(Remedy::Retry));
+        assert_eq!(Unavailable::PermissionDenied.remedy(), None);
+        assert_eq!(Unavailable::Downloading { percent: 1 }.remedy(), None);
+        assert_eq!(Remedy::UseOfflineModel.label(), "Use the offline model");
+        assert_eq!(Remedy::Retry.label(), "Retry");
     }
 
     #[test]

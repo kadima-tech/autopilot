@@ -17,7 +17,7 @@ use autopilot_ui::{
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, Window};
 use zeroize::Zeroize;
 
-const MODELS_HINT: &str = "Downloaded from the sherpa-onnx releases on GitHub the first time voice mode is turned on, checked against a pinned size and checksum, and kept in the app's support folder. The download sends nothing about you or your projects.";
+const MODELS_HINT: &str = "Downloaded from the sherpa-onnx releases on GitHub the first time voice mode is turned on (a speech-to-text model only while the offline engine that runs it is chosen), checked against a pinned size and checksum, and kept in the app's support folder. The download sends nothing about you or your projects.";
 
 pub struct VoicePanel {
     snapshot: Snapshot,
@@ -173,7 +173,7 @@ impl VoicePanel {
                 .hint(settings.engine.audio_goes(settings.provider)),
             );
         match settings.engine {
-            SttEngine::OnDevice => {}
+            SttEngine::Offline | SttEngine::OfflineLarge | SttEngine::Dictation => {}
             SttEngine::Command => {
                 let typed = self.command_input.read(cx).text().to_owned();
                 let from_env = std::env::var(TRANSCRIBE_ENV).is_ok_and(|v| !v.trim().is_empty());
@@ -292,16 +292,7 @@ impl VoicePanel {
                             DotTone::Idle
                         }))
                         .child(div().child(model.name.clone()))
-                        .child(Tag::new(if model.installed {
-                            format!(
-                                "Downloaded · {}",
-                                installed_size(std::slice::from_ref(model))
-                            )
-                        } else if model.required {
-                            "Not downloaded".to_owned()
-                        } else {
-                            "Not downloaded · optional".to_owned()
-                        })),
+                        .child(Tag::new(model.state())),
                 )
                 .child(
                     div()
