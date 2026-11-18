@@ -391,6 +391,38 @@ pub struct RunStalled {
 }
 
 #[contract]
+pub struct RunPaused {
+    #[contract(id)]
+    pub run_id: String,
+    #[contract(default)]
+    pub reason: String,
+    #[contract(default)]
+    pub limit: String,
+    #[contract(nullable, default)]
+    pub resets_at: Option<String>,
+    #[contract(nullable, default)]
+    pub resume_at: Option<String>,
+    #[contract(default)]
+    pub auto_continue: bool,
+    #[contract(default)]
+    pub continues: i64,
+    #[contract(default)]
+    pub max_continues: i64,
+}
+
+#[contract]
+pub struct RunContinued {
+    #[contract(id)]
+    pub run_id: String,
+    #[contract(id)]
+    pub next_run_id: String,
+    #[contract(default)]
+    pub automatic: bool,
+    #[contract(default)]
+    pub reason: String,
+}
+
+#[contract]
 pub struct UserMessage {
     #[contract(id)]
     pub run_id: Option<String>,
@@ -489,6 +521,8 @@ payloads! {
         "run.completed" => RunCompleted(RunCompleted),
         "run.failed" => RunFailed(RunFailed),
         "run.stalled" => RunStalled(RunStalled),
+        "run.paused" => RunPaused(RunPaused),
+        "run.continued" => RunContinued(RunContinued),
         "user.message" => UserMessage(UserMessage),
         "run.cancelled" => RunCancelled(RunCancelled),
         "workstream.integrated" => WorkstreamIntegrated(WorkstreamIntegrated),
@@ -554,6 +588,8 @@ pub const EVENT_TEXT_LIMITS: &[(&str, &[(&str, usize)])] = &[
     ("run.cancelled", &[("reason", 8_000)]),
     ("run.failed", &[("error", 16_000)]),
     ("run.stalled", &[("reason", 8_000)]),
+    ("run.paused", &[("reason", 8_000)]),
+    ("run.continued", &[("reason", 8_000)]),
     ("approval.requested", &[("title", 2_000), ("detail", 16_000)]),
     ("test.result", &[("detail", 8_000)]),
     ("change.requested", &[("body", 64_000)]),

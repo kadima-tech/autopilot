@@ -263,6 +263,7 @@ pub enum RunStatus {
     Failed,
     Cancelled,
     Stalled,
+    Paused,
 }
 
 #[contract]

@@ -35,6 +35,8 @@ pub struct PlanningSettings {
     pub instructions: Option<String>,
     #[contract(min = 1, max = 8, default = 2)]
     pub max_workers: i64,
+    #[contract(default = true)]
+    pub auto_continue: bool,
 }
 
 #[contract]

@@ -262,6 +262,8 @@ export class WorkstreamTurnSource implements TurnSource {
 
   async expire(): Promise<EndedTurn[]> {
     const ended: EndedTurn[] = [];
+    // A run paused on a usage limit continues here once the limit has reset, on the dispatcher's own tick.
+    if (await this.commands.continuePausedRuns?.()) this.store.bus.emit("message", { kind: "runtime" });
     if (this.leases.size === 0) return ended;
     const now = Date.now();
     for (const [runId, lease] of [...this.leases.entries()]) {

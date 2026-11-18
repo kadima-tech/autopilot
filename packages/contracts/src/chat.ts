@@ -745,6 +745,10 @@ function workstreamEntries(row: ChatEventRow, state: WorkstreamState): ChatEntry
       return [widgetEntry(row, "system", "run.status", { status: "failed", error: str(p.error), payload: p })];
     case "run.stalled":
       return [widgetEntry(row, "system", "run.status", { status: "stalled", reason: str(p.reason), payload: p })];
+    case "run.paused":
+      return [widgetEntry(row, "system", "run.status", { status: "paused", reason: str(p.reason), payload: p })];
+    case "run.continued":
+      return [widgetEntry(row, "system", "run.status", { status: "continued", reason: str(p.reason), payload: p })];
     case "run.cancelled":
       return [widgetEntry(row, "system", "run.status", { status: "cancelled", reason: str(p.reason), payload: p })];
     case "approval.requested":
