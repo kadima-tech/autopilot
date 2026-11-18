@@ -2,7 +2,9 @@ import { execFile } from "node:child_process";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { existsSync } from "node:fs";
 import type { AdapterContext } from "./adapters/types";
+import { homeDir } from "./util/paths";
 
 const run = promisify(execFile);
 
@@ -360,8 +362,31 @@ const WRAPPER = (nodePath: string) => `#!/bin/sh\nexec ${JSON.stringify(nodePath
  * granted verbs get a URL; the CLI refuses the rest (a repository without a
  * review remote has no `pr.open`) rather than calling a dead endpoint.
  */
+/**
+ * PATH with the usual developer toolchain directories appended.
+ *
+ * A worker started by launchd, systemd or a menu-bar app gets a minimal PATH
+ * without `~/.cargo/bin`, `~/.local/bin` or Homebrew, so an agent reports "no
+ * Rust toolchain" on a machine that has one. Only directories that exist and
+ * are not already on PATH are added, after the inherited entries, so nothing
+ * the worker chose is shadowed.
+ */
+export function toolchainPath(base: string = process.env.PATH ?? "", home: string = homeDir()): string {
+  const present = new Set(base.split(path.delimiter).filter(Boolean));
+  const candidates = [
+    home && path.join(home, ".cargo", "bin"),
+    home && path.join(home, ".local", "bin"),
+    home && path.join(home, "go", "bin"),
+    "/opt/homebrew/bin",
+    "/opt/homebrew/sbin",
+    "/usr/local/bin",
+    "/usr/local/sbin",
+  ].filter((dir): dir is string => Boolean(dir) && !present.has(dir as string) && existsSync(dir as string));
+  return [...present, ...candidates].join(path.delimiter);
+}
+
 export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, string>> {
-  if (!ctx.tools) return {};
+  if (!ctx.tools) return { PATH: toolchainPath() };
   const grants: Record<string, string> = Object.fromEntries((ctx.toolGrants ?? []).map((grant) => [grant.id, grant.url]));
   const gitDir = ctx.workspaceKind === "scratch"
     ? path.join(ctx.worktree, ".autopilot")
@@ -384,7 +409,7 @@ export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, 
   });
 
   return {
-    PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}`,
+    PATH: `${binDir}${path.delimiter}${toolchainPath()}`,
     AUTOPILOT_TOOL_URL: grants["pr.open"] ?? "",
     AUTOPILOT_IMAGE_URL: grants["image.add"] ?? "",
     AUTOPILOT_MEMORY_URL: grants["memory.propose"] ?? "",
