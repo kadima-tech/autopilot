@@ -2339,6 +2339,47 @@ export interface ProjectTaskView {
 }
 
 /**
+ * The ticket as a run started from it, persisted on the run once. Not the
+ * live ticket: later edits never rewrite it.
+ */
+export interface RunTaskSnapshot {
+  taskId: string;
+  title: string;
+  /** The full description, untruncated. */
+  description: string;
+  kind: ProjectTaskKind;
+  /** Tracker identity, when the ticket came from one. */
+  identifier: string | null;
+  url: string | null;
+  /** The tracker's workflow state name at that point. */
+  state: string | null;
+  /** The pinned design spec's identity (not its body), when one was attached. */
+  designSpec: { reviewId: string; versionId: string; version: number; title: string } | null;
+  designTicket: { id: string; title: string } | null;
+  /** The design ticket this ticket serves, when it is one. */
+  designFor: { id: string; title: string } | null;
+  /** References to the images the run was given. */
+  attachments: Array<{ id: string; name: string; mimeType: string; size: number }>;
+  /** Hash of the content fields; compared with the live ticket for the notice. */
+  fingerprint: string;
+  capturedAt: string;
+}
+
+/** `GET /api/workstreams/:id/task-snapshot`. */
+export interface WorkstreamTaskSnapshot {
+  runId: string | null;
+  runStatus: string | null;
+  /** The linked ticket, from the workstream or else the snapshot. */
+  taskId: string | null;
+  /** Null: no linked ticket, or a run recorded before snapshots existed. */
+  snapshot: RunTaskSnapshot | null;
+  /** The ticket now, for the link; null when it no longer exists. */
+  current: { id: string; projectId: string; title: string } | null;
+  /** The ticket's content differs from the snapshot (or it is gone). */
+  changed: boolean;
+}
+
+/**
  * What a board card renders.
  *
  * The objective and the pinned spec body are often kilobytes (imported tickets

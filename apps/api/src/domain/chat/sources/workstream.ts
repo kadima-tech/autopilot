@@ -28,6 +28,7 @@ import type { EventStore } from "../../store";
 import { configuredAccounts } from "../../accounts";
 import { checkHarnessAccess, queuedWithoutAccount, OPENSHELL_UNAVAILABLE, openShellAvailable } from "../harness-resolver";
 import { HARNESS_SPECS } from "../specs";
+import { captureRunTaskSnapshot } from "../../run-task-snapshot";
 import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
 import { effectiveConfiguration } from "../../app-settings";
 
@@ -680,6 +681,11 @@ export class WorkstreamTurnSource implements TurnSource {
       },
       { includeBody: Boolean(gitLease) },
     );
+    await captureRunTaskSnapshot(this.db, {
+      runId: String(run.id),
+      projectTaskId: run.ws_project_task_id ?? null,
+      attachments,
+    });
     // The memory snapshot is taken once, before the harness starts. A retry
     // reusing this run gets the same starting note, not a later correction.
     if (this.memory && project?.project_id) {
