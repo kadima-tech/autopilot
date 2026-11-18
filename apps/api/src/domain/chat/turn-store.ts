@@ -97,6 +97,12 @@ export function finishTurn(
   );
 }
 
+/** The running, unexpired turn a tool token was minted for. Every tool endpoint authorises through this. */
+export async function turnForToken(db: Db, token: string): Promise<Row | null> {
+  if (!token) return null;
+  return db.one<Row>(`select * from chat_turns where token = $1 and status = 'running' and expires_at > now()`, [token]);
+}
+
 export function runningTurns(db: Db, surfaces: readonly StoredTurnSurface[]) {
   return db.rows<Row>(`select id, runtime_id, surface, chat_id from chat_turns where status = 'running' and surface = any($1::text[])`, [surfaces]);
 }

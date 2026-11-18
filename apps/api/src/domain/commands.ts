@@ -168,6 +168,12 @@ export interface CommandResult {
   error?: string;
 }
 
+/** What a start may say beyond the card itself: the repository to work in and a narrower objective. */
+export interface ProjectTaskStartOverrides {
+  repoId?: string;
+  objective?: string;
+}
+
 interface ProjectTaskStartOutcome {
   started: boolean;
   state: "started" | "approval" | "already_running" | "refused";
@@ -4374,10 +4380,33 @@ export class CommandService {
     actorId: string,
     trigger: string,
     previousStatus?: string,
+    overrides: ProjectTaskStartOverrides = {},
   ): Promise<ProjectTaskStartOutcome> {
     return this.serializeBoardStart(() =>
-      this.autoStartProjectTaskNow(taskId, actorId, trigger, previousStatus),
+      this.autoStartProjectTaskNow(taskId, actorId, trigger, previousStatus, overrides),
     );
+  }
+
+  /**
+   * Start a ticket for a user who asked for it without dragging the card: it
+   * moves to In Progress and starts through the board's own path, so autonomy,
+   * the worker cap, the design gate and the tracker claim all apply.
+   */
+  async startProjectTask(
+    taskId: string,
+    actorId: string,
+    trigger: string,
+    overrides: ProjectTaskStartOverrides = {},
+  ): Promise<CommandResult> {
+    const task = await this.db.one<Row>(`select status from project_tasks where id = $1`, [taskId]);
+    if (!task) return { ok: false, error: "Unknown planning task" };
+    const previousStatus = String(task.status);
+    if (previousStatus !== "in_progress" && previousStatus !== "cancelled") {
+      await this.db.rows(`update project_tasks set status = 'in_progress', updated_at = now() where id = $1`, [taskId]);
+    }
+    const start = await this.autoStartProjectTask(taskId, actorId, trigger, previousStatus, overrides);
+    this.boardChanged();
+    return { ok: true, result: { taskId, ...this.startResultFields(start) } };
   }
 
   private async autoStartProjectTaskNow(
@@ -4385,6 +4414,7 @@ export class CommandService {
     actorId: string,
     trigger: string,
     previousStatus?: string,
+    overrides: ProjectTaskStartOverrides = {},
   ): Promise<ProjectTaskStartOutcome> {
     const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [taskId]);
     if (!task) return { started: false, state: "refused", error: "Unknown planning task" };
@@ -4540,7 +4570,8 @@ export class CommandService {
       {
         projectId,
         title: String(task.title ?? ""),
-        objective: String(task.objective ?? ""),
+        objective: overrides.objective?.trim() || String(task.objective ?? ""),
+        ...(overrides.repoId ? { repoId: overrides.repoId } : {}),
         projectTaskId: taskId,
         requiresApproval,
       },

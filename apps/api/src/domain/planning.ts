@@ -7,7 +7,7 @@ import { toIso } from "../db";
 import type { CommandService } from "./commands";
 import type { EventStore } from "./store";
 import { newId } from "./ids";
-import { ActiveTurns, claimTurn, expiredTurns, fenceTurn, finishTurn, noteWaiting, queuedTurns, runningTurns } from "./chat/turn-store";
+import { ActiveTurns, claimTurn, expiredTurns, fenceTurn, finishTurn, noteWaiting, queuedTurns, runningTurns, turnForToken } from "./chat/turn-store";
 import { profilePayload } from "./harness-profiles";
 import { credentialUnavailableReason, leaseCredentialFor } from "./harness-credentials";
 import { billChatTurn } from "./credential-broker";
@@ -17,7 +17,8 @@ import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/
 import { CHAT_SPECS, HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { agentStreamRows } from "./chat/agent-stream";
 import { loadHarnessFallbackOrder } from "./app-settings";
-import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
+import { findProjectTaskRow, getProjectTaskView, listProjectTaskViews } from "./project-tasks";
+import { projectRepoChoice } from "./project-task-start";
 import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
 import {
   createRefinementSession,
@@ -954,11 +955,12 @@ export class PlanningService {
     for(const t of turns) await this.finish(t.id,"failed","","PM runtime stopped heartbeating. Send a follow-up to continue.");
     return turns.map(t=>({runtimeId:String(t.runtime_id),ref:{surface:t.surface,id:String(t.chat_id)} as ChatRef}));
   }
-  private async authorize(token: string) {
+  private async authorize(token: string): Promise<Row> {
     if (!token) throw new Error("Missing PM tool token");
-    const t=await this.db.one<Row>(`select t.*,c.project_id from chat_turns t join planning_conversations c on c.id=t.conversation_id where t.token=$1 and t.status='running' and t.expires_at>now()`,[token]);
-    if(!t) throw new Error("Invalid or expired PM tool token");
-    return t;
+    const t=await turnForToken(this.db,token);
+    const c=t&&PLANNING_SURFACES.includes(t.surface)?await this.db.one<Row>(`select project_id from planning_conversations where id=$1`,[t.conversation_id]):null;
+    if(!t||!c) throw new Error("Invalid or expired PM tool token");
+    return {...t,project_id:c.project_id};
   }
   /** The PM or breakout turn a tool token belongs to, as a plugin tool call needs it. Null when it is not a running turn's. */
   async turnToolCaller(token: string): Promise<{ leaseId: string; projectId: string; role: "pm" | "breakout"; workstreamId: null } | null> {
@@ -977,28 +979,15 @@ export class PlanningService {
    * meaningful default, so the PM must name one; the id or the name both work.
    */
   private async delegationRepo(projectId: string, requested?: string): Promise<string | undefined> {
-    const repos = await this.db.rows<Row>(
-      `select id,name from repos where project_id=$1 order by sort_order asc, created_at asc`,
-      [projectId],
-    );
-    const choices = () => repos.map((repo) => `${repo.name} (${repo.id})`).join(", ");
-    const wanted = requested?.trim();
-    if (!wanted) {
-      if (repos.length > 1) throw new Error(`This project has ${repos.length} repositories. Set repoId to the one this work belongs in: ${choices()}.`);
-      return undefined;
-    }
-    const match = repos.find((repo) => repo.id === wanted) ?? repos.find((repo) => String(repo.name).toLowerCase() === wanted.toLowerCase());
-    if (!match) throw new Error(`Repository does not belong to this project. Choose one of: ${choices()}.`);
-    return String(match.id);
+    const choice = await projectRepoChoice(this.db, projectId, requested);
+    if (choice.ok) return choice.repoId;
+    const choices = choice.repos.map((repo) => `${repo.name} (${repo.id})`).join(", ");
+    throw new Error(choice.reason === "ambiguous"
+      ? `This project has ${choice.repos.length} repositories. Set repoId to the one this work belongs in: ${choices}.`
+      : `Repository does not belong to this project. Choose one of: ${choices}.`);
   }
   private async taskInProject(id:string,projectId:string) {
-    // The PM sees both the internal id and the tracker identifier (e.g. COR-12)
-    // on every ticket and may use either; the internal id always wins.
-    const task=await this.db.one<Row>(
-      `select * from project_tasks where project_id=$2 and (id=$1 or upper(external_identifier)=upper($1))
-        order by (id=$1) desc limit 1`,
-      [id.trim(),projectId],
-    );
+    const task=await findProjectTaskRow(this.db,projectId,id);
     if(!task)throw new Error(TASK_NOT_IN_PROJECT);
     return task;
   }

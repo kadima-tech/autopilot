@@ -3595,6 +3595,8 @@ export type WorkerHello = {
     protocol?: number;
     /** Supports the read-only portfolio role; older workers must not receive it. */
     supervisorChat?: boolean;
+    /** Runs the voice role with tool grants on the supervisor surface; older workers must not receive it. */
+    voiceChat?: boolean;
     /** Workspace transports this runtime can run leases with; absent means `["shared"]`. */
     workspaces?: WorkspaceTransport[];
     /** Runs `LeaseGit.mode: "forge"` leases; older workers must not receive one. */
@@ -3988,6 +3990,7 @@ export * from "./runtime-identity";
 export * from "./tools";
 
 export * from "./supervisor";
+export * from "./voice";
 export * from "./workspace";
 
 /** How many agents a computer runs at once when nothing says otherwise. */

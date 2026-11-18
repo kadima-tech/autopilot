@@ -1,5 +1,5 @@
 import {
-  SUPERVISOR_ID, SUPERVISOR_LIMITS, PmReportSchema, projectConditions, supervisorStatusText,
+  SUPERVISOR_LIMITS, VOICE_CHAT_ID, PmReportSchema, projectConditions, supervisorStatusText,
   INTENT_ACTIVITY_TYPES, chatEntriesFromEvents, intentActivityEntries,
   type ChatProjectionStrategy, type ChatRef, type ChatTurnState, type SupervisorOverview, type SupervisorProject,
   type SupervisorReport, type SupervisorDelegation,
@@ -9,19 +9,17 @@ import { toIso } from "../db";
 import type { EventStore } from "./store";
 import type { PlanningService } from "./planning";
 import { ensurePmConversation } from "./pm-reports";
-import { SupervisorAgent } from "./supervisor-agent";
+import { SUPERVISOR_CHAT_IDS, SupervisorAgent } from "./supervisor-agent";
 import { ChatError, type ChatHandler, type ChatSendInput, type ChatEngine } from "./chat/engine";
 
 type Row = Record<string, any>;
-const REF: ChatRef = { surface: "supervisor", id: SUPERVISOR_ID };
-
 /** Messages as text, with the agent's work folded into intent-only activity like a PM chat. */
 const SUPERVISOR_PROJECTION: ChatProjectionStrategy<null> = {
   activityTypes: INTENT_ACTIVITY_TYPES,
   prepare: () => null,
   entries: (row) => INTENT_ACTIVITY_TYPES.has(row.type) ? intentActivityEntries(row) : [{
     key: `supervisor:${row.seq}`, seq: row.seq, turnId: row.turnId, createdAt: row.createdAt,
-    role: row.type === "user.message" ? "user" : "agent", kind: "text", text: String(row.payload.text),
+    role: row.type !== "user.message" ? "agent" : row.payload.origin === "system" ? "system" : "user", kind: "text", text: String(row.payload.text),
   }],
 };
 
@@ -42,15 +40,15 @@ export class SupervisorService implements ChatHandler {
   }
 
   async assertExists(ref: ChatRef) {
-    if (ref.id !== SUPERVISOR_ID) throw new ChatError("Supervisor not found", 404);
+    if (!SUPERVISOR_CHAT_IDS.includes(ref.id)) throw new ChatError("Supervisor not found", 404);
   }
 
-  async existing(_ref: ChatRef, requestKey: string) {
-    const turn = await this.db.one<Row>(`select id from chat_turns where surface='supervisor' and chat_id=$1 and request_key=$2`, [SUPERVISOR_ID,requestKey]);
+  async existing(ref: ChatRef, requestKey: string) {
+    const turn = await this.db.one<Row>(`select id from chat_turns where surface='supervisor' and chat_id=$1 and request_key=$2`, [ref.id,requestKey]);
     if (turn) return {turnId:String(turn.id)};
     const row = await this.db.one<Row>(
       `select payload from events where chat_surface='supervisor' and chat_id=$1
-        and type='supervisor.receipt' and payload->>'requestKey'=$2 order by seq limit 1`, [SUPERVISOR_ID, requestKey]);
+        and type='supervisor.receipt' and payload->>'requestKey'=$2 order by seq limit 1`, [ref.id, requestKey]);
     return row?.payload.result ?? null;
   }
 
@@ -105,8 +103,8 @@ export class SupervisorService implements ChatHandler {
          from events e join projects p on p.id=e.payload->>'projectId'
          join planning_conversations c on c.id=e.payload->>'conversationId' and c.project_id=p.id and c.kind='pm'
          left join chat_turns t on t.id=e.payload->>'turnId' and t.conversation_id=c.id
-         where e.chat_surface='supervisor' and e.chat_id=$1 and e.type='supervisor.delegated'
-         order by e.seq desc limit 200`, [SUPERVISOR_ID]);
+         where e.chat_surface='supervisor' and e.chat_id=any($1::text[]) and e.type='supervisor.delegated'
+         order by e.seq desc limit 200`, [SUPERVISOR_CHAT_IDS]);
     return rows.map(row => ({ seq: Number(row.seq), ...row.payload,
       projectName: row.name, createdAt: toIso(row.created_at)!,
       state: row.status === "running" ? "acknowledged" : row.status === "completed" ? "responded" :
@@ -116,53 +114,62 @@ export class SupervisorService implements ChatHandler {
     }));
   }
 
-  async enqueue(_ref: ChatRef, input: ChatSendInput) {
+  /**
+   * Queue an instruction for one project's PM. The caller records the returned
+   * `payload` as a `supervisor.delegated` event on its own chat, which is the receipt.
+   */
+  async delegate(input: { projectId: string; text: string; requestKey: string; sourceSeq?: number }, overview?: SupervisorOverview) {
+    const { projectId, sourceSeq } = input;
+    const project = (overview ?? await this.overview()).projects.find(p => p.id === projectId);
+    if (!project) throw new ChatError("Project is no longer available", 404);
+    let text = input.text;
+    let conversationId: string;
+    const prior = await this.db.one<Row>(
+      `select t.id,t.conversation_id from chat_turns t join planning_conversations c on c.id=t.conversation_id
+        where t.request_key=$1 and c.project_id=$2 and c.kind='pm'`, [`supervisor:${input.requestKey}`, projectId]);
+    if (prior) {
+      // Reconcile a PM enqueue that survived an API crash, even if the source
+      // escalation has since been resolved. No second PM turn is started.
+      conversationId = prior.conversation_id;
+    } else if (sourceSeq) {
+      const source = project.reports.find(r => r.seq === sourceSeq);
+      if (!source || !source.unresolved) throw new ChatError("This escalation has changed. Refresh its source report before replying.", 409);
+      conversationId = source.conversationId;
+      text = `User reply to your escalation (source report ${sourceSeq}):\n${source.report.text}\n\n${input.text}`;
+    } else {
+      conversationId = String((await ensurePmConversation(this.db, projectId)).id);
+    }
+    // A deterministic PM key survives a crash after enqueue but before our
+    // receipt. Retrying cannot enqueue a second operation, even after restart.
+    const result = await this.engine().send({ surface: "planning", id: conversationId }, {
+      text, requestKey: `supervisor:${input.requestKey}`, actorId: "supervisor",
+    });
+    return { project, result, payload: { projectId, conversationId, turnId: result.turnId, text: input.text, sourceSeq: sourceSeq ?? null } };
+  }
+
+  async enqueue(ref: ChatRef, input: ChatSendInput) {
     const overview = await this.overview();
     const projectIds = overview.projects.map(p => p.id);
     if (!input.supervisorTarget) {
-      const queued = await this.agent.enqueue(input,overview);
+      const queued = await this.agent.enqueue(ref,input,overview);
       if (queued) return queued;
     }
     let result: Record<string, unknown> = {};
     let answer = `No usable supervisor agent is available. Showing the sourced portfolio report instead.\n\n${supervisorStatusText(overview)}`;
     let payload: Record<string, unknown> | null = null;
     if (input.supervisorTarget) {
-      const { projectId, sourceSeq } = input.supervisorTarget;
-      const project = overview.projects.find(p => p.id === projectId);
-      if (!project) throw new ChatError("Project is no longer available", 404);
-      let text = input.text;
-      let conversationId: string;
-      const prior = await this.db.one<Row>(
-        `select t.id,t.conversation_id from chat_turns t join planning_conversations c on c.id=t.conversation_id
-          where t.request_key=$1 and c.project_id=$2 and c.kind='pm'`, [`supervisor:${input.requestKey}`, projectId]);
-      if (prior) {
-        // Reconcile a PM enqueue that survived an API crash, even if the source
-        // escalation has since been resolved. No second PM turn is started.
-        conversationId = prior.conversation_id;
-      } else if (sourceSeq) {
-        const source = project.reports.find(r => r.seq === sourceSeq);
-        if (!source || !source.unresolved) throw new ChatError("This escalation has changed. Refresh its source report before replying.", 409);
-        conversationId = source.conversationId;
-        text = `User reply to your escalation (source report ${sourceSeq}):\n${source.report.text}\n\n${input.text}`;
-      } else {
-        conversationId = String((await ensurePmConversation(this.db, projectId)).id);
-      }
-      // A deterministic PM key survives a crash after enqueue but before our
-      // receipt. Retrying cannot enqueue a second operation, even after restart.
-      result = await this.engine().send({ surface: "planning", id: conversationId }, {
-        text, requestKey: `supervisor:${input.requestKey}`, actorId: "supervisor",
-      });
-      payload = { projectId, conversationId, turnId: result.turnId, text: input.text, sourceSeq: sourceSeq ?? null };
-      answer = `Queued for ${project.name} · Project manager. Awaiting PM acknowledgement. The project's condition and approval rules are unchanged. I will show the PM response separately; it does not mean the requested work is complete.`;
+      const delegated = await this.delegate({ ...input.supervisorTarget, text: input.text, requestKey: String(input.requestKey) }, overview);
+      ({ result, payload } = delegated);
+      answer = `Queued for ${delegated.project.name} · Project manager. Awaiting PM acknowledgement. The project's condition and approval rules are unchanged. I will show the PM response separately; it does not mean the requested work is complete.`;
     }
     // Write the user message, receipt and delegation atomically. These are
     // normal unified-chat events, with project provenance for access changes.
     const events = await this.db.tx(async db => {
       const provenance = payload ? [payload.projectId] : projectIds;
-      const user = await this.store.appendChat(REF, null, "user.message", { text: input.text, projectIds: provenance }, { db });
-      const agent = await this.store.appendChat(REF, null, "agent.message", { text: answer, projectIds: provenance, final: true }, { db });
-      const confirmed = await this.store.appendChat(REF, null, "supervisor.receipt", { requestKey: input.requestKey, result, projectIds: provenance }, { db });
-      const receipt = payload ? await this.store.appendChat(REF, null, "supervisor.delegated", payload, { db }) : null;
+      const user = await this.store.appendChat(ref, null, "user.message", { text: input.text, projectIds: provenance, ...(input.voice ? { origin: input.voice.origin } : {}) }, { db });
+      const agent = await this.store.appendChat(ref, null, "agent.message", { text: answer, projectIds: provenance, final: true }, { db });
+      const confirmed = await this.store.appendChat(ref, null, "supervisor.receipt", { requestKey: input.requestKey, result, projectIds: provenance }, { db });
+      const receipt = payload ? await this.store.appendChat(ref, null, "supervisor.delegated", payload, { db }) : null;
       return receipt ? [user, agent, confirmed, receipt] : [user, agent, confirmed];
     });
     this.store.publishChat(events);
@@ -175,19 +182,19 @@ export class SupervisorService implements ChatHandler {
   }
   async decide(): Promise<never> { throw new ChatError("Use the originating project's existing approval controls."); }
 
-  async project(_ref: ChatRef, page: { before?: number; limit: number; turn?: ChatTurnState | null }) {
+  async project(ref: ChatRef, page: { before?: number; limit: number; turn?: ChatTurnState | null }) {
     const rows = await this.db.rows<Row>(
       `select e.seq,e.turn_id,e.type,e.payload,e.created_at from events e
        where e.chat_surface='supervisor' and e.chat_id=$1 and ($2::bigint is null or e.seq<$2)
-         and e.type = any($4::text[])
+         and e.type = any($4::text[]) and coalesce(e.payload->>'final','true')<>'false'
          and not exists (select 1 from jsonb_array_elements_text(e.payload->'projectIds') as scoped(project_id)
            where not exists(select 1 from projects p where p.id=scoped.project_id))
-       order by e.seq desc limit $3`, [SUPERVISOR_ID, page.before ?? null, page.limit+1, ["user.message","agent.message",...INTENT_ACTIVITY_TYPES]]);
+       order by e.seq desc limit $3`, [ref.id, page.before ?? null, page.limit+1, ["user.message","agent.message",...INTENT_ACTIVITY_TYPES]]);
     const hasOlder = rows.length > page.limit;
     const entries = chatEntriesFromEvents(SUPERVISOR_PROJECTION, rows.slice(0,page.limit).map(row => ({
       seq: Number(row.seq), type: String(row.type), payload: row.payload, createdAt: toIso(row.created_at)!, turnId: row.turn_id??null,
     })), { live: page.before === undefined && page.turn?.status === "running" });
-    if (page.before === undefined) {
+    if (page.before === undefined && ref.id !== VOICE_CHAT_ID) {
       // Escalations arrive as live views of the originating PM reports, not
       // copied notifications or a second source of approval state.
       for (const project of (await this.overview()).projects) {

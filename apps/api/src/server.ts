@@ -1,4 +1,6 @@
 import { registerSupervisorRoutes } from "./supervisor-routes";
+import { registerVoiceRoutes } from "./voice-routes";
+import { VoiceService } from "./domain/voice";
 import { SupervisorService } from "./domain/supervisor";
 import "./env-bootstrap";
 import path from "node:path";
@@ -193,6 +195,7 @@ async function main() {
   registerMemoryRoutes(app, memory);
   registerPlanningRoutes(app, planning, chat);
   registerSupervisorRoutes(app, supervisor, chat);
+  registerVoiceRoutes(app, new VoiceService(db, store, supervisor, commands, planning, () => chat, apiBaseUrl));
   registerChatRoutes(app, { engine: chat });
   if (gitBackend) registerGitRoutes(app, gitBackend);
   // External agents authenticate with a per-client token and act only through

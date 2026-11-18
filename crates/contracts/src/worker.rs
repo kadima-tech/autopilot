@@ -56,6 +56,9 @@ pub struct WorkerCapabilities {
     /// Supports the read-only portfolio role.
     #[contract(optional)]
     pub supervisor_chat: Option<bool>,
+    /// Runs the voice role with tool grants on the supervisor surface.
+    #[contract(optional)]
+    pub voice_chat: Option<bool>,
     /// Transports this runtime can run leases with; absent means `["shared"]`.
     #[contract(optional)]
     pub workspaces: Option<Vec<WorkspaceTransport>>,

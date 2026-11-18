@@ -144,6 +144,9 @@ const BREAKOUT_CONTEXT_OBJECTIVE =
 const DESIGN_CONTEXT_OBJECTIVE =
   "Read {path} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.";
 
+const VOICE_CONTEXT_OBJECTIVE =
+  "Read {path} for the conversation so far and the latest message. Answer that message, using your tools for anything about projects, tickets, workstreams or what is waiting on the user.";
+
 const TOOL_URL: Record<ToolGrantId, keyof LeaseToolUrls> = {
   "pr.open": "openChangeUrl",
   "image.add": "imageUrl",
@@ -216,13 +219,19 @@ export function leaseChat(
     toolGrants?: LeaseToolGrant[];
     /** What plugins add to the agent's instructions for this role. */
     instructions?: string[];
+    /** The supervisor surface's voice chat: the voice role, which works through its tool grants. */
+    voice?: boolean;
   } = {},
 ): LeaseChat {
-  const { tools: grantable, promptParts, ...rest } = SURFACE_LEASES[surface];
+  const { tools: grantable, promptParts, ...lease } = SURFACE_LEASES[surface];
+  const voice = surface === "supervisor" && options.voice === true;
+  const rest = voice ? { ...lease, contextFile: { file: "voice-context.txt", objective: VOICE_CONTEXT_OBJECTIVE } } : lease;
   const parts: PromptPartId[] =
     surface === "workstream" && options.conflictFix
       ? ["rules.worktree", "rules.conflict-fix", ...promptParts.slice(1)]
-      : [...promptParts];
+      : voice
+        ? ["role.voice"]
+        : [...promptParts];
   const toolGrants =
     options.toolGrants ??
     grantable.flatMap((id) => {

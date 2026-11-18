@@ -1,7 +1,18 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { SUPERVISOR_ID, SupervisorMessage } from "@autopilot/contracts";
 import type { SupervisorService } from "./domain/supervisor";
 import { ChatError, type ChatEngine } from "./domain/chat/engine";
+
+/**
+ * A refusal keeps its status. An unexpected failure can happen after a PM
+ * accepted the instruction; a 4xx would tell native that no delivery took
+ * place and release its frozen request key and destination.
+ */
+export function sendDeliveryFailure(reply: FastifyReply, error: unknown) {
+  return reply.code(error instanceof ChatError ? error.status : 500).send({
+    error: error instanceof ChatError ? error.message : "Delivery could not be confirmed. Retry the original message with its original destination.",
+  });
+}
 
 /** Operator authentication is mandatory whenever the control plane is remote. */
 export function registerSupervisorRoutes(app: FastifyInstance, supervisor: SupervisorService, engine: ChatEngine) {
@@ -16,12 +27,7 @@ export function registerSupervisorRoutes(app: FastifyInstance, supervisor: Super
         text, requestKey, ...(projectId ? { supervisorTarget: { projectId, sourceSeq } } : {}),
       });
     } catch (error) {
-      // An unexpected failure can happen after the originating PM accepted the
-      // instruction. A 4xx would incorrectly tell native that no delivery took
-      // place and release its frozen request key/destination.
-      return reply.code(error instanceof ChatError ? error.status : 500).send({
-        error: error instanceof ChatError ? error.message : "Delivery could not be confirmed. Retry the original message with its original destination.",
-      });
+      return sendDeliveryFailure(reply, error);
     }
   });
 }

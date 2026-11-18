@@ -76,7 +76,7 @@ function bearer(header: unknown): string | null {
 
 /**
  * Routes that stay reachable without the operator token. The agent tool,
- * planning tool, MCP and git (lease token) endpoints carry their own scoped bearer tokens, and
+ * planning tool, voice tool, MCP and git (lease token) endpoints carry their own scoped bearer tokens, and
  * everything outside /api is the static workbench bundle, which holds no data.
  */
 export function isPublicRoute(method: string, url: string): boolean {
@@ -86,6 +86,7 @@ export function isPublicRoute(method: string, url: string): boolean {
   if (pathname.startsWith("/api/auth/")) return true;
   if (pathname === "/api/agent/tools" || pathname.startsWith("/api/agent/tools/")) return true;
   if (pathname === "/api/planning/tools" && method === "POST") return true;
+  if (pathname.startsWith("/api/voice/tools/") && method === "POST") return true;
   // The broker mint carries its own lease-bound capability; a harness child
   // (the Grok auth-provider helper, the Codex app-server bridge) has no
   // operator session. The capability is checked on every call.

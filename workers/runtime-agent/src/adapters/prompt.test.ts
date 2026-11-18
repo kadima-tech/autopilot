@@ -225,6 +225,18 @@ test("the supervisor prompt has no engineering rules or project tools", () => {
   assert.doesNotMatch(prompt,/# Pull request skill/);
 });
 
+test("the voice prompt is the voice role with the tools its lease grants", () => {
+  const chat = leaseChat("supervisor", {
+    voice: true,
+    toolGrants: [{ id: "voice.pending", url: "http://control.test/api/voice/tools/pending", usage: "Everything waiting on the user: {}" }],
+  });
+  const prompt = composeRunPrompt(chat, { task: { title: "Voice", objective: "Read voice-context.txt", risk: "low" } });
+  assert.match(prompt.system, /^You are the voice of Autopilot/);
+  assert.match(prompt.task, /autopilot tool <key>/);
+  assert.match(prompt.task, /- voice\.pending: Everything waiting on the user: \{\}/);
+  assert.doesNotMatch(prompt.combined, /You are the Head of Product|# Pull request skill/);
+});
+
 test("a run is told about the plugin tools it was granted, and nothing changes without any", () => {
   const chat = leaseChat("workstream", { tools: null });
   const without = composeRunPrompt(chat, { task });

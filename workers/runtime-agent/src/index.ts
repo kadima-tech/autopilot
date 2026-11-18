@@ -364,6 +364,7 @@ function hello(
       cwdWorktrees: true,
       protocol: WORKER_PROTOCOL_VERSION,
       supervisorChat: true,
+      voiceChat: true,
       workspaces: ["shared", "git"],
       forgeWorkspace: true,
       ...(MAX_CONCURRENT > 0 ? { maxConcurrent: MAX_CONCURRENT } : {}),

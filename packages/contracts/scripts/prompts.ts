@@ -13,6 +13,7 @@ interface PromptCase {
   tools?: { openChangeUrl?: string | null; imageUrl?: string | null; planningUrl?: string | null; memoryUrl?: string | null } | null;
   toolGrants?: LeaseToolGrant[];
   instructions?: string[];
+  voice?: boolean;
   task?: { title?: string; objective?: string; design?: DesignHandoffReference };
   workspace?: { worktree: string; branch: string; baseBranch?: string; workstreamBranch?: string };
 }
@@ -79,11 +80,18 @@ const CASES: PromptCase[] = [
   { name: "breakout", surface: "breakout", task: { title: "Breakout", objective: "Focus" }, tools: allTools },
   { name: "design", surface: "design", task: { title: "Design", objective: "Draw" } },
   { name: "supervisor", surface: "supervisor", task: { title: "Portfolio", objective: "Report" } },
+  {
+    name: "voice",
+    surface: "supervisor",
+    voice: true,
+    task: { title: "Voice", objective: "Answer" },
+    toolGrants: [{ id: "voice.status", url: "http://cp/voice/status", usage: "Read the portfolio: {}" }],
+  },
 ];
 
 export function renderPrompts(): string {
   const out = CASES.map((run) => {
-    const chat = leaseChat(run.surface, { conflictFix: run.conflictFix, tools: run.tools, toolGrants: run.toolGrants, instructions: run.instructions });
+    const chat = leaseChat(run.surface, { conflictFix: run.conflictFix, tools: run.tools, toolGrants: run.toolGrants, instructions: run.instructions, voice: run.voice });
     // How the worker composes a run's prompt from its lease (composeRunPrompt).
     const granted = (id: string) => chat.toolGrants.find((grant) => grant.id === id)?.url ?? null;
     const prompt = composePrompt(chat.promptParts, {

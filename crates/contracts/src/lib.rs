@@ -53,6 +53,7 @@ pub mod tools;
 pub mod vault_settings;
 pub mod views;
 pub mod visual_evidence;
+pub mod voice;
 pub mod worker;
 pub mod worker_protocol;
 pub mod workspace;
