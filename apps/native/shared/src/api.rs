@@ -123,7 +123,7 @@ pub struct ProjectRouting {
 pub struct JevRouting {
     #[serde(deserialize_with = "de::flag")]
     pub configured: bool,
-    /// `project`, `environment` or absent.
+    /// `project`, `install`, `environment` or absent.
     #[serde(deserialize_with = "de::opt_string")]
     pub source: Option<String>,
     #[serde(deserialize_with = "de::string")]

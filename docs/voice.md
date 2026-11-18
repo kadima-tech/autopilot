@@ -220,12 +220,14 @@ itself.
 ## The Jev key
 
 Voice spans projects, so tier 1 uses a key for the whole install: the one
-saved in **Settings → Voice → Fast answers**, else the control plane's
+saved in **Settings → Harness defaults → Jev routing key**, else the control plane's
 `JEV_API_KEY`. It is saved with `app.settings.update { jevApiKey }` (null or
 empty revokes it), stored on the control plane and never returned;
 `GET /api/settings` reports `jev: { configured, source: "install" |
 "environment" | null }`. A project without its own Jev key uses the same key
-for model routing. Without a key tier 1 is skipped and nothing is said about
+for model routing, which is why it is set with the defaults every project
+inherits; Settings → Voice only says whether fast answers have a key and
+links there. Without a key tier 1 is skipped and nothing is said about
 it. The key never appears in a turn, an event or an error.
 
 Configuration values and secrets are never taken by voice: the agent sends a

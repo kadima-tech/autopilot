@@ -909,8 +909,12 @@ aloud and goes where the agent points. No chat composer has a voice control.
 - Settings → Voice (`plugins/settings/src/voice.rs`) reads
   `Workspace::voice` (a `voice::settings::Snapshot`) and asks for changes
   with `HostRequest::Voice`. Settings do not depend on the voice crate.
-  Its Fast answers panel saves the install-wide Jev key through
-  `app.settings.update` and shows only whether one exists.
+  It says in one line whether fast answers have a Jev key and links to
+  Harness defaults, where `plugins/settings/src/jev.rs` saves the
+  install-wide key through `app.settings.update` and shows only whether
+  one exists. The key field itself is `autopilot_kit::jev_key::JevKeyField`,
+  shared with a project's routing panel; its wording is in
+  `autopilot_shared::jev_key`.
 
 **Timing.** After the wake phrase the machine is `Listening` with a
 15-second deadline. Speech holds the deadline off; a 0.8 s pause (Silero
@@ -1030,8 +1034,9 @@ calls it yet. The target and event types are the app's own lenient copies
 until `autopilot_contracts::voice` is on this branch.
 
 **Screenshots.** `--open-voice` starts with the popover open and
-`--open-voice-settings` opens Preferences on Voice, which `--capture` then
-captures instead of the main window.
+`--open-settings SECTION` opens Preferences on that section (`voice`,
+`harness-defaults`, …), which `--capture` then captures instead of the main
+window.
 
 **Testing without a microphone.** `cargo test -p autopilot-shared voice`
 covers the machine, the wire types, the settings and the manifest;

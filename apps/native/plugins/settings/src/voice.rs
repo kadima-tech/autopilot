@@ -3,21 +3,21 @@
 //! the downloaded models. The host's voice service owns the state; this
 //! shows the snapshot it publishes and asks for changes.
 
-use autopilot_kit::screen::{self, section_head, ScreenEvent};
-use autopilot_kit::WriteStatus;
-use autopilot_shared::api::ApiClient;
+use crate::jev::InstallJevPanel;
+use crate::settings::SettingsSection;
+use autopilot_kit::screen::{section_head, ScreenEvent};
+use autopilot_shared::jev_key;
 use autopilot_shared::vault_store;
 use autopilot_shared::voice::models::{installed_size, Installed};
 use autopilot_shared::voice::say::best_voice;
 use autopilot_shared::voice::settings::{Command, Snapshot, TRANSCRIBE_ENV};
-use autopilot_shared::voice::view::jev_key_line;
-use autopilot_shared::voice::{InstallJevView, State, SttEngine, SttProvider, VoiceSettings, WAKE_PHRASE};
+use autopilot_shared::voice::{State, SttEngine, SttProvider, VoiceSettings, WAKE_PHRASE};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
     hint_text, Banner, Button, ChoiceBuilder, DotTone, Field, Panel, Segmented, Select, StatusDot,
     Surface, Tag, TextInput,
 };
-use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, Window};
+use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, Subscription, Window};
 use zeroize::Zeroize;
 
 const MODELS_HINT: &str = "Downloaded from the sherpa-onnx releases on GitHub the first time voice mode is turned on (a speech-to-text model only while the offline engine that runs it is chosen), checked against a pinned size and checksum, and kept in the app's support folder. The download sends nothing about you or your projects.";
@@ -30,26 +30,20 @@ pub struct VoicePanel {
     key_error: Option<String>,
     /// The mode is waiting for a second press to delete the models.
     confirm_remove: bool,
-    client: ApiClient,
-    /// The install-wide Jev key is write-only; the field starts blank.
-    jev_input: Entity<TextInput>,
-    /// Whether a key exists, once the control plane has said.
-    jev: Option<InstallJevView>,
-    jev_status: WriteStatus,
+    jev: Entity<InstallJevPanel>,
+    _jev: Subscription,
 }
 
+/// Show another of the Settings sections.
+#[derive(Debug, Clone, Copy)]
+pub struct OpenSection(pub SettingsSection);
+
 impl EventEmitter<ScreenEvent> for VoicePanel {}
+impl EventEmitter<OpenSection> for VoicePanel {}
 
 impl VoicePanel {
-    pub fn new(client: ApiClient, cx: &mut Context<Self>) -> Self {
-        let jev_input = cx.new(|cx| TextInput::new("Jev API key", cx).secret());
-        cx.observe(&jev_input, |_, _, cx| cx.notify()).detach();
-        screen::fetch(
-            &client,
-            cx,
-            |client| client.install_jev(),
-            |this: &mut Self, result, _| this.jev = result.ok(),
-        );
+    pub fn new(jev: Entity<InstallJevPanel>, cx: &mut Context<Self>) -> Self {
+        let _jev = cx.observe(&jev, |_, _, cx| cx.notify());
         let command_input = cx.new(|cx| TextInput::new("whisper-cli -m ggml-base.en.bin -nt -f", cx));
         let key_input = cx.new(|cx| TextInput::new("Paste the API key", cx).secret());
         cx.observe(&command_input, |_, _, cx| cx.notify()).detach();
@@ -61,91 +55,26 @@ impl VoicePanel {
             key_saving: false,
             key_error: None,
             confirm_remove: false,
-            client,
-            jev_input,
-            jev: None,
-            jev_status: WriteStatus::default(),
+            jev,
+            _jev,
         }
     }
 
-    /// Save the install-wide Jev key, or revoke it. The field is cleared
-    /// after a save; the answer never contains the key.
-    fn save_jev_key(&mut self, clear: bool, cx: &mut Context<Self>) {
-        let mut key = self.jev_input.read(cx).text().trim().to_owned();
-        if (!clear && key.is_empty()) || self.jev_status.busy {
-            return;
-        }
-        self.jev_status.start();
-        let done = if clear {
-            "Jev key removed. Commands that are not exact go to the voice agent."
-        } else {
-            "Jev key saved for this install."
-        };
-        screen::fetch(
-            &self.client,
-            cx,
-            move |client| {
-                let saved = client.save_install_jev_key((!clear).then_some(key.as_str()));
-                key.zeroize();
-                Ok(saved)
-            },
-            move |this: &mut Self, result, cx| {
-                this.jev_status.busy = false;
-                match result {
-                    Ok(Ok(jev)) => {
-                        this.jev = Some(jev);
-                        this.jev_status.note = Some(done.to_owned());
-                        this.jev_input.update(cx, |input, cx| input.clear(cx));
-                    }
-                    Ok(Err(error)) => this.jev_status.error = Some(error),
-                    Err(error) => this.jev_status.error = Some(error.message()),
-                }
-            },
-        );
-        cx.notify();
-    }
-
-    fn fast_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        let configured = self.jev.as_ref().is_some_and(|jev| jev.configured);
-        let saved_here = self.jev.as_ref().is_some_and(|jev| jev.source == Some(autopilot_shared::voice::JevKeySource::Install));
-        Panel::new()
-            .surface(Surface::Raised)
-            .p(px(14.))
-            .gap(px(10.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(section_head("Fast answers", None))
-                    .child(div().flex_1())
-                    .child(Tag::new(if configured { "configured" } else { "not configured" })),
-            )
-            .child(hint_text("Exact commands (open the board, what needs me, yes) are answered at once. With a Jev key, one quick decision picks the action for everything else that needs no reasoning; without one, or when Jev is slow or unsure, the voice agent answers. The popover shows which of the three answered and how long it took."))
-            .children(self.jev.as_ref().map(|jev| hint_text(jev_key_line(jev))))
-            .child(
-                Field::new("Jev API key", self.jev_input.clone())
-                    .hint("One key for the whole install, used for voice and by projects without a key of their own. Kept on the control plane and never shown again."),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(
-                        Button::new("voice-jev-save", "Save key")
-                            .primary()
-                            .pending(self.jev_status.busy)
-                            .disabled(self.jev_input.read(cx).text().trim().is_empty())
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save_jev_key(false, cx))),
-                    )
-                    .child(
-                        Button::new("voice-jev-remove", "Remove key")
-                            .disabled(!saved_here || self.jev_status.busy)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save_jev_key(true, cx))),
-                    ),
-            )
-            .children(self.jev_status.banners())
-            .into_any_element()
+    /// One line on fast answers; the key itself is under Harness defaults.
+    fn fast_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let line = jev_key::voice_line(self.jev.read(cx).jev()?);
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_1().min_w_0().child(hint_text(line)))
+                .child(
+                    Button::new("voice-jev-open", format!("{}…", SettingsSection::HarnessDefaults.label()))
+                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(OpenSection(SettingsSection::HarnessDefaults)))),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The host's latest reading. The command field follows the saved
@@ -454,7 +383,7 @@ impl Render for VoicePanel {
             .gap(px(18.))
             .child(self.mode_panel(cx))
             .child(self.engine_panel(cx))
-            .child(self.fast_panel(cx))
+            .children(self.fast_line(cx))
             .child(self.voice_panel(cx))
             .child(self.models_panel(cx))
     }

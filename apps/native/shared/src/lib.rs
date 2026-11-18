@@ -67,6 +67,7 @@ pub mod environments;
 pub mod harness;
 pub mod harness_credentials;
 pub mod images;
+pub mod jev_key;
 pub mod layout;
 pub mod layout_edit;
 pub mod local_plugins;

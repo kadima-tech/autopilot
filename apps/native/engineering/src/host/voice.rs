@@ -1,7 +1,7 @@
 //! Voice mode in the host: where a voice target takes the window, and
 //! keeping the views and the state file in step with the service.
 
-use super::{AppWindow, VoiceShot};
+use super::AppWindow;
 use crate::voice::{ServiceEvent, VoiceService};
 use autopilot_plugin::{intents, Intent};
 use autopilot_shared::present::ProjectScope;
@@ -133,14 +133,6 @@ impl AppWindow {
         cx.notify();
     }
 
-    /// Development harness: open a voice surface for a screenshot.
-    pub(crate) fn open_voice(&mut self, shot: VoiceShot, window: &mut Window, cx: &mut Context<Self>) {
-        match shot {
-            VoiceShot::Popover => self.toggle_voice(cx),
-            VoiceShot::Settings => self.open_settings_section(VOICE_SECTION, window, cx),
-        }
-    }
-
     pub(crate) fn toggle_voice(&mut self, cx: &mut Context<Self>) {
         self.voice.update(cx, |voice, cx| voice.toggle(cx));
     }
@@ -154,7 +146,7 @@ impl AppWindow {
         view::current(&self.active, self.app(cx).scope.project_id(), state.as_ref())
     }
 
-    fn open_settings_section(&mut self, section: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_settings_section(&mut self, section: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_preferences(window, cx);
         let Some(id) = self
             .app(cx)

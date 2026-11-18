@@ -3,7 +3,6 @@
 
 use crate::surface::ViewId;
 use crate::view_state::{DesignState, EngineeringState, PlanningState, ProjectsState};
-use autopilot_contracts::views::{InstallJevView, JevKeySource};
 use autopilot_contracts::voice::{VoiceVia, VoiceView};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -60,15 +59,6 @@ pub fn answered_label(via: VoiceVia) -> String {
     format!("Answered in {:.1} s · {by}", via.ms as f64 / 1000.)
 }
 
-/// Settings › Voice: whether commands can be answered through Jev, and from which key.
-pub fn jev_key_line(jev: &InstallJevView) -> &'static str {
-    match (jev.configured, jev.source) {
-        (true, Some(JevKeySource::Environment)) => "Configured from JEV_API_KEY on the control plane. A key saved here replaces it.",
-        (true, _) => "Configured with the key saved here.",
-        (false, _) => "Not configured. Exact commands are still answered at once; everything else goes to the voice agent, which takes longer.",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,14 +110,6 @@ mod tests {
             serde_json::to_value(current("planning", Some("proj_1"), Some(&json!("odd")))).unwrap(),
             json!({ "screen": "planning", "projectId": "proj_1" })
         );
-    }
-
-    #[test]
-    fn the_jev_line_says_where_the_key_comes_from() {
-        let read = |value: Value| serde_json::from_value::<InstallJevView>(value).unwrap();
-        assert!(jev_key_line(&read(json!({ "configured": true, "source": "install" }))).starts_with("Configured with the key saved here"));
-        assert!(jev_key_line(&read(json!({ "configured": true, "source": "environment" }))).contains("JEV_API_KEY"));
-        assert!(jev_key_line(&read(json!({ "configured": false, "source": null }))).starts_with("Not configured"));
     }
 
     #[test]

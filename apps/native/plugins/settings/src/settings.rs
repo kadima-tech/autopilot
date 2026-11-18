@@ -120,12 +120,14 @@ pub struct SettingsScreen {
     others: OtherTabs,
     /// Preferences → Voice.
     voice: Entity<crate::voice::VoicePanel>,
+    /// The install-wide Jev key, under Harness defaults; Voice reads its state.
+    install_jev: Entity<crate::jev::InstallJevPanel>,
     /// A section opened by id that the layout does not list; it stays.
     opened: Option<SettingsSection>,
     /// Preferences → Harness defaults, created when first opened.
     defaults_editor: Option<Entity<autopilot_kit::harness_editor::HarnessEditor>>,
     _defaults_events: Option<Subscription>,
-    _voice_events: Subscription,
+    _voice_events: [Subscription; 2],
     /// The Add account dialog: the harness and method chosen so far.
     add_account: Option<AddAccountForm>,
     add_account_busy: bool,
@@ -185,13 +187,21 @@ impl SettingsScreen {
             cx.observe(&broker_plan_input, |_, _, cx| cx.notify()),
             cx.observe(&broker_token_input, |_, _, cx| cx.notify()),
         ];
-        let voice = {
+        let install_jev = {
             let client = client.clone();
-            cx.new(|cx| crate::voice::VoicePanel::new(client, cx))
+            cx.new(|cx| crate::jev::InstallJevPanel::new(client, cx))
         };
-        let voice_events = cx.subscribe(&voice, |_, _, event: &ScreenEvent, cx| cx.emit(event.clone()));
+        let voice = {
+            let jev = install_jev.clone();
+            cx.new(|cx| crate::voice::VoicePanel::new(jev, cx))
+        };
+        let voice_events = [
+            cx.subscribe(&voice, |_, _, event: &ScreenEvent, cx| cx.emit(event.clone())),
+            cx.subscribe(&voice, |this, _, open: &crate::voice::OpenSection, cx| this.show_section(open.0, cx)),
+        ];
         let mut screen = Self {
             voice,
+            install_jev,
             opened: None,
             _voice_events: voice_events,
             client,
@@ -3448,7 +3458,13 @@ impl Render for SettingsScreen {
             )
             .into_any_element(),
             SettingsSection::Computers => self.computers_section(&computers, cx),
-            SettingsSection::HarnessDefaults => self.defaults_editor(cx).into_any_element(),
+            SettingsSection::HarnessDefaults => div()
+                .flex()
+                .flex_col()
+                .gap(px(18.))
+                .child(self.install_jev.clone())
+                .child(self.defaults_editor(cx))
+                .into_any_element(),
             SettingsSection::Security => div()
                 .flex()
                 .flex_col()

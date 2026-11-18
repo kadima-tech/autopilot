@@ -66,14 +66,6 @@ pub struct ShowView {
     pub view: String,
 }
 
-/// Development harness: which voice surface to open for a screenshot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VoiceShot {
-    Popover,
-    /// Settings on the Voice section; `--capture` captures that window.
-    Settings,
-}
-
 pub struct Options {
     pub api: String,
     pub token: Option<String>,
@@ -83,8 +75,11 @@ pub struct Options {
     pub capture: Option<(PathBuf, Duration, bool)>,
     /// Development harness: start with the allowance popover open.
     pub open_usage: bool,
-    /// Development harness: start with a voice surface open.
-    pub open_voice: Option<VoiceShot>,
+    /// Development harness: start with the voice popover open.
+    pub open_voice: bool,
+    /// Development harness: start with Settings open on this section;
+    /// `--capture` captures that window.
+    pub open_settings: Option<String>,
     pub show_changes: Option<bool>,
     pub state: Option<PathBuf>,
     pub screen: Option<ViewId>,
@@ -205,7 +200,7 @@ impl AppWindow {
 
         let mut preferences_capture = None;
         match options.capture {
-            Some(capture) if options.open_voice == Some(VoiceShot::Settings) => {
+            Some(capture) if options.open_settings.is_some() => {
                 preferences_capture = Some(capture)
             }
             Some((path, delay, exit)) => harness::capture_after(path, delay, exit, window, cx),

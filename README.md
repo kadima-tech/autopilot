@@ -1028,7 +1028,7 @@ Honest list, so nothing here is mistaken for finished work.
 * **Workers must share the control plane's disk.** Leases hand over worktree paths,
   so only a runtime that can read the API's `DATA_DIR` receives work. A worker on
   another machine can enroll and report its harnesses but is not given leases.
-* **Jev decides two things only.** It picks a model when a task has none (per project, Settings → project → Automatic model routing) and picks the action for a spoken command that needs no reasoning (install-wide key, Settings → Voice → Fast answers; `docs/voice.md`). `routing.decided` is otherwise emitted with a deterministic policy, and every Jev failure falls back visibly.
+* **Jev decides two things only.** It picks a model when a task has none (with the project's own key, Settings → project → Automatic model routing, else the install-wide key) and picks the action for a spoken command that needs no reasoning (the install-wide key; `docs/voice.md`). The install-wide key is set in Settings → Harness defaults → Jev routing key. `routing.decided` is otherwise emitted with a deterministic policy, and every Jev failure falls back visibly.
   The record shape is in place; the classifier is not.
 * **Change-request state is polled.** Mergeability, review blockers and external
   merges are read from the provider every 30s while a workstream has a linked
