@@ -1,3 +1,4 @@
+import type { ProjectTaskDesignSkip } from "@autopilot/contracts";
 import type { Db } from "../db";
 
 type Row = Record<string, any>;
@@ -63,6 +64,17 @@ export async function activeProjectTaskWork(
   };
 }
 
+/** The human skip recorded on a feature ticket, or null when its gate is not skipped. */
+export function designSkipFromRow(row: Row): ProjectTaskDesignSkip | null {
+  if (row.design_skipped_at == null) return null;
+  const at = row.design_skipped_at;
+  return {
+    reason: String(row.design_skip_reason ?? ""),
+    skippedBy: String(row.design_skipped_by ?? ""),
+    skippedAt: at instanceof Date ? at.toISOString() : new Date(at).toISOString(),
+  };
+}
+
 export interface ProjectTaskDesignBlock {
   designTaskId: string;
   designTaskTitle: string;
@@ -84,6 +96,7 @@ export async function projectTaskDesignBlock(
 ): Promise<ProjectTaskDesignBlock | null> {
   if (String(task.kind ?? "feature") === "design") return null;
   if (task.design_spec_version_id != null && String(task.design_spec_version_id).trim()) return null;
+  if (designSkipFromRow(task)) return null;
 
   const design = await db.one<Row>(
     `select * from project_tasks

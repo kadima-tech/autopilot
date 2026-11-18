@@ -245,6 +245,11 @@ create table if not exists project_tasks (
   -- Default-off flag on a feature ticket. Setting it creates/links one design
   -- ticket; clearing it before any design work started removes that ticket.
   needs_design      boolean not null default false,
+  -- A human skipped this feature's design gate: who, when and why. Stored as a
+  -- skip, never as an approval; clearing it restores the block.
+  design_skipped_at timestamptz,
+  design_skipped_by text,
+  design_skip_reason text,
   -- A design ticket points at the feature/implementation ticket it serves.
   design_for_task_id text references project_tasks(id) on delete set null,
   design_intent     text,
@@ -1605,6 +1610,9 @@ export const MIGRATIONS: string[] = [
   `create index if not exists attachments_sha_idx on attachments (sha256)`,
   `alter table project_tasks add column if not exists kind text not null default 'feature'`,
   `alter table project_tasks add column if not exists needs_design boolean not null default false`,
+  `alter table project_tasks add column if not exists design_skipped_at timestamptz`,
+  `alter table project_tasks add column if not exists design_skipped_by text`,
+  `alter table project_tasks add column if not exists design_skip_reason text`,
   `alter table project_tasks add column if not exists design_for_task_id text references project_tasks(id) on delete set null`,
   `alter table project_tasks add column if not exists design_intent text`,
   `alter table project_tasks add column if not exists design_mode text`,

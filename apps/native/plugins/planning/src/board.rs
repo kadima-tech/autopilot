@@ -73,6 +73,11 @@ pub struct BoardState {
     /// The task whose details page is open.
     open: Option<String>,
     runs_expanded: bool,
+    /// The Skip design form on the open task: shown, its reason, and its write.
+    skip_open: bool,
+    skip_busy: bool,
+    skip_error: Option<String>,
+    skip_reason: Entity<TextInput>,
     /// The New task dialog, while it is open.
     new_task: Option<(Entity<NewTaskDialog>, Subscription)>,
     /// Each column's virtualized card list, by status.
@@ -108,6 +113,7 @@ impl BoardState {
             cx.subscribe(input, |this, _, _: &InputEvent, cx| this.save_owner(cx))
                 .detach();
         }
+        let skip_reason = field("Why this ticket does not need a design pass", cx);
         Self {
             filters: BoardFilters::default(),
             search,
@@ -134,6 +140,10 @@ impl BoardState {
             focused: None,
             open: None,
             runs_expanded: false,
+            skip_open: false,
+            skip_busy: false,
+            skip_error: None,
+            skip_reason,
             new_task: None,
             lists: RefCell::default(),
         }

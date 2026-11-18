@@ -11,9 +11,14 @@ import {
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { pinnedSpecMarker } from "./design-handoff";
+import { projectTaskDesignBlock } from "./project-task-start";
 import { newId } from "./ids";
 
 type Row = Record<string, any>;
+
+/** Column resets that drop a recorded design skip. */
+const CLEAR_DESIGN_SKIP_SQL =
+  "design_skipped_at = null, design_skipped_by = null, design_skip_reason = null";
 
 const EMPTY_CONTEXT: DesignContext = {
   route: "",
@@ -401,7 +406,7 @@ export async function clearDesignTicket(db: Db, featureTaskId: string): Promise<
   if (!feature) return { ok: false, error: "Unknown feature ticket" };
   const design = await findDesignTicketForFeature(db, featureTaskId);
   if (!design) {
-    await db.rows(`update project_tasks set needs_design = false, updated_at = now() where id = $1`, [
+    await db.rows(`update project_tasks set needs_design = false, ${CLEAR_DESIGN_SKIP_SQL}, updated_at = now() where id = $1`, [
       featureTaskId,
     ]);
     return { ok: true, removed: false };
@@ -419,7 +424,7 @@ export async function clearDesignTicket(db: Db, featureTaskId: string): Promise<
       featureTaskId,
     ]);
     await tx.rows(`delete from project_tasks where id = $1`, [String(design.id)]);
-    await tx.rows(`update project_tasks set needs_design = false, updated_at = now() where id = $1`, [
+    await tx.rows(`update project_tasks set needs_design = false, ${CLEAR_DESIGN_SKIP_SQL}, updated_at = now() where id = $1`, [
       featureTaskId,
     ]);
   });
@@ -643,4 +648,52 @@ export async function ensureLegacyDesignReviewsMigrated(db: Db): Promise<void> {
       where r.project_task_id is null or t.kind is null or t.kind <> 'design'`,
   );
   if (Number(row?.n ?? 0) > 0) await migrateLegacyDesignReviews(db);
+}
+
+export type DesignSkipResult = { ok: true } | { ok: false; error: string };
+
+/**
+ * Skip one ticket's design gate on a human's say-so.
+ *
+ * Only a feature that is actually blocked can be skipped, so an approved or
+ * pinned design is never overwritten by a skip. The design ticket and review
+ * stay as they are; the skip is stored apart from them, as a skip.
+ */
+export async function skipDesignGate(
+  db: Db,
+  input: { taskId: string; reason: string },
+  actorId: string,
+): Promise<DesignSkipResult> {
+  const task = await db.one<Row>(`select * from project_tasks where id = $1`, [input.taskId]);
+  if (!task) return { ok: false, error: "Unknown planning task" };
+  const reason = input.reason.trim();
+  if (!reason) return { ok: false, error: "Say why the design pass is being skipped." };
+  if (task.design_skipped_at != null) return { ok: false, error: "The design pass is already skipped." };
+  if (!(await projectTaskDesignBlock(db, task))) {
+    return { ok: false, error: "This ticket is not blocked by design, so there is nothing to skip." };
+  }
+  await db.rows(
+    `update project_tasks
+        set design_skipped_at = now(), design_skipped_by = $2, design_skip_reason = $3, updated_at = now()
+      where id = $1`,
+    [input.taskId, actorId, reason],
+  );
+  return { ok: true };
+}
+
+/** Turn the design pass back on: the skip is dropped and exactly one design ticket is linked. */
+export async function reenableDesignGate(db: Db, taskId: string): Promise<DesignSkipResult> {
+  const task = await db.one<Row>(`select * from project_tasks where id = $1`, [taskId]);
+  if (!task) return { ok: false, error: "Unknown planning task" };
+  if (task.design_skipped_at == null) return { ok: false, error: "The design pass is not skipped." };
+  await db.rows(`update project_tasks set ${CLEAR_DESIGN_SKIP_SQL}, updated_at = now() where id = $1`, [taskId]);
+  const ensured = await ensureDesignTicket(db, { featureTaskId: taskId, title: `Design: ${String(task.title).trim()}` });
+  if (!ensured.ok) {
+    await db.rows(
+      `update project_tasks set design_skipped_at = $2, design_skipped_by = $3, design_skip_reason = $4 where id = $1`,
+      [taskId, task.design_skipped_at, task.design_skipped_by, task.design_skip_reason],
+    );
+    return { ok: false, error: ensured.error ?? "The design ticket could not be linked." };
+  }
+  return { ok: true };
 }

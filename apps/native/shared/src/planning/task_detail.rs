@@ -392,6 +392,19 @@ mod tests {
     }
 
     #[test]
+    fn a_skipped_design_gate_no_longer_blocks_moving_forward() {
+        let mut t = task("planned");
+        t.design_skip = Some(crate::design::TaskDesignSkip {
+            reason: "Copy only".into(),
+            ..Default::default()
+        });
+        let d = task_detail(&t);
+        assert!(d.blockers.is_empty());
+        let forward = d.actions.iter().find(|a| a.key == "forward").unwrap();
+        assert!(forward.unavailable.is_none());
+    }
+
+    #[test]
     fn a_design_block_names_the_gate_and_disables_moving_forward() {
         let mut t = task("planned");
         t.design_block = Some(TaskDesignBlock {

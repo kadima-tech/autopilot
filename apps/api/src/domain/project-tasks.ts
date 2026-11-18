@@ -29,6 +29,7 @@ import {
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { normalizeDesignIntent, normalizeDesignMode, ensureLegacyDesignReviewsMigrated } from "./design-tickets";
+import { designSkipFromRow } from "./project-task-start";
 import { trackerDriver, trackerLabels } from "./trackers";
 import { getProjectTaskOriginNote } from "./project-notes";
 import { loadProjectIntegrationView } from "./project-integrations";
@@ -443,6 +444,8 @@ function designBlockFor(
   if (String(feature.kind ?? "feature") === "design") return null;
   if (String(ticket.status) === "cancelled") return null;
   if (designApproved(review)) return null;
+  // A skip lifts the block but is not an approval: designApproved is untouched.
+  if (designSkipFromRow(feature)) return null;
   return {
     designTaskId: String(ticket.id),
     designTaskTitle: String(ticket.title),
@@ -518,6 +521,7 @@ function mapTask(
     designForTaskTitle: feature ? String(feature.title) : null,
     designTicket: designTicketLink(designMeta, designTicket),
     designBlock: designBlockFor(designMeta, row, designTicket, featureReview),
+    designSkip: String(row.kind ?? "feature") === "design" ? null : designSkipFromRow(row),
     // Display state only. A local ticket can never be ignored, so a stray flag
     // on one is not surfaced and the board keeps it visible.
     ignored: Boolean(row.external_source) && row.ignored_at != null,
