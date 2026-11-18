@@ -133,6 +133,8 @@ pub struct PreparedRotation {
     pub credentials: Vec<RotatedCredential>,
     /// Broker refresh tokens, re-encrypted under the same new key.
     pub broker_accounts: Vec<RotatedCredential>,
+    /// Environment access credentials, re-encrypted under the same new key.
+    pub access_grants: Vec<RotatedCredential>,
 }
 
 /// Re-encrypt every credential under a fresh vault key and re-wrap it for every
@@ -142,6 +144,7 @@ pub fn prepare_vault_rotation(
     recovery_key: &str,
     credentials: &[CredentialToRotate],
     broker_accounts: &[CredentialToRotate],
+    access_grants: &[CredentialToRotate],
     recipients: &[RotationRecipient],
 ) -> Result<PreparedRotation, String> {
     let new_vault_key = create_vault_key()?;
@@ -156,32 +159,29 @@ pub fn prepare_vault_rotation(
             envelope,
         });
     }
-    let mut rotated = Vec::with_capacity(credentials.len());
-    for credential in credentials {
-        let mut plaintext = decrypt_harness_credential(old_vault_key, &credential.ciphertext)?;
-        let ciphertext = encrypt_harness_credential(&new_vault_key, &plaintext, None);
-        plaintext.zeroize();
-        rotated.push(RotatedCredential {
-            id: credential.id.clone(),
-            ciphertext: ciphertext?,
-        });
-    }
-    let mut rotated_broker = Vec::with_capacity(broker_accounts.len());
-    for account in broker_accounts {
-        let mut plaintext = decrypt_harness_credential(old_vault_key, &account.ciphertext)?;
-        let ciphertext = encrypt_harness_credential(&new_vault_key, &plaintext, None);
-        plaintext.zeroize();
-        rotated_broker.push(RotatedCredential {
-            id: account.id.clone(),
-            ciphertext: ciphertext?,
-        });
-    }
+    let reencrypt = |list: &[CredentialToRotate]| -> Result<Vec<RotatedCredential>, String> {
+        let mut rotated = Vec::with_capacity(list.len());
+        for credential in list {
+            let mut plaintext = decrypt_harness_credential(old_vault_key, &credential.ciphertext)?;
+            let ciphertext = encrypt_harness_credential(&new_vault_key, &plaintext, None);
+            plaintext.zeroize();
+            rotated.push(RotatedCredential {
+                id: credential.id.clone(),
+                ciphertext: ciphertext?,
+            });
+        }
+        Ok(rotated)
+    };
+    let rotated = reencrypt(credentials)?;
+    let rotated_broker = reencrypt(broker_accounts)?;
+    let rotated_grants = reencrypt(access_grants)?;
     Ok(PreparedRotation {
         vault_key: new_vault_key,
         recovery_wrap,
         recipients: sealed,
         credentials: rotated,
         broker_accounts: rotated_broker,
+        access_grants: rotated_grants,
     })
 }
 
@@ -304,6 +304,10 @@ mod tests {
                 id: "br_1".into(),
                 ciphertext: v.credential.envelope.clone(),
             }],
+            &[CredentialToRotate {
+                id: "gnt_1".into(),
+                ciphertext: v.credential.envelope.clone(),
+            }],
             &[RotationRecipient {
                 kind: VaultRecipientKind::Runtime,
                 id: "rt_a".into(),
@@ -316,6 +320,7 @@ mod tests {
         assert_ne!(prepared.vault_key, v.vault_key);
         assert_eq!(prepared.credentials.len(), 1);
         assert_eq!(prepared.broker_accounts.len(), 1);
+        assert_eq!(prepared.access_grants.len(), 1);
         assert_eq!(prepared.recipients.len(), 1);
 
         // The remaining device opens the new key and reads the new ciphertext.
@@ -329,6 +334,10 @@ mod tests {
         );
         assert_eq!(
             decrypt_harness_credential(&opened, &prepared.broker_accounts[0].ciphertext).unwrap(),
+            v.credential.plaintext
+        );
+        assert_eq!(
+            decrypt_harness_credential(&opened, &prepared.access_grants[0].ciphertext).unwrap(),
             v.credential.plaintext
         );
 
@@ -355,6 +364,7 @@ mod tests {
                 id: "cred_1".into(),
                 ciphertext: broken,
             }],
+            &[],
             &[],
             &[],
         );

@@ -1767,6 +1767,7 @@ impl ApiClient {
         recipients: &[VaultRecipient],
         credentials: &[RotatedCredential],
         broker_accounts: &[RotatedCredential],
+        access_grants: &[RotatedCredential],
     ) -> ApiResult<VaultView> {
         #[derive(Deserialize)]
         struct Body {
@@ -1779,6 +1780,7 @@ impl ApiClient {
                 "recipients": recipients,
                 "credentials": credentials,
                 "brokerAccounts": broker_accounts,
+                "accessGrants": access_grants,
             }),
         )
         .map(|body| body.vault)

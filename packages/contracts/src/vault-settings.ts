@@ -133,6 +133,11 @@ export interface VaultRotationView {
     displayName: string;
     ciphertext: CredentialCiphertext;
   }>;
+  /** Environment access credentials under the same vault key; re-encrypted in the same rotation. */
+  accessGrants: Array<{
+    id: string;
+    ciphertext: CredentialCiphertext;
+  }>;
   recipients: Array<{
     kind: "runtime" | "device";
     id: string;
@@ -164,4 +169,6 @@ export interface VaultRotationInput {
   credentials: RotatedCredential[];
   /** Refreshed ciphertext for every live broker account, keyed by account id. */
   brokerAccounts?: RotatedCredential[];
+  /** Refreshed ciphertext for every stored environment access credential, keyed by grant id. */
+  accessGrants?: RotatedCredential[];
 }

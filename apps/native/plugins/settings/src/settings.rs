@@ -555,11 +555,20 @@ impl SettingsScreen {
                         ciphertext: account.ciphertext.clone(),
                     })
                     .collect();
+                let access_credentials: Vec<CredentialToRotate> = rotation
+                    .access_grants
+                    .iter()
+                    .map(|grant| CredentialToRotate {
+                        id: grant.id.clone(),
+                        ciphertext: grant.ciphertext.clone(),
+                    })
+                    .collect();
                 let prepared = prepare_vault_rotation(
                     &state.vault_key,
                     &state.recovery_key,
                     &credentials,
                     &broker_credentials,
+                    &access_credentials,
                     &targets,
                 )
                 .map_err(ApiError::Local)?;
@@ -568,6 +577,7 @@ impl SettingsScreen {
                     &prepared.recipients,
                     &prepared.credentials,
                     &prepared.broker_accounts,
+                    &prepared.access_grants,
                 )?;
                 // Rotation clears the broker's sealed copy. Re-seal the new key
                 // so existing accounts keep minting; if there are no accounts,

@@ -34,6 +34,7 @@ import { toIso } from "../db";
 import { newId } from "./ids";
 import { recordAudit } from "./settings-audit";
 import { applyBrokerRotation, listBrokerRotationSecrets } from "./credential-broker";
+import { applyAccessGrantRotation, listAccessGrantRotationSecrets } from "./access-grant-store";
 import { INSTALL_VAULT_ID } from "./vault-constants";
 
 export { INSTALL_VAULT_ID } from "./vault-constants";
@@ -406,7 +407,13 @@ export async function listRotationCredentials(db: Db): Promise<VaultRotationCred
  */
 export async function rotateVault(
   db: Db,
-  input: { recoveryWrap: unknown; recipients: unknown; credentials: unknown; brokerAccounts?: unknown },
+  input: {
+    recoveryWrap: unknown;
+    recipients: unknown;
+    credentials: unknown;
+    brokerAccounts?: unknown;
+    accessGrants?: unknown;
+  },
 ): Promise<CredentialResult<{ vault: VaultView }>> {
   if (!isRecoveryWrap(input.recoveryWrap)) {
     return { ok: false, error: "the recovery wrap must be the app's new vault-key ciphertext" };
@@ -481,6 +488,33 @@ export async function rotateVault(
     };
   }
 
+  // Environment access credentials live under the same vault key. Like the
+  // broker's, the replacement set must cover every stored one exactly.
+  const grantSecrets = await listAccessGrantRotationSecrets(db);
+  const grantExpected = new Set(grantSecrets.map((secret) => secret.id));
+  if (!Array.isArray(input.accessGrants) && grantExpected.size > 0) {
+    return { ok: false, error: "the vault rotation is missing the environment access credentials" };
+  }
+  const grantReplacements = new Map<string, RotatedCredential>();
+  for (const candidate of Array.isArray(input.accessGrants) ? input.accessGrants : []) {
+    const row = (candidate && typeof candidate === "object" ? candidate : {}) as Partial<RotatedCredential>;
+    const id = typeof row.id === "string" ? row.id.trim() : "";
+    if (!id) return { ok: false, error: "a rotated environment access credential has no id" };
+    if (grantReplacements.has(id)) return { ok: false, error: `duplicate rotated environment access credential ${id}` };
+    if (!grantExpected.has(id)) return { ok: false, error: `unknown environment access credential ${id}` };
+    if (!isCredentialCiphertext(row.ciphertext)) {
+      return { ok: false, error: `rotated environment access credential ${id} is not a valid ciphertext envelope` };
+    }
+    grantReplacements.set(id, { id, ciphertext: row.ciphertext });
+  }
+  const missingGrants = [...grantExpected].filter((id) => !grantReplacements.has(id));
+  if (missingGrants.length > 0) {
+    return {
+      ok: false,
+      error: `the vault rotation is missing environment access credential${missingGrants.length === 1 ? "" : "s"} ${missingGrants.join(", ")}`,
+    };
+  }
+
   await db.tx(async (inner) => {
     await inner.rows(
       `insert into credential_vaults (id, recovery_wrap)
@@ -496,6 +530,7 @@ export async function rotateVault(
       );
     }
     await applyBrokerRotation(inner, [...brokerReplacements.values()]);
+    await applyAccessGrantRotation(inner, [...grantReplacements.values()]);
     await recordAudit(inner, {
       action: "vault.rotate",
       subjectKind: "vault",
@@ -505,6 +540,7 @@ export async function rotateVault(
         credentials: replacements.size,
         recipients: checked.recipients.length,
         brokerAccounts: brokerReplacements.size,
+        accessGrants: grantReplacements.size,
       },
     });
   });
@@ -580,6 +616,38 @@ export async function credentialProbesForRuntime(
 }
 
 /**
+ * Why this runtime cannot open vault credentials, or null when it can.
+ *
+ * Delivery of any vault entry (a harness credential, an environment grant) to
+ * a run goes through this one gate: an approved runtime whose current key the
+ * vault key is wrapped for.
+ */
+export async function runtimeCannotOpenVault(
+  db: Db,
+  runtimeId: string,
+  vaultId: string = INSTALL_VAULT_ID,
+): Promise<string | null> {
+  const runtime = await db.one<Row>(
+    `select id, approval_state, fingerprint from runtimes where id = $1`,
+    [runtimeId],
+  );
+  if (!runtime || runtime.approval_state !== "approved" || !runtime.fingerprint) {
+    return `runtime ${runtimeId} is not approved to receive credentials`;
+  }
+  const wrapped = await db.one<Row>(
+    `select 1 as present from credential_vault_recipients
+      where vault_id = $1 and recipient_kind = 'runtime' and recipient_id = $2
+        and recipient_fingerprint = $3
+      limit 1`,
+    [vaultId, runtimeId, runtime.fingerprint],
+  );
+  if (!wrapped) {
+    return `the vault key is not wrapped for runtime ${runtimeId}; approve it and rewrap the vault before it can run this credential`;
+  }
+  return null;
+}
+
+/**
  * Resolve one profile's credential for a lease, or explain why it cannot be
  * delivered. A profile without a credential is a success with `null`.
  */
@@ -599,26 +667,8 @@ export async function leaseCredentialFor(
   if (!isCredentialCiphertext(row.ciphertext)) {
     return { ok: false, error: `the credential attached to profile ${profileId} is not a valid ciphertext envelope` };
   }
-  const runtime = await db.one<Row>(
-    `select id, approval_state, fingerprint from runtimes where id = $1`,
-    [runtimeId],
-  );
-  if (!runtime || runtime.approval_state !== "approved" || !runtime.fingerprint) {
-    return { ok: false, error: `runtime ${runtimeId} is not approved to receive credentials` };
-  }
-  const wrapped = await db.one<Row>(
-    `select 1 as present from credential_vault_recipients
-      where vault_id = $1 and recipient_kind = 'runtime' and recipient_id = $2
-        and recipient_fingerprint = $3
-      limit 1`,
-    [row.vault_id, runtimeId, runtime.fingerprint],
-  );
-  if (!wrapped) {
-    return {
-      ok: false,
-      error: `the vault key is not wrapped for runtime ${runtimeId}; approve it and rewrap the vault before it can run this credential`,
-    };
-  }
+  const denied = await runtimeCannotOpenVault(db, runtimeId, row.vault_id);
+  if (denied) return { ok: false, error: denied };
   // The value is copied into the lease above, so a later rotation cannot change
   // an in-flight run. Record that this stored credential was actually used; a
   // timestamp is the only thing Settings adds, never the value.

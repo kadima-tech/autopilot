@@ -46,6 +46,18 @@ import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/c
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { AppUpdater } from "./app-update";
+import { isAccessApprovalAction } from "@autopilot/contracts";
+import {
+  authorizeWrite,
+  completeWrite,
+  precheckAccessApproval,
+  proposeAccess,
+  readAccess,
+  requestWrite,
+  resolveAccessApproval,
+  writeStatus,
+  type AccessRun,
+} from "./access-grants";
 import { effectiveConfiguration, loadHarnessFallbackOrder, saveAppSettings } from "./app-settings";
 import { configuredAccounts } from "./accounts";
 import {
@@ -161,6 +173,11 @@ import type { EventStore } from "./store";
 import { listProjectViews, loadProjectView, parseImportedSession, projectStageFrom } from "./views";
 import type { EnvironmentService } from "./environments";
 import type { PluginRuntime } from "../plugins/runtime";
+
+/** An access tool's result: a failure also names the exact step the user owes, when it stopped for them. */
+export interface AccessToolResult extends CommandResult {
+  needsYou?: string;
+}
 
 export interface CommandResult {
   ok: boolean;
@@ -864,6 +881,7 @@ export class CommandService {
             recipients: input.payload.recipients,
             credentials: input.payload.credentials,
             brokerAccounts: input.payload.brokerAccounts,
+            accessGrants: input.payload.accessGrants,
           });
           if (rotated.ok) void this.hub?.pushVault().catch(() => undefined);
           return rotated.ok
@@ -992,6 +1010,47 @@ export class CommandService {
       "worker",
     );
     return { ok: true, result: { decision: "pending" satisfies ToolApprovalDecision, approvalId } };
+  }
+
+  /**
+   * The agent's tools for an external environment: propose an identity, read
+   * through a retained grant, and ask to write. The credential is delivered
+   * only by `read`, and only to the runtime holding this run's lease.
+   */
+  async accessTool(input: { token?: string; op: string; body: Record<string, unknown> }): Promise<AccessToolResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished");
+    if (!access.ok) return access;
+    const { lease, run, ws } = access;
+    const accessRun: AccessRun = {
+      workstreamId: String(ws.id),
+      runId: String(run.id),
+      taskId: run.task_id ? String(run.task_id) : null,
+      projectId: String(ws.project_id),
+      runtimeId: lease.runtime_id ? String(lease.runtime_id) : null,
+    };
+    const ctx = { db: this.db, store: this.store };
+    const { body } = input;
+    const wrap = (result: { ok: boolean; error?: string; needsYou?: string } & Record<string, unknown>): AccessToolResult => {
+      if (!result.ok) return { ok: false, error: result.error, needsYou: result.needsYou };
+      const { ok: _ok, ...rest } = result;
+      return { ok: true, result: rest };
+    };
+    switch (input.op) {
+      case "propose":
+        return wrap(await proposeAccess(ctx, accessRun, body as never));
+      case "read":
+        return wrap(await readAccess(ctx, accessRun, body));
+      case "write":
+        return wrap(await requestWrite(ctx, accessRun, body));
+      case "write-status":
+        return wrap(await writeStatus(ctx, accessRun, String(body.approvalId ?? "")));
+      case "write-authorize":
+        return wrap(await authorizeWrite(ctx, accessRun, String(body.approvalId ?? "")));
+      case "write-complete":
+        return wrap(await completeWrite(ctx, accessRun, String(body.approvalId ?? ""), body.result));
+      default:
+        return { ok: false, error: `Unknown access operation: ${input.op}` };
+    }
   }
 
   /** The decision on a tool approval, for the harness hook that is waiting on it. */
@@ -2550,6 +2609,15 @@ export class CommandService {
       );
     }
 
+    // Identity and write approvals (and their follow-ups) belong to the access
+    // module. They are never released by auto-approve or a remembered rule.
+    const accessCtx = { db: this.db, store: this.store };
+    const accessAction = isAccessApprovalAction(approval.action);
+    if (accessAction) {
+      const checked = await precheckAccessApproval(accessCtx, approval, decision);
+      if (!checked.ok) return { ok: false, error: checked.error };
+    }
+
     // Only execution approvals own a run. Other approval scopes record their
     // decision here without queueing or cancelling unrelated work.
     const gatesRun = approvalGatesRun(approval.action);
@@ -2594,6 +2662,7 @@ export class CommandService {
     }
 
     await this.store.append(approval.workstream_id, events, actorId);
+    if (accessAction) await resolveAccessApproval(accessCtx, approval, decision, actorId);
     return { ok: true };
   }
 

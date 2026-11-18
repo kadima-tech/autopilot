@@ -67,6 +67,8 @@ insert into credential_vault_recipients (vault_id, recipient_kind, recipient_id,
   ('vault_install', 'runtime', 'rt_local', 'rtfp-0000-0000-0000-0000-0000', '{"v": 1, "alg": "x"}');
 insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext) values
   ('cred_1', 'hp_1', 'claude', 'claude_code_oauth_token', 'vault_install', '{"v": 1, "alg": "x"}');
+insert into access_grants (id, project_id, environment, environment_key, kind, identity, state, vault_id, ciphertext)
+  values ('gnt_1', 'proj_1', 'Org / app / Production', 'org-app-production', 'cloud project', 'agent-app-production', 'ready', 'vault_install', '{"v": 1, "alg": "x"}'::jsonb);
 insert into broker_accounts (id, harness_id, display_name, account_id, vault_id, ciphertext, token_endpoint, client_id)
   values ('bracct_1', 'codex', 'Work', 'acct_1', 'vault_install', '{"v": 1}'::jsonb, 'https://auth.openai.com/oauth/token', 'client');
 insert into broker_refresh_leases (account_id, owner_id, generation, expires_at)

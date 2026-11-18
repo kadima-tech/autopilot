@@ -334,6 +334,13 @@ impl Default for ChatWidgetData {
     }
 }
 
+/// The text of an approval's two buttons; `decline` is `None` when it has none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalLabels {
+    pub approve: String,
+    pub decline: Option<String>,
+}
+
 impl ChatWidgetData {
     /// A string field of the widget's data, `""` when absent.
     pub fn text(&self, key: &str) -> String {
@@ -357,6 +364,46 @@ impl ChatWidgetData {
             .or_else(|| rule.strip_prefix("tool:"))
             .unwrap_or(rule);
         (!label.is_empty()).then(|| label.to_owned())
+    }
+
+    /// The labels of an approval's two actions. An approval that names its own
+    /// (`scope.approveLabel`, e.g. an environment identity or a single write)
+    /// shows them; its decline is hidden when `scope.declineLabel` is null, as
+    /// on a needs-you follow-up that has one action only.
+    pub fn approval_labels(&self) -> ApprovalLabels {
+        let scope = self.data.get("scope");
+        let named = |key: &str| scope.and_then(|scope| scope.get(key));
+        let approve = de::text(named("approveLabel"));
+        let decline = match named("declineLabel") {
+            Some(Value::Null) => None,
+            other => Some(de::text(other)).filter(|label| !label.is_empty()),
+        };
+        ApprovalLabels {
+            approve: if approve.is_empty() {
+                "Approve".to_owned()
+            } else {
+                approve
+            },
+            decline: if self
+                .data
+                .get("scope")
+                .is_some_and(|scope| scope.get("approveLabel").is_some())
+            {
+                decline
+            } else {
+                Some(decline.unwrap_or_else(|| "Deny".to_owned()))
+            },
+        }
+    }
+
+    /// An approval no auto-approve setting can decide (`scope.alwaysAsk`).
+    pub fn always_asks(&self) -> bool {
+        matches!(
+            self.data
+                .get("scope")
+                .and_then(|scope| scope.get("alwaysAsk")),
+            Some(Value::Bool(true))
+        )
     }
 
     /// A harness asking before a tool call: the approval that "Always allow"
@@ -529,6 +576,45 @@ mod tests {
             data(json!({ "action": "execute", "scope": { "rule": "bash:ls" } }))
                 .always_allow_label(),
             None
+        );
+    }
+
+    #[test]
+    fn an_approval_names_its_own_actions_and_says_when_it_always_asks() {
+        let data = |value| ChatWidgetData {
+            kind: WidgetKind::Approval,
+            data: value,
+        };
+        let plain = data(json!({ "action": "execute" }));
+        assert_eq!(
+            plain.approval_labels(),
+            ApprovalLabels {
+                approve: "Approve".into(),
+                decline: Some("Deny".into())
+            }
+        );
+        assert!(!plain.always_asks());
+
+        let write = data(json!({ "scope": {
+            "approveLabel": "Approve one write", "declineLabel": "Decline write", "alwaysAsk": true
+        } }));
+        assert_eq!(
+            write.approval_labels(),
+            ApprovalLabels {
+                approve: "Approve one write".into(),
+                decline: Some("Decline write".into())
+            }
+        );
+        assert!(write.always_asks());
+
+        let followup =
+            data(json!({ "scope": { "approveLabel": "Verify setup", "declineLabel": null } }));
+        assert_eq!(
+            followup.approval_labels(),
+            ApprovalLabels {
+                approve: "Verify setup".into(),
+                decline: None
+            }
         );
     }
 

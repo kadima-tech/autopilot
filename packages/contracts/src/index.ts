@@ -21,6 +21,7 @@ import {
 } from "./environments";
 export * from "./routing";
 export * from "./tool-approval";
+export * from "./access-grants";
 import { VisualEvidence } from "./visual-evidence";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
 import type { AccountState } from "./accounts";
@@ -1158,6 +1159,17 @@ export const CommandPayloads = {
         }),
       )
       .max(100)
+      .optional(),
+    // Ciphertexts of environment access credentials. Required when one is
+    // stored, so a vault rotation cannot silently strand an agent's access.
+    accessGrants: z
+      .array(
+        z.object({
+          id: Id,
+          ciphertext: CredentialCiphertextSchema,
+        }),
+      )
+      .max(200)
       .optional(),
   }),
   /** Register this native app as a trusted client device (idempotent by key). */

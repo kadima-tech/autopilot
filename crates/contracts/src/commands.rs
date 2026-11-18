@@ -272,6 +272,9 @@ pub struct HarnessVaultRotate {
     /// Required when a live broker account exists.
     #[contract(max = 100)]
     pub broker_accounts: Option<Vec<RotatedCiphertext>>,
+    /// Required when an environment access credential is stored.
+    #[contract(max = 200)]
+    pub access_grants: Option<Vec<RotatedCiphertext>>,
 }
 
 /// Register this native app as a trusted client device (idempotent by key).
