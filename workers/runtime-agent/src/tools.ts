@@ -385,8 +385,31 @@ export function toolchainPath(base: string = process.env.PATH ?? "", home: strin
   return [...present, ...candidates].join(path.delimiter);
 }
 
+/**
+ * Where an agent installs a missing runtime or compiler: one directory per
+ * project, so nothing is installed system-wide and nothing needs setting up on
+ * the worker by hand. Its `bin` directories are on PATH (after the worker's own
+ * tools, which win), and the rustup/cargo homes point at it only when the agent
+ * sets them for an install, so an existing user toolchain is left alone.
+ */
+async function toolchainEnv(ctx: AdapterContext): Promise<{ home: string; path: string }> {
+  // Shared by every run of the repository and kept out of the worktree, so
+  // installs are never committed and the next run reuses them.
+  let home = path.join(ctx.worktree, ".autopilot", "toolchains");
+  if (ctx.workspaceKind !== "scratch") {
+    const raw = (await run("git", ["rev-parse", "--git-common-dir"], { cwd: ctx.worktree })).stdout.trim();
+    home = path.join(path.isAbsolute(raw) ? raw : path.resolve(ctx.worktree, raw), "autopilot", "toolchains");
+  }
+  const bins = [path.join(home, "bin"), path.join(home, "cargo", "bin")];
+  await Promise.all(bins.map((dir) => mkdir(dir, { recursive: true })));
+  return { home, path: [toolchainPath(), ...bins].join(path.delimiter) };
+}
+
 export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, string>> {
-  if (!ctx.tools) return { PATH: toolchainPath() };
+  const toolchain = await toolchainEnv(ctx).catch(() => null);
+  const toolchainVars: Record<string, string> = toolchain ? { AUTOPILOT_TOOLCHAIN_HOME: toolchain.home } : {};
+  const basePath = toolchain?.path ?? toolchainPath();
+  if (!ctx.tools) return { PATH: basePath, ...toolchainVars };
   const grants: Record<string, string> = Object.fromEntries((ctx.toolGrants ?? []).map((grant) => [grant.id, grant.url]));
   const gitDir = ctx.workspaceKind === "scratch"
     ? path.join(ctx.worktree, ".autopilot")
@@ -409,7 +432,8 @@ export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, 
   });
 
   return {
-    PATH: `${binDir}${path.delimiter}${toolchainPath()}`,
+    PATH: `${binDir}${path.delimiter}${basePath}`,
+    ...toolchainVars,
     AUTOPILOT_TOOL_URL: grants["pr.open"] ?? "",
     AUTOPILOT_IMAGE_URL: grants["image.add"] ?? "",
     AUTOPILOT_MEMORY_URL: grants["memory.propose"] ?? "",

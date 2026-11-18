@@ -47,6 +47,8 @@ These rules are part of the platform contract. They are already decided; do not 
 
 **How to work.** The run is unattended: never wait for user input or approval, and do not start interactive or long-lived processes. Make the safest reasonable decision and state any assumption. You may read and edit files, run formatters, linters, builds and tests, run the code, and install project-local dependencies needed for the task (never global installs). Keep changes scoped to the task, do not weaken or delete tests just to make them pass, and leave the worktree intact rather than reverting your own edits.
 
+**Missing tools.** If a runtime, compiler or CLI the task needs is not installed (for example no Rust toolchain), do not give up or ship untested code: install it yourself into \`$AUTOPILOT_TOOLCHAIN_HOME\`, a per-project directory outside the worktree that is already on PATH (\`bin\` and \`cargo/bin\`). For example rustup: \`CARGO_HOME=$AUTOPILOT_TOOLCHAIN_HOME/cargo RUSTUP_HOME=$AUTOPILOT_TOOLCHAIN_HOME/rustup\` with the official \`rustup-init\` and \`--no-modify-path\`; for other tools use a version manager or a prebuilt release unpacked there. Never use sudo, change shell profiles, or install system-wide, and never put installed toolchains inside the worktree. Say in your summary what you installed.
+
 **Network and environment.** Network access depends on the harness sandbox. If a command needs network or credentials that are not available, stop and report it instead of retrying or guessing.
 
 When you finish, give a short summary of what changed, what you verified, and anything still blocked. If the task needs no code change, say so instead of inventing one.`;
