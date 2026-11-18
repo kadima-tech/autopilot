@@ -3,7 +3,7 @@ import { runDsh } from "./adapter";
 import { num, recordOf, text } from "../../workers/runtime-agent/src/util/json";
 import { arrayOf, bool, emptyUsage, fetchUsageJson, usageError } from "../../workers/runtime-agent/src/harness-modules/usage-kit";
 import { emptyHarnessModelCatalog, parseProviderModels, type ModelProbeDeps } from "../../workers/runtime-agent/src/harness-modules/model-kit";
-import type { WorkerHarnessModule } from "../../workers/runtime-agent/src/harness-modules/types";
+import type { UsageCredential, WorkerHarnessModule } from "../../workers/runtime-agent/src/harness-modules/types";
 
 /** DeepSeek Harness: the API key's balance and model list. */
 
@@ -51,8 +51,8 @@ export function parseDeepSeekBalance(payload: unknown): HarnessUsage {
   };
 }
 
-export async function probeDeepSeekUsage(): Promise<HarnessUsage> {
-  const key = process.env.DEEPSEEK_API_KEY?.trim();
+export async function probeDeepSeekUsage(apiKey?: string): Promise<HarnessUsage> {
+  const key = (apiKey ?? process.env.DEEPSEEK_API_KEY)?.trim();
   if (!key) {
     return emptyUsage("DEEPSEEK_API_KEY is not set, so the API balance cannot be read.");
   }
@@ -100,6 +100,9 @@ export const dshModule: WorkerHarnessModule = {
     instance.id.endsWith(API_INSTANCE)
       ? probeDeepSeekUsage()
       : Promise.resolve(emptyUsage("No usage source for this harness yet.")),
+  // A configured account's DeepSeek key has the same balance to read.
+  credentialUsage: (credential: UsageCredential) =>
+    credential.kind === "deepseek_api_key" ? probeDeepSeekUsage(credential.value) : Promise.resolve(null),
   models: (_harness, _configPath, deps) => probeDeepSeekModels(deps),
   ambientInstance(runtimeId: string): HarnessInstance | null {
     // With no config directory, an API key in the environment is the identity.

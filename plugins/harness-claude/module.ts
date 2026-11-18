@@ -7,9 +7,9 @@ import { claudeAmbientConfigDir, claudeAppStateFile, claudeConfigDir, claudeDefa
 import { num, readJsonFile, recordOf, text } from "../../workers/runtime-agent/src/util/json";
 import { homeDir, samePath } from "../../workers/runtime-agent/src/util/paths";
 import { harnessBinary } from "../../workers/runtime-agent/src/harnesses";
-import { allowanceOf, bool, emptyUsage, fetchUsageJson, percent, percentWindow, usageError } from "../../workers/runtime-agent/src/harness-modules/usage-kit";
+import { allowanceOf, bool, emptyUsage, fetchUsageJson, iso, percent, percentWindow, postForHeaders, usageError } from "../../workers/runtime-agent/src/harness-modules/usage-kit";
 import { dedupe, emptyHarnessModelCatalog, fromId, modelId, parseProviderModels, type ModelProbeDeps } from "../../workers/runtime-agent/src/harness-modules/model-kit";
-import type { WorkerHarnessModule } from "../../workers/runtime-agent/src/harness-modules/types";
+import type { UsageCredential, WorkerHarnessModule } from "../../workers/runtime-agent/src/harness-modules/types";
 
 /** Claude Code: its account, plan usage and model list. */
 
@@ -17,6 +17,11 @@ const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 /** Claude Code's own model-option endpoint (OAuth or API key), not the public `/v1/models`. */
 const CLAUDE_BOOTSTRAP_URL = "https://api.anthropic.com/api/claude_cli/bootstrap";
 const CLAUDE_MODELS_URL = "https://api.anthropic.com/v1/models?limit=100";
+const CLAUDE_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
+/** The cheapest model a subscription token may call, for the rate-limit header probe. */
+const CLAUDE_HEADER_PROBE_MODEL = "claude-haiku-4-5";
+/** The credential kind of a `claude setup-token` token (see the definition). */
+const CLAUDE_OAUTH_TOKEN_KIND = "claude_code_oauth_token";
 
 export function claudePlan(subscription: string | null, tier: string | null): string | null {
   const value = (subscription ?? "").toLowerCase();
@@ -128,16 +133,91 @@ export async function probeClaudeUsage(instance: HarnessInstance): Promise<Harne
     };
   }
 
-  const result = await fetchUsageJson(CLAUDE_USAGE_URL, {
-    Authorization: `Bearer ${credentials.accessToken}`,
-    "anthropic-beta": "oauth-2025-04-20",
-    "anthropic-version": "2023-06-01",
-    Accept: "application/json",
-  });
+  const result = await fetchClaudeUsage(credentials.accessToken);
   if (result.error) {
     return { ...emptyUsage(usageError("Claude", result), "error"), ...base };
   }
   return parseClaudeUsage(result.body, credentials.subscriptionType, credentials.rateLimitTier);
+}
+
+function fetchClaudeUsage(accessToken: string) {
+  return fetchUsageJson(CLAUDE_USAGE_URL, {
+    Authorization: `Bearer ${accessToken}`,
+    "anthropic-beta": "oauth-2025-04-20",
+    "anthropic-version": "2023-06-01",
+    Accept: "application/json",
+  });
+}
+
+/** One unified rate-limit window from the `anthropic-ratelimit-unified-<claim>-*` headers. */
+function headerWindow(headers: Headers, claim: string, key: string, label: string, seconds: number): HarnessUsageWindow | null {
+  const raw = num(headers.get(`anthropic-ratelimit-unified-${claim}-utilization`));
+  if (raw === null) return null;
+  return {
+    key,
+    label,
+    // The header is a fraction of the window.
+    usedPercent: percent(raw * 100),
+    resetsAt: iso(headers.get(`anthropic-ratelimit-unified-${claim}-reset`)),
+    windowSeconds: seconds,
+    remaining: null,
+    limit: null,
+    unit: null,
+  };
+}
+
+/** The plan's windows as the API reports them on every subscription request. */
+export function parseClaudeRateLimitHeaders(headers: Headers): HarnessUsage | null {
+  const windows = [
+    headerWindow(headers, "5h", "five_hour", "5-hour window", 18000),
+    headerWindow(headers, "7d", "seven_day", "Weekly", 604800),
+  ].filter((window): window is HarnessUsageWindow => window !== null);
+  if (windows.length === 0) return null;
+  return {
+    status: "ok",
+    allowance: allowanceOf(windows),
+    subscription: null,
+    plan: null,
+    windows,
+    stale: false,
+    detail: null,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * A `claude setup-token` token may only make inference requests, so the usage
+ * endpoint can refuse it. Every subscription request reports the plan's
+ * windows in its headers, so a one-token request reads them instead.
+ */
+async function probeClaudeRateLimits(accessToken: string): Promise<HarnessUsage | null> {
+  const result = await postForHeaders(
+    CLAUDE_MESSAGES_URL,
+    {
+      Authorization: `Bearer ${accessToken}`,
+      "anthropic-beta": "oauth-2025-04-20",
+      "anthropic-version": "2023-06-01",
+    },
+    {
+      model: CLAUDE_HEADER_PROBE_MODEL,
+      max_tokens: 1,
+      system: "You are Claude Code, Anthropic's official CLI for Claude.",
+      messages: [{ role: "user", content: "." }],
+    },
+  );
+  return result.headers ? parseClaudeRateLimitHeaders(result.headers) : null;
+}
+
+/** The allowance of a configured account's `claude setup-token` token. */
+export async function probeClaudeCredentialUsage(credential: UsageCredential): Promise<HarnessUsage | null> {
+  if (credential.kind !== CLAUDE_OAUTH_TOKEN_KIND) return null;
+  const result = await fetchClaudeUsage(credential.value);
+  if (!result.error) return parseClaudeUsage(result.body, null, null);
+  if (result.status === 401 || result.status === 403) {
+    const fromHeaders = await probeClaudeRateLimits(credential.value);
+    if (fromHeaders) return fromHeaders;
+  }
+  return { ...emptyUsage(usageError("Claude", result), "error"), fetchedAt: new Date().toISOString() };
 }
 
 /** Claude Code starts slower than a one-shot command: it loads its settings before it answers. */
@@ -369,5 +449,6 @@ export const claudeModule: WorkerHarnessModule = {
   },
   account: claudeAccount,
   usage: probeClaudeUsage,
+  credentialUsage: probeClaudeCredentialUsage,
   models: probeClaudeModels,
 };

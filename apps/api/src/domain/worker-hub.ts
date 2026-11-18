@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { PlanningService } from "./planning";
 import { WebSocket, WebSocketServer } from "ws";
 import type {
+  BrokerUsageProfile,
   ChatRef,
   ChatSurface,
   ControlToWorker,
@@ -22,6 +23,8 @@ import type { Db } from "../db";
 import { type AuthConfig, workerAuthorized } from "./auth";
 import { claimRuntimeIdentity } from "./runtime-identity";
 import { credentialProbesForRuntime, vaultEnvelopeForRuntime } from "./harness-credentials";
+import { brokerUsageProfiles, mintUsageToken } from "./credential-broker";
+import { safeUsage } from "./harness-instances";
 import { DesignTurnSource } from "./chat/sources/design";
 import { PlanningTurnSource } from "./chat/sources/planning";
 import { WORKSTREAM_LEASE_TTL_MS, WorkstreamTurnSource } from "./chat/sources/workstream";
@@ -97,7 +100,10 @@ function preserveLastKnownCatalogs(previous: unknown, next: unknown): Record<str
       models: mergeModelCatalogWithLastKnown(prior.models as HarnessModelCatalog, harness.models as HarnessModelCatalog),
     };
   });
-  return { ...incoming, harnesses };
+  // Account usage arrives on its own message, never in a hello, and the
+  // worker sends it only when it changes: a re-register keeps it.
+  const profileUsage = incoming.profileUsage ?? before.profileUsage;
+  return { ...incoming, ...(profileUsage !== undefined ? { profileUsage } : {}), harnesses };
 }
 
 type RuntimeRequestResult = {
@@ -672,6 +678,17 @@ export class WorkerHub {
           return;
         }
 
+        if (msg.type === "credentials.usage") {
+          await this.recordProfileUsage(runtimeId, Array.isArray(msg.profiles) ? msg.profiles : []);
+          this.store.bus.emit("message", { kind: "runtime" });
+          return;
+        }
+
+        if (msg.type === "broker.token") {
+          await this.answerBrokerToken(ws, runtimeId, msg);
+          return;
+        }
+
         const leaseMessage = readLeaseMessage(msg);
         if (leaseMessage) {
           await this.onLeaseMessage(ws, runtimeId, leaseMessage, msg as LeaseWireMessage);
@@ -748,6 +765,63 @@ export class WorkerHub {
 
   private chatChanged(ref: ChatRef) {
     this.store.bus.emit("message", { kind: "chat", surface: ref.surface, id: ref.id } satisfies StreamMessage);
+  }
+
+  /**
+   * Mint a token for a runtime to read one broker account's allowance. Only an
+   * approved connection asks; `mintUsageToken` checks the approval again.
+   */
+  private async answerBrokerToken(
+    ws: WebSocket,
+    runtimeId: string,
+    msg: { requestId?: unknown; profileId?: unknown },
+  ) {
+    const requestId = typeof msg.requestId === "string" ? msg.requestId : "";
+    if (!requestId) return;
+    const approved = this.sockets.get(runtimeId)?.approved === true;
+    const result = approved
+      ? await mintUsageToken(this.db, runtimeId, typeof msg.profileId === "string" ? msg.profileId : "")
+      : null;
+    // The token goes to this socket only; it is never logged or stored as an event.
+    this.send(
+      ws,
+      result?.ok
+        ? {
+            type: "broker.token.result",
+            requestId,
+            ok: true,
+            accessToken: result.token.accessToken,
+            accountId: result.token.accountId || null,
+            planType: result.token.planType,
+          }
+        : {
+            type: "broker.token.result",
+            requestId,
+            ok: false,
+            error: result && !result.ok ? result.error : "This runtime is not approved for subscription accounts.",
+          },
+    );
+  }
+
+  /** Persist the allowance this runtime read for each configured account, never a credential. */
+  private async recordProfileUsage(runtimeId: string, reports: Array<{ profileId?: unknown; usage?: unknown }>) {
+    if (reports.length === 0) return;
+    const row = await this.db.one<Row>(`select capabilities from runtimes where id = $1`, [runtimeId]);
+    const reported = row?.capabilities;
+    const capabilities = (typeof reported === "string" ? JSON.parse(reported) : reported) ?? {};
+    const current =
+      capabilities.profileUsage && typeof capabilities.profileUsage === "object"
+        ? (capabilities.profileUsage as Record<string, unknown>)
+        : {};
+    const next = { ...current };
+    for (const report of reports) {
+      if (typeof report.profileId !== "string" || !report.profileId) continue;
+      next[report.profileId] = safeUsage(report.usage);
+    }
+    await this.db.rows(`update runtimes set capabilities = $2::jsonb where id = $1`, [
+      runtimeId,
+      JSON.stringify({ ...capabilities, profileUsage: next }),
+    ]);
   }
 
   /** Persist which profile credentials this runtime could decrypt, never their values. */
@@ -846,16 +920,21 @@ export class WorkerHub {
     }
   }
 
-  /** The sealed vault key and credential ciphertexts for one approved runtime. */
+  /** The sealed vault key, credential ciphertexts and broker-held accounts for one approved runtime. */
   private async vaultDeliveryFor(
     runtimeId: string,
     fingerprint: string | null,
-  ): Promise<{ vaultKey: ControlToWorkerVaultKey | null; credentials: ControlToWorkerProbe[] }> {
-    const [vaultKey, credentials] = await Promise.all([
+  ): Promise<{
+    vaultKey: ControlToWorkerVaultKey | null;
+    credentials: ControlToWorkerProbe[];
+    brokerProfiles: BrokerUsageProfile[];
+  }> {
+    const [vaultKey, credentials, brokerProfiles] = await Promise.all([
       vaultEnvelopeForRuntime(this.db, runtimeId, fingerprint),
       credentialProbesForRuntime(this.db, runtimeId, fingerprint),
+      brokerUsageProfiles(this.db),
     ]);
-    return { vaultKey, credentials };
+    return { vaultKey, credentials, brokerProfiles };
   }
 
   /**

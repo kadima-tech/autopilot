@@ -934,6 +934,64 @@ export async function mintBrokerToken(
     return { ok: false, code: "capability_invalid", error: brokerErrorMessage("capability_invalid") };
   }
   const account = await db.one<Row>(`select * from broker_accounts where id = $1`, [access.accountId]);
+  return mintFor(db, access, account, deps);
+}
+
+/**
+ * Mint one access token to read a configured subscription account's
+ * allowance, for an approved runtime that asked over its own socket.
+ *
+ * Not lease-bound: reading the allowance spends nothing, and the runtime is
+ * already trusted with this account's tokens for its runs. The same account
+ * checks, cache and single-flight refresh as a run apply. A cached token is
+ * not audited, so a runtime polling usage does not flood the audit log.
+ */
+export async function mintUsageToken(
+  db: Db,
+  runtimeId: string,
+  profileId: string,
+  deps: BrokerDeps = {},
+): Promise<BrokerResult<{ token: BrokerMintedToken }>> {
+  const runtime = await db.one<Row>(`select approval_state from runtimes where id = $1`, [runtimeId]);
+  if (runtime?.approval_state !== "approved") {
+    return { ok: false, code: "capability_invalid", error: brokerErrorMessage("capability_invalid") };
+  }
+  const account = profileId
+    ? await db.one<Row>(
+        `select * from broker_accounts where profile_id = $1 and status <> 'revoked' order by created_at desc limit 1`,
+        [profileId],
+      )
+    : null;
+  const access: LeaseAccess = {
+    leaseId: USAGE_LEASE,
+    runId: USAGE_LEASE,
+    runtimeId,
+    accountId: String(account?.id ?? ""),
+    generation: Number(account?.generation ?? 0),
+  };
+  return mintFor(db, access, account, deps);
+}
+
+/** The broker-held configured accounts whose allowance a runtime may read. */
+export async function brokerUsageProfiles(db: Db): Promise<Array<{ profileId: string; harnessId: string }>> {
+  const rows = await db.rows<Row>(
+    `select profile_id, harness_id from broker_accounts
+      where profile_id is not null and status = 'active' and ciphertext is not null
+      order by created_at`,
+  );
+  return rows.map((row) => ({ profileId: String(row.profile_id), harnessId: String(row.harness_id) }));
+}
+
+/** The lease id an allowance read is recorded under; it holds no lease. */
+const USAGE_LEASE = "usage";
+
+/** The account checks, cache and refresh every mint shares. */
+async function mintFor(
+  db: Db,
+  access: LeaseAccess,
+  account: Row | null,
+  deps: BrokerDeps,
+): Promise<BrokerResult<{ token: BrokerMintedToken }>> {
   if (!account) {
     return { ok: false, code: "account_missing", error: brokerErrorMessage("account_missing") };
   }
@@ -987,6 +1045,7 @@ async function recordMint(
   account: Row,
   outcome: "cached" | "refreshed" | "waited",
 ): Promise<void> {
+  if (access.leaseId === USAGE_LEASE && outcome !== "refreshed") return;
   await recordAudit(db, {
     action: "broker.mint",
     subjectKind: "broker",

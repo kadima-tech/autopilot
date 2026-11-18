@@ -3654,6 +3654,25 @@ export type WorkerToControl =
         detail?: string | null;
       }>;
     }
+  | {
+      /**
+       * The allowance of each configured account, read with the account's own
+       * credential (a vault secret, or an access token the broker minted for
+       * it). Never carries the credential.
+       */
+      type: "credentials.usage";
+      profiles: ProfileUsageReport[];
+    }
+  | {
+      /**
+       * Ask the broker for an access token to read one subscription account's
+       * allowance. Answered by `broker.token.result`; only an approved runtime
+       * gets a token, and only for an account in its `brokerProfiles`.
+       */
+      type: "broker.token";
+      requestId: string;
+      profileId: string;
+    }
   | WorkerHello
   | { type: "workspace.probe"; installId: string | null }
   | {
@@ -3731,6 +3750,24 @@ export interface VaultDelivery {
    * the plaintext; a lease carries the ciphertext again.
    */
   credentials?: HarnessCredentialProbe[];
+  /**
+   * Configured accounts whose subscription the credential broker holds. The
+   * runtime asks for a short-lived token (`broker.token`) to read their
+   * allowance; nothing secret travels here.
+   */
+  brokerProfiles?: BrokerUsageProfile[];
+}
+
+/** A broker-held account a runtime may read the allowance of. */
+export interface BrokerUsageProfile {
+  profileId: string;
+  harnessId: string;
+}
+
+/** One configured account's allowance as a runtime read it. */
+export interface ProfileUsageReport {
+  profileId: string;
+  usage: HarnessUsage;
 }
 
 export type ControlToWorker =
@@ -3914,6 +3951,16 @@ export type ControlToWorker =
       route?: string;
       /** `run`, `fake` and `real` start the app and return; the others wait for the exit. */
       detached: boolean;
+    }
+  | {
+      /** The answer to `broker.token`: a short-lived access token, or why there is none. */
+      type: "broker.token.result";
+      requestId: string;
+      ok: boolean;
+      accessToken?: string;
+      accountId?: string | null;
+      planType?: string | null;
+      error?: string;
     }
   | { type: "error"; message: string };
 

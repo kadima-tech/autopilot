@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { HarnessInstance, HarnessProfile, HarnessUsage } from "@autopilot/contracts";
-import { annotateCredentialReadiness, annotateProfileCredentialStatus, buildHarnessInstances, safeUsage, usageKeyForInstance } from "./harness-instances";
+import {
+  annotateCredentialReadiness,
+  annotateProfileCredentialStatus,
+  buildHarnessInstances,
+  offlineUsage,
+  preferredUsage,
+  safeUsage,
+  unavailableUsage,
+  usageKeyForInstance,
+} from "./harness-instances";
 
 const harness = { id: "claude", name: "Claude Code", installed: true, runtimeId: "rt_local" };
 
@@ -97,6 +106,45 @@ test("an added account is never given another sign-in's identity or allowance", 
   assert.equal(row?.account, null);
   assert.equal(row?.usage.status, "unavailable");
   assert.equal(row?.runtimeId, "rt_local");
+});
+
+test("an added account shows the allowance a runtime read with its own credential", () => {
+  const ambient = instance({ id: "rt_local:claude", name: "Default", configPath: null, usage: usage({ plan: "Claude Pro" }) });
+  const added = profile({ id: "prof_token", name: "Team token", sourcePath: null, account: vault });
+  const own = usage({ plan: "Claude Max", subscription: null });
+
+  const [row] = buildHarnessInstances(harness, [ambient], [added], new Map([["prof_token", own]])).instances;
+
+  assert.equal(row?.id, "claude:profile:prof_token");
+  assert.equal(row?.usage.status, "ok");
+  assert.equal(row?.usage.plan, "Claude Max");
+  assert.equal(row?.usage.windows[0]?.usedPercent, 42);
+});
+
+test("an account read both from its folder and its credential keeps the live reading", () => {
+  const work = instance({ usage: unavailableUsage("No Claude sign-in found.") });
+  const own = usage({ plan: "Claude Max" });
+  const [row] = buildHarnessInstances(harness, [work], [profile({ account: vault })], new Map([["prof_work", own]])).instances;
+  assert.equal(row?.usage.plan, "Claude Max");
+});
+
+test("a live reading beats a stale one, any reading beats none, and the newer of two alike wins", () => {
+  const live = usage({ fetchedAt: "2026-06-02T08:00:00.000Z" });
+  const newer = usage({ fetchedAt: "2026-06-02T09:00:00.000Z" });
+  const stale = offlineUsage(usage({ fetchedAt: "2026-06-02T10:00:00.000Z" }));
+  const none = unavailableUsage("No usage.");
+  const failed = { ...none, status: "error" as const };
+
+  assert.equal(stale.stale, true);
+  assert.match(stale.detail ?? "", /offline/);
+  assert.equal(offlineUsage(none), none);
+  assert.equal(preferredUsage(undefined, none), none);
+  assert.equal(preferredUsage(stale, live), live);
+  assert.equal(preferredUsage(live, stale), live);
+  assert.equal(preferredUsage(none, failed), failed);
+  assert.equal(preferredUsage(failed, stale), stale);
+  assert.equal(preferredUsage(live, newer), newer);
+  assert.equal(preferredUsage(newer, live), newer);
 });
 
 test("an account set up from a machine's folder keeps that folder's identity and allowance", () => {

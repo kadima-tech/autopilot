@@ -788,8 +788,18 @@ button, and nothing runs on it until it is added as an account. Each account is
 its own row, so two Claude accounts appear separately with their own plan and
 usage.
 
-Usage comes from the harness's own local sign-in, which is the only place that
-already knows the answer. Each row reads the credentials belonging to its own
+A configured account's usage is read with its own credential. When an approved
+runtime receives the vault, it decrypts each account's token or key in memory and
+asks the harness's `credentialUsage` hook for the allowance. A connected
+subscription asks the control plane for a short-lived broker token over the
+runtime's socket (`broker.token`); a token it already has cached is reused, and
+reads are not audited unless they refresh it. The runtime sends only the allowance back
+(`credentials.usage`), never the credential. A Claude `setup-token` token that
+the usage endpoint refuses is read from the `anthropic-ratelimit-unified-*`
+headers of a one-token request instead. A harness or key kind with no usage
+source says so (an API key is "billed as API credits").
+
+A candidate's usage comes from the harness's own local sign-in. Each row reads the credentials belonging to its own
 config directory: `<dir>/.credentials.json` on Linux/Windows, and on macOS the
 per-directory keychain item Claude Code stores (`Claude Code-credentials` for
 `~/.claude`, `Claude Code-credentials-<sha256(dir)[:8]>` otherwise). Runs using an
@@ -809,8 +819,8 @@ without one.
 | Harness | Subscription | Allowance |
 |---|---|---|
 | Claude Code | `subscriptionType` from OAuth credentials | 5-hour + weekly windows, plus optional extra-usage credits |
-| Codex CLI | `plan_type` from the ChatGPT usage endpoint | 5-hour + weekly windows, plus credit balance / unlimited |
-| DeepSeek Harness (API key) | `api` | total pay-as-you-go balance from `DEEPSEEK_API_KEY` |
+| Codex CLI | `plan_type` from the ChatGPT usage endpoint (a connected ChatGPT account via a broker token) | 5-hour + weekly windows, plus credit balance / unlimited |
+| DeepSeek Harness (API key) | `api` | total pay-as-you-go balance from the account's key or `DEEPSEEK_API_KEY` |
 | Other detected harnesses | — | reported as "not available" rather than guessed |
 
 Probes are read-only and cached for five minutes. Tokens never leave the runtime:

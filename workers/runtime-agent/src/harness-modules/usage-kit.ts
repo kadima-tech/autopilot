@@ -109,4 +109,34 @@ export function fetchUsageJson(url: string, headers: Record<string, string>): Pr
   return fetchJsonWithin(url, headers, { timeoutMs: PROBE_TIMEOUT_MS });
 }
 
+
+/** The response headers of one POST, for a provider that reports allowance in headers. */
+export interface HeaderProbeResult {
+  status: number;
+  headers: Headers | null;
+  error: string | null;
+}
+
+/** POST a small JSON body and keep only the status and headers. Never throws. */
+export async function postForHeaders(
+  url: string,
+  headers: Record<string, string>,
+  body: unknown,
+): Promise<HeaderProbeResult> {
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
+    // Drain the body so the connection is released; its content is not needed.
+    await response.text().catch(() => "");
+    return { status: response.status, headers: response.headers, error: response.ok ? null : `HTTP ${response.status}` };
+  } catch (err) {
+    const timedOut = err instanceof Error && err.name === "TimeoutError";
+    return { status: 0, headers: null, error: timedOut ? `request timed out after ${PROBE_TIMEOUT_MS}ms` : "network request failed" };
+  }
+}
+
 export type { FetchJsonResult };

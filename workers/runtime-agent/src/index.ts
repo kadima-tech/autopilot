@@ -17,6 +17,7 @@ import { KEEP_WORK, runChatLease, type Lease } from "./chat-runner";
 import { execInWorkspace } from "./workspace-exec.js";
 import { controlBaseFromUrl, releaseGitWorktrees, type GitTransportConfig } from "./git-workspace";
 import { attachUsage, detectInstances, instanceSignature } from "./usage";
+import { brokerTokenRequester, forgetProfileUsage, profileUsageSignature, readProfileUsage } from "./profile-usage";
 import { loadOrCreateRuntimeIdentity, type RuntimeIdentity } from "./identity";
 import { eraseWorkspace, openWorkspace, workspaceEncryptionMode, type OpenWorkspace } from "./workspace-vault";
 import { credentialProbeResult, unsealVaultKey } from "./run-credential";
@@ -24,6 +25,7 @@ import { WORKER_PROTOCOL_VERSION } from "@autopilot/contracts";
 import { computerName, machineId } from "./machine";
 import { installHarness } from "./harness-install";
 import type {
+  BrokerUsageProfile,
   DetectedHarness,
   DetectedSandbox,
   HarnessConfigCandidate,
@@ -83,6 +85,10 @@ let vaultKey: string | null = null;
 let vaultError: string | null = null;
 /** A lease waits for this so a hello.ok and the first lease cannot race. */
 let vaultReady: Promise<void> = Promise.resolve();
+/** The configured accounts whose allowance this runtime reads: vault ciphertexts that decrypt here, and broker-held accounts. */
+let usageCredentials: HarnessCredentialProbe[] = [];
+let usageBrokerProfiles: BrokerUsageProfile[] = [];
+let lastProfileUsageSignature = "";
 
 function candidatesSignature(candidates: HarnessConfigCandidate[]): string {
   return candidates.map((c) => `${c.harnessId}:${c.path}:${c.files}`).sort().join("|");
@@ -107,9 +113,13 @@ function requireIdentity(): RuntimeIdentity {
 async function installVaultKey(msg: {
   vaultKey?: unknown;
   credentials?: unknown;
+  brokerProfiles?: unknown;
 }): Promise<void> {
   vaultKey = null;
   vaultError = null;
+  usageCredentials = [];
+  usageBrokerProfiles = brokerProfilesOf(msg.brokerProfiles);
+  lastProfileUsageSignature = "";
   if (!msg.vaultKey) return;
   try {
     vaultKey = await unsealVaultKey(msg.vaultKey as SealedBoxEnvelope, requireIdentity());
@@ -125,7 +135,9 @@ async function installVaultKey(msg: {
     if (!probe || typeof probe !== "object") continue;
     const row = probe as { profileId?: unknown };
     if (typeof row.profileId !== "string") continue;
-    profiles.push(await credentialProbeResult(vaultKey, probe as HarnessCredentialProbe));
+    const result = await credentialProbeResult(vaultKey, probe as HarnessCredentialProbe);
+    profiles.push(result);
+    if (result.ready) usageCredentials.push(probe as HarnessCredentialProbe);
   }
   if (profiles.length === 0) return;
   send({ type: "credentials.report", profiles });
@@ -133,8 +145,50 @@ async function installVaultKey(msg: {
   log(`credential readiness: ${ready}/${profiles.length} profile credential${profiles.length === 1 ? "" : "s"} decrypt`);
 }
 
-function send(msg: Record<string, unknown>) {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
+function brokerProfilesOf(value: unknown): BrokerUsageProfile[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((row) =>
+    row && typeof row.profileId === "string" && typeof row.harnessId === "string"
+      ? [{ profileId: row.profileId, harnessId: row.harnessId }]
+      : [],
+  );
+}
+
+function send(msg: Record<string, unknown>): boolean {
+  if (socket?.readyState !== WebSocket.OPEN) return false;
+  socket.send(JSON.stringify(msg));
+  return true;
+}
+
+const brokerTokens = brokerTokenRequester(send);
+
+/**
+ * Read each configured account's allowance with its own credential and report
+ * it when it changed. Runs after the vault arrives and on every rescan; the
+ * usage cache keeps provider calls to one per account per cooldown.
+ */
+let profileUsageReading = false;
+
+async function reportProfileUsage() {
+  if (usageCredentials.length === 0 && usageBrokerProfiles.length === 0) return;
+  // One read at a time; the next rescan picks up anything this one missed.
+  if (profileUsageReading) return;
+  profileUsageReading = true;
+  try {
+    const profiles = await readProfileUsage({
+      vaultKey,
+      credentials: usageCredentials,
+      brokerProfiles: usageBrokerProfiles,
+      brokerToken: (profileId) => brokerTokens.request(profileId),
+    });
+    const signature = profileUsageSignature(profiles);
+    if (profiles.length === 0 || signature === lastProfileUsageSignature) return;
+    if (send({ type: "credentials.usage", profiles })) lastProfileUsageSignature = signature;
+  } catch (err) {
+    log(`account usage read failed: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    profileUsageReading = false;
+  }
 }
 
 async function handleLease(lease: Lease) {
@@ -413,16 +467,23 @@ function connect() {
           vaultError = err instanceof Error ? err.message : String(err);
           log(`vault key setup failed: ${vaultError}`);
         });
+        void vaultReady.then(reportProfileUsage);
         break;
       case "vault.update":
         // The vault or a credential changed while this runtime was connected.
         // Replace the key before the next lease; a lease already in flight
-        // keeps the credential it decrypted for its own run.
+        // keeps the credential it decrypted for its own run. An account's
+        // allowance is read again, since its credential may be a new one.
+        forgetProfileUsage([...usageCredentials, ...usageBrokerProfiles].map((entry) => entry.profileId));
         vaultReady = installVaultKey(msg).catch((err) => {
           vaultKey = null;
           vaultError = err instanceof Error ? err.message : String(err);
           log(`vault key update failed: ${vaultError}`);
         });
+        void vaultReady.then(reportProfileUsage);
+        break;
+      case "broker.token.result":
+        brokerTokens.answer(msg);
         break;
       case "plugins.update":
         void handlePlugins(Array.isArray(msg.plugins) ? msg.plugins : []);
@@ -501,6 +562,7 @@ process.on("SIGTERM", shutdown);
 setInterval(() => {
   void (async () => {
     if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    void reportProfileUsage();
     try {
       const { harnesses, configCandidates, instances, sandbox } = await scan(true);
       const harnessSig = harnessSignature(harnesses);
