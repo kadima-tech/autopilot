@@ -21,6 +21,14 @@ impl Clip {
         }
     }
 
+    /// The samples as the models take them, in -1..1.
+    pub fn mono(&self) -> Vec<f32> {
+        self.samples
+            .iter()
+            .map(|sample| *sample as f32 / i16::MAX as f32)
+            .collect()
+    }
+
     pub fn seconds(&self) -> f32 {
         self.samples.len() as f32 / self.rate.max(1) as f32
     }

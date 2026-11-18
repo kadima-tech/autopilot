@@ -13,11 +13,13 @@ import { billChatTurn } from "./credential-broker";
 import { effectiveConfiguration } from "./app-settings";
 import { recordDesignQuestions, runDesignStage, type DesignStageExecution, type DesignStageRequest } from "./design-review";
 import type { EventStore } from "./store";
-import { attachmentPayloadsForTurn } from "./attachments";
+import { attachmentPayloads, attachmentPayloadsForTurn, attachmentRefsBeforeTurn } from "./attachments";
 import { playbookPrompt, projectPlaybook } from "./project-playbook";
 import { deliverDesignGrounding, normalizeDesignGrounding } from "./design-grounding";
 
 const DESIGN = ["design"] as const;
+/** Cap on earlier-turn images re-sent with a design turn, newest kept. */
+const MAX_EARLIER_IMAGES = 8;
 
 type Row = Record<string, any>;
 type DesignMessage = Extract<WorkerToControl, { type: "design.heartbeat" | "design.event" | "design.complete" }>;
@@ -127,7 +129,16 @@ export class DesignAgentService {
         const reviewerImages = await attachmentPayloadsForTurn(this.db, "design", String(job.review_id), String(job.id));
         // The pack's screenshots go in as images beside the reviewer's own.
         const grounded = await deliverDesignGrounding(this.db, normalizeDesignGrounding(job.grounding), new Set(reviewerImages.map((image) => image.id)));
-        const attachments = [...reviewerImages, ...grounded.images];
+        // Every turn starts a fresh agent session, so the images the reviewer
+        // attached earlier in this conversation travel with each later turn.
+        const current = new Set([...reviewerImages, ...grounded.images].map((image) => image.id));
+        const earlierRefs = (await attachmentRefsBeforeTurn(this.db, "design", String(job.review_id), String(job.id)))
+          .filter((ref) => !current.has(ref.id)).slice(-MAX_EARLIER_IMAGES);
+        const earlierImages = await attachmentPayloads(this.db, earlierRefs.map((ref) => ref.id));
+        const earlierNote = earlierImages.length
+          ? `\nImages the reviewer attached earlier in this conversation (still relevant to their feedback): ${earlierImages.map((image) => `"${image.name}"`).join(", ")}.`
+          : "";
+        const attachments = [...reviewerImages, ...earlierImages, ...grounded.images];
         return {
           type: "lease", purpose: "design", chat: leaseChat("design"), runId: job.id, workstreamId: job.review_id,
           leaseId, epoch: Number(claimed.epoch), adapter: job.harness, model: String(object(job.request).model ?? ""),
@@ -135,7 +146,7 @@ export class DesignAgentService {
           billing: billed.billing,
           ...(billed.broker ? { broker: billed.broker } : {}),
           resumeSessionId: null,
-          task: { title: `Design: ${job.stage}`, objective: `${object(job.request).objective}\n${grounded.note}${playbookPrompt(projectPlaybook(projectConfiguration))}`, risk: "low", attachments },
+          task: { title: `Design: ${job.stage}`, objective: `${object(job.request).objective}\n${grounded.note}${earlierNote}${playbookPrompt(projectPlaybook(projectConfiguration))}`, risk: "low", attachments },
           workspace: { path: path.resolve(this.dataDir, "design", job.review_id, job.id), branch: "", baseBranch: "", baseRef: "", repoPath: "" },
         };
       } catch (err) {

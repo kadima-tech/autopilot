@@ -11,25 +11,41 @@ use serde::{Deserialize, Serialize};
 /// argument and prints the transcript on stdout.
 pub const TRANSCRIBE_ENV: &str = "AUTOPILOT_TRANSCRIBE_COMMAND";
 
+const OFFLINE_AUDIO: &str = "Audio goes nowhere: a speech model downloaded to this Mac turns the command into text in memory. Nothing is sent and nothing is saved.";
+
 /// Which engine turns a spoken command into text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SttEngine {
+    /// Apple's recogniser, required to run on this Mac. It only works while
+    /// Dictation is switched on in System Settings.
+    Dictation,
     Command,
     ApiKey,
-    /// Apple's recogniser, required to run on this Mac. Also what an engine
-    /// this build does not know reads as.
+    /// The larger downloaded model: right more often, and slower.
+    OfflineLarge,
+    /// A downloaded model run on this Mac. Also what any other saved engine
+    /// reads as: an engine this build does not know, and `on-device`, which
+    /// was Apple's recogniser before this one existed and was the default.
     #[default]
     #[serde(other)]
-    OnDevice,
+    Offline,
 }
 
 impl SttEngine {
-    pub const ALL: [SttEngine; 3] = [SttEngine::OnDevice, SttEngine::Command, SttEngine::ApiKey];
+    pub const ALL: [SttEngine; 5] = [
+        SttEngine::Offline,
+        SttEngine::OfflineLarge,
+        SttEngine::Dictation,
+        SttEngine::Command,
+        SttEngine::ApiKey,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
-            SttEngine::OnDevice => "On-device",
+            SttEngine::Offline => "On this Mac (offline model)",
+            SttEngine::OfflineLarge => "On this Mac (larger offline model)",
+            SttEngine::Dictation => "macOS Dictation",
             SttEngine::Command => "Whisper command",
             SttEngine::ApiKey => "API key",
         }
@@ -38,7 +54,9 @@ impl SttEngine {
     /// Where a spoken command's audio goes, said plainly.
     pub fn audio_goes(self, provider: SttProvider) -> String {
         match self {
-            SttEngine::OnDevice => "Audio goes nowhere: Apple's speech recogniser runs on this Mac, and the clip is deleted as soon as its text arrives.".into(),
+            SttEngine::Offline => format!("{OFFLINE_AUDIO} The larger model is right more often, with names and numbers especially."),
+            SttEngine::OfflineLarge => format!("{OFFLINE_AUDIO} This model is a bigger download, uses about a gigabyte of memory while voice mode is on, and takes about half a second longer than the smaller one."),
+            SttEngine::Dictation => "Audio goes nowhere: Apple's speech recogniser runs on this Mac, and the clip is deleted as soon as its text arrives. It only works while Dictation is on in System Settings › Keyboard › Dictation.".into(),
             SttEngine::Command => "Audio goes to the command below, as a temporary WAV file that is deleted when the command finishes. Where it goes from there is up to that command.".into(),
             SttEngine::ApiKey => format!(
                 "Audio of each spoken command goes to {}. This engine is not set up yet; until it is, commands are not transcribed.",
@@ -166,7 +184,25 @@ mod tests {
         let state: ViewState = serde_json::from_str(r#"{"projectId":"proj_1"}"#).unwrap();
         assert_eq!(state.voice, VoiceSettings::default());
         assert!(!state.voice.enabled);
-        assert_eq!(state.voice.engine, SttEngine::OnDevice);
+        assert_eq!(state.voice.engine, SttEngine::Offline);
+    }
+
+    #[test]
+    fn a_saved_on_device_engine_becomes_the_offline_model_not_dictation() {
+        let saved: VoiceSettings =
+            serde_json::from_str(r#"{"enabled":true,"engine":"on-device"}"#).unwrap();
+        assert!(saved.enabled);
+        assert_eq!(saved.engine, SttEngine::Offline);
+        for engine in SttEngine::ALL {
+            let text = serde_json::to_string(&engine).unwrap();
+            assert_ne!(text, r#""on-device""#);
+            assert_eq!(serde_json::from_str::<SttEngine>(&text).unwrap(), engine);
+        }
+        assert_eq!(
+            serde_json::to_value(SttEngine::Dictation).unwrap(),
+            serde_json::json!("dictation")
+        );
+        assert_eq!(SttEngine::ALL[0], SttEngine::default());
     }
 
     #[test]
@@ -176,7 +212,7 @@ mod tests {
         )
         .unwrap();
         assert!(settings.enabled);
-        assert_eq!(settings.engine, SttEngine::OnDevice);
+        assert_eq!(settings.engine, SttEngine::Offline);
         assert_eq!(settings.provider, SttProvider::OpenAi);
         assert_eq!(
             serde_json::to_value(SttEngine::ApiKey).unwrap(),
@@ -202,7 +238,12 @@ mod tests {
 
     #[test]
     fn every_engine_says_where_audio_goes() {
-        assert!(SttEngine::OnDevice.audio_goes(SttProvider::OpenAi).contains("nowhere"));
+        for engine in [SttEngine::Offline, SttEngine::OfflineLarge] {
+            let offline = engine.audio_goes(SttProvider::OpenAi);
+            assert!(offline.contains("nowhere") && offline.contains("downloaded to this Mac"), "{offline}");
+        }
+        let dictation = SttEngine::Dictation.audio_goes(SttProvider::OpenAi);
+        assert!(dictation.contains("nowhere") && dictation.contains("Keyboard › Dictation"), "{dictation}");
         assert!(SttEngine::Command.audio_goes(SttProvider::OpenAi).contains("the command below"));
         let api = SttEngine::ApiKey.audio_goes(SttProvider::Xai);
         assert!(api.contains("xAI") && api.contains("not set up yet"), "{api}");

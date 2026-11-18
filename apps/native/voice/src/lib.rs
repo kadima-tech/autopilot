@@ -9,9 +9,9 @@
 //! - [`audio`]: the microphone and a recorded [`audio::Clip`].
 //! - [`pipeline`]: what every chunk of audio goes through, behind the
 //!   [`pipeline::WakeDetector`] and [`pipeline::SpeechGate`] traits.
-//! - [`sherpa`]: those two traits on the downloaded models.
+//! - [`sherpa`]: those two traits, and speech to text, on the downloaded models.
 //! - [`listener`]: the open microphone feeding the pipeline on its own thread.
-//! - [`stt`]: [`stt::SpeechToText`] and its three engines.
+//! - [`stt`]: [`stt::SpeechToText`] and its engines.
 //! - [`tts`]: [`tts::TextToSpeech`] through `say`.
 
 pub mod audio;

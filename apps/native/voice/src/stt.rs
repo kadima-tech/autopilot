@@ -1,27 +1,79 @@
-//! Speech to text: one trait, three engines the user picks between in
+//! Speech to text: one trait, four engines the user picks between in
 //! Settings › Voice. Each says in Settings where the audio goes.
 
 use crate::audio::Clip;
+use crate::sherpa::SherpaStt;
+use autopilot_shared::voice::models::manifest;
 use autopilot_shared::voice::settings::TRANSCRIBE_ENV;
 use autopilot_shared::voice::{Failure, SttEngine, SttProvider, VoiceSettings};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
 
 pub trait SpeechToText: Send + Sync {
     /// The words in `clip`; empty when it holds none.
     fn transcribe(&self, clip: &Clip) -> Result<String, Failure>;
+    /// Do the slow part of the first transcription ahead of it.
+    fn warm(&self) {}
 }
 
-/// The engine the settings choose.
-pub fn engine(settings: &VoiceSettings) -> Box<dyn SpeechToText> {
+/// The engine the settings choose. `models` is where the voice models are
+/// kept.
+pub fn engine(settings: &VoiceSettings, models: Option<&Path>) -> Box<dyn SpeechToText> {
     match settings.engine {
-        SttEngine::OnDevice => Box::new(AppleStt),
+        SttEngine::Offline | SttEngine::OfflineLarge => Box::new(OfflineStt {
+            root: models.map(Path::to_owned),
+            engine: settings.engine,
+        }),
+        SttEngine::Dictation => Box::new(AppleStt),
         SttEngine::Command => Box::new(CommandStt {
             command: settings.transcribe_command(std::env::var(TRANSCRIBE_ENV).ok().as_deref()),
             dir: std::env::temp_dir(),
         }),
         SttEngine::ApiKey => Box::new(ApiKeyStt(settings.provider)),
+    }
+}
+
+/// The loaded offline model. Loading it is the slow part of a transcription,
+/// so it is kept from the first use until [`unload`].
+static LOADED: Mutex<Option<(SttEngine, Arc<SherpaStt>)>> = Mutex::new(None);
+
+/// Let go of the offline model; the next clip loads it again.
+pub fn unload() {
+    *LOADED.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+/// A downloaded speech model, run on this Mac. Audio never leaves memory.
+pub struct OfflineStt {
+    /// Where the voice models are kept.
+    pub root: Option<PathBuf>,
+    /// Which of the offline models.
+    pub engine: SttEngine,
+}
+
+impl OfflineStt {
+    fn model(&self) -> Result<Arc<SherpaStt>, Failure> {
+        let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((engine, model)) = loaded.as_ref() {
+            if *engine == self.engine {
+                return Ok(model.clone());
+            }
+        }
+        let root = self.root.as_deref().ok_or(Failure::ModelMissing)?;
+        let model = Arc::new(SherpaStt::load(manifest(), root, self.engine)?);
+        *loaded = Some((self.engine, model.clone()));
+        Ok(model)
+    }
+}
+
+impl SpeechToText for OfflineStt {
+    fn transcribe(&self, clip: &Clip) -> Result<String, Failure> {
+        self.model()?.transcribe(clip)
+    }
+
+    fn warm(&self) {
+        let _ = self.model();
     }
 }
 
@@ -108,14 +160,15 @@ pub struct ApiKeyStt(pub SttProvider);
 impl SpeechToText for ApiKeyStt {
     fn transcribe(&self, _: &Clip) -> Result<String, Failure> {
         Err(Failure::NotSetUp(format!(
-            "Speech to text through {} is not set up yet. Choose On-device or Whisper command in Voice settings.",
+            "Speech to text through {} is not set up yet. Choose the offline model or Whisper command in Voice settings.",
             self.0.label()
         )))
     }
 }
 
 /// Apple's recogniser, with on-device recognition required: the request
-/// fails rather than leave this Mac.
+/// fails rather than leave this Mac. macOS only runs it while Dictation is
+/// switched on.
 pub struct AppleStt;
 
 impl SpeechToText for AppleStt {
@@ -128,8 +181,8 @@ impl SpeechToText for AppleStt {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = clip;
-            Err(Failure::NotSetUp(
-                "On-device speech recognition needs macOS. Choose Whisper command in Voice settings.".into(),
+            Err(Failure::DictationUnavailable(
+                "macOS Dictation needs macOS. Choose the offline model in Voice settings.".into(),
             ))
         }
     }
@@ -157,7 +210,25 @@ pub mod apple {
     /// `kAFAssistantErrorDomain` "No speech detected".
     const NO_SPEECH: isize = 1110;
 
-    const NOT_BUNDLED: &str = "On-device speech recognition needs Autopilot to run as its app bundle (start it with `pnpm native`). Choose Whisper command in Voice settings otherwise.";
+    /// What macOS calls Dictation being switched off in System Settings.
+    const DICTATION_DISABLED: (&str, isize) = ("kLSRErrorDomain", 201);
+
+    const NOT_BUNDLED: &str = "macOS Dictation needs Autopilot to run as its app bundle (start it with `pnpm native`). Choose the offline model in Voice settings otherwise.";
+    const NO_ENGLISH: &str = "macOS Dictation has no English recogniser that runs on this Mac. Add English in System Settings › Keyboard › Dictation, or choose the offline model in Voice settings.";
+
+    /// What a recognition task's error means for the user. The code is not in
+    /// Apple's headers, so its wording, "Siri and Dictation are disabled",
+    /// is matched too.
+    pub fn failure(domain: &str, code: isize, description: &str) -> Failure {
+        let said = description.to_lowercase();
+        if (domain, code) == DICTATION_DISABLED
+            || (said.contains("dictation") && said.contains("disabled"))
+        {
+            Failure::DictationOff
+        } else {
+            Failure::Transcription(description.to_owned())
+        }
+    }
 
     /// macOS kills a process that asks for speech recognition without this
     /// key, so an unbundled development binary must never ask.
@@ -170,7 +241,7 @@ pub mod apple {
     /// Whether recognition is allowed, asking the user the first time.
     fn authorize() -> Result<(), Failure> {
         if !usage_described() {
-            return Err(Failure::NotSetUp(NOT_BUNDLED.into()));
+            return Err(Failure::DictationUnavailable(NOT_BUNDLED.into()));
         }
         let mut status = unsafe { SFSpeechRecognizer::authorizationStatus() };
         if status == SFSpeechRecognizerAuthorizationStatus::NotDetermined {
@@ -192,23 +263,19 @@ pub mod apple {
 
     pub fn transcribe(wav: &Path) -> Result<String, Failure> {
         authorize()?;
-        let unavailable = |why: &str| {
-            Failure::NotSetUp(format!(
-                "On-device speech recognition is not available: {why}. Choose Whisper command in Voice settings, or add English dictation under System Settings › Keyboard › Dictation."
-            ))
-        };
+        let no_english = || Failure::DictationUnavailable(NO_ENGLISH.into());
         let recognizer = unsafe {
             SFSpeechRecognizer::initWithLocale(
                 SFSpeechRecognizer::alloc(),
                 &NSLocale::localeWithLocaleIdentifier(ns_string!(LOCALE)),
             )
         }
-        .ok_or_else(|| unavailable("English is not supported here"))?;
+        .ok_or_else(no_english)?;
         if !unsafe { recognizer.supportsOnDeviceRecognition() } {
-            return Err(unavailable("this Mac has no on-device English model"));
+            return Err(no_english());
         }
         if !unsafe { recognizer.isAvailable() } {
-            return Err(unavailable("the recogniser is busy or switched off"));
+            return Err(Failure::DictationOff);
         }
         let path = NSString::from_str(&wav.to_string_lossy());
         let request = unsafe {
@@ -217,7 +284,7 @@ pub mod apple {
                 &NSURL::fileURLWithPath(&path),
             )
         };
-        let (answer, answered) = channel::<Result<String, String>>();
+        let (answer, answered) = channel::<Result<String, Failure>>();
         let handler = RcBlock::new(
             move |result: *mut SFSpeechRecognitionResult, error: *mut NSError| {
                 // SAFETY: the framework passes valid objects or null, alive for the call.
@@ -225,7 +292,11 @@ pub mod apple {
                     let _ = answer.send(if error.code() == NO_SPEECH {
                         Ok(String::new())
                     } else {
-                        Err(error.localizedDescription().to_string())
+                        Err(failure(
+                            &error.domain().to_string(),
+                            error.code(),
+                            &error.localizedDescription().to_string(),
+                        ))
                     });
                 } else if let Some(result) = unsafe { result.as_ref() } {
                     if unsafe { result.isFinal() } {
@@ -245,7 +316,7 @@ pub mod apple {
         };
         match answered.recv_timeout(ANSWER_WITHIN) {
             Ok(Ok(text)) => Ok(text.trim().to_owned()),
-            Ok(Err(why)) => Err(Failure::Transcription(why)),
+            Ok(Err(failure)) => Err(failure),
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
                 unsafe { task.cancel() };
                 Err(Failure::Transcription(
@@ -319,14 +390,42 @@ mod tests {
             provider: SttProvider::Xai,
             ..VoiceSettings::default()
         };
-        let Err(Failure::NotSetUp(why)) = engine(&settings).transcribe(&clip()) else {
+        let Err(Failure::NotSetUp(why)) = engine(&settings, None).transcribe(&clip()) else {
             panic!("expected a set-up message");
         };
         assert!(why.contains("xAI") && why.contains("not set up yet"), "{why}");
 
         settings.engine = SttEngine::Command;
         settings.command = "head -c 4".into();
-        assert_eq!(engine(&settings).transcribe(&clip()), Ok("RIFF".to_owned()));
+        assert_eq!(engine(&settings, None).transcribe(&clip()), Ok("RIFF".to_owned()));
+    }
+
+    #[test]
+    fn the_default_engine_is_the_offline_model_and_says_when_it_is_not_downloaded() {
+        let empty = empty_dir("no-model");
+        let settings = VoiceSettings::default();
+        for models in [None, Some(empty.as_path())] {
+            let offline = engine(&settings, models);
+            offline.warm();
+            assert_eq!(offline.transcribe(&clip()), Err(Failure::ModelMissing));
+        }
+        unload();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn dictation_being_switched_off_is_told_apart_from_a_failed_recognition() {
+        for (domain, code, said) in [
+            ("kLSRErrorDomain", 201, "Siri and Dictation are disabled"),
+            ("kLSRErrorDomain", 201, ""),
+            ("SomeOtherDomain", 7, "Siri and Dictation are disabled"),
+        ] {
+            assert_eq!(apple::failure(domain, code, said), Failure::DictationOff, "{domain} {code}");
+        }
+        assert_eq!(
+            apple::failure("kAFAssistantErrorDomain", 203, "Retry"),
+            Failure::Transcription("Retry".into())
+        );
     }
 
     /// Reads the recogniser's state without asking for anything: no prompt,
@@ -335,9 +434,9 @@ mod tests {
     #[test]
     fn an_unbundled_binary_never_asks_for_speech_recognition() {
         assert!(!apple::usage_described(), "a test binary has no Info.plist key");
-        let Err(Failure::NotSetUp(why)) = AppleStt.transcribe(&clip()) else {
+        let Err(Failure::DictationUnavailable(why)) = AppleStt.transcribe(&clip()) else {
             panic!("expected a set-up message");
         };
-        assert!(why.contains("app bundle"), "{why}");
+        assert!(why.contains("app bundle") && why.contains("offline model"), "{why}");
     }
 }

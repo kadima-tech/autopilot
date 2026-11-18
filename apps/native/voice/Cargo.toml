@@ -9,7 +9,7 @@ publish.workspace = true
 [dependencies]
 autopilot-shared = { path = "../shared" }
 cpal = "0.18"
-# Keyword spotting and voice activity detection. Its build script downloads a
+# Keyword spotting, voice activity detection and offline speech to text. Its build script downloads a
 # prebuilt static library; set SHERPA_ONNX_LIB_DIR for an offline build.
 sherpa-onnx = "2.0.1"
 

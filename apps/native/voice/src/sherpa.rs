@@ -1,11 +1,16 @@
 //! The on-device models, through sherpa-onnx: keyword spotting for the wake
-//! phrase and Silero VAD for where speech starts and stops.
+//! phrase, Silero VAD for where speech starts and stops, and the offline
+//! recogniser that turns a command into text.
 
+use crate::audio::Clip;
 use crate::pipeline::{SpeechGate, WakeDetector, RATE};
+use crate::stt::SpeechToText;
 use autopilot_shared::voice::models::{Manifest, Model, WakeTuning};
+use autopilot_shared::voice::{Failure, SttEngine};
 use sherpa_onnx::{
-    KeywordSpotter, KeywordSpotterConfig, LinearResampler, OnlineStream, SileroVadModelConfig,
-    VadModelConfig, VoiceActivityDetector,
+    KeywordSpotter, KeywordSpotterConfig, LinearResampler, OfflineRecognizer,
+    OfflineRecognizerConfig, OnlineStream, SileroVadModelConfig, VadModelConfig,
+    VoiceActivityDetector, Wave,
 };
 use std::path::Path;
 
@@ -13,6 +18,8 @@ use std::path::Path;
 const VAD_WINDOW: usize = 512;
 /// A pause this long ends a command.
 const END_OF_UTTERANCE_SECONDS: f32 = 0.8;
+/// Sound this long counts as speech. "Stop" is over in a quarter of a second.
+const START_OF_SPEECH_SECONDS: f32 = 0.1;
 
 fn text(path: std::path::PathBuf) -> Option<String> {
     Some(path.to_string_lossy().into_owned())
@@ -105,7 +112,7 @@ impl SileroGate {
                 model: text(model),
                 threshold: 0.5,
                 min_silence_duration: END_OF_UTTERANCE_SECONDS,
-                min_speech_duration: 0.25,
+                min_speech_duration: START_OF_SPEECH_SECONDS,
                 window_size: VAD_WINDOW as i32,
                 max_speech_duration: 30.0,
             },
@@ -140,6 +147,69 @@ impl SpeechGate for SileroGate {
         self.vad.reset();
         self.pending.clear();
     }
+
+    fn onset(&self) -> usize {
+        (START_OF_SPEECH_SECONDS * RATE as f32) as usize + VAD_WINDOW
+    }
+
+    fn hangover(&self) -> usize {
+        (END_OF_UTTERANCE_SECONDS * RATE as f32) as usize
+    }
+}
+
+/// A command is a few seconds long; two threads halve the wait for it and
+/// leave the rest of the Mac to the work being talked about.
+const STT_THREADS: i32 = 2;
+
+/// A speech-to-text model that takes a whole utterance at once.
+pub struct SherpaStt(OfflineRecognizer);
+
+impl SherpaStt {
+    /// The installed model `engine` runs. Loading takes a moment; keep it.
+    pub fn load(manifest: &Manifest, root: &Path, engine: SttEngine) -> Result<Self, Failure> {
+        let (model, files) = manifest.stt(root, engine).ok_or(Failure::ModelMissing)?;
+        let mut config = OfflineRecognizerConfig::default();
+        config.model_config.transducer.encoder = text(model.file(root, &files.encoder));
+        config.model_config.transducer.decoder = text(model.file(root, &files.decoder));
+        config.model_config.transducer.joiner = text(model.file(root, &files.joiner));
+        config.model_config.tokens = text(model.file(root, &files.tokens));
+        config.model_config.model_type = files.model_type.clone();
+        config.model_config.num_threads = STT_THREADS;
+        config.model_config.provider = Some("cpu".into());
+        Self::with_config(&config).ok_or_else(|| {
+            Failure::NotSetUp(
+                "The offline speech model could not be loaded. Remove the voice models in Voice settings and turn voice mode on again to fetch a fresh copy.".into(),
+            )
+        })
+    }
+
+    pub fn with_config(config: &OfflineRecognizerConfig) -> Option<Self> {
+        OfflineRecognizer::create(config).map(Self)
+    }
+
+}
+
+impl SpeechToText for SherpaStt {
+    fn transcribe(&self, clip: &Clip) -> Result<String, Failure> {
+        let stream = self.0.create_stream();
+        stream.accept_waveform(clip.rate as i32, &clip.mono());
+        self.0.decode(&stream);
+        stream
+            .get_result()
+            .map(|result| result.text.trim().to_owned())
+            .ok_or_else(|| Failure::Transcription("the offline model gave no answer".into()))
+    }
+}
+
+/// The samples of a 16 kHz mono WAV file, for the tests and measurements
+/// that run on recordings instead of a microphone.
+pub fn recording(path: &Path) -> Result<Vec<f32>, String> {
+    let wave = Wave::read(&path.to_string_lossy())
+        .ok_or_else(|| format!("cannot read {}", path.display()))?;
+    if wave.sample_rate() != RATE as i32 {
+        return Err(format!("{} must be 16 kHz", path.display()));
+    }
+    Ok(wave.samples().to_vec())
 }
 
 /// Turns the microphone's rate into the one the models take.
@@ -165,8 +235,19 @@ impl Resampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pipeline::Pipeline;
     use autopilot_shared::voice::models::{manifest, voice_dir};
-    use sherpa_onnx::Wave;
+    use autopilot_shared::voice::VoiceSettings;
+    use std::path::PathBuf;
+
+    /// Where the real models are: the folder the download test filled when
+    /// `AUTOPILOT_VOICE_TEST_DOWNLOAD` names one, else the app's own.
+    fn models() -> PathBuf {
+        std::env::var_os("AUTOPILOT_VOICE_TEST_DOWNLOAD")
+            .map(PathBuf::from)
+            .or_else(voice_dir)
+            .expect("a support directory")
+    }
 
     fn fed(detector: &mut dyn WakeDetector, samples: &[f32]) -> usize {
         samples
@@ -184,12 +265,10 @@ mod tests {
     #[test]
     #[ignore = "needs the downloaded models and synthesised WAV files"]
     fn the_real_models_hear_the_phrase_and_the_end_of_speech() {
-        let root = voice_dir().expect("a support directory");
+        let root = models();
         let read = |name: &str| {
             let path = std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
-            let wave = Wave::read(&path).unwrap_or_else(|| panic!("cannot read {path}"));
-            assert_eq!(wave.sample_rate(), RATE as i32, "{path} must be 16 kHz");
-            wave.samples().to_vec()
+            recording(Path::new(&path)).unwrap()
         };
         let (phrase, other) = (
             read("AUTOPILOT_VOICE_TEST_WAKE"),
@@ -218,6 +297,47 @@ mod tests {
         assert!(states.contains(&true), "speech was detected");
     }
 
+    /// The default engine on what the capture pipeline hands it, as in the
+    /// app: every WAV in `AUTOPILOT_VOICE_TEST_COMMANDS` (paths separated by
+    /// `:`, made with `say -o`) is played through the real wake and speech
+    /// detectors and its clip transcribed. A file whose name starts with
+    /// `wake` begins with the wake phrase, which is what starts its capture.
+    #[test]
+    #[ignore = "needs the downloaded models and synthesised WAV files"]
+    fn the_offline_engine_transcribes_what_the_pipeline_captures() {
+        let root = models();
+        let mut pipeline = Pipeline::new(
+            Box::new(SherpaWake::load(manifest(), &root).expect("wake models")),
+            Box::new(SileroGate::load(manifest(), &root).expect("the speech detector")),
+        );
+        let engine = crate::stt::engine(&VoiceSettings::default(), Some(&root));
+        let started = std::time::Instant::now();
+        engine.warm();
+        println!("model ready in {} ms", started.elapsed().as_millis());
+        let paths = std::env::var("AUTOPILOT_VOICE_TEST_COMMANDS")
+            .expect("set AUTOPILOT_VOICE_TEST_COMMANDS");
+        for path in paths.split(':').map(Path::new) {
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            let speech = recording(path).unwrap();
+            let clip = match pipeline.replay(&speech, name.starts_with("wake")) {
+                Ok(clip) => clip,
+                Err(why) => {
+                    println!("{name}: {why}");
+                    continue;
+                }
+            };
+            let started = std::time::Instant::now();
+            let heard = engine.transcribe(&clip).expect("a transcript");
+            println!(
+                "{name}: {:.1} s clip -> {heard:?} in {} ms",
+                clip.seconds(),
+                started.elapsed().as_millis()
+            );
+            assert!(!heard.is_empty(), "{name} was heard as nothing");
+        }
+        crate::stt::unload();
+    }
+
     #[test]
     fn a_missing_model_is_an_error_not_a_crash() {
         let empty = std::env::temp_dir().join(format!("ap-voice-none-{}", std::process::id()));
@@ -226,6 +346,10 @@ mod tests {
             Some("no wake-phrase model is installed")
         );
         assert!(SileroGate::load(manifest(), &empty).is_err());
+        assert_eq!(
+            SherpaStt::load(manifest(), &empty, SttEngine::Offline).err(),
+            Some(Failure::ModelMissing)
+        );
     }
 
     #[test]

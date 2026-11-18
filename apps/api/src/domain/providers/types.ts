@@ -110,7 +110,49 @@ export function refPath(ref: string): string {
   return ref.split("/").map(encodeURIComponent).join("/");
 }
 
+/** A repository on a forge, as the connected account sees it. */
+export interface RepositoryChoice {
+  forge: string;
+  fullName: string;
+  owner: string;
+  name: string;
+  private: boolean;
+  defaultBranch: string | null;
+  description: string | null;
+  remoteUrl: string;
+}
+
+/** Why a forge's repository catalog could not answer. */
+export type RepositoryCatalogState = "no_connection" | "needs_reauthorization" | "refused";
+
+export class RepositoryCatalogError extends Error {
+  constructor(
+    readonly state: RepositoryCatalogState,
+    message: string,
+  ) {
+    super(message);
+    this.name = "RepositoryCatalogError";
+  }
+}
+
+/**
+ * The repositories a forge's connected account can reach, and the one thing it
+ * can add: a new repository. Both throw `RepositoryCatalogError` with the
+ * forge's real reason.
+ */
+export interface RepositoryCatalog {
+  list(projectId: string, query?: string): Promise<{ repositories: RepositoryChoice[]; truncated: boolean }>;
+  create(input: {
+    owner?: string;
+    name: string;
+    visibility: "private" | "public";
+    description?: string;
+  }): Promise<RepositoryChoice>;
+}
+
 export interface RepoProvider {
+  /** Repository discovery and creation on this forge, when it offers them. */
+  repositories?: RepositoryCatalog;
   /** Whether a remote on `host` (lowercased) is this forge's. The first registered forge that says yes owns it. */
   matchesRemote?(host: string): boolean;
   /** What a change request is called there: "pull request", "merge request". */

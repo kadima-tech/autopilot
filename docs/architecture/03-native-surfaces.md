@@ -92,7 +92,7 @@ migration step.
 | `autopilot-shared` | `shared/` | no | API client, SSE stream, routing, theme tokens, pure presentation |
 | `autopilot-ui` | `ui/` | yes | The component library every native screen builds from |
 | `autopilot-chat` | `chat/` | yes | The one chat module: timeline, composer, widget registry, over a pluggable source |
-| `autopilot-voice` | `voice/` | no | Voice mode's engines, the only crate that links `sherpa-onnx` and `cpal`: the microphone (`audio.rs`), what every chunk of audio goes through behind the `WakeDetector` and `SpeechGate` traits (`pipeline.rs`), those traits on the downloaded models (`sherpa.rs`), the listening thread (`listener.rs`), `SpeechToText` and its three engines (`stt.rs`) and `TextToSpeech` through `say` (`tts.rs`). Only the host crate depends on it |
+| `autopilot-voice` | `voice/` | no | Voice mode's engines, the only crate that links `sherpa-onnx` and `cpal`: the microphone (`audio.rs`), what every chunk of audio goes through behind the `WakeDetector` and `SpeechGate` traits (`pipeline.rs`), those traits on the downloaded models (`sherpa.rs`), the listening thread (`listener.rs`), `SpeechToText` and its engines (`stt.rs`) and `TextToSpeech` through `say` (`tts.rs`). Only the host crate depends on it |
 | `autopilot-plugin` | `plugin/` | yes | The seam between the host and its plugins: `Plugin`, `Registry`, the `View` trait, `Intent`, the `Host` handle and the shared `Workspace` data. See [06-plugin-architecture.md](06-plugin-architecture.md) |
 | `autopilot-kit` | `kit/` | yes | What the built-in views share, so no view depends on another: `screen.rs` (the layout pieces, `fetch` / `fetch_in`, the one way a view runs a request off the UI thread, and the events a built-in screen sends the host), `cards.rs`, `panel.rs`, the workstream sidebar (`sidebar.rs`, `nav.rs`), the workstream chat's own widgets (`widgets.rs`: pull request and attention), and the dialogs more than one view opens (`new_task.rs`, `harness_editor.rs`) |
 | `autopilot-plugin-engineering` | `plugins/engineering/` | yes | The Engineering view (`view.rs`: the `EngineeringScreen` struct, constructor and `Render`; its sidebar in `view/chrome.rs`; the workstream detail, its header actions, Changes and Memory tabs and their writes in `view/detail.rs`; its workstream list, selection and what the stream says about them in `view/data.rs`), its chat backend (`backend.rs`) and the "Continue in a new workstream" dialog (`fork.rs`) |
@@ -910,17 +910,28 @@ during a capture it also goes to the speech gate and the command buffer,
 which starts half a second before the wake phrase was recognised (the
 phrase is recognised about half a second after it ends, and a command often
 follows without a pause; `strip_wake_phrase` drops the phrase's tail from
-the transcript). Three seconds of digital silence from the start is read as
-macOS refusing the microphone.
+the transcript). The clip handed to speech to text keeps 0.3 s of quiet on
+each side of the speech and no more: the gate says how late it reports the
+start (`onset`) and the end (`hangover`) of speech, and the pipeline cuts
+by that. With the second of lead-in and the 0.8 s pause left on, the small
+speech models heard nothing at all in a one-word answer. Speech counts
+after 0.1 s of it, so that a clipped "stop" is still a command. Three
+seconds of digital silence from the start is read as macOS refusing the
+microphone.
 
 **Models.** Nothing is bundled or committed. The first time the mode is
 turned on, the models in `models.json` are downloaded from the sherpa-onnx
 GitHub releases into `<app support>/voice/`, with the user agent
 `autopilot-voice-models` and nothing else. Each download is checked against
 a pinned size and SHA-256 before anything is kept, and only the needed
-files are unpacked (26.3 MB on disk from 51 MB of downloads). At launch the
-mode is restored only when the models are present; it never downloads at
-launch. The wake detector is two keyword-spotting models listening at once,
+files are unpacked (26.3 MB on disk from 51 MB of downloads for the wake
+phrase and the speech detector). A speech-to-text model names the `engine`
+that runs it and is needed, and fetched, only while that engine is chosen:
+108 MB (130.2 MB kept) for the default, 482 MB (630.7 MB kept) for the
+larger one. Changing to an offline engine whose model is missing while the
+mode is on downloads it the same way. At launch the mode is restored only
+when the models the chosen engine needs are present; it never downloads at
+launch, and says "Voice models are missing" with a Retry instead. The wake detector is two keyword-spotting models listening at once,
 either of which may fire. The second (`kws-zh-en`) is not `required`: its
 archive states no licence, so it can be deleted from `models.json` (or fail
 to download) and voice mode runs on the first alone, less accurately.
@@ -929,16 +940,38 @@ to download) and voice mode runs on the first alone, less accurately.
 
 | Engine | What runs | Where audio goes |
 |---|---|---|
-| On-device (default) | Apple's `SFSpeechRecognizer` for `en-US` through `objc2-speech`, with `requiresOnDeviceRecognition`, on a temporary private WAV | Nowhere |
+| On this Mac (offline model), the default | NVIDIA Parakeet TDT 110M (int8), a NeMo transducer run by sherpa-onnx's offline recogniser on two threads, on the clip in memory | Nowhere |
+| On this Mac (larger offline model) | Parakeet TDT 0.6B v2 (int8), the same way | Nowhere |
+| macOS Dictation | Apple's `SFSpeechRecognizer` for `en-US` through `objc2-speech`, with `requiresOnDeviceRecognition`, on a temporary private WAV. macOS only runs it while Dictation is switched on | Nowhere |
 | Whisper command | The command in Settings, else `AUTOPILOT_TRANSCRIBE_COMMAND`, given the path of a temporary private WAV | To that command |
 | API key | Not implemented yet: answers "not set up yet". Settings stores the provider (OpenAI, xAI) and puts the key in the Keychain | To that provider, once built |
+
+The offline model is loaded once, when listening starts, and kept until the
+mode is turned off (`stt::OfflineStt`, `sherpa::SherpaStt`); a command then
+takes about a tenth of a second with the default model and about half a second
+with the larger one. It was chosen by measuring: `cargo run --release -p
+autopilot-voice --example stt_eval` speaks this app's commands with eight
+macOS voices into files, plays them through the real capture pipeline and
+scores a model on word error rate, the one-word confirmations, names and
+speed. Hotword biasing is not used: sherpa-onnx offers it only for
+transducers decoded by beam search, and NeMo transducers are decoded
+greedily. A saved engine of `on-device`, the earlier name for Apple's
+recogniser when it was the default, reads as the offline model.
+
+An engine is never changed for the user. When the Apple recogniser reports
+that Dictation is disabled (`kLSRErrorDomain` 201, "Siri and Dictation are
+disabled"), is refused or cannot run here, the failure carries a `Remedy`
+and the popover offers "Use the offline model"; when an offline model is
+missing or its download failed it offers "Retry". A failed transcription
+always ends the exchange and returns the machine to `Waiting`.
 
 The Apple recogniser needs `NSSpeechRecognitionUsageDescription`, which
 `scripts/native.mjs` writes into the development bundle beside
 `NSMicrophoneUsageDescription`. A binary started outside the bundle never
-asks (macOS would kill it); it says to use `pnpm native` or another engine.
-The bundle is signed ad hoc, so macOS asks for the microphone and for
-speech recognition again after every rebuild.
+asks (macOS would kill it); it says to use `pnpm native` or the offline
+model. The bundle is signed ad hoc, so macOS asks for the microphone, and
+for speech recognition when that engine is chosen, again after every
+rebuild.
 
 **The server.** The voice conversation is chat
 `{ surface: "supervisor", id: "voice" }`. A command goes to
@@ -980,11 +1013,16 @@ captures instead of the main window.
 **Testing without a microphone.** `cargo test -p autopilot-shared voice`
 covers the machine, the wire types, the settings and the manifest;
 `cargo test -p autopilot-voice` covers the pipeline with fake detectors.
-Two ignored tests use the real things without opening a device:
-`the_published_downloads_match_their_pins` (downloads the models into
-`AUTOPILOT_VOICE_TEST_DOWNLOAD`) and
+Three ignored tests use the real things without opening a device:
+`the_published_downloads_match_their_pins` (downloads every model into
+`AUTOPILOT_VOICE_TEST_DOWNLOAD`, 534 MB),
 `the_real_models_hear_the_phrase_and_the_end_of_speech` (runs the real
-detectors on WAV files made with `say -o`).
+detectors on WAV files made with `say -o`) and
+`the_offline_engine_transcribes_what_the_pipeline_captures` (plays the WAV
+files in `AUTOPILOT_VOICE_TEST_COMMANDS` through the real detectors and
+transcribes each clip with the default engine). The last two read the
+models from `AUTOPILOT_VOICE_TEST_DOWNLOAD` when it is set, else from the
+app's own folder.
 
 ## Packaging (planned; not built yet)
 

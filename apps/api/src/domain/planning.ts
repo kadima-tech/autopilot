@@ -4,7 +4,8 @@ import { z } from "zod";
 import { CHAT_AGENT_STREAM_TYPES, chatDelivery, chatEntriesFromEvents, deliveryNote, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, ImageAttachmentInput, MAX_ATTACHMENTS, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, withDesignDecision, wrapPlanningContext, PM_REPORT_EVENT, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type ChatDelivery, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, leaseChat } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
-import type { CommandService } from "./commands";
+import type { CommandResult, CommandService } from "./commands";
+import { getProvider } from "./providers";
 import type { EventStore } from "./store";
 import { newId } from "./ids";
 import { ActiveTurns, claimTurn, expiredTurns, fenceTurn, finishTurn, noteWaiting, queuedTurns, runningTurns, turnForToken } from "./chat/turn-store";
@@ -117,6 +118,8 @@ function refineRequestKey(action: PlanningActionInput): string {
 }
 
 /** The editable parts of a draft; the source note and intent never change. */
+/** Repository actions act on a forge account, so they always wait for the user, whatever the project's autonomy. */
+const isRepositoryAction=(kind:string)=>kind==="add_repository"||kind==="create_repository";
 const refineDraft = RefineNoteProposalSchema.omit({ noteId: true, intent: true, targetTaskId: true });
 const draftChanges = z.object({
   title: refineDraft.shape.title.optional(),
@@ -1068,8 +1071,14 @@ export class PlanningService {
       return {ok:true,result:{message:"Planning context panel focused",focus}};
     }
     const input=actionRequest.parse(request.input);
+    const isRepository=isRepositoryAction(input.action.kind);
     const existing=await this.db.one<Row>(`select id,status,result from planning_actions where conversation_id=$1 and request_key=$2`,[c.id,input.requestKey]);
-    if(existing) return {ok:true,result:existing};
+    // A repository proposal that was denied or failed is never reused: asking
+    // again is a fresh approval of the details as they are now.
+    if(existing && !(isRepository && existing.status!=="pending" && existing.status!=="applying")) return {ok:true,result:existing};
+    if(existing) input.requestKey=`${input.requestKey}#${newId("retry")}`;
+    if(input.action.kind==="add_repository") input.action=await this.resolveRepositoryProposal(String(t.project_id),input.action);
+    if(input.action.kind==="create_repository") this.requireRepositoryForge(input.action.forge);
     let task:Row|null=null;
     if("taskId" in input.action) {
       task=await this.taskInProject(input.action.taskId,t.project_id);
@@ -1084,7 +1093,7 @@ export class PlanningService {
     const settings=await this.settings(t.project_id);
     // A breakout proposal always waits for explicit human approval, even when
     // the project's PM autonomy would auto-apply a create_task.
-    const automatic=c.kind!=="breakout" && (settings.autonomy==="delegate" || settings.autonomy==="board");
+    const automatic=c.kind!=="breakout" && !isRepository && (settings.autonomy==="delegate" || settings.autonomy==="board");
     const outcome=automatic?await this.applyAction(actionId):null;
     if(!automatic) await this.event(c,t.id,"panel.focus",{panel:"decision",actionId,reason:input.reason});
     this.changed(t.project_id,c.id);
@@ -2139,6 +2148,10 @@ export class PlanningService {
           ? {type:"projectNote.refineUpdate",payload:{projectId:a.project_id,noteId:action.noteId,taskId:action.targetTaskId,title:action.title,outcome:action.outcome,boundaries:action.boundaries,acceptanceCriteria:action.acceptanceCriteria,designDecision,designReason}}
           : {type:"projectNote.refineCreate",payload:{projectId:a.project_id,noteId:action.noteId,proposalId:id,title:action.title,outcome:action.outcome,boundaries:action.boundaries,acceptanceCriteria:action.acceptanceCriteria,status:action.status,designDecision,designReason}};
       }
+      else if(action.kind==="add_repository") {
+        command={type:"project.addRepository",payload:{projectId:a.project_id,name:action.name??action.fullName.split("/").pop()??action.fullName,remoteUrl:action.remoteUrl,defaultBranch:action.defaultBranch}};
+      }
+      else if(action.kind==="create_repository") command=null;
       else {const settings=await this.settings(a.project_id);command={type:"task.create",payload:{adapter:settings.workerAdapter,model:settings.workerAdapter?settings.workerModel:undefined,projectId:a.project_id,projectTaskId:action.taskId,repoId:action.repoId,title:task!.title,objective:action.objective,risk:action.risk}};}
       // An MCP-originated proposal keeps its named client as the actor. A PM
       // proposal uses the conversation actor it always had. The approval path
@@ -2148,7 +2161,9 @@ export class PlanningService {
           ? `mcp:${a.actor_id}`
           : String(a.actor_id)
         : `planning:${a.conversation_id}`;
-      const result=await this.commands.execute(command,commandActor);
+      const result=action.kind==="create_repository"
+        ? await this.createAndLinkRepository(a.project_id,action,commandActor)
+        : await this.commands.execute(command,commandActor);
       await this.db.rows(`update planning_actions set status=$2,result=$3::jsonb where id=$1`,[id,result.ok?"applied":"failed",JSON.stringify(result)]);
       const c=await this.conversation(a.conversation_id);
       await this.event(c,a.turn_id,"action.result",{actionId:id,action,reason:a.reason,...result,...(a.actor_id?{actor:{kind:a.actor_kind??"system",id:String(a.actor_id),name:String(a.actor_name??a.actor_id)}}:{})});
@@ -2162,6 +2177,37 @@ export class PlanningService {
       this.changed(a.project_id,c.id);
       return result;
     } finally {this.actionBusy.delete(id);}
+  }
+  private requireRepositoryForge(forge:string) {
+    const catalog=getProvider(forge)?.repositories;
+    if(!catalog) throw new Error(`The forge "${forge}" cannot list or create repositories here.`);
+    return catalog;
+  }
+  /**
+   * Fill an add_repository proposal from the forge so the approval names
+   * exactly what will be linked, and so only a repository the connected
+   * credential can see can be proposed.
+   */
+  private async resolveRepositoryProposal(projectId:string,action:Extract<PlanningActionInput,{kind:"add_repository"}>):Promise<PlanningActionInput> {
+    const catalog=this.requireRepositoryForge(action.forge);
+    let found;
+    try {found=await catalog.list(projectId,action.fullName);}
+    catch(err) {throw new Error(err instanceof Error?err.message:String(err));}
+    const match=found.repositories.find(r=>r.fullName.toLowerCase()===action.fullName.toLowerCase());
+    if(!match) throw new Error(`${action.fullName} is not among the repositories the connected account can reach. Search again and propose one of the results.`);
+    return {kind:"add_repository",forge:action.forge,fullName:match.fullName,name:match.name,remoteUrl:match.remoteUrl,...(match.defaultBranch?{defaultBranch:match.defaultBranch}:{}),visibility:match.private?"private":"public"};
+  }
+  /** Create the approved repository, then link it through the ordinary project.addRepository command. */
+  private async createAndLinkRepository(projectId:string,action:Extract<PlanningActionInput,{kind:"create_repository"}>,actor:string):Promise<CommandResult> {
+    let created;
+    try {
+      created=await this.requireRepositoryForge(action.forge).create({owner:action.owner,name:action.name,visibility:action.visibility,description:action.description});
+    } catch(err) {
+      return {ok:false,error:`The repository was not created: ${err instanceof Error?err.message:String(err)}`};
+    }
+    const linked=await this.commands.execute({type:"project.addRepository",payload:{projectId,name:created.name,remoteUrl:created.remoteUrl,defaultBranch:created.defaultBranch??undefined}} as any,actor);
+    if(linked.ok) return {ok:true,result:{...(linked.result as object),created}} as CommandResult;
+    return {ok:false,error:`Created ${created.fullName} (${created.remoteUrl}), but linking it to the project failed: ${linked.error}. Propose linking it as an existing repository.`,created} as CommandResult;
   }
   async dismiss(id:string) {
     const current=await this.db.one<Row>(`select status,result from planning_actions where id=$1`,[id]);
