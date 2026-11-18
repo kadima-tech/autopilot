@@ -431,8 +431,11 @@ the swarm, set `AUTOPILOT_PORT` and use that port in the URLs.
 ## Operations
 
 - **Logs:** Portainer, or `docker service logs -f autopilot_autopilot-api`.
-- **Update:** push new images, then *Pull and redeploy* the stack. `stop-first`
-  briefly stops the API; in-flight runs are marked stalled and can be retried.
+- **Update:** automatic. `autopilot-api` carries the `autodeploy=true` label, so
+  within 5 minutes of a new `latest` the home-network `autodeploy` stack does a
+  *Pull and redeploy* of this whole stack, worker included. To update by hand, do
+  the same in Portainer. `stop-first` briefly stops the API; in-flight runs are
+  marked stalled and can be retried.
 - **Backups:** the database with the rest of the shared Postgres; the
   `autopilot_autopilot_data` volume (git mirrors, worktrees, attachments) with
   `docker run --rm -v autopilot_autopilot_data:/data -v $PWD:/out alpine tar czf /out/autopilot-data.tgz -C /data .`
