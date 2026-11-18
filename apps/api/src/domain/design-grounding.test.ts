@@ -6,6 +6,8 @@ import type { Db } from "../db";
 import { CommandService } from "./commands";
 import {
   attachGroundingToArtifact,
+  discoverComponentFiles,
+  discoverTokenSource,
   createDesignGroundingCollector,
   deliverDesignGrounding,
   ensureDesignGrounding,
@@ -522,4 +524,19 @@ test("a design lease's model input carries the pack's screenshots as images, and
   const none = await deliverDesignGrounding(db, null);
   assert.equal(none.images.length, 0);
   assert.match(none.note, /grounding: NONE/);
+});
+
+test("grounding finds components and tokens in the tree when nothing is configured", () => {
+  const tree = [
+    "apps/native/ui/src/lib.rs",
+    "apps/native/ui/src/button.rs",
+    "apps/native/ui/src/theme.rs",
+    "apps/native/shared/src/theme.tokens.css",
+    "web/src/components/Card.tsx",
+    "web/src/components/Card.test.tsx",
+    "README.md",
+  ];
+  assert.deepEqual(discoverComponentFiles(tree), ["apps/native/ui/src/button.rs", "web/src/components/Card.tsx"]);
+  assert.equal(discoverTokenSource(tree), "apps/native/shared/src/theme.tokens.css");
+  assert.equal(discoverTokenSource(["README.md"]), "");
 });

@@ -302,7 +302,7 @@ async function insertGroundingAttachment(
   return { id, url: `/api/attachments/${encodeURIComponent(id)}` };
 }
 
-function inventoryTokens(css: string): DesignGroundingToken[] {
+function inventoryTokens(css: string, source: string): DesignGroundingToken[] {
   const root = /:root\s*\{([\s\S]*?)\}/i.exec(css)?.[1] ?? css;
   const tokens: DesignGroundingToken[] = [];
   const seen = new Set<string>();
@@ -313,14 +313,35 @@ function inventoryTokens(css: string): DesignGroundingToken[] {
     tokens.push({
       name,
       value: match[2]!.trim().slice(0, 500),
-      source: configuredSource("AUTOPILOT_GROUNDING_TOKEN_SOURCE"),
+      source,
     });
   }
   return tokens;
 }
 
 function componentNameFromPath(file: string): string {
-  return path.basename(file).replace(/\.(tsx|ts|jsx|js)$/i, "");
+  return path.basename(file).replace(/\.(tsx|ts|jsx|js|rs)$/i, "");
+}
+
+/**
+ * Where a product keeps its components and tokens when nothing is configured.
+ * A design pass must not depend on an operator setting environment variables
+ * before the designer can see the product, so the pack looks for the usual
+ * layouts (a `components` directory, a Rust `ui/src` crate, a tokens or theme
+ * stylesheet) in the tree itself. Configuration still wins when it is set.
+ */
+const AUTO_COMPONENT_FILE = /(?:^|\/)(?:components|ui\/src)\/[^/]+\.(?:tsx|rs)$/i;
+const AUTO_COMPONENT_SKIP = /(?:^|\/)(?:lib|mod|main|theme|tests?)\.rs$|\.(?:test|spec)\.tsx$/i;
+const AUTO_TOKEN_FILE = /(?:tokens?|theme|styles?|variables)\.css$/i;
+
+export function discoverComponentFiles(tree: string[]): string[] {
+  return tree.filter((file) => AUTO_COMPONENT_FILE.test(file) && !AUTO_COMPONENT_SKIP.test(file) && !file.includes("node_modules/"));
+}
+
+export function discoverTokenSource(tree: string[]): string {
+  const candidates = tree.filter((file) => AUTO_TOKEN_FILE.test(file) && !file.includes("node_modules/"));
+  const preferred = candidates.find((file) => /tokens?\.css$/i.test(file)) ?? candidates[0];
+  return preferred ?? "";
 }
 
 function normalizeName(value: string): string {
@@ -388,12 +409,12 @@ async function collectInventory(
   }
 
   const capped = tree.slice(0, MAX_TREE_FILES);
-  const tokenSource = configuredSource("AUTOPILOT_GROUNDING_TOKEN_SOURCE");
+  const tokenSource = configuredSource("AUTOPILOT_GROUNDING_TOKEN_SOURCE") || discoverTokenSource(capped);
   const appShellSource = configuredSource("AUTOPILOT_GROUNDING_APP_SOURCE");
   const componentDir = configuredSource("AUTOPILOT_GROUNDING_COMPONENT_DIR");
   const componentFiles = componentDir
     ? capped.filter((file) => file.startsWith(`${componentDir}/`) && /\.tsx$/i.test(file))
-    : [];
+    : discoverComponentFiles(capped);
 
   const declared = new Set(context.components.map(normalizeName).filter(Boolean));
   const selected = new Set<string>();
@@ -413,6 +434,9 @@ async function collectInventory(
     for (const name of appShellComponents(appSource)) {
       const file = componentFiles.find((candidate) => componentNameFromPath(candidate) === name);
       if (file) selected.add(file);
+    }
+    if (selected.size === 0) {
+      for (const file of componentFiles.slice(0, 60)) selected.add(file);
     }
     if (appSource) {
       missing.push({
@@ -451,7 +475,7 @@ async function collectInventory(
       kind: "component",
       detail: componentDir
         ? `No components could be inventoried under ${componentDir} at ${shortCommit(commit)}.`
-        : "No component directory is configured, so no component inventory was captured.",
+        : "No component directory is configured and none was found in the repository tree, so no component inventory was captured.",
     });
   }
 
@@ -463,7 +487,7 @@ async function collectInventory(
   } else {
     try {
       const css = await repos.readFileAt(repoPath, commit, tokenSource);
-      tokens.push(...inventoryTokens(css));
+      tokens.push(...inventoryTokens(css, tokenSource));
     } catch {
       missing.push({
         kind: "token",
@@ -886,7 +910,9 @@ export async function ensureDesignGrounding(
   if (!row) return null;
 
   const existing = normalizeDesignGrounding(row.grounding);
-  if (existing) return existing;
+  // A pack that captured nothing is not evidence worth keeping for the life of
+  // the pass: a later stage retries it when a collector is available.
+  if (existing && !(collector && existing.status === "unavailable")) return existing;
 
   const context = parseJson(row.context) as DesignContext;
   const normalizedContext: DesignContext = {
