@@ -76,6 +76,14 @@ function handle(message) {
       notify("thread/started", { thread: { id: "thread-fake" } });
       return;
     case "turn/start": {
+      // Codex rejects an `image` input whose url is not a data URL; a file on
+      // disk is a `localImage`.
+      for (const item of message.params?.input ?? []) {
+        if (item.type === "image" && !String(item.url).startsWith("data:")) {
+          send({ id: message.id, error: { code: -32600, message: "image_url must be a base64 data URL" } });
+          return;
+        }
+      }
       respond(message.id, { turn: { id: "turn-fake" } });
       setTimeout(() => {
         notify("item/completed", {
