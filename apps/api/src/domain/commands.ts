@@ -120,7 +120,7 @@ import {
   startDesignReview,
   startDesignTicket,
 } from "./design-review";
-import { clearDesignTicket, designWorkStarted, ensureDesignTicket } from "./design-tickets";
+import { clearDesignTicket, designWorkStarted, ensureDesignTicket, reenableDesignGate, skipDesignGate } from "./design-tickets";
 import { trackerDriver, trackerForTask, type TrackerWorkLink } from "./trackers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
 import { getProjectNoteView } from "./project-notes";
@@ -525,6 +525,20 @@ export class CommandService {
             }
           }
           return result;
+        }
+        case "projectTask.skipDesign": {
+          const skipped = await skipDesignGate(this.db, input.payload, actorId);
+          if (!skipped.ok) return { ok: false, error: skipped.error };
+          this.boardChanged();
+          this.projectsChanged();
+          return { ok: true, result: { taskId: input.payload.taskId } };
+        }
+        case "projectTask.reenableDesign": {
+          const enabled = await reenableDesignGate(this.db, input.payload.taskId);
+          if (!enabled.ok) return { ok: false, error: enabled.error };
+          this.boardChanged();
+          this.projectsChanged();
+          return { ok: true, result: { taskId: input.payload.taskId } };
         }
         case "projectTask.assign":
           return await this.assignProjectTask(input.payload);

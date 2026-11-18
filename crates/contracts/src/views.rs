@@ -327,6 +327,14 @@ pub struct ProjectTaskDesignBlock {
     pub awaiting_gate: Option<DesignGate>,
 }
 
+/// A recorded, reversible human decision to skip a ticket's design gate.
+#[view]
+pub struct ProjectTaskDesignSkip {
+    pub reason: String,
+    pub skipped_by: String,
+    pub skipped_at: String,
+}
+
 /// The design loop state shown on a design ticket.
 #[view]
 pub struct ProjectTaskDesignView {
@@ -483,6 +491,8 @@ pub struct ProjectTaskCard {
     pub design_ticket: Option<ProjectTaskDesignLink>,
     /// Present only while a feature's linked design is not yet approved.
     pub design_block: Option<ProjectTaskDesignBlock>,
+    /// Present while a human has skipped this ticket's design gate; not an approval.
+    pub design_skip: Option<ProjectTaskDesignSkip>,
     /// Display state: an imported ticket the viewer has ignored.
     pub ignored: bool,
     pub design: Option<ProjectTaskDesignView>,

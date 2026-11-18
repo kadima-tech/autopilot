@@ -1315,6 +1315,17 @@ export const CommandPayloads = {
   }),
   "projectTask.delete": z.object({ taskId: Id }),
   /**
+   * A human skips the design gate of one ticket, with a reason. Only the
+   * current gate is skipped; the design ticket stays, and the skip is stored as
+   * a skip, never as an approval.
+   */
+  "projectTask.skipDesign": z.object({
+    taskId: Id,
+    reason: z.string().trim().min(1, "Say why the design pass is being skipped").max(2000),
+  }),
+  /** Re-enable the design pass of a skipped ticket: the block returns. */
+  "projectTask.reenableDesign": z.object({ taskId: Id }),
+  /**
    * Rough notes are project-scoped scratch material above the planning board.
    *
    * Every note command carries the project id so a note can never be read or
@@ -2076,6 +2087,13 @@ export interface ProjectTaskDesignBlock {
   awaitingGate: DesignGate | null;
 }
 
+/** A recorded, reversible human decision to skip a ticket's design gate. */
+export interface ProjectTaskDesignSkip {
+  reason: string;
+  skippedBy: string;
+  skippedAt: string;
+}
+
 /**
  * The design loop state shown on a design ticket.
  *
@@ -2221,6 +2239,11 @@ export interface ProjectTaskView {
    * from the design review; approving the design clears it with no extra write.
    */
   designBlock: ProjectTaskDesignBlock | null;
+  /**
+   * Present while a human has skipped this ticket's design gate. It is not an
+   * approval: `designBlock` is null and `designSpec` stays empty.
+   */
+  designSkip: ProjectTaskDesignSkip | null;
   /**
    * Display state: an imported ticket the viewer has ignored.
    *
