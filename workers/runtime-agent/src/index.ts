@@ -17,6 +17,7 @@ import { KEEP_WORK, runChatLease, type Lease } from "./chat-runner";
 import { controlBaseFromUrl, releaseGitWorktrees, type GitTransportConfig } from "./git-workspace";
 import { attachUsage, detectInstances, instanceSignature } from "./usage";
 import { loadOrCreateRuntimeIdentity, type RuntimeIdentity } from "./identity";
+import { eraseWorkspace, openWorkspace, workspaceEncryptionMode, type OpenWorkspace } from "./workspace-vault";
 import { credentialProbeResult, unsealVaultKey } from "./run-credential";
 import { WORKER_PROTOCOL_VERSION } from "@autopilot/contracts";
 import { computerName, machineId } from "./machine";
@@ -399,6 +400,7 @@ function connect() {
             log(`approved (fingerprint ${fingerprint})`);
           } else if (msg.approval.state === "rejected") {
             log(`the control plane refused this runtime's key (fingerprint ${fingerprint})`);
+            void revokeWorkspace();
           } else {
             log(`approval state: ${msg.approval.state} (fingerprint ${fingerprint})`);
           }
@@ -471,12 +473,14 @@ function connect() {
   ws.on("error", (err) => log(`socket error: ${err.message}`));
 }
 
-process.on("SIGINT", () => {
+function shutdown() {
   for (const controller of active.values()) controller.abort();
   sleepGuard.stop();
   socket?.close();
-  process.exit(0);
-});
+  void (workspace?.close() ?? Promise.resolve()).catch(() => undefined).finally(() => process.exit(0));
+}
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
 
 // Re-probe periodically so a harness installed while the runtime is up joins
 // the pool without a restart. Re-register only when something changed.
@@ -540,6 +544,20 @@ function handlePlugins(plugins: WorkerPluginPackage[]): Promise<void> {
   return pluginsLoading;
 }
 
+let workspace: OpenWorkspace | null = null;
+
+/** A refused (revoked) device loses its checkouts: the encrypted workspace is unmounted and deleted. */
+async function revokeWorkspace() {
+  if (!workspace?.encrypted) return;
+  workspace = null;
+  try {
+    await eraseWorkspace(WORKER_DATA_DIR);
+    log("this runtime was revoked: its encrypted workspace was deleted");
+  } catch (err) {
+    log(`could not delete the encrypted workspace: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 async function main() {
   try {
     await loadBuiltinWorkerPlugins();
@@ -555,6 +573,19 @@ async function main() {
     log(`private key stored in ${runtimeIdentity.store}; only the public key and fingerprint leave this machine`);
   } catch (err) {
     log(`could not load the runtime identity: ${err instanceof Error ? err.message : String(err)}`);
+    process.exitCode = 1;
+    return;
+  }
+  try {
+    workspace = await openWorkspace({
+      dataDir: WORKER_DATA_DIR,
+      secretKey: runtimeIdentity.secretKey,
+      mode: workspaceEncryptionMode(),
+      log,
+    });
+    gitTransport.dataDir = workspace.root;
+  } catch (err) {
+    log(`could not open the workspace: ${err instanceof Error ? err.message : String(err)}`);
     process.exitCode = 1;
     return;
   }

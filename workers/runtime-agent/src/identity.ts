@@ -122,7 +122,7 @@ export class FileSecretStore implements RuntimeSecretStore {
 }
 
 /** Run a short child process, optionally feeding stdin, and capture its text. */
-function run(command: string, args: string[], input?: string): Promise<{ stdout: string; stderr: string }> {
+export function run(command: string, args: string[], input?: string): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
