@@ -89,6 +89,9 @@ pub struct LeaseGitForgeWorkspace {
     /// The head the control plane last recorded; null before the first push.
     pub expected_head: Option<String>,
     pub forge: LeaseGitForge,
+    /// A checkout on the worker's own computer to fetch from first; a cache hint only.
+    #[contract(optional)]
+    pub local_seed: Option<String>,
     #[contract(optional)]
     pub keep: Option<String>,
 }
@@ -121,6 +124,8 @@ pub struct LeaseGitMirror {
     /// The forge remote the worker fetches the repository itself from.
     #[contract(optional)]
     pub forge: Option<LeaseGitForge>,
+    #[contract(optional)]
+    pub local_seed: Option<String>,
     /// After an interrupted attempt, the commit subject that keeps what it left.
     #[contract(optional)]
     pub keep: Option<String>,

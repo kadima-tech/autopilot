@@ -117,6 +117,40 @@ pub async fn common_git_dir(worktree: &Path) -> Result<PathBuf, CommandError> {
     Ok(resolve(worktree, &raw))
 }
 
+/// The scratch area every worktree keeps out of its commits.
+pub const AUTOPILOT_SCRATCH_PATTERN: &str = ".autopilot/";
+
+/// An exclude pattern matching exactly `path` from the repository root, with
+/// git's pattern characters taken literally.
+pub fn literal_exclude_pattern(path: &str) -> String {
+    let mut pattern = String::from("/");
+    for ch in path.chars() {
+        if matches!(ch, '\\' | '*' | '?' | '[' | ']') {
+            pattern.push('\\');
+        }
+        pattern.push(ch);
+    }
+    pattern
+}
+
+/// Add `patterns` to the repository's shared `info/exclude`, so neither
+/// `git add -A` nor `git status` picks those paths up in any worktree. `cwd`
+/// is a worktree or the bare repository itself.
+pub async fn exclude_from_commits(cwd: &Path, patterns: &[String]) -> anyhow::Result<()> {
+    let exclude = common_git_dir(cwd).await?.join("info").join("exclude");
+    let existing = tokio::fs::read_to_string(&exclude).await.unwrap_or_default();
+    let missing: Vec<&str> = patterns.iter().map(String::as_str).filter(|pattern| !existing.lines().any(|line| line == *pattern)).collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    if let Some(dir) = exclude.parent() {
+        tokio::fs::create_dir_all(dir).await?;
+    }
+    let lead = if !existing.is_empty() && !existing.ends_with('\n') { "\n" } else { "" };
+    tokio::fs::write(&exclude, format!("{existing}{lead}{}\n", missing.join("\n"))).await?;
+    Ok(())
+}
+
 /// Package-manager caches an agent can create inside the worktree. They are
 /// never part of the change, at any depth, and one of them is tens of
 /// thousands of files.
@@ -138,8 +172,10 @@ pub async fn stage_worktree(worktree: &Path) -> Result<(), CommandError> {
     git(worktree, &["rm", "-r", "-f", "--cached", "--ignore-unmatch", "--quiet", "--", ".autopilot"]).await?;
     // `reset`, not `rm --cached`: a repository that deliberately tracks one of
     // these keeps it; only the run's additions and edits there are dropped.
-    let mut args = vec!["reset", "-q", "--"];
-    args.extend(DEPENDENCY_CACHE_PATHSPECS);
+    let mut args: Vec<String> = ["reset", "-q", "--"].map(str::to_owned).to_vec();
+    args.extend(DEPENDENCY_CACHE_PATHSPECS.map(str::to_owned));
+    // Files restored from the project vault never enter a commit, even when an agent force-added one.
+    args.extend(crate::project_files::recorded_project_files(worktree).await.iter().map(|file| format!(":(literal){}", file.path)));
     git(worktree, &args).await?;
     Ok(())
 }
@@ -562,6 +598,27 @@ mod tests {
         let committed = commit(at, "Merge left and right").await;
         assert_eq!(committed.parents.len(), 3);
         assert_eq!(committed.files, Vec::new());
+    }
+
+    #[test]
+    fn an_exclude_pattern_names_one_path_literally() {
+        assert_eq!(literal_exclude_pattern(".env"), "/.env");
+        assert_eq!(literal_exclude_pattern("certs/[dev]*?.p12"), "/certs/\\[dev\\]\\*\\?.p12");
+    }
+
+    #[tokio::test]
+    async fn excludes_are_added_once_to_the_shared_file_from_a_worktree_or_the_bare_repository() {
+        let root = tempfile::tempdir().unwrap();
+        let bare = root.path().join("repo.git");
+        tokio::fs::create_dir_all(&bare).await.unwrap();
+        git(&bare, &["init", "-q", "--bare"]).await.unwrap();
+        let patterns = [AUTOPILOT_SCRATCH_PATTERN.to_owned(), "/.env".to_owned()];
+        exclude_from_commits(&bare, &patterns[..1]).await.unwrap();
+        exclude_from_commits(&bare, &patterns).await.unwrap();
+        exclude_from_commits(&bare, &patterns).await.unwrap();
+        let written = tokio::fs::read_to_string(bare.join("info/exclude")).await.unwrap();
+        assert_eq!(written.lines().filter(|line| *line == ".autopilot/").count(), 1);
+        assert_eq!(written.lines().filter(|line| *line == "/.env").count(), 1);
     }
 
     #[test]

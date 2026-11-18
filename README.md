@@ -203,9 +203,18 @@ unrelated project tabs.
 The **+** button in the project bar (or *File → New Project…*, `⌘⇧N`) opens the project
 dialog. Name the project and, optionally, give it its first repository. A project can be
 created before any checkout exists; the gear button in the project bar opens
-**project settings**, where repositories can be added, assigned or removed. Adding a
-repository clones its bare mirror up front, so an unreachable remote fails in the dialog
-instead of on the first task.
+**project settings**, where repositories can be added, assigned or removed.
+
+A repository is added by its remote URL, or from a **folder on your computer**: drop it on
+the field or use *Choose…*. The app reads the folder with git where it is and adds the
+repository by its remote, filling in the name and default branch; the control plane is told
+where the folder is and never opens it, so this works when the control plane runs on another
+machine. A worker on the same computer uses the folder to speed up its first download. A
+folder with no remote gets an offer to create a private repository on a connected forge and
+push to it. The dialog also lists the folder's untracked local configuration (`.env` files,
+keys); what you tick is encrypted and kept in the **project vault**, restored into every
+run's checkout and kept out of commits. See [`docs/project-vault.md`](docs/project-vault.md)
+and "A checkout on your computer" in [`docs/deployment.md`](docs/deployment.md).
 
 An existing repository can be **assigned** to another project from that manager. This is
 the retrospective path for work imported one-project-per-repository: move the checkouts

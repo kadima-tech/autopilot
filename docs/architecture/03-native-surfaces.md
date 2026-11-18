@@ -204,6 +204,7 @@ take every colour from `theme`. No colour literal lives outside `theme.rs`.
 | `select` | `Select`: a dropdown whose chosen value is controlled and whose open state lives in the element |
 | `popover` | A floating panel by its trigger: `popover(id, window, on_dismiss, panel)` returns the click-away backdrop and the anchored panel (deferred above the screen), `popover_above` opens upward (`Select::upward`, the composer's harness picker), and `surface(id)` / `surface_above(id)` is the panel's bordered surface that covers web previews. `Select`, the top bar's overflow menu and the project switcher use it |
 | `form` | `Field` (label, control, hint), `Checkbox`, `hint_text`, `section_title` |
+| `path_field` | `PathField`: a `TextInput` with a "Choose…" folder picker and a folder drop target with a drag-over state; emits `FolderPicked`, and `input()` is the field to read and observe. What the text means (`~`, `file://`, a URL) is the caller's: `shared::projects::checkout` |
 | `attachments` | `DraftImages` (a draft's images with their thumbnails, `add` / `add_read` / `remove` / `clear`, the chip `strip` and `error_line`), `read_files` (run off the UI thread), `clipboard_images` and the picker options; the chat composer and the New task dialog share it |
 | `images` | `init(client)` installs one store for the app that reads `/api/attachments/:id` off the UI thread and keeps up to 120 finished images by id, so a re-render never fetches again; `attachment(id)` returns `Picture::{Loading, Ready, Failed}`; `decode(bytes)` turns bytes read elsewhere (the design viewer's images) into the same `Picture`; `picture_element` and `thumbnail` draw it scaled down, with a placeholder while loading or on failure |
 | `image_viewer` | `ImageViewer`: the web's `ImagePreview` over the window (deferred, calls `web_preview::cover()`), ← / → wrap, Escape / ✕ / backdrop close; the owner keeps the index and a focus handle and restores focus on close |
@@ -615,6 +616,21 @@ detail panel.
   conversations.
 
 ## What the native Projects screen does today
+
+**Folders and the vault.** The project dialog's repository field is a
+`PathField`. A value that is a folder (`checkout::is_local_path`) is read off
+the UI thread with git (`shared/src/projects/checkout.rs`: `inspect` with a
+timeout and errors for a missing folder, missing git, a non-repository and a
+bare one) and scanned for local configuration (`vault_scan.rs`, the one module
+with the rules). The dialog shows the summary line, fills name and branch
+unless the user typed them, and sends `remoteUrl` = the checkout's origin with
+`localCheckout { path, machineId }` (`form.rs` refuses a folder as the remote).
+A folder without a remote offers `forge.repository.create` and pushes from this
+computer (`checkout::push_branches`). Ticked files are encrypted with the vault
+key and sent as `project.vault.file.save` once the repository exists
+(`shared/src/projects/vault.rs`, `plugins/projects/src/vault.rs`). The Vault
+settings page (`VaultPage`, tab `vault`) lists the stored files and checkouts
+from `GET /api/projects/:id/vault`. See `docs/project-vault.md`.
 
 `plugins/projects/src` (`ProjectsScreen`, hosted like Planning and
 Design). The host passes the snapshot's projects and workstreams, the

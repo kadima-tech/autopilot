@@ -150,7 +150,8 @@ import {
   saveProjectIntegration as persistProjectIntegration,
 } from "./project-integrations";
 import { imagesFromEvents } from "./run-images";
-import { getProvider, parseRepoSlug, providerForRemote } from "./providers";
+import { getProvider, parseRepoSlug, providerForRemote, sealedForgeAccess, type RepositoryChoice } from "./providers";
+import { isLocalPath, localPathRefusal, removeVaultFile, saveLocalSource, saveVaultFile } from "./project-vault";
 import { checkToolAccess, leaseHasPinnedTools } from "./tools";
 import { baseRefFor, forgeRefused, GitTimeoutError, type RepoManager } from "./repo-manager";
 import { failUnleasedRun } from "./chat/sources/workstream";
@@ -268,7 +269,7 @@ interface RuntimeSink {
 type Row = Record<string, any>;
 
 function repositoryHasIdentity(input: RepositoryInput): boolean {
-  return Boolean(input.name?.trim() || input.remoteUrl?.trim() || input.sourcePath?.trim());
+  return Boolean(input.name?.trim() || input.remoteUrl?.trim() || input.sourcePath?.trim() || input.localCheckout);
 }
 
 /**
@@ -289,6 +290,26 @@ export function projectRepositoryInputs(payload: Record<string, any>): Repositor
     });
   }
   return list.filter(repositoryHasIdentity);
+}
+
+/** Insert a prepared repository row and, when it was added from a checkout, where that checkout is. */
+async function insertRepository(db: Db, repo: Row): Promise<void> {
+  await db.rows(
+    `insert into repos
+       (id, project_id, name, mirror_path, remote_url, source_path, default_branch, sort_order)
+     values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [
+      repo.id,
+      repo.project_id,
+      repo.name,
+      repo.mirror_path,
+      repo.remote_url,
+      repo.source_path,
+      repo.default_branch,
+      repo.sort_order,
+    ],
+  );
+  if (repo.local_checkout) await saveLocalSource(db, String(repo.id), repo.local_checkout);
 }
 
 export class CommandService {
@@ -502,6 +523,18 @@ export class CommandService {
           return await this.assignRepository(input.payload);
         case "project.removeRepository":
           return await this.removeRepository(input.payload);
+        case "project.repository.linkCheckout":
+          return await this.linkCheckout(input.payload);
+        case "forge.repository.create":
+          return await this.createForgeRepository(input.payload);
+        case "project.vault.file.save": {
+          const saved = await saveVaultFile(this.db, input.payload);
+          return saved.ok ? { ok: true, result: { file: saved.file } } : { ok: false, error: saved.error };
+        }
+        case "project.vault.file.remove": {
+          const removed = await removeVaultFile(this.db, input.payload);
+          return removed.ok ? { ok: true, result: { fileId: removed.fileId } } : { ok: false, error: removed.error };
+        }
         case "project.reorder":
           return await this.reorderProjects(input.payload.projectIds);
         case "projectTask.create": {
@@ -871,6 +904,7 @@ export class CommandService {
             recipients: input.payload.recipients,
             credentials: input.payload.credentials,
             brokerAccounts: input.payload.brokerAccounts,
+            projectFiles: input.payload.projectFiles,
           });
           if (rotated.ok) void this.hub?.pushVault().catch(() => undefined);
           return rotated.ok
@@ -1439,16 +1473,16 @@ export class CommandService {
    * when the failure is local and git's own words are all there is to say.
    */
   private async cloneAdvice(err: unknown, remoteUrl: string | null): Promise<string> {
-    if (!remoteUrl) return "Add a remote or local source path to it and retry.";
+    if (!remoteUrl) return "Give the repository a remote URL the control plane can reach and retry.";
     if (err instanceof GitTimeoutError) return "Retry the run once the remote is reachable.";
     if (!forgeRefused(err instanceof Error ? err.message : String(err))) return "";
     const provider = await providerForRemote(remoteUrl);
     const status = await provider.detect().catch(() => null);
     if (!status?.account) {
       const signIn = provider.id === "local" ? "sign-in" : `${provider.label} sign-in`;
-      return `The control plane has no ${signIn} that can read ${remoteUrl}. Connect an account in Settings, or add a local source path to the repository.`;
+      return `The control plane has no ${signIn} that can read ${remoteUrl}. Connect an account in Settings.`;
     }
-    return `The control plane cloned ${remoteUrl} as ${provider.label} account ${status.account}. Check that account can read the repository; an organisation may also need to approve Autopilot's sign-in. Or add a local source path to the repository.`;
+    return `The control plane cloned ${remoteUrl} as ${provider.label} account ${status.account}. Check that account can read the repository; an organisation may also need to approve Autopilot's sign-in.`;
   }
 
   /**
@@ -3077,23 +3111,7 @@ export class CommandService {
           JSON.stringify(payload.configuration ?? {}),
         ],
       );
-      for (const repo of prepared) {
-        await tx.rows(
-          `insert into repos
-             (id, project_id, name, mirror_path, remote_url, source_path, default_branch, sort_order)
-           values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [
-            repo.id,
-            repo.project_id,
-            repo.name,
-            repo.mirror_path,
-            repo.remote_url,
-            repo.source_path,
-            repo.default_branch,
-            repo.sort_order,
-          ],
-        );
-      }
+      for (const repo of prepared) await insertRepository(tx, repo);
     });
 
     this.projectsChanged();
@@ -3195,21 +3213,7 @@ export class CommandService {
     const repo = prepared.repo;
 
     try {
-      await this.db.rows(
-        `insert into repos
-           (id, project_id, name, mirror_path, remote_url, source_path, default_branch, sort_order)
-         values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-        [
-          repo.id,
-          repo.project_id,
-          repo.name,
-          repo.mirror_path,
-          repo.remote_url,
-          repo.source_path,
-          repo.default_branch,
-          repo.sort_order,
-        ],
-      );
+      await this.db.tx((tx) => insertRepository(tx, repo));
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -3407,6 +3411,15 @@ export class CommandService {
     const name = input.name?.trim() || repositoryNameFromRemote(remoteUrl) || fallbackName;
     if (!name) return { error: "A repository name or remote URL is required" };
     const defaultBranch = input.defaultBranch?.trim() || "main";
+    if (input.localCheckout && !remoteUrl && !sourcePath) {
+      return {
+        error: `"${name}" has no remote, so no other computer could fetch it. Create a repository for it first (the app offers to), then add it.`,
+      };
+    }
+    for (const local of [sourcePath, remoteUrl && isLocalPath(remoteUrl) ? remoteUrl : null]) {
+      const refusal = local ? localPathRefusal(local) : null;
+      if (refusal) return { error: refusal };
+    }
     const repoId = newId("repo");
     let mirrorPath = this.repos.mirrorPath(repoId);
     // A forge repository is cloned only once a workstream needs the mirror; one worked on from the forge never does.
@@ -3432,8 +3445,58 @@ export class CommandService {
         source_path: sourcePath,
         default_branch: defaultBranch,
         sort_order: sortOrder,
+        local_checkout: input.localCheckout ?? null,
       },
     };
+  }
+
+  /** Record where a repository is checked out on the computer that asked. */
+  private async linkCheckout(payload: CommandPayload<"project.repository.linkCheckout">): Promise<CommandResult> {
+    const repo = await this.db.one<Row>(`select id from repos where id = $1 and project_id = $2`, [
+      payload.repoId,
+      payload.projectId,
+    ]);
+    if (!repo) return { ok: false, error: "The repository does not belong to this project" };
+    await saveLocalSource(this.db, payload.repoId, payload.localCheckout);
+    this.projectsChanged();
+    return {
+      ok: true,
+      result: { projectId: payload.projectId, repoId: payload.repoId, project: await loadProjectView(this.db, payload.projectId) },
+    };
+  }
+
+  /**
+   * Create an empty private repository on a forge and hand the calling device
+   * what it needs to push a checkout there. Nothing is linked to a project:
+   * the app adds the repository once its push has landed.
+   */
+  private async createForgeRepository(payload: CommandPayload<"forge.repository.create">): Promise<CommandResult> {
+    const provider = getProvider(payload.forge);
+    const catalog = provider?.repositories;
+    if (!provider || !catalog) {
+      return { ok: false, error: `The forge "${payload.forge}" cannot create repositories here.` };
+    }
+    let repository: RepositoryChoice;
+    try {
+      repository = await catalog.create({
+        ...(payload.owner ? { owner: payload.owner } : {}),
+        name: payload.name,
+        visibility: "private",
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        error: `The repository was not created: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+    const device = payload.deviceId
+      ? await this.db.one<Row>(
+          `select public_key from client_devices where id = $1 and approval_state = 'approved' and public_key is not null`,
+          [payload.deviceId],
+        )
+      : null;
+    const access = await sealedForgeAccess(repository.remoteUrl, device?.public_key ? String(device.public_key) : null);
+    return { ok: true, result: { repository, access } };
   }
 
   /**

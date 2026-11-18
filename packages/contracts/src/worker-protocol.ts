@@ -81,6 +81,7 @@ export interface LeaseGitMirror {
    * without a network remote; the worker then fetches everything from `url`.
    */
   forge?: LeaseGitForge;
+  localSeed?: string;
   /**
    * Set when the previous attempt was interrupted: the commit subject under
    * which the worker keeps what that attempt left in its own worktree (and any
@@ -103,6 +104,12 @@ export interface LeaseGitForgeWorkspace {
   /** The head the control plane last recorded, null before the first push; the worker refuses a forge branch that does not contain it. */
   expectedHead: string | null;
   forge: LeaseGitForge;
+  /**
+   * A checkout of this repository on the worker's own computer. The worker
+   * fetches from it first so the forge fetch is small; it is a cache hint,
+   * never pushed to, and may be missing.
+   */
+  localSeed?: string;
   keep?: string;
 }
 

@@ -7,6 +7,7 @@ import {
 import {
   createGithubRepository,
   isGithubAuthError,
+  listGithubRepositoryOwners,
   redactGithubSecrets,
   resolveGithubCredential,
   type GithubFetchLike,
@@ -51,6 +52,16 @@ export function githubRepositoryCatalog(
 ): RepositoryCatalog {
   const oauth = new GithubOAuthService(db, options);
   const fetchImpl = (options.fetchImpl ?? globalThis.fetch) as unknown as GithubFetchLike;
+  /** Run `task` with the install's GitHub credential, reporting failures as catalog errors. */
+  const withCredential = async <T>(task: (config: { token: string; apiBaseUrl: string }) => Promise<T>): Promise<T> => {
+    try {
+      const config = await resolveGithubCredential(db, null, fetchImpl, { env: options.env ?? process.env });
+      if (!config.token) throw new RepositoryCatalogError("no_connection", NO_CONNECTION);
+      return await task({ token: config.token, apiBaseUrl: config.apiBaseUrl });
+    } catch (err) {
+      throw catalogError(err);
+    }
+  };
   return {
     async list(projectId, query) {
       try {
@@ -60,16 +71,11 @@ export function githubRepositoryCatalog(
         throw catalogError(err);
       }
     },
-    async create(input) {
-      try {
-        const config = await resolveGithubCredential(db, null, fetchImpl, { env: options.env ?? process.env });
-        if (!config.token) throw new RepositoryCatalogError("no_connection", NO_CONNECTION);
-        return choice(
-          await createGithubRepository({ token: config.token, apiBaseUrl: config.apiBaseUrl }, fetchImpl, input),
-        );
-      } catch (err) {
-        throw catalogError(err);
-      }
+    owners() {
+      return withCredential((config) => listGithubRepositoryOwners(config, fetchImpl));
+    },
+    create(input) {
+      return withCredential(async (config) => choice(await createGithubRepository(config, fetchImpl, input)));
     },
   };
 }

@@ -192,6 +192,39 @@ worker uses shared mode. Workers elsewhere (your Mac, a second Pi) use git mode.
 The API's image must include git's `http-backend` (Debian's `git` package
 does).
 
+### A checkout on your computer, with the control plane elsewhere
+
+The control plane cannot open a folder on your Mac, and it does not try.
+Choosing or dropping a folder in New project or Add repository reads it on the
+Mac: the app asks git for `origin`, the default branch and the name, and sends
+the **remote** as the repository, plus where the folder is
+(`localCheckout { path, machineId }`, stored in `repo_local_sources`). The
+repository then works from its forge like any other; the control plane clones
+nothing and never reads that path.
+
+- **The seed.** A worker on the same computer as the folder (same machine id
+  as the app reported) gets the path in its lease. When its repository cache
+  does not have the base yet, it fetches from the folder first, so the forge
+  download that follows is small. The folder is only a head start: the worker
+  never pushes to it, never starts work from its branches, and carries on
+  from the forge when it has moved or gone.
+- **Work that exists only in the folder is not in a run.** Runs start from the
+  remote. The dialog says when the default branch has commits the remote does
+  not, or was never pushed.
+- **No remote.** The dialog offers to create a private repository on a
+  connected forge and pushes the folder's branches to it from the Mac. The
+  control plane creates the repository and hands the app the forge's git
+  credential sealed to the app's device key (an approved device; otherwise
+  git's own sign-in on the Mac is used). When the push fails, the message names
+  the new repository's URL and the commands to push by hand; the folder is not
+  changed.
+- **An older app** that still sends a folder as the remote URL gets "That
+  folder is on your Mac, not on the control plane…" instead of a clone attempt.
+  Where the control plane does see that path (a single-machine install, or
+  `sourcePath` from the Conductor import), it is used as before.
+- **Local configuration** the folder holds outside git (`.env` and the like)
+  can travel with the project: see [the project vault](project-vault.md).
+
 ### Harness credentials
 
 Nothing is baked into the image. The worker image installs the CLIs
@@ -334,7 +367,8 @@ What it does:
   Mentions in agent transcripts are reported and left as written.
 - Flags paths outside the data directory that will not exist on the Pi:
   `repos.source_path` (your checkouts; the cluster seeds mirrors from
-  `remote_url`), `harness_profiles.source_path` (Mac harness config dirs:
+  `remote_url`), `repo_local_sources.path` (a checkout on someone's computer,
+  read only by a worker on that computer), `harness_profiles.source_path` (Mac harness config dirs:
   re-create those profiles on the cluster) and `workstreams.external_path`
   (Conductor workspaces, display only).
 - Skips the `*_legacy` tables. They are rollback archives whose rows were

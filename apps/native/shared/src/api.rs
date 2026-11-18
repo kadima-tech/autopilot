@@ -13,6 +13,10 @@ use crate::harness_credentials::{
     VaultDeviceView, VaultRecipient, VaultRotationView, VaultSettingsView, VaultView,
 };
 use crate::routing;
+pub use autopilot_contracts::project_vault::{
+    ProjectVaultFileView, ProjectVaultView, RepositoryLocalSource, RepositoryOwnersForge,
+    RepositoryOwnersView,
+};
 use crate::runtime_identity::RuntimeApprovalState;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -150,6 +154,28 @@ pub struct Repository {
     pub workstream_count: i64,
     #[serde(deserialize_with = "de::number")]
     pub active_workstreams: i64,
+    /// The computers this repository is checked out on.
+    pub local_sources: Vec<RepositoryLocalSource>,
+}
+
+/// What `forge.repository.create` answers.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreatedRepository {
+    pub repository: CreatedRepositoryRef,
+    /// The forge's git credential, sealed to this device's key; `None` when
+    /// the device is not approved or the forge has no credential to hand out.
+    #[serde(default)]
+    pub access: Option<crate::harness_credentials::SealedBoxEnvelope>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedRepositoryRef {
+    pub full_name: String,
+    pub name: String,
+    pub remote_url: String,
+    #[serde(default)]
+    pub default_branch: Option<String>,
 }
 
 /// A tracker connection on a project (`ProjectIntegrationView`).
@@ -1660,6 +1686,42 @@ impl ApiClient {
         self.get_json("/api/vault/rotation")
     }
 
+    /// A project's vault page: stored files (never ciphertext) and known checkouts.
+    pub fn project_vault(&self, project_id: &str) -> ApiResult<ProjectVaultView> {
+        #[derive(Deserialize)]
+        struct Body {
+            vault: ProjectVaultView,
+        }
+        self.get_json::<Body>(&format!("/api/projects/{}/vault", encode(project_id)))
+            .map(|body| body.vault)
+    }
+
+    /// The forges that can create a repository, and under which owners.
+    pub fn repository_owners(&self) -> ApiResult<RepositoryOwnersView> {
+        self.get_json("/api/forges/repository-owners")
+    }
+
+    /// Create an empty private repository; the answer carries the forge's git
+    /// credential sealed to `device_id`'s key when that device is approved.
+    pub fn create_forge_repository(
+        &self,
+        forge: &str,
+        owner: Option<&str>,
+        name: &str,
+        device_id: Option<&str>,
+    ) -> Result<CreatedRepository, String> {
+        let mut payload = serde_json::json!({ "forge": forge, "name": name });
+        if let Some(owner) = owner {
+            payload["owner"] = serde_json::json!(owner);
+        }
+        if let Some(device_id) = device_id {
+            payload["deviceId"] = serde_json::json!(device_id);
+        }
+        let result = run_command(self, "forge.repository.create", payload, "Could not create the repository.")?;
+        serde_json::from_value(result.unwrap_or_default())
+            .map_err(|_| "The control plane created the repository but answered in a shape this app does not read.".to_owned())
+    }
+
     /// The broker's Settings read: accounts, readiness and public key.
     pub fn broker_settings(&self) -> ApiResult<BrokerSettingsView> {
         self.get_json("/api/broker/settings")
@@ -1794,6 +1856,7 @@ impl ApiClient {
         recipients: &[VaultRecipient],
         credentials: &[RotatedCredential],
         broker_accounts: &[RotatedCredential],
+        project_files: &[RotatedCredential],
     ) -> ApiResult<VaultView> {
         #[derive(Deserialize)]
         struct Body {
@@ -1806,6 +1869,7 @@ impl ApiClient {
                 "recipients": recipients,
                 "credentials": credentials,
                 "brokerAccounts": broker_accounts,
+                "projectFiles": project_files,
             }),
         )
         .map(|body| body.vault)

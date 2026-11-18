@@ -9,6 +9,8 @@ use zeroize::Zeroize;
 
 pub use autopilot_contracts::computers::{ComputerRole, ComputerView, InstallableHarness};
 pub use autopilot_contracts::harness_credentials::*;
+use autopilot_contracts::project_vault::{project_vault_aad, ProjectVaultFileRef};
+pub use autopilot_contracts::project_vault::VaultRotationProjectFile;
 pub use autopilot_contracts::vault_settings::{
     CredentialProfileRef, HarnessCredentialView, RotatedCredential, VaultAuditEntry,
     VaultAuditSubjectKind, VaultDeviceView, VaultRotationBrokerAccount, VaultRotationCredential,
@@ -107,11 +109,56 @@ pub fn pasted_secret(value: &str) -> String {
 /* Vault-key rotation                                                  */
 /* ------------------------------------------------------------------ */
 
-/// One credential to re-encrypt, with its stable row id.
+/// One ciphertext to re-encrypt, with its stable row id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialToRotate {
     pub id: String,
     pub ciphertext: CredentialCiphertext,
+    /// What the ciphertext is bound to: [`CREDENTIAL_AAD`] for a credential or
+    /// a broker account, `project_vault_aad` for a project vault file.
+    pub aad: String,
+}
+
+impl CredentialToRotate {
+    pub fn credential(id: &str, ciphertext: &CredentialCiphertext) -> Self {
+        Self {
+            id: id.to_owned(),
+            ciphertext: ciphertext.clone(),
+            aad: CREDENTIAL_AAD.to_owned(),
+        }
+    }
+
+    pub fn project_file(file: &VaultRotationProjectFile) -> Self {
+        Self {
+            id: file.id.clone(),
+            ciphertext: file.ciphertext.clone(),
+            aad: project_vault_aad(ProjectVaultFileRef {
+                project_id: &file.project_id,
+                repo_id: &file.repo_id,
+                path: &file.path,
+            }),
+        }
+    }
+}
+
+/// Open each ciphertext under the old key and seal it again under the new
+/// one, bound to the same AAD.
+fn reencrypt(
+    old_vault_key: &str,
+    new_vault_key: &str,
+    rows: &[CredentialToRotate],
+) -> Result<Vec<RotatedCredential>, String> {
+    rows.iter()
+        .map(|row| {
+            let mut plaintext = decrypt_credential_with_aad(old_vault_key, &row.ciphertext, &row.aad)?;
+            let ciphertext = encrypt_harness_credential_with_aad(new_vault_key, &plaintext, None, &row.aad);
+            plaintext.zeroize();
+            Ok(RotatedCredential {
+                id: row.id.clone(),
+                ciphertext: ciphertext?,
+            })
+        })
+        .collect()
 }
 
 /// One device that should receive the new vault key.
@@ -133,6 +180,8 @@ pub struct PreparedRotation {
     pub credentials: Vec<RotatedCredential>,
     /// Broker refresh tokens, re-encrypted under the same new key.
     pub broker_accounts: Vec<RotatedCredential>,
+    /// Project vault files, re-encrypted under the same new key.
+    pub project_files: Vec<RotatedCredential>,
 }
 
 /// Re-encrypt every credential under a fresh vault key and re-wrap it for every
@@ -142,6 +191,7 @@ pub fn prepare_vault_rotation(
     recovery_key: &str,
     credentials: &[CredentialToRotate],
     broker_accounts: &[CredentialToRotate],
+    project_files: &[CredentialToRotate],
     recipients: &[RotationRecipient],
 ) -> Result<PreparedRotation, String> {
     let new_vault_key = create_vault_key()?;
@@ -156,38 +206,23 @@ pub fn prepare_vault_rotation(
             envelope,
         });
     }
-    let mut rotated = Vec::with_capacity(credentials.len());
-    for credential in credentials {
-        let mut plaintext = decrypt_harness_credential(old_vault_key, &credential.ciphertext)?;
-        let ciphertext = encrypt_harness_credential(&new_vault_key, &plaintext, None);
-        plaintext.zeroize();
-        rotated.push(RotatedCredential {
-            id: credential.id.clone(),
-            ciphertext: ciphertext?,
-        });
-    }
-    let mut rotated_broker = Vec::with_capacity(broker_accounts.len());
-    for account in broker_accounts {
-        let mut plaintext = decrypt_harness_credential(old_vault_key, &account.ciphertext)?;
-        let ciphertext = encrypt_harness_credential(&new_vault_key, &plaintext, None);
-        plaintext.zeroize();
-        rotated_broker.push(RotatedCredential {
-            id: account.id.clone(),
-            ciphertext: ciphertext?,
-        });
-    }
+    let rotated = reencrypt(old_vault_key, &new_vault_key, credentials)?;
+    let rotated_broker = reencrypt(old_vault_key, &new_vault_key, broker_accounts)?;
+    let rotated_files = reencrypt(old_vault_key, &new_vault_key, project_files)?;
     Ok(PreparedRotation {
         vault_key: new_vault_key,
         recovery_wrap,
         recipients: sealed,
         credentials: rotated,
         broker_accounts: rotated_broker,
+        project_files: rotated_files,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use autopilot_contracts::project_vault::{decrypt_project_vault_file, encrypt_project_vault_file};
     use serde::Deserialize;
 
     /// The parts of the shared credential vectors the app's own tests need.
@@ -293,17 +328,24 @@ mod tests {
     #[test]
     fn vault_rotation_re_encrypts_every_credential_and_rewraps_the_remaining_devices() {
         let v = vectors();
+        let file = ProjectVaultFileRef {
+            project_id: "proj_1",
+            repo_id: "repo_1",
+            path: ".env",
+        };
+        let stored = VaultRotationProjectFile {
+            id: "pvf_1".into(),
+            project_id: file.project_id.into(),
+            repo_id: file.repo_id.into(),
+            path: file.path.into(),
+            ciphertext: encrypt_project_vault_file(&v.vault_key, b"API_KEY=abcdefgh\n", file).unwrap(),
+        };
         let prepared = prepare_vault_rotation(
             &v.vault_key,
             &v.recovery.key,
-            &[CredentialToRotate {
-                id: "cred_1".into(),
-                ciphertext: v.credential.envelope.clone(),
-            }],
-            &[CredentialToRotate {
-                id: "br_1".into(),
-                ciphertext: v.credential.envelope.clone(),
-            }],
+            &[CredentialToRotate::credential("cred_1", &v.credential.envelope)],
+            &[CredentialToRotate::credential("br_1", &v.credential.envelope)],
+            &[CredentialToRotate::project_file(&stored)],
             &[RotationRecipient {
                 kind: VaultRecipientKind::Runtime,
                 id: "rt_a".into(),
@@ -332,6 +374,19 @@ mod tests {
             v.credential.plaintext
         );
 
+        // A vault file keeps its binding: it opens under the new key for its
+        // own path only, and the ciphertext the old key made no longer opens.
+        let rotated_file = &prepared.project_files[0];
+        assert_eq!(rotated_file.id, "pvf_1");
+        assert_eq!(
+            decrypt_project_vault_file(&opened, &rotated_file.ciphertext, file).unwrap(),
+            b"API_KEY=abcdefgh\n"
+        );
+        let moved = ProjectVaultFileRef { path: ".env.local", ..file };
+        assert!(decrypt_project_vault_file(&opened, &rotated_file.ciphertext, moved).is_err());
+        assert!(decrypt_project_vault_file(&v.vault_key, &rotated_file.ciphertext, file).is_err());
+        assert!(decrypt_project_vault_file(&opened, &stored.ciphertext, file).is_err());
+
         // The old key cannot read the rotated value, and the recovery key still
         // restores the new vault key.
         assert!(
@@ -351,10 +406,8 @@ mod tests {
         let error = prepare_vault_rotation(
             &v.vault_key,
             &v.recovery.key,
-            &[CredentialToRotate {
-                id: "cred_1".into(),
-                ciphertext: broken,
-            }],
+            &[CredentialToRotate::credential("cred_1", &broken)],
+            &[],
             &[],
             &[],
         );

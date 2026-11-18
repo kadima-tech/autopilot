@@ -158,6 +158,28 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
   transcript inside the chat, so the composer and its draft stay put. Design
   option cards stay on the canvas, not in the conversation.
 
+- **Folder field (`PathField`).** A text field with a *Choose…* button beside it
+  that also takes a dropped folder. While a folder is dragged over it the field
+  gets the drop treatment used for attachments: a dashed accent border on
+  `panel_2`. It holds whatever was typed, so one field serves "remote URL or
+  folder".
+- **Checkout summary.** Under the field, one small dim line of facts joined by
+  ` · `: `github.com/kadima-tech/home-network · main · 2 local config files
+  found`. A warning banner follows only when it changes what the user should do
+  (commits the remote lacks, no remote). Name and branch are filled from the
+  folder unless the user typed their own.
+- **Vault scan list.** A section title, then one row per file: a checkbox
+  labelled with the relative path, then faint small `size · why it matched`.
+  Only environment files start ticked. A hint under the list says what ticking
+  does and that nothing unticked leaves the computer; anything the scan left
+  out is named in a line of its own.
+- **Project vault page.** Panels in the project page style: Files (path as the
+  heading; `repository · size · from <computer> · updated <when>` beneath;
+  *Replace from this computer* and *Remove*), the scan's results when one was
+  run, Checkouts (each repository, where it is checked out, *Scan this checkout
+  again*, and a folder field to record one), and a short plain statement of who
+  can read the files. Contents are never shown.
+
 ## Motion
 
 - Motion is functional and short: **120ms ease** for hover colour, background,

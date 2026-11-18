@@ -46,7 +46,8 @@ import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
 import { comparisonDiff, forgeTerminalMessage } from "./domain/forge-workspace";
-import { detectProviders, providerForRemote } from "./domain/providers";
+import { detectProviders, providerForRemote, repositoryOwners } from "./domain/providers";
+import { getProjectVault } from "./domain/project-vault";
 import {
   listHarnessViews,
   listProjectViews,
@@ -240,6 +241,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     if (!project) return reply.code(404).send({ error: "not found" });
     return { project };
   });
+
+  app.get("/api/projects/:id/vault", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const project = await db.one(`select id from projects where id = $1`, [req.params.id]);
+    if (!project) return reply.code(404).send({ error: "not found" });
+    return { vault: await getProjectVault(db, req.params.id) };
+  });
+
+  app.get("/api/forges/repository-owners", async () => repositoryOwners());
 
   /**
    * Tracker connections for one project.

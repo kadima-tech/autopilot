@@ -24,6 +24,7 @@ mod routing;
 mod settings;
 mod supervisor;
 mod tools;
+mod vault;
 
 pub use plugin::ProjectsPlugin;
 
@@ -101,6 +102,8 @@ pub struct ProjectsScreen {
     dialog: Option<(Entity<ProjectDialog>, Subscription)>,
     agents: Option<Entity<agents::AgentsPanel>>,
     tools: Option<Entity<tools::ToolsPanel>>,
+    /// The open project's Vault page, by project id.
+    vault: Option<(String, Entity<vault::VaultPage>)>,
     import: Option<(Entity<import::ImportDialog>, Subscription)>,
     /// The connection panels of the trackers in effect, for the project on show.
     trackers: TrackerPanels,
@@ -173,6 +176,7 @@ impl ProjectsScreen {
             dialog: None,
             agents: None,
             tools: None,
+            vault: None,
             import: None,
             trackers: TrackerPanels::default(),
             routing: None,
