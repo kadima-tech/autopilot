@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { playbookPrompt, projectPlaybook } from "./project-playbook";
 import test from "node:test";
 import { DesignArtifactSchema, type DesignArtifact, type DesignGrounding } from "@autopilot/contracts";
 import type { Db } from "../db";
@@ -8,7 +11,6 @@ import {
   attachGroundingToArtifact,
   discoverComponentFiles,
   discoverTokenSource,
-  createCommandScreenshotCapture,
   createDesignGroundingCollector,
   splitCommandLine,
   deliverDesignGrounding,
@@ -543,27 +545,33 @@ test("grounding finds components and tokens in the tree when nothing is configur
   assert.equal(discoverTokenSource(["README.md"]), "");
 });
 
-test("a native product is grounded by a capture command, with no product URL", async (t) => {
+test("a project's playbook says how to screenshot it, with no product URL or global setting", async (t) => {
   const db = await seedAccounts(await openMemoryDb());
   t.after(async () => db.close());
   await seedProject(db);
+  const dir = await mkdtemp(path.join(os.tmpdir(), "playbook-checkout-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const script = `require("fs").writeFileSync(process.argv[1], Buffer.from("${PNG}", "base64")); if (process.argv[2] !== "design") process.exit(3)`;
-  const capture = createCommandScreenshotCapture(`node -e '${script}' {out} {route}`);
-  assert.ok(capture);
+  await db.rows(`update repos set source_path = $1 where id = 'repo_1'`, [dir]);
+  await db.rows(`update projects set configuration = $1::jsonb where id = 'proj_1'`, [
+    JSON.stringify({ playbook: { capture: `node -e '${script}' {out} {route}`, rules: "Never edit generated files." } }),
+  ]);
   assert.deepEqual(splitCommandLine(`a "b c" 'd e' f`), ["a", "b c", "d e", "f"]);
   const grounding = await createDesignGroundingCollector({
     db,
     repos: fakeRepos(),
     runtimeUrl: null,
     runtimeCommit: COMMIT,
-    capture,
+    capture: null,
   }).collect({
     projectId: "proj_1",
     reviewId: "dreview_1",
     title: "Design the design screen",
     intent: "new_feature",
-    context: { ...CONTEXT, route: "design", screens: [] },
+    context: { ...CONTEXT, route: "design", screens: ["Design -> design"] },
   });
   assert.ok(!grounding.missing.some((entry) => entry.kind === "runtime"), JSON.stringify(grounding.missing));
   assert.ok(grounding.screens.some((screen) => screen.captured), JSON.stringify(grounding.screens));
+  assert.match(playbookPrompt(projectPlaybook({ playbook: { rules: "Never edit generated files." } })), /Never edit generated files/);
+  assert.deepEqual(projectPlaybook({}), {});
 });

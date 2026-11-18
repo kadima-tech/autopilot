@@ -23,6 +23,7 @@ import type {
 import type { Db } from "../db";
 import { attachmentPayloads } from "./attachments";
 import { newId } from "./ids";
+import { projectPlaybook } from "./project-playbook";
 
 type Row = Record<string, any>;
 
@@ -723,19 +724,32 @@ export function createDesignGroundingCollector(
       }
 
       const { provenance, repoPath } = resolved;
+      // How to screenshot is the project's own knowledge (its playbook), not a
+      // global setting. The command runs in the project's checkout.
+      const playbook = projectPlaybook(
+        (await db.one<Row>(`select configuration from projects where id = $1`, [input.projectId]))?.configuration,
+      );
+      let capture = options.capture;
+      let captureMissing: string | null = null;
+      if (playbook.capture) {
+        const cwd = typeof repo.source_path === "string" && repo.source_path ? repo.source_path : undefined;
+        if (cwd) capture = createCommandScreenshotCapture(playbook.capture, cwd);
+        else captureMissing = "The project's playbook names a screenshot command, but the repository has no local checkout to run it in.";
+      }
       const inventory = await collectInventory(repos, repoPath, provenance.commit, input.context);
       const missing: DesignGroundingMissing[] = [...inventory.missing];
       const notes: string[] = [...inventory.notes];
       const screens: DesignGroundingScreen[] = [];
 
-      const needsUrl = options.capture?.needsUrl !== false;
+      const needsUrl = capture?.needsUrl !== false;
+      if (captureMissing) missing.push({ kind: "runtime", detail: captureMissing });
       if (needsUrl && !runtimeUrl) {
         missing.push({
           kind: "runtime",
           detail:
-            "No way to screenshot the product is configured, so no screenshots could be captured. Set AUTOPILOT_GROUNDING_CAPTURE_COMMAND (any app, native or web) or AUTOPILOT_WORKBENCH_URL (a web product).",
+            "No way to screenshot the product is configured, so no screenshots could be captured. Add a screenshot command to the project's playbook (any app, native or web).",
         });
-      } else if (!options.capture) {
+      } else if (!capture) {
         missing.push({
           kind: "runtime",
           detail:
@@ -743,7 +757,7 @@ export function createDesignGroundingCollector(
         });
       }
 
-      const captured = Boolean(options.capture && (runtimeUrl || !needsUrl));
+      const captured = Boolean(capture && (runtimeUrl || !needsUrl));
       if (captured) {
         const dir = await mkdtemp(path.join(os.tmpdir(), "autopilot-grounding-"));
         try {
@@ -767,7 +781,7 @@ export function createDesignGroundingCollector(
             const url = runtimeUrl ? screenUrl(runtimeUrl, screen.route) : screen.route;
             const outFile = path.join(dir, `${slug(screen.name)}.png`);
             try {
-              await options.capture!.capture({
+              await capture!.capture({
                 url,
                 outFile,
                 width: SCREEN_WIDTH,
@@ -1398,14 +1412,13 @@ export function splitCommandLine(line: string): string[] {
 /**
  * Screenshot any product by running an operator-configured command.
  *
- * `AUTOPILOT_GROUNDING_CAPTURE_COMMAND` names a command that writes one PNG:
+ * The project's playbook (`capture`) names a command that writes one PNG:
  * `{out}` is replaced by the file to write and `{route}` by the screen's route
  * or name (`{url}` by the product URL when one is set). It is how a native
- * app is grounded, for example the Autopilot app's own
- * `pnpm native -- --capture {out} --capture-delay-ms 4000 --exit-after-capture --screen {route}`.
+ * app is grounded, for example `pnpm native -- --capture {out} --capture-delay-ms 4000 --exit-after-capture --screen {route}`.
  * The command is split into arguments and run without a shell.
  */
-export function createCommandScreenshotCapture(commandLine: string): DesignGroundingScreenCapture | null {
+export function createCommandScreenshotCapture(commandLine: string, cwd?: string): DesignGroundingScreenCapture | null {
   const argv = splitCommandLine(commandLine.trim());
   if (argv.length === 0) return null;
   return {
@@ -1416,7 +1429,7 @@ export function createCommandScreenshotCapture(commandLine: string): DesignGroun
         arg.replaceAll("{out}", input.outFile).replaceAll("{route}", input.url).replaceAll("{url}", input.url);
       const [bin, ...args] = argv.map(fill);
       await new Promise<void>((resolve, reject) => {
-        const child = spawn(bin!, args, { stdio: ["ignore", "ignore", "pipe"] });
+        const child = spawn(bin!, args, { cwd, stdio: ["ignore", "ignore", "pipe"] });
         let stderr = "";
         child.stderr.on("data", (chunk) => (stderr = (stderr + String(chunk)).slice(-500)));
         const timer = setTimeout(() => child.kill("SIGKILL"), input.timeoutMs ?? 120_000);
@@ -1431,8 +1444,7 @@ export function createCommandScreenshotCapture(commandLine: string): DesignGroun
   };
 }
 
-/** The screenshot backend the environment configures: a command first, else headless Chrome. */
+/** The environment's fallback backend for a web product with no playbook: headless Chrome. */
 export function createConfiguredScreenCapture(): DesignGroundingScreenCapture | null {
-  const command = configuredSource("AUTOPILOT_GROUNDING_CAPTURE_COMMAND");
-  return (command && createCommandScreenshotCapture(command)) || createChromeScreenshotCapture();
+  return createChromeScreenshotCapture();
 }
