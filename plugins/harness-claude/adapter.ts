@@ -142,9 +142,23 @@ export const runClaude: Adapter = async (ctx: AdapterContext) => {
 
   ctx.emit("run.progress", { message: `Starting Claude Code (${model ?? "default model"})`, step: 1, total: 3 });
 
-  const stream = claudeStream(ctx, permissionMode);
-
-  const result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine: stream.onLine, ctx });
+  let stream = claudeStream(ctx, permissionMode);
+  let result = await runHarness({ binary, args, cwd: ctx.worktree, env, signal: ctx.signal, onLine: stream.onLine, ctx });
+  if (stream.resumeMissing && !result.aborted) {
+    ctx.emit("run.progress", { message: "The earlier Claude session is not on this computer; starting a new one." });
+    const fresh = { ...ctx, resumeSessionId: null };
+    const resumeAt = args.indexOf("--resume");
+    stream = claudeStream(fresh, permissionMode);
+    result = await runHarness({
+      binary,
+      args: [...args.slice(0, resumeAt), ...args.slice(resumeAt + 2)],
+      cwd: ctx.worktree,
+      env,
+      signal: ctx.signal,
+      onLine: stream.onLine,
+      ctx: fresh,
+    });
+  }
 
   if (result.code !== 0) throw new Error(failMessage(result, "claude", stream.lastError));
 
@@ -201,7 +215,8 @@ function claudeToolResult(
 /** Maps Claude's stream-json lines to events; `runClaude` reads what it gathered. */
 export function claudeStream(ctx: Pick<AdapterContext, "emit" | "resumeSessionId" | "worktree">, permissionMode: string, now?: () => number) {
   const tools = new ToolCalls(ctx.emit, now);
-  const stream = { lastText: "", lastError: "", tools, onLine };
+  const stream = { lastText: "", lastError: "", resumeMissing: false, tools, onLine };
+  let started = false;
 
   function onLine(line: string) {
     let event: any;
@@ -211,7 +226,15 @@ export function claudeStream(ctx: Pick<AdapterContext, "emit" | "resumeSessionId
       return;
     }
 
+    // Claude ends at once, with no session and no turn, when the session to
+    // resume is not in this config directory (it ran on another computer).
+    if (event.type === "result" && ctx.resumeSessionId && !started && event.is_error && Number(event.num_turns ?? 0) === 0) {
+      stream.resumeMissing = true;
+      return;
+    }
+
     if (event.type === "system" && event.subtype === "init") {
+      started = true;
       const sessionId = String(event.session_id ?? "");
       if (sessionId) {
         ctx.emit("session.started", { sessionId, resumable: true, resumed: Boolean(ctx.resumeSessionId) });

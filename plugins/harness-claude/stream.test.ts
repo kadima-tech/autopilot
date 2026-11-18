@@ -107,3 +107,27 @@ test("a result with no matching call is still recorded, and stream timestamps se
   assert.deepEqual(calls[0], { name: "tool", args: {}, ok: true, output: "late", phase: "completed", callId: "toolu_gone" });
   assert.equal(calls[2]!.durationMs, 2_500);
 });
+
+const missingSession = { type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0 };
+
+test("a session that is not on this computer is reported for a fresh start, not as the run's error", () => {
+  const recorder = streamRecorder();
+  const stream = claudeStream({ ...recorder.ctx, resumeSessionId: "sess_elsewhere" }, "acceptEdits", recorder.now);
+  feed(stream, missingSession);
+  assert.equal(stream.resumeMissing, true);
+  assert.equal(stream.lastError, "");
+  assert.deepEqual(recorder.events, []);
+});
+
+test("the same failure is the run's error when no resume was asked for, or after the session started", () => {
+  const cold = replay();
+  feed(cold.stream, missingSession);
+  assert.equal(cold.stream.resumeMissing, false);
+  assert.equal(cold.stream.lastError, "error_during_execution");
+
+  const recorder = streamRecorder();
+  const resumed = claudeStream({ ...recorder.ctx, resumeSessionId: "sess_here" }, "acceptEdits", recorder.now);
+  feed(resumed, { type: "system", subtype: "init", session_id: "sess_here" }, { ...missingSession, num_turns: 3 });
+  assert.equal(resumed.resumeMissing, false);
+  assert.equal(resumed.lastError, "error_during_execution");
+});
