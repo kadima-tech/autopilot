@@ -215,10 +215,15 @@ impl DesignScreen {
         }
         let content = match tab {
             DesignTab::Options => self.render_options(review, cx),
-            DesignTab::Brief => match review.brief.trim() {
-                "" => note("No brief yet. Start discovery and the agent writes one."),
-                brief => self.markdown(brief, "design-brief").into_any_element(),
-            },
+            DesignTab::Brief => {
+                let (brief, key) = review.current_brief();
+                match brief.trim() {
+                    "" => note("No brief yet. Start discovery and the agent writes one."),
+                    brief => self
+                        .markdown(brief, &format!("design-brief-{key}"))
+                        .into_any_element(),
+                }
+            }
             DesignTab::CurrentState => self.render_current_state(review),
             _ => match spec {
                 Some(spec) => self.render_spec(spec, cx),

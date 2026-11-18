@@ -1,6 +1,6 @@
 import type { DesignStageExecution } from "./design-review";
 import {
-  createChromeScreenshotCapture,
+  createConfiguredScreenCapture,
   createDesignGroundingCollector,
   type DesignGroundingCollector,
 } from "./design-grounding";
@@ -41,7 +41,7 @@ import {
   type ReportedRunUsage,
   type RepositoryInput,
 } from "@autopilot/contracts";
-import { PERMISSION_WORKER_EXECUTE, unapprovedPermissions } from "@autopilot/contracts";
+import { PERMISSION_WORKER_EXECUTE, repositoryNameFromRemote, unapprovedPermissions } from "@autopilot/contracts";
 import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/command-payload";
 import type { Db } from "../db";
 import { toIso } from "../db";
@@ -155,6 +155,7 @@ import {
   uninstallPlugin,
   type WorkspaceResult,
 } from "./workspace";
+import { projectPlaybook, verifyCommand } from "./project-playbook";
 import { projectSlug, slugify } from "./slug";
 import type { EventStore } from "./store";
 import { listProjectViews, loadProjectView, parseImportedSession, projectStageFrom } from "./views";
@@ -165,6 +166,12 @@ export interface CommandResult {
   ok: boolean;
   result?: Record<string, unknown>;
   error?: string;
+}
+
+/** What a start may say beyond the card itself: the repository to work in and a narrower objective. */
+export interface ProjectTaskStartOverrides {
+  repoId?: string;
+  objective?: string;
 }
 
 interface ProjectTaskStartOutcome {
@@ -234,6 +241,15 @@ interface RuntimeSink {
   installSandbox(runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
   refreshModels(harnessId?: string, runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
   installHarness(runtimeId: string, harnessId: string): Promise<{ ok: boolean; detail: string }>;
+  /** Run one playbook command in a workstream's checkout. */
+  execInWorkspace?(input: {
+    runtimeId?: string | null;
+    workstreamId: string;
+    action: "test" | "run" | "fake" | "real" | "capture";
+    command: string;
+    workspace?: string;
+    route?: string;
+  }): Promise<{ ok: boolean; detail: string; output?: string; screenshot?: { name: string; mimeType: string; data: string } }>;
   /** Push a fresh sealed vault copy and credential probes to approved connections. */
   pushVault(): Promise<void>;
   /** Tell connected `git` transport runtimes to remove their worktrees for these archived workstreams. */
@@ -243,20 +259,6 @@ interface RuntimeSink {
 }
 
 type Row = Record<string, any>;
-
-/**
- * Derive a human name from a remote URL.
- *
- * `git@github.com:acme/notes.git` and `https://github.com/acme/notes` both
- * become "notes"; the project name is only a last-resort fallback.
- */
-export function repositoryNameFromRemote(remoteUrl: string | null | undefined): string | null {
-  const raw = (remoteUrl ?? "").trim();
-  if (!raw) return null;
-  const cleaned = raw.replace(/\/+$/, "").replace(/\.git$/i, "");
-  const parts = cleaned.split(/[\\/:]/).filter(Boolean);
-  return parts.at(-1) ?? null;
-}
 
 function repositoryHasIdentity(input: RepositoryInput): boolean {
   return Boolean(input.name?.trim() || input.remoteUrl?.trim() || input.sourcePath?.trim());
@@ -324,7 +326,7 @@ export class CommandService {
       repos: this.repos,
       runtimeUrl: process.env.AUTOPILOT_WORKBENCH_URL?.trim() || null,
       runtimeCommit,
-      capture: createChromeScreenshotCapture(),
+      capture: createConfiguredScreenCapture(),
     });
     return { ...this.designExecution, grounding };
   }
@@ -471,6 +473,8 @@ export class CommandService {
           );
         case "workstream.integrate":
           return await this.integrate(input.payload.workstreamId, actorId);
+        case "workstream.verify":
+          return await this.verifyWorkstream(input.payload);
         case "workstream.markReady":
           return await this.markChangeRequestReady(input.payload.workstreamId, actorId);
         case "workstream.fixConflicts":
@@ -1138,6 +1142,70 @@ export class CommandService {
     const denied = await this.verifyRunToolAccess(lease, "image.add", String(ws.project_id));
     if (denied) return denied;
 
+    return this.publishRunImage(run, input);
+  }
+
+  /**
+   * Run one of the project's playbook operations in a workstream's checkout on
+   * behalf of a reviewer. A capture is kept as the latest run's published image,
+   * so the screenshot is on the ticket without any further step.
+   */
+  private async verifyWorkstream(payload: CommandPayload<"workstream.verify">): Promise<CommandResult> {
+    const ws = await this.db.one<Row>(
+      `select w.id, w.project_id, p.configuration from workstreams w join projects p on p.id = w.project_id where w.id = $1`,
+      [payload.workstreamId],
+    );
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+    const resolved = verifyCommand(projectPlaybook(await effectiveConfiguration(this.db, ws.configuration)), payload.action);
+    if (!resolved.ok) return resolved;
+    if (!this.hub?.execInWorkspace) return { ok: false, error: "No runtime is connected." };
+    const run = await this.db.one<Row>(
+      `select id, workstream_id, runtime_id from runs where workstream_id = $1 order by created_at desc limit 1`,
+      [payload.workstreamId],
+    );
+    const result = await this.hub.execInWorkspace({
+      runtimeId: run?.runtime_id ? String(run.runtime_id) : null,
+      workstreamId: payload.workstreamId,
+      action: payload.action,
+      command: resolved.command,
+      workspace: this.repos.homePath(payload.workstreamId),
+      ...(payload.route ? { route: payload.route } : {}),
+    });
+    let imageUrl: string | null = null;
+    let imageError: string | null = null;
+    if (result.screenshot && run) {
+      const published = await this.publishRunImage(run, {
+        name: result.screenshot.name,
+        mimeType: result.screenshot.mimeType,
+        data: result.screenshot.data,
+        caption: payload.route ? `Screenshot of ${payload.route}` : "Screenshot",
+        source: "verify",
+      });
+      if (published.ok) imageUrl = String((published.result as Record<string, unknown> | undefined)?.url ?? "") || null;
+      else imageError = published.error ?? null;
+    }
+    if (!result.ok) return { ok: false, error: [result.detail, result.output].filter(Boolean).join("\n") };
+    return {
+      ok: true,
+      result: {
+        action: payload.action,
+        detail: result.detail,
+        output: result.output ?? "",
+        imageUrl,
+        ...(imageError ? { imageError } : {}),
+      },
+    };
+  }
+
+  /**
+   * Store a screenshot as a run's published image: validated and stored like a
+   * user attachment, referenced from one `agent.image` event. The agent's tool
+   * and a reviewer's own capture (`workstream.verify`) share it.
+   */
+  private async publishRunImage(
+    run: Row,
+    input: { name?: string; mimeType?: string; data?: string; caption?: string; source?: string },
+  ): Promise<CommandResult> {
     const published = await this.db.one<Row>(
       `select count(*)::int as n from events where run_id = $1 and type = 'agent.image'`,
       [run.id],
@@ -4312,10 +4380,33 @@ export class CommandService {
     actorId: string,
     trigger: string,
     previousStatus?: string,
+    overrides: ProjectTaskStartOverrides = {},
   ): Promise<ProjectTaskStartOutcome> {
     return this.serializeBoardStart(() =>
-      this.autoStartProjectTaskNow(taskId, actorId, trigger, previousStatus),
+      this.autoStartProjectTaskNow(taskId, actorId, trigger, previousStatus, overrides),
     );
+  }
+
+  /**
+   * Start a ticket for a user who asked for it without dragging the card: it
+   * moves to In Progress and starts through the board's own path, so autonomy,
+   * the worker cap, the design gate and the tracker claim all apply.
+   */
+  async startProjectTask(
+    taskId: string,
+    actorId: string,
+    trigger: string,
+    overrides: ProjectTaskStartOverrides = {},
+  ): Promise<CommandResult> {
+    const task = await this.db.one<Row>(`select status from project_tasks where id = $1`, [taskId]);
+    if (!task) return { ok: false, error: "Unknown planning task" };
+    const previousStatus = String(task.status);
+    if (previousStatus !== "in_progress" && previousStatus !== "cancelled") {
+      await this.db.rows(`update project_tasks set status = 'in_progress', updated_at = now() where id = $1`, [taskId]);
+    }
+    const start = await this.autoStartProjectTask(taskId, actorId, trigger, previousStatus, overrides);
+    this.boardChanged();
+    return { ok: true, result: { taskId, ...this.startResultFields(start) } };
   }
 
   private async autoStartProjectTaskNow(
@@ -4323,6 +4414,7 @@ export class CommandService {
     actorId: string,
     trigger: string,
     previousStatus?: string,
+    overrides: ProjectTaskStartOverrides = {},
   ): Promise<ProjectTaskStartOutcome> {
     const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [taskId]);
     if (!task) return { started: false, state: "refused", error: "Unknown planning task" };
@@ -4478,7 +4570,8 @@ export class CommandService {
       {
         projectId,
         title: String(task.title ?? ""),
-        objective: String(task.objective ?? ""),
+        objective: overrides.objective?.trim() || String(task.objective ?? ""),
+        ...(overrides.repoId ? { repoId: overrides.repoId } : {}),
         projectTaskId: taskId,
         requiresApproval,
       },

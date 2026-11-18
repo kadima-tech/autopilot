@@ -1,5 +1,6 @@
 //! The status bar: connection health on the left, one combined harness and
-//! allowance control beside it, and the online runtimes on the right. The
+//! allowance control beside it, then the voice mode control, and the online
+//! runtimes on the right. The
 //! combined control shows the active instance's plan and its daily/weekly
 //! windows in one line; pressing it opens the allowance of every harness
 //! instance in an anchored popover.
@@ -11,6 +12,7 @@
 use autopilot_shared::present::Tone;
 use autopilot_shared::harness::instances::AllowanceMeter;
 use autopilot_shared::usage::HarnessHealth;
+use autopilot_shared::voice::{State as VoiceState, WAKE_PHRASE};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{tooltip, DotTone, Meter, StatusDot};
 use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
@@ -69,6 +71,33 @@ impl HarnessSegment {
     }
 }
 
+/// The voice mode control: a dot, the state in words and a ▾. Pressing it
+/// opens the voice popover.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceSegment {
+    pub label: String,
+    pub tone: Tone,
+    pub tooltip: String,
+}
+
+impl VoiceSegment {
+    pub fn of(state: &VoiceState) -> Self {
+        let tooltip = match state {
+            VoiceState::Off => "Voice mode is off. Press to turn it on.".to_owned(),
+            VoiceState::Unavailable(why) => format!("{} {}", why.reason(), why.fix()),
+            VoiceState::Waiting => {
+                format!("Say “{WAKE_PHRASE}”, then what you want. Press for voice mode.")
+            }
+            _ => format!("Say “{WAKE_PHRASE}” to interrupt. Press for voice mode."),
+        };
+        Self {
+            label: state.label(),
+            tone: state.tone(),
+            tooltip,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Connection {
     Connecting,
@@ -117,6 +146,10 @@ pub struct StatusBar {
     pub on_harness: Option<OnPress>,
     /// The anchored allowance panel, rendered above the combined control.
     pub usage_popover: Vec<AnyElement>,
+    pub voice: Option<VoiceSegment>,
+    pub on_voice: Option<OnPress>,
+    /// The anchored voice panel, rendered above the voice control.
+    pub voice_popover: Vec<AnyElement>,
     /// The standing Report bug action at the right end.
     pub report: Option<AnyElement>,
 }
@@ -132,6 +165,9 @@ impl RenderOnce for StatusBar {
             harness,
             on_harness,
             usage_popover,
+            voice,
+            on_voice,
+            voice_popover,
             report,
         } = self;
         let connection_word = connection.word();
@@ -255,6 +291,37 @@ impl RenderOnce for StatusBar {
                 .children(usage_popover)
         });
 
+        let voice = voice.map(|voice| {
+            let trigger = div()
+                .id("status-voice")
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .px(px(4.))
+                .rounded(px(4.))
+                .when_some(on_voice, |el, press| {
+                    el.cursor_pointer()
+                        .hover(move |el| el.bg(color(base.panel_3)))
+                        .tooltip(tooltip(voice.tooltip.clone()))
+                        .on_click(move |_, window, cx| press(window, cx))
+                })
+                .child(StatusDot::new(voice.tone.into()))
+                .child(
+                    div()
+                        .whitespace_nowrap()
+                        .text_color(color(base.dim))
+                        .child(voice.label),
+                )
+                .child(div().text_color(color(base.faint)).child("▾"));
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .child(trigger)
+                .children(voice_popover)
+        });
+
         div()
             .h(px(24.))
             .flex_none()
@@ -276,6 +343,7 @@ impl RenderOnce for StatusBar {
                     .gap(px(10.))
                     .when_some(connection_block, |el, block| el.child(block))
                     .when_some(harness, |el, harness| el.child(harness))
+                    .when_some(voice, |el, voice| el.child(voice))
                     .when_some(note, |el, note| {
                         el.child(
                             div()
@@ -374,6 +442,70 @@ mod tests {
         segment.stale = true;
         segment.allowance_tone = Tone::Amber;
         assert!(segment.tooltip().contains("stale"));
+    }
+
+    #[test]
+    fn the_voice_control_says_every_state_in_words() {
+        use autopilot_shared::voice::{Thinking, Unavailable};
+        let cases = [
+            (VoiceState::Off, "Voice off", Tone::Faint),
+            (VoiceState::Waiting, "Listening for “Hey Autopilot”", Tone::Green),
+            (
+                VoiceState::Listening {
+                    deadline: 0,
+                    speaking: true,
+                },
+                "Listening…",
+                Tone::Accent,
+            ),
+            (
+                VoiceState::Thinking(Thinking::Sent {
+                    since: 0,
+                    interjection: None,
+                }),
+                "Thinking…",
+                Tone::Accent,
+            ),
+            (VoiceState::Speaking { id: 1 }, "Speaking…", Tone::Accent),
+            (
+                VoiceState::Unavailable(Unavailable::Downloading { percent: 40 }),
+                "Downloading voice models · 40%",
+                Tone::Faint,
+            ),
+            (
+                VoiceState::Unavailable(Unavailable::PermissionDenied),
+                "Microphone access is off",
+                Tone::Amber,
+            ),
+            (
+                VoiceState::Unavailable(Unavailable::NoMicrophone("unplugged".into())),
+                "No microphone",
+                Tone::Amber,
+            ),
+            (
+                VoiceState::Unavailable(Unavailable::ModelsMissing),
+                "Voice models are missing",
+                Tone::Amber,
+            ),
+            (
+                VoiceState::Unavailable(Unavailable::DownloadFailed("offline".into())),
+                "Voice models did not download",
+                Tone::Amber,
+            ),
+            (
+                VoiceState::Unavailable(Unavailable::EngineFailed("bad model".into())),
+                "Voice is unavailable",
+                Tone::Amber,
+            ),
+        ];
+        for (state, label, tone) in cases {
+            let segment = VoiceSegment::of(&state);
+            assert_eq!(segment.label, label);
+            assert_eq!(segment.tone, tone, "{label}");
+            assert!(!segment.tooltip.is_empty(), "{label}");
+        }
+        let denied = VoiceSegment::of(&VoiceState::Unavailable(Unavailable::PermissionDenied));
+        assert!(denied.tooltip.contains("Privacy & Security"), "the fix is in the tooltip");
     }
 
     #[test]

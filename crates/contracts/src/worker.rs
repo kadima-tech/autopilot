@@ -7,7 +7,9 @@ use crate::attachments::AttachmentData;
 use crate::chat::ChatSurface;
 use crate::credential_broker::{LeaseBilling, LeaseBrokerCapability};
 use crate::design_review::DesignHandoffReference;
-use crate::harness::{DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog};
+use crate::harness::{
+    DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog, HarnessUsage,
+};
 use crate::harness_credentials::{HarnessCredentialProbe, LeaseCredential, SealedBoxEnvelope};
 use crate::runtime_identity::RuntimeApprovalState;
 use crate::views::ReportedRunUsage;
@@ -54,6 +56,9 @@ pub struct WorkerCapabilities {
     /// Supports the read-only portfolio role.
     #[contract(optional)]
     pub supervisor_chat: Option<bool>,
+    /// Runs the voice role with tool grants on the supervisor surface.
+    #[contract(optional)]
+    pub voice_chat: Option<bool>,
     /// Transports this runtime can run leases with; absent means `["shared"]`.
     #[contract(optional)]
     pub workspaces: Option<Vec<WorkspaceTransport>>,
@@ -161,6 +166,48 @@ pub struct CredentialsReport {
     pub profiles: Vec<CredentialReadiness>,
 }
 
+/// One configured account's allowance as a runtime read it.
+#[view]
+pub struct ProfileUsageReport {
+    pub profile_id: String,
+    pub usage: HarnessUsage,
+}
+
+/// The allowance of each configured account, read with its own credential.
+#[view]
+pub struct CredentialsUsage {
+    pub profiles: Vec<ProfileUsageReport>,
+}
+
+/// Ask the broker for an access token to read one subscription account's allowance.
+#[view]
+pub struct BrokerTokenRequest {
+    pub request_id: String,
+    pub profile_id: String,
+}
+
+/// The answer to `broker.token`: a short-lived access token, or why there is none.
+#[view]
+pub struct BrokerTokenResult {
+    pub request_id: String,
+    pub ok: bool,
+    #[contract(optional)]
+    pub access_token: Option<String>,
+    #[contract(optional)]
+    pub account_id: Option<Option<String>>,
+    #[contract(optional)]
+    pub plan_type: Option<Option<String>>,
+    #[contract(optional)]
+    pub error: Option<String>,
+}
+
+/// A broker-held account a runtime may read the allowance of.
+#[view]
+pub struct BrokerUsageProfile {
+    pub profile_id: String,
+    pub harness_id: String,
+}
+
 #[view]
 pub struct WorkspaceProbe {
     pub install_id: Option<String>,
@@ -224,6 +271,10 @@ pub enum WorkerToControl {
     SupervisorComplete(LeaseComplete),
     #[serde(rename = "credentials.report")]
     CredentialsReport(CredentialsReport),
+    #[serde(rename = "credentials.usage")]
+    CredentialsUsage(CredentialsUsage),
+    #[serde(rename = "broker.token")]
+    BrokerToken(BrokerTokenRequest),
     #[serde(rename = "workspace.probe")]
     WorkspaceProbe(WorkspaceProbe),
     #[serde(rename = "sandbox.install.result")]
@@ -232,6 +283,8 @@ pub enum WorkerToControl {
     HarnessInstallResult(HarnessInstallResult),
     #[serde(rename = "models.refresh.result")]
     ModelsRefreshResult(ModelsRefreshResult),
+    #[serde(rename = "workspace.exec.result")]
+    WorkspaceExecResult(WorkspaceExecResult),
 }
 
 /// The encrypted material an approved runtime receives on connect and when the
@@ -243,6 +296,9 @@ pub struct VaultDelivery {
     pub vault_key: Option<Option<SealedBoxEnvelope>>,
     #[contract(optional)]
     pub credentials: Option<Vec<HarnessCredentialProbe>>,
+    /// Configured accounts whose subscription the broker holds; their allowance is read with a minted token.
+    #[contract(optional)]
+    pub broker_profiles: Option<Vec<BrokerUsageProfile>>,
 }
 
 #[view]
@@ -382,6 +438,39 @@ pub struct WorkspacesRelease {
     pub workstream_ids: Vec<String>,
 }
 
+/// Run one playbook command in a workstream's checkout; answered by `workspace.exec.result`.
+#[view]
+pub struct WorkspaceExec {
+    pub request_id: String,
+    pub workstream_id: String,
+    pub action: String,
+    pub command: String,
+    #[contract(optional)]
+    pub workspace: Option<String>,
+    #[contract(optional)]
+    pub route: Option<String>,
+    pub detached: bool,
+}
+
+/// The PNG a `capture` wrote.
+#[view]
+pub struct ExecScreenshot {
+    pub name: String,
+    pub mime_type: String,
+    pub data: String,
+}
+
+#[view]
+pub struct WorkspaceExecResult {
+    pub request_id: String,
+    pub ok: bool,
+    pub detail: String,
+    #[contract(optional)]
+    pub output: Option<String>,
+    #[contract(optional)]
+    pub screenshot: Option<ExecScreenshot>,
+}
+
 #[view]
 pub struct ErrorMessage {
     pub message: String,
@@ -416,6 +505,10 @@ pub enum ControlToWorker {
     Cancel(CancelRequest),
     #[serde(rename = "workspaces.release")]
     WorkspacesRelease(WorkspacesRelease),
+    #[serde(rename = "workspace.exec")]
+    WorkspaceExec(WorkspaceExec),
+    #[serde(rename = "broker.token.result")]
+    BrokerTokenResult(BrokerTokenResult),
     #[serde(rename = "error")]
     Error(ErrorMessage),
 }
@@ -445,6 +538,33 @@ mod tests {
         assert_eq!(
             release,
             ControlToWorker::WorkspacesRelease(WorkspacesRelease { workstream_ids: vec!["ws_a".into()] })
+        );
+        let token: ControlToWorker = serde_json::from_value(json!({
+            "type": "broker.token.result", "requestId": "q", "ok": true, "accessToken": "t", "accountId": "a"
+        }))
+        .unwrap();
+        let ControlToWorker::BrokerTokenResult(token) = token else { panic!("broker.token.result") };
+        assert_eq!(token.access_token.as_deref(), Some("t"));
+        assert_eq!(token.account_id, Some(Some("a".into())));
+    }
+
+    #[test]
+    fn a_runtime_reports_account_usage_and_asks_for_a_broker_token() {
+        let usage: WorkerToControl = serde_json::from_value(json!({
+            "type": "credentials.usage",
+            "profiles": [{ "profileId": "hp_1", "usage": {
+                "status": "ok", "allowance": "windowed", "subscription": "max", "plan": "Claude Max",
+                "windows": [], "stale": false, "detail": null, "fetchedAt": null
+            } }]
+        }))
+        .unwrap();
+        let WorkerToControl::CredentialsUsage(usage) = usage else { panic!("credentials.usage") };
+        assert_eq!(usage.profiles[0].profile_id, "hp_1");
+        let request: WorkerToControl =
+            serde_json::from_value(json!({ "type": "broker.token", "requestId": "q", "profileId": "hp_2" })).unwrap();
+        assert_eq!(
+            request,
+            WorkerToControl::BrokerToken(BrokerTokenRequest { request_id: "q".into(), profile_id: "hp_2".into() })
         );
     }
 

@@ -5,7 +5,10 @@
 //! the existing one forward. It hosts the view the layout places in
 //! Preferences, which the main window keeps up to date.
 
+use autopilot_ui::harness;
 use autopilot_ui::theme::{color, theme};
+use std::path::PathBuf;
+use std::time::Duration;
 use gpui::{
     div, point, prelude::*, px, size, AnyView, App, Bounds, Context, Render, TitlebarOptions, Window,
     WindowBounds, WindowHandle, WindowOptions,
@@ -31,9 +34,11 @@ impl Render for PreferencesWindow {
 }
 
 /// Bring the open Preferences window forward, or open one on `screen`.
+/// `capture` is the development harness's screenshot of the new window.
 pub fn open(
     existing: Option<WindowHandle<PreferencesWindow>>,
     screen: AnyView,
+    capture: Option<(PathBuf, Duration, bool)>,
     cx: &mut App,
 ) -> Option<WindowHandle<PreferencesWindow>> {
     if let Some(handle) = existing {
@@ -54,7 +59,14 @@ pub fn open(
             app_id: Some("tech.kadima.autopilot.native".to_owned()),
             ..Default::default()
         },
-        |_, cx| cx.new(|_| PreferencesWindow { screen }),
+        |window, cx| {
+            cx.new(|cx| {
+                if let Some((path, delay, exit)) = capture {
+                    harness::capture_after(path, delay, exit, window, cx);
+                }
+                PreferencesWindow { screen }
+            })
+        },
     )
     .inspect_err(|error| eprintln!("[native] could not open Preferences: {error}"))
     .ok()

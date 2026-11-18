@@ -248,6 +248,33 @@ test("workstream source: one run per workstream, in-memory fence, cancel waits f
   assert.equal((await f.db.one(`select status from runs where id = 'r2'`))?.status, "stalled");
 });
 
+test("workstream source: a run resumes only a session the claiming runtime recorded", async (t) => {
+  const f = await fixture(t);
+  const source = new WorkstreamTurnSource(f.db, f.store, {} as CommandService, {} as RepoManager, "http://127.0.0.1:0");
+  await f.db.rows(`insert into workstreams (id, project_id, title, branch) values ('ws1', 'proj_1', 'ws1', 'ws1')`);
+  await f.db.rows(`insert into tasks (id, workstream_id, title) values ('task_1', 'ws1', 'Task')`);
+  await f.db.rows(
+    `insert into runs (id, task_id, workstream_id, adapter, status) values
+       ('r_here', 'task_1', 'ws1', 'scripted', 'completed'),
+       ('r_elsewhere', 'task_1', 'ws1', 'scripted', 'completed'),
+       ('r_next', 'task_1', 'ws1', 'scripted', 'queued')`,
+  );
+  await f.db.rows(
+    `insert into leases (id, run_id, runtime_id, epoch, expires_at, status) values
+       ('l_here', 'r_here', 'rt', 1, now(), 'completed'),
+       ('l_elsewhere', 'r_elsewhere', 'rt_other', 1, now(), 'completed')`,
+  );
+  await f.db.rows(
+    `insert into sessions (id, run_id, harness_session_id, resumable, created_at) values
+       ('s_here', 'r_here', 'session-here', true, now() - interval '1 hour'),
+       ('s_elsewhere', 'r_elsewhere', 'session-elsewhere', true, now())`,
+  );
+
+  const lease = (await source.claimNext("rt", ["scripted"]))!;
+  assert.equal(lease.runId, "r_next");
+  assert.equal(lease.resumeSessionId, "session-here", "the newer session lives on another computer");
+});
+
 test("workstream source: a run's profile reaches the worker with its source directory", async (t) => {
   const f = await fixture(t);
   const source = new WorkstreamTurnSource(f.db, f.store, {} as CommandService, {} as RepoManager, "http://127.0.0.1:0");

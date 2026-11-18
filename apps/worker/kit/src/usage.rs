@@ -118,6 +118,35 @@ pub async fn fetch_usage_json(url: &str, headers: &[(String, String)]) -> FetchJ
     fetch_json(url, headers, PROBE_TIMEOUT, false).await
 }
 
+/// The response headers of one POST, for a provider that reports allowance in headers.
+pub struct HeaderProbeResult {
+    pub status: u16,
+    pub headers: Option<reqwest::header::HeaderMap>,
+    pub error: Option<String>,
+}
+
+/// POST a small JSON body and keep only the status and headers. Never fails.
+pub async fn post_for_headers(url: &str, headers: &[(String, String)], body: &Value) -> HeaderProbeResult {
+    let mut request = crate::http::client().post(url).json(body).timeout(PROBE_TIMEOUT);
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    match request.send().await {
+        Ok(response) => {
+            let status = response.status();
+            let headers = response.headers().clone();
+            // Drain the body so the connection is released; its content is not needed.
+            let _ = response.text().await;
+            HeaderProbeResult { status: status.as_u16(), headers: Some(headers), error: (!status.is_success()).then(|| format!("HTTP {}", status.as_u16())) }
+        }
+        Err(err) => HeaderProbeResult {
+            status: 0,
+            headers: None,
+            error: Some(if err.is_timeout() { format!("request timed out after {}ms", PROBE_TIMEOUT.as_millis()) } else { "network request failed".into() }),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

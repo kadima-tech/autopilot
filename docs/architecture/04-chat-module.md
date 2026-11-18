@@ -162,7 +162,7 @@ output) and `withheld`.
 | Workstream | `WORKSTREAM_ACTIVITY_TYPES` | full |
 | Design | `WORKSTREAM_ACTIVITY_TYPES` (its store holds `agent.thinking`, `tool.call`, `run.progress`) | full |
 | PM, breakout | `INTENT_ACTIVITY_TYPES`: `agent.progress`, `tool.call` | `withheld` |
-| Head of Product | `INTENT_ACTIVITY_TYPES` | `withheld` |
+| Head of Product, voice | `INTENT_ACTIVITY_TYPES` | `withheld` |
 
 On an intent surface `toolCallView(payload, "intent")` keeps the tool's name,
 status, duration and exit code and drops `intent`, `args`, `command`,
@@ -175,7 +175,8 @@ the PM, breakout and Head of Product chats.
 those chats store for one streamed worker event: the raw event, plus the
 `agent.progress` intent line. The Head of Product stores them as they arrive
 with the turn id; its `agent.message` is still published only at completion,
-after project scope is rechecked.
+after project scope is rechecked. The voice chat forwards drafts as they
+arrive (see "Voice chat").
 
 `chatEntriesFromWorkstreamEvents(events, { live })` and
 `chatEntriesFromPlanning(events, detail, { breakouts, latestPage, live })` are thin
@@ -193,7 +194,8 @@ shows the entries the server projected.
 
 The rule, role and tool prompt text moved verbatim from the runtime agent,
 keyed by `PromptPartId`: `rules.worktree`, `rules.conflict-fix`, `tool.pr`,
-`tool.image`, `role.pm`, `role.breakout`, `role.design`, `tool.planning.pm`,
+`tool.image`, `role.pm`, `role.breakout`, `role.design`, `role.supervisor`,
+`role.voice`, `tool.planning.pm`,
 `tool.planning.breakout`, `design.handoff` (rendered from the pinned design)
 and `context.file` (reserved, no text yet).
 
@@ -372,6 +374,71 @@ with `planning_events_legacy`.
   `engine.send` and `engine.stop` and keep their response shapes. Without an
   attached engine (unit tests that build `CommandService` alone) the commands
   take their direct path.
+
+### Voice chat (supervisor surface)
+
+The supervisor surface holds two chats, told apart by `chat_turns.chat_id`:
+the Head of Product (`SUPERVISOR_ID`) and the voice agent (`VOICE_CHAT_ID`,
+`"voice"`). There is no new surface, enum value or constraint; the
+one-active-turn index is per `(surface, chat_id)`, so each chat has its own
+turn. `SupervisorService` and `SupervisorAgent` take the chat from the
+`ChatRef` and the turn row (`SUPERVISOR_CHAT_IDS`, `supervisorRef`). The
+client contract is `docs/voice.md`.
+
+- **Routes** (`voice-routes.ts`): `POST /api/voice/messages`
+  (`VoiceMessage`: `text`, `requestKey`, `origin?`, `about?`) and
+  `POST /api/voice/stop` call the engine on the voice chat, so idempotency
+  and the one-active-turn refusal (409) are the engine's. A system notice
+  is refused while a voice turn is active by that same rule.
+- **Lease.** A Head of Product lease is unchanged: `role.supervisor`, no
+  grants, `tools: null`, no token. A voice lease is
+  `leaseChat("supervisor", { voice: true, toolGrants })`: prompt part
+  `role.voice` (`VOICE_RULES`), context file `voice-context.txt`, a token
+  minted like a PM turn's (`claimTurn(…, { token })`) and one grant per tool
+  with its `usage`, which the worker lists under "Additional tools" and
+  calls with `autopilot tool voice.<name> '<json>'`. The objective is
+  `{ now, message: { text, origin }, notice?, about?: { target, description }, transcript, portfolio }`.
+- **Capability.** `capabilities.voiceChat` (with `supervisorChat`). A worker
+  without it does not know `role.voice`, so `enqueue` does not count it and
+  `claimNext` skips voice turns for it; with no capable runtime the message is
+  answered with `supervisorStatusText`, as the Head of Product's is.
+- **Events.** `user.message { text, origin }`, `turn.status`,
+  `agent.message { text, final }` and `ui.focus { target, reason }`. Unlike
+  the Head of Product, a voice turn forwards each streamed `agent.message` at
+  once as `final: false`, carrying the full text of the message in progress
+  (the planning chat's rule: every update is kept, the latest stands), so
+  speech can start early; completion writes the `final: true` message. The
+  projection and the next turn's transcript skip `final: false` rows.
+  `ui.focus` is a stream event only, not a transcript entry.
+- **`VoiceTarget`** (`packages/contracts/src/voice.ts`, mirrored in
+  `crates/contracts/src/voice.rs`): a kind and the ids it needs
+  (`VOICE_TARGET_REQUIRED`). `resolveVoiceTarget` (`voice-pending.ts`) checks
+  the ids exist and belong together and fills in the parent project.
+- **Tools** (`VoiceService`, `POST /api/voice/tools/:key`, public in
+  `auth.ts`, authorised by `turnForToken`, the lookup the planning tools
+  use, plus "this is a voice turn"). Each reuses the service the app calls:
+
+  | Tool | Input | Through |
+  |---|---|---|
+  | `status` | `{ projectId?, taskId?, workstreamId?, query? }` | `SupervisorService.overview`, `listProjectTaskViews`, `listWorkstreamViews`; `query` is matched against tracker identifiers and titles (`voiceMatchScore`) and returns candidates |
+  | `pending` | `{ projectId? }` | `listVoicePending`: pending approvals, PM proposals and refinement proposals, requested configuration (name only), unresolved attention with its PM report; each with a target and a sentence |
+  | `show` | `{ target, reason }` | `resolveVoiceTarget`, then `ui.focus` |
+  | `instruct_pm` | `{ projectId, text }` | `SupervisorService.delegate`, shared with the Head of Product's explicit destination; the receipt is a `supervisor.delegated` event on the voice chat |
+  | `start_work` | `{ projectId, taskId, repoId?, objective? }` | `CommandService.startProjectTask`: the card moves to In Progress and starts through the board path, so autonomy, the worker cap, the design gate and the tracker claim apply. `projectRepoChoice` (shared with PM delegation) returns the repositories instead of guessing when there are several |
+  | `stop_work` | `{ workstreamId \| runId }` | `run.cancel` |
+  | `decide` | `{ target, decision, confirmation? }` | `approval.resolve`, or `applyAction` / `dismiss` |
+
+- **Confirmation** (`VoiceService.confirm`), for `start_work`, `stop_work`
+  and `decide`. The first call performs nothing, stores
+  `{ key, fingerprint, afterSeq, issuedAt, used }` in the issuing turn's
+  `chat_turns.data.confirmations` and returns
+  `{ status: "confirm", say, confirmationKey }`. A call with the key runs
+  only if the key exists, its fingerprint (tool and exact target) matches,
+  it is unused and under five minutes old, it was issued by an earlier turn,
+  and the voice chat has a `user.message` after `afterSeq` whose `origin` is
+  not `system`. Redeeming locks the issuing turn row and marks the key used
+  in the same transaction. Secrets are never taken: a configuration request
+  is only named and pointed at.
 
 ### Worker protocol v2 and the chat runner (C4, C5, built)
 

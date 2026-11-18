@@ -135,6 +135,24 @@ export function projectTaskDesignBlockMessage(block: ProjectTaskDesignBlock): st
   );
 }
 
+export type ProjectRepoChoice =
+  | { ok: true; repoId: string | undefined }
+  | { ok: false; reason: "ambiguous" | "unknown"; repos: Array<{ id: string; name: string }> };
+
+/**
+ * The repository new work in a project goes to. A project with several has no
+ * meaningful default, so one must be named, by id or by name; with one or
+ * none, omitting it leaves the choice to the task's own default.
+ */
+export async function projectRepoChoice(db: Db, projectId: string, requested?: string): Promise<ProjectRepoChoice> {
+  const rows = await db.rows<Row>(`select id,name from repos where project_id=$1 order by sort_order asc, created_at asc`, [projectId]);
+  const repos = rows.map((repo) => ({ id: String(repo.id), name: String(repo.name) }));
+  const wanted = requested?.trim();
+  if (!wanted) return repos.length > 1 ? { ok: false, reason: "ambiguous", repos } : { ok: true, repoId: undefined };
+  const match = repos.find((repo) => repo.id === wanted) ?? repos.find((repo) => repo.name.toLowerCase() === wanted.toLowerCase());
+  return match ? { ok: true, repoId: match.id } : { ok: false, reason: "unknown", repos };
+}
+
 export interface ProjectWorkerLoad {
   engineering: number;
   design: number;

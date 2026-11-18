@@ -1,0 +1,21 @@
+[package]
+name = "autopilot-voice"
+version = "0.1.0"
+description = "Voice mode's engines: the microphone, the wake phrase, speech to text and the speaker"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+autopilot-shared = { path = "../shared" }
+cpal = "0.18"
+# Keyword spotting and voice activity detection. Its build script downloads a
+# prebuilt static library; set SHERPA_ONNX_LIB_DIR for an offline build.
+sherpa-onnx = "2.0.1"
+
+# Apple's on-device speech recogniser.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSDictionary", "NSError", "NSLocale", "NSObject", "NSOperation", "NSString", "NSURL"] }
+objc2-speech = { version = "0.3", default-features = false, features = ["std", "block2", "SFSpeechRecognizer", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFTranscription"] }

@@ -115,6 +115,10 @@ older one supports. Each of these is tested.
   `manifestVersion` is above this build's fails with a message that says to
   update. Additions never bump the version; it is for a change an older build
   would misread.
+- **Host-owned services are data, not types.** Voice mode lives in the host.
+  A view reads it from `Workspace::voice` and changes it with
+  `HostRequest::Voice`; an intent may carry a `highlight` argument naming
+  what the view should draw attention to, which a view is free to ignore.
 - **The SDK only grows.** A new kind of contribution is a new `Registrar`
   method, which existing plugins do not call. A new hook on `View` has a
   default. What the host hands a plugin and what a plugin sends back are

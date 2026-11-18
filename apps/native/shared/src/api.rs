@@ -1392,6 +1392,24 @@ impl ApiClient {
         self.get_json(&chat_view_path(surface, id, before, limit))
     }
 
+    /// `POST /api/voice/messages`: a spoken command for the voice agent, or
+    /// (`Origin::System`) something the app wants it to raise.
+    pub fn voice_send(
+        &self,
+        text: &str,
+        request_key: &str,
+        origin: crate::voice::Origin,
+        about: Option<&crate::voice::VoiceTarget>,
+    ) -> ApiResult<Value> {
+        let body = crate::voice::target::message_body(text, request_key, origin, about);
+        self.send_json("POST", "/api/voice/messages", body)
+    }
+
+    /// `POST /api/voice/stop`: stop the voice agent's running turn.
+    pub fn voice_stop(&self) -> ApiResult<Value> {
+        self.send_json("POST", "/api/voice/stop", serde_json::json!({}))
+    }
+
     /// The newest page of a chat as last read, for a first paint.
     pub fn cached_chat_view(
         &self,
@@ -1790,6 +1808,25 @@ impl ApiClient {
             &agent,
             "harness.install",
             serde_json::json!({ "runtimeId": runtime_id, "harnessId": harness_id }),
+        )
+    }
+
+    /// Run a playbook operation in a workstream's checkout (`workstream.verify`).
+    /// The tests may run for minutes, so this waits as long as the control
+    /// plane does (15 minutes).
+    pub fn verify_workstream(
+        &self,
+        workstream_id: &str,
+        action: crate::verify::VerifyAction,
+        route: Option<&str>,
+    ) -> ApiResult<CommandResponse> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(16 * 60))
+            .build();
+        self.command_on(
+            &agent,
+            "workstream.verify",
+            crate::verify::payload(workstream_id, action, route),
         )
     }
 

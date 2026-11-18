@@ -28,6 +28,59 @@ pub async fn git_with_env<S: AsRef<str>>(cwd: &Path, env: &[(String, String)], a
     command::run("git", args, CommandOptions { cwd: Some(cwd), env: vars, ..Default::default() }).await
 }
 
+/// `git_with_env` for a command that can run for minutes: stderr (git's
+/// progress) goes to `on_stderr` as it arrives, and a failure carries its
+/// tail. The error names no argument, since one may carry a lease token.
+pub async fn git_streaming<S: AsRef<str>>(
+    cwd: &Path,
+    env: &[(String, String)],
+    on_stderr: &mut (dyn FnMut(&str) + Send),
+    args: &[S],
+) -> Result<String, CommandError> {
+    use tokio::io::AsyncReadExt;
+    let mut command = tokio::process::Command::new("git");
+    command
+        .args(args.iter().map(AsRef::as_ref))
+        .current_dir(cwd)
+        .envs(IDENTITY.iter().map(|(k, v)| (*k, *v)))
+        .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let failed = |stderr: String, code: i32| CommandError {
+        command: format!("git exited with code {code}"),
+        output: crate::command::CommandOutput { code, stderr, ..Default::default() },
+    };
+    let mut child = command.spawn().map_err(|err| failed(err.to_string(), 1))?;
+    let mut stdout_pipe = child.stdout.take().expect("piped");
+    let mut stderr_pipe = child.stderr.take().expect("piped");
+    let mut stdout = Vec::new();
+    let mut stderr = String::new();
+    let mut buf = vec![0u8; 8192];
+    let reader = tokio::spawn(async move {
+        let mut out = Vec::new();
+        let _ = stdout_pipe.read_to_end(&mut out).await;
+        out
+    });
+    loop {
+        match stderr_pipe.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+                crate::buffers::append_tail(&mut stderr, &text, crate::buffers::MAX_STDERR_CHARS);
+                on_stderr(&text);
+            }
+        }
+    }
+    stdout.extend(reader.await.unwrap_or_default());
+    let status = child.wait().await.map_err(|err| failed(err.to_string(), 1))?;
+    match status.code() {
+        Some(0) => Ok(String::from_utf8_lossy(&stdout).trim().to_owned()),
+        code => Err(failed(stderr, code.unwrap_or(1))),
+    }
+}
+
 /// `path` resolved against `base` when it is relative.
 pub fn resolve(base: &Path, path: &str) -> PathBuf {
     let path = Path::new(path);

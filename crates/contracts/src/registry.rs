@@ -97,6 +97,10 @@ named! {
     "schema:PmReportSchema" => crate::pm_reports::PmReport,
     "schema:PmReportStep" => crate::pm_reports::PmReportStep,
     "schema:SupervisorMessage" => crate::supervisor::SupervisorMessage,
+    "schema:VoiceMessage" => crate::voice::VoiceMessage,
+    "schema:VoiceOrigin" => crate::voice::VoiceOrigin,
+    "schema:VoiceTargetKind" => crate::voice::VoiceTargetKind,
+    "schema:VoiceTargetSchema" => crate::voice::VoiceTarget,
     "schema:Layout" => crate::workspace::Layout,
     "schema:LayoutView" => crate::workspace::LayoutView,
     "schema:PluginClient" => crate::workspace::PluginClient,
@@ -328,6 +332,12 @@ constants! {
     "TOOL_ROLE_LABELS" => labels(tools::ToolRole::ALL, tools::ToolRole::as_str, |v| v.label().into()),
     "TOOL_SCOPE_KINDS" => tools::TOOL_SCOPE_KINDS,
     "VAULT_KEY_BYTES" => harness_credentials::VAULT_KEY_BYTES,
+    "VOICE_CHAT_ID" => voice::VOICE_CHAT_ID,
+    "VOICE_RULES" => prompt_parts::voice_rules(),
+    "VOICE_TARGET_REQUIRED" => voice::VoiceTargetKind::ALL
+        .iter()
+        .map(|kind| (kind.as_str(), kind.required()))
+        .collect::<indexmap::IndexMap<_, _>>(),
     "WORKER_PROTOCOL_VERSION" => worker_protocol::WORKER_PROTOCOL_VERSION,
     "WORKSTREAM_ACTIVITY_TYPES" => chat::WORKSTREAM_ACTIVITY_TYPES,
 }

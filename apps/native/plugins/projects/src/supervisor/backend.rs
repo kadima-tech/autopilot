@@ -74,6 +74,6 @@ impl ChatBackend for Backend {
         decision == "reply" && supervisor::parse_reply_target(target).is_some()
     }
     fn changed(&self, message: &StreamMessage) -> bool {
-        matches!(message, StreamMessage::Chat { surface, id } if surface == "supervisor" && id == supervisor::ID)
+        matches!(message, StreamMessage::Chat { surface, id, .. } if surface == "supervisor" && id == supervisor::ID)
     }
 }

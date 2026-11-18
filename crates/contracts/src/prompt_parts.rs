@@ -20,6 +20,8 @@ pub enum PromptPartId {
     ToolMemory,
     #[contract(rename = "role.supervisor")]
     RoleSupervisor,
+    #[contract(rename = "role.voice")]
+    RoleVoice,
     #[contract(rename = "role.pm")]
     RolePm,
     #[contract(rename = "role.breakout")]
@@ -71,6 +73,10 @@ pub fn design_rules() -> &'static str {
 }
 pub fn supervisor_rules() -> &'static str {
     constants::text("SUPERVISOR_RULES")
+}
+
+pub fn voice_rules() -> &'static str {
+    constants::text("VOICE_RULES")
 }
 
 /// Static prompt text by part; `design.handoff` is rendered from the pinned
@@ -160,7 +166,7 @@ pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPr
     let tools = ctx.tools.as_ref();
     let has_url = |url: Option<&str>| url.is_some_and(|url| !url.is_empty());
 
-    let role = [P::RoleSupervisor, P::RoleDesign, P::RoleBreakout, P::RolePm].into_iter().find(|role| has(*role));
+    let role = [P::RoleVoice, P::RoleSupervisor, P::RoleDesign, P::RoleBreakout, P::RolePm].into_iter().find(|role| has(*role));
     if let Some(role) = role {
         let tools = match role {
             P::RolePm => Some(P::ToolPlanningPm),

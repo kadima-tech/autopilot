@@ -28,6 +28,7 @@ fn lease_chats_and_prompts_match_the_typescript() {
             tools: tools.as_ref(),
             tool_grants: grants,
             instructions,
+            voice: case.get("voice").and_then(Value::as_bool).unwrap_or(false),
         };
         let chat = lease_chat(surface, &options);
         assert_eq!(serde_json::to_value(&chat).unwrap(), case["chat"], "{name}: chat");

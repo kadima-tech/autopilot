@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ChatDecisionWidget, ChatDelivery, ChatDeliveryMode, ChatEntry, ChatRef, ChatSurface, ChatTurnState, ChatView } from "@autopilot/contracts";
+import type { ChatDecisionWidget, ChatDelivery, ChatDeliveryMode, ChatEntry, ChatRef, ChatSurface, ChatTurnState, ChatView, VoiceOrigin, VoiceTarget } from "@autopilot/contracts";
 import type { Db } from "../../db";
 import type { EventStore, StreamMessage } from "../store";
 import { CHAT_SPECS } from "./specs";
@@ -18,6 +18,8 @@ export class ChatError extends Error {
 export interface ChatSendInput {
   /** Only the supervisor handler consumes this explicit, project-scoped destination. */
   supervisorTarget?: { projectId: string; sourceSeq?: number };
+  /** Only the voice chat consumes this: who raised the message and the item it is about. */
+  voice?: { origin: VoiceOrigin; about?: VoiceTarget };
   text: string;
   attachments?: unknown[];
   interrupt?: boolean;

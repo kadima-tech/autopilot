@@ -43,6 +43,12 @@
           "slot": "autopilot.engineering/detail"
         },
         {
+          "id": "verify",
+          "kind": "tab",
+          "title": "Check",
+          "slot": "autopilot.engineering/detail"
+        },
+        {
           "id": "all-work",
           "kind": "command",
           "title": "All Work",
@@ -296,6 +302,12 @@
           "kind": "tab",
           "title": "Activity",
           "slot": "autopilot.settings/sections"
+        },
+        {
+          "id": "voice",
+          "kind": "tab",
+          "title": "Voice",
+          "slot": "autopilot.settings/sections"
         }
       ]
     },
@@ -400,6 +412,7 @@
         "autopilot.settings/harness-defaults",
         "autopilot.settings/security",
         "autopilot.settings/activity",
+        "autopilot.settings/voice",
         "autopilot.workspace/layout",
         "autopilot.workspace/plugins"
       ],

@@ -63,6 +63,8 @@ the authorized scope changes. An agent answer is withheld if its project scope
 changes while queued or running.
 
 The supervisor cannot approve, merge, deploy, change project autonomy or perform
-engineering. Voice and automatic engineering execution remain outside this
-feature. Delegation is deliberately explicit: the agent can recommend a PM, and
+engineering. Automatic engineering execution remains outside this feature.
+The chat has no voice controls: talking to Autopilot is the app-wide voice
+mode in the status bar, which has its own conversation (see "Voice mode" in
+`docs/architecture/03-native-surfaces.md`). Delegation is deliberately explicit: the agent can recommend a PM, and
 the user chooses its destination before an instruction is sent.

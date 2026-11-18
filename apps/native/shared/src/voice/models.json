@@ -1,0 +1,71 @@
+{
+  "wake": {
+    "score": 2.0,
+    "threshold": 0.1,
+    "maxActivePaths": 8
+  },
+  "models": [
+    {
+      "id": "kws-gigaspeech",
+      "name": "Wake phrase · English word pieces",
+      "role": "wake",
+      "required": true,
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2",
+      "bytes": 17626723,
+      "sha256": "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a",
+      "archiveRoot": "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01",
+      "files": [
+        { "path": "encoder-epoch-12-avg-2-chunk-16-left-64.onnx", "bytes": 12174219 },
+        { "path": "decoder-epoch-12-avg-2-chunk-16-left-64.onnx", "bytes": 1063189 },
+        { "path": "joiner-epoch-12-avg-2-chunk-16-left-64.onnx", "bytes": 642462 },
+        { "path": "tokens.txt", "bytes": 5006 }
+      ],
+      "licence": "Apache-2.0, stated in the archive's README",
+      "licenceVerified": true,
+      "wake": {
+        "encoder": "encoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+        "decoder": "decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+        "joiner": "joiner-epoch-12-avg-2-chunk-16-left-64.onnx",
+        "tokens": "tokens.txt",
+        "keywords": "▁HE Y ▁A U T O P IL O T @HEY_AUTOPILOT"
+      }
+    },
+    {
+      "id": "kws-zh-en",
+      "name": "Wake phrase · phonemes",
+      "role": "wake",
+      "required": false,
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2",
+      "bytes": 32885699,
+      "sha256": "68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6",
+      "archiveRoot": "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20",
+      "files": [
+        { "path": "encoder-epoch-13-avg-2-chunk-16-left-64.onnx", "bytes": 11976272 },
+        { "path": "decoder-epoch-13-avg-2-chunk-16-left-64.onnx", "bytes": 759829 },
+        { "path": "joiner-epoch-13-avg-2-chunk-16-left-64.onnx", "bytes": 338154 },
+        { "path": "tokens.txt", "bytes": 1928 }
+      ],
+      "licence": "Not stated: the archive has no README or licence file",
+      "licenceVerified": false,
+      "wake": {
+        "encoder": "encoder-epoch-13-avg-2-chunk-16-left-64.onnx",
+        "decoder": "decoder-epoch-13-avg-2-chunk-16-left-64.onnx",
+        "joiner": "joiner-epoch-13-avg-2-chunk-16-left-64.onnx",
+        "tokens": "tokens.txt",
+        "keywords": "HH EY1 AO1 T OW0 P AY2 L AH0 T @HEY_AUTOPILOT"
+      }
+    },
+    {
+      "id": "vad-silero",
+      "name": "Speech detector · Silero VAD",
+      "role": "vad",
+      "required": true,
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+      "bytes": 643854,
+      "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+      "files": [{ "path": "silero_vad.onnx", "bytes": 643854 }],
+      "licence": "MIT upstream (snakers4/silero-vad); not stated in the file",
+      "licenceVerified": false
+    }
+  ]
+}

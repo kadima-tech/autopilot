@@ -107,6 +107,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
             instances: Some(scan.instances.clone()),
             protocol: Some(WORKER_PROTOCOL_VERSION),
             supervisor_chat: Some(true),
+            voice_chat: Some(true),
             workspaces: Some(vec![WorkspaceTransport::Shared, WorkspaceTransport::Git]),
             forge_workspace: Some(true),
         },
@@ -151,10 +152,17 @@ async fn register(shared: &Shared, session: &Session, force: bool) {
 
 /// Unwrap the sealed vault key and prove which profile credentials open. The
 /// probe decrypts and discards; only the ready/unreadable verdict travels.
-fn install_vault_key(shared: &Shared, delivery: &VaultDelivery) {
+fn install_vault_key(shared: &Arc<Shared>, delivery: &VaultDelivery) {
+    install_vault(shared, delivery);
+    // Each configured account's allowance is read once the vault is in.
+    tokio::spawn(crate::profile_usage::report(shared.clone()));
+}
+
+fn install_vault(shared: &Shared, delivery: &VaultDelivery) {
     let mut vault = shared.vault.lock().unwrap_or_else(|p| p.into_inner());
     vault.key = None;
     vault.error = None;
+    shared.usage.replace(Vec::new(), delivery.broker_profiles.clone().unwrap_or_default());
     let Some(envelope) = delivery.vault_key.as_ref().and_then(Option::as_ref) else { return };
     let key = match unseal_vault_key(envelope, &shared.identity.secret_key) {
         Ok(key) => key,
@@ -171,6 +179,9 @@ fn install_vault_key(shared: &Shared, delivery: &VaultDelivery) {
         return;
     }
     let profiles: Vec<_> = probes.iter().map(|probe| credential_probe_result(&key, probe)).collect();
+    // The credentials that decrypt here are the accounts whose allowance this runtime reads.
+    let readable = probes.iter().zip(&profiles).filter(|(_, result)| result.ready).map(|(probe, _)| probe.clone()).collect();
+    shared.usage.replace(readable, delivery.broker_profiles.clone().unwrap_or_default());
     let ready = profiles.iter().filter(|profile| profile.ready).count();
     let total = profiles.len();
     send(shared, WorkerToControl::CredentialsReport(CredentialsReport { profiles }));
@@ -328,7 +339,23 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
             // Unwrapped before the next message is read, so a lease cannot race it.
             install_vault_key(shared, &ok.vault);
         }
+        "broker.token.result" => {
+            if let Some(result) = parse::<autopilot_contracts::worker::BrokerTokenResult>(shared, &kind, message) {
+                shared.usage.answer(result);
+            }
+        }
+        "workspace.exec" => {
+            if let Some(request) = parse::<autopilot_contracts::worker::WorkspaceExec>(shared, &kind, message) {
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    let result = crate::workspace_exec::handle(&request, &shared.git).await;
+                    send(&shared, WorkerToControl::WorkspaceExecResult(result));
+                });
+            }
+        }
         "vault.update" => {
+            // An account's allowance is read again: its credential may be new.
+            shared.usage.forget();
             // A lease already in flight keeps the credential it decrypted.
             if let Some(update) = parse::<autopilot_contracts::worker::VaultUpdate>(shared, &kind, message) {
                 install_vault_key(shared, &update.vault);
@@ -433,6 +460,7 @@ async fn rescan(shared: Arc<Shared>, session: Arc<Session>) {
         if !shared.connected() {
             continue;
         }
+        tokio::spawn(crate::profile_usage::report(shared.clone()));
         let scan = scan(&shared, true, None).await;
         let signature = scan.signature();
         {

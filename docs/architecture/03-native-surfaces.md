@@ -92,6 +92,7 @@ migration step.
 | `autopilot-shared` | `shared/` | no | API client, SSE stream, routing, theme tokens, pure presentation |
 | `autopilot-ui` | `ui/` | yes | The component library every native screen builds from |
 | `autopilot-chat` | `chat/` | yes | The one chat module: timeline, composer, widget registry, over a pluggable source |
+| `autopilot-voice` | `voice/` | no | Voice mode's engines, the only crate that links `sherpa-onnx` and `cpal`: the microphone (`audio.rs`), what every chunk of audio goes through behind the `WakeDetector` and `SpeechGate` traits (`pipeline.rs`), those traits on the downloaded models (`sherpa.rs`), the listening thread (`listener.rs`), `SpeechToText` and its three engines (`stt.rs`) and `TextToSpeech` through `say` (`tts.rs`). Only the host crate depends on it |
 | `autopilot-plugin` | `plugin/` | yes | The seam between the host and its plugins: `Plugin`, `Registry`, the `View` trait, `Intent`, the `Host` handle and the shared `Workspace` data. See [06-plugin-architecture.md](06-plugin-architecture.md) |
 | `autopilot-kit` | `kit/` | yes | What the built-in views share, so no view depends on another: `screen.rs` (the layout pieces, `fetch` / `fetch_in`, the one way a view runs a request off the UI thread, and the events a built-in screen sends the host), `cards.rs`, `panel.rs`, the workstream sidebar (`sidebar.rs`, `nav.rs`), the workstream chat's own widgets (`widgets.rs`: pull request and attention), and the dialogs more than one view opens (`new_task.rs`, `harness_editor.rs`) |
 | `autopilot-plugin-engineering` | `plugins/engineering/` | yes | The Engineering view (`view.rs`: the `EngineeringScreen` struct, constructor and `Render`; its sidebar in `view/chrome.rs`; the workstream detail, its header actions, Changes and Memory tabs and their writes in `view/detail.rs`; its workstream list, selection and what the stream says about them in `view/data.rs`), its chat backend (`backend.rs`) and the "Continue in a new workstream" dialog (`fork.rs`) |
@@ -104,7 +105,7 @@ migration step.
 | `autopilot-engineering` | `engineering/` | yes | The app binary: entry point (`main.rs`), the test control channel (`control.rs`), the host window (`host.rs`, `host/`: the snapshot, live stream, control channel and state file in `host/data.rs`; views, intents, menus and shortcuts from the layout in `host/views.rs`, which also lists the plugins compiled into the build; the project tabs, top bar and status bar in `host/chrome.rs`; the palette and New task in `host/overlays.rs`) drawn with its chrome components (`shell/`), global note capture (`capture.rs`), the bug reporter, the harness/usage popover and the Preferences window |
 
 Dependencies point one way: `engineering → plugins/* → kit → plugin → ui →
-shared`, with `kit → chat → ui`. No plugin crate depends on another; what two
+shared`, with `kit → chat → ui` and `engineering → voice → shared`. No plugin crate depends on another; what two
 of them need lives in `kit`. A screen holds data and decides what to show; it
 does not style primitives itself. Each built-in screen is a plugin: its
 `plugin.rs` registers it as a view and adapts it to the host.
@@ -401,7 +402,8 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
   - Status bar: connection word only while connecting/reconnecting/offline
     (with the control plane's origin in its tooltip), one combined harness and
     allowance control, and runtimes online plus **Report bug**
-    (`bug_report.rs`, `view/report.rs`). The combined control shows the active
+    (`bug_report.rs`, `view/report.rs`). The voice mode control follows the
+    combined one (see Voice mode below). The combined control shows the active
     harness's dot and name (no "harness" label and no model name) and the
     5h/weekly windows as small visual meters, with no plan or percentages;
     pressing it opens the anchored "Harness & usage" popover with one row per
@@ -853,6 +855,136 @@ opened or closed. It defaults to
 `~/Library/Application Support/tech.kadima.autopilot.native/state.json` on
 macOS (`$XDG_CONFIG_HOME/autopilot-native/state.json` elsewhere). An
 explicit route (`--screen`, `--workstream`) wins over it.
+
+## Voice mode
+
+Voice mode is app-wide: a control in the status bar turns it on, the app
+listens on-device for "Hey Autopilot", turns the command that follows into
+text, sends the text to the control plane's voice agent, reads the reply
+aloud and goes where the agent points. No chat composer has a voice control.
+
+**Who owns what.**
+
+- `shared/src/voice.rs` is the state machine (`Voice`), pure and driven by
+  events that carry the time: `Off → Waiting → Listening → Thinking →
+  Speaking → Listening → Waiting`, plus `Unavailable(reason)`. It returns
+  `Action`s (start or stop listening for the wake phrase, start or stop a
+  capture, transcribe, send, stop the turn, speak, stop speaking, navigate,
+  fetch models). Its submodules hold the wire types (`voice/target.rs`:
+  `VoiceTarget`, the message body, `VoiceEvent`), the settings and what
+  Settings and the host exchange (`voice/settings.rs`), the model manifest
+  and downloader (`voice/models.rs`, `voice/models.json`) and the choice of
+  system voice (`voice/say.rs`). `speakable` keeps Markdown, code, links,
+  ids and anything secret-looking out of speech.
+- `apps/native/voice` (`autopilot-voice`) is everything that touches a
+  device, a model or another process. It is its own crate so `sherpa-onnx`
+  (a prebuilt static library its build script downloads; about 25 MB more
+  in a debug binary) is linked by the app binary only, and stays out of the
+  chat, the plugins and their tests.
+- `engineering/src/voice.rs` is `VoiceService`, an entity the host creates
+  beside the usage panel. It runs the machine, carries out its actions and
+  renders the popover. `engineering/src/host/voice.rs` maps a `VoiceTarget`
+  to navigation and keeps the views and the state file in step.
+- Settings → Voice (`plugins/settings/src/voice.rs`) reads
+  `Workspace::voice` (a `voice::settings::Snapshot`) and asks for changes
+  with `HostRequest::Voice`. Settings do not depend on the voice crate.
+
+**Timing.** After the wake phrase the machine is `Listening` with a
+15-second deadline. Speech holds the deadline off; a 0.8 s pause (Silero
+VAD) ends the utterance, a command is cut at 30 s, and 15 s with no speech
+returns to `Waiting`. Noise with no words keeps the window that was open
+rather than starting a new one. After a reply is spoken the machine listens
+for another 15 seconds, so a follow-up needs no wake phrase. A command with
+no reply in 120 s is given up on.
+
+**Half-duplex.** While the app speaks, nothing is captured, so it does not
+hear itself. The wake detector keeps listening: the wake phrase stops the
+speech (and, while thinking, the agent's turn through
+`POST /api/voice/stop`) and opens a new window. "Stop", "cancel" and "never
+mind", said as the whole utterance, end a command without sending it; said
+while the agent thinks, they stop the turn.
+
+**Audio.** One `cpal` input stream stays open while the mode is on. Every
+chunk is mixed to mono, resampled to 16 kHz and fed to the wake detectors;
+during a capture it also goes to the speech gate and the command buffer,
+which starts half a second before the wake phrase was recognised (the
+phrase is recognised about half a second after it ends, and a command often
+follows without a pause; `strip_wake_phrase` drops the phrase's tail from
+the transcript). Three seconds of digital silence from the start is read as
+macOS refusing the microphone.
+
+**Models.** Nothing is bundled or committed. The first time the mode is
+turned on, the models in `models.json` are downloaded from the sherpa-onnx
+GitHub releases into `<app support>/voice/`, with the user agent
+`autopilot-voice-models` and nothing else. Each download is checked against
+a pinned size and SHA-256 before anything is kept, and only the needed
+files are unpacked (26.3 MB on disk from 51 MB of downloads). At launch the
+mode is restored only when the models are present; it never downloads at
+launch. The wake detector is two keyword-spotting models listening at once,
+either of which may fire. The second (`kws-zh-en`) is not `required`: its
+archive states no licence, so it can be deleted from `models.json` (or fail
+to download) and voice mode runs on the first alone, less accurately.
+
+**Speech to text** is chosen in Settings → Voice:
+
+| Engine | What runs | Where audio goes |
+|---|---|---|
+| On-device (default) | Apple's `SFSpeechRecognizer` for `en-US` through `objc2-speech`, with `requiresOnDeviceRecognition`, on a temporary private WAV | Nowhere |
+| Whisper command | The command in Settings, else `AUTOPILOT_TRANSCRIBE_COMMAND`, given the path of a temporary private WAV | To that command |
+| API key | Not implemented yet: answers "not set up yet". Settings stores the provider (OpenAI, xAI) and puts the key in the Keychain | To that provider, once built |
+
+The Apple recogniser needs `NSSpeechRecognitionUsageDescription`, which
+`scripts/native.mjs` writes into the development bundle beside
+`NSMicrophoneUsageDescription`. A binary started outside the bundle never
+asks (macOS would kill it); it says to use `pnpm native` or another engine.
+The bundle is signed ad hoc, so macOS asks for the microphone and for
+speech recognition again after every rebuild.
+
+**The server.** The voice conversation is chat
+`{ surface: "supervisor", id: "voice" }`. A command goes to
+`POST /api/voice/messages` (`{ text, requestKey, origin?, about? }`); a 409
+means a voice turn is still running. The reply arrives on the stream as
+`{kind:"chat", surface:"supervisor", id:"voice", event}`: an `agent.message`
+with `final: true` is spoken (drafts are not), `ui.focus` navigates, and a
+`turn.status` of failed or cancelled is spoken as "Sorry, I could not
+finish that." Events outside an exchange are replays and are ignored, so a
+reconnect never speaks or moves the app. The voice chat has no view; the
+popover shows the last heard line and the last reply.
+
+**Navigation.** Each target kind maps to an existing intent
+(`host/voice.rs`, `step`):
+
+| Kind | Goes to |
+|---|---|
+| `project` | `project.open` with the project |
+| `board` | `board.open` in the project |
+| `task` | The host's `open_task`: `design.task.open` for a design task, `task.open` otherwise; the board when no task is named |
+| `workstream`, `approval` | `workstream.open` with the workstream |
+| `decision` | `pm.open`, on the conversation when one is named |
+| `design` | `design.task.open` with the task |
+| `settings` | `project.settings.open` with a project, Preferences without |
+| `needs-you` | `workstream.open` when a workstream is named, otherwise Engineering under All Work, whose sidebar leads with Needs Action |
+
+Every intent carries the whole target as its `highlight` argument
+(`intents::HIGHLIGHT`). No view reads it yet; highlighting the item is a
+later step. `VoiceService::prompt(question, target)` is the entry point for
+an exchange the system starts (navigate, ask one line, listen 15 s). It is
+queued behind an exchange in progress and never interrupts one; nothing
+calls it yet. The target and event types are the app's own lenient copies
+until `autopilot_contracts::voice` is on this branch.
+
+**Screenshots.** `--open-voice` starts with the popover open and
+`--open-voice-settings` opens Preferences on Voice, which `--capture` then
+captures instead of the main window.
+
+**Testing without a microphone.** `cargo test -p autopilot-shared voice`
+covers the machine, the wire types, the settings and the manifest;
+`cargo test -p autopilot-voice` covers the pipeline with fake detectors.
+Two ignored tests use the real things without opening a device:
+`the_published_downloads_match_their_pins` (downloads the models into
+`AUTOPILOT_VOICE_TEST_DOWNLOAD`) and
+`the_real_models_hear_the_phrase_and_the_end_of_speech` (runs the real
+detectors on WAV files made with `say -o`).
 
 ## Packaging (planned; not built yet)
 

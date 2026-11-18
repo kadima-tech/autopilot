@@ -34,12 +34,25 @@ pub(crate) struct Stream {
     pub last_text: String,
     pub last_error: String,
     pub tools: ToolCalls,
+    /// The session to resume is not on this computer: start a new one.
+    pub resume_missing: bool,
     permission_mode: String,
+    /// This run asked Claude to resume a session.
+    resuming: bool,
+    started: bool,
 }
 
 impl Stream {
-    pub(crate) fn new(permission_mode: &str, tools: ToolCalls) -> Self {
-        Self { last_text: String::new(), last_error: String::new(), tools, permission_mode: permission_mode.to_owned() }
+    pub(crate) fn new(permission_mode: &str, resuming: bool, tools: ToolCalls) -> Self {
+        Self {
+            last_text: String::new(),
+            last_error: String::new(),
+            tools,
+            resume_missing: false,
+            permission_mode: permission_mode.to_owned(),
+            resuming,
+            started: false,
+        }
     }
 }
 
@@ -138,13 +151,26 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
 
     ctx.step(format!("Starting Claude Code ({})", model.as_deref().unwrap_or("default model")), 1, 3);
 
-    let mut stream = Stream::new(&permission_mode, ToolCalls::new());
+    let mut stream = Stream::new(&permission_mode, ctx.resume_session_id.is_some(), ToolCalls::new());
     let mut on_line = |line: &str| handle_line(ctx, &mut stream, line);
-    let result = run_harness(
+    let mut result = run_harness(
         ctx,
-        HarnessRun { binary, args, cwd: ctx.worktree.clone(), env, idle: None, max: None, on_line: &mut on_line, on_stderr: None },
+        HarnessRun { binary: binary.clone(), args: args.clone(), cwd: ctx.worktree.clone(), env: env.clone(), idle: None, max: None, on_line: &mut on_line, on_stderr: None },
     )
     .await?;
+    if stream.resume_missing && !result.aborted {
+        ctx.progress("The earlier Claude session is not on this computer; starting a new one.");
+        if let Some(at) = args.iter().position(|arg| arg == "--resume") {
+            args.drain(at..at + 2);
+        }
+        stream = Stream::new(&permission_mode, false, ToolCalls::new());
+        let mut on_line = |line: &str| handle_line(ctx, &mut stream, line);
+        result = run_harness(
+            ctx,
+            HarnessRun { binary, args, cwd: ctx.worktree.clone(), env, idle: None, max: None, on_line: &mut on_line, on_stderr: None },
+        )
+        .await?;
+    }
     if result.code != 0 {
         anyhow::bail!(fail_message(&result, "claude", &stream.last_error));
     }
@@ -203,11 +229,23 @@ fn tool_result(call: Option<(&str, &Map<String, Value>)>, block: &Value, structu
 pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str) {
     let Ok(event) = serde_json::from_str::<Value>(line) else { return };
     let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
+    // Claude ends at once, with no session and no turn, when the session to
+    // resume is not in this config directory (it ran on another computer).
+    if kind == "result"
+        && stream.resuming
+        && !stream.started
+        && autopilot_contracts::js::truthy(event.get("is_error"))
+        && event.get("num_turns").and_then(Value::as_f64).unwrap_or(0.0) == 0.0
+    {
+        stream.resume_missing = true;
+        return;
+    }
     match kind {
         "system" if event.get("subtype").and_then(Value::as_str) == Some("init") => {
+            stream.started = true;
             let session = str_of(event.get("session_id"));
             if !session.is_empty() {
-                ctx.emit("session.started", json!({ "sessionId": session, "resumable": true, "resumed": ctx.resume_session_id.is_some() }));
+                ctx.emit("session.started", json!({ "sessionId": session, "resumable": true, "resumed": stream.resuming }));
             }
             let mode = event.get("permissionMode").and_then(Value::as_str).unwrap_or(&stream.permission_mode).to_owned();
             ctx.progress(format!("Claude session {} · {mode}", session.chars().take(8).collect::<String>()));
@@ -284,7 +322,7 @@ mod stream_tests {
         let ctx = context_with(std::path::Path::new("/repo"), sink.clone());
         let clock = Arc::new(AtomicU64::new(0));
         let reader = clock.clone();
-        let stream = Stream::new("acceptEdits", ToolCalls::with_clock(Box::new(move || reader.load(Ordering::SeqCst) as f64)));
+        let stream = Stream::new("acceptEdits", false, ToolCalls::with_clock(Box::new(move || reader.load(Ordering::SeqCst) as f64)));
         Replay { sink, ctx, stream, clock }
     }
 
@@ -312,6 +350,35 @@ mod stream_tests {
             event.as_object_mut().unwrap().extend(extra);
         }
         event
+    }
+
+    fn missing_session() -> Value {
+        json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "num_turns": 0 })
+    }
+
+    #[test]
+    fn a_session_not_on_this_computer_is_reported_for_a_fresh_start() {
+        let mut replay = replay();
+        replay.stream = Stream::new("acceptEdits", true, ToolCalls::new());
+        replay.feed(&[missing_session()]);
+        assert!(replay.stream.resume_missing);
+        assert_eq!(replay.stream.last_error, "");
+        assert!(replay.sink.events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_same_failure_is_the_runs_error_without_a_resume_or_after_it_started() {
+        let mut cold = replay();
+        cold.feed(&[missing_session()]);
+        assert!(!cold.stream.resume_missing);
+        assert_eq!(cold.stream.last_error, "error_during_execution");
+        let mut resumed = replay();
+        resumed.stream = Stream::new("acceptEdits", true, ToolCalls::new());
+        let mut late = missing_session();
+        late["num_turns"] = json!(3);
+        resumed.feed(&[json!({ "type": "system", "subtype": "init", "session_id": "sess_here" }), late]);
+        assert!(!resumed.stream.resume_missing);
+        assert_eq!(resumed.stream.last_error, "error_during_execution");
     }
 
     #[test]

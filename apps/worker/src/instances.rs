@@ -22,32 +22,51 @@ const MISSING_CACHE: Duration = Duration::from_secs(60);
 
 static CACHE: Mutex<Option<HashMap<String, (Instant, HarnessUsage)>>> = Mutex::new(None);
 
-async fn usage_for(instance: &HarnessInstance) -> HarnessUsage {
-    let key = format!("{}:{}", instance.harness_id, instance.config_path.as_deref().unwrap_or(&instance.id));
-    let cached = CACHE.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(HashMap::new).get(&key).cloned();
-    // A good reading is stable for the provider's cooldown; a missing sign-in
-    // should recover quickly once the user logs in.
+/// One allowance read through the shared cache. A good reading is stable for
+/// the provider's cooldown; a missing sign-in should recover quickly once the
+/// user logs in. A failed refresh keeps the last good numbers, marked stale:
+/// blanking a meter is worse than showing yesterday's value with a warning.
+pub async fn cached_usage<F>(key: &str, probe: F) -> HarnessUsage
+where
+    F: std::future::Future<Output = anyhow::Result<HarnessUsage>>,
+{
+    let cached = CACHE.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(HashMap::new).get(key).cloned();
     if let Some((at, usage)) = cached.as_ref() {
         let ttl = if usage.status == HarnessUsageStatus::Ok { USAGE_CACHE } else { MISSING_CACHE };
         if at.elapsed() < ttl {
             return usage.clone();
         }
     }
-    let probed = match harness(&instance.harness_id) {
-        Some(module) => module.usage(instance).await,
-        None => None,
+    let mut usage = match probe.await {
+        Ok(usage) => usage,
+        Err(err) => empty_usage(&format!("Usage probe failed: {err:#}"), HarnessUsageStatus::Error),
     };
-    let mut usage = match probed {
-        None => unavailable("No usage source for this harness yet."),
-        Some(Ok(usage)) => usage,
-        Some(Err(err)) => empty_usage(&format!("Usage probe failed: {err:#}"), HarnessUsageStatus::Error),
-    };
-    // A failed refresh keeps the last good numbers, marked stale.
     if let Some((_, previous)) = cached.as_ref().filter(|_| usage.status != HarnessUsageStatus::Ok) {
         usage = HarnessUsage { stale: true, detail: usage.detail, ..previous.clone() };
     }
-    CACHE.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(HashMap::new).insert(key, (Instant::now(), usage.clone()));
+    CACHE.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(HashMap::new).insert(key.to_owned(), (Instant::now(), usage.clone()));
     usage
+}
+
+/// Drop a cached allowance, so the next read asks the provider again.
+pub fn forget_usage(key: &str) {
+    if let Some(cache) = CACHE.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+        cache.remove(key);
+    }
+}
+
+pub const NO_USAGE_SOURCE: &str = "No usage source for this harness yet.";
+
+async fn usage_for(instance: &HarnessInstance) -> HarnessUsage {
+    let key = format!("{}:{}", instance.harness_id, instance.config_path.as_deref().unwrap_or(&instance.id));
+    cached_usage(&key, async {
+        let probed = match harness(&instance.harness_id) {
+            Some(module) => module.usage(instance).await,
+            None => None,
+        };
+        probed.unwrap_or_else(|| Ok(unavailable(NO_USAGE_SOURCE)))
+    })
+    .await
 }
 
 async fn account_for(harness_id: &str, config_path: Option<&Path>) -> Option<String> {
@@ -140,42 +159,41 @@ fn word<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
+/// Change signature of one allowance: ignores probe timestamps but moves when a meter does.
+pub fn usage_signature(usage: &HarnessUsage) -> String {
+    let windows = usage
+        .windows
+        .iter()
+        .map(|w| {
+            format!(
+                "{}:{}:{}:{}:{}:{}",
+                w.key,
+                opt(w.used_percent),
+                opt(w.remaining),
+                opt(w.limit),
+                w.resets_at.as_deref().unwrap_or_default(),
+                if w.unlimited == Some(true) { "unlimited" } else { "" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    [
+        word(&usage.status),
+        usage.subscription.clone().unwrap_or_default(),
+        usage.plan.clone().unwrap_or_default(),
+        word(&usage.allowance),
+        if usage.stale { "stale".into() } else { String::new() },
+        usage.detail.clone().unwrap_or_default(),
+        windows,
+    ]
+    .join(":")
+}
+
 /// Change signature that ignores probe timestamps but moves when a meter does.
 pub fn instance_signature(instances: &[HarnessInstance]) -> String {
     let mut rows: Vec<String> = instances
         .iter()
-        .map(|instance| {
-            let usage = &instance.usage;
-            let windows = usage
-                .windows
-                .iter()
-                .map(|w| {
-                    format!(
-                        "{}:{}:{}:{}:{}:{}",
-                        w.key,
-                        opt(w.used_percent),
-                        opt(w.remaining),
-                        opt(w.limit),
-                        w.resets_at.as_deref().unwrap_or_default(),
-                        if w.unlimited == Some(true) { "unlimited" } else { "" }
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(",");
-            [
-                instance.id.clone(),
-                instance.name.clone(),
-                instance.account.clone().unwrap_or_default(),
-                word(&usage.status),
-                usage.subscription.clone().unwrap_or_default(),
-                usage.plan.clone().unwrap_or_default(),
-                word(&usage.allowance),
-                if usage.stale { "stale".into() } else { String::new() },
-                usage.detail.clone().unwrap_or_default(),
-                windows,
-            ]
-            .join(":")
-        })
+        .map(|instance| [instance.id.clone(), instance.name.clone(), instance.account.clone().unwrap_or_default(), usage_signature(&instance.usage)].join(":"))
         .collect();
     rows.sort();
     rows.join("|")

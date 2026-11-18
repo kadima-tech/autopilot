@@ -27,6 +27,7 @@ autopilot-plugin-settings = { path = "../plugins/settings" }
 autopilot-plugin-workspace = { path = "../plugins/workspace" }
 autopilot-shared = { path = "../shared" }
 autopilot-ui = { path = "../ui" }
+autopilot-voice = { path = "../voice" }
 futures = "0.3"
 # runtime_shaders compiles the Metal shaders at launch, so a build does not
 # need Xcode's separately-downloaded Metal toolchain.

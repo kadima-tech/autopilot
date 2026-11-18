@@ -147,7 +147,7 @@ impl EngineeringScreen {
             Tab::Changes => self.load_diff(cx),
             Tab::Memory => self.load_memory_context(cx),
             Tab::Task => self.load_task(cx),
-            Tab::Activity => {}
+            Tab::Activity | Tab::Verify => {}
         }
         self.load_change(cx);
         self.host.changed();

@@ -304,14 +304,16 @@ async fn turn(
             for value in access.iter().flat_map(|access| access.env.values()) {
                 sink.redact(value);
             }
-            let message = if lease_forge(git).is_some() { "Fetching the repository from its forge" } else { "Fetching the workstream from the control plane" };
-            sink.emit("run.progress", json!({ "message": message, "step": 1, "total": 3 }).as_object().cloned().unwrap_or_default());
+            let fetching = |message: &str| {
+                sink.emit("run.progress", json!({ "message": message, "step": 1, "total": 3 }).as_object().cloned().unwrap_or_default())
+            };
+            fetching(if lease_forge(git).is_some() { "Fetching the repository from its forge" } else { "Fetching the workstream from the control plane" });
             let forge_url = lease_forge(git).map(|forge| forge.url.clone()).unwrap_or_default();
             let fallback_sink = sink.clone();
             let on_fallback = move |reason: &str| {
                 fallback_sink.log(&format!("could not fetch {forge_url} directly ({reason}); fetching the base from the control plane"))
             };
-            let prepared = prepare_git_worktree(config, &lease.workstream_id, git, &lease.workspace.base_branch, access.as_ref(), &on_fallback).await?;
+            let prepared = prepare_git_worktree(config, &lease.workstream_id, git, &lease.workspace.base_branch, access.as_ref(), &on_fallback, &fetching).await?;
             worktree = prepared.path.clone();
             git_state.prepared = Some(prepared);
             git_state.access = access;

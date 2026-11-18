@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
-import { parseCommand } from "@autopilot/contracts";
+import { parseCommand, repositoryNameFromRemote } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
-import { CommandService, projectRepositoryInputs, repositoryNameFromRemote } from "./commands";
+import { CommandService, projectRepositoryInputs } from "./commands";
 import type { CommandResult } from "./commands";
 import { listProjectViews } from "./views";
 import { startBuiltinPlugins } from "../plugins/testing";

@@ -11,10 +11,12 @@ import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
 import {
   billChatTurn,
+  brokerUsageProfiles,
   exchangeRefreshToken,
   getBrokerSettings,
   issueBrokerCapability,
   mintBrokerToken,
+  mintUsageToken,
   recordBillingEvidence,
   resolveBilling,
   revokeBrokerAccount,
@@ -457,4 +459,38 @@ test("a subscription connected before accounts were profiles is still listed and
   assert.equal(legacy?.status, "ready");
   const billed = await resolveBilling(f.db, { adapter: "codex", profileSettings: { billingMode: "subscription" } });
   assert.equal(billed.ok && billed.account?.id, f.accountId);
+});
+
+test("an approved runtime gets a token to read a configured account's allowance, without a lease", async (t) => {
+  const f = await fixture(t);
+  await f.db.rows(`update broker_accounts set profile_id = 'prof_sub' where id = $1`, [f.accountId]);
+  assert.deepEqual(await brokerUsageProfiles(f.db), [{ profileId: "prof_sub", harnessId: "codex" }]);
+
+  const { fetchImpl, calls } = fetchReturning({ access_token: "access-usage", refresh_token: "refresh-token-2", expires_in: 3600 });
+  const minted = await mintUsageToken(f.db, "rt_1", "prof_sub", { env: f.env, fetchImpl });
+  assert.equal(minted.ok, true);
+  if (!minted.ok) return;
+  assert.equal(minted.token.accessToken, "access-usage");
+  assert.equal(calls.length, 1);
+
+  // A second read uses the cached token and leaves no audit entry of its own.
+  const audits = async () =>
+    Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from settings_audit where action = 'broker.mint'`))?.n ?? 0);
+  const before = await audits();
+  const cached = await mintUsageToken(f.db, "rt_1", "prof_sub", { env: f.env, fetchImpl });
+  assert.equal(cached.ok && cached.token.accessToken, "access-usage");
+  assert.equal(calls.length, 1);
+  assert.equal(await audits(), before);
+
+  const unknown = await mintUsageToken(f.db, "rt_1", "prof_other", { env: f.env, fetchImpl });
+  assert.equal(unknown.ok, false);
+  assert.equal(!unknown.ok && unknown.code, "account_missing");
+
+  await f.db.rows(`update runtimes set approval_state = 'pending' where id = 'rt_1'`);
+  const pending = await mintUsageToken(f.db, "rt_1", "prof_sub", { env: f.env, fetchImpl });
+  assert.equal(pending.ok, false);
+  assert.equal(!pending.ok && pending.code, "capability_invalid");
+
+  await revokeBrokerAccount(f.db, f.accountId);
+  assert.deepEqual(await brokerUsageProfiles(f.db), []);
 });

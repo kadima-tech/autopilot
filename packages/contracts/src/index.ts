@@ -1049,6 +1049,16 @@ export const CommandPayloads = {
     autoApprove: z.boolean().optional(),
   }),
   "workstream.integrate": z.object({ workstreamId: Id }),
+  /**
+   * Run one of the project's playbook operations in a workstream's checkout, so
+   * a reviewer can run the tests, start the app (`fake` or `real` data) or take
+   * a screenshot before approving. `route` names the screen for `capture`.
+   */
+  "workstream.verify": z.object({
+    workstreamId: Id,
+    action: z.enum(["test", "run", "fake", "real", "capture"]),
+    route: z.string().trim().max(200).optional(),
+  }),
   /** Mark a draft pull/merge request ready for review. */
   "workstream.markReady": z.object({ workstreamId: Id }),
   /** Start a follow-up run that brings the latest base in and resolves conflicts. */
@@ -3585,6 +3595,8 @@ export type WorkerHello = {
     protocol?: number;
     /** Supports the read-only portfolio role; older workers must not receive it. */
     supervisorChat?: boolean;
+    /** Runs the voice role with tool grants on the supervisor surface; older workers must not receive it. */
+    voiceChat?: boolean;
     /** Workspace transports this runtime can run leases with; absent means `["shared"]`. */
     workspaces?: WorkspaceTransport[];
     /** Runs `LeaseGit.mode: "forge"` leases; older workers must not receive one. */
@@ -3644,8 +3656,38 @@ export type WorkerToControl =
         detail?: string | null;
       }>;
     }
+  | {
+      /**
+       * The allowance of each configured account, read with the account's own
+       * credential (a vault secret, or an access token the broker minted for
+       * it). Never carries the credential.
+       */
+      type: "credentials.usage";
+      profiles: ProfileUsageReport[];
+    }
+  | {
+      /**
+       * Ask the broker for an access token to read one subscription account's
+       * allowance. Answered by `broker.token.result`; only an approved runtime
+       * gets a token, and only for an account in its `brokerProfiles`.
+       */
+      type: "broker.token";
+      requestId: string;
+      profileId: string;
+    }
   | WorkerHello
   | { type: "workspace.probe"; installId: string | null }
+  | {
+      type: "workspace.exec.result";
+      requestId: string;
+      ok: boolean;
+      /** The exit status line, or why the command could not run. */
+      detail: string;
+      /** The tail of the command's output. */
+      output?: string;
+      /** The PNG a `capture` wrote. */
+      screenshot?: { name: string; mimeType: string; data: string };
+    }
   | { type: "heartbeat"; runId: string; leaseId: string; epoch: number }
   | {
       type: "sandbox.install.result";
@@ -3710,6 +3752,24 @@ export interface VaultDelivery {
    * the plaintext; a lease carries the ciphertext again.
    */
   credentials?: HarnessCredentialProbe[];
+  /**
+   * Configured accounts whose subscription the credential broker holds. The
+   * runtime asks for a short-lived token (`broker.token`) to read their
+   * allowance; nothing secret travels here.
+   */
+  brokerProfiles?: BrokerUsageProfile[];
+}
+
+/** A broker-held account a runtime may read the allowance of. */
+export interface BrokerUsageProfile {
+  profileId: string;
+  harnessId: string;
+}
+
+/** One configured account's allowance as a runtime read it. */
+export interface ProfileUsageReport {
+  profileId: string;
+  usage: HarnessUsage;
 }
 
 export type ControlToWorker =
@@ -3877,6 +3937,33 @@ export type ControlToWorker =
       type: "workspaces.release";
       workstreamIds: string[];
     }
+  | {
+      /**
+       * Run one playbook command in a workstream's checkout and report back with
+       * `workspace.exec.result`. `workspace` is the checkout's path when the
+       * control plane knows it (a shared data directory); a `git` runtime
+       * resolves its own worktree when it is absent.
+       */
+      type: "workspace.exec";
+      requestId: string;
+      workstreamId: string;
+      action: "test" | "run" | "fake" | "real" | "capture";
+      command: string;
+      workspace?: string;
+      route?: string;
+      /** `run`, `fake` and `real` start the app and return; the others wait for the exit. */
+      detached: boolean;
+    }
+  | {
+      /** The answer to `broker.token`: a short-lived access token, or why there is none. */
+      type: "broker.token.result";
+      requestId: string;
+      ok: boolean;
+      accessToken?: string;
+      accountId?: string | null;
+      planType?: string | null;
+      error?: string;
+    }
   | { type: "error"; message: string };
 
 export * from "./planning";
@@ -3897,11 +3984,13 @@ export * from "./chat";
 export * from "./pm-reports";
 export * from "./visual-evidence";
 export * from "./worker-protocol";
+export * from "./command-line";
 export * from "./git-access";
 export * from "./runtime-identity";
 export * from "./tools";
 
 export * from "./supervisor";
+export * from "./voice";
 export * from "./workspace";
 
 /** How many agents a computer runs at once when nothing says otherwise. */

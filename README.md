@@ -58,6 +58,34 @@ the chat, approvals, diffs, global note capture and bug reports all live there.
 The removed workbench's remaining gaps are listed in
 [docs/workbench-removal-parity.md](docs/workbench-removal-parity.md).
 
+**Voice mode.** The status bar has a voice control ("Voice off ▾"). Turn it
+on there and say "Hey Autopilot", then what you want; the app turns the
+command into text on this Mac, sends the text to the voice agent, reads the
+reply aloud and opens what the agent points at.
+
+- The first time it is turned on it downloads three small models (51 MB,
+  26 MB kept) from the sherpa-onnx releases on GitHub into
+  `~/Library/Application Support/tech.kadima.autopilot.native/voice/`,
+  checks each against a pinned checksum, and shows the progress in the
+  status bar. Nothing about you is sent, and nothing is downloaded at launch.
+- Audio: the wake phrase and the end of speech are detected on this Mac.
+  With the default engine (Apple's recogniser, on-device only) a command's
+  audio goes nowhere. Settings → Voice offers two others and says where
+  audio goes for each: your own Whisper command (also read from
+  `AUTOPILOT_TRANSCRIBE_COMMAND`), or a provider's API key (stored, not
+  wired up yet).
+- The 15-second rules: after the wake phrase it stops listening when 15
+  seconds pass without speech; after it finishes a reply it listens for 15
+  seconds more, so a follow-up needs no wake phrase. Say "Hey Autopilot" to
+  interrupt a reply, or "stop" / "cancel" to drop a command.
+- macOS asks for the microphone and for speech recognition. The development
+  bundle is signed ad hoc, so it asks again after every rebuild.
+- To test the wake phrase: run `pnpm native`, turn voice mode on, wait for
+  "Listening for “Hey Autopilot”", say the phrase and watch the control
+  change to "Listening…". Try it at desk distance and across the room, and
+  say something else first: the very first words after turning it on are
+  the least reliable.
+
 Other commands:
 
 ```sh
@@ -796,8 +824,18 @@ button, and nothing runs on it until it is added as an account. Each account is
 its own row, so two Claude accounts appear separately with their own plan and
 usage.
 
-Usage comes from the harness's own local sign-in, which is the only place that
-already knows the answer. Each row reads the credentials belonging to its own
+A configured account's usage is read with its own credential. When an approved
+runtime receives the vault, it decrypts each account's token or key in memory and
+asks the harness's `credentialUsage` hook for the allowance. A connected
+subscription asks the control plane for a short-lived broker token over the
+runtime's socket (`broker.token`); a token it already has cached is reused, and
+reads are not audited unless they refresh it. The runtime sends only the allowance back
+(`credentials.usage`), never the credential. A Claude `setup-token` token that
+the usage endpoint refuses is read from the `anthropic-ratelimit-unified-*`
+headers of a one-token request instead. A harness or key kind with no usage
+source says so (an API key is "billed as API credits").
+
+A candidate's usage comes from the harness's own local sign-in. Each row reads the credentials belonging to its own
 config directory: `<dir>/.credentials.json` on Linux/Windows, and on macOS the
 per-directory keychain item Claude Code stores (`Claude Code-credentials` for
 `~/.claude`, `Claude Code-credentials-<sha256(dir)[:8]>` otherwise). Runs using an
@@ -817,8 +855,8 @@ without one.
 | Harness | Subscription | Allowance |
 |---|---|---|
 | Claude Code | `subscriptionType` from OAuth credentials | 5-hour + weekly windows, plus optional extra-usage credits |
-| Codex CLI | `plan_type` from the ChatGPT usage endpoint | 5-hour + weekly windows, plus credit balance / unlimited |
-| DeepSeek Harness (API key) | `api` | total pay-as-you-go balance from `DEEPSEEK_API_KEY` |
+| Codex CLI | `plan_type` from the ChatGPT usage endpoint (a connected ChatGPT account via a broker token) | 5-hour + weekly windows, plus credit balance / unlimited |
+| DeepSeek Harness (API key) | `api` | total pay-as-you-go balance from the account's key or `DEEPSEEK_API_KEY` |
 | Other detected harnesses | — | reported as "not available" rather than guessed |
 
 Probes are read-only and cached for five minutes. Tokens never leave the runtime:

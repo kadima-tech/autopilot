@@ -269,7 +269,8 @@ impl AppWindow {
             return;
         };
         let element = open.view.element();
-        self.preferences = crate::preferences::open(self.preferences.take(), element, cx);
+        let capture = self.preferences_capture.take();
+        self.preferences = crate::preferences::open(self.preferences.take(), element, capture, cx);
     }
 
     /// Hand an intent to the view on show. `false` when it does not handle it.
@@ -340,6 +341,9 @@ impl AppWindow {
             HostRequest::Note(note) => self.note = Some(note),
             HostRequest::OpenPalette => self.open_palette(window, cx),
             HostRequest::NewTask => self.open_new_task(window, cx),
+            HostRequest::Voice(command) => {
+                self.voice.update(cx, |voice, cx| voice.apply(command, cx))
+            }
             // A request a later SDK added, from a plugin built against it.
             _ => {}
         }

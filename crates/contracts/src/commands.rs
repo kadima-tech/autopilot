@@ -179,6 +179,25 @@ pub struct ProfileRef {
     pub profile_id: String,
 }
 
+/// What a reviewer runs from the playbook in a workstream's checkout.
+#[contract]
+pub enum VerifyAction {
+    Test,
+    Run,
+    Fake,
+    Real,
+    Capture,
+}
+
+#[contract]
+pub struct WorkstreamVerify {
+    #[contract(id)]
+    pub workstream_id: String,
+    pub action: VerifyAction,
+    #[contract(trim, max = 200)]
+    pub route: Option<String>,
+}
+
 #[contract]
 pub struct HarnessModelsRefresh {
     #[contract(id)]
@@ -949,6 +968,7 @@ payloads! {
         "workstream.message" => WorkstreamMessage(WorkstreamMessage),
         "approval.resolve" => ApprovalResolve(ApprovalResolve),
         "workstream.integrate" => WorkstreamIntegrate(WorkstreamRef),
+        "workstream.verify" => WorkstreamVerify(WorkstreamVerify),
         "workstream.markReady" => WorkstreamMarkReady(WorkstreamRef),
         "workstream.fixConflicts" => WorkstreamFixConflicts(WorkstreamRef),
         "workstream.archive" => WorkstreamArchive(WorkstreamRef),

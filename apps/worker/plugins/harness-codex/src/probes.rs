@@ -122,16 +122,26 @@ pub async fn usage(instance: &HarnessInstance) -> HarnessUsage {
     let auth = read_codex_auth(&dir, None, false).await;
     let Some(access_token) = auth.access_token else {
         if auth.api_key.is_some() {
-            let mut usage = unavailable("Codex is signed in with an API key; requests are billed per token and have no subscription allowance.");
-            usage.subscription = Some("api".into());
-            usage.plan = Some("OpenAI API".into());
-            return usage;
+            return api_key_usage();
         }
         return unavailable("No Codex sign-in found — run `codex login` to enable usage.");
     };
+    fetch_codex_usage(&access_token, auth.account_id.as_deref(), None).await
+}
+
+/// An API key has no allowance: requests are billed per token.
+fn api_key_usage() -> HarnessUsage {
+    let mut usage = unavailable("Codex is signed in with an API key; requests are billed per token and have no subscription allowance.");
+    usage.subscription = Some("api".into());
+    usage.plan = Some("OpenAI API".into());
+    usage
+}
+
+/// The ChatGPT plan's windows for one access token.
+async fn fetch_codex_usage(access_token: &str, account_id: Option<&str>, fallback_plan: Option<&str>) -> HarnessUsage {
     let mut headers = vec![("Authorization".to_owned(), format!("Bearer {access_token}")), ("Accept".to_owned(), "application/json".to_owned())];
-    if let Some(account) = auth.account_id {
-        headers.push(("ChatGPT-Account-Id".into(), account));
+    if let Some(account) = account_id {
+        headers.push(("ChatGPT-Account-Id".into(), account.to_owned()));
     }
     let result = fetch_usage_json(USAGE_URL, &headers).await;
     if result.error.is_some() {
@@ -139,7 +149,16 @@ pub async fn usage(instance: &HarnessInstance) -> HarnessUsage {
         usage.fetched_at = Some(autopilot_contracts::js::now_iso());
         return usage;
     }
-    parse_codex_usage(&result.body, None)
+    parse_codex_usage(&result.body, fallback_plan)
+}
+
+/// A configured account: a ChatGPT sign-in the broker holds, or an OpenAI API key.
+pub async fn credential_usage(credential: &autopilot_worker_kit::harness::UsageCredential) -> Option<HarnessUsage> {
+    match credential.kind.as_str() {
+        "broker" => Some(fetch_codex_usage(&credential.value, credential.account_id.as_deref(), credential.plan.as_deref()).await),
+        "openai_api_key" => Some(api_key_usage()),
+        _ => None,
+    }
 }
 
 /// `codex debug models` first: the CLI's own catalog, read with the same

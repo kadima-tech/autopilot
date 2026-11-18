@@ -40,6 +40,14 @@ impl WorkerHarness for Codex {
         Some(Ok(probes::usage(instance).await))
     }
 
+    async fn credential_usage(&self, credential: &autopilot_worker_kit::harness::UsageCredential) -> Option<HarnessUsage> {
+        probes::credential_usage(credential).await
+    }
+
+    fn reads_credential_usage(&self) -> bool {
+        true
+    }
+
     async fn models(&self, harness: &DetectedHarness, config_path: Option<&Path>, probe: &dyn ModelProbe) -> Option<anyhow::Result<HarnessModelCatalog>> {
         Some(Ok(probes::models(harness, config_path, probe).await))
     }

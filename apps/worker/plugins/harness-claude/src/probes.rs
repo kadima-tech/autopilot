@@ -136,17 +136,106 @@ pub async fn usage(instance: &HarnessInstance) -> HarnessUsage {
             with_plan(empty_usage("Claude sign-in has expired — run `claude /login` to restore usage.", HarnessUsageStatus::Error), &credentials)
         };
     }
-    let headers = [
-        ("Authorization".to_owned(), format!("Bearer {}", credentials.access_token)),
-        ("anthropic-beta".to_owned(), "oauth-2025-04-20".to_owned()),
-        ("anthropic-version".to_owned(), "2023-06-01".to_owned()),
-        ("Accept".to_owned(), "application/json".to_owned()),
-    ];
-    let result = fetch_usage_json(USAGE_URL, &headers).await;
+    let result = fetch_claude_usage(&credentials.access_token).await;
     if result.error.is_some() {
         return with_plan(empty_usage(&usage_error("Claude", &result), HarnessUsageStatus::Error), &credentials);
     }
     parse_claude_usage(&result.body, credentials.subscription_type.as_deref(), credentials.rate_limit_tier.as_deref())
+}
+
+fn oauth_headers(access_token: &str) -> Vec<(String, String)> {
+    vec![
+        ("Authorization".to_owned(), format!("Bearer {access_token}")),
+        ("anthropic-beta".to_owned(), "oauth-2025-04-20".to_owned()),
+        ("anthropic-version".to_owned(), "2023-06-01".to_owned()),
+    ]
+}
+
+async fn fetch_claude_usage(access_token: &str) -> autopilot_worker_kit::http::FetchJsonResult {
+    let mut headers = oauth_headers(access_token);
+    headers.push(("Accept".to_owned(), "application/json".to_owned()));
+    fetch_usage_json(USAGE_URL, &headers).await
+}
+
+const MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
+/// The cheapest model a subscription token may call, for the rate-limit header probe.
+const HEADER_PROBE_MODEL: &str = "claude-haiku-4-5";
+/// The credential kind of a `claude setup-token` token (see the definition).
+const OAUTH_TOKEN_KIND: &str = "claude_code_oauth_token";
+
+/// One unified rate-limit window from the `anthropic-ratelimit-unified-<claim>-*` headers.
+fn header_window(headers: &reqwest::header::HeaderMap, claim: &str, key: &str, label: &str, seconds: f64) -> Option<HarnessUsageWindow> {
+    let get = |suffix: &str| headers.get(format!("anthropic-ratelimit-unified-{claim}-{suffix}")).and_then(|v| v.to_str().ok()).map(|v| Value::String(v.to_owned()));
+    let raw = num(get("utilization").as_ref())?;
+    Some(HarnessUsageWindow {
+        key: key.to_owned(),
+        label: label.to_owned(),
+        // The header is a fraction of the window.
+        used_percent: percent(Some(&json!(raw * 100.0))),
+        resets_at: autopilot_worker_kit::usage::iso(get("reset").as_ref()),
+        window_seconds: Some(seconds),
+        remaining: None,
+        limit: None,
+        unit: None,
+        unlimited: None,
+    })
+}
+
+/// The plan's windows as the API reports them on every subscription request.
+pub fn parse_claude_rate_limit_headers(headers: &reqwest::header::HeaderMap) -> Option<HarnessUsage> {
+    let windows: Vec<HarnessUsageWindow> = [
+        header_window(headers, "5h", "five_hour", "5-hour window", 18000.0),
+        header_window(headers, "7d", "seven_day", "Weekly", 604800.0),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if windows.is_empty() {
+        return None;
+    }
+    Some(HarnessUsage {
+        status: HarnessUsageStatus::Ok,
+        allowance: allowance_of(&windows),
+        subscription: None,
+        plan: None,
+        windows,
+        stale: false,
+        detail: None,
+        fetched_at: Some(autopilot_contracts::js::now_iso()),
+    })
+}
+
+/// A `claude setup-token` token may only make inference requests, so the
+/// usage endpoint can refuse it. Every subscription request reports the
+/// plan's windows in its headers, so a one-token request reads them instead.
+async fn probe_rate_limits(access_token: &str) -> Option<HarnessUsage> {
+    let body = json!({
+        "model": HEADER_PROBE_MODEL,
+        "max_tokens": 1,
+        "system": "You are Claude Code, Anthropic's official CLI for Claude.",
+        "messages": [{ "role": "user", "content": "." }],
+    });
+    let result = autopilot_worker_kit::usage::post_for_headers(MESSAGES_URL, &oauth_headers(access_token), &body).await;
+    result.headers.as_ref().and_then(parse_claude_rate_limit_headers)
+}
+
+/// The allowance of a configured account's `claude setup-token` token.
+pub async fn credential_usage(credential: &autopilot_worker_kit::harness::UsageCredential) -> Option<HarnessUsage> {
+    if credential.kind != OAUTH_TOKEN_KIND {
+        return None;
+    }
+    let result = fetch_claude_usage(&credential.value).await;
+    if result.error.is_none() {
+        return Some(parse_claude_usage(&result.body, None, None));
+    }
+    if matches!(result.status, 401 | 403) {
+        if let Some(from_headers) = probe_rate_limits(&credential.value).await {
+            return Some(from_headers);
+        }
+    }
+    let mut usage = empty_usage(&usage_error("Claude", &result), HarnessUsageStatus::Error);
+    usage.fetched_at = Some(autopilot_contracts::js::now_iso());
+    Some(usage)
 }
 
 /// A model's name with its version. An older Claude Code names only the
@@ -431,6 +520,19 @@ mod tests {
 
     fn ok(body: Value) -> FetchJsonResult {
         FetchJsonResult { status: 200, body, retry_after: None, error: None }
+    }
+
+    #[test]
+    fn rate_limit_headers_become_the_plan_windows() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("anthropic-ratelimit-unified-5h-utilization", "0.42".parse().unwrap());
+        headers.insert("anthropic-ratelimit-unified-5h-reset", "1800000000".parse().unwrap());
+        headers.insert("anthropic-ratelimit-unified-7d-utilization", "0.1".parse().unwrap());
+        let usage = parse_claude_rate_limit_headers(&headers).unwrap();
+        assert_eq!(usage.windows.len(), 2);
+        assert_eq!(usage.windows[0].used_percent, Some(42.0));
+        assert_eq!(usage.windows[0].resets_at.as_deref(), Some("2027-01-15T08:00:00.000Z"));
+        assert!(parse_claude_rate_limit_headers(&reqwest::header::HeaderMap::new()).is_none());
     }
 
     #[test]

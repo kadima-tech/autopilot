@@ -106,6 +106,18 @@ pub fn forge_git_access_env<'a>(access: &ForgeGitAccess, base: impl IntoIterator
     env
 }
 
+/// A human name from a remote URL: `git@github.com:acme/notes.git` and
+/// `https://github.com/acme/notes` both become "notes".
+pub fn repository_name_from_remote(remote_url: Option<&str>) -> Option<String> {
+    let raw = remote_url.unwrap_or_default().trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let cleaned = raw.trim_end_matches('/');
+    let cleaned = if cleaned.to_lowercase().ends_with(".git") { &cleaned[..cleaned.len() - 4] } else { cleaned };
+    cleaned.split(['\\', '/', ':']).rfind(|part| !part.is_empty()).map(str::to_owned)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +125,13 @@ mod tests {
 
     fn map(pairs: &[(&str, &str)]) -> IndexMap<String, String> {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn repository_names_come_from_remotes() {
+        assert_eq!(repository_name_from_remote(Some("git@github.com:acme/notes.git")).as_deref(), Some("notes"));
+        assert_eq!(repository_name_from_remote(Some("https://github.com/acme/notes/")).as_deref(), Some("notes"));
+        assert_eq!(repository_name_from_remote(Some("  ")), None);
     }
 
     #[test]

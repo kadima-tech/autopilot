@@ -42,6 +42,8 @@ pub struct Shared {
     pub sleep: SleepGuard,
     /// The (possibly encrypted) workspace checkouts live in; taken on revocation.
     pub workspace: Mutex<Option<crate::workspace_vault::OpenWorkspace>>,
+    /// The configured accounts whose allowance this runtime reads.
+    pub usage: crate::profile_usage::ProfileUsage,
     outbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
 }
 
@@ -58,6 +60,7 @@ impl Shared {
             active: Mutex::default(),
             sleep: SleepGuard::default(),
             workspace: Mutex::default(),
+            usage: Default::default(),
             outbox: Mutex::default(),
         }
     }

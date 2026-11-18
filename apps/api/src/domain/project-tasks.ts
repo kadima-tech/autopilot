@@ -621,6 +621,18 @@ export async function getProjectTaskView(db: Db, id: string): Promise<ProjectTas
  * Ordering is deliberately the same on the server and in the browser: status
  * column, then explicit priority, then creation time as a stable tie-break.
  */
+/**
+ * A project's ticket by internal id or tracker identifier (e.g. COR-12). An
+ * agent sees both on every ticket and may use either; the internal id wins.
+ */
+export function findProjectTaskRow(db: Db, projectId: string, idOrIdentifier: string): Promise<Row | null> {
+  return db.one<Row>(
+    `select * from project_tasks where project_id=$2 and (id=$1 or upper(external_identifier)=upper($1))
+      order by (id=$1) desc limit 1`,
+    [idOrIdentifier.trim(), projectId],
+  );
+}
+
 export async function listProjectTaskViews(db: Db, projectIds: string[] = []): Promise<ProjectTaskSummary[]> {
   await ensureLegacyDesignReviewsMigrated(db);
   const scoped = projectIds.length > 0;

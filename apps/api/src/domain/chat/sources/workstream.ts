@@ -31,6 +31,7 @@ import { HARNESS_SPECS } from "../specs";
 import { captureRunTaskSnapshot } from "../../run-task-snapshot";
 import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
 import { effectiveConfiguration } from "../../app-settings";
+import { playbookPrompt, projectPlaybook } from "../../project-playbook";
 
 type Row = Record<string, any>;
 
@@ -609,15 +610,17 @@ export class WorkstreamTurnSource implements TurnSource {
     // Resume only a session this workstream produced with the same adapter: a
     // session from another harness or another branch would be worse than a cold
     // start, because the agent would reason about a conversation that is not
-    // this work.
+    // this work. A harness keeps its sessions on the computer that ran them,
+    // so only one this runtime recorded can be resumed here.
     const resumable = await this.db.one<Row>(
       `select s.harness_session_id as session_id
          from sessions s
          join runs r on r.id = s.run_id
         where r.workstream_id = $1 and r.adapter = $2 and s.resumable = true
+          and exists (select 1 from leases l where l.run_id = r.id and l.runtime_id = $3)
         order by s.created_at desc
         limit 1`,
-      [wsId, run.adapter],
+      [wsId, run.adapter, runtimeId],
     );
     const resumeSessionId: string | null = resumable?.session_id ?? null;
 
@@ -686,6 +689,9 @@ export class WorkstreamTurnSource implements TurnSource {
       projectTaskId: run.ws_project_task_id ?? null,
       attachments,
     });
+    // The project's own instructions (toolchains, how to run, test and
+    // screenshot it, and its rules) reach every engineering run.
+    task.objective += playbookPrompt(projectPlaybook(projectConfiguration));
     // The memory snapshot is taken once, before the harness starts. A retry
     // reusing this run gets the same starting note, not a later correction.
     if (this.memory && project?.project_id) {

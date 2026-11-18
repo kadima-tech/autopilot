@@ -56,7 +56,17 @@ impl WorkerHarness for Dsh {
         if !instance.id.ends_with(API_INSTANCE) {
             return Some(Ok(unavailable("No usage source for this harness yet.")));
         }
-        Some(Ok(probe_usage().await))
+        Some(Ok(probe_usage(None).await))
+    }
+
+    /// A configured account's DeepSeek key has the same balance to read.
+    async fn credential_usage(&self, credential: &autopilot_worker_kit::harness::UsageCredential) -> Option<HarnessUsage> {
+        (credential.kind == "deepseek_api_key").then_some(())?;
+        Some(probe_usage(Some(credential.value.trim().to_owned())).await)
+    }
+
+    fn reads_credential_usage(&self) -> bool {
+        true
     }
 
     async fn models(&self, _harness: &DetectedHarness, _config_path: Option<&Path>, probe: &dyn ModelProbe) -> Option<anyhow::Result<HarnessModelCatalog>> {
@@ -133,8 +143,8 @@ fn key_headers(key: &str) -> Vec<(String, String)> {
     vec![("Authorization".into(), format!("Bearer {key}")), ("Accept".into(), "application/json".into())]
 }
 
-async fn probe_usage() -> HarnessUsage {
-    let Some(key) = api_key() else {
+async fn probe_usage(key: Option<String>) -> HarnessUsage {
+    let Some(key) = key.or_else(api_key) else {
         return unavailable("DEEPSEEK_API_KEY is not set, so the API balance cannot be read.");
     };
     let result = fetch_usage_json(BALANCE_URL, &key_headers(&key)).await;

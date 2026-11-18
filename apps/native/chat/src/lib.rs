@@ -25,7 +25,6 @@ pub mod registry;
 pub mod source;
 pub mod timeline;
 pub mod view;
-pub mod voice;
 pub mod widgets;
 pub mod write;
 

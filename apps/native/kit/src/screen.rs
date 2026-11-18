@@ -42,6 +42,8 @@ pub enum ScreenEvent {
     },
     /// A write succeeded; re-read the snapshot and the machines.
     Refresh,
+    /// Change voice mode (Settings › Voice).
+    Voice(autopilot_shared::voice::settings::Command),
 }
 
 impl ScreenEvent {
@@ -87,6 +89,7 @@ impl ScreenEvent {
                 project: project.clone(),
             },
             Self::Refresh => HostRequest::Refresh,
+            Self::Voice(command) => HostRequest::Voice(command.clone()),
         }
     }
 }

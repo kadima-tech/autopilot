@@ -11,6 +11,20 @@ use crate::context::{AdapterContext, AdapterResult};
 use crate::env::Env;
 use crate::models::ModelProbe;
 
+/// A configured account's credential, decrypted in memory to read its
+/// allowance. `kind` is the credential method's kind (`claude_code_oauth_token`,
+/// `deepseek_api_key`, …) or `broker` for an access token the credential
+/// broker minted for a subscription. The value is never logged or returned.
+#[derive(Clone)]
+pub struct UsageCredential {
+    pub kind: String,
+    pub value: String,
+    /// The vendor account a broker token belongs to, when the broker knows it.
+    pub account_id: Option<String>,
+    /// The plan the broker recorded for the account, when it knows it.
+    pub plan: Option<String>,
+}
+
 /// What the worker does for one harness, as opposed to what the harness is
 /// (its [`HarnessDefinition`]). Shared code calls these hooks by id; a hook a
 /// harness does not provide falls back to a neutral default.
@@ -36,6 +50,18 @@ pub trait WorkerHarness: Send + Sync {
     /// `None` when this harness has no usage source.
     async fn usage(&self, _instance: &HarnessInstance) -> Option<anyhow::Result<HarnessUsage>> {
         None
+    }
+
+    /// The allowance of a configured account, read with its own credential;
+    /// read-only, never refreshes it. `None` when this harness has no usage
+    /// source for that kind of credential.
+    async fn credential_usage(&self, _credential: &UsageCredential) -> Option<HarnessUsage> {
+        None
+    }
+
+    /// Whether [`Self::credential_usage`] can read anything at all.
+    fn reads_credential_usage(&self) -> bool {
+        false
     }
 
     /// The live model list for a config directory (or the ambient one).
