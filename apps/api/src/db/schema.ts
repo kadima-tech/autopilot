@@ -250,6 +250,10 @@ create table if not exists project_tasks (
   design_skipped_at timestamptz,
   design_skipped_by text,
   design_skip_reason text,
+  -- Discovery, the first phase of an engineering run: what the agent inspected,
+  -- what it could not, the risks, its recommendation, and the human decision on
+  -- a split. One JSON record so the board, the ticket and the run read one state.
+  discovery         jsonb,
   -- A design ticket points at the feature/implementation ticket it serves.
   design_for_task_id text references project_tasks(id) on delete set null,
   design_intent     text,
@@ -1617,6 +1621,7 @@ export const MIGRATIONS: string[] = [
   `alter table project_tasks add column if not exists design_skipped_at timestamptz`,
   `alter table project_tasks add column if not exists design_skipped_by text`,
   `alter table project_tasks add column if not exists design_skip_reason text`,
+  `alter table project_tasks add column if not exists discovery jsonb`,
   `alter table project_tasks add column if not exists design_for_task_id text references project_tasks(id) on delete set null`,
   `alter table project_tasks add column if not exists design_intent text`,
   `alter table project_tasks add column if not exists design_mode text`,

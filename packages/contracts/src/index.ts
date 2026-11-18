@@ -22,6 +22,7 @@ import {
 export * from "./routing";
 export * from "./tool-approval";
 import { VisualEvidence } from "./visual-evidence";
+import { DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
 import type { AccountState } from "./accounts";
 import { AttachmentRef, Id, ImageOutput, MAX_ATTACHMENTS, type AttachmentData } from "./attachments";
@@ -581,6 +582,22 @@ export const EventPayloads = {
     approvalId: Id.optional(),
     message: z.string().default(""),
   }),
+  /**
+   * The engineering agent recorded the result of discovery on the ticket.
+   * `message` is the conversation's account of it, so the run and the ticket
+   * say the same thing; the ticket's `discovery` holds the structured result.
+   */
+  "discovery.recorded": z.object({
+    projectTaskId: Id,
+    status: z.string(),
+    message: z.string().default(""),
+  }),
+  /** A human decided an open discovery: split it or accept the risk. */
+  "discovery.decided": z.object({
+    projectTaskId: Id,
+    decision: z.enum(["split", "accept_risk"]),
+    message: z.string().default(""),
+  }),
   "routing.decided": z.object({
     taskId: Id,
     /**
@@ -849,6 +866,8 @@ export function parseEvent(input: { type: string; payload: unknown }): EventInpu
 export const EVENT_TEXT_LIMITS: Record<string, Record<string, number>> = {
   "task.created": { objective: 1_000_000 },
   "project_task.started": { message: 2_000 },
+  "discovery.recorded": { message: 16_000 },
+  "discovery.decided": { message: 8_000 },
   "workstream.created": { goal: 1_000_000 },
   "user.message": { text: 1_000_000 },
   "agent.message": { text: 256_000 },
@@ -1361,6 +1380,11 @@ export const CommandPayloads = {
   }),
   /** Re-enable the design pass of a skipped ticket: the block returns. */
   "projectTask.reenableDesign": z.object({ taskId: Id }),
+  /**
+   * A human decides an open discovery: split the ticket (as suggested or
+   * adjusted) or accept the risk and continue. The agent never decides this.
+   */
+  "projectTask.decideDiscovery": DiscoveryDecisionSchema,
   /**
    * Rough notes are project-scoped scratch material above the planning board.
    *
@@ -2280,6 +2304,12 @@ export interface ProjectTaskView {
    * approval: `designBlock` is null and `designSpec` stays empty.
    */
   designSkip: ProjectTaskDesignSkip | null;
+  /**
+   * What the engineering agent found before it started implementing, and what
+   * the user decided about it. Null on tickets that have had no discovery,
+   * including every non-engineering ticket.
+   */
+  discovery: ProjectTaskDiscovery | null;
   /**
    * Display state: an imported ticket the viewer has ignored.
    *

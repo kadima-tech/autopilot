@@ -22,6 +22,7 @@ const run = promisify(execFile);
  *   autopilot image add …             — image.add: publish a screenshot so the user can see the change
  *   autopilot image unavailable …     — image.add: say why a screenshot of a visual change could not be captured
  *   autopilot memory propose …        — memory.propose: surface a candidate learning for PM assessment
+ *   autopilot discovery record …      — discovery.record: record what discovery found on an engineering ticket
  *   autopilot planning <tool> …       — planning.<tool>: PM and breakout project tools
  *
  * The executable lives in the run's git dir, not the worktree: it must not be
@@ -38,6 +39,7 @@ const TOOL_SCRIPT = String.raw`#!/usr/bin/env node
  *   autopilot image unavailable --reason "..."
  *   autopilot screenshot <file> [--caption "..."]
  *   autopilot memory propose --input JSON | --input-file FILE
+ *   autopilot discovery record --input JSON | --input-file FILE
  *   autopilot tool <key> [JSON | --input-file FILE]
  */
 const fs = require("node:fs");
@@ -69,6 +71,7 @@ function usage(message) {
   console.error('  autopilot image add <file> [--caption "..."]');
   console.error('  autopilot image unavailable --reason "..."');
   console.error('  autopilot screenshot <file> [--caption "..."]');
+  console.error('  autopilot discovery record --input JSON | --input-file FILE');
   console.error('  autopilot planning context|focus|action|plan|refine|note|config [--input JSON | --input-file FILE]');
   console.error('  autopilot tool <key> [JSON | --input-file FILE]');
   process.exit(2);
@@ -241,6 +244,21 @@ function memoryPropose(argv, url) {
   });
 }
 
+function discoveryRecord(argv, url) {
+  if (argv[0] !== "record") usage("discovery supports record");
+  const args = argv.slice(1);
+  let input = {};
+  if (args.length) {
+    if (args.length !== 2 || !["--input", "--input-file"].includes(args[0])) usage("use --input JSON or --input-file FILE");
+    try { input = JSON.parse(args[0] === "--input-file" ? fs.readFileSync(args[1], "utf8") : args[1]); }
+    catch { usage("invalid JSON input"); }
+  }
+  post(url, input, data => {
+    const result = data.result || {};
+    console.log(result.message || "Discovery recorded.");
+  });
+}
+
 function planningTool(argv, url) {
   const tool = argv.shift();
   let input = {};
@@ -316,6 +334,15 @@ const VERBS = [
     },
     refusal: () => "memory propose is not available on this run",
     run: memoryPropose,
+  },
+  {
+    words: ["discovery"],
+    grant: (args) => {
+      if (args[0] !== "record") usage("discovery supports record");
+      return "discovery.record";
+    },
+    refusal: () => "discovery record is not available on this run",
+    run: discoveryRecord,
   },
   {
     words: ["planning"],

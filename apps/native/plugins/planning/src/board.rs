@@ -8,6 +8,7 @@
 mod card;
 mod column;
 mod detail;
+mod discovery;
 mod drag;
 mod new_task;
 mod toolbar;
@@ -22,6 +23,7 @@ use autopilot_shared::planning::board::{
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{tooltip, Banner, Button, EmptyNote, InputEvent, KeyedList, TextInput};
 use column::board_columns;
+use discovery::DiscoveryForm;
 use new_task::{NewTaskDialog, NewTaskEvent};
 use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, SharedString, Subscription,
@@ -78,6 +80,8 @@ pub struct BoardState {
     skip_busy: bool,
     skip_error: Option<String>,
     skip_reason: Entity<TextInput>,
+    /// The open ticket's discovery decision: step, busy, error and the adjust inputs.
+    discovery: DiscoveryForm,
     /// The New task dialog, while it is open.
     new_task: Option<(Entity<NewTaskDialog>, Subscription)>,
     /// Each column's virtualized card list, by status.
@@ -144,6 +148,7 @@ impl BoardState {
             skip_busy: false,
             skip_error: None,
             skip_reason,
+            discovery: DiscoveryForm::new(),
             new_task: None,
             lists: RefCell::default(),
         }

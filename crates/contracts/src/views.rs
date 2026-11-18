@@ -9,7 +9,7 @@ use crate::attachments::ImageOutput;
 use crate::change_request::ChangeRequestStatus;
 use crate::credential_broker::{BillingMode, BillingSource};
 use crate::design_review::{DesignGate, DesignIntent, DesignOutputMode, DesignReviewStatus, DesignStage};
-use crate::events::Diffstat;
+use crate::events::{Diffstat, DiscoveryDecisionKind};
 use crate::domain::{
     NoteRoutingInfo, ProjectIntegrationProvider, ProjectNoteStatus, ProjectNoteTransfer, ProjectStage, ProjectTaskAssignee,
     ProjectTaskKind, ProjectTaskStatus, RunStatus, WorkstreamStatus,
@@ -335,6 +335,42 @@ pub struct ProjectTaskDesignSkip {
     pub skipped_at: String,
 }
 
+/// One proposed work package and the risk it removes.
+#[view]
+pub struct DiscoveryPackage {
+    pub title: String,
+    pub risk: String,
+}
+
+/// What the user decided on a discovery: who, when, and what was recorded.
+#[view]
+pub struct ProjectTaskDiscoveryDecision {
+    pub kind: DiscoveryDecisionKind,
+    pub decided_by: String,
+    pub decided_at: String,
+    pub accepted: Vec<String>,
+    pub packages: Vec<DiscoveryPackage>,
+    pub created_task_ids: Vec<String>,
+}
+
+/// The engineering agent's discovery result on a ticket, and the decision on it.
+#[view]
+pub struct ProjectTaskDiscovery {
+    pub status: String,
+    pub inspected: Vec<String>,
+    pub could_not_inspect: Vec<String>,
+    pub risks: Vec<String>,
+    pub summary: String,
+    pub recommendation: Option<String>,
+    pub missing_access: Option<String>,
+    pub packages: Vec<DiscoveryPackage>,
+    pub decision: Option<ProjectTaskDiscoveryDecision>,
+    pub workstream_id: Option<String>,
+    pub updated_at: String,
+    pub label: String,
+    pub open: bool,
+}
+
 /// The design loop state shown on a design ticket.
 #[view]
 pub struct ProjectTaskDesignView {
@@ -493,6 +529,8 @@ pub struct ProjectTaskCard {
     pub design_block: Option<ProjectTaskDesignBlock>,
     /// Present while a human has skipped this ticket's design gate; not an approval.
     pub design_skip: Option<ProjectTaskDesignSkip>,
+    /// Discovery result and decision; null before any discovery and on non-engineering tickets.
+    pub discovery: Option<ProjectTaskDiscovery>,
     /// Display state: an imported ticket the viewer has ignored.
     pub ignored: bool,
     pub design: Option<ProjectTaskDesignView>,

@@ -1196,6 +1196,16 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(toolResultStatus(result)).send(result);
   };
 
+  /** `autopilot discovery record`: the engineering agent's discovery result, written to the ticket. */
+  app.post("/api/agent/tools/discovery", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.recordDiscoveryTool({
+      token: runToken(req.headers as Record<string, unknown>, body),
+      input: body,
+    });
+    return reply.code(toolResultStatus(result)).send(result);
+  });
+
   app.get("/api/agent/tools", async () => ({
     tools: [
       {
@@ -1247,6 +1257,30 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
             statement: { type: "string", description: "One concise, reusable project claim. No transcript, ticket text, repository content, code or secret." },
             evidence: { type: "string", description: "What showed this to be true." },
             tags: { type: "array", items: { type: "string" }, description: "Optional retrieval tags." },
+          },
+        },
+      },
+      {
+        name: "record_discovery",
+        description:
+          "Record what discovery found on an engineering ticket before implementing: what was inspected and what could not be, the risks, and a recommendation (proceed, split or blocked on missing access). The agent never splits a ticket itself.",
+        method: "POST",
+        endpoint: "/api/agent/tools/discovery",
+        input: {
+          type: "object",
+          required: ["recommendation"],
+          properties: {
+            recommendation: { type: "string", enum: ["proceed", "split", "blocked"] },
+            summary: { type: "string", description: "What was found." },
+            inspected: { type: "array", items: { type: "string" }, description: "What was inspected." },
+            couldNotInspect: { type: "array", items: { type: "string" }, description: "What could not be inspected." },
+            risks: { type: "array", items: { type: "string" }, description: "The risks found." },
+            missingAccess: { type: "string", description: "For blocked: exactly what access is missing." },
+            packages: {
+              type: "array",
+              description: "For split: at least two work packages and the risk each removes.",
+              items: { type: "object", properties: { title: { type: "string" }, risk: { type: "string" } } },
+            },
           },
         },
       },

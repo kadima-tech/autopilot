@@ -14,7 +14,7 @@ use crate::environments::{
     EnvironmentKind, EnvironmentRequirement, ENVIRONMENT_KEY_MAX, ENVIRONMENT_NAME_MAX, ENVIRONMENT_REQUIREMENTS_MAX, ENVIRONMENT_URL_MAX,
     ENVIRONMENT_VERSION_MAX,
 };
-use crate::events::ApprovalDecision;
+use crate::events::{ApprovalDecision, DiscoveryDecisionKind};
 use crate::harness_credentials::{harness_credential_kind_schema, CredentialCiphertext, RecoveryWrap, VaultRecipient};
 use crate::planning::{DesignDecision, DESIGN_DECISION_MAX_REASON};
 use crate::{contract, payloads};
@@ -456,6 +456,26 @@ pub struct ProjectTaskSkipDesign {
     pub task_id: String,
     #[contract(trim, min(1, "Say why the design pass is being skipped"), max = 2000)]
     pub reason: String,
+}
+
+/// One work package in a split, with the risk it removes.
+#[contract]
+pub struct DiscoveryPackageInput {
+    #[contract(trim, min = 1, max = 200)]
+    pub title: String,
+    #[contract(trim, min = 1, max = 2000)]
+    pub risk: String,
+}
+
+/// A human decides an open discovery: split the ticket or accept the risk.
+#[contract]
+pub struct ProjectTaskDecideDiscovery {
+    #[contract(id)]
+    pub task_id: String,
+    pub decision: DiscoveryDecisionKind,
+    /// For a split: the packages to create, as suggested or adjusted.
+    #[contract(max = 8, default)]
+    pub packages: Vec<DiscoveryPackageInput>,
 }
 
 #[contract]
@@ -999,6 +1019,7 @@ payloads! {
         "projectTask.delete" => ProjectTaskDelete(TaskRef),
         "projectTask.skipDesign" => ProjectTaskSkipDesign(ProjectTaskSkipDesign),
         "projectTask.reenableDesign" => ProjectTaskReenableDesign(TaskRef),
+        "projectTask.decideDiscovery" => ProjectTaskDecideDiscovery(ProjectTaskDecideDiscovery),
         "projectNote.create" => ProjectNoteCreate(ProjectNoteCreate),
         "projectNote.update" => ProjectNoteUpdate(ProjectNoteUpdate),
         "projectNote.shape" => ProjectNoteShape(ProjectNoteStep),

@@ -245,3 +245,23 @@ test("toolchainPath appends existing toolchain dirs after the inherited PATH, on
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test("discovery record posts the agent's findings with the run token, and only when granted", async (t) => {
+  const cp = await controlPlane(t);
+  const ungranted = await shim(t, [{ id: "image.add", url: `${cp.base}/image` }]);
+  const refused = await ungranted.call("discovery", "record", "--input", '{"recommendation":"proceed"}');
+  assert.equal(refused.code, 2);
+  assert.match(refused.stderr, /autopilot: discovery record is not available on this run/);
+  assert.deepEqual(cp.received, []);
+
+  const granted = await shim(t, [{ id: "discovery.record", url: `${cp.base}/discovery` }]);
+  const findings = { recommendation: "split", inspected: ["dispatcher"], packages: [{ title: "A", risk: "a" }, { title: "B", risk: "b" }] };
+  const result = await granted.call("discovery", "record", "--input", JSON.stringify(findings));
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /recorded \/discovery/);
+  assert.deepEqual((cp.received as Received[]).map((entry) => [entry.url, entry.authorization, entry.body]), [["/discovery", "Bearer run-token", findings]]);
+
+  const unknown = await granted.call("discovery", "split");
+  assert.equal(unknown.code, 2);
+  assert.match(unknown.stderr, /discovery supports record/);
+});
