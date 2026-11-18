@@ -14,6 +14,7 @@ import { attachModelCatalogs } from "./model-catalog";
 import { detectOpenShell, sandboxSignature } from "./openshell";
 import { installOpenShell } from "./openshell-install";
 import { KEEP_WORK, runChatLease, type Lease } from "./chat-runner";
+import { execInWorkspace } from "./workspace-exec.js";
 import { controlBaseFromUrl, releaseGitWorktrees, type GitTransportConfig } from "./git-workspace";
 import { attachUsage, detectInstances, instanceSignature } from "./usage";
 import { loadOrCreateRuntimeIdentity, type RuntimeIdentity } from "./identity";
@@ -437,6 +438,19 @@ function connect() {
         break;
       case "models.refresh":
         void handleModelsRefresh(String(msg.requestId ?? ""), typeof msg.harnessId === "string" ? msg.harnessId : undefined);
+        break;
+      case "workspace.exec":
+        void execInWorkspace(
+          {
+            workstreamId: String(msg.workstreamId ?? ""),
+            action: String(msg.action ?? ""),
+            command: String(msg.command ?? ""),
+            detached: msg.detached === true,
+            ...(typeof msg.workspace === "string" ? { workspace: msg.workspace } : {}),
+            ...(typeof msg.route === "string" ? { route: msg.route } : {}),
+          },
+          gitTransport,
+        ).then((result) => send({ type: "workspace.exec.result", requestId: String(msg.requestId ?? ""), ...result }));
         break;
       case "workspaces.release":
         void handleWorkspacesRelease(Array.isArray(msg.workstreamIds) ? msg.workstreamIds : []);

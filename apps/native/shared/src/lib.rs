@@ -90,6 +90,7 @@ pub mod theme;
 pub mod usage;
 pub mod vault_store;
 pub mod vendor_login;
+pub mod verify;
 pub mod view_state;
 pub mod visual_evidence;
 pub mod voice;

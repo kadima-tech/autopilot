@@ -301,6 +301,13 @@ impl PlanningScreen {
 
         let design_gate = self.render_design_skip(task, cx);
         let actions = self.render_detail_actions(task, &detail, cx);
+        // The newest workstream is the work under review: its checks sit on
+        // the ticket so the tests, the app and a screenshot are one click away.
+        let checks = task.workstreams.first().map(|ws| {
+            self.verify
+                .update(cx, |panel, _| panel.show(&ws.id, self.project_record.as_ref()));
+            section("Check this work").child(self.verify.clone())
+        });
 
         let hidden = detail.runs.len().saturating_sub(RUNS_SHOWN);
         let shown = if self.board.runs_expanded {
@@ -355,6 +362,7 @@ impl PlanningScreen {
                 section("Now").child(div().text_color(color(base.text)).child(detail.now.clone())),
             )
             .child(evidence)
+            .children(checks)
             .child(actions)
             .child(runs)
             .into_any_element()

@@ -14,6 +14,7 @@ import { effectiveConfiguration } from "./app-settings";
 import { recordDesignQuestions, runDesignStage, type DesignStageExecution, type DesignStageRequest } from "./design-review";
 import type { EventStore } from "./store";
 import { attachmentPayloadsForTurn } from "./attachments";
+import { playbookPrompt, projectPlaybook } from "./project-playbook";
 import { deliverDesignGrounding, normalizeDesignGrounding } from "./design-grounding";
 
 const DESIGN = ["design"] as const;
@@ -134,7 +135,7 @@ export class DesignAgentService {
           billing: billed.billing,
           ...(billed.broker ? { broker: billed.broker } : {}),
           resumeSessionId: null,
-          task: { title: `Design: ${job.stage}`, objective: `${object(job.request).objective}\n${grounded.note}`, risk: "low", attachments },
+          task: { title: `Design: ${job.stage}`, objective: `${object(job.request).objective}\n${grounded.note}${playbookPrompt(projectPlaybook(projectConfiguration))}`, risk: "low", attachments },
           workspace: { path: path.resolve(this.dataDir, "design", job.review_id, job.id), branch: "", baseBranch: "", baseRef: "", repoPath: "" },
         };
       } catch (err) {

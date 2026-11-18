@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { playbookPrompt, projectPlaybook } from "./project-playbook";
 import test from "node:test";
-import { DesignArtifactSchema, type DesignArtifact, type DesignGrounding } from "@autopilot/contracts";
+import { splitCommandLine, DesignArtifactSchema, type DesignArtifact, type DesignGrounding } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { CommandService } from "./commands";
 import {
   attachGroundingToArtifact,
+  discoverComponentFiles,
+  discoverTokenSource,
   createDesignGroundingCollector,
   deliverDesignGrounding,
   ensureDesignGrounding,
@@ -522,4 +527,50 @@ test("a design lease's model input carries the pack's screenshots as images, and
   const none = await deliverDesignGrounding(db, null);
   assert.equal(none.images.length, 0);
   assert.match(none.note, /grounding: NONE/);
+});
+
+test("grounding finds components and tokens in the tree when nothing is configured", () => {
+  const tree = [
+    "apps/native/ui/src/lib.rs",
+    "apps/native/ui/src/button.rs",
+    "apps/native/ui/src/theme.rs",
+    "apps/native/shared/src/theme.tokens.css",
+    "web/src/components/Card.tsx",
+    "web/src/components/Card.test.tsx",
+    "README.md",
+  ];
+  assert.deepEqual(discoverComponentFiles(tree), ["apps/native/ui/src/button.rs", "web/src/components/Card.tsx"]);
+  assert.equal(discoverTokenSource(tree), "apps/native/shared/src/theme.tokens.css");
+  assert.equal(discoverTokenSource(["README.md"]), "");
+});
+
+test("a project's playbook says how to screenshot it, with no product URL or global setting", async (t) => {
+  const db = await seedAccounts(await openMemoryDb());
+  t.after(async () => db.close());
+  await seedProject(db);
+  const dir = await mkdtemp(path.join(os.tmpdir(), "playbook-checkout-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const script = `require("fs").writeFileSync(process.argv[1], Buffer.from("${PNG}", "base64")); if (process.argv[2] !== "design") process.exit(3)`;
+  await db.rows(`update repos set source_path = $1 where id = 'repo_1'`, [dir]);
+  await db.rows(`update projects set configuration = $1::jsonb where id = 'proj_1'`, [
+    JSON.stringify({ playbook: { capture: `node -e '${script}' {out} {route}`, rules: "Never edit generated files." } }),
+  ]);
+  assert.deepEqual(splitCommandLine(`a "b c" 'd e' f`), ["a", "b c", "d e", "f"]);
+  const grounding = await createDesignGroundingCollector({
+    db,
+    repos: fakeRepos(),
+    runtimeUrl: null,
+    runtimeCommit: COMMIT,
+    capture: null,
+  }).collect({
+    projectId: "proj_1",
+    reviewId: "dreview_1",
+    title: "Design the design screen",
+    intent: "new_feature",
+    context: { ...CONTEXT, route: "design", screens: ["Design -> design"] },
+  });
+  assert.ok(!grounding.missing.some((entry) => entry.kind === "runtime"), JSON.stringify(grounding.missing));
+  assert.ok(grounding.screens.some((screen) => screen.captured), JSON.stringify(grounding.screens));
+  assert.match(playbookPrompt(projectPlaybook({ playbook: { rules: "Never edit generated files." } })), /Never edit generated files/);
+  assert.deepEqual(projectPlaybook({}), {});
 });

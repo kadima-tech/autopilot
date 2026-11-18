@@ -16,6 +16,7 @@ pub use plugin::EngineeringPlugin;
 use crate::fork::ForkDialog;
 use autopilot_kit::widgets;
 use autopilot_chat::WidgetRegistry;
+use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::{Host, ViewContext, Workspace};
 use autopilot_shared::api::{ApiClient, Workstream};
@@ -43,10 +44,18 @@ enum Tab {
     Task,
     Changes,
     Memory,
+    /// Run the tests, run the app and take a screenshot from the playbook.
+    Verify,
 }
 
 impl Tab {
-    const ALL: [Tab; 4] = [Tab::Activity, Tab::Task, Tab::Changes, Tab::Memory];
+    const ALL: [Tab; 5] = [
+        Tab::Activity,
+        Tab::Task,
+        Tab::Changes,
+        Tab::Memory,
+        Tab::Verify,
+    ];
 
     fn key(self) -> &'static str {
         match self {
@@ -54,6 +63,7 @@ impl Tab {
             Tab::Task => "task",
             Tab::Changes => "changes",
             Tab::Memory => "memory",
+            Tab::Verify => "verify",
         }
     }
 
@@ -63,6 +73,7 @@ impl Tab {
             Tab::Task => "Task",
             Tab::Changes => "Changes",
             Tab::Memory => "Memory",
+            Tab::Verify => "Check",
         }
     }
 
@@ -102,6 +113,8 @@ pub struct EngineeringScreen {
     fork: Option<(Entity<ForkDialog>, Subscription)>,
     /// The tabs other plugins contribute to the detail.
     others: OtherTabs,
+    /// The Check tab: the playbook's tests, run and screenshot for the selected work.
+    verify: Entity<VerifyPanel>,
     _workspace: Subscription,
 }
 
@@ -118,8 +131,10 @@ impl EngineeringScreen {
             .build(widgets::workstream(), cx);
         let mut others = OtherTabs::new(context.clone(), PLUGIN, DETAIL_SLOT);
         others.sync(&app.config);
+        let verify = cx.new(|_| VerifyPanel::new(context.client.clone()));
         let mut screen = Self {
             others,
+            verify,
             client: context.client,
             links: context.links,
             host: context.host,
