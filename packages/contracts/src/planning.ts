@@ -78,10 +78,21 @@ function validateDesignDecision(
   }
 }
 
+export const RepositoryVisibilitySchema = z.enum(["private", "public"]);
+export type RepositoryVisibility = z.infer<typeof RepositoryVisibilitySchema>;
+
 const PlanningActionBase = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("create_task"), title: z.string().trim().min(1).max(300), objective: z.string().max(30000).default(""), status: z.enum(["backlog", "planned"]).default("backlog"), designDecision: DesignDecisionSchema.optional(), designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional() }),
   z.object({ kind: z.literal("update_task"), taskId: z.string().min(1), title: z.string().trim().min(1).max(300).optional(), objective: z.string().max(30000).optional(), status: z.enum(["backlog", "planned", "in_progress", "in_review", "done", "cancelled"]).optional(), designDecision: DesignDecisionSchema.optional(), designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional() }),
   z.object({ kind: z.literal("delegate"), taskId: z.string().min(1), objective: z.string().trim().min(1).max(30000), repoId: z.string().optional(), risk: z.enum(["low", "medium", "high", "critical"]).default("low") }),
+  /**
+   * Link a repository the project's connected forge account can already see.
+   * The control plane fills the optional fields from the forge when the action
+   * is proposed, so the approval names exactly what will be linked.
+   */
+  z.object({ kind: z.literal("add_repository"), forge: z.string().trim().min(1).max(80), fullName: z.string().trim().min(1).max(200), name: z.string().trim().min(1).max(200).optional(), remoteUrl: z.string().trim().min(1).max(500).optional(), defaultBranch: z.string().trim().min(1).max(200).optional(), visibility: RepositoryVisibilitySchema.optional() }),
+  /** Create a new repository on the connected forge account, then link it. */
+  z.object({ kind: z.literal("create_repository"), forge: z.string().trim().min(1).max(80), owner: z.string().trim().min(1).max(100).optional(), name: z.string().trim().min(1).max(100), visibility: RepositoryVisibilitySchema, description: z.string().trim().min(1).max(350).optional() }),
   /**
    * One high-level ticket proposed from one rough note in a refinement session.
    *

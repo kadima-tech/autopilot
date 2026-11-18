@@ -17,6 +17,7 @@ import {
   githubIssueBranch,
   githubStateForStatus,
   isGithubAuthError,
+  createGithubRepository,
   listGithubRepositories,
   mapGithubIntegration,
   parseGithubConfig,
@@ -987,4 +988,29 @@ test("starting work on a bug report attaches its screenshot, downloaded with the
   assert.deepEqual(stored?.bytes, png);
   assert.equal(requests.length, 1, "nothing outside GitHub is fetched");
   assert.equal(requests[0]!.accept, "application/vnd.github.raw");
+});
+
+test("repository creation posts to the user or the organization and reports GitHub's own reason", async () => {
+  const seen: Array<{ url: string; body: any }> = [];
+  const respond = (status: number, payload: unknown) =>
+    ({ ok: status < 400, status, json: async () => payload, text: async () => JSON.stringify(payload), headers: { get: () => null } }) as any;
+  const config = { token: "t", apiBaseUrl: "https://api.github.com" };
+  const created = { full_name: "me/new", name: "new", owner: { login: "me" }, private: true, html_url: "https://github.com/me/new" };
+  const ok = async (url: any, init: any) => {
+    seen.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : null });
+    return String(url).endsWith("/user") ? respond(200, { login: "me" }) : respond(201, created);
+  };
+  await createGithubRepository(config, ok as any, { name: "new", visibility: "private" });
+  await createGithubRepository(config, ok as any, { owner: "acme", name: "new", visibility: "public", description: "d" });
+  assert.equal(seen[0]!.url, "https://api.github.com/user/repos");
+  assert.deepEqual(seen[0]!.body, { name: "new", private: true, auto_init: false });
+  assert.equal(seen.at(-1)!.url, "https://api.github.com/orgs/acme/repos");
+  assert.equal(seen.at(-1)!.body.private, false);
+
+  const taken = async () =>
+    respond(422, { message: "Repository creation failed.", errors: [{ message: "name already exists on this account" }] });
+  await assert.rejects(
+    createGithubRepository(config, taken as any, { name: "new", visibility: "private" }),
+    /Repository creation failed\. \(name already exists on this account\)/,
+  );
 });

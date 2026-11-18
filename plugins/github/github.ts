@@ -551,10 +551,14 @@ async function githubApiRequest(
   }
 
   if (!response.ok) {
-    const detail =
+    const reasons = githubErrorReasons(payload);
+    const message =
       typeof payload?.message === "string" && payload.message
         ? payload.message
         : `HTTP ${response.status}`;
+    // A validation failure (name taken, plan limit) names its reason in
+    // `errors`, not in `message`, which only says that validation failed.
+    const detail = reasons.length ? `${message} (${reasons.join("; ")})` : message;
     const remaining = response.headers?.get("x-ratelimit-remaining");
     if ((response.status === 403 || response.status === 429) && remaining === "0") {
       const reset = response.headers?.get("x-ratelimit-reset");
@@ -575,6 +579,14 @@ async function githubApiRequest(
     throw new Error(`GitHub rejected the request: ${redactGithubSecrets(detail)}`);
   }
   return payload;
+}
+
+/** The reasons GitHub lists beside a validation failure's generic message. */
+function githubErrorReasons(payload: any): string[] {
+  if (!Array.isArray(payload?.errors)) return [];
+  return payload.errors
+    .map((entry: any) => (typeof entry === "string" ? entry : text(entry?.message)))
+    .filter(Boolean);
 }
 
 function mapGithubRepository(node: any): GithubRepositorySummary | null {
@@ -651,6 +663,39 @@ export async function listGithubRepositories(
   }
 
   return { repositories, truncated };
+}
+
+/**
+ * Create a repository under the connected account, or under an organization
+ * the account can create repositories in. GitHub's own refusal (missing scope,
+ * organization policy, name taken, plan limit) is thrown as it was given.
+ * Nothing is committed to the new repository.
+ */
+export async function createGithubRepository(
+  config: Pick<GithubConfig, "token" | "apiBaseUrl">,
+  fetchImpl: GithubFetchLike,
+  input: { owner?: string; name: string; visibility: "private" | "public"; description?: string },
+): Promise<GithubRepositorySummary> {
+  const owner = text(input.owner);
+  let endpoint = "/user/repos";
+  if (owner) {
+    const viewer = await githubApiRequest(config, fetchImpl, "/user");
+    if (text(viewer?.login).toLowerCase() !== owner.toLowerCase()) {
+      endpoint = `/orgs/${encodeURIComponent(owner)}/repos`;
+    }
+  }
+  const payload = await githubApiRequest(config, fetchImpl, endpoint, {
+    method: "POST",
+    body: {
+      name: input.name,
+      private: input.visibility === "private",
+      auto_init: false,
+      ...(input.description ? { description: input.description } : {}),
+    },
+  });
+  const repository = mapGithubRepository(payload);
+  if (!repository) throw new Error("GitHub created the repository but returned an unexpected answer");
+  return repository;
 }
 
 export interface GithubUser {

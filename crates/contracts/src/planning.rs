@@ -197,6 +197,42 @@ pub struct RefineNoteAction {
     pub design_reason: Option<String>,
 }
 
+#[contract]
+pub enum RepositoryVisibility {
+    Private,
+    Public,
+}
+
+/// Link a repository the project's connected forge account can already see.
+#[contract]
+pub struct AddRepositoryAction {
+    #[contract(trim, min = 1, max = 80)]
+    pub forge: String,
+    #[contract(trim, min = 1, max = 200)]
+    pub full_name: String,
+    #[contract(trim, min = 1, max = 200)]
+    pub name: Option<String>,
+    #[contract(trim, min = 1, max = 500)]
+    pub remote_url: Option<String>,
+    #[contract(trim, min = 1, max = 200)]
+    pub default_branch: Option<String>,
+    pub visibility: Option<RepositoryVisibility>,
+}
+
+/// Create a new repository on the connected forge account, then link it.
+#[contract]
+pub struct CreateRepositoryAction {
+    #[contract(trim, min = 1, max = 80)]
+    pub forge: String,
+    #[contract(trim, min = 1, max = 100)]
+    pub owner: Option<String>,
+    #[contract(trim, min = 1, max = 100)]
+    pub name: String,
+    pub visibility: RepositoryVisibility,
+    #[contract(trim, min = 1, max = 350)]
+    pub description: Option<String>,
+}
+
 /// An action the PM proposes; nothing is applied until it is approved.
 #[contract(tag = "kind", refine = validate_design_decision)]
 pub enum PlanningActionInput {
@@ -206,6 +242,10 @@ pub enum PlanningActionInput {
     UpdateTask(UpdateTaskAction),
     #[contract(rename = "delegate")]
     Delegate(DelegateAction),
+    #[contract(rename = "add_repository")]
+    AddRepository(AddRepositoryAction),
+    #[contract(rename = "create_repository")]
+    CreateRepository(CreateRepositoryAction),
     #[contract(rename = "refine_note")]
     RefineNote(RefineNoteAction),
 }
