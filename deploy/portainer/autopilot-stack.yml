@@ -49,6 +49,9 @@ services:
     stop_grace_period: 30s
     deploy:
       replicas: 1
+      # Picked up by the home-network `autodeploy` stack: each pass redeploys this whole stack with "re-pull image".
+      labels:
+        - autodeploy=true
       resources:
         limits:
           memory: ${AUTOPILOT_API_MEMORY:-512M}
