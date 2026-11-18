@@ -61,6 +61,13 @@
           "handles": []
         },
         {
+          "id": "task",
+          "kind": "tab",
+          "title": "Task",
+          "slot": "autopilot.engineering/detail",
+          "handles": []
+        },
+        {
           "id": "changes",
           "kind": "tab",
           "title": "Changes",
@@ -508,6 +515,7 @@
     "slots": {
       "autopilot.engineering/detail": [
         "autopilot.engineering/activity",
+        "autopilot.engineering/task",
         "autopilot.engineering/changes",
         "autopilot.engineering/memory"
       ],

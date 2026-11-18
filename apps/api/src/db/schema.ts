@@ -1388,6 +1388,10 @@ create index if not exists chat_pending_messages_chat_idx on chat_pending_messag
  * already applied so boot stays replayable.
  */
 export const MIGRATIONS: string[] = [
+  // The ticket as the run started from it (`RunTaskSnapshot`). Null for a run
+  // that predates snapshots or has no linked ticket; never backfilled, since
+  // the live ticket is not what that run was given.
+  `alter table runs add column if not exists task_snapshot jsonb`,
   // Distinguish a conflict-resolution turn from ordinary work. Old rows are
   // ordinary work, which is the safe default.
   `alter table runs add column if not exists mode text not null default 'work'`,

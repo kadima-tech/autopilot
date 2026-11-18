@@ -128,6 +128,7 @@ impl EngineeringScreen {
         }
         self.workstreams.retain(|ws| !ws.archived || ws.id == id);
         self.selected = Some(id.clone());
+        self.viewer = None;
         let workstream = self
             .workstreams
             .iter()
@@ -145,6 +146,7 @@ impl EngineeringScreen {
         match self.current_tab() {
             Tab::Changes => self.load_diff(cx),
             Tab::Memory => self.load_memory_context(cx),
+            Tab::Task => self.load_task(cx),
             Tab::Activity => {}
         }
         self.load_change(cx);
@@ -160,6 +162,12 @@ impl EngineeringScreen {
         if event.workstream_id.as_deref() != Some(detail.workstream_id.as_str()) {
             return;
         }
+        if tab == Tab::Task && event.kind.starts_with("run.") {
+            self.load_task(cx);
+        }
+        let Some(detail) = self.detail.as_mut() else {
+            return;
+        };
         let touches_diff = matches!(
             event.kind.as_str(),
             "file.changed" | "git.commit" | "run.completed" | "workstream.integrated"

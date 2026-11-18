@@ -19,6 +19,7 @@ import { listProjectNoteViews } from "./domain/project-notes";
 import { loadUsageReport } from "./domain/usage";
 import { getProjectNoteViewWithTransfers } from "./domain/note-transfer";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
+import { workstreamTaskSnapshot } from "./domain/run-task-snapshot";
 import type { NoteCaptureService } from "./domain/note-capture";
 import type { WorkerHub } from "./domain/worker-hub";
 import { approveRuntime, rejectRuntime, removeRuntime, setRuntimeLimit } from "./domain/runtime-identity";
@@ -674,6 +675,17 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     const view = await loadWorkstreamView(db, req.params.id);
     if (!view) return reply.code(404).send({ error: "not found" });
     return view;
+  });
+
+  /**
+   * The ticket the workstream's latest run started from, read-only, with
+   * whether the live ticket has changed since.
+   */
+  app.get("/api/workstreams/:id/task-snapshot", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    if (!(await db.one(`select 1 from workstreams where id = $1`, [req.params.id]))) {
+      return reply.code(404).send({ error: "not found" });
+    }
+    return { ok: true, ...(await workstreamTaskSnapshot(db, req.params.id)) };
   });
 
   /**
