@@ -8,7 +8,7 @@ import { openshellEnabled } from "../../workers/runtime-agent/src/openshell";
 import { applyProfile } from "../../workers/runtime-agent/src/profile";
 import { agentToolEnv } from "../../workers/runtime-agent/src/tools";
 import { probeSandboxBackend, sandboxFallbackAllowed } from "../../workers/runtime-agent/src/sandbox";
-import { sandboxConfig } from "./sandbox-config";
+import { sandboxConfig, writableRootsFor } from "./sandbox-config";
 import { credentialEnv, extraArgs, failMessage, finalizeRun, harnessBinary, harnessModel, isolatedHome, linkInto, runHarness, setting, vaultCredential } from "../../workers/runtime-agent/src/adapters/shared";
 import type { Adapter, AdapterContext } from "../../workers/runtime-agent/src/adapters/types";
 import { ToolCalls } from "../../workers/runtime-agent/src/adapters/tool-calls";
@@ -37,6 +37,7 @@ export function codexArgs(options: {
   resumeSessionId: string | null;
   worktree: string;
   sandbox: string;
+  writableRoots?: readonly string[];
   model: string | null;
   images: string[];
   extra: string[];
@@ -54,7 +55,7 @@ export function codexArgs(options: {
   // Autopilot's approval gate has already decided this run may execute. A Codex
   // approval request would only stall a headless run, so it never asks.
   args.push("-c", 'approval_policy="never"');
-  args.push(...sandboxConfig(options.sandbox));
+  args.push(...sandboxConfig(options.sandbox, options.writableRoots));
 
   if (resuming) {
     if (options.sandbox === "danger-full-access") args.push("--dangerously-bypass-approvals-and-sandbox");
@@ -102,16 +103,6 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
     );
   }
 
-  const args = codexArgs({
-    resumeSessionId: ctx.resumeSessionId ?? null,
-    worktree: ctx.worktree,
-    sandbox,
-    model: model ?? null,
-    images: (ctx.task.attachments ?? []).map((attachment) => attachment.path).filter(Boolean) as string[],
-    extra: extraArgs(ctx),
-    prompt,
-  });
-
   // Codex keeps auth in CODEX_HOME, so the per-run home links the real one's
   // credentials through rather than copying them. An imported profile must use
   // the auth from the directory it snapshotted, not the ambient one. A profile
@@ -132,6 +123,16 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
   const { home } = await isolatedHome(ctx, "codex-home", credentials);
   const profileEnv = ctx.profile ? await applyProfile(ctx.worktree, ctx.profile, ctx.workspaceKind) : {};
   const toolEnv = await agentToolEnv(ctx);
+  const args = codexArgs({
+    resumeSessionId: ctx.resumeSessionId ?? null,
+    worktree: ctx.worktree,
+    sandbox,
+    writableRoots: writableRootsFor(toolEnv),
+    model: model ?? null,
+    images: (ctx.task.attachments ?? []).map((attachment) => attachment.path).filter(Boolean) as string[],
+    extra: extraArgs(ctx),
+    prompt,
+  });
   // A settings-only profile supplies an empty directory; the login still has to
   // come from the machine.
   const codexHome = profileEnv.CODEX_HOME ?? home;
@@ -178,6 +179,7 @@ export const runCodex: Adapter = async (ctx: AdapterContext) => {
         env,
         model: model ?? null,
         sandbox,
+        writableRoots: writableRootsFor(toolEnv),
         prompt,
         images: (ctx.task.attachments ?? []).map((attachment) => attachment.path).filter(Boolean) as string[],
         resumeSessionId: ctx.resumeSessionId ?? null,

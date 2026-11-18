@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import type { LeaseChat } from "@autopilot/contracts";
 import type { AdapterContext } from "./adapters/types";
-import { agentToolEnv } from "./tools";
+import { agentToolEnv, toolchainPath } from "./tools";
 
 interface Received {
   url: string;
@@ -229,4 +229,19 @@ test("a control plane that does not answer times out with advice not to retry bl
   const result = await call("planning", "action", "--input", "{}");
   assert.equal(result.code, 1);
   assert.match(result.stderr, /did not answer within .* may still be applying: do not retry it blindly.*autopilot planning context/);
+});
+
+test("toolchainPath appends existing toolchain dirs after the inherited PATH, once", async () => {
+  const { mkdir } = await import("node:fs/promises");
+  const home = await mkdtemp(path.join(os.tmpdir(), "tc-"));
+  try {
+    await mkdir(path.join(home, ".cargo", "bin"), { recursive: true });
+    const result = toolchainPath("/usr/bin:/bin", home).split(path.delimiter);
+    assert.deepEqual(result.slice(0, 2), ["/usr/bin", "/bin"]);
+    assert.ok(result.includes(path.join(home, ".cargo", "bin")));
+    assert.ok(!result.includes(path.join(home, "go", "bin")));
+    assert.deepEqual(toolchainPath(result.join(path.delimiter), home).split(path.delimiter), result);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 });

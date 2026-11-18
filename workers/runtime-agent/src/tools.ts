@@ -2,7 +2,9 @@ import { execFile } from "node:child_process";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { existsSync } from "node:fs";
 import type { AdapterContext } from "./adapters/types";
+import { homeDir } from "./util/paths";
 
 const run = promisify(execFile);
 
@@ -360,8 +362,54 @@ const WRAPPER = (nodePath: string) => `#!/bin/sh\nexec ${JSON.stringify(nodePath
  * granted verbs get a URL; the CLI refuses the rest (a repository without a
  * review remote has no `pr.open`) rather than calling a dead endpoint.
  */
+/**
+ * PATH with the usual developer toolchain directories appended.
+ *
+ * A worker started by launchd, systemd or a menu-bar app gets a minimal PATH
+ * without `~/.cargo/bin`, `~/.local/bin` or Homebrew, so an agent reports "no
+ * Rust toolchain" on a machine that has one. Only directories that exist and
+ * are not already on PATH are added, after the inherited entries, so nothing
+ * the worker chose is shadowed.
+ */
+export function toolchainPath(base: string = process.env.PATH ?? "", home: string = homeDir()): string {
+  const present = new Set(base.split(path.delimiter).filter(Boolean));
+  const candidates = [
+    home && path.join(home, ".cargo", "bin"),
+    home && path.join(home, ".local", "bin"),
+    home && path.join(home, "go", "bin"),
+    "/opt/homebrew/bin",
+    "/opt/homebrew/sbin",
+    "/usr/local/bin",
+    "/usr/local/sbin",
+  ].filter((dir): dir is string => Boolean(dir) && !present.has(dir as string) && existsSync(dir as string));
+  return [...present, ...candidates].join(path.delimiter);
+}
+
+/**
+ * Where an agent installs a missing runtime or compiler: one directory per
+ * project, so nothing is installed system-wide and nothing needs setting up on
+ * the worker by hand. Its `bin` directories are on PATH (after the worker's own
+ * tools, which win), and the rustup/cargo homes point at it only when the agent
+ * sets them for an install, so an existing user toolchain is left alone.
+ */
+async function toolchainEnv(ctx: AdapterContext): Promise<{ home: string; path: string }> {
+  // Shared by every run of the repository and kept out of the worktree, so
+  // installs are never committed and the next run reuses them.
+  let home = path.join(ctx.worktree, ".autopilot", "toolchains");
+  if (ctx.workspaceKind !== "scratch") {
+    const raw = (await run("git", ["rev-parse", "--git-common-dir"], { cwd: ctx.worktree })).stdout.trim();
+    home = path.join(path.isAbsolute(raw) ? raw : path.resolve(ctx.worktree, raw), "autopilot", "toolchains");
+  }
+  const bins = [path.join(home, "bin"), path.join(home, "cargo", "bin")];
+  await Promise.all(bins.map((dir) => mkdir(dir, { recursive: true })));
+  return { home, path: [toolchainPath(), ...bins].join(path.delimiter) };
+}
+
 export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, string>> {
-  if (!ctx.tools) return {};
+  const toolchain = await toolchainEnv(ctx).catch(() => null);
+  const toolchainVars: Record<string, string> = toolchain ? { AUTOPILOT_TOOLCHAIN_HOME: toolchain.home } : {};
+  const basePath = toolchain?.path ?? toolchainPath();
+  if (!ctx.tools) return { PATH: basePath, ...toolchainVars };
   const grants: Record<string, string> = Object.fromEntries((ctx.toolGrants ?? []).map((grant) => [grant.id, grant.url]));
   const gitDir = ctx.workspaceKind === "scratch"
     ? path.join(ctx.worktree, ".autopilot")
@@ -384,7 +432,8 @@ export async function agentToolEnv(ctx: AdapterContext): Promise<Record<string, 
   });
 
   return {
-    PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}`,
+    PATH: `${binDir}${path.delimiter}${basePath}`,
+    ...toolchainVars,
     AUTOPILOT_TOOL_URL: grants["pr.open"] ?? "",
     AUTOPILOT_IMAGE_URL: grants["image.add"] ?? "",
     AUTOPILOT_MEMORY_URL: grants["memory.propose"] ?? "",

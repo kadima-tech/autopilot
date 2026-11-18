@@ -76,3 +76,12 @@ test("the other sandboxes are left as they are", () => {
     assert.deepEqual(appServerArgs(sandbox), ["app-server", "--listen", "stdio://"]);
   }
 });
+
+test("the toolchain home is a writable root of the workspace-write sandbox, and only of it", () => {
+  const roots = ["/repo/.git/autopilot/toolchains"];
+  const config = `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`;
+  assert.ok(codexArgs({ ...base, writableRoots: roots }).includes(config));
+  assert.ok(appServerArgs("workspace-write", roots).includes(config));
+  assert.ok(!codexArgs({ ...base, sandbox: "danger-full-access", writableRoots: roots }).includes(config));
+  assert.ok(!codexArgs(base).some((arg) => arg.includes("writable_roots")));
+});

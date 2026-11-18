@@ -61,6 +61,8 @@ export interface CodexAppServerOptions {
   env: NodeJS.ProcessEnv;
   model: string | null;
   sandbox: string;
+  /** Directories outside the worktree the sandboxed run may write to. */
+  writableRoots?: readonly string[];
   prompt: string;
   images: string[];
   resumeSessionId: string | null;
@@ -93,8 +95,8 @@ interface Pending {
 const REQUEST_TIMEOUT_MS = 30_000;
 
 /** How the app-server is started: its sandbox configuration applies to every thread it runs. */
-export function appServerArgs(sandbox: string): string[] {
-  return ["app-server", ...sandboxConfig(sandbox), "--listen", "stdio://"];
+export function appServerArgs(sandbox: string, writableRoots: readonly string[] = []): string[] {
+  return ["app-server", ...sandboxConfig(sandbox, writableRoots), "--listen", "stdio://"];
 }
 
 class JsonRpcConnection {
@@ -109,8 +111,8 @@ class JsonRpcConnection {
   /** Called on any output from the app-server: it is still working. */
   onActivity: () => void = () => {};
 
-  constructor(binary: string, options: { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; sandbox: string }) {
-    this.child = spawn(binary, appServerArgs(options.sandbox), {
+  constructor(binary: string, options: { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; sandbox: string; writableRoots?: readonly string[] }) {
+    this.child = spawn(binary, appServerArgs(options.sandbox, options.writableRoots), {
       cwd: options.cwd,
       env: options.env,
       stdio: ["pipe", "pipe", "pipe"],
@@ -303,6 +305,7 @@ export async function runCodexAppServer(options: CodexAppServerOptions): Promise
     env: options.env,
     signal: options.signal,
     sandbox: options.sandbox,
+    writableRoots: options.writableRoots,
   });
   let lastText = "";
   let toolCalls = 0;
