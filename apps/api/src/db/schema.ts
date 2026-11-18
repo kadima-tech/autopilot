@@ -1410,6 +1410,8 @@ export const MIGRATIONS: string[] = [
   `alter table workstreams add column if not exists pr_number integer`,
   `alter table workstreams add column if not exists pr_provider text`,
   `alter table repos add column if not exists provider text`,
+  `alter table repos add column if not exists ci_provider text`,
+  `alter table repos add column if not exists ci_target text`,
   `alter table runs add column if not exists profile_id text`,
   // Consumption is additive so an existing install keeps its runs; null is
   // "not measured" and is labelled in the UI rather than rendered as zero.

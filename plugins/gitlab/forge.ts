@@ -13,6 +13,7 @@ import {
   type ProviderStatus,
   type RepoProvider,
 } from "../../apps/api/src/domain/providers/types";
+import { gitlabCi } from "./ci";
 
 /**
  * GitLab.
@@ -26,6 +27,11 @@ class GitLabProvider implements RepoProvider {
   label = "GitLab";
   changeNoun = "merge request";
   mergedState = "merged" as const;
+  ciLabel = "GitLab CI";
+  ci = gitlabCi(
+    () => this.baseUrl,
+    () => this.token(),
+  );
 
   matchesRemote(host: string): boolean {
     return host.includes("gitlab");

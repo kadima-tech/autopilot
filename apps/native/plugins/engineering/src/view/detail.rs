@@ -451,6 +451,7 @@ impl EngineeringScreen {
                         this.run_command("archive", Command::archive(&id, !archived), cx)
                     })),
             )
+            .child(self.ci.update(cx, |ci, cx| ci.entry(cx)))
             .children(self.render_fork_button(ws, cx))
     }
 

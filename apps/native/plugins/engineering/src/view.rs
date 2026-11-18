@@ -16,6 +16,7 @@ pub use plugin::EngineeringPlugin;
 use crate::fork::ForkDialog;
 use autopilot_kit::widgets;
 use autopilot_chat::WidgetRegistry;
+use autopilot_kit::ci_panel::{CiEvent, CiPanel};
 use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::{Host, ViewContext, Workspace};
@@ -115,6 +116,9 @@ pub struct EngineeringScreen {
     others: OtherTabs,
     /// The Check tab: the playbook's tests, run and screenshot for the selected work.
     verify: Entity<VerifyPanel>,
+    /// The repository's live CI: the header's entry point and its dialog.
+    ci: Entity<CiPanel>,
+    _ci: Subscription,
     _workspace: Subscription,
 }
 
@@ -132,9 +136,16 @@ impl EngineeringScreen {
         let mut others = OtherTabs::new(context.clone(), PLUGIN, DETAIL_SLOT);
         others.sync(&app.config);
         let verify = cx.new(|_| VerifyPanel::new(context.client.clone()));
+        let ci = cx.new(|cx| CiPanel::new(context.client.clone(), cx));
+        let host = context.host.clone();
+        let ci_events = cx.subscribe(&ci, move |this, _, event: &CiEvent, _| match event {
+            CiEvent::OpenConnections => this.open_connections(&host),
+        });
         let mut screen = Self {
             others,
             verify,
+            ci,
+            _ci: ci_events,
             client: context.client,
             links: context.links,
             host: context.host,
@@ -209,5 +220,6 @@ impl Render for EngineeringScreen {
             .child(self.render_detail(cx))
             .children(self.fork.as_ref().map(|(dialog, _)| dialog.clone()))
             .children(viewer)
+            .child(self.ci.clone())
     }
 }

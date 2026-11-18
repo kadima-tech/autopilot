@@ -1,6 +1,7 @@
 import { local } from "./local";
 import { remoteHost, type ProviderStatus, type RepoProvider } from "./types";
 
+export * from "./ci";
 export * from "./types";
 
 /**
@@ -69,4 +70,9 @@ export async function providerForRemote(remoteUrl: string | null, explicit?: str
 export async function forgeGitEnv(remoteUrl: string | null): Promise<NodeJS.ProcessEnv> {
   const provider = await providerForRemote(remoteUrl);
   return (await provider.gitEnv?.(remoteUrl)) ?? {};
+}
+
+/** The registered providers that report CI, in registration order. */
+export function ciProviders(): RepoProvider[] {
+  return registry().filter((provider) => provider.ci);
 }

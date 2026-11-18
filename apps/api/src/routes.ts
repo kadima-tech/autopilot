@@ -47,6 +47,7 @@ import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
 import { comparisonDiff, forgeTerminalMessage } from "./domain/forge-workspace";
 import { detectProviders, providerForRemote } from "./domain/providers";
+import { RepositoryCi } from "./domain/repository-ci";
 import {
   listHarnessViews,
   listProjectViews,
@@ -857,6 +858,42 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     if (!result.ok) return reply.code(400).send(result);
     return result;
   };
+
+  /**
+   * Live CI for the repository a workstream works in, read through whichever
+   * provider the repository's CI is assigned to. Read-only: nothing here
+   * re-runs, cancels or merges.
+   */
+  const repositoryCi = new RepositoryCi(db);
+  const ciError = (err: unknown, reply: FastifyReply) => {
+    const message = err instanceof Error ? err.message : String(err);
+    const failure = (err as { failure?: string }).failure;
+    // Distinct from 401, which a client reads as "your token is gone".
+    const status = failure === "denied" || failure === "logs_denied" ? 403 : failure === "no_connection" ? 409 : failure ? 502 : message.startsWith("unknown") ? 404 : 400;
+    return reply.code(status).send({ error: message, ...(failure ? { failure } : {}) });
+  };
+  app.get("/api/workstreams/:id/ci", async (req: FastifyRequest<{ Params: { id: string } }>, reply) =>
+    repositoryCi.view(req.params.id).catch((err) => ciError(err, reply)),
+  );
+  app.put(
+    "/api/workstreams/:id/ci-source",
+    async (req: FastifyRequest<{ Params: { id: string }; Body: { provider?: string | null; target?: string | null } }>, reply) => {
+      try {
+        await repositoryCi.assign(req.params.id, req.body?.provider ?? null, req.body?.target ?? null);
+        return await repositoryCi.view(req.params.id);
+      } catch (err) {
+        return ciError(err, reply);
+      }
+    },
+  );
+  app.get(
+    "/api/workstreams/:id/ci/logs",
+    async (req: FastifyRequest<{ Params: { id: string }; Querystring: { runId?: string } }>, reply) => {
+      const runId = String(req.query.runId ?? "").trim();
+      if (!runId) return reply.code(400).send({ error: "runId is required" });
+      return repositoryCi.logs(req.params.id, runId).catch((err) => ciError(err, reply));
+    },
+  );
 
   app.post("/api/workstreams/:id/archive", async (req: FastifyRequest<{ Params: { id: string } }>, reply) =>
     setArchived(req.params.id, true, reply),
