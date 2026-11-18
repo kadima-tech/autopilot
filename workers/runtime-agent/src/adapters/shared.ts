@@ -1,7 +1,8 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { appendTail } from "../buffers";
 import { harnessLimits, streamProcess, timeoutMessage, type HarnessLimits, type StreamProcessResult } from "../harness-process";
 import { openshellEnabled, runHarnessInOpenShell } from "../openshell";
 import { reportedUsageFromEvent } from "../usage-events";
@@ -25,6 +26,37 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
 export async function gitWithEnv(cwd: string, env: Record<string, string>, ...args: string[]): Promise<string> {
   const { stdout } = await run("git", args, { cwd, env: { ...GIT_ENV, ...env }, maxBuffer: 32 * 1024 * 1024 });
   return stdout.trim();
+}
+
+/**
+ * `gitWithEnv` for a command that can run for minutes: stderr (git's progress)
+ * goes to `onStderr` as it arrives, and a failure carries its tail as `stderr`.
+ */
+export function gitStreaming(
+  cwd: string,
+  env: Record<string, string>,
+  onStderr: (chunk: string) => void,
+  ...args: string[]
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("git", args, { cwd, env: { ...GIT_ENV, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout = appendTail(stdout, chunk.toString("utf8"));
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
+      stderr = appendTail(stderr, text);
+      onStderr(text);
+    });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) resolve(stdout.trim());
+      // The arguments may carry a lease token, so the error names none of them.
+      else reject(Object.assign(new Error(`git exited with code ${code}`), { code, stderr }));
+    });
+  });
 }
 
 /**

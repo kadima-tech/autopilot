@@ -41,7 +41,7 @@ import {
   type ReportedRunUsage,
   type RepositoryInput,
 } from "@autopilot/contracts";
-import { PERMISSION_WORKER_EXECUTE, unapprovedPermissions } from "@autopilot/contracts";
+import { PERMISSION_WORKER_EXECUTE, repositoryNameFromRemote, unapprovedPermissions } from "@autopilot/contracts";
 import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/command-payload";
 import type { Db } from "../db";
 import { toIso } from "../db";
@@ -253,20 +253,6 @@ interface RuntimeSink {
 }
 
 type Row = Record<string, any>;
-
-/**
- * Derive a human name from a remote URL.
- *
- * `git@github.com:acme/notes.git` and `https://github.com/acme/notes` both
- * become "notes"; the project name is only a last-resort fallback.
- */
-export function repositoryNameFromRemote(remoteUrl: string | null | undefined): string | null {
-  const raw = (remoteUrl ?? "").trim();
-  if (!raw) return null;
-  const cleaned = raw.replace(/\/+$/, "").replace(/\.git$/i, "");
-  const parts = cleaned.split(/[\\/:]/).filter(Boolean);
-  return parts.at(-1) ?? null;
-}
 
 function repositoryHasIdentity(input: RepositoryInput): boolean {
   return Boolean(input.name?.trim() || input.remoteUrl?.trim() || input.sourcePath?.trim());

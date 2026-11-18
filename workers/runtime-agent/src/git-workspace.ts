@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { appendFile, chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type {
   AgentToolAccess,
@@ -13,7 +13,9 @@ import type {
   WorkspaceDiffStat,
 } from "@autopilot/contracts";
 import { MAX_REPORTED_CHANGED_PATHS, forgeGitAccessEnv } from "@autopilot/contracts";
-import { commitWorktreeChanges, git, gitWithEnv } from "./adapters/shared";
+import { commitWorktreeChanges, git, gitStreaming, gitWithEnv } from "./adapters/shared";
+import { gitProgressReporter, remoteLabel } from "./git-progress";
+import { withKeyedLock } from "./keyed-lock";
 
 /**
  * Leases run with the `git` workspace transport: the worker does not share the
@@ -23,7 +25,8 @@ import { commitWorktreeChanges, git, gitWithEnv } from "./adapters/shared";
  * well (`forge`), or over the control plane's smart-HTTP endpoint (`mirror`).
  *
  * Layout under the worker's data directory:
- *   repos/<repoId>.git                 bare cache, one per repository
+ *   repos/<repoId>.git                 bare cache, one per repository; one run at a time fetches into it
+ *                                      or changes its worktrees (`withRepoCache`)
  *   worktrees/<workstreamId>/home      the workstream's worktree (a stable path keeps harness sessions resumable),
  *                                      removed when the workstream is archived (`releaseGitWorktrees`)
  *   scratch/<surface>/<chatId>/<turnId>  planning, breakout and design turns
@@ -110,6 +113,18 @@ function workstreamPath(config: GitTransportConfig, workstreamId: string): strin
   return path.join(config.dataDir, "worktrees", segment(workstreamId));
 }
 
+/**
+ * Run `task` alone on one repository's cache. Runs of the same repository that
+ * start together would otherwise each download the same base into it; the one
+ * that waits finds it fetched. The key resolves symlinks in the parent because
+ * git reports a worktree's common directory by its real path.
+ */
+async function withRepoCache<T>(repoDir: string, task: () => Promise<T>, onWait?: () => void): Promise<T> {
+  const parent = path.dirname(repoDir);
+  await mkdir(parent, { recursive: true });
+  return withKeyedLock(path.join(await realpath(parent), path.basename(repoDir)), task, onWait);
+}
+
 /** Where this runtime keeps a workstream's checkout. */
 export function workstreamHome(config: GitTransportConfig, workstreamId: string): string {
   return path.join(workstreamPath(config, workstreamId), "home");
@@ -129,11 +144,15 @@ export interface PrepareGitOptions {
   forgeAccess?: ForgeGitAccess | null;
   /** Mirror lease: told why the forge could not be used, before falling back to the control plane. */
   onForgeFallback?: (reason: string) => void;
+  /** Told, in words for the person watching, how the fetch is going and when it waits for another run's. */
+  onProgress?: (message: string) => void;
 }
 
 /** A workstream checked out for a lease. */
 export interface PreparedGitWorktree {
   path: string;
+  /** The repository cache the worktree belongs to. */
+  repoDir: string;
   /** Forge lease: the branch's head on the forge when it was fetched, which the push must still find there; null when the forge had no such branch. */
   forgeHead: string | null;
 }
@@ -145,7 +164,18 @@ function short(sha: string): string {
 /** The last lines git wrote before failing; its first lines are progress. */
 function gitFailure(err: unknown): string {
   const detail = err instanceof Error ? (err as { stderr?: string }).stderr || err.message : String(err);
-  return detail.trim().split("\n").filter(Boolean).slice(-2).join(" ");
+  return detail.trim().split(/[\r\n]/).filter(Boolean).slice(-2).join(" ");
+}
+
+/** A fetch that can take minutes; `what` names the download in the progress it reports. */
+function fetchWithProgress(
+  repoDir: string,
+  env: Record<string, string>,
+  what: string,
+  options: PrepareGitOptions,
+  ...args: string[]
+): Promise<string> {
+  return gitStreaming(repoDir, env, gitProgressReporter(what, (message) => options.onProgress?.(message)), ...args);
 }
 
 async function ensureRepoCache(repoDir: string, originUrl: string, originRefspec: string): Promise<void> {
@@ -197,11 +227,13 @@ async function fetchFromControlPlane(
   let baseFromForge = false;
   if (lease.forge && wantsBase) {
     try {
-      await gitWithEnv(
+      await fetchWithProgress(
         repoDir,
         forgeFetchEnv(options.forgeAccess),
+        remoteLabel(lease.forge.url),
+        options,
         "fetch",
-        "--quiet",
+        "--progress",
         "--no-tags",
         lease.forge.url,
         `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`,
@@ -216,7 +248,19 @@ async function fetchFromControlPlane(
   if (!baseFromForge && lease.baseRef && wantsBase) {
     refspecs.push(`+${lease.baseRef}:refs/remotes/origin/${baseBranch}`);
   }
-  await git(repoDir, "-c", `http.extraHeader=${authHeader(lease.token)}`, "fetch", "--quiet", "--no-tags", "origin", ...refspecs);
+  await fetchWithProgress(
+    repoDir,
+    {},
+    "the workstream from the control plane",
+    options,
+    "-c",
+    `http.extraHeader=${authHeader(lease.token)}`,
+    "fetch",
+    "--progress",
+    "--no-tags",
+    "origin",
+    ...refspecs,
+  );
   await git(repoDir, "cat-file", "-e", `${lease.headSha}^{commit}`);
   return lease.headSha;
 }
@@ -239,18 +283,24 @@ async function fetchFromForge(
 ): Promise<{ start: string; forgeHead: string | null }> {
   const { url } = lease.forge;
   const env = forgeFetchEnv(options.forgeAccess);
-  const forge = async (what: string, ...args: string[]) => {
+  const forge = async (what: string, run: () => Promise<string>) => {
     try {
-      return await gitWithEnv(repoDir, env, ...args);
+      return await run();
     } catch (err) {
       throw new Error(`Could not ${what} ${url}: ${gitFailure(err)}`);
     }
   };
+  const fetch = (ref: string, into: string) =>
+    forge(`fetch ${ref} from`, () =>
+      fetchWithProgress(repoDir, env, remoteLabel(url), options, "fetch", "--progress", "--no-tags", url, `+refs/heads/${ref}:${into}`),
+    );
   const base = `refs/remotes/origin/${lease.baseBranch}`;
   const branch = `refs/remotes/origin/${lease.branch}`;
-  await forge(`fetch ${lease.baseBranch} from`, "fetch", "--quiet", "--no-tags", url, `+refs/heads/${lease.baseBranch}:${base}`);
+  await fetch(lease.baseBranch, base);
 
-  const listed = await forge(`look up ${lease.branch} on`, "ls-remote", "--heads", url, `refs/heads/${lease.branch}`);
+  const listed = await forge(`look up ${lease.branch} on`, () =>
+    gitWithEnv(repoDir, env, "ls-remote", "--heads", url, `refs/heads/${lease.branch}`),
+  );
   if (!listed) {
     if (lease.expectedHead) {
       throw new Error(
@@ -262,7 +312,7 @@ async function fetchFromForge(
     return { start: await git(repoDir, "rev-parse", `${base}^{commit}`), forgeHead: null };
   }
 
-  await forge(`fetch ${lease.branch} from`, "fetch", "--quiet", "--no-tags", url, `+refs/heads/${lease.branch}:${branch}`);
+  await fetch(lease.branch, branch);
   const forgeHead = await git(repoDir, "rev-parse", `${branch}^{commit}`);
   if (lease.expectedHead && forgeHead !== lease.expectedHead) {
     const builds = await git(repoDir, "merge-base", "--is-ancestor", lease.expectedHead, forgeHead).then(
@@ -292,26 +342,36 @@ export async function prepareGitWorktree(
 ): Promise<PreparedGitWorktree> {
   const repoDir = repoCachePath(config, lease.repoId);
   const worktree = path.join(workstreamPath(config, workstreamId), "home");
-  let start: string;
-  let forgeHead: string | null = null;
-  if (lease.mode === "forge") {
-    // Mapped as a normal clone maps it, so an agent's own `git fetch origin <base>` reads the forge.
-    await ensureRepoCache(repoDir, lease.forge.url, "+refs/heads/*:refs/remotes/origin/*");
-    ({ start, forgeHead } = await fetchFromForge(repoDir, lease, options));
-  } else {
-    await ensureRepoCache(repoDir, controlUrl(config.controlBase, lease.url), "+refs/remotes/origin/*:refs/remotes/origin/*");
-    start = await fetchFromControlPlane(repoDir, lease, baseBranch, options);
-  }
+  const { start, forgeHead } = await withRepoCache(
+    repoDir,
+    async () => {
+      let start: string;
+      let forgeHead: string | null = null;
+      if (lease.mode === "forge") {
+        // Mapped as a normal clone maps it, so an agent's own `git fetch origin <base>` reads the forge.
+        await ensureRepoCache(repoDir, lease.forge.url, "+refs/heads/*:refs/remotes/origin/*");
+        ({ start, forgeHead } = await fetchFromForge(repoDir, lease, options));
+      } else {
+        await ensureRepoCache(repoDir, controlUrl(config.controlBase, lease.url), "+refs/remotes/origin/*:refs/remotes/origin/*");
+        start = await fetchFromControlPlane(repoDir, lease, baseBranch, options);
+      }
 
-  if (!(await isRepository(worktree))) {
-    await rm(worktree, { recursive: true, force: true });
-    await git(repoDir, "worktree", "prune");
-    await mkdir(path.dirname(worktree), { recursive: true });
-    await git(repoDir, "worktree", "add", "--quiet", "--force", "-B", lease.branch, worktree, start);
-  } else {
-    if (lease.keep) start = (await keptHead(worktree, lease.branch, start, lease.keep)) ?? start;
-    await git(worktree, "checkout", "--quiet", "--force", "-B", lease.branch, start);
-  }
+      if (!(await isRepository(worktree))) {
+        await rm(worktree, { recursive: true, force: true });
+        await git(repoDir, "worktree", "prune");
+        await mkdir(path.dirname(worktree), { recursive: true });
+        await git(repoDir, "worktree", "add", "--quiet", "--force", "-B", lease.branch, worktree, start);
+      } else {
+        if (lease.keep) start = (await keptHead(worktree, lease.branch, start, lease.keep)) ?? start;
+        await git(worktree, "checkout", "--quiet", "--force", "-B", lease.branch, start);
+      }
+      return { start, forgeHead };
+    },
+    () =>
+      options.onProgress?.(
+        `Waiting for another run's download of ${lease.forge ? remoteLabel(lease.forge.url) : "the same repository"} to finish`,
+      ),
+  );
   await git(worktree, "reset", "--quiet", "--hard", start);
   // Ignored paths (the .autopilot scratch area) survive, as on the control plane.
   await git(worktree, "clean", "-fd", "--quiet");
@@ -323,7 +383,7 @@ export async function prepareGitWorktree(
     // their own lease token, and so an agent's `git fetch origin` is authorised.
     await git(worktree, "config", "--worktree", "--replace-all", "http.extraHeader", authHeader(lease.token));
   }
-  return { path: worktree, forgeHead };
+  return { path: worktree, repoDir, forgeHead };
 }
 
 /**
@@ -351,10 +411,17 @@ export async function releaseGitWorktrees(
       const common = await git(home, "rev-parse", "--git-common-dir").catch(() => "");
       repoDir = common ? path.resolve(home, common) : null;
     }
-    // `worktree remove` and `prune` drop only this worktree's registration.
-    if (repoDir) await git(repoDir, "worktree", "remove", "--force", home).catch(() => undefined);
-    await rm(root, { recursive: true, force: true });
-    if (repoDir) await git(repoDir, "worktree", "prune").catch(() => undefined);
+    const cache = repoDir;
+    if (cache) {
+      await withRepoCache(cache, async () => {
+        // `worktree remove` and `prune` drop only this worktree's registration.
+        await git(cache, "worktree", "remove", "--force", home).catch(() => undefined);
+        await rm(root, { recursive: true, force: true });
+        await git(cache, "worktree", "prune").catch(() => undefined);
+      });
+    } else {
+      await rm(root, { recursive: true, force: true });
+    }
     released.push(workstreamId);
   }
   return released;
@@ -447,7 +514,9 @@ async function pushToForge(
   let mergesCleanly: boolean | null | undefined;
   if (options.conflictFix) {
     // The base may have moved while the agent worked; judge against where it is now.
-    await gitWithEnv(worktree, env, "fetch", "--quiet", "--no-tags", url, `+refs/heads/${lease.baseBranch}:${base}`).catch(() => undefined);
+    await withRepoCache(prepared.repoDir, () =>
+      gitWithEnv(worktree, env, "fetch", "--quiet", "--no-tags", url, `+refs/heads/${lease.baseBranch}:${base}`).catch(() => undefined),
+    );
     mergesCleanly = await mergesInto(worktree, base, head);
   }
 

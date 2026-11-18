@@ -73,3 +73,17 @@ export async function openForgeGitAccess(envelope: SealedBoxEnvelope, recipientS
 export function forgeGitAccessEnv(access: ForgeGitAccess, base: Record<string, string | undefined> = {}): Record<string, string> {
   return { ...access.env, ...gitConfigEnv(access.config, base) };
 }
+
+/**
+ * Derive a human name from a remote URL.
+ *
+ * `git@github.com:acme/notes.git` and `https://github.com/acme/notes` both
+ * become "notes"; the project name is only a last-resort fallback.
+ */
+export function repositoryNameFromRemote(remoteUrl: string | null | undefined): string | null {
+  const raw = (remoteUrl ?? "").trim();
+  if (!raw) return null;
+  const cleaned = raw.replace(/\/+$/, "").replace(/\.git$/i, "");
+  const parts = cleaned.split(/[\\/:]/).filter(Boolean);
+  return parts.at(-1) ?? null;
+}

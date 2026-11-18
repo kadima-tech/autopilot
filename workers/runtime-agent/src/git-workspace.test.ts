@@ -8,11 +8,11 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
-import { leaseChat, sealForgeGitAccess, sealedBoxPublicKey, type LeaseGitMirror } from "@autopilot/contracts";
+import { leaseChat, sealForgeGitAccess, sealedBoxPublicKey, type LeaseGitForgeWorkspace, type LeaseGitMirror } from "@autopilot/contracts";
 import { runScripted } from "./adapters/scripted";
 import type { AdapterContext } from "./adapters/types";
 import { KEEP_WORK, runChatLease, type ChatRunnerDeps, type Lease } from "./chat-runner";
-import { controlBaseFromUrl, rebaseControlUrl, releaseGitWorktrees } from "./git-workspace";
+import { controlBaseFromUrl, prepareGitWorktree, rebaseControlUrl, releaseGitWorktrees } from "./git-workspace";
 
 const run = promisify(execFile);
 const ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
@@ -541,4 +541,79 @@ test("a forge conflict fix reports whether the base now merges, and pushes only 
   assert.equal(resolved.complete.mergesCleanly, true);
   assert.equal(resolved.complete.headSha, await f.head());
   assert.equal(await git(f.forge, "merge-base", "--is-ancestor", base, "ws/feature").then(() => true), true);
+});
+
+const GIT_CONFIG = { dataDir: "", controlBase: "https://control.example" };
+
+function forgeGit(url: string, branch: string, repoId = "repo_1"): LeaseGitForgeWorkspace {
+  return { mode: "forge", repoId, branch, baseBranch: "main", expectedHead: null, forge: { url, access: null } };
+}
+
+/** Git unpacks a small fetch without reporting a download; this makes it receive a pack, as a real repository does. */
+const AS_PACK: [string, string] = ["fetch.unpackLimit", "1"];
+
+const downloaded = (messages: string[]) => messages.some((message) => message.startsWith("Downloading "));
+const waited = (messages: string[]) => messages.some((message) => message.startsWith("Waiting "));
+
+test("two runs on one repository share one download, and the one that waits says so without the credential", async (t) => {
+  const cp = await controlPlane(t);
+  const f = await forgeRepo(cp);
+  const config = { ...GIT_CONFIG, dataDir: cp.dataDir };
+  const url = "https://x-access-token:s3cret-token@github.com/acme/app.git";
+  const forgeAccess = {
+    env: { AUTOPILOT_TEST_FORGE_TOKEN: "s3cret-token" },
+    config: [[`url.${f.url}.insteadOf`, url] as [string, string], AS_PACK],
+  };
+  const progress: Record<string, string[]> = { ws_a: [], ws_b: [] };
+  const prepare = (workstreamId: string, branch: string) =>
+    prepareGitWorktree(config, workstreamId, forgeGit(url, branch), "main", {
+      forgeAccess,
+      onProgress: (message) => progress[workstreamId]!.push(message),
+    });
+
+  const [a, b] = await Promise.all([prepare("ws_a", "ws/a"), prepare("ws_b", "ws/b")]);
+  assert.equal(await git(a.path, "rev-parse", "HEAD"), f.main);
+  assert.equal(await git(b.path, "rev-parse", "HEAD"), f.main);
+  assert.equal(await git(b.path, "rev-parse", "--abbrev-ref", "HEAD"), "ws/b");
+
+  const [waiting, fetching] = waited(progress.ws_a!) ? [progress.ws_a!, progress.ws_b!] : [progress.ws_b!, progress.ws_a!];
+  assert.deepEqual(waiting, ["Waiting for another run's download of app from GitHub to finish"]);
+  assert.equal(waited(fetching), false);
+  assert.match(fetching.find((message) => message.startsWith("Downloading ")) ?? "", /^Downloading app from GitHub · \d+%/, fetching.join("\n"));
+  assert.doesNotMatch([...waiting, ...fetching].join("\n"), /s3cret|x-access-token/);
+});
+
+test("runs on different repositories do not wait for each other", async (t) => {
+  const cp = await controlPlane(t);
+  const f = await forgeRepo(cp);
+  const config = { ...GIT_CONFIG, dataDir: cp.dataDir };
+  const progress: Record<string, string[]> = { repo_a: [], repo_b: [] };
+  const prepare = (workstreamId: string, repoId: string) =>
+    prepareGitWorktree(config, workstreamId, forgeGit(f.url, "ws/feature", repoId), "main", {
+      forgeAccess: { env: {}, config: [AS_PACK] },
+      onProgress: (message) => progress[repoId]!.push(message),
+    });
+
+  await Promise.all([prepare("ws_a", "repo_a"), prepare("ws_b", "repo_b")]);
+  for (const messages of Object.values(progress)) {
+    assert.equal(waited(messages), false, messages.join("\n"));
+    assert.ok(downloaded(messages), messages.join("\n"));
+  }
+});
+
+test("a fetch that fails reports git's last lines and leaves the repository free for the next run", async (t) => {
+  const cp = await controlPlane(t);
+  const f = await forgeRepo(cp);
+  const config = { ...GIT_CONFIG, dataDir: cp.dataDir };
+  const missing = pathToFileURL(path.join(cp.root, "missing.git")).toString();
+
+  await assert.rejects(
+    prepareGitWorktree(config, "ws_a", forgeGit(missing, "ws/a"), "main"),
+    /Could not fetch main from .*missing\.git: Please make sure you have the correct access rights and the repository exists\.$/,
+  );
+
+  const progress: string[] = [];
+  const next = await prepareGitWorktree(config, "ws_b", forgeGit(f.url, "ws/b"), "main", { onProgress: (message) => progress.push(message) });
+  assert.equal(await git(next.path, "rev-parse", "HEAD"), f.main);
+  assert.equal(waited(progress), false, progress.join("\n"));
 });

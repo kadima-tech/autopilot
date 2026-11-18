@@ -174,13 +174,11 @@ export async function runChatLease(lease: Lease, controller: AbortController, de
         if (!lease.git) throw new Error("control plane did not provide a git workspace");
         forgeAccess = await openForgeAccess(lease.git, deps.runtimeSecretKey?.() ?? null, log);
         for (const value of Object.values(forgeAccess?.env ?? {})) redactor.add(value);
-        emit("run.progress", {
-          message: lease.git.forge ? "Fetching the repository from its forge" : "Fetching the workstream from the control plane",
-          step: 1,
-          total: 3,
-        });
+        const fetching = (message: string) => emit("run.progress", { message, step: 1, total: 3 });
+        fetching(lease.git.forge ? "Fetching the repository from its forge" : "Fetching the workstream from the control plane");
         gitWorktree = await prepareGitWorktree(config, workstreamId, lease.git, workspace.baseBranch, {
           forgeAccess,
+          onProgress: fetching,
           onForgeFallback: (reason) => log(`could not fetch ${lease.git?.forge?.url} directly (${reason}); fetching the base from the control plane`),
         });
         worktree = gitWorktree.path;
