@@ -133,7 +133,7 @@ The `tool.call` event payload is
 ```
 
 Every harness adapter reports calls through `ToolCalls`
-(`workers/runtime-agent/src/adapters/tool-calls.ts`), under one rule: emit a
+(`apps/worker/kit/src/tool_calls.rs`), under one rule: emit a
 `started` event when the stream announces a call, emit a `completed` event
 with the same `callId` when its result arrives, and send `completed` alone
 when the harness only reports finished calls. The result event carries no
@@ -201,10 +201,11 @@ and `context.file` (reserved, no text yet).
 
 `composePrompt(parts, ctx)` returns `{ system, task, combined }`. Parts select
 what is included; the layout is fixed per role so output matches the legacy
-prompts byte for byte. `workers/runtime-agent/src/adapters/prompt.ts` maps a
-run's `purpose` to its parts (`promptPartsFor`) and builds every prompt through
-it. `prompt.golden.json` pins system, task and combined output for task,
-conflict-fix, planning, breakout and design runs.
+prompts byte for byte. The worker (`apps/worker/src/lease.rs`) builds every
+run's prompt through the Rust port, `prompt_parts::compose_prompt`, and the
+generated `packages/contracts/src/fixtures/prompts.json` pins system, task and
+combined output for task, conflict-fix, planning, breakout and design runs in
+both languages.
 
 ## Backend
 
@@ -465,12 +466,12 @@ client contract is `docs/voice.md`.
   design leases by their turn row (`StaleLeaseError`).
   `worker-hub.test.ts` covers stale epochs, expiry and single holders for each
   surface with v1 and v2 workers, including one of each competing for a turn.
-- `workers/runtime-agent/src/chat-runner.ts` runs every lease: mkdir for a
+- `apps/worker/src/lease.rs` runs every lease: mkdir for a
   scratch workspace, write `contextFile` and swap in its objective, compose the
   prompt from `promptParts`, run the adapter, read `output` (sent as `output`
   to a v2 hub, `artifact` to a v1 hub) and send `complete`. Nothing in it or
-  in the adapters branches on the surface: `AdapterContext` carries
-  `workspaceKind` and `prompt { system, task, combined }`.
+  in the harness crates branches on the surface: `AdapterContext` carries
+  `workspace_kind` and `prompt { system, task, combined }`.
 - **Workspace transport** (additive, any protocol version). The worker sends
   `capabilities.workspaces: ["shared", "git"]`; absent means `["shared"]`.
   After the install-id probe the hub sets each socket's mode: `shared` when
@@ -493,7 +494,7 @@ client contract is `docs/voice.md`.
   `completeRun`; a mismatch fails the run with nothing integrated. A plain
   cancel discards pushed work, a steering interrupt keeps it, matching a
   shared worktree. Covered by `apps/api/src/domain/git-transport.test.ts`
-  and `workers/runtime-agent/src/git-workspace.test.ts`.
+  and `apps/worker/src/workspace.rs`.
 - **Forge workspaces** (additive; `capabilities.forgeWorkspace: true`).
   `claimNext` also receives `forgeWorkspace` and `fleet` (which modes some
   connected runtime takes), and `decideWorkspaceClaim`

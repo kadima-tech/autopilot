@@ -450,7 +450,7 @@ Connect an account once in the native app and every approved computer can use it
 
 - **Codex, Grok:** Settings → Subscription accounts → Connect account → "Sign in with …". The app runs the vendor's own browser sign-in in a throwaway folder, encrypts the fresh login with the vault key and hands it to the broker. The folder is deleted afterwards. The sign-in is deliberately **separate** from the CLI's login on this Mac: the vendors rotate refresh tokens, and two refreshers sharing one token can get the login revoked.
 - **Claude:** add a credential to a Claude profile. "Open Terminal: claude setup-token" prints a long-lived token to paste. Claude's own login is a refresh-token login, which the vault refuses.
-- **CLIs:** Settings → Computers shows "Install {harness}" for each CLI an online, approved computer is missing that has an npm package (Claude Code, Codex, OpenCode). The worker runs `npm install -g` with the npm beside its own Node, then re-registers. Install Grok from its homepage.
+- **CLIs:** Settings → Computers shows "Install {harness}" for each CLI an online, approved computer is missing that has an npm package (Claude Code, Codex, OpenCode). The worker runs `npm install -g` with the first npm on its PATH, then re-registers. Install Grok from its homepage.
 - Set the project's **How runs pay** to subscription (Project → Harnesses) for runs to use a connected Codex or Grok account.
 
 ## Credential broker

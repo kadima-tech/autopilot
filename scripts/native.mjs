@@ -21,6 +21,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { PLUGIN_BUILD_BINARY, syncPlugins } from "./plugins.mjs";
+import { workerBinary } from "./worker.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const manifest = path.join(root, "Cargo.toml");
@@ -54,8 +55,8 @@ function stopStack() {
   }
 }
 
-/** The command line scripts/dev.mjs gives this checkout's worker. */
-const workerCommand = `${path.join(root, "node_modules/tsx/dist/cli.mjs")} workers/runtime-agent/src/index.ts`;
+/** The binary scripts/dev.mjs starts as this checkout's worker. */
+const workerCommand = workerBinary;
 
 function localWorkerRunning() {
   try {

@@ -5,7 +5,9 @@
 The native Rust app in `apps/native` (`pnpm native`) is the only client. The
 TypeScript workbench and the Electron and Tauri shells have been removed. The
 API, worker and contracts remain shared, so a feature that needs new
-control-plane data adds it there and consumes it from native.
+control-plane data adds it there and consumes it from native. The worker is
+Rust (`apps/worker`, the `autopilot-worker` binary); the API is still
+TypeScript.
 
 ## Code structure: one implementation, reused
 
@@ -23,20 +25,24 @@ control-plane data adds it there and consumes it from native.
   plugin's client half (`apps/native/plugins/linear`, `.../github`),
   contributed into the Projects view's `integrations` slot; the Projects
   crate names no tracker. What connection panels share is in
-  `autopilot_kit::tracker_panel`. `apps/api` and `workers` never import from
-  `plugins/`: they reach a tracker or forge through its registry
+  `autopilot_kit::tracker_panel`. `apps/api` never imports from
+  `plugins/`: it reaches a tracker or forge through its registry
   (`apps/api/src/domain/trackers.ts`, `apps/api/src/domain/providers`), and
   never branch on a tracker's or forge's name. A plugin may import from
   `apps/api`. Tests that need a tracker or forge in effect call
   `startBuiltinPlugins`.
-- Harnesses live in `plugins/harness-*`, one folder per harness: `definition.ts`
-  (data), `module.ts` and `adapter.ts` (the worker's code), `server.ts` and
-  `worker.ts` (what registers them). Shared code never names a harness; it
-  reads the registry (`HARNESS_DEFINITIONS` and the functions beside it in
-  `packages/contracts/src/harnesses`, `workerHarness` on the worker). A
-  harness plugin imports the worker's helpers but never another harness
-  plugin. Tests get the built-in harnesses from the preload each package's
-  `test` script names.
+- Harnesses are plugins, in two halves. `plugins/harness-*` holds the
+  harness's declaration as data (`definition.json`, typed by `definition.ts`)
+  and `server.ts`, which registers it on the control plane. Its worker half
+  is a Rust crate, `apps/worker/plugins/harness-*`, that implements
+  `WorkerHarness` from `apps/worker/kit` (`autopilot-worker-kit`) and
+  `include_str!`s the same `definition.json`; the worker lists the crates in
+  `apps/worker/src/registry.rs`. Shared code never names a harness; it reads
+  the registry (`HARNESS_DEFINITIONS` and the functions beside it in
+  `packages/contracts/src/harnesses`, `registry::harness` in the worker). A
+  harness crate uses the kit but never another harness crate; anything two
+  of them need moves to the kit. Tests get the built-in harnesses from the
+  preload each package's `test` script names.
 - A view in `apps/native` is a plugin contribution. The host window knows no
   view by type: do not add a per-view field, match or call to it. Views reach
   each other through intents. See `docs/architecture/06-plugin-architecture.md`.
@@ -51,7 +57,7 @@ control-plane data adds it there and consumes it from native.
 
 `packages/contracts` (TypeScript) and `crates/contracts` (Rust,
 `autopilot-contracts`) are the same contract in two languages until the API
-and the worker move to Rust; then the TypeScript package goes. Rust code uses
+moves to Rust (the worker already has); then the TypeScript package goes. Rust code uses
 the crate, never a copy of a contract type or rule.
 
 - A change to a contract changes both in the same commit. TypeScript is the
@@ -111,6 +117,10 @@ version:
   the UI components. Never claim a screenshot is infeasible without trying
   this; if it truly fails, give the real error to `autopilot image unavailable`.
   Details: `docs/architecture/03-native-surfaces.md`.
+- Worker (Rust): `pnpm worker:test`, `pnpm worker:clippy`; `pnpm harnesses`
+  shows what the worker detects on this machine. `pnpm dev` builds the worker
+  before it starts it. What the native app and the worker both need from the
+  OS (secure store, machine id) is in `crates/platform`.
 - Contracts (Rust): `pnpm contracts:test`, `pnpm contracts:clippy`; after a
   contract change, `pnpm --filter @autopilot/contracts fixtures`
 - Every Rust crate is in the root Cargo workspace (`Cargo.toml`); build output

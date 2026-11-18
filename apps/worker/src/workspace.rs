@@ -1,0 +1,765 @@
+//! Leases with the `git` workspace transport.
+//!
+//! The worker does not share the control plane's disk, so it keeps its own
+//! clones and scratch directories. The repository comes from its forge
+//! (`lease.git.forge`); only the workstream's own commits move over the
+//! control plane's smart-HTTP endpoint.
+//!
+//! ```text
+//! repos/<repoId>.git                    bare cache, one per repository
+//! worktrees/<workstreamId>/home         the workstream's worktree (stable, so sessions resume)
+//! scratch/<surface>/<chatId>/<turnId>   planning, breakout and design turns
+//! ```
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::path::{Path, PathBuf};
+
+use anyhow::bail;
+use autopilot_contracts::design_review::DesignHandoffReference;
+use autopilot_contracts::git_access::{forge_git_access_env, ForgeGitAccess};
+use autopilot_contracts::tools::LeaseToolGrant;
+use autopilot_contracts::worker::AgentToolAccess;
+use autopilot_contracts::worker_protocol::{LeaseGit, LeaseGitForge, LeaseGitForgeWorkspace, LeaseGitMirror, WorkspaceDiffStat, MAX_REPORTED_CHANGED_PATHS};
+use autopilot_worker_kit::command::CommandError;
+use autopilot_worker_kit::git::{commit_worktree_changes, git, git_with_env, normalize, resolve};
+use autopilot_worker_kit::homes::remove_path;
+
+#[derive(Clone)]
+pub struct GitTransport {
+    pub data_dir: PathBuf,
+    /// The control plane's HTTP base, derived from the control URL.
+    pub control_base: String,
+}
+
+/// `ws://host:3001/api/worker` → `http://host:3001`.
+pub fn control_base_from_url(control_url: &str) -> String {
+    let (scheme, rest) = control_url.split_once("://").unwrap_or(("http", control_url));
+    let scheme = match scheme {
+        "wss" => "https",
+        "ws" => "http",
+        other => other,
+    };
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    let (host, path) = rest.split_once('/').map(|(host, path)| (host, format!("/{path}"))).unwrap_or((rest, String::new()));
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix("/api/worker").unwrap_or(path);
+    format!("{scheme}://{host}{path}").trim_end_matches('/').to_owned()
+}
+
+/// A control-plane path (`/api/...`) resolved against this worker's base.
+pub fn control_url(base: &str, value: &str) -> String {
+    if value.starts_with('/') {
+        format!("{base}{value}")
+    } else {
+        value.to_owned()
+    }
+}
+
+/// Point a control-plane URL at the address this worker uses: tool URLs are
+/// built from the control plane's own (often loopback) URL, and the path is
+/// what identifies the endpoint.
+pub fn rebase_control_url(base: &str, value: &str) -> String {
+    let Some((_, rest)) = value.split_once("://") else { return value.to_owned() };
+    let Some(slash) = rest.find('/') else { return value.to_owned() };
+    let path = &rest[slash..];
+    if !path.starts_with("/api/") {
+        return value.to_owned();
+    }
+    let path = path.split('#').next().unwrap_or(path);
+    format!("{base}{path}")
+}
+
+pub fn rebase_tools(base: &str, tools: Option<AgentToolAccess>) -> Option<AgentToolAccess> {
+    let mut tools = tools?;
+    let rebase = |value: &mut Option<String>| {
+        if let Some(url) = value.as_mut().filter(|url| !url.is_empty()) {
+            *url = rebase_control_url(base, url);
+        }
+    };
+    rebase(&mut tools.open_change_url);
+    rebase(&mut tools.planning_url);
+    rebase(&mut tools.memory_url);
+    rebase(&mut tools.approval_url);
+    if !tools.image_url.is_empty() {
+        tools.image_url = rebase_control_url(base, &tools.image_url);
+    }
+    Some(tools)
+}
+
+pub fn rebase_tool_grants(base: &str, grants: Vec<LeaseToolGrant>) -> Vec<LeaseToolGrant> {
+    grants.into_iter().map(|grant| LeaseToolGrant { url: rebase_control_url(base, &grant.url), ..grant }).collect()
+}
+
+fn segment(value: &str) -> String {
+    let mapped: String = value.chars().map(|ch| if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-') { ch } else { '-' }).collect();
+    let stripped = mapped.trim_start_matches('.');
+    let lead = if stripped.len() != mapped.len() { format!("_{stripped}") } else { mapped.clone() };
+    let cut: String = lead.chars().take(120).collect();
+    if cut.is_empty() {
+        "_".into()
+    } else {
+        cut
+    }
+}
+
+pub fn scratch_path(config: &GitTransport, surface: &str, chat_id: &str, turn_id: &str) -> PathBuf {
+    config.data_dir.join("scratch").join(segment(surface)).join(segment(chat_id)).join(segment(turn_id))
+}
+
+fn repo_cache_path(config: &GitTransport, repo_id: &str) -> PathBuf {
+    config.data_dir.join("repos").join(format!("{}.git", segment(repo_id)))
+}
+
+fn workstream_path(config: &GitTransport, workstream_id: &str) -> PathBuf {
+    config.data_dir.join("worktrees").join(segment(workstream_id))
+}
+
+fn auth_header(token: &str) -> String {
+    format!("Authorization: Bearer {token}")
+}
+
+async fn is_repository(dir: &Path) -> bool {
+    dir.exists() && git(dir, &["rev-parse", "--git-dir"]).await.is_ok()
+}
+
+/// Environment for a fetch from the forge: its credential, and never an interactive prompt.
+fn forge_fetch_env(access: Option<&ForgeGitAccess>) -> Vec<(String, String)> {
+    let mut env = vec![("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned())];
+    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
+        env.push(("GIT_SSH_COMMAND".into(), "ssh -o BatchMode=yes".into()));
+    }
+    if let Some(access) = access {
+        let own: Vec<(String, String)> = std::env::vars().collect();
+        env.extend(forge_git_access_env(access, own.iter().map(|(k, v)| (k.as_str(), v.as_str()))));
+    }
+    env
+}
+
+/// One run at a time per repository cache: runs of the same repository that
+/// start together would otherwise each download the same base into it; the
+/// one that waits finds it fetched. The key is the cache's real path, as git
+/// reports a worktree's common directory by it.
+async fn repo_lock(repo: &Path) -> tokio::sync::OwnedMutexGuard<()> {
+    repo_lock_with(repo, &|| {}).await
+}
+
+async fn repo_lock_with(repo: &Path, on_wait: &(dyn Fn() + Sync)) -> tokio::sync::OwnedMutexGuard<()> {
+    static LOCKS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
+        std::sync::LazyLock::new(Default::default);
+    let parent = repo.parent().map(Path::to_path_buf).unwrap_or_default();
+    let _ = tokio::fs::create_dir_all(&parent).await;
+    let real = std::fs::canonicalize(&parent).unwrap_or(parent).join(repo.file_name().unwrap_or_default());
+    let lock = LOCKS.lock().unwrap_or_else(|p| p.into_inner()).entry(real).or_default().clone();
+    match lock.clone().try_lock_owned() {
+        Ok(guard) => guard,
+        Err(_) => {
+            on_wait();
+            lock.lock_owned().await
+        }
+    }
+}
+
+/// Where this runtime keeps a workstream's checkout.
+pub fn workstream_home(config: &GitTransport, workstream_id: &str) -> PathBuf {
+    workstream_path(config, workstream_id).join("home")
+}
+
+/// A fetch that can take minutes: git's progress goes to `on_progress` in
+/// words, naming the download `what`.
+async fn fetch_with_progress(repo: &Path, env: &[(String, String)], what: &str, on_progress: &(dyn Fn(&str) + Sync), args: &[String]) -> Result<String, CommandError> {
+    let mut reporter = crate::git_progress::ProgressReporter::new(what, on_progress);
+    let mut feed = |chunk: &str| reporter.feed(chunk);
+    autopilot_worker_kit::git::git_streaming(repo, env, &mut feed, args).await
+}
+
+/// A workstream checked out for a lease.
+pub struct PreparedGitWorktree {
+    pub path: PathBuf,
+    /// The repository cache the worktree belongs to.
+    pub repo: PathBuf,
+    /// Forge lease: the branch's head on the forge when it was fetched, which
+    /// the push must still find there; `None` when the forge had no such branch.
+    pub forge_head: Option<String>,
+}
+
+fn short(sha: &str) -> &str {
+    &sha[..sha.len().min(12)]
+}
+
+/// The last lines git wrote before failing; its first lines are progress.
+fn git_failure(err: &CommandError) -> String {
+    let detail = if err.output.stderr.trim().is_empty() { err.to_string() } else { err.output.stderr.clone() };
+    let lines: Vec<&str> = detail.trim().split(['\r', '\n']).filter(|l| !l.is_empty()).collect();
+    lines[lines.len().saturating_sub(2)..].join(" ")
+}
+
+async fn ensure_repo_cache(repo: &Path, origin_url: &str, origin_refspec: &str) -> anyhow::Result<()> {
+    if !is_repository(repo).await {
+        remove_path(repo).await;
+        tokio::fs::create_dir_all(repo).await?;
+        git(repo, &["init", "--quiet", "--bare"]).await?;
+    }
+    git(repo, &["config", "--replace-all", "remote.origin.url", origin_url]).await?;
+    git(repo, &["config", "--replace-all", "remote.origin.fetch", origin_refspec]).await?;
+    // Harness sandboxes may write objects and refs but not the repository root.
+    git(repo, &["config", "gc.auto", "0"]).await?;
+    git(repo, &["config", "core.repositoryformatversion", "1"]).await?;
+    git(repo, &["config", "extensions.worktreeConfig", "true"]).await?;
+    // With per-worktree config, `core.bare` must live in config.worktree.
+    let worktree_config = repo.join("config.worktree").display().to_string();
+    git(repo, &["config", "--file", &worktree_config, "core.bare", "true"]).await?;
+    let shared_config = repo.join("config").display().to_string();
+    let _ = git(repo, &["config", "--file", &shared_config, "--unset-all", "core.bare"]).await;
+    let exclude = repo.join("info").join("exclude");
+    let excluded = tokio::fs::read_to_string(&exclude).await.unwrap_or_default();
+    if !excluded.split('\n').any(|line| line == ".autopilot/") {
+        tokio::fs::create_dir_all(repo.join("info")).await?;
+        let lead = if !excluded.is_empty() && !excluded.ends_with('\n') { "\n" } else { "" };
+        tokio::fs::write(&exclude, format!("{excluded}{lead}.autopilot/\n")).await?;
+    }
+    Ok(())
+}
+
+/// Fetch a mirror lease and return the commit its worktree starts at.
+///
+/// The base branch (and nearly every object) comes from the forge; the
+/// control plane serves only the workstream's own commits. When the forge
+/// cannot be reached the base comes from the control plane's mirror, and
+/// `on_forge_fallback` is told why. The base lands as
+/// `refs/remotes/origin/<base>` and the remote maps only that namespace, so
+/// an agent's own `git fetch origin <base>` cannot replace it with an older one.
+async fn fetch_from_control_plane(
+    repo: &Path,
+    lease: &LeaseGitMirror,
+    base_branch: &str,
+    forge_access: Option<&ForgeGitAccess>,
+    on_forge_fallback: &(dyn Fn(&str) + Sync),
+    on_progress: &(dyn Fn(&str) + Sync),
+) -> anyhow::Result<String> {
+    let wants_base = !base_branch.is_empty() && base_branch != lease.branch;
+    let mut base_from_forge = false;
+    if let (Some(forge), true) = (lease.forge.as_ref(), wants_base) {
+        let refspec = format!("+refs/heads/{base_branch}:refs/remotes/origin/{base_branch}");
+        let args = ["fetch", "--progress", "--no-tags", &forge.url, &refspec].map(str::to_owned);
+        match fetch_with_progress(repo, &forge_fetch_env(forge_access), &crate::git_progress::remote_label(&forge.url), on_progress, &args).await {
+            Ok(_) => base_from_forge = true,
+            Err(err) => on_forge_fallback(&git_failure(&err)),
+        }
+    }
+    let mut refspecs = vec![format!("+refs/heads/{}:refs/remotes/origin/{}", lease.branch, lease.branch)];
+    if let (false, Some(base_ref), true) = (base_from_forge, lease.base_ref.as_ref(), wants_base) {
+        refspecs.push(format!("+{base_ref}:refs/remotes/origin/{base_branch}"));
+    }
+    let header = format!("http.extraHeader={}", auth_header(&lease.token));
+    let mut fetch: Vec<String> = ["-c", &header, "fetch", "--progress", "--no-tags", "origin"].map(str::to_owned).to_vec();
+    fetch.extend(refspecs);
+    // The arguments carry the lease token, so the error names none of them.
+    fetch_with_progress(repo, &[], "the workstream from the control plane", on_progress, &fetch).await?;
+    git(repo, &["cat-file", "-e", &format!("{}^{{commit}}", lease.head_sha)]).await?;
+    Ok(lease.head_sha.clone())
+}
+
+/// Fetch a forge lease's base and branch from the forge, and return where the
+/// worktree starts and what the forge's branch is at.
+///
+/// A branch the forge does not have starts from the base. One it has must be
+/// the commit the control plane expects or a descendant of it: anything else
+/// was rewritten elsewhere, and building on it would silently drop the
+/// workstream's history, so the run fails instead. Nothing falls back to the
+/// control plane, which has no copy of the repository.
+async fn fetch_from_forge(
+    repo: &Path,
+    lease: &LeaseGitForgeWorkspace,
+    forge_access: Option<&ForgeGitAccess>,
+    on_progress: &(dyn Fn(&str) + Sync),
+) -> anyhow::Result<(String, Option<String>)> {
+    let url = &lease.forge.url;
+    let env = forge_fetch_env(forge_access);
+    let forge = |what: String, args: Vec<String>| {
+        let env = env.clone();
+        async move { git_with_env(repo, &env, &args).await.map_err(|err| anyhow::anyhow!("Could not {what} {url}: {}", git_failure(&err))) }
+    };
+    let base = format!("refs/remotes/origin/{}", lease.base_branch);
+    let branch = format!("refs/remotes/origin/{}", lease.branch);
+    let label = crate::git_progress::remote_label(url);
+    let fetch = |from: String, to: String| {
+        let env = env.clone();
+        let label = label.clone();
+        async move {
+            let args = ["fetch", "--progress", "--no-tags", url.as_str(), &format!("+refs/heads/{from}:{to}")].map(str::to_owned);
+            fetch_with_progress(repo, &env, &label, on_progress, &args)
+                .await
+                .map_err(|err| anyhow::anyhow!("Could not fetch {from} from {url}: {}", git_failure(&err)))
+        }
+    };
+    fetch(lease.base_branch.clone(), base.clone()).await?;
+    let listed = forge(
+        format!("look up {} on", lease.branch),
+        ["ls-remote", "--heads", url.as_str(), &format!("refs/heads/{}", lease.branch)].map(str::to_owned).to_vec(),
+    )
+    .await?;
+    if listed.is_empty() {
+        if let Some(expected) = lease.expected_head.as_deref() {
+            bail!(
+                "{url} has no branch {}, but this workstream's last run left it at {}. It was deleted on the forge: restore it, or start the ticket again as a new workstream.",
+                lease.branch,
+                short(expected)
+            );
+        }
+        let _ = git(repo, &["update-ref", "-d", &branch]).await;
+        return Ok((git(repo, &["rev-parse", &format!("{base}^{{commit}}")]).await?, None));
+    }
+    fetch(lease.branch.clone(), branch.clone()).await?;
+    let forge_head = git(repo, &["rev-parse", &format!("{branch}^{{commit}}")]).await?;
+    if let Some(expected) = lease.expected_head.as_deref().filter(|expected| *expected != forge_head) {
+        if !is_ancestor(repo, expected, &forge_head).await {
+            bail!(
+                "{} on {url} is at {}, which does not contain {}, the commit this workstream's last run left there. The branch was rewritten outside Autopilot, so this run will not build on it: restore it, or start the ticket again as a new workstream.",
+                lease.branch,
+                short(&forge_head),
+                short(expected)
+            );
+        }
+    }
+    Ok((forge_head.clone(), Some(forge_head)))
+}
+
+async fn is_ancestor(cwd: &Path, ancestor: &str, descendant: &str) -> bool {
+    git(cwd, &["merge-base", "--is-ancestor", ancestor, descendant]).await.is_ok()
+}
+
+fn lease_keep(lease: &LeaseGit) -> Option<&str> {
+    match lease {
+        LeaseGit::Forge(forge) => forge.keep.as_deref(),
+        LeaseGit::Mirror(mirror) => mirror.keep.as_deref(),
+    }
+}
+
+/// The lease's forge remote, whichever mode it is in.
+pub fn lease_forge(lease: &LeaseGit) -> Option<&LeaseGitForge> {
+    match lease {
+        LeaseGit::Forge(forge) => Some(&forge.forge),
+        LeaseGit::Mirror(mirror) => mirror.forge.as_ref(),
+    }
+}
+
+/// Fetch the workstream and put its worktree on the branch, at the commit the
+/// lease starts from, clean.
+pub async fn prepare_git_worktree(
+    config: &GitTransport,
+    workstream_id: &str,
+    lease: &LeaseGit,
+    base_branch: &str,
+    forge_access: Option<&ForgeGitAccess>,
+    on_forge_fallback: &(dyn Fn(&str) + Sync),
+    on_progress: &(dyn Fn(&str) + Sync),
+) -> anyhow::Result<PreparedGitWorktree> {
+    let (repo_id, branch) = match lease {
+        LeaseGit::Forge(forge) => (&forge.repo_id, &forge.branch),
+        LeaseGit::Mirror(mirror) => (&mirror.repo_id, &mirror.branch),
+    };
+    let repo = repo_cache_path(config, repo_id);
+    let worktree = workstream_home(config, workstream_id);
+    let waiting = || {
+        let what = lease_forge(lease).map(|forge| crate::git_progress::remote_label(&forge.url)).unwrap_or_else(|| "the same repository".into());
+        on_progress(&format!("Waiting for another run's download of {what} to finish"));
+    };
+    let guard = repo_lock_with(&repo, &waiting).await;
+    let (mut start, forge_head) = match lease {
+        LeaseGit::Forge(forge) => {
+            // Mapped as a normal clone maps it, so an agent's own `git fetch origin <base>` reads the forge.
+            ensure_repo_cache(&repo, &forge.forge.url, "+refs/heads/*:refs/remotes/origin/*").await?;
+            fetch_from_forge(&repo, forge, forge_access, on_progress).await?
+        }
+        LeaseGit::Mirror(mirror) => {
+            ensure_repo_cache(&repo, &control_url(&config.control_base, &mirror.url), "+refs/remotes/origin/*:refs/remotes/origin/*").await?;
+            (fetch_from_control_plane(&repo, mirror, base_branch, forge_access, on_forge_fallback, on_progress).await?, None)
+        }
+    };
+
+    let worktree_str = worktree.display().to_string();
+    if !is_repository(&worktree).await {
+        remove_path(&worktree).await;
+        git(&repo, &["worktree", "prune"]).await?;
+        if let Some(parent) = worktree.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        git(&repo, &["worktree", "add", "--quiet", "--force", "-B", branch, &worktree_str, &start]).await?;
+    } else {
+        if let Some(keep) = lease_keep(lease) {
+            if let Some(kept) = kept_head(&worktree, branch, &start, keep).await {
+                start = kept;
+            }
+        }
+        git(&worktree, &["checkout", "--quiet", "--force", "-B", branch, &start]).await?;
+    }
+    drop(guard);
+    git(&worktree, &["reset", "--quiet", "--hard", &start]).await?;
+    // Ignored paths (the .autopilot scratch area) survive.
+    git(&worktree, &["clean", "-fd", "--quiet"]).await?;
+    match lease {
+        // A lease token left by an earlier mirror lease must not be sent to the forge.
+        LeaseGit::Forge(_) => {
+            let _ = git(&worktree, &["config", "--worktree", "--unset-all", "http.extraHeader"]).await;
+        }
+        // Per worktree, so concurrent workstreams each push with their own token.
+        LeaseGit::Mirror(mirror) => {
+            git(&worktree, &["config", "--worktree", "--replace-all", "http.extraHeader", &auth_header(&mirror.token)]).await?;
+        }
+    }
+    Ok(PreparedGitWorktree { path: worktree, repo, forge_head })
+}
+
+/// Remove the worktrees kept for archived workstreams, skipping `busy` ones.
+/// The bare repository cache stays. Returns the workstreams removed.
+pub async fn release_git_worktrees(config: &GitTransport, workstream_ids: &[String], busy: &HashSet<String>) -> Vec<String> {
+    let mut released = Vec::new();
+    for id in workstream_ids {
+        if busy.contains(id) {
+            continue;
+        }
+        let root = workstream_path(config, id);
+        if !root.exists() {
+            continue;
+        }
+        let home = root.join("home");
+        let mut repo: Option<PathBuf> = None;
+        if is_repository(&home).await {
+            repo = git(&home, &["rev-parse", "--git-common-dir"]).await.ok().filter(|c| !c.is_empty()).map(|common| resolve(&home, &common));
+        }
+        let home_str = home.display().to_string();
+        match repo.as_ref() {
+            Some(repo) => {
+                let _guard = repo_lock(repo).await;
+                // `worktree remove` and `prune` drop only this worktree's registration.
+                let _ = git(repo, &["worktree", "remove", "--force", &home_str]).await;
+                remove_path(&root).await;
+                let _ = git(repo, &["worktree", "prune"]).await;
+            }
+            None => remove_path(&root).await,
+        }
+        released.push(id.clone());
+    }
+    released
+}
+
+/// Where a retry starts after an interrupted attempt: the worktree's own
+/// HEAD, after committing its leftovers under `keep`, when that builds on
+/// `start` on the lease's branch. `None` (start from `start`) otherwise.
+async fn kept_head(worktree: &Path, branch: &str, start: &str, keep: &str) -> Option<String> {
+    if git(worktree, &["rev-parse", "--abbrev-ref", "HEAD"]).await.ok()? != branch {
+        return None;
+    }
+    let head = git(worktree, &["rev-parse", "HEAD"]).await.ok()?;
+    if !is_ancestor(worktree, start, &head).await {
+        return None;
+    }
+    if git(worktree, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).await.is_ok_and(|m| !m.is_empty()) {
+        return None;
+    }
+    if !git(worktree, &["ls-files", "--unmerged"]).await.ok()?.is_empty() {
+        return None;
+    }
+    commit_worktree_changes(worktree, keep).await.ok()?;
+    git(worktree, &["rev-parse", "HEAD"]).await.ok()
+}
+
+/// What a completion push left on the branch; the `complete` message carries it.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct GitPushReport {
+    /// The pushed commit. For a forge lease, the branch's head on the forge; absent when the branch is not there.
+    pub head_sha: Option<String>,
+    pub diff_stat: Option<WorkspaceDiffStat>,
+    pub changed_paths: Option<Vec<String>>,
+    /// Set for a forge conflict fix; `Some(None)` when git could not tell.
+    pub merges_cleanly: Option<Option<bool>>,
+}
+
+/// Push the worktree's HEAD to where the lease's commits go and report it: a
+/// mirror lease's own ref on the control plane, or the branch on the forge.
+/// With `keep_partial`, uncommitted work is committed first.
+pub async fn push_git_worktree(
+    prepared: &PreparedGitWorktree,
+    lease: &LeaseGit,
+    keep_partial: Option<&str>,
+    forge_access: Option<&ForgeGitAccess>,
+    conflict_fix: bool,
+) -> anyhow::Result<GitPushReport> {
+    let worktree = &prepared.path;
+    if let Some(subject) = keep_partial {
+        let _ = commit_worktree_changes(worktree, &autopilot_contracts::js::truncate(subject, 120)).await;
+    }
+    let head = git(worktree, &["rev-parse", "HEAD"]).await?;
+    match lease {
+        LeaseGit::Forge(forge) => push_to_forge(prepared, forge, &head, forge_access, conflict_fix).await,
+        LeaseGit::Mirror(mirror) => {
+            if head != mirror.head_sha {
+                git(worktree, &["push", "--quiet", "--force", "origin", &format!("HEAD:{}", mirror.push_ref)]).await?;
+            }
+            Ok(GitPushReport { head_sha: Some(head), ..Default::default() })
+        }
+    }
+}
+
+/// Push HEAD to the forge's branch and measure it against the base.
+///
+/// The push is leased on the head fetched at the start, so a branch that
+/// moved on the forge meanwhile is refused rather than overwritten. A branch
+/// with nothing on it is not created, and a conflict fix that still
+/// conflicts is not pushed: the control plane fails that run on `mergesCleanly`.
+async fn push_to_forge(
+    prepared: &PreparedGitWorktree,
+    lease: &LeaseGitForgeWorkspace,
+    head: &str,
+    forge_access: Option<&ForgeGitAccess>,
+    conflict_fix: bool,
+) -> anyhow::Result<GitPushReport> {
+    let worktree = &prepared.path;
+    let url = &lease.forge.url;
+    let env = forge_fetch_env(forge_access);
+    let base = format!("refs/remotes/origin/{}", lease.base_branch);
+
+    let mut merges_cleanly: Option<Option<bool>> = None;
+    if conflict_fix {
+        // The base may have moved while the agent worked; judge against where it is now.
+        let refspec = format!("+refs/heads/{}:{base}", lease.base_branch);
+        let guard = repo_lock(&prepared.repo).await;
+        let _ = git_with_env(worktree, &env, &["fetch", "--quiet", "--no-tags", url.as_str(), &refspec]).await;
+        drop(guard);
+        merges_cleanly = Some(merges_into(worktree, &base, head).await);
+    }
+
+    let mut forge_head = prepared.forge_head.clone();
+    let nothing_new = forge_head.is_none() && git(worktree, &["rev-list", "--count", &format!("{base}..{head}")]).await? == "0";
+    let mergeable = !matches!(merges_cleanly, Some(Some(false)) | Some(None));
+    if forge_head.as_deref() != Some(head) && !nothing_new && mergeable {
+        let lease_flag = format!("--force-with-lease=refs/heads/{}:{}", lease.branch, forge_head.as_deref().unwrap_or_default());
+        let target = format!("HEAD:refs/heads/{}", lease.branch);
+        if let Err(err) = git_with_env(worktree, &env, &["push", "--quiet", &lease_flag, url.as_str(), &target]).await {
+            let detail = git_failure(&err);
+            let moved = if detail.contains("stale info") {
+                " The branch moved on the forge while this run worked, so its commits were not pushed over it."
+            } else {
+                ""
+            };
+            bail!("Could not push {} to {url}: {detail}.{moved} The forge credential needs push rights to the repository.", lease.branch);
+        }
+        forge_head = Some(head.to_owned());
+    }
+
+    let numstat = git(worktree, &["diff", "--numstat", "--no-renames", &format!("{base}...{head}")]).await?;
+    let changes: Vec<Vec<&str>> = numstat.split('\n').filter(|l| !l.is_empty()).map(|line| line.split('\t').collect()).collect();
+    let total = |column: usize| changes.iter().map(|change| change.get(column).and_then(|n| n.parse::<i64>().ok()).unwrap_or(0)).sum::<i64>();
+    Ok(GitPushReport {
+        head_sha: forge_head,
+        diff_stat: Some(WorkspaceDiffStat { files: changes.len() as i64, additions: total(0), deletions: total(1) }),
+        changed_paths: Some(
+            changes.iter().map(|change| change.get(2).copied().unwrap_or_default().to_owned()).take(MAX_REPORTED_CHANGED_PATHS as usize).collect(),
+        ),
+        merges_cleanly,
+    })
+}
+
+/// Whether `base` merges into `head` without a conflict; `None` when git
+/// could not tell (an old git, a missing ref).
+async fn merges_into(worktree: &Path, base: &str, head: &str) -> Option<bool> {
+    if is_ancestor(worktree, base, head).await {
+        return Some(true);
+    }
+    match git(worktree, &["merge-tree", "--write-tree", "--quiet", base, head]).await {
+        Ok(_) => Some(true),
+        Err(err) if err.output.code == 1 && !err.output.spawn_failed && !err.output.timed_out => Some(false),
+        Err(_) => None,
+    }
+}
+
+/// Write a pinned design the control plane sent inline (its spec, and its
+/// mock when there is one), read-only, and point the reference at the copies.
+pub async fn materialise_design(worktree: &Path, design: Option<DesignHandoffReference>) -> anyhow::Result<Option<DesignHandoffReference>> {
+    let Some(mut design) = design else { return Ok(None) };
+    if let Some(path) = materialise_design_file(worktree, design.relative_path.as_deref(), design.body.as_deref()).await? {
+        design.body = None;
+        design.path = path;
+    }
+    if let Some(mut mock) = design.mock.take() {
+        if let Some(path) = materialise_design_file(worktree, mock.relative_path.as_deref(), mock.body.as_deref()).await? {
+            mock.body = None;
+            mock.path = path;
+        }
+        design.mock = Some(mock);
+    }
+    Ok(Some(design))
+}
+
+/// Write one file of a pinned design; `None` when it was not sent inline.
+async fn materialise_design_file(worktree: &Path, relative: Option<&str>, body: Option<&str>) -> anyhow::Result<Option<String>> {
+    let (Some(relative), Some(body)) = (relative.filter(|r| !r.is_empty()), body.filter(|b| !b.is_empty())) else { return Ok(None) };
+    let root = normalize(worktree);
+    let file = normalize(&worktree.join(relative));
+    if !file.starts_with(&root) || file == root {
+        bail!("the pinned design's path leaves the worktree");
+    }
+    if let Some(parent) = file.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    remove_path(&file).await;
+    tokio::fs::write(&file, body).await?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = tokio::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).await;
+    }
+    Ok(Some(file.display().to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_control_base_comes_from_the_worker_url() {
+        assert_eq!(control_base_from_url("ws://127.0.0.1:3001/api/worker"), "http://127.0.0.1:3001");
+        assert_eq!(control_base_from_url("wss://host/prefix/api/worker/?x=1"), "https://host/prefix");
+    }
+
+    #[test]
+    fn tool_urls_follow_the_address_this_worker_uses() {
+        assert_eq!(rebase_control_url("https://ctl", "http://127.0.0.1:3001/api/tools/x?y=1"), "https://ctl/api/tools/x?y=1");
+        assert_eq!(rebase_control_url("https://ctl", "https://elsewhere/hook"), "https://elsewhere/hook");
+        assert_eq!(control_url("https://ctl", "/api/git/r"), "https://ctl/api/git/r");
+    }
+
+    #[test]
+    fn path_segments_are_safe() {
+        assert_eq!(segment("ws/../x"), "ws-..-x");
+        assert_eq!(segment("..hidden"), "_hidden");
+        assert_eq!(segment(""), "_");
+    }
+
+    /// A bare repository standing in for a forge: `main` with one commit.
+    async fn forge(root: &Path) -> (PathBuf, String) {
+        let seed = root.join("seed");
+        tokio::fs::create_dir_all(&seed).await.unwrap();
+        git(&seed, &["init", "-q", "-b", "main"]).await.unwrap();
+        tokio::fs::write(seed.join("README.md"), "hello\n").await.unwrap();
+        git(&seed, &["add", "."]).await.unwrap();
+        git(&seed, &["commit", "-q", "-m", "start"]).await.unwrap();
+        let forge = root.join("forge.git");
+        git(root, &["clone", "-q", "--bare", &seed.display().to_string(), &forge.display().to_string()]).await.unwrap();
+        (forge.clone(), format!("file://{}", forge.display()))
+    }
+
+    fn forge_lease(url: &str, expected: Option<&str>) -> LeaseGit {
+        serde_json::from_value(serde_json::json!({
+            "mode": "forge", "repoId": "repo_1", "branch": "ws/feature", "baseBranch": "main",
+            "expectedHead": expected, "forge": { "url": url, "access": null }
+        }))
+        .unwrap()
+    }
+
+    async fn commit(worktree: &Path, file: &str, body: &str) {
+        tokio::fs::write(worktree.join(file), body).await.unwrap();
+        git(worktree, &["add", "-A"]).await.unwrap();
+        git(worktree, &["commit", "-q", "-m", &format!("Add {file}")]).await.unwrap();
+    }
+
+    async fn forge_head(forge: &Path) -> Option<String> {
+        git(forge, &["rev-parse", "--verify", "-q", "refs/heads/ws/feature"]).await.ok()
+    }
+
+    #[tokio::test]
+    async fn a_forge_lease_pushes_straight_to_the_forge_and_reports_the_branch() {
+        let root = tempfile::tempdir().unwrap();
+        let (forge, url) = forge(root.path()).await;
+        let config = GitTransport { data_dir: root.path().join("data"), control_base: "http://127.0.0.1:1".into() };
+        let quiet = |_: &str| {};
+        let quiet = &quiet as &(dyn Fn(&str) + Sync);
+
+        let lease = forge_lease(&url, None);
+        let idle = prepare_git_worktree(&config, "ws_1", &lease, "main", None, quiet, quiet).await.unwrap();
+        let report = push_git_worktree(&idle, &lease, None, None, false).await.unwrap();
+        assert_eq!(report.head_sha, None);
+        assert_eq!(report.diff_stat, Some(WorkspaceDiffStat { files: 0, additions: 0, deletions: 0 }));
+        assert_eq!(forge_head(&forge).await, None, "a branch with nothing on it is not created");
+
+        let prepared = prepare_git_worktree(&config, "ws_1", &lease, "main", None, quiet, quiet).await.unwrap();
+        commit(&prepared.path, "one.txt", "1\n2\n").await;
+        let report = push_git_worktree(&prepared, &lease, None, None, false).await.unwrap();
+        assert_eq!(report.head_sha, forge_head(&forge).await);
+        assert_eq!(report.diff_stat, Some(WorkspaceDiffStat { files: 1, additions: 2, deletions: 0 }));
+        assert_eq!(report.changed_paths, Some(vec!["one.txt".to_owned()]));
+        assert_eq!(report.merges_cleanly, None);
+        assert_eq!(git(&prepared.path, &["config", "remote.origin.url"]).await.unwrap(), url);
+
+        // The next run continues from the expected head.
+        let head = report.head_sha.unwrap();
+        let next = forge_lease(&url, Some(&head));
+        let again = prepare_git_worktree(&config, "ws_1", &next, "main", None, quiet, quiet).await.unwrap();
+        assert_eq!(git(&again.path, &["rev-parse", "HEAD"]).await.unwrap(), head);
+    }
+
+    #[tokio::test]
+    async fn a_rewritten_branch_is_refused_and_a_moved_one_is_not_overwritten() {
+        let root = tempfile::tempdir().unwrap();
+        let (forge, url) = forge(root.path()).await;
+        let config = GitTransport { data_dir: root.path().join("data"), control_base: "http://127.0.0.1:1".into() };
+        let quiet = |_: &str| {};
+        let quiet = &quiet as &(dyn Fn(&str) + Sync);
+        let lease = forge_lease(&url, None);
+        let prepared = prepare_git_worktree(&config, "ws_1", &lease, "main", None, quiet, quiet).await.unwrap();
+        commit(&prepared.path, "one.txt", "1\n").await;
+        let head = push_git_worktree(&prepared, &lease, None, None, false).await.unwrap().head_sha.unwrap();
+
+        // Someone pushes on top while a run works: its push is refused.
+        let next = forge_lease(&url, Some(&head));
+        let running = prepare_git_worktree(&config, "ws_1", &next, "main", None, quiet, quiet).await.unwrap();
+        let elsewhere = root.path().join("elsewhere");
+        git(root.path(), &["clone", "-q", &url, &elsewhere.display().to_string()]).await.unwrap();
+        git(&elsewhere, &["checkout", "-q", "-B", "side", &head]).await.unwrap();
+        commit(&elsewhere, "meanwhile.txt", "m\n").await;
+        git(&elsewhere, &["push", "-q", "--force", "origin", "HEAD:refs/heads/ws/feature"]).await.unwrap();
+        let moved = forge_head(&forge).await.unwrap();
+        commit(&running.path, "two.txt", "2\n").await;
+        let error = push_git_worktree(&running, &next, None, None, false).await.unwrap_err().to_string();
+        assert!(error.contains("The branch moved on the forge while this run worked"), "{error}");
+        assert_eq!(forge_head(&forge).await.unwrap(), moved);
+
+        // Someone rewrites the branch: the next run refuses to build on it.
+        let main = git(&forge, &["rev-parse", "main"]).await.unwrap();
+        git(&elsewhere, &["checkout", "-q", "-B", "rewrite", &main]).await.unwrap();
+        commit(&elsewhere, "rewrite.txt", "r\n").await;
+        git(&elsewhere, &["push", "-q", "--force", "origin", "HEAD:refs/heads/ws/feature"]).await.unwrap();
+        let refused = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, Some(&moved)), "main", None, quiet, quiet).await.err().unwrap().to_string();
+        assert!(refused.contains("which does not contain"), "{refused}");
+
+        git(&forge, &["update-ref", "-d", "refs/heads/ws/feature"]).await.unwrap();
+        let gone = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, Some(&moved)), "main", None, quiet, quiet).await.err().unwrap().to_string();
+        assert!(gone.contains("has no branch ws/feature"), "{gone}");
+    }
+
+    #[tokio::test]
+    async fn a_conflict_fix_that_still_conflicts_is_not_pushed() {
+        let root = tempfile::tempdir().unwrap();
+        let (forge, url) = forge(root.path()).await;
+        let config = GitTransport { data_dir: root.path().join("data"), control_base: "http://127.0.0.1:1".into() };
+        let quiet = |_: &str| {};
+        let quiet = &quiet as &(dyn Fn(&str) + Sync);
+        let lease = forge_lease(&url, None);
+        let prepared = prepare_git_worktree(&config, "ws_1", &lease, "main", None, quiet, quiet).await.unwrap();
+        commit(&prepared.path, "README.md", "ours\n").await;
+        let head = push_git_worktree(&prepared, &lease, None, None, false).await.unwrap().head_sha.unwrap();
+        // The base changes the same line.
+        let elsewhere = root.path().join("elsewhere");
+        git(root.path(), &["clone", "-q", &url, &elsewhere.display().to_string()]).await.unwrap();
+        commit(&elsewhere, "README.md", "theirs\n").await;
+        git(&elsewhere, &["push", "-q", "origin", "HEAD:refs/heads/main"]).await.unwrap();
+
+        let fix = forge_lease(&url, Some(&head));
+        let running = prepare_git_worktree(&config, "ws_1", &fix, "main", None, quiet, quiet).await.unwrap();
+        commit(&running.path, "notes.txt", "tried\n").await;
+        let report = push_git_worktree(&running, &fix, None, None, true).await.unwrap();
+        assert_eq!(report.merges_cleanly, Some(Some(false)));
+        assert_eq!(forge_head(&forge).await.unwrap(), head, "a branch that still conflicts is not pushed");
+    }
+}

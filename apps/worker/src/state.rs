@@ -1,0 +1,95 @@
+//! What the connection, the lease runners and the rescans share.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Mutex;
+
+use serde_json::Value;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use crate::config::Config;
+use crate::identity::RuntimeIdentity;
+use crate::sleep_guard::SleepGuard;
+use crate::workspace::GitTransport;
+
+/// The vault key unwrapped from the last `hello.ok`, for this connection only.
+#[derive(Default)]
+pub struct VaultKey {
+    pub key: Option<String>,
+    /// Why the last unwrap failed, for an actionable lease error.
+    pub error: Option<String>,
+}
+
+pub struct ActiveRun {
+    pub cancel: CancellationToken,
+    /// Set by a steering `cancel`: the turn's unfinished work is kept.
+    pub keep_work: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub workstream_id: String,
+}
+
+pub struct Shared {
+    pub config: Config,
+    pub identity: RuntimeIdentity,
+    pub name: String,
+    pub machine_id: Option<String>,
+    pub git: GitTransport,
+    /// What the connected control plane speaks; a run that outlives a
+    /// reconnect follows the new one.
+    pub protocol: AtomicI64,
+    pub vault: Mutex<VaultKey>,
+    pub active: Mutex<HashMap<String, ActiveRun>>,
+    pub sleep: SleepGuard,
+    /// The (possibly encrypted) workspace checkouts live in; taken on revocation.
+    pub workspace: Mutex<Option<crate::workspace_vault::OpenWorkspace>>,
+    /// The configured accounts whose allowance this runtime reads.
+    pub usage: crate::profile_usage::ProfileUsage,
+    outbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
+}
+
+impl Shared {
+    pub fn new(config: Config, identity: RuntimeIdentity, name: String, machine_id: Option<String>, git: GitTransport) -> Self {
+        Self {
+            config,
+            identity,
+            name,
+            machine_id,
+            git,
+            protocol: AtomicI64::new(1),
+            vault: Mutex::default(),
+            active: Mutex::default(),
+            sleep: SleepGuard::default(),
+            workspace: Mutex::default(),
+            usage: Default::default(),
+            outbox: Mutex::default(),
+        }
+    }
+
+    pub fn protocol(&self) -> i64 {
+        self.protocol.load(Ordering::Relaxed)
+    }
+
+    /// Send on the current connection; dropped while disconnected, as the
+    /// TypeScript worker did.
+    pub fn send(&self, message: Value) {
+        if let Some(outbox) = self.outbox.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            let _ = outbox.send(message.to_string());
+        }
+    }
+
+    pub fn connected(&self) -> bool {
+        self.outbox.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|outbox| !outbox.is_closed())
+    }
+
+    pub fn set_outbox(&self, outbox: Option<mpsc::UnboundedSender<String>>) {
+        *self.outbox.lock().unwrap_or_else(|p| p.into_inner()) = outbox;
+    }
+
+    pub fn log(&self, message: &str) {
+        println!("[runtime] {message}");
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.active.lock().unwrap_or_else(|p| p.into_inner()).len()
+    }
+}

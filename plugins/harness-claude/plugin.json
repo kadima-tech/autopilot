@@ -13,9 +13,5 @@
   "server": {
     "entry": "server.ts",
     "api": 1
-  },
-  "worker": {
-    "entry": "worker.ts",
-    "api": 1
   }
 }

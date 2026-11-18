@@ -88,7 +88,6 @@ test("shared code names no harness: only its own plugin does", () => {
     "packages/contracts/src",
     "packages/plugin-api/src",
     "apps/api/src",
-    "workers/runtime-agent/src",
     ":!*.test.ts",
     ":!packages/contracts/src/fixtures/**",
     // Demo seed data for a fresh install, not harness logic.
@@ -100,19 +99,18 @@ test("shared code names no harness: only its own plugin does", () => {
 test("a harness plugin names no other harness", () => {
   const ids = drivenIds();
   for (const id of ids) {
-    const out = grepSource(quoted(ids.filter((other) => other !== id)), [`plugins/harness-${id}`, ":!*.test.ts"]);
+    const out = grepSource(quoted(ids.filter((other) => other !== id)), [`plugins/harness-${id}`, `apps/worker/plugins/harness-${id}`, ":!*.test.ts"]);
     assert.equal(out, "", `plugins/harness-${id} names another harness:\n${out}`);
   }
   const others = grepSource(quoted(ids), ["plugins", ":!plugins/harness-*/**", ":!*.test.ts"]);
   assert.equal(others, "", `harness ids in a plugin that is not a harness:\n${others}`);
 });
 
-test("the native app names no harness outside its tests", () => {
+/** Rust lines under `paths` that match `pattern`, above each file's `#[cfg(test)]` (Rust tests share the file). */
+function rustCodeMatches(pattern: string, paths: string[]): string[] {
   const root = path.resolve(import.meta.dirname, "../../..");
-  const out = grepSource(`"(${drivenIds().join("|")})"`, ["apps/native/shared/src", "apps/native/engineering/src", "apps/native/ui/src", "apps/native/chat/src", "apps/native/plugin/src", "apps/native/kit/src", "apps/native/plugins"]);
-  // Rust tests live in the same file below `#[cfg(test)]`; only code above it counts.
   const testStart = new Map<string, number>();
-  const offending = out
+  return grepSource(pattern, paths)
     .split("\n")
     .filter(Boolean)
     .filter((line) => {
@@ -124,5 +122,14 @@ test("the native app names no harness outside its tests", () => {
       }
       return Number(lineNo) < testStart.get(file!)!;
     });
+}
+
+test("the native app names no harness outside its tests", () => {
+  const offending = rustCodeMatches(`"(${drivenIds().join("|")})"`, ["apps/native/shared/src", "apps/native/engineering/src", "apps/native/ui/src", "apps/native/chat/src", "apps/native/plugin/src", "apps/native/kit/src", "apps/native/plugins"]);
   assert.deepEqual(offending, [], "native code reads harnesses from their served definitions");
+});
+
+test("the worker names no harness outside its harness plugins", () => {
+  const offending = rustCodeMatches(`"(${drivenIds().join("|")})"`, ["apps/worker/src", "apps/worker/kit/src"]);
+  assert.deepEqual(offending, [], "the worker's shared code reaches harnesses through their plugins");
 });
