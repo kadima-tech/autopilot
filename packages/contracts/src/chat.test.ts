@@ -4,13 +4,17 @@ import test from "node:test";
 import {
   chatEntriesFromDesign,
   chatEntriesFromDesignEvents,
+  chatEntriesFromEvents,
   chatEntriesFromPlanning,
   chatEntriesFromWorkstreamEvents,
   formatElapsed,
+  toolCallView,
+  workstreamProjection,
   type ChatEntry,
+  type ToolCallView,
 } from "./chat";
 import { designQuestionsText, type DesignReviewView, type DesignVersionView } from "./design-review";
-import type { StoredEvent } from "./index";
+import { capEventPayload, EVENT_TEXT_LIMITS, parseEvent, type StoredEvent } from "./index";
 import type { NoteRefinementSession, PlanningAction, PlanningBreakout, PlanningEvent } from "./planning";
 
 /*
@@ -184,6 +188,7 @@ test("planning entries follow the PM transcript order with refinements in place"
   const entries = chatEntriesFromPlanning(planningEvents, planningDetail);
   assert.deepEqual(entries.map((entry) => entry.key), [
     "event-1",
+    "activity:turn_1:3",
     "event-4",
     "event-5-act_1",
     "refinement-ref_unanchored",
@@ -194,12 +199,13 @@ test("planning entries follow the PM transcript order with refinements in place"
     "event-12",
     "action-act_loose",
   ]);
-  assert.deepEqual(entries.map((entry) => entry.widget?.type ?? entry.role), [
-    "user",
+  assert.deepEqual(entries.map((entry) => entry.widget?.type ?? entry.kind), [
+    "text",
+    "activity",
     "planning.focus",
     "planning.action",
     "planning.refinement",
-    "agent",
+    "text",
     "planning.breakout",
     "planning.breakout",
     "planning.refinement",
@@ -330,10 +336,115 @@ test("the planning transcript shows each turn's latest agent message once the fu
   const entries = chatEntriesFromPlanning(stream, planningDetail);
   assert.deepEqual(entries.filter((entry) => entry.eventType === "agent.message").map((entry) => entry.text), ["I proposed one ticket."]);
   assert.deepEqual(
-    entries.map((entry) => entry.key),
-    chatEntriesFromPlanning(planningEvents, planningDetail).map((entry) => entry.key),
-    "the raw stream does not change what the PM transcript shows",
+    entries.filter((entry) => entry.kind !== "activity").map((entry) => entry.key),
+    chatEntriesFromPlanning(planningEvents, planningDetail).filter((entry) => entry.kind !== "activity").map((entry) => entry.key),
+    "the raw stream does not change the rest of the PM transcript",
   );
+  const bursts = entries.filter((entry) => entry.kind === "activity");
+  assert.equal(bursts.length, 1, "a superseded draft does not split the activity around it");
+  assert.deepEqual(bursts[0]!.activity!.entries.map((entry) => entry.eventType), ["tool.call", "agent.progress"]);
+});
+
+const row = (seq: number, type: string, payload: Record<string, unknown>, second: number, turnId: string | null = "t1") => ({
+  seq,
+  type,
+  payload,
+  turnId,
+  createdAt: new Date(Date.UTC(2026, 10, 11, 10, 0, second)).toISOString(),
+});
+const noDetail = { actions: [], refinements: [], breakout: null, breakouts: [] };
+const toolData = (entry: ChatEntry) => entry.widget!.data as ToolCallView;
+
+test("a call and its result fold into one entry that carries the command, output, duration and exit code", () => {
+  const entries = chatEntriesFromEvents(workstreamProjection, [
+    row(1, "tool.call", { name: "Bash", callId: "c1", phase: "started", args: { command: "ls -la\necho done", description: "inspect conversation widgets" } }, 0),
+    row(2, "tool.call", { name: "Bash", callId: "c1", phase: "completed", args: {}, ok: true, output: "", exitCode: 0, durationMs: 8000 }, 9),
+    row(3, "tool.call", { name: "Read", callId: "c2", phase: "started", args: { file_path: "/src/activity.rs", offset: 84, limit: 8 } }, 10),
+    row(4, "tool.call", { name: "Read", callId: "c2", phase: "completed", output: "    84→fn a()", range: { start: 84, end: 91 } }, 12),
+    row(5, "tool.call", { name: "Write", callId: "c3", phase: "started", args: { file_path: "conversation-preview.html" } }, 13),
+    row(6, "tool.call", { name: "Write", callId: "c3", phase: "completed", edit: { path: "conversation-preview.html", additions: 2, deletions: 1, diff: "@@\n-a\n+b\n+c" } }, 13),
+    row(7, "tool.call", { name: "Read", callId: "c4", phase: "started", args: { file_path: "composer.rs" } }, 14),
+  ], { live: true });
+  const activity = entries[0]!.activity!;
+  assert.equal(activity.events, 4, "a call and its result count once");
+  assert.deepEqual(activity.entries.map((entry) => entry.seq), [1, 3, 5, 7], "each call stays where it started");
+  const [bash, read, write, pending] = activity.entries.map(toolData);
+  assert.deepEqual(bash, {
+    name: "Bash",
+    ok: true,
+    status: "completed",
+    content: "recorded",
+    callId: "c1",
+    durationMs: 8000,
+    exitCode: 0,
+    intent: "inspect conversation widgets",
+    args: { command: "ls -la\necho done", description: "inspect conversation widgets" },
+    command: "ls -la\necho done",
+    output: "",
+  });
+  assert.deepEqual([read!.intent, read!.range, read!.durationMs, read!.output], ["activity.rs", { start: 84, end: 91 }, 2000, "    84→fn a()"]);
+  assert.deepEqual(write!.edit, { path: "conversation-preview.html", additions: 2, deletions: 1, diff: "@@\n-a\n+b\n+c" });
+  assert.deepEqual([pending!.status, pending!.content], ["started", "missing"]);
+});
+
+test("a tool call stored before pairing still parses and projects, its empty output not taken for a result", () => {
+  const old = parseEvent({ type: "tool.call", payload: { runId: "r1", name: "Read", args: { file_path: "composer.rs" } } });
+  assert.deepEqual(old.payload, { runId: "r1", name: "Read", args: { file_path: "composer.rs" }, ok: true, output: "" });
+  const entries = chatEntriesFromEvents(workstreamProjection, [
+    row(1, "tool.call", old.payload as Record<string, unknown>, 0),
+    row(2, "tool.call", { name: "shell", args: { command: "ls" }, ok: false, output: "boom" }, 1),
+  ]);
+  const [read, shell] = entries[0]!.activity!.entries.map(toolData);
+  assert.deepEqual([read!.status, read!.content, read!.intent, read!.durationMs], ["completed", "missing", "composer.rs", undefined]);
+  assert.deepEqual([shell!.ok, shell!.content, shell!.output, shell!.command], [false, "recorded", "boom", "ls"]);
+});
+
+test("PM and breakout chats show activity with the tool's name, duration and outcome but never its arguments or output", () => {
+  const entries = chatEntriesFromPlanning([
+    row(1, "user.message", { text: "Plan" }, 0),
+    row(2, "agent.progress", { message: "Reviewing project context" }, 1),
+    row(3, "tool.call", { name: "Bash", callId: "c1", phase: "started", args: { command: "cat .env", description: "read secrets" } }, 2),
+    row(4, "agent.thinking", { text: "private reasoning" }, 3),
+    row(5, "tool.call", { name: "Bash", callId: "c1", phase: "completed", ok: false, output: "TOKEN=hunter2", exitCode: 1, range: { start: 1, end: 2 }, edit: { path: ".env", additions: 1, deletions: 0, diff: "+x" } }, 4),
+  ], noDetail, { live: true });
+  assert.deepEqual(entries.map((entry) => entry.kind), ["text", "activity"]);
+  const activity = entries[1]!.activity!;
+  assert.equal(activity.live, true);
+  assert.equal(activity.label, "Failed Bash · 1 lines");
+  assert.deepEqual(activity.entries.map((entry) => entry.widget!.data), [
+    { message: "Reviewing project context" },
+    { name: "Bash", ok: false, status: "completed", content: "withheld", callId: "c1", durationMs: 2000, exitCode: 1 },
+  ]);
+  assert.doesNotMatch(JSON.stringify(entries), /hunter2|cat \.env|read secrets|private reasoning/);
+  assert.deepEqual(
+    toolCallView({ name: "Bash", args: { command: "x" }, output: "y", range: { start: 1, end: 2 }, edit: { path: "a" } }, "intent"),
+    { name: "Bash", ok: true, status: "completed", content: "withheld" },
+  );
+});
+
+test("a design chat folds the same activity as a workstream", () => {
+  const entries = chatEntriesFromDesignEvents(review, [
+    row(1, "tool.call", { name: "Read", args: { file_path: "a.css" }, output: "x" }, 0, "exec_1"),
+    row(2, "file.changed", { path: "a.css", additions: 1, deletions: 0 }, 1, "exec_1"),
+    row(3, "turn.status", { status: "completed" }, 5, "exec_1"),
+  ], { latestPage: false });
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0]!.activity!.summary, "2 actions · 1 file");
+  assert.equal(entries[0]!.activity!.duration, "5s", "the turn's end still closes the burst");
+});
+
+test("a tool call's output and diff are capped, keeping both ends; small calls are untouched", () => {
+  const small = { name: "Bash", output: "ok", edit: { path: "a", additions: 1, deletions: 0, diff: "+a" } };
+  assert.equal(capEventPayload("tool.call", small), small);
+  const limit = EVENT_TEXT_LIMITS["tool.call"]!.output!;
+  const long = `start${"x".repeat(limit)}end`;
+  const capped = capEventPayload("tool.call", { name: "Bash", output: long, edit: { path: "a", additions: 1, deletions: 0, diff: long } });
+  const edit = capped.edit as { path: string; diff: string };
+  for (const text of [capped.output as string, edit.diff]) {
+    assert.ok(text.length < long.length + 40 && text.startsWith("start") && text.endsWith("end"));
+    assert.match(text, /characters truncated/);
+  }
+  assert.equal(edit.path, "a");
 });
 
 test("a design message renders once, at send time, before the response that answers it", () => {

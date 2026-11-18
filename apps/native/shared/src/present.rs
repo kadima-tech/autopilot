@@ -3,7 +3,7 @@
 //! These mirror the former workbench wording (WorkstreamList, DetailPane,
 //! DiffView) so a screen reads the same as the implementation it replaced.
 
-use crate::api::{StoredEvent, Workstream};
+use crate::api::Workstream;
 
 mod credentials;
 mod machines;
@@ -19,9 +19,8 @@ pub use credentials::{
     CredentialProfile, RuntimeVaultState,
 };
 pub use machines::{
-    harness_rows, harness_tone, login_command, runtime_approval_detail, runtime_approval_tone,
-    runtime_detail, runtime_fingerprint, runtime_key_changed_notice, runtimes_online, shell_quote,
-    HarnessRow,
+    harness_tone, login_command, runtime_approval_detail, runtime_approval_tone,
+    runtime_fingerprint, runtime_key_changed_notice, runtimes_online, shell_quote,
 };
 pub use open_projects::{close_guard, tab_layout, CloseGuard, OpenProjects, SwitcherItem};
 pub use projects::{filter_projects, organizations, project_filter, ProjectFilters, ProjectScope};
@@ -284,20 +283,6 @@ pub fn short(text: &str, max: usize) -> String {
     cut
 }
 
-/// Merge fetched history with live events for one workstream: newest copy per
-/// seq wins, ordered by seq (same rule as the web `mergeWorkstreamEvents`).
-pub fn merge_events(
-    current: &mut Vec<StoredEvent>,
-    incoming: impl IntoIterator<Item = StoredEvent>,
-) {
-    let mut by_seq: std::collections::BTreeMap<i64, StoredEvent> =
-        current.drain(..).map(|event| (event.seq, event)).collect();
-    for event in incoming {
-        by_seq.insert(event.seq, event);
-    }
-    current.extend(by_seq.into_values());
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffLineKind {
     FileHeader,
@@ -463,15 +448,6 @@ mod tests {
     }
 
     use super::*;
-    use serde_json::json;
-
-    fn event(seq: i64, kind: &str, payload: serde_json::Value) -> StoredEvent {
-        serde_json::from_value(json!({
-            "seq": seq, "workstreamId": "ws", "type": kind, "payload": payload,
-            "createdAt": "2026-03-04T09:05:00.000Z"
-        }))
-        .expect("event")
-    }
 
     #[test]
     fn parses_iso_timestamps() {
@@ -568,29 +544,6 @@ mod tests {
     fn local_offset_is_a_real_zone_offset() {
         let offset = local_offset_seconds(0);
         assert!(offset.abs() <= 14 * 3600, "{offset}");
-    }
-
-    #[test]
-    fn merging_keeps_one_copy_per_seq_in_order() {
-        let mut current = vec![
-            event(3, "run.started", json!({})),
-            event(1, "run.queued", json!({})),
-        ];
-        merge_events(
-            &mut current,
-            vec![
-                event(2, "run.leased", json!({})),
-                event(3, "run.failed", json!({})),
-            ],
-        );
-        let seqs: Vec<_> = current
-            .iter()
-            .map(|event| (event.seq, event.kind.as_str()))
-            .collect();
-        assert_eq!(
-            seqs,
-            vec![(1, "run.queued"), (2, "run.leased"), (3, "run.failed")]
-        );
     }
 
     #[test]

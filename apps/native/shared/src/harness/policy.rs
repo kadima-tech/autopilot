@@ -26,6 +26,11 @@ pub struct HarnessPolicy {
 /// `AUTO_APPROVE_TOOLS_KEY` from the contracts.
 pub use autopilot_contracts::tool_approval::AUTO_APPROVE_TOOLS_KEY;
 
+/// The tool-approval choice a composer offers, off then on.
+pub const TOOL_APPROVAL_LABELS: [&str; 2] = ["Ask before tools", "Auto-approve tools"];
+pub const TOOL_APPROVAL_HINT: &str =
+    "Whether agents in this project run tool calls without asking you first";
+
 impl Default for HarnessPolicy {
     fn default() -> Self {
         Self::read(&Map::new())

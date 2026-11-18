@@ -11,6 +11,7 @@ use autopilot_worker_kit::git::finalize_run;
 use autopilot_worker_kit::harness::{definitions_from_json, harness_config_env};
 use autopilot_worker_kit::homes::session_home;
 use autopilot_worker_kit::loose::{read_loose, Loose, LooseShape};
+use autopilot_worker_kit::tool_calls::ToolCalls;
 use autopilot_worker_kit::models::{
     clean_lines, cli_model_catalog, dedupe, default_model_line, from_id, is_bullet, is_list_heading, model_id_str, strip_bullet, ModelProbe,
 };
@@ -77,16 +78,19 @@ const SHAPE: LooseShape = LooseShape {
     reasoning: &["/text", "/content", "/message/text"],
     text: &["/text", "/content", "/message/text"],
     tool_trigger: &["/tool"],
-    tool_name: &["/tool", "/name"],
-    tool_args: &["/arguments", "/input"],
-    tool_output: &["/output"],
 };
 
-#[derive(Default)]
-struct Stream {
-    last_text: String,
-    last_error: String,
-    tool_calls: usize,
+/// What the stream gathered for the run.
+pub(crate) struct Stream {
+    pub last_text: String,
+    pub last_error: String,
+    pub tools: ToolCalls,
+}
+
+impl Stream {
+    pub(crate) fn new(tools: ToolCalls) -> Self {
+        Self { last_text: String::new(), last_error: String::new(), tools }
+    }
 }
 
 /// Print mode writes the answer as text rather than a JSON stream, so unknown
@@ -119,8 +123,22 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let env = merged(merged(process_env(), agent_tool_env(ctx).await?), [("NO_COLOR", "1"), ("CI", "1")]);
 
     ctx.step(format!("Starting Antigravity ({mode}, effort {effort})"), 1, 3);
-    let mut stream = Stream::default();
-    let mut on_line = |line: &str| {
+    let mut stream = Stream::new(ToolCalls::new());
+    let mut on_line = |line: &str| handle_line(ctx, &mut stream, line);
+    let result = run_harness(
+        ctx,
+        HarnessRun { binary, args, cwd: ctx.worktree.clone(), env, idle: None, max: None, on_line: &mut on_line, on_stderr: None },
+    )
+    .await?;
+    if result.code != 0 {
+        anyhow::bail!(fail_message(&result, "agy", &stream.last_error));
+    }
+    finalize_run(ctx, &stream.last_text, stream.tools.count, "Antigravity finished without file changes.").await
+}
+
+/// Maps one `agy -p` output line to events: plain text, or a JSON event.
+pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str) {
+    {
         let Ok(event) = serde_json::from_str::<Value>(line) else {
             let text = line.trim();
             if !text.is_empty() {
@@ -139,27 +157,35 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
                 stream.last_text = text.clone();
                 ctx.emit("agent.message", json!({ "text": text }));
             }
-            Loose::Tool { name, args, ok, output } => {
-                stream.tool_calls += 1;
-                ctx.emit("tool.call", json!({ "name": name, "args": args, "ok": ok, "output": output }));
-            }
+            Loose::Tool => stream.tools.observe(ctx, &event),
             Loose::Other => {}
         }
-    };
-    let result = run_harness(
-        ctx,
-        HarnessRun { binary, args, cwd: ctx.worktree.clone(), env, idle: None, max: None, on_line: &mut on_line, on_stderr: None },
-    )
-    .await?;
-    if result.code != 0 {
-        anyhow::bail!(fail_message(&result, "agy", &stream.last_error));
     }
-    finalize_run(ctx, &stream.last_text, stream.tool_calls, "Antigravity finished without file changes.").await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_lines_and_json_tool_lines_are_both_read() {
+        use std::sync::Arc;
+        let sink = Arc::new(autopilot_worker_kit::testing::Recorded::default());
+        let ctx = autopilot_worker_kit::testing::context_with(std::path::Path::new("/repo"), sink.clone());
+        let mut stream = Stream::new(ToolCalls::new());
+        handle_line(&ctx, &mut stream, "Reading the repository.");
+        handle_line(&ctx, &mut stream, &json!({ "type": "tool_call", "tool": "shell", "input": { "command": "ls" } }).to_string());
+        handle_line(&ctx, &mut stream, &json!({ "type": "tool_result", "tool": "shell", "output": "a\n", "exitCode": 0, "durationMs": 30 }).to_string());
+        assert_eq!(stream.last_text, "Reading the repository.");
+        let calls: Vec<Value> = sink.events.lock().unwrap().iter().filter(|(k, _)| k == "tool.call").map(|(_, p)| Value::Object(p.clone())).collect();
+        assert_eq!(
+            calls,
+            [
+                json!({ "name": "shell", "args": { "command": "ls" }, "ok": true, "output": "" }),
+                json!({ "name": "shell", "args": {}, "ok": true, "output": "a\n", "phase": "completed", "durationMs": 30, "exitCode": 0 }),
+            ]
+        );
+    }
 
     #[test]
     fn a_bulleted_or_bare_list_is_accepted() {

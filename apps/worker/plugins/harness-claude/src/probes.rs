@@ -1,6 +1,7 @@
 //! Claude Code's account, plan usage and model list.
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ use autopilot_worker_kit::models::{dedupe, from_id, model_id, ok_catalog, parse_
 use autopilot_worker_kit::paths::{home_dir, same_path};
 use autopilot_worker_kit::usage::{allowance_of, bool_of, empty_usage, fetch_usage_json, percent, percent_window, unavailable, usage_error};
 use autopilot_worker_kit::Env;
+use regex::Regex;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -147,6 +149,30 @@ pub async fn usage(instance: &HarnessInstance) -> HarnessUsage {
     parse_claude_usage(&result.body, credentials.subscription_type.as_deref(), credentials.rate_limit_tier.as_deref())
 }
 
+/// A model's name with its version. An older Claude Code names only the
+/// family ("Opus") and keeps the version in the description or the resolved
+/// model id (`claude-haiku-4-5-20251001`).
+pub fn claude_model_label(label: &str, description: Option<&str>, resolved_model: Option<&str>) -> String {
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+(\.\d+)*").unwrap());
+    static RESOLVED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^claude-([a-z]+)((?:-\d{1,2})+)(?:-\d{8})?$").unwrap());
+    if label.chars().any(|ch| ch.is_ascii_digit()) {
+        return label.to_owned();
+    }
+    if let Some(rest) = description.and_then(|d| d.strip_prefix(&format!("{label} "))) {
+        if let Some(version) = VERSION.find(rest) {
+            return format!("{label} {}", version.as_str());
+        }
+    }
+    if let Some(caps) = resolved_model.and_then(|model| RESOLVED.captures(model)) {
+        if caps[1] == label.to_lowercase() {
+            let mut family = caps[1].to_owned();
+            family[..1].make_ascii_uppercase();
+            return format!("{family} {}", caps[2][1..].replace('-', "."));
+        }
+    }
+    label.to_owned()
+}
+
 /// The models Claude Code itself offers the signed-in account, from its
 /// `initialize` answer. `default` is the account's configured model, which
 /// the picker already offers as the harness default.
@@ -155,9 +181,14 @@ pub fn parse_cli_models(payload: &Value) -> Vec<HarnessModel> {
     let mut models = Vec::new();
     for entry in rows.iter().filter(|row| row.is_object()) {
         let Some(id) = model_id(entry.get("value")).filter(|id| id != "default") else { continue };
-        let label = model_id(entry.get("displayName")).unwrap_or_else(|| id.clone());
+        let description = model_id(entry.get("description"));
+        let label = claude_model_label(
+            &model_id(entry.get("displayName")).unwrap_or_else(|| id.clone()),
+            description.as_deref(),
+            model_id(entry.get("resolvedModel")).as_deref(),
+        );
         let mut model = from_id(&id, Some(&label));
-        if let Some(description) = model_id(entry.get("description")) {
+        if let Some(description) = description {
             model.description = Some(Some(description));
         }
         models.push(model);
@@ -181,9 +212,12 @@ pub fn parse_cached_models(payload: &Value) -> Vec<HarnessModel> {
             }
             let first = |keys: &[&str]| keys.iter().find_map(|key| row.get(*key).filter(|v| !v.is_null()));
             let Some(id) = model_id(first(&["value", "id", "model"])) else { continue };
-            let label = model_id(first(&["label", "display_name", "displayName"]));
-            let mut model = from_id(&id, Some(label.as_deref().unwrap_or(&id)));
-            if let Some(description) = model_id(row.get("description")) {
+            let description = model_id(row.get("description"));
+            let label = model_id(first(&["label", "display_name", "displayName"]))
+                .map(|label| claude_model_label(&label, description.as_deref(), Some(&id)))
+                .unwrap_or_else(|| id.clone());
+            let mut model = from_id(&id, Some(&label));
+            if let Some(description) = description {
                 model.description = Some(Some(description));
             }
             models.push(model);
@@ -397,6 +431,29 @@ mod tests {
 
     fn ok(body: Value) -> FetchJsonResult {
         FetchJsonResult { status: 200, body, retry_after: None, error: None }
+    }
+
+    #[test]
+    fn model_labels_carry_their_version() {
+        assert_eq!(claude_model_label("Opus 5.5", Some("For complex work"), Some("claude-opus-5-5")), "Opus 5.5");
+        assert_eq!(claude_model_label("Sonnet (1M context)", Some("Sonnet 4.6 with a long context"), None), "Sonnet (1M context)");
+        assert_eq!(claude_model_label("Opus", Some("Opus 4.7 · Most capable"), Some("claude-opus-5-5")), "Opus 4.7");
+        assert_eq!(claude_model_label("Haiku", Some("Haiku 4 for quick answers"), None), "Haiku 4");
+        assert_eq!(claude_model_label("Opus", Some("Most capable"), Some("claude-opus-5-5")), "Opus 5.5");
+        assert_eq!(claude_model_label("Haiku", None, Some("claude-haiku-4-5-20251001")), "Haiku 4.5");
+        assert_eq!(claude_model_label("opus", None, Some("claude-opus-5-5")), "Opus 5.5");
+        assert_eq!(claude_model_label("Opus", Some("Opusculum"), Some("claude-opus-5")), "Opus 5");
+        assert_eq!(claude_model_label("Opus", None, None), "Opus");
+        assert_eq!(claude_model_label("Opus", None, Some("claude-3-5-sonnet-20241022")), "Opus");
+        assert_eq!(claude_model_label("Best", None, Some("claude-opus-5-5")), "Best");
+        let models = parse_cli_models(&json!({ "models": [
+            { "value": "default", "resolvedModel": "claude-opus-4-7", "displayName": "Default (recommended)" },
+            { "value": "opus", "resolvedModel": "claude-opus-4-7", "displayName": "Opus", "description": "Opus 4.7 · Most capable for complex work" },
+            { "value": "sonnet", "resolvedModel": "claude-sonnet-4-6", "displayName": "Sonnet", "description": "Best for everyday tasks" },
+            { "value": "haiku", "resolvedModel": "claude-haiku-4-5-20251001" }
+        ] }));
+        let labels: Vec<&str> = models.iter().map(|m| m.label.as_str()).collect();
+        assert_eq!(labels, ["Opus 4.7", "Sonnet 4.6", "Haiku 4.5"]);
     }
 
     #[test]

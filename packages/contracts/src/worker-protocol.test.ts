@@ -22,11 +22,11 @@ test("a conflict-fix run adds its rules right after the worktree rules", () => {
   assert.deepEqual(leaseChat("design", { conflictFix: true }).promptParts, ["role.design"]);
 });
 
-test("a breakout is not granted plan or refine; the PM is", () => {
+test("a breakout can refine a session it holds but not plan or configure; the PM can do both", () => {
   const tools = { openChangeUrl: null, imageUrl: "", planningUrl: "http://api/planning/tools" };
   const ids = (surface: "planning" | "breakout") => leaseChat(surface, { tools }).toolGrants.map((grant) => grant.id);
   assert.deepEqual(ids("planning"), ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config"]);
-  assert.deepEqual(ids("breakout"), ["planning.context", "planning.focus", "planning.action", "planning.note"]);
+  assert.deepEqual(ids("breakout"), ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note"]);
   assert.equal(leaseChat("planning", { tools }).contextFile?.file, "project-context.txt");
 });
 
@@ -69,6 +69,12 @@ test("lease messages of both protocols read back to one kind and surface", () =>
   assert.deepEqual(readLeaseMessage({ type: "planning.event" }), { kind: "event", surface: "planning", protocol: 1 });
   assert.deepEqual(readLeaseMessage({ type: "design.complete" }), { kind: "complete", surface: "design", protocol: 1 });
   assert.deepEqual(readLeaseMessage({ type: "complete", surface: "design" }), { kind: "complete", surface: "design", protocol: 2 });
+  // A completion reads the same with or without what a forge workspace reports.
+  const completion = { type: "complete", surface: "workstream", runId: "r", leaseId: "l", epoch: 1, status: "completed", headSha: "abc" };
+  const read = { kind: "complete", surface: "workstream", protocol: 2 };
+  assert.deepEqual(readLeaseMessage(completion), read);
+  const reported = { ...completion, diffStat: { files: 1, additions: 2, deletions: 0 }, changedPaths: ["a.ts"], mergesCleanly: null };
+  assert.deepEqual(readLeaseMessage(reported), read);
   assert.deepEqual(readLeaseMessage({ type: "event", surface: "nope" }), { kind: "event", surface: null, protocol: 2 });
   assert.equal(readLeaseMessage({ type: "hello" }), null);
   assert.equal(readLeaseMessage({ type: "planning.hello" }), null);

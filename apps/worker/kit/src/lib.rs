@@ -27,7 +27,9 @@ pub mod profile;
 pub mod run;
 pub mod sandbox;
 pub mod testing;
+pub mod tool_calls;
 pub mod tools;
+pub mod tree;
 pub mod usage;
 pub mod usage_events;
 

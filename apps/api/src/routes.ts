@@ -19,6 +19,7 @@ import { listProjectNoteViews } from "./domain/project-notes";
 import { loadUsageReport } from "./domain/usage";
 import { getProjectNoteViewWithTransfers } from "./domain/note-transfer";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
+import { workstreamTaskSnapshot } from "./domain/run-task-snapshot";
 import type { NoteCaptureService } from "./domain/note-capture";
 import type { WorkerHub } from "./domain/worker-hub";
 import { approveRuntime, rejectRuntime, removeRuntime, setRuntimeLimit } from "./domain/runtime-identity";
@@ -44,7 +45,8 @@ import { registerRoutingRoutes } from "./routing-routes";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
-import { detectProviders } from "./domain/providers";
+import { comparisonDiff, forgeTerminalMessage } from "./domain/forge-workspace";
+import { detectProviders, providerForRemote } from "./domain/providers";
 import {
   listHarnessViews,
   listProjectViews,
@@ -676,6 +678,17 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   /**
+   * The ticket the workstream's latest run started from, read-only, with
+   * whether the live ticket has changed since.
+   */
+  app.get("/api/workstreams/:id/task-snapshot", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    if (!(await db.one(`select 1 from workstreams where id = $1`, [req.params.id]))) {
+      return reply.code(404).send({ error: "not found" });
+    }
+    return { ok: true, ...(await workstreamTaskSnapshot(db, req.params.id)) };
+  });
+
+  /**
    * Live change-request state. Mergeability is provider state, not event state,
    * so it is read on demand instead of being projected from the log. A failure
    * here is reported verbatim; it must never be mistaken for "mergeable".
@@ -729,7 +742,17 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       }>,
       reply,
     ) => {
-      if (!(await workstreamExists(req.params.id))) return reply.code(404).send({ error: "not found" });
+      const ws = await db.one<Row>(
+        `select w.workspace_mode,
+                (select rt.name from runs r join runtimes rt on rt.id = r.runtime_id
+                  where r.workstream_id = w.id order by r.created_at desc limit 1) as runtime_name
+           from workstreams w where w.id = $1`,
+        [req.params.id],
+      );
+      if (!ws) return reply.code(404).send({ error: "not found" });
+      if (ws.workspace_mode === "forge") {
+        return reply.code(400).send({ error: forgeTerminalMessage(ws.runtime_name ? String(ws.runtime_name) : null) });
+      }
       const body = req.body as { name?: string; cols?: number; rows?: number } | undefined;
       const name = body && typeof body.name === "string" ? body.name : undefined;
       const cols = body && typeof body.cols === "number" && Number.isFinite(body.cols) ? body.cols : undefined;
@@ -839,6 +862,22 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   );
 
   /**
+   * A forge workspace's changes, read from the forge's comparison: the control
+   * plane has no copy of the repository to diff. A branch the worker has not
+   * pushed yet, or a forge that cannot be reached, is an empty diff with a note.
+   */
+  const forgeDiff = async (repo: Row, base: string, head: string, empty: (note: string, base?: string, head?: string) => unknown) => {
+    if (!head) return empty("This workstream has no branch.", base);
+    if (!repo.remote_url) return empty("This repository has no remote to compare on.", base, head);
+    const provider = await providerForRemote(String(repo.remote_url), repo.provider ?? null);
+    try {
+      return comparisonDiff(provider.label, await provider.compare(String(repo.remote_url), base, head), base, head);
+    } catch (err) {
+      return empty(`Could not read the changes from ${provider.label}: ${err instanceof Error ? err.message : String(err)}`, base, head);
+    }
+  };
+
+  /**
    * The branch's changes without a run.
    *
    * An imported Conductor workstream has history on disk before Autopilot has
@@ -866,6 +905,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
 
     const base = String(ws.base_branch || repo.default_branch || "main");
     const head = String(ws.branch || "");
+    if (ws.workspace_mode === "forge") return forgeDiff(repo, base, head, empty);
+    // Reading the mirror now would queue this request behind the clone.
+    if (ws.repo_ready === false) return empty("The repository is not prepared for this workstream yet.", base, head);
     if (!head) return empty("This workstream has no branch.", base);
 
     // An imported workstream may still live in Conductor's checkout, including
@@ -902,8 +944,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
 
     let repoPath = String(repo.mirror_path);
     try {
-      repoPath = await repos.ensureMirror(String(repo.id), source);
-      if (localSource && repo.remote_url) await repos.setRemote(repoPath, String(repo.remote_url));
+      repoPath = await repos.prepareMirror(String(repo.id), localSource, repo.remote_url ? String(repo.remote_url) : null);
     } catch (err) {
       return empty(`Could not prepare the repository mirror: ${err instanceof Error ? err.message : String(err)}`, base, head);
     }
@@ -963,6 +1004,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
 
     const base = run.base_sha ?? ws.base_branch;
     const head = run.branch ?? ws.branch;
+    if (ws.workspace_mode === "forge") {
+      return forgeDiff(repo, String(base), String(head), (note) => ({ patch: "", files: 0, additions: 0, deletions: 0, commits: [], base, head, note }));
+    }
     const repoPath = repo.mirror_path;
     try {
       const hasHead = await repos.hasRef(repoPath, `refs/heads/${head}`);

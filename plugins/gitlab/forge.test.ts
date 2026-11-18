@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gitlabDraft, stripGitLabDraftPrefix } from "./forge";
+import { gitlab, gitlabDraft, stripGitLabDraftPrefix } from "./forge";
 
 test("GitLab draft state is read from the explicit flag or the title prefix", () => {
   assert.equal(gitlabDraft({ draft: true }), true);
@@ -17,4 +17,93 @@ test("marking a GitLab merge request ready removes the draft marker from its tit
   assert.equal(stripGitLabDraftPrefix("WIP: Add notes"), "Add notes");
   assert.equal(stripGitLabDraftPrefix("(draft) Add notes"), "Add notes");
   assert.equal(stripGitLabDraftPrefix("Add notes"), "Add notes");
+});
+
+/** GitLab answering one comparison; returns the URLs it was asked for. */
+function fakeGitLab(t: { after(fn: () => void): void }, comparison: { status?: number; body: unknown }) {
+  const saved = { GITLAB_TOKEN: process.env.GITLAB_TOKEN, GITLAB_HOST: process.env.GITLAB_HOST };
+  const realFetch = globalThis.fetch;
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    globalThis.fetch = realFetch;
+  });
+  process.env.GITLAB_TOKEN = "glpat_test";
+  delete process.env.GITLAB_HOST;
+  const asked: string[] = [];
+  globalThis.fetch = (async (url: string, init?: { headers?: Record<string, string> }) => {
+    assert.equal(init?.headers?.["private-token"], "glpat_test");
+    asked.push(url);
+    return new Response(JSON.stringify(comparison.body), { status: comparison.status ?? 200 });
+  }) as typeof fetch;
+  return asked;
+}
+
+test("GitLab compares a branch with its base, counting lines from the hunks it returns", async (t) => {
+  const asked = fakeGitLab(t, {
+    body: {
+      commits: [
+        { id: "aaa", title: "First" },
+        { id: "bbb", title: "Second" },
+      ],
+      diffs: [
+        { old_path: "src/a.ts", new_path: "src/a.ts", diff: "@@ -1 +1,2 @@\n-a\n+b\n+c\n" },
+        { old_path: "docs/new.md", new_path: "docs/new.md", new_file: true, diff: "@@ -0,0 +1 @@\n+hello\n" },
+        { old_path: "gone.ts", new_path: "gone.ts", deleted_file: true, diff: "@@ -1 +0,0 @@\n-bye\n" },
+      ],
+      compare_timeout: false,
+      web_url: "https://gitlab.com/acme/app/-/compare/main...ws/checkout",
+    },
+  });
+
+  const comparison = await gitlab.compare("https://gitlab.com/acme/app.git", "main", "ws/checkout");
+  assert.deepEqual(asked, ["https://gitlab.com/api/v4/projects/acme%2Fapp/repository/compare?from=main&to=ws%2Fcheckout"]);
+  assert.deepEqual(comparison, {
+    aheadBy: 2,
+    files: [
+      { path: "src/a.ts", additions: 2, deletions: 1, status: "modified" },
+      { path: "docs/new.md", additions: 1, deletions: 0, status: "added" },
+      { path: "gone.ts", additions: 0, deletions: 1, status: "removed" },
+    ],
+    commits: [
+      { sha: "bbb", subject: "Second" },
+      { sha: "aaa", subject: "First" },
+    ],
+    patch: [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -1 +1,2 @@",
+      "-a",
+      "+b",
+      "+c",
+      "diff --git a/docs/new.md b/docs/new.md",
+      "--- /dev/null",
+      "+++ b/docs/new.md",
+      "@@ -0,0 +1 @@",
+      "+hello",
+      "diff --git a/gone.ts b/gone.ts",
+      "--- a/gone.ts",
+      "+++ /dev/null",
+      "@@ -1 +0,0 @@",
+      "-bye",
+    ].join("\n"),
+    truncated: false,
+    url: "https://gitlab.com/acme/app/-/compare/main...ws/checkout",
+  });
+});
+
+test("a GitLab comparison that timed out or left a diff out is marked partial", async (t) => {
+  fakeGitLab(t, { body: { commits: [{ id: "aaa", title: "Big" }], diffs: [{ old_path: "huge.json", new_path: "huge.json", diff: "", too_large: true }] } });
+  const tooLarge = await gitlab.compare("https://gitlab.com/acme/app.git", "main", "ws/huge");
+  assert.equal(tooLarge.truncated, true);
+  assert.equal(tooLarge.url, "https://gitlab.com/acme/app/-/compare/main...ws/huge");
+
+  fakeGitLab(t, { body: { commits: [], diffs: [], compare_timeout: true } });
+  assert.equal((await gitlab.compare("https://gitlab.com/acme/app.git", "main", "ws/slow")).truncated, true);
+
+  fakeGitLab(t, { status: 404, body: { message: "404 Not Found" } });
+  await assert.rejects(gitlab.compare("https://gitlab.com/acme/app.git", "main", "ws/missing"), /GitLab could not compare main with ws\/missing: 404 Not Found/);
 });

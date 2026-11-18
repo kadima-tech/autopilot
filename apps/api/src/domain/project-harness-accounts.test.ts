@@ -3,26 +3,15 @@ import test from "node:test";
 import type { AppUpdater } from "./app-update";
 import type { Db } from "../db";
 import { CommandService } from "./commands";
-import type { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import { configureAccount, openMemoryDb, seedAccounts } from "../db/testing";
+import { fakeRepos } from "./testing";
 
 /**
  * Project-level account assignments (harness profiles) are resolved by the
  * command service, not only by the composer: an API caller with no profileId
  * must still run the account the project allocated.
  */
-
-/** Enough of RepoManager for task creation; no checkout is created on disk. */
-function fakeRepos(): RepoManager {
-  return {
-    ensureMirror: async () => "/tmp/autopilot-test/repo.git",
-    setRemote: async () => {},
-    createWorktree: async () => {},
-    homePath: (workstreamId: string) => `/tmp/autopilot-test/${workstreamId}`,
-    fetchBase: async () => ({ ref: "refs/heads/main" }),
-  } as unknown as RepoManager;
-}
 
 function service(db: Db): CommandService {
   return new CommandService(db, new EventStore(db), fakeRepos(), {} as AppUpdater);

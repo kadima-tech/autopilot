@@ -840,6 +840,7 @@ test("starting a GitHub-backed planning task names the branch after the issue", 
   const db = await openMemoryDb();
   await startBuiltinPlugins(db);
   t.after(async () => {
+    await commands.preparationSettled();
     await db.close();
     await rm(root, { recursive: true, force: true });
   });
@@ -935,6 +936,7 @@ test("starting work on a bug report attaches its screenshot, downloaded with the
   await startBuiltinPlugins(db);
   t.after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    await commands.preparationSettled();
     await db.close();
     await rm(root, { recursive: true, force: true });
   });

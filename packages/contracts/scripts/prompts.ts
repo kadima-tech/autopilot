@@ -36,6 +36,22 @@ const CASES: PromptCase[] = [
   { name: "workstream-image-only", surface: "workstream", task, workspace, tools: { openChangeUrl: null, imageUrl: "http://cp/img" } },
   { name: "workstream-conflict-fix", surface: "workstream", conflictFix: true, task, workspace, tools: allTools },
   { name: "workstream-design", surface: "workstream", task: { ...task, design }, workspace, tools: allTools },
+  {
+    name: "workstream-design-mock",
+    surface: "workstream",
+    task: {
+      ...task,
+      design: {
+        ...design,
+        mode: "annotated-spec",
+        format: "markdown",
+        path: "/work/.autopilot/design/spec.md",
+        mock: { path: "/work/.autopilot/design/spec-mock.html" },
+      },
+    },
+    workspace,
+    tools: allTools,
+  },
   { name: "workstream-minimal", surface: "workstream", task: { title: "Only a title", objective: "" }, workspace: { worktree: "/w", branch: "b" } },
   { name: "workstream-no-workspace", surface: "workstream", task },
   {

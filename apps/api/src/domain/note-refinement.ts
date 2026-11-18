@@ -196,6 +196,62 @@ export async function getRefinementSession(
   return sessions.find((session) => session.id === sessionId) ?? null;
 }
 
+/** Where a live refinement session currently lives, and which notes it holds. */
+export interface OpenRefinement {
+  id: string;
+  conversationId: string;
+  conversationKind: "pm" | "breakout" | "mcp";
+  noteIds: string[];
+}
+
+/**
+ * Live sessions that already cover any of `noteIds`.
+ *
+ * A note may be in only one open session at a time. The caller uses this to
+ * hand an existing inline session to a working session instead of opening a
+ * second one for the same notes.
+ */
+export async function openRefinementsForNotes(
+  db: Db,
+  projectId: string,
+  noteIds: string[],
+): Promise<OpenRefinement[]> {
+  const ids = [...new Set(noteIds)];
+  if (ids.length === 0) return [];
+  const rows = await db.rows<Row>(
+    `select s.id, s.conversation_id, c.kind,
+            array_agg(distinct i.note_id order by i.note_id) as note_ids
+       from note_refinement_sessions s
+       join note_refinement_items i on i.session_id = s.id
+       join planning_conversations c on c.id = s.conversation_id
+      where s.project_id = $1 and s.status = 'open' and i.note_id = any($2::text[])
+      group by s.id, s.conversation_id, c.kind, s.created_at
+      order by s.created_at asc, s.id asc`,
+    [projectId, ids],
+  );
+  return rows.map((row) => ({
+    id: String(row.id),
+    conversationId: String(row.conversation_id),
+    conversationKind:
+      row.kind === "breakout" ? "breakout" : row.kind === "mcp" ? "mcp" : "pm",
+    noteIds: jsonList(row.note_ids),
+  }));
+}
+
+/** Load one session by id from its owning conversation. */
+export async function getRefinementSessionById(
+  db: Db,
+  projectId: string,
+  sessionId: string,
+): Promise<NoteRefinementSession | null> {
+  const row = await db.one<Row>(
+    `select conversation_id from note_refinement_sessions where id = $1 and project_id = $2`,
+    [sessionId, projectId],
+  );
+  if (!row) return null;
+  return getRefinementSession(db, projectId, String(row.conversation_id), sessionId);
+}
+
 /** Persist the notes that are in scope before the PM proposes anything. */
 export async function createRefinementSession(
   db: Db,

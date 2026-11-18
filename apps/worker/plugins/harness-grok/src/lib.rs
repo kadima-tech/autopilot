@@ -13,6 +13,7 @@ use autopilot_worker_kit::git::finalize_run;
 use autopilot_worker_kit::harness::{definitions_from_json, harness_config_env, helper_command};
 use autopilot_worker_kit::homes::{isolated_home, link_into, remove_path, Link};
 use autopilot_worker_kit::loose::{read_loose, Loose, LooseShape};
+use autopilot_worker_kit::tool_calls::ToolCalls;
 use autopilot_worker_kit::models::{
     clean_lines, cli_model_catalog, dedupe, default_model_line, from_id, is_bullet, is_list_heading, model_id_str, strip_bullet, strip_default_mark, ModelProbe,
 };
@@ -79,11 +80,17 @@ pub fn parse_grok_models(text: &str) -> Vec<HarnessModel> {
     dedupe(models)
 }
 
-#[derive(Default)]
-struct Stream {
-    last_text: String,
-    last_error: String,
-    tool_calls: usize,
+/// What the stream gathered for the run.
+pub(crate) struct Stream {
+    pub last_text: String,
+    pub last_error: String,
+    pub tools: ToolCalls,
+}
+
+impl Stream {
+    pub(crate) fn new(tools: ToolCalls) -> Self {
+        Self { last_text: String::new(), last_error: String::new(), tools }
+    }
 }
 
 /// Grok Build. Unlike the others it takes the working directory as `--cwd`.
@@ -166,7 +173,7 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     }
 
     ctx.step(format!("Starting Grok Build ({})", model.as_deref().unwrap_or("default model")), 1, 3);
-    let mut stream = Stream::default();
+    let mut stream = Stream::new(ToolCalls::new());
     let mut on_line = |line: &str| handle_line(ctx, &mut stream, line);
     let result = run_harness(
         ctx,
@@ -176,7 +183,7 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     if result.code != 0 {
         anyhow::bail!(fail_message(&result, "grok", &stream.last_error));
     }
-    finalize_run(ctx, &stream.last_text, stream.tool_calls, "Grok finished without file changes.").await
+    finalize_run(ctx, &stream.last_text, stream.tools.count, "Grok finished without file changes.").await
 }
 
 /// Where Grok's stream keeps each piece.
@@ -184,12 +191,9 @@ const SHAPE: LooseShape = LooseShape {
     reasoning: &["/text", "/content", "/delta/text"],
     text: &["/text", "/content", "/delta/text", "/message/text"],
     tool_trigger: &["/tool", "/name", "/call/tool", "/message/tool"],
-    tool_name: &["/tool", "/name", "/call/tool", "/message/tool"],
-    tool_args: &["/arguments", "/input", "/call/arguments"],
-    tool_output: &["/output", "/result"],
 };
 
-fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str) {
+pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str) {
     let Ok(event) = serde_json::from_str::<Value>(line) else {
         // streaming-json should always parse; otherwise treat it as text.
         if !line.trim().is_empty() {
@@ -208,10 +212,7 @@ fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str) {
             stream.last_text = text.clone();
             ctx.emit("agent.message", json!({ "text": text }));
         }
-        Loose::Tool { name, args, ok, output } => {
-            stream.tool_calls += 1;
-            ctx.emit("tool.call", json!({ "name": name, "args": args, "ok": ok, "output": output }));
-        }
+        Loose::Tool => stream.tools.observe(ctx, &event),
         Loose::Other => {}
     }
 }
@@ -268,6 +269,31 @@ pub async fn broker_helper() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_events_pair_by_id_and_keep_exit_code_and_duration() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::Arc;
+        let sink = Arc::new(autopilot_worker_kit::testing::Recorded::default());
+        let ctx = autopilot_worker_kit::testing::context_with(std::path::Path::new("/repo"), sink.clone());
+        let clock = Arc::new(AtomicU64::new(0));
+        let reader = clock.clone();
+        let mut stream = Stream::new(ToolCalls::with_clock(Box::new(move || reader.load(Ordering::SeqCst) as f64)));
+        handle_line(&ctx, &mut stream, &json!({ "type": "tool_call", "id": "call_1", "name": "run_command", "arguments": { "command": "ls" } }).to_string());
+        clock.store(700, Ordering::SeqCst);
+        handle_line(&ctx, &mut stream, &json!({ "type": "tool_result", "id": "call_1", "name": "run_command", "output": "a\n", "exit_code": 0 }).to_string());
+        handle_line(&ctx, &mut stream, &json!({ "type": "tool_result", "name": "read_file", "status": "error", "output": "denied", "duration_ms": 12 }).to_string());
+        let calls: Vec<Value> = sink.events.lock().unwrap().iter().filter(|(k, _)| k == "tool.call").map(|(_, p)| Value::Object(p.clone())).collect();
+        assert_eq!(
+            calls,
+            [
+                json!({ "name": "run_command", "args": { "command": "ls" }, "ok": true, "output": "", "callId": "call_1", "phase": "started" }),
+                json!({ "name": "run_command", "args": {}, "ok": true, "output": "a\n", "phase": "completed", "callId": "call_1", "durationMs": 700, "exitCode": 0 }),
+                json!({ "name": "read_file", "args": {}, "ok": false, "output": "denied", "phase": "completed", "durationMs": 12 }),
+            ]
+        );
+        assert_eq!(stream.tools.count, 2);
+    }
 
     #[test]
     fn the_reported_default_is_marked_without_inventing_models() {

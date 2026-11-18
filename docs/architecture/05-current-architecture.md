@@ -72,7 +72,7 @@ durable scheduler/state boundary — not a new UI or a new event model.
 | **API** | HTTP validation, command dispatch, event append, projection, read models, SSE, worker socket/leases, dispatch/fairness, repo mirrors/worktrees, branch integration, approvals, forge providers, change sync, chat engine | Harness process execution; harness credentials; native rendering; filesystem isolation between users | `apps/api/src/server.ts`, `routes.ts`, `domain/commands.ts`, `domain/worker-hub.ts`, `domain/store.ts`, `domain/projector.ts` |
 | **Worker / runtime** | Runtime registration and capability reports, harness detection, adapter execution, prompt/profile materialisation, run-scoped harness home, commit in the worktree, git push in git mode, OpenShell sandbox, usage capture | Scheduling policy, branch merge/PR, approval decision, durable run state | `apps/worker/src/control.rs`, `lease.rs`, `workspace.rs`, `detect.rs`; `apps/worker/kit/src/openshell.rs` |
 | **Harness adapters** | One crate per harness plugin: build args/env, parse the harness's stream into events, call `finalize_run` | Shared protocol; the `WorkerHarness` trait is the whole interface | `apps/worker/kit/src/harness.rs`, `apps/worker/plugins/harness-*`; registry in `apps/worker/src/registry.rs` |
-| **Native app** | Rendering, local UI state, command forms, SSE cursor/reconnect, local chat projection, attention and sidebar grouping | Domain state, scheduling, git, credentials | `apps/native/plugins/engineering/src/view.rs`, `view/data.rs`, `chat_source.rs`; `apps/native/shared/src/api.rs`, `stream.rs`, `present/sidebar.rs` |
+| **Native app** | Rendering, local UI state, command forms, SSE cursor/reconnect, attention and sidebar grouping | Domain state, scheduling, git, credentials | `apps/native/plugins/engineering/src/view.rs`, `view/data.rs`, `backend.rs`; `apps/native/shared/src/api.rs`, `stream.rs`, `present/sidebar.rs` |
 | **Contracts** | Zod command/event/read schemas, worker wire types, chat projection helpers, prompt parts, PR skill, tool policy | Runtime component behaviour; native types are not generated from these | `packages/contracts/src/index.ts`, `chat.ts`, `worker-protocol.ts`, `harness-instances.ts`, `tools.ts`, `pr-skill.ts` |
 | **Data / evidence** | DB, event log, attachments, mirrors, worktrees, sessions, native state file | — | `apps/api/src/db/schema.ts`, `db/index.ts`, `domain/attachments.ts`, `domain/repo-manager.ts` |
 | **Forge providers** | GitHub/GitLab/local detection, push, PR/MR open/merge, mergeability polling | Harness execution | `apps/api/src/domain/providers/*`, `domain/change-sync.ts`, `domain/delivery.ts` |
@@ -173,6 +173,16 @@ ref and fast-forwards the workstream worktree
 (`sources/workstream.ts:134-153`). The token may only push that ref, and
 deletions are refused (`git-http.ts:27-46`).
 
+That is a `mirror` workstream. A `forge` workstream (`workstreams.workspace_mode`,
+fixed at the first claim by `decideWorkspaceClaim` in
+`domain/forge-workspace.ts`) has no mirror, checkout or `/api/git` traffic at
+all: a git runtime that advertises `forgeWorkspace` fetches the base and the
+branch from the forge, pushes the branch back there, and reports the head,
+diffstat, changed paths and conflict verdict with `complete`. The API keeps
+`workstreams.head_sha`, asks the forge for comparisons (`RepoProvider.compare`)
+and mergeability, and never runs git for it. `docs/deployment.md` lists what
+each mode does.
+
 ### Data stores and source-of-truth summary
 
 - **DB:** PGlite for local installs or Postgres via `DATABASE_URL`
@@ -215,16 +225,16 @@ native workstream.message
   → CommandService.messageWorkstream
   → startContinuation: new tasks + runs rows, task.created/routing.decided/run.queued
   → WorkerHub wake + dispatch
-  → workstream claim: reset worktree, create lease/epoch, run.leased
+  → workstream claim: fix the workspace mode; mirror: prepare the mirror once, reset worktree; create lease/epoch, run.leased
   → worker run_chat_lease → harness → harness CLI
   → event stream + platform commit → complete(headSha)
   → WorkstreamTurnSource.onComplete → completeRun
-  → diff + fast-forward + run.completed + auto PR + projection
+  → mirror: diffstat + fast-forward; forge: head_sha + the worker's report; run.completed + auto PR + projection
   → SSE event/workstream → native transcript and status
 ```
 
-1. **Native send.** `WorkstreamChatSource::send()`
-   (`apps/native/plugins/engineering/src/chat_source.rs:267-280`) builds
+1. **Native send.** `WorkstreamBackend::send()`
+   (`apps/native/plugins/engineering/src/backend.rs`) builds
    `Command::message()`. That produces the legacy `workstream.message` payload
    with `workstreamId`, `text`, `attachments` and optional `interrupt`
    (`apps/native/shared/src/actions.rs:413-427`). `ApiClient::command()` POSTs
@@ -304,7 +314,8 @@ native workstream.message
 12. **Harness execution and commit.** For example, Claude's adapter builds
     `claude -p … --output-format stream-json` and maps system/init, assistant
     text, thinking and tool blocks into `session.started`, `agent.message`,
-    `agent.thinking` and `tool.call` (`apps/worker/plugins/harness-claude/src/adapter.rs`). All adapters
+    `agent.thinking` and `tool.call` (`apps/worker/plugins/harness-claude/src/adapter.rs`;
+    tool calls and their results are paired by `ToolCalls` in `apps/worker/kit/src/tool_calls.rs`). All adapters
     use `runHarness()` to spawn the CLI and stream stdout lines
     (`adapters/shared.ts:300-378`). `finalizeRun()` commits the worktree, emits
     `git.commit` and `file.changed`, and returns the summary (`shared.ts:399-430`).
@@ -338,10 +349,10 @@ native workstream.message
     `kind:"workstream"` and a final `snapshot` (`routes.ts:834-925`). Native's
     `LiveStream` parses SSE and reconnects with backoff from the highest seq
     (`apps/native/shared/src/stream.rs:149-215`).
-    `EngineeringView::handle_inbound()` applies snapshots, workstreams and events
-    (`plugins/engineering/src/view/data.rs:301-346`), and `WorkstreamChat::apply_event()`
-    merges the event and rebuilds the local transcript
-    (`chat_source.rs:69-76, 101-130`).
+    `EngineeringScreen::on_stream()` applies snapshots and workstreams
+    (`plugins/engineering/src/view/data.rs`) and passes the message to the
+    chat's `ApiChatSource`, which refetches `/api/chat/workstream/:id` when
+    `WorkstreamBackend::changed()` says it concerns this workstream.
 
 ### What is actually true at the end of the trace
 
@@ -357,12 +368,10 @@ native workstream.message
   after the run.
 - The **only durable record of the transcript** is `events`; the run row is an
   operational state record. That split is intentional but not atomic (section 3).
-- The **native app does not read `/api/chat/workstream/:id`** for the engineering
-  transcript. It reads `/api/workstreams/:id/events` and projects locally
-  (`chat_source.rs:1-2, 195-208`; `shared/src/chat/workstream.rs:26-30`). The
-  server has a second projection for the same surface
-  (`packages/contracts/src/chat.ts:555-572`, used by `chat-routes.ts`). They are
-  kept aligned by fixtures/tests, not by construction.
+- The **native app reads `/api/chat/workstream/:id`** for the engineering
+  transcript, like every other chat (`plugins/engineering/src/backend.rs`,
+  `chat/src/api_source.rs`). The one projection of the surface is the server's
+  (`packages/contracts/src/chat.ts`, used by `chat-routes.ts`).
 
 ---
 
@@ -595,6 +604,7 @@ credential).
 | Worker socket blips | Hub keeps leases for the 60s TTL; on `hello` it calls `adopt()` and reconstructs the in-memory lease | Running harness process, event history | `[inference]` `adopt()` reconstructs no `git` block or push ref, so a git-transport completion after a blip is not integrated; the run can report `completed` with the pushed work missing | `worker-hub.ts:564-592`; `sources/workstream.ts:173-197, 155-171` |
 | Worker process dies / is killed | Socket closes; leases remain until TTL; then `expire()` marks the run `stalled` and appends `run.stalled` | Worktree/clone, event log, task/run rows | In-flight harness state; `[inference]` a bare-metal orphan child can keep writing after the worker dies | `worker-hub.ts:564-592`; `sources/workstream.ts:228-243` |
 | Worker graceful `SIGINT`/`SIGTERM` | Cancels all runs, deletes its OpenShell sandboxes, exits immediately (`apps/worker/src/main.rs`) | Committed worktree changes; DB events already sent | `[inference]` The async `complete(cancelled)` send usually does not flush before `process.exit`; the API treats it as a dead worker and stalls after TTL | `apps/worker/src/main.rs`; `lease.rs` |
+| Repository preparation fails or is interrupted | `task.create` only records the workstream (`repo_ready = false`, no mode). The first claim by a runtime that needs the mirror fixes `workspace_mode = 'mirror'` and starts `prepareWorkstream` (mirror, base fetch, branch); the run stays queued until `repo_ready`. A failure fails the queued run (`run.failed`) and clears the mode; a restart resumes preparing `mirror` workstreams with a queued run (`preparePending`) and a later claim starts it again. A `forge` workstream is never prepared | Workstream, task and run rows; events | Nothing: the mirror steps are idempotent | `commands.ts` `prepareWorkstream`; `sources/workstream.ts` `claimNext` |
 | API restart | All in-memory leases are gone; boot `recover()` marks every `leased`/`running` run `stalled` and appends `run.stalled` | DB, event log, worktrees, attachments; git-mode worker clones | The in-flight harnesses are fenced when they next write; non-workstream turns are failed with a message | `server.ts:113-118`; `sources/workstream.ts:206-226`; `planning.ts:809-815`; `design-agent.ts:176` |
 | `completeRun` throws | `[inference]` Depending on the point of failure: run row terminal but no terminal event; or run row `leased` with the lease already deleted; no expiry path covers the latter | DB rows/events already written | Workstream can be stuck `running` or blocked by a phantom `leased` run until a restart/reconciler | `sources/workstream.ts:155-171`; `commands.ts:5261-5312` |
 | Forge/provider failure | `change.failed`/`recordChangeFailure`; the run remains completed | Completed run and branch | No PR; user must retry or open manually | `commands.ts:2418-2482, 5317-5340` |

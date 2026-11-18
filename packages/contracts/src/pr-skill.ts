@@ -29,6 +29,12 @@ export interface AgentPromptInput {
  * does not restate the spec: the design review record is the source of truth,
  * and the file is a read-only snapshot of the one approved version.
  */
+export const DESIGN_MOCK_RULE =
+  "The visual mock is the design the reviewer chose. Read it too and match its layout, placement, labels and states; where the written spec and the mock disagree, the mock wins.";
+
+export const DESIGN_DEVIATION_RULE =
+  'If you cannot build this design as shown, stop and report what blocks it; do not ship a design of your own in its place. In the pull request, state every difference from the design as "Design deviations" under Risks and follow-ups, or write "Design deviations: none".';
+
 export function designHandoffSection(design: DesignHandoffReference | null | undefined): string {
   if (!design) return "";
   return [
@@ -41,8 +47,12 @@ export function designHandoffSection(design: DesignHandoffReference | null | und
     `- Title: ${design.title}`,
     `- Mode: \`${design.mode}\``,
     `- Location: \`${design.path}\``,
+    ...(design.mock ? [`- Visual mock: \`${design.mock.path}\``] : []),
     "",
     "The design review record is the source of truth. The location above is that exact pinned version materialised read-only for this worktree; read it with your file-reading tool before planning implementation. Do not edit or replace it.",
+    ...(design.mock ? ["", DESIGN_MOCK_RULE] : []),
+    "",
+    DESIGN_DEVIATION_RULE,
   ].join("\n");
 }
 

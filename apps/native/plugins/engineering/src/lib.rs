@@ -1,6 +1,6 @@
 //! The Engineering plugin: the workstream list and the workstream detail.
 
-mod chat_source;
+mod backend;
 mod fork;
 mod view;
 

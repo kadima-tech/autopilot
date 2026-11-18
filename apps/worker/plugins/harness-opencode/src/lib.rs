@@ -15,6 +15,7 @@ use autopilot_worker_kit::json::str_of;
 use autopilot_worker_kit::models::{clean_lines, cli_model_catalog, dedupe, from_id, strip_bullet, ModelProbe};
 use autopilot_worker_kit::profile::apply_profile;
 use autopilot_worker_kit::run::{credential_env, fail_message, run_harness, HarnessRun};
+use autopilot_worker_kit::tool_calls::{edit_from_diff, worktree_path, ToolCallRef, ToolCallResult, ToolCalls};
 use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::{AdapterContext, AdapterResult, WorkerHarness, WorkerPlugin};
 use regex::Regex;
@@ -53,12 +54,18 @@ pub fn parse_opencode_models(text: &str) -> Vec<HarnessModel> {
     dedupe(models)
 }
 
-#[derive(Default)]
-struct Stream {
-    error: String,
-    last_text: String,
-    tool_calls: usize,
+/// What `opencode run --format json` gathered for the run.
+pub(crate) struct Stream {
+    pub error: String,
+    pub last_text: String,
+    pub tools: ToolCalls,
     reported_session: bool,
+}
+
+impl Stream {
+    pub(crate) fn new(tools: ToolCalls) -> Self {
+        Self { error: String::new(), last_text: String::new(), tools, reported_session: false }
+    }
 }
 
 /// The platform — not the harness — owns the worktree, branch and commit.
@@ -103,7 +110,7 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     }
     args.push(ctx.prompt.combined.clone());
 
-    let mut stream = Stream::default();
+    let mut stream = Stream::new(ToolCalls::new());
     let mut on_line = |line: &str| {
         if let Ok(event) = serde_json::from_str::<Value>(line) {
             handle_event(ctx, &mut stream, &event);
@@ -127,10 +134,10 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         let detail = [stream.error.as_str(), tail.as_str(), "no output"].into_iter().find(|text| !text.is_empty()).unwrap_or_default();
         anyhow::bail!("opencode exited with {}: {detail}", result.code);
     }
-    finalize_run(ctx, &stream.last_text, stream.tool_calls, "OpenCode finished without file changes.").await
+    finalize_run(ctx, &stream.last_text, stream.tools.count, "OpenCode finished without file changes.").await
 }
 
-fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Value) {
+pub(crate) fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Value) {
     let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
     let part = event.get("part");
     if let Some(session) = event.get("sessionID").and_then(Value::as_str).filter(|s| !s.is_empty()) {
@@ -157,19 +164,32 @@ fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Value) {
             }
         }
         "tool_use" => {
-            stream.tool_calls += 1;
             let tool = part.and_then(|p| p.get("tool")).and_then(Value::as_str).unwrap_or("tool");
             let state = part.and_then(|p| p.get("state"));
             let field = |key: &str| state.and_then(|s| s.get(key)).filter(|v| !v.is_null());
-            ctx.emit(
-                "tool.call",
-                json!({
-                    "name": tool,
-                    "args": field("input").cloned().unwrap_or_else(|| json!({})),
-                    "ok": field("status").and_then(Value::as_str) != Some("error"),
-                    "output": autopilot_contracts::js::truncate(&str_of(field("output")), 4000),
-                }),
-            );
+            let time = |key: &str| field("time").and_then(|t| t.get(key)).and_then(Value::as_f64);
+            let diff = field("metadata").and_then(|m| m.get("diff")).and_then(Value::as_str).filter(|d| !d.is_empty());
+            let raw_file = field("metadata")
+                .and_then(|m| m.pointer("/filediff/file"))
+                .or(field("input").and_then(|i| i.get("filePath")))
+                .map(|v| str_of(Some(v)))
+                .unwrap_or_default();
+            let file = worktree_path(&ctx.worktree, &raw_file);
+            // The CLI prints a tool part once, when the call has finished.
+            let call = ToolCallRef {
+                call_id: part.and_then(|p| p.get("callID")).and_then(Value::as_str).map(str::to_owned),
+                name: Some(tool.to_owned()),
+                args: field("input").cloned(),
+            };
+            let result = ToolCallResult {
+                ok: Some(field("status").and_then(Value::as_str) != Some("error")),
+                output: field("output").or(field("error")).cloned(),
+                exit_code: field("metadata").and_then(|m| m.get("exit")).and_then(Value::as_f64),
+                duration_ms: time("start").zip(time("end")).map(|(start, end)| end - start),
+                edit: diff.filter(|_| !file.is_empty()).map(|diff| edit_from_diff(&file, diff)),
+                ..Default::default()
+            };
+            stream.tools.completed(ctx, call, result, None);
             if let Some(title) = field("title").map(|t| str_of(Some(t))).filter(|t| !t.is_empty()) {
                 ctx.progress(format!("{tool}: {title}"));
             }
@@ -198,6 +218,32 @@ fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_part_is_one_completed_call_with_its_timing_exit_code_and_diff() {
+        use std::sync::Arc;
+        let sink = Arc::new(autopilot_worker_kit::testing::Recorded::default());
+        let ctx = autopilot_worker_kit::testing::context_with(std::path::Path::new("/repo"), sink.clone());
+        let mut stream = Stream::new(ToolCalls::new());
+        let tool_use = |id: &str, tool: &str, state: Value| json!({ "type": "tool_use", "sessionID": "ses_1", "part": { "type": "tool", "callID": id, "tool": tool, "state": state } });
+        let diff = "--- a.ts\n+++ a.ts\n@@ -1,1 +1,2 @@\n-old\n+new\n+more";
+        for event in [
+            tool_use("call_1", "bash", json!({ "status": "completed", "input": { "command": "pnpm test", "description": "run the tests" }, "output": "ok\n", "title": "run the tests", "metadata": { "exit": 0 }, "time": { "start": 1000, "end": 9000 } })),
+            tool_use("call_2", "edit", json!({ "status": "completed", "input": { "filePath": "/repo/src/a.ts" }, "output": "", "metadata": { "diff": diff, "filediff": { "file": "/repo/src/a.ts" } }, "time": { "start": 9000, "end": 9040 } })),
+            tool_use("call_3", "read", json!({ "status": "error", "input": { "filePath": "/repo/missing.ts" }, "error": "File not found", "time": { "start": 1, "end": 3 } })),
+        ] {
+            handle_event(&ctx, &mut stream, &event);
+        }
+        let events = sink.events.lock().unwrap();
+        let calls: Vec<Value> = events.iter().filter(|(k, _)| k == "tool.call").map(|(_, p)| Value::Object(p.clone())).collect();
+        assert_eq!(calls[0], json!({ "name": "bash", "args": { "command": "pnpm test", "description": "run the tests" }, "ok": true, "output": "ok\n", "phase": "completed", "callId": "call_1", "durationMs": 8000, "exitCode": 0 }));
+        assert_eq!(calls[1]["edit"], json!({ "path": "src/a.ts", "additions": 2, "deletions": 1, "diff": diff }));
+        assert_eq!(calls[1]["durationMs"], json!(40));
+        assert_eq!(calls[2], json!({ "name": "read", "args": { "filePath": "/repo/missing.ts" }, "ok": false, "output": "File not found", "phase": "completed", "callId": "call_3", "durationMs": 2 }));
+        assert_eq!(stream.tools.count, 3);
+        let progress: Vec<&Value> = events.iter().filter(|(k, _)| k == "run.progress").map(|(_, p)| &p["message"]).collect();
+        assert_eq!(progress, [&json!("bash: run the tests")]);
+    }
 
     #[test]
     fn model_output_becomes_a_deduped_native_id_list() {

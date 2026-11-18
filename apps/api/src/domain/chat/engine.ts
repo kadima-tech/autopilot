@@ -86,7 +86,8 @@ function turnState(row: Row | null): ChatTurnState | null {
   if (!row) return null;
   return {
     id: String(row.id),
-    status: row.status,
+    // A workstream run stays `leased` while a worker holds it; to a client that is a running turn.
+    status: row.status === "leased" ? "running" : row.status,
     adapter: String(row.adapter ?? ""),
     model: String(row.model ?? ""),
     profileId: row.profile_id ? String(row.profile_id) : null,

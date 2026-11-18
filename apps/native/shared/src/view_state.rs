@@ -14,8 +14,8 @@ pub struct EngineeringState {
     pub workstream_id: Option<String>,
     /// The detail tab, by key (`activity`, `changes`, `memory`).
     pub tab: Option<String>,
-    /// Sidebar sections the user opened or closed, by key (`ready`,
-    /// `archived`, `runtimes`, `harnesses`…). Missing keys use the default.
+    /// Sidebar groups the user opened or closed, by key (`ready`,
+    /// `archived`…). Missing keys use the default.
     pub groups: BTreeMap<String, bool>,
 }
 

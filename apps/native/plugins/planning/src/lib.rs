@@ -31,7 +31,7 @@ use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::memory::{MemoryDetail, MemorySearchResponse, WorkerMemoryContext};
 use autopilot_shared::planning::{
     open_decisions, PlanningConversation, PlanningDetail, PlanningOverview, PlanningTab,
-    ProjectNote, AUTONOMY,
+    ProjectNote, AUTONOMY, AUTONOMY_HINT,
 };
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::markdown::LinkHandler;
@@ -588,6 +588,7 @@ impl PlanningScreen {
         let screen = cx.entity().downgrade();
         Some(PolicyControl {
             labels: AUTONOMY.iter().map(|(_, label)| (*label).into()).collect(),
+            tooltip: AUTONOMY_HINT.into(),
             selected: AUTONOMY
                 .iter()
                 .position(|(key, _)| Some(*key) == overview.autonomy()),

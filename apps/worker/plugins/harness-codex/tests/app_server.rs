@@ -50,6 +50,7 @@ fn options(binary: PathBuf, calls: Arc<AtomicUsize>, forced: Arc<AtomicUsize>, f
         env,
         model: Some("gpt-test".into()),
         sandbox: "workspace-write".into(),
+        writable_roots: Vec::new(),
         prompt: "Reply with exactly: hello".into(),
         images: Vec::new(),
         resume_session_id: None,
@@ -92,4 +93,13 @@ async fn a_broker_refusal_during_the_callback_fails_the_run() {
     .await
     .unwrap_err();
     assert!(error.to_string().contains("needs a reconnect"), "{error}");
+}
+
+#[tokio::test]
+async fn an_attached_image_is_sent_as_a_local_file() {
+    let Some(binary) = fake() else { return };
+    let mut options = options(binary, Arc::default(), Arc::default(), None);
+    options.images = vec!["/tmp/attached.png".into()];
+    let result = run_codex_app_server(options, &|_| {}, &|_| {}).await.unwrap();
+    assert_eq!(result.last_text, "hello from the fake app-server");
 }

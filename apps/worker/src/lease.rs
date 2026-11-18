@@ -10,6 +10,7 @@
 //! pushing back before `complete`, which then carries the pushed `headSha`.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -30,7 +31,10 @@ use tokio_util::sync::CancellationToken;
 use crate::attachments::prepare_attachments;
 use crate::state::Shared;
 use crate::vault::{credential_rejected_message, decrypt_lease_credential, looks_like_credential_rejection, Redactor};
-use crate::workspace::{materialise_design, prepare_git_worktree, push_git_worktree, rebase_tool_grants, rebase_tools, scratch_path};
+use crate::workspace::{
+    lease_forge, materialise_design, prepare_git_worktree, push_git_worktree, rebase_tool_grants, rebase_tools, scratch_path, GitPushReport,
+    PreparedGitWorktree,
+};
 
 /// Where one run's events, usage and logs go; every path is redacted.
 struct LeaseSink {
@@ -103,7 +107,7 @@ fn tool_urls(lease: &Lease) -> Option<LeaseToolUrls> {
 /// Open the forge credential sealed to this runtime; `None` means the forge
 /// fetch is tried without one (a public repository).
 fn open_forge_access(git: &LeaseGit, secret_key: &str, sink: &LeaseSink) -> Option<ForgeGitAccess> {
-    let envelope = git.forge.as_ref()?.access.as_ref()?;
+    let envelope = lease_forge(git)?.access.as_ref()?;
     match open_forge_git_access(envelope, secret_key) {
         Ok(access) => Some(access),
         Err(_) => {
@@ -139,8 +143,40 @@ async fn run_adapter(adapter: &str, ctx: &AdapterContext) -> anyhow::Result<Adap
     harness.run(ctx).await
 }
 
-/// Run one lease to its `complete` message.
-pub async fn run_chat_lease(shared: Arc<Shared>, lease: Lease, cancel: CancellationToken) {
+/// A `git` transport turn's checkout and the forge credential it opened.
+#[derive(Default)]
+struct GitState {
+    prepared: Option<PreparedGitWorktree>,
+    access: Option<ForgeGitAccess>,
+}
+
+/// Push what the turn left, when it has a git checkout.
+async fn push(lease: &Lease, state: &GitState, keep: Option<&str>) -> anyhow::Result<GitPushReport> {
+    match (state.prepared.as_ref(), lease.git.as_ref()) {
+        (Some(prepared), Some(git)) => push_git_worktree(prepared, git, keep, state.access.as_ref(), lease.conflict_fix == Some(true)).await,
+        _ => Ok(GitPushReport::default()),
+    }
+}
+
+/// The push report as `complete` fields.
+fn report_fields(fields: &mut Value, report: GitPushReport) {
+    if let Some(head) = report.head_sha {
+        fields["headSha"] = json!(head);
+    }
+    if let Some(stat) = report.diff_stat {
+        fields["diffStat"] = json!(stat);
+    }
+    if let Some(paths) = report.changed_paths {
+        fields["changedPaths"] = json!(paths);
+    }
+    if let Some(clean) = report.merges_cleanly {
+        fields["mergesCleanly"] = json!(clean);
+    }
+}
+
+/// Run one lease to its `complete` message. `keep_work` is set when the
+/// control plane cancelled to steer the turn: its unfinished work is kept.
+pub async fn run_chat_lease(shared: Arc<Shared>, lease: Lease, cancel: CancellationToken, keep_work: Arc<AtomicBool>) {
     let chat = chat_for_lease(lease.chat.as_ref(), lease.purpose, lease.conflict_fix.unwrap_or(false), tool_urls(&lease).as_ref());
     let sink = Arc::new(LeaseSink {
         shared: shared.clone(),
@@ -169,86 +205,59 @@ pub async fn run_chat_lease(shared: Arc<Shared>, lease: Lease, cancel: Cancellat
         })
     };
 
-    let mut git_worktree: Option<PathBuf> = None;
+    let mut git = GitState::default();
     let mut credential: Option<RunCredential> = None;
-    let outcome = turn(&shared, &lease, &chat, &sink, &cancel, &mut git_worktree, &mut credential).await;
+    let outcome = turn(&shared, &lease, &chat, &sink, &cancel, &mut git, &mut credential).await;
     let usage = || reportable_usage(&sink.usage.lock().unwrap_or_else(|p| p.into_inner()), started.elapsed().as_millis() as f64);
-    let pushed = |keep: Option<String>| {
-        let worktree = git_worktree.clone();
-        let git = lease.git.clone();
-        async move {
-            match (worktree, git) {
-                (Some(worktree), Some(git)) => push_git_worktree(&worktree, &git, keep.as_deref()).await.map(Some),
-                _ => Ok(None),
-            }
-        }
-    };
     let redactor = sink.redactor();
-    match outcome {
-        Ok((summary, output)) => {
-            let completion = async {
-                let head = pushed(None).await?;
+    let outcome = match outcome {
+        Ok((summary, output)) => match push(&lease, &git, None).await {
+            Ok(report) => {
                 let mut fields = json!({ "status": "completed", "summary": redactor.text(&summary), "usage": usage() });
                 if let Some((key, value)) = output {
                     fields[key] = redactor.value(value);
                 }
-                if let Some(head) = head {
-                    fields["headSha"] = json!(head);
-                }
-                Ok::<Value, anyhow::Error>(fields)
+                report_fields(&mut fields, report);
+                sink.send(LeaseMessageKind::Complete, fields);
+                sink.log(&format!("completed {}", lease.run_id));
+                Ok(())
             }
-            .await;
-            match completion {
-                Ok(fields) => {
-                    sink.send(LeaseMessageKind::Complete, fields);
-                    sink.log(&format!("completed {}", lease.run_id));
-                }
-                Err(err) => fail(&sink, &lease, &cancel, credential.as_ref(), err, &pushed, &usage).await,
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    };
+    if let Err(err) = outcome {
+        let mut message = autopilot_worker_kit::error_text(&err);
+        // A harness that rejects the token gets the one actionable failure; it
+        // is never retried elsewhere, because the run is already failed here.
+        if let Some(credential) = credential.as_ref() {
+            if looks_like_credential_rejection(&message) {
+                message = credential_rejected_message(&lease.adapter, &credential.env_var);
             }
         }
-        Err(err) => fail(&sink, &lease, &cancel, credential.as_ref(), err, &pushed, &usage).await,
+        let message = redactor.text(&message);
+        let aborted = cancel.is_cancelled();
+        // Whatever the harness committed reaches the branch; the control plane
+        // decides whether to integrate it. A forge push lands on the branch
+        // itself, so a cancelled turn's work is pushed only when the control
+        // plane asked to keep it.
+        let forge = matches!(lease.git, Some(LeaseGit::Forge(_)));
+        let dropped = aborted && forge && !keep_work.load(Ordering::SeqCst);
+        let keep = aborted.then(|| format!("Interrupted: {}", lease.task.title));
+        let report = if dropped {
+            GitPushReport::default()
+        } else {
+            push(&lease, &git, keep.as_deref()).await.unwrap_or_else(|push_error| {
+                sink.log(&format!("could not push {}: {push_error:#}", lease.run_id));
+                GitPushReport::default()
+            })
+        };
+        let mut fields = json!({ "status": if aborted { "cancelled" } else { "failed" }, "error": message, "usage": usage() });
+        report_fields(&mut fields, report);
+        sink.send(LeaseMessageKind::Complete, fields);
+        sink.log(&format!("failed {}: {message}", lease.run_id));
     }
     heartbeat.abort();
-}
-
-async fn fail<F, Fut>(
-    sink: &LeaseSink,
-    lease: &Lease,
-    cancel: &CancellationToken,
-    credential: Option<&RunCredential>,
-    err: anyhow::Error,
-    pushed: &F,
-    usage: &(dyn Fn() -> ReportedRunUsage + Sync),
-) where
-    F: Fn(Option<String>) -> Fut,
-    Fut: std::future::Future<Output = anyhow::Result<Option<String>>>,
-{
-    let mut message = autopilot_worker_kit::error_text(&err);
-    // A harness that rejects the token gets the one actionable failure; it is
-    // never retried elsewhere, because the run is already failed here.
-    if let Some(credential) = credential {
-        if looks_like_credential_rejection(&message) {
-            message = credential_rejected_message(&lease.adapter, &credential.env_var);
-        }
-    }
-    let message = sink.redactor().text(&message);
-    let aborted = cancel.is_cancelled();
-    // Whatever the harness committed reaches the branch; the control plane
-    // decides whether to integrate it.
-    let keep = aborted.then(|| format!("Interrupted: {}", lease.task.title));
-    let head = match pushed(keep).await {
-        Ok(head) => head,
-        Err(push_error) => {
-            sink.log(&format!("could not push {}: {push_error:#}", lease.run_id));
-            None
-        }
-    };
-    let mut fields = json!({ "status": if aborted { "cancelled" } else { "failed" }, "error": message, "usage": usage() });
-    if let Some(head) = head {
-        fields["headSha"] = json!(head);
-    }
-    sink.send(LeaseMessageKind::Complete, fields);
-    sink.log(&format!("failed {}: {message}", lease.run_id));
 }
 
 /// The turn itself: workspace, prompt, harness, output. Returns the summary
@@ -259,7 +268,7 @@ async fn turn(
     chat: &LeaseChat,
     sink: &Arc<LeaseSink>,
     cancel: &CancellationToken,
-    git_worktree: &mut Option<PathBuf>,
+    git_state: &mut GitState,
     credential_slot: &mut Option<RunCredential>,
 ) -> anyhow::Result<(String, Option<(&'static str, Value)>)> {
     if lease.adapter != "scripted" && crate::registry::harness(&lease.adapter).is_none() {
@@ -295,15 +304,17 @@ async fn turn(
             for value in access.iter().flat_map(|access| access.env.values()) {
                 sink.redact(value);
             }
-            let message = if git.forge.is_some() { "Fetching the repository from its forge" } else { "Fetching the workstream from the control plane" };
+            let message = if lease_forge(git).is_some() { "Fetching the repository from its forge" } else { "Fetching the workstream from the control plane" };
             sink.emit("run.progress", json!({ "message": message, "step": 1, "total": 3 }).as_object().cloned().unwrap_or_default());
-            let forge_url = git.forge.as_ref().map(|forge| forge.url.clone()).unwrap_or_default();
+            let forge_url = lease_forge(git).map(|forge| forge.url.clone()).unwrap_or_default();
             let fallback_sink = sink.clone();
             let on_fallback = move |reason: &str| {
                 fallback_sink.log(&format!("could not fetch {forge_url} directly ({reason}); fetching the base from the control plane"))
             };
-            worktree = prepare_git_worktree(config, &lease.workstream_id, git, &lease.workspace.base_branch, access.as_ref(), &on_fallback).await?;
-            *git_worktree = Some(worktree.clone());
+            let prepared = prepare_git_worktree(config, &lease.workstream_id, git, &lease.workspace.base_branch, access.as_ref(), &on_fallback).await?;
+            worktree = prepared.path.clone();
+            git_state.prepared = Some(prepared);
+            git_state.access = access;
             design = materialise_design(&worktree, design).await?;
         }
         tools = rebase_tools(&config.control_base, tools);

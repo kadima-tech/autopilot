@@ -3,6 +3,7 @@ import type {
   ChatSurface,
   ControlToWorker,
   ReportedRunUsage,
+  WorkspaceDiffStat,
   WorkspaceTransport,
 } from "@autopilot/contracts";
 
@@ -27,6 +28,10 @@ export interface LeaseCompleteMessage extends LeaseFence {
   output?: unknown;
   /** Git transport: the commit the worker pushed. */
   headSha?: string;
+  /** Forge workspace: what the worker measured on the branch it pushed. */
+  diffStat?: WorkspaceDiffStat;
+  changedPaths?: string[];
+  mergesCleanly?: boolean | null;
   /** What the harness reported it consumed. */
   usage?: ReportedRunUsage;
 }
@@ -34,6 +39,10 @@ export interface LeaseCompleteMessage extends LeaseFence {
 /** How the claiming runtime reaches the workspace; the hub decides it per runtime. */
 export interface ClaimOptions {
   transport: WorkspaceTransport;
+  /** The runtime advertised `capabilities.forgeWorkspace`. */
+  forgeWorkspace?: boolean;
+  /** The workspace modes some connected runtime takes; a run skipped for its mode says why it waits only when none does. */
+  fleet?: { forge: boolean; mirror: boolean };
 }
 
 export interface EndedTurn {

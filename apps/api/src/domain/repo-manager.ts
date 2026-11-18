@@ -1,33 +1,54 @@
 import { execFile } from "node:child_process";
-import { mkdir, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { forgeGitEnv } from "./providers";
 
 const run = promisify(execFile);
 
-async function git(args: string[], cwd?: string, extraEnv: NodeJS.ProcessEnv = {}): Promise<string> {
-  const { stdout } = await run("git", args, {
-    cwd,
-    maxBuffer: 64 * 1024 * 1024,
-    env: {
-      ...process.env,
-      ...extraEnv,
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME ?? "Autopilot",
-      GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL ?? "agent@localhost",
-      GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME ?? "Autopilot",
-      GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL ?? "agent@localhost",
-    },
-  });
-  return stdout.trim();
+/** Generous: the control plane may be a small machine cloning a large repository. */
+export const GIT_NETWORK_TIMEOUT_MS = 30 * 60 * 1000;
+
+/** A clone or fetch that was stopped at the network timeout. */
+export class GitTimeoutError extends Error {}
+
+/** Whether git's error says the forge refused the request or could not authenticate it. */
+export function forgeRefused(gitError: string): boolean {
+  return /repository not found|authentication failed|could not read (username|password)|permission denied \(|access denied|error: 40[13]\b/i.test(gitError);
 }
 
-export interface WorktreeSpec {
-  repoPath: string;
-  worktreePath: string;
-  branch: string;
-  baseRef: string;
+/** `timeoutMs` bounds a network operation (clone, fetch); 0 means no limit. */
+async function git(args: string[], cwd?: string, extraEnv: NodeJS.ProcessEnv = {}, timeoutMs = 0): Promise<string> {
+  try {
+    const { stdout } = await run("git", args, {
+      cwd,
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: timeoutMs,
+      env: {
+        ...process.env,
+        ...extraEnv,
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME ?? "Autopilot",
+        GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL ?? "agent@localhost",
+        GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME ?? "Autopilot",
+        GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL ?? "agent@localhost",
+      },
+    });
+    return stdout.trim();
+  } catch (err) {
+    if (timeoutMs > 0 && (err as { killed?: boolean }).killed) {
+      const operation = args.includes("clone") ? "clone" : "fetch";
+      throw new GitTimeoutError(
+        `git ${operation} did not finish within ${formatTimeout(timeoutMs)} and was stopped; the remote may be unreachable or too slow`,
+      );
+    }
+    throw err;
+  }
+}
+
+function formatTimeout(ms: number): string {
+  return ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${ms} ms`;
 }
 
 /**
@@ -41,12 +62,36 @@ export function baseRefFor(remoteUrl: string | null | undefined, baseBranch: str
   return remoteUrl?.trim() ? `refs/remotes/origin/${baseBranch}` : `refs/heads/${baseBranch}`;
 }
 
-export interface DiffResult {
-  patch: string;
+export interface DiffStat {
   files: number;
   additions: number;
   deletions: number;
 }
+
+export interface DiffResult extends DiffStat {
+  patch: string;
+}
+
+function parseShortstat(shortstat: string): DiffStat {
+  return {
+    files: Number(/(\d+) files? changed/.exec(shortstat)?.[1] ?? 0),
+    additions: Number(/(\d+) insertions?/.exec(shortstat)?.[1] ?? 0),
+    deletions: Number(/(\d+) deletions?/.exec(shortstat)?.[1] ?? 0),
+  };
+}
+
+/**
+ * Keeps git inside a 512 MB control plane: one pack thread, and caps on the
+ * delta window, the delta caches and how much pack data is mapped at once.
+ */
+const MIRROR_MEMORY_LIMITS: ReadonlyArray<readonly [string, string]> = [
+  ["pack.threads", "1"],
+  ["pack.windowMemory", "64m"],
+  ["pack.deltaCacheSize", "32m"],
+  ["core.packedGitLimit", "128m"],
+  ["core.packedGitWindowSize", "16m"],
+  ["core.deltaBaseCacheLimit", "32m"],
+];
 
 /**
  * C7 — worktree-centric workspace model.
@@ -65,7 +110,7 @@ export class RepoManager {
   private locks = new Map<string, Promise<unknown>>();
   private dataDir: string;
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, private networkTimeoutMs = GIT_NETWORK_TIMEOUT_MS) {
     // Absolute paths matter: git resolves worktree paths relative to the
     // repository, which is not where the platform's data dir lives.
     this.dataDir = path.resolve(dataDir);
@@ -83,7 +128,7 @@ export class RepoManager {
     return path.join(this.dataDir, "worktrees", workstreamId, "runs", runId);
   }
 
-  /** Serialise mutations per repo; git's own lock files are not a scheduler. */
+  /** Serialise mutations per mirror path; git's own lock files are not a scheduler. */
   private withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.locks.get(key) ?? Promise.resolve();
     const next = prev.then(fn, fn);
@@ -99,7 +144,7 @@ export class RepoManager {
 
   async ensureMirror(repoId: string, remoteUrl: string | null): Promise<string> {
     const target = this.mirrorPath(repoId);
-    return this.withLock(repoId, async () => {
+    return this.withLock(target, async () => {
       let present = false;
       try {
         await git(["-C", target, "rev-parse", "--git-dir"]);
@@ -109,12 +154,45 @@ export class RepoManager {
       }
       if (!present) {
         if (!remoteUrl) throw new Error("No remote URL or local source path to clone from");
-        await mkdir(path.dirname(target), { recursive: true });
-        await git(["clone", "--bare", remoteUrl, target], undefined, await forgeGitEnv(remoteUrl));
+        await this.cloneMirror(remoteUrl, target);
       }
       await this.ensureMirrorConfig(target);
       return target;
     });
+  }
+
+  /**
+   * Clone into a sibling directory and rename it into place, so a clone that
+   * is killed half-way never leaves a `target` that blocks the next attempt.
+   * The caller has established that `target` is not a repository: whatever is
+   * there, and any partial an earlier attempt left, is removed first.
+   */
+  private async cloneMirror(remoteUrl: string, target: string): Promise<void> {
+    const reposDir = path.join(this.dataDir, "repos");
+    const name = path.basename(target);
+    if (path.dirname(target) !== reposDir) throw new Error(`Refusing to clone outside ${reposDir}: ${target}`);
+    await mkdir(reposDir, { recursive: true });
+    for (const entry of await readdir(reposDir)) {
+      if (entry === name || entry.startsWith(`${name}.partial-`)) await rm(path.join(reposDir, entry), { recursive: true, force: true });
+    }
+    const partial = `${target}.partial-${randomUUID()}`;
+    try {
+      await git(["clone", "--bare", remoteUrl, partial], undefined, await forgeGitEnv(remoteUrl), this.networkTimeoutMs);
+      await rename(partial, target);
+    } catch (err) {
+      await rm(partial, { recursive: true, force: true });
+      throw err;
+    }
+  }
+
+  /**
+   * The mirror, seeded from a local checkout when there is one (fast, no
+   * network) with `origin` still pointing at the real remote.
+   */
+  async prepareMirror(repoId: string, sourcePath: string | null, remoteUrl: string | null): Promise<string> {
+    const repoPath = await this.ensureMirror(repoId, sourcePath ?? remoteUrl);
+    if (sourcePath && remoteUrl) await this.setRemote(repoPath, remoteUrl);
+    return repoPath;
   }
 
   /**
@@ -139,6 +217,7 @@ export class RepoManager {
     // gc.log there, so the platform keeps maintenance for itself.
     await git(["-C", repoPath, "config", "gc.auto", "0"]);
     await git(["-C", repoPath, "config", "maintenance.auto", "false"]);
+    for (const [key, value] of MIRROR_MEMORY_LIMITS) await git(["-C", repoPath, "config", key, value]);
   }
 
   async hasRef(repoPath: string, ref: string): Promise<boolean> {
@@ -151,11 +230,9 @@ export class RepoManager {
   }
 
   /**
-   * Keep the mirror's `origin` pointing at the real remote.
-   *
-   * Imported Conductor projects are seeded from a local checkout (fast, no
-   * network), but pushes and base-branch fetches must still target the real
-   * GitHub/GitLab repository. The call is idempotent.
+   * Keep the mirror's `origin` pointing at the real remote: pushes and
+   * base-branch fetches must target it even when the mirror was seeded from a
+   * local checkout. The call is idempotent.
    */
   async setRemote(repoPath: string, remoteUrl: string): Promise<void> {
     await this.withLock(repoPath, async () => {
@@ -196,7 +273,7 @@ export class RepoManager {
   async fetchBase(repoPath: string, remoteUrl: string, baseBranch: string): Promise<{ sha: string; ref: string }> {
     const ref = `refs/remotes/origin/${baseBranch}`;
     return this.withLock(repoPath, async () => {
-      await git(["-C", repoPath, "fetch", "--no-tags", remoteUrl, `+refs/heads/${baseBranch}:${ref}`], undefined, await forgeGitEnv(remoteUrl));
+      await git(["-C", repoPath, "fetch", "--no-tags", remoteUrl, `+refs/heads/${baseBranch}:${ref}`], undefined, await forgeGitEnv(remoteUrl), this.networkTimeoutMs);
       return { sha: await git(["-C", repoPath, "rev-parse", `${ref}^{commit}`]), ref };
     });
   }
@@ -217,7 +294,7 @@ export class RepoManager {
         "--no-tags",
         from,
         `+refs/heads/${branch}:refs/heads/${branch}`,
-      ], undefined, await forgeGitEnv(from));
+      ], undefined, await forgeGitEnv(from), this.networkTimeoutMs);
     });
   }
 
@@ -227,17 +304,14 @@ export class RepoManager {
       .catch(() => false);
   }
 
-  async createWorktree(spec: WorktreeSpec): Promise<string> {
-    const { repoPath, worktreePath, branch, baseRef } = spec;
-    return this.withLock(repoPath, async () => {
-      await mkdir(path.dirname(worktreePath), { recursive: true });
-      const exists = await this.hasRef(repoPath, `refs/heads/${branch}`);
-      if (exists) {
-        await git(["-C", repoPath, "worktree", "add", "--force", worktreePath, branch]);
-      } else {
-        await git(["-C", repoPath, "worktree", "add", "-b", branch, worktreePath, baseRef]);
-      }
-      return worktreePath;
+  /**
+   * Point `branch` at `baseRef` without a checkout; an existing branch is kept.
+   * The worktree is added when a run is leased (`resetTo`).
+   */
+  async createBranch(repoPath: string, branch: string, baseRef: string): Promise<void> {
+    await this.withLock(repoPath, async () => {
+      if (await this.hasRef(repoPath, `refs/heads/${branch}`)) return;
+      await git(["-C", repoPath, "update-ref", `refs/heads/${branch}`, await this.revParse(repoPath, baseRef)]);
     });
   }
 
@@ -368,11 +442,12 @@ export class RepoManager {
 
   async diff(repoPath: string, base: string, head: string): Promise<DiffResult> {
     const patch = await git(["-C", repoPath, "diff", "--no-color", `${base}..${head}`]);
-    const shortstat = await git(["-C", repoPath, "diff", "--shortstat", `${base}..${head}`]).catch(() => "");
-    const files = Number(/(\d+) files? changed/.exec(shortstat)?.[1] ?? 0);
-    const additions = Number(/(\d+) insertions?/.exec(shortstat)?.[1] ?? 0);
-    const deletions = Number(/(\d+) deletions?/.exec(shortstat)?.[1] ?? 0);
-    return { patch, files, additions, deletions };
+    return { patch, ...(await this.diffStat(repoPath, base, head).catch(() => parseShortstat(""))) };
+  }
+
+  /** The counts of `diff` without building the patch, which for a large change is most of its memory. */
+  async diffStat(repoPath: string, base: string, head: string): Promise<DiffStat> {
+    return parseShortstat(await git(["-C", repoPath, "diff", "--shortstat", `${base}..${head}`]));
   }
 
   /**
@@ -384,10 +459,7 @@ export class RepoManager {
   async diffWorktree(worktreePath: string, base: string): Promise<DiffResult> {
     const patch = await git(["-C", worktreePath, "diff", "--no-color", base]);
     const shortstat = await git(["-C", worktreePath, "diff", "--shortstat", base]).catch(() => "");
-    const files = Number(/(\d+) files? changed/.exec(shortstat)?.[1] ?? 0);
-    const additions = Number(/(\d+) insertions?/.exec(shortstat)?.[1] ?? 0);
-    const deletions = Number(/(\d+) deletions?/.exec(shortstat)?.[1] ?? 0);
-    return { patch, files, additions, deletions };
+    return { patch, ...parseShortstat(shortstat) };
   }
 
   async diffNumstatWorktree(

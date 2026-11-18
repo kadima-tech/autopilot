@@ -44,22 +44,30 @@ In short:
 
 ## Fresh base, not stale history
 
-`task.create` now fetches the real base before it creates the workstream
-worktree:
+`task.create` only records the workstream, task and run, and returns. The
+repository is prepared right after, outside the request
+(`CommandService.prepareWorkstream`): the mirror is ensured, the real base is
+fetched and the workstream branch is created from it. The checkout itself is
+added when a run is leased (`RepoManager.resetTo`).
 
 ```
 mirror (bare) ──fetch──> refs/remotes/origin/main
                               │
-                              └── worktree add -b agent/<slug>-<id>  (workstream)
+                              └── update-ref refs/heads/agent/<slug>-<id>  (workstream branch)
                                             │
-                                            └── worktree add -b run/<id> (one per run)
+                                            └── worktree add, at lease time
 ```
 
+* While preparation runs the workstream has `repo_ready = false` and its runs
+  stay `queued` without being leased. A restart, or a later run queued on a
+  workstream whose preparation failed, starts it again (`preparePending`).
 * `baseRefFor()` decides between `refs/remotes/origin/<base>` (remote) and
   `refs/heads/<base>` (local mirror). The remote case is only used after
   `fetchBase()` succeeds.
-* If the fetch fails, task creation is refused with the underlying error. It is
-  better to fail than to start work on history the reviewer cannot see.
+* If the clone or the fetch fails, the queued run fails with the underlying
+  error (`run.failed` on the workstream). It is better to fail than to start
+  work on history the reviewer cannot see. Clones and fetches are stopped after
+  30 minutes.
 * Run worktrees still fork from the workstream branch. That is what keeps the
   PR a single clean branch even when several runs overlap.
 * `workstream.openChange` fetches the base again and runs a `git merge-tree`

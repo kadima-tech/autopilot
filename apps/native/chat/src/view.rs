@@ -1,18 +1,19 @@
 //! `ChatView`: one chat on screen, composed of the timeline, the pinned
 //! items, the composer and a widget registry, over any [`ChatSource`].
 
-use crate::clock::ActivityClock;
+use crate::clock::{ActivityClock, Clock, ElapsedDisplay};
 use crate::composer::{Composer, ComposerFocus, ComposerImages, PolicyControl, VoiceControl, STOP_KEY};
 use crate::keymap::{has_content, Phase, Rules};
 use crate::pending::{Editing, PendingTray};
 use crate::registry::{ChatActions, WidgetCx, WidgetRegistry};
 use crate::source::ChatSource;
-use crate::timeline;
+use crate::timeline::{self, StatusClock, StatusFace};
 use crate::voice::{self, Recorder, Session, Speech};
 use crate::write::{decide_key, Outcome, WriteState};
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{
-    ChatEntry, ConfigurationRequestView, ConfigurationScope, PendingAction, PendingMessage,
+    running_calls, ChatEntry, ConfigurationRequestView, ConfigurationScope, PendingAction,
+    PendingMessage, RoleLabels, StatusFacts,
 };
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::voice::{self as speech_rules, Action};
@@ -62,9 +63,11 @@ pub struct ChatView<S: ChatSource> {
     filtered_scroll: ScrollHandle,
     shown: usize,
     transcript: Transcript,
-    /// One ticking elapsed-time row per activity entry. A tick repaints the
-    /// clock entity only; the transcript is not rebuilt.
+    /// One ticking elapsed time per activity entry and running tool call. A
+    /// tick repaints the clock entity only; the transcript is not rebuilt.
     clocks: HashMap<String, Entity<ActivityClock>>,
+    /// The line under the transcript, ticking the same way while a turn runs.
+    status: Option<Entity<StatusClock>>,
     /// The draft's images, where the composer spec takes them.
     images: DraftImages,
     /// The gallery open in the image viewer, and the image shown.
@@ -170,6 +173,7 @@ impl<S: ChatSource> ChatView<S> {
             shown: 0,
             transcript: Transcript::Full,
             clocks: HashMap::new(),
+            status: None,
             images: DraftImages::default(),
             viewer: None,
             viewer_focus: cx.focus_handle(),
@@ -204,6 +208,13 @@ impl<S: ChatSource> ChatView<S> {
 
     pub fn set_transcript(&mut self, transcript: Transcript, cx: &mut Context<Self>) {
         self.transcript = transcript;
+        cx.notify();
+    }
+
+    /// Open the rows with these keys: activity groups, tool calls and the
+    /// rows inside them.
+    pub fn expand(&mut self, keys: impl IntoIterator<Item = String>, cx: &mut Context<Self>) {
+        self.expanded.extend(keys);
         cx.notify();
     }
 
@@ -402,8 +413,9 @@ impl<S: ChatSource> ChatView<S> {
         session.speech = speech_rules::speakable(reply).and_then(|text| Speech::start(&text));
     }
 
-    /// Keep one clock per activity entry, following its start, live state and
-    /// finished text. Runs when the source changes, not once a second.
+    /// Keep one clock per activity entry and per running tool call, following
+    /// its start, live state and finished text, and one for the status line.
+    /// Runs when the source changes, not once a second.
     fn sync_clocks(&mut self, cx: &mut Context<Self>) {
         let activities: Vec<(String, String, bool, String)> = self
             .source
@@ -423,30 +435,41 @@ impl<S: ChatSource> ChatView<S> {
             })
             .filter(|(_, _, live, finished)| *live || !finished.is_empty())
             .collect();
+        let view = self.source.read(cx).view();
         let mut activities = activities;
-        if let Some(status) = self.source.read(cx).view().turn_status.as_ref() {
-            if let Some(started) = &status.started_at {
-                activities.push((
-                    timeline::STATUS_CLOCK.to_owned(),
-                    started.clone(),
-                    status.phase.is_live(),
-                    status.finished_in.clone(),
-                ));
-            }
-        }
+        activities.extend(
+            running_calls(&view.entries)
+                .into_iter()
+                .map(|(key, started)| (key.to_owned(), started.to_owned(), true, String::new())),
+        );
+        let status = view.turn_status.as_ref().map(|status| {
+            StatusFace(StatusFacts::of(
+                status,
+                view.refreshing,
+                view.error.is_some(),
+                view.status.as_deref(),
+                view.turn.as_ref().and_then(|turn| turn.waiting.as_deref()),
+            ))
+        });
         self.clocks
             .retain(|key, _| activities.iter().any(|(activity, ..)| activity == key));
         for (key, started_at, live, finished) in activities {
-            let clock = match self.clocks.get(&key) {
-                Some(clock) => clock.clone(),
+            let face = ElapsedDisplay::new(&started_at, live, &finished);
+            match self.clocks.get(&key) {
+                Some(clock) => clock.update(cx, |clock, cx| clock.sync(face, cx)),
                 None => {
-                    let clock = cx.new(|cx| ActivityClock::new(&started_at, live, &finished, cx));
-                    self.clocks.insert(key.clone(), clock.clone());
-                    clock
+                    self.clocks.insert(key, cx.new(|cx| Clock::new(face, cx)));
                 }
-            };
-            clock.update(cx, |clock, cx| clock.sync(&started_at, live, &finished, cx));
+            }
         }
+        self.status = match (status, self.status.take()) {
+            (Some(face), Some(clock)) => {
+                clock.update(cx, |clock, cx| clock.sync(face, cx));
+                Some(clock)
+            }
+            (Some(face), None) => Some(cx.new(|cx| Clock::new(face, cx))),
+            (None, _) => None,
+        };
     }
 
     fn rules(&self, cx: &App) -> Rules {
@@ -1069,7 +1092,8 @@ impl<S: ChatSource> Render for ChatView<S> {
         let rules = self.rules(cx);
         let has_content = self.has_content(cx);
         let weak = cx.entity().downgrade();
-        let (submit_to, stop_to, older_to) = (weak.clone(), weak.clone(), weak);
+        let (submit_to, stop_to, older_to, reload_to) =
+            (weak.clone(), weak.clone(), weak.clone(), weak);
         let on_submit = Rc::new(move |now: bool, _: &mut Window, cx: &mut App| {
             let _ = submit_to.update(cx, |this, cx| this.submit(now, cx));
         });
@@ -1079,6 +1103,10 @@ impl<S: ChatSource> Render for ChatView<S> {
         let source = self.source.clone();
         let load_older = Rc::new(move |_: &mut Window, cx: &mut App| {
             let _ = older_to.update(cx, |_, cx| source.update(cx, |s, cx| s.load_older(cx)));
+        });
+        let source = self.source.clone();
+        let reload = Rc::new(move |_: &mut Window, cx: &mut App| {
+            let _ = reload_to.update(cx, |_, cx| source.update(cx, |s, cx| s.reload(cx)));
         });
 
         let harness = self.source.read(cx).harness(cx);
@@ -1142,6 +1170,7 @@ impl<S: ChatSource> Render for ChatView<S> {
             }
             None => &self.scroll,
         };
+        let labels = RoleLabels::of(&model.entries);
         let ctx = WidgetCx {
             registry: &self.registry,
             links: &self.links,
@@ -1152,6 +1181,7 @@ impl<S: ChatSource> Render for ChatView<S> {
             nested: false,
             pinned: false,
             clocks: &self.clocks,
+            labels: &labels,
         };
         let timeline = if keep.is_some() && model.entries.is_empty() && !model.loading {
             div()
@@ -1160,7 +1190,18 @@ impl<S: ChatSource> Render for ChatView<S> {
                 .child(EmptyNote::new(empty))
                 .into_any_element()
         } else {
-            timeline::render(&model, &ctx, scroll, load_older, window, cx)
+            timeline::render(
+                &model,
+                &ctx,
+                scroll,
+                self.status.as_ref(),
+                timeline::Reads {
+                    older: load_older,
+                    newest: reload,
+                },
+                window,
+                cx,
+            )
         };
         // A message being edited that was delivered (or removed) meanwhile
         // leaves edit mode; the server would refuse the save anyway.
@@ -1213,8 +1254,8 @@ impl<S: ChatSource> Render for ChatView<S> {
             && !timeline::at_bottom(self.scroll.offset(), self.scroll.max_offset());
         let jump = behind.then(|| {
             let this = cx.entity().downgrade();
-            div().flex_none().flex().justify_center().pb(px(6.)).child(
-                Button::new("jump-to-latest", "Jump to latest").on_click(
+            div().flex_none().flex().justify_center().py(px(8.)).child(
+                Button::new("jump-to-latest", "Latest activity ↓").accent().on_click(
                     move |_: &gpui::ClickEvent, _, cx| {
                         let _ = this.update(cx, |this, cx| {
                             this.scroll.scroll_to_bottom();

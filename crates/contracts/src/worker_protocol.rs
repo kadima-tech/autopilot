@@ -60,9 +60,52 @@ pub enum WorkspaceTransport {
     Git,
 }
 
-/// Where a `git` transport worker fetches a workstream from and pushes it to.
+/// How many changed paths a `complete` message lists at most.
+pub const MAX_REPORTED_CHANGED_PATHS: i64 = 500;
+
+/// Where a workstream's branch lives for a `git` transport lease.
+#[contract]
+pub enum LeaseGitMode {
+    Mirror,
+    Forge,
+}
+
+/// What a `git` transport worker needs to check a workstream out and hand its
+/// commits back; a lease without `mode` is a mirror lease.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum LeaseGit {
+    Forge(LeaseGitForgeWorkspace),
+    Mirror(LeaseGitMirror),
+}
+
+/// The branch lives on the forge; the control plane is sent only commit ids.
 #[view]
-pub struct LeaseGit {
+pub struct LeaseGitForgeWorkspace {
+    pub mode: LeaseGitMode,
+    pub repo_id: String,
+    pub branch: String,
+    pub base_branch: String,
+    /// The head the control plane last recorded; null before the first push.
+    pub expected_head: Option<String>,
+    pub forge: LeaseGitForge,
+    #[contract(optional)]
+    pub keep: Option<String>,
+}
+
+/// A branch against its base, measured on the worker.
+#[view]
+pub struct WorkspaceDiffStat {
+    pub files: i64,
+    pub additions: i64,
+    pub deletions: i64,
+}
+
+/// The branch lives in the control plane's mirror, behind its git endpoint.
+#[view]
+pub struct LeaseGitMirror {
+    #[contract(optional)]
+    pub mode: Option<LeaseGitMode>,
     /// The control plane's git endpoint, as a path resolved against the control URL.
     pub url: String,
     pub repo_id: String,
@@ -83,7 +126,7 @@ pub struct LeaseGit {
     pub keep: Option<String>,
 }
 
-/// Where a `git` transport worker fetches the repository itself from.
+/// The repository's forge remote, as a `git` transport worker reaches it.
 #[view]
 pub struct LeaseGitForge {
     /// The forge's clone URL.
@@ -119,7 +162,7 @@ impl LeaseToolUrls {
 }
 
 const PLANNING_CONTEXT_OBJECTIVE: &str = "Read {path} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
-const BREAKOUT_CONTEXT_OBJECTIVE: &str = "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel and propose new tickets; plan, refinement, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
+const BREAKOUT_CONTEXT_OBJECTIVE: &str = "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel, propose new tickets and work the refinement sessions this breakout holds; plan, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
 const DESIGN_CONTEXT_OBJECTIVE: &str =
     "Read {path} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.";
 
@@ -173,7 +216,7 @@ fn surface_lease(surface: ChatSurface) -> SurfaceLease {
         },
         ChatSurface::Breakout => SurfaceLease {
             prompt_parts: &[P::RoleBreakout, P::ToolPlanningBreakout],
-            tools: &[T::PlanningContext, T::PlanningFocus, T::PlanningAction, T::PlanningNote],
+            tools: &[T::PlanningContext, T::PlanningFocus, T::PlanningAction, T::PlanningRefine, T::PlanningNote],
             workspace: ChatWorkspace::Scratch,
             context_file: Some(("project-context.txt", BREAKOUT_CONTEXT_OBJECTIVE)),
             output: None,

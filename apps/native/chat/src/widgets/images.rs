@@ -245,6 +245,7 @@ mod tests {
                 begin_config: Rc::new(|_, _, _| {}),
             };
             let clocks = HashMap::new();
+            let labels = autopilot_shared::chat::RoleLabels::default();
             let ctx = WidgetCx {
                 registry: &registry,
                 links: &links,
@@ -255,6 +256,7 @@ mod tests {
                 nested: false,
                 pinned: false,
                 clocks: &clocks,
+                labels: &labels,
             };
             let tile = self.tile.clone();
             div().w(px(400.)).flex().flex_col().child(

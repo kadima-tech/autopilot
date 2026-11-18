@@ -30,7 +30,7 @@ pub mod widgets;
 pub mod write;
 
 pub use api_source::{ApiChatSource, ChatBackend, ChatIntent, Extras, SendRequest};
-pub use clock::ActivityClock;
+pub use clock::{ActivityClock, Clock, Face};
 pub use keymap::{Phase, Rules, SendMode};
 pub use registry::{entry_kind, kinds, ChatActions, ChatWidget, WidgetCx, WidgetRegistry};
 pub use source::{ChatSource, ChatViewModel, HarnessChoice};

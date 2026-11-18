@@ -3,9 +3,14 @@
 //! run history folded away. A single wrapping column reads the same at
 //! desktop and narrow widths.
 
+use super::{field, read, set_text};
 use crate::PlanningScreen;
 use autopilot_kit::screen;
 use autopilot_shared::design::ProjectTask;
+use autopilot_shared::planning::board::{
+    can_skip_design, design_skipped_label, reenable_design_payload, skip_design_payload,
+    REENABLE_DESIGN_FAILED, SKIP_DESIGN_FAILED,
+};
 use autopilot_shared::planning::task_detail::{task_detail, TaskDetail};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, EmptyNote, StatusDot, Tag};
@@ -28,7 +33,161 @@ impl PlanningScreen {
     pub(super) fn open_task(&mut self, id: String, cx: &mut Context<Self>) {
         self.board.open = Some(id);
         self.board.runs_expanded = false;
+        self.board.skip_open = false;
+        self.board.skip_error = None;
+        set_text(&self.board.skip_reason, "", cx);
         cx.notify();
+    }
+
+    /// A human skips the open task's design gate. The reason is required; the
+    /// server records who skipped and when, and refuses anything but a human.
+    fn skip_design(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.board.skip_busy {
+            return;
+        }
+        let payload = match skip_design_payload(&id, &read(&self.board.skip_reason, cx)) {
+            Ok(payload) => payload,
+            Err(error) => {
+                self.board.skip_error = Some(error.to_owned());
+                cx.notify();
+                return;
+            }
+        };
+        self.board.skip_busy = true;
+        self.board.skip_error = None;
+        cx.notify();
+        self.board_command(
+            "projectTask.skipDesign",
+            payload,
+            SKIP_DESIGN_FAILED,
+            |this, outcome, _| {
+                this.board.skip_busy = false;
+                match outcome {
+                    Ok(()) => {
+                        this.board.skip_open = false;
+                        this.board.skip_error = None;
+                    }
+                    Err(error) => this.board.skip_error = Some(error),
+                }
+            },
+            cx,
+        );
+    }
+
+    fn reenable_design(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.board.skip_busy {
+            return;
+        }
+        self.board.skip_busy = true;
+        self.board.skip_error = None;
+        cx.notify();
+        self.board_command(
+            "projectTask.reenableDesign",
+            reenable_design_payload(&id),
+            REENABLE_DESIGN_FAILED,
+            |this, outcome, _| {
+                this.board.skip_busy = false;
+                this.board.skip_error = outcome.err();
+            },
+            cx,
+        );
+    }
+
+    /// The design gate's one human control: Skip design while it blocks, and
+    /// the recorded skip with Re-enable once skipped.
+    fn render_design_skip(&self, task: &ProjectTask, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let base = theme().base;
+        let busy = self.board.skip_busy;
+        let id = task.id.clone();
+        let error = self.board.skip_error.clone().map(|error| {
+            div()
+                .text_size(text::small())
+                .text_color(color(base.red))
+                .child(error)
+        });
+        if can_skip_design(task) {
+            let open = self.board.skip_open;
+            let toggle_id = id.clone();
+            return Some(
+                section("Design gate")
+                    .when(!open, |el| {
+                        el.child(
+                            div().flex().child(
+                                Button::new("task-detail-skip-design", "Skip design…").on_click(
+                                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.board.skip_open = true;
+                                        cx.notify();
+                                    }),
+                                ),
+                            ),
+                        )
+                    })
+                    .when(open, |el| {
+                        el.child(field("Reason (required)", &self.board.skip_reason))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(px(6.))
+                                    .child(
+                                        Button::new("task-detail-skip-design-confirm", "Skip design")
+                                            .primary()
+                                            .pending(busy)
+                                            .pending_label("Skipping…")
+                                            .on_click(cx.listener(
+                                                move |this, _: &ClickEvent, _, cx| {
+                                                    this.skip_design(toggle_id.clone(), cx)
+                                                },
+                                            )),
+                                    )
+                                    .child(
+                                        Button::new("task-detail-skip-design-cancel", "Cancel")
+                                            .disabled(busy)
+                                            .on_click(cx.listener(
+                                                |this, _: &ClickEvent, _, cx| {
+                                                    this.board.skip_open = false;
+                                                    this.board.skip_error = None;
+                                                    cx.notify();
+                                                },
+                                            )),
+                                    ),
+                            )
+                    })
+                    .children(error),
+            );
+        }
+        design_skipped_label(task).map(|(title, detail)| {
+            section("Design gate")
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .px(px(10.))
+                        .py(px(8.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(color(base.line))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(color(base.text))
+                                .child(title),
+                        )
+                        .child(div().text_color(color(base.dim)).child(detail)),
+                )
+                .child(
+                    div().flex().child(
+                        Button::new("task-detail-reenable-design", "Re-enable design pass")
+                            .pending(busy)
+                            .pending_label("Re-enabling…")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.reenable_design(id.clone(), cx)
+                            })),
+                    ),
+                )
+                .children(error)
+        })
     }
 
     pub(super) fn render_task_detail(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -140,6 +299,7 @@ impl PlanningScreen {
                 })
         }));
 
+        let design_gate = self.render_design_skip(task, cx);
         let actions = self.render_detail_actions(task, &detail, cx);
 
         let hidden = detail.runs.len().saturating_sub(RUNS_SHOWN);
@@ -190,6 +350,7 @@ impl PlanningScreen {
             .child(div().flex().child(back))
             .child(identity)
             .children(blockers)
+            .children(design_gate)
             .child(
                 section("Now").child(div().text_color(color(base.text)).child(detail.now.clone())),
             )

@@ -1,20 +1,27 @@
-//! A live elapsed time for one activity row.
+//! Text in the transcript that changes with the time: an activity's elapsed
+//! span, the status line.
 //!
 //! The transcript is rebuilt whenever the chat changes, never once a second:
-//! each activity row owns a tiny entity that ticks itself while the burst is
-//! live. When the burst finishes the timer stops and the stored duration
-//! takes over, so late or duplicate transcript state can only settle to the
-//! same value.
+//! each such piece is a tiny entity that ticks itself while its face is live.
+//! When the work finishes the timer stops and the stored text takes over, so
+//! late or duplicate transcript state can only settle to the same value.
 
 use autopilot_shared::present::{format_elapsed, now_seconds, parse_iso_seconds};
-use autopilot_ui::theme::{color, theme};
-use gpui::{div, prelude::*, Context, Render, SharedString, Task, Window};
+use gpui::{div, prelude::*, AnyElement, Context, Render, SharedString, Task, Window};
 use std::time::Duration;
 
 const TICK: Duration = Duration::from_secs(1);
 
-/// What the clock shows for a given `now`. Kept apart from the entity so the
+/// What a clock draws for a given `now`. Kept apart from the entity so the
 /// ticking rules are testable without a window.
+pub trait Face: PartialEq + 'static {
+    /// The drawing still changes with the time.
+    fn live(&self) -> bool;
+
+    fn render(&self, now: i64) -> AnyElement;
+}
+
+/// An elapsed span: running from its start while live, its stored text after.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElapsedDisplay {
     start: Option<i64>,
@@ -42,36 +49,45 @@ impl ElapsedDisplay {
     }
 }
 
-/// The ticking span in an activity row.
-pub struct ActivityClock {
-    display: ElapsedDisplay,
+impl Face for ElapsedDisplay {
+    fn live(&self) -> bool {
+        self.live
+    }
+
+    fn render(&self, now: i64) -> AnyElement {
+        div().flex_none().child(self.text(now)).into_any_element()
+    }
+}
+
+/// A face that repaints itself once a second while it is live.
+pub struct Clock<F: Face> {
+    face: F,
     timer: Option<Task<()>>,
 }
 
-impl ActivityClock {
-    pub fn new(started_at: &str, live: bool, finished: &str, cx: &mut Context<Self>) -> Self {
-        let mut clock = Self {
-            display: ElapsedDisplay::new(started_at, live, finished),
-            timer: None,
-        };
+/// The ticking span of an activity group or a running tool call.
+pub type ActivityClock = Clock<ElapsedDisplay>;
+
+impl<F: Face> Clock<F> {
+    pub fn new(face: F, cx: &mut Context<Self>) -> Self {
+        let mut clock = Self { face, timer: None };
         clock.arm(cx);
         clock
     }
 
-    /// Follow the activity entry: a new start, a new final text, or a live
-    /// burst that just ended. The parent only calls this when the chat
-    /// changes, not on every tick.
-    pub fn sync(&mut self, started_at: &str, live: bool, finished: &str, cx: &mut Context<Self>) {
-        let next = ElapsedDisplay::new(started_at, live, finished);
-        if next != self.display {
-            self.display = next;
+    /// Follow the chat: a new start, a new final text, or work that just
+    /// ended. The parent only calls this when the chat changes, not on every
+    /// tick.
+    pub fn sync(&mut self, face: F, cx: &mut Context<Self>) {
+        if face != self.face {
+            self.face = face;
             cx.notify();
         }
         self.arm(cx);
     }
 
     fn arm(&mut self, cx: &mut Context<Self>) {
-        if !self.display.live {
+        if !self.face.live() {
             self.timer = None;
             return;
         }
@@ -81,10 +97,11 @@ impl ActivityClock {
         self.timer = Some(cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(TICK).await;
             let Ok(live) = this.update(cx, |clock, cx| {
-                if clock.display.live {
+                let live = clock.face.live();
+                if live {
                     cx.notify();
                 }
-                clock.display.live
+                live
             }) else {
                 break;
             };
@@ -95,12 +112,9 @@ impl ActivityClock {
     }
 }
 
-impl Render for ActivityClock {
+impl<F: Face> Render for Clock<F> {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex_none()
-            .text_color(color(theme().base.faint))
-            .child(self.display.text(now_seconds()))
+        self.face.render(now_seconds())
     }
 }
 

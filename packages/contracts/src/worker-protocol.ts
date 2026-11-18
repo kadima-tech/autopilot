@@ -49,13 +49,18 @@ export interface LeaseChat {
  *
  * shared: it sees the control plane's data directory at the same path (proved
  *   by the install-id probe) and works in the path the lease names.
- * git: it works in its own data directory, fetching the workstream from the
- *   control plane's smart-HTTP endpoint and pushing the result back.
+ * git: it works in its own data directory, fetching the workstream and pushing
+ *   the result back: through the control plane's smart-HTTP endpoint, or
+ *   straight to the forge (`LeaseGit.mode`).
  */
 export type WorkspaceTransport = "shared" | "git";
 
-/** Where a `git` transport worker fetches a workstream from and pushes it to. */
-export interface LeaseGit {
+/** Where a `git` transport worker gets a workstream's branch and where its commits go; without `mode` it is a mirror lease. */
+export type LeaseGit = LeaseGitMirror | LeaseGitForgeWorkspace;
+
+/** The branch lives in the control plane's mirror: fetched from and pushed to its git endpoint. */
+export interface LeaseGitMirror {
+  mode?: "mirror";
   /** The control plane's git endpoint for the repository, as a path (`/api/git/<repoId>.git`) resolved against the worker's control URL. */
   url: string;
   repoId: string;
@@ -84,7 +89,34 @@ export interface LeaseGit {
   keep?: string;
 }
 
-/** Where a `git` transport worker fetches the repository itself from. */
+/**
+ * The branch lives on the forge: fetched from and pushed to it, with only
+ * commit ids sent to the control plane, which holds no copy of the repository.
+ * Leased only to a runtime that advertised `capabilities.forgeWorkspace`.
+ */
+export interface LeaseGitForgeWorkspace {
+  mode: "forge";
+  repoId: string;
+  /** The workstream branch, `refs/heads/<branch>` on the forge. */
+  branch: string;
+  baseBranch: string;
+  /** The head the control plane last recorded, null before the first push; the worker refuses a forge branch that does not contain it. */
+  expectedHead: string | null;
+  forge: LeaseGitForge;
+  keep?: string;
+}
+
+/** A branch against its base, measured on the worker and reported with `complete`. */
+export interface WorkspaceDiffStat {
+  files: number;
+  additions: number;
+  deletions: number;
+}
+
+/** How many changed paths a `complete` message lists at most. */
+export const MAX_REPORTED_CHANGED_PATHS = 500;
+
+/** The repository's forge remote, as a `git` transport worker reaches it. */
 export interface LeaseGitForge {
   /** The forge's clone URL (`https://github.com/owner/name.git`, `git@…`). */
   url: string;
@@ -108,7 +140,7 @@ export interface LeaseToolUrls {
 const PLANNING_CONTEXT_OBJECTIVE =
   "Read {path} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
 const BREAKOUT_CONTEXT_OBJECTIVE =
-  "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel and propose new tickets; plan, refinement, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
+  "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel, propose new tickets and work the refinement sessions this breakout holds; plan, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
 const DESIGN_CONTEXT_OBJECTIVE =
   "Read {path} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.";
 
@@ -149,7 +181,7 @@ const SURFACE_LEASES: Record<ChatSurface, Omit<LeaseChat, "toolGrants" | "prompt
   breakout: {
     surface: "breakout",
     promptParts: ["role.breakout", "tool.planning.breakout"],
-    tools: ["planning.context", "planning.focus", "planning.action", "planning.note"],
+    tools: ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note"],
     workspace: "scratch",
     contextFile: { file: "project-context.txt", objective: BREAKOUT_CONTEXT_OBJECTIVE },
     activity: "intent-only",

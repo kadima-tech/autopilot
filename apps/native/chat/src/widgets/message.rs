@@ -7,8 +7,8 @@ use crate::registry::{kinds, ChatWidget, WidgetCx};
 use autopilot_shared::chat::{latest_thinking_line, ChatEntry};
 use autopilot_shared::images::{attachment_refs, prompt_layout, Inline, PromptBlock};
 use autopilot_shared::present::Tone;
-use autopilot_ui::markdown;
 use autopilot_ui::theme::{color, text, theme};
+use autopilot_ui::{markdown, role_label};
 use gpui::{div, prelude::*, px, AnyElement, App, Window};
 
 /// The user's message (or the opening objective) in a panel, as Markdown,
@@ -74,9 +74,7 @@ impl ChatWidget for Prompt {
                 .text_color(color(base.faint))
                 .child(delivery.line(&entry.created_at))
         });
-        div()
-            .flex_1()
-            .min_w_0()
+        let panel = div()
             .px(px(12.))
             .py(px(8.))
             .rounded(theme().radius())
@@ -89,9 +87,21 @@ impl ChatWidget for Prompt {
             .line_height(px(19.))
             .children(blocks)
             .children(row)
-            .children(delivery)
-            .into_any_element()
+            .children(delivery);
+        labelled(entry, ctx).child(panel).into_any_element()
     }
+}
+
+/// The column a message sits in, under its speaker label when it has one.
+fn labelled(entry: &ChatEntry, ctx: &WidgetCx) -> gpui::Div {
+    let label = ctx.labels.label(entry).filter(|_| !ctx.nested);
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .children(label.map(role_label))
 }
 
 /// The agent's prose, as Markdown.
@@ -103,9 +113,7 @@ impl ChatWidget for Answer {
     }
 
     fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
-        div()
-            .flex_1()
-            .min_w_0()
+        let prose = div()
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -114,8 +122,8 @@ impl ChatWidget for Answer {
                 entry.text(),
                 &entry.markdown_id(),
                 ctx.links,
-            ))
-            .into_any_element()
+            ));
+        labelled(entry, ctx).child(prose).into_any_element()
     }
 }
 

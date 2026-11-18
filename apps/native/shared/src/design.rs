@@ -77,6 +77,9 @@ pub struct ProjectTask {
     /// Present while a feature's linked design is not approved yet.
     #[serde(deserialize_with = "de::opt")]
     pub design_block: Option<TaskDesignBlock>,
+    /// Present while a human has skipped this ticket's design gate.
+    #[serde(deserialize_with = "de::opt")]
+    pub design_skip: Option<TaskDesignSkip>,
     /// An imported ticket the viewer has ignored (display state only).
     #[serde(deserialize_with = "de::flag")]
     pub ignored: bool,
@@ -119,6 +122,18 @@ pub struct TaskDesignBlock {
     pub stage: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub awaiting_gate: Option<String>,
+}
+
+/// A recorded human skip of the design gate; never an approval.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskDesignSkip {
+    #[serde(deserialize_with = "de::string")]
+    pub reason: String,
+    #[serde(deserialize_with = "de::string")]
+    pub skipped_by: String,
+    #[serde(deserialize_with = "de::string")]
+    pub skipped_at: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

@@ -1,0 +1,176 @@
+//! A folded burst of work as the transcript's activity group: its header
+//! and the calls in it that are still running.
+
+use super::tool::ToolCall;
+use super::{ChatActivity, ChatEntry, WidgetKind};
+use crate::present::{count_noun, one_paragraph};
+
+fn failed_calls(entries: &[ChatEntry]) -> usize {
+    entries
+        .iter()
+        .filter(|entry| ToolCall::of(entry).is_some_and(|call| !call.ok()))
+        .count()
+}
+
+/// A failed tool call or test, which marks the group.
+pub fn activity_failed(entries: &[ChatEntry]) -> bool {
+    failed_calls(entries) > 0
+        || entries.iter().any(|entry| {
+            entry.widget.as_ref().is_some_and(|widget| {
+                widget.kind == WidgetKind::TestResult && widget.text("status") == "failed"
+            })
+        })
+}
+
+/// What the agent said it was doing: the burst's latest progress line.
+fn intent(activity: &ChatActivity) -> Option<String> {
+    activity.entries.iter().rev().find_map(|entry| {
+        let widget = entry.widget.as_ref()?;
+        let message = one_paragraph(&widget.text("message"));
+        (widget.kind == WidgetKind::RunProgress && !message.is_empty()).then_some(message)
+    })
+}
+
+/// `Inspect conversation · 4 activities`. Without a progress line the
+/// server's label leads, and its own `N actions` count is not repeated.
+pub fn group_title(activity: &ChatActivity) -> String {
+    let count = activity.events.max(0) as usize;
+    let activities = if count == 1 {
+        "1 activity".to_owned()
+    } else {
+        format!("{count} activities")
+    };
+    let actions = count_noun(count, "action");
+    let mut parts = match intent(activity) {
+        Some(intent) => vec![intent, activities],
+        None => {
+            let label: Vec<&str> = activity
+                .label
+                .split(" · ")
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .collect();
+            if label.first() == Some(&actions.as_str()) {
+                let mut parts = vec![activities];
+                parts.extend(label[1..].iter().map(|part| (*part).to_owned()));
+                parts
+            } else {
+                let mut parts: Vec<String> = label.iter().map(|part| (*part).to_owned()).collect();
+                parts.push(activities);
+                parts
+            }
+        }
+    };
+    match failed_calls(&activity.entries) {
+        0 => {}
+        failed => parts.push(format!("{failed} failed")),
+    }
+    parts.join(" · ")
+}
+
+/// The key and start of every call still running in a live burst, so the
+/// chat can keep a clock for each.
+pub fn running_calls(entries: &[ChatEntry]) -> Vec<(&str, &str)> {
+    entries
+        .iter()
+        .filter_map(|entry| entry.activity.as_deref())
+        .filter(|activity| activity.live)
+        .flat_map(|activity| activity.entries.iter())
+        .filter(|entry| ToolCall::of(entry).is_some_and(|call| call.started()))
+        .map(|entry| (entry.key.as_str(), entry.created_at.as_str()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::{ChatEntryKind, ChatWidgetData};
+    use serde_json::{json, Value};
+
+    fn widget(key: &str, kind: WidgetKind, data: Value) -> ChatEntry {
+        ChatEntry {
+            key: key.into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            kind: ChatEntryKind::Widget,
+            widget: Some(ChatWidgetData { kind, data }),
+            ..Default::default()
+        }
+    }
+
+    fn burst(label: &str, events: i64, live: bool, entries: Vec<ChatEntry>) -> ChatActivity {
+        ChatActivity {
+            label: label.into(),
+            events,
+            live,
+            entries,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_header_leads_with_the_intent_when_the_burst_has_one() {
+        let entries = vec![
+            widget("p", WidgetKind::RunProgress, json!({ "message": "Inspect conversation" })),
+            widget("t", WidgetKind::ToolCall, json!({ "name": "Bash" })),
+        ];
+        assert_eq!(
+            group_title(&burst("4 actions · 1 file", 4, false, entries)),
+            "Inspect conversation · 4 activities"
+        );
+    }
+
+    #[test]
+    fn without_an_intent_the_summary_keeps_its_parts_and_one_count() {
+        assert_eq!(
+            group_title(&burst("3 actions · 1 file · 1 commit", 3, false, vec![])),
+            "3 activities · 1 file · 1 commit"
+        );
+        assert_eq!(group_title(&burst("1 action", 1, false, vec![])), "1 activity");
+        assert_eq!(
+            group_title(&burst("Bash · 12 lines", 2, true, vec![])),
+            "Bash · 12 lines · 2 activities"
+        );
+        assert_eq!(group_title(&burst("", 0, true, vec![])), "0 activities");
+    }
+
+    #[test]
+    fn failed_calls_are_counted_in_words() {
+        let entries = vec![
+            widget("a", WidgetKind::ToolCall, json!({ "name": "Bash", "ok": false })),
+            widget("b", WidgetKind::ToolCall, json!({ "name": "Read", "ok": true })),
+        ];
+        assert!(activity_failed(&entries));
+        assert_eq!(
+            group_title(&burst("2 actions", 2, false, entries)),
+            "2 activities · 1 failed"
+        );
+        let tests = vec![widget("t", WidgetKind::TestResult, json!({ "status": "failed" }))];
+        assert!(activity_failed(&tests));
+        assert!(!activity_failed(&[widget(
+            "t",
+            WidgetKind::TestResult,
+            json!({ "status": "passed" })
+        )]));
+    }
+
+    #[test]
+    fn only_started_calls_in_a_live_burst_are_running() {
+        let calls = || {
+            vec![
+                widget("done", WidgetKind::ToolCall, json!({ "status": "completed" })),
+                widget("open", WidgetKind::ToolCall, json!({ "status": "started" })),
+            ]
+        };
+        let entry = |live| ChatEntry {
+            key: "burst".into(),
+            kind: ChatEntryKind::Activity,
+            activity: Some(Box::new(burst("", 2, live, calls()))),
+            ..Default::default()
+        };
+        assert_eq!(
+            running_calls(&[entry(true)]),
+            [("open", "2026-01-01T00:00:00Z")]
+        );
+        assert!(running_calls(&[entry(false)]).is_empty());
+    }
+}

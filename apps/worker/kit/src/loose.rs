@@ -3,12 +3,13 @@
 //! Some CLIs (Grok, Antigravity) have changed their stream's shape between
 //! releases, so text, reasoning and tool calls are found structurally — by
 //! which fields an event carries — rather than by exact event name. Each
-//! harness says where to look; the reading rule is shared.
+//! harness says where to look; the reading rule is shared. A tool event is
+//! read by [`crate::tool_calls::ToolCalls::observe`].
 
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::json::str_of;
 
@@ -20,10 +21,6 @@ pub struct LooseShape {
     pub text: &'static [&'static str],
     /// Fields whose presence makes an event a tool call.
     pub tool_trigger: &'static [&'static str],
-    /// The tool's name.
-    pub tool_name: &'static [&'static str],
-    pub tool_args: &'static [&'static str],
-    pub tool_output: &'static [&'static str],
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -31,7 +28,8 @@ pub enum Loose {
     Error(String),
     Thinking(String),
     Text(String),
-    Tool { name: String, args: Value, ok: bool, output: String },
+    /// A tool event, for `ToolCalls::observe`.
+    Tool,
     Other,
 }
 
@@ -58,12 +56,7 @@ pub fn read_loose(event: &Value, shape: &LooseShape) -> Loose {
     }
     let triggered = first(event, shape.tool_trigger).is_some_and(|value| autopilot_contracts::js::truthy(Some(value)));
     if triggered || TOOL.is_match(&kind) {
-        return Loose::Tool {
-            name: first(event, shape.tool_name).map(|v| str_of(Some(v))).unwrap_or_else(|| "tool".into()),
-            args: first(event, shape.tool_args).cloned().unwrap_or_else(|| json!({})),
-            ok: event.get("status").and_then(Value::as_str) != Some("error"),
-            output: autopilot_contracts::js::truncate(&str_of(first(event, shape.tool_output)), 2000),
-        };
+        return Loose::Tool;
     }
     Loose::Other
 }
@@ -71,14 +64,12 @@ pub fn read_loose(event: &Value, shape: &LooseShape) -> Loose {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     const SHAPE: LooseShape = LooseShape {
         reasoning: &["/text"],
         text: &["/text", "/delta/text"],
         tool_trigger: &["/tool"],
-        tool_name: &["/tool", "/name"],
-        tool_args: &["/input"],
-        tool_output: &["/output"],
     };
 
     #[test]
@@ -86,10 +77,7 @@ mod tests {
         assert_eq!(read_loose(&json!({ "type": "error", "message": "x" }), &SHAPE), Loose::Error("x".into()));
         assert_eq!(read_loose(&json!({ "type": "thought", "text": "hmm" }), &SHAPE), Loose::Thinking("hmm".into()));
         assert_eq!(read_loose(&json!({ "delta": { "text": "hi" } }), &SHAPE), Loose::Text("hi".into()));
-        assert_eq!(
-            read_loose(&json!({ "type": "tool_result", "name": "bash", "status": "error" }), &SHAPE),
-            Loose::Tool { name: "bash".into(), args: json!({}), ok: false, output: String::new() }
-        );
+        assert_eq!(read_loose(&json!({ "type": "tool_result", "name": "bash", "status": "error" }), &SHAPE), Loose::Tool);
         assert_eq!(read_loose(&json!({ "type": "step" }), &SHAPE), Loose::Other);
     }
 }

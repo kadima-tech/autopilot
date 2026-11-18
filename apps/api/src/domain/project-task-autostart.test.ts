@@ -9,6 +9,7 @@ import { parseCommand } from "@autopilot/contracts";
 import type { Db } from "../db";
 import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
+import { getProjectTaskView } from "./project-tasks";
 import { startBuiltinPlugins } from "../plugins/testing";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
@@ -39,6 +40,7 @@ test("continuing a workstream keeps the planning-task and issue link", async (t)
   const db = await seedAccounts(await openMemoryDb());
   await startBuiltinPlugins(db);
   t.after(async () => {
+    await commands.preparationSettled();
     await db.close();
     await rm(root, { recursive: true, force: true });
   });
@@ -99,6 +101,7 @@ test("moving a Linear-backed card to In Progress claims the ticket and starts an
   const db = await seedAccounts(await openMemoryDb());
   await startBuiltinPlugins(db);
   t.after(async () => {
+    await commands.preparationSettled();
     await db.close();
     await rm(root, { recursive: true, force: true });
   });
@@ -230,6 +233,7 @@ async function startFixture(
   const db = await seedAccounts(await openMemoryDb());
   await startBuiltinPlugins(db);
   t.after(async () => {
+    await commands.preparationSettled();
     await db.close();
     await rm(root, { recursive: true, force: true });
   });
@@ -465,6 +469,56 @@ test("a feature blocked by an unapproved design refuses with a readable message"
   );
 });
 
+test("a human can skip the design gate with a reason, delegate, and re-enable it", async (t) => {
+  const f = await startFixture(t, { task: { needsDesign: true } });
+  await f.db.rows(`update project_tasks set needs_design = true where id = 'ptask_1'`);
+  await f.db.rows(
+    `insert into project_tasks (id, project_id, title, objective, status, sort_order, kind, design_for_task_id)
+     values ('ptask_design','proj_1','Design: checkout','Design the checkout.','planned',0,'design','ptask_1')`,
+  );
+  await f.db.rows(
+    `insert into design_reviews
+       (id, project_id, project_task_id, design_for_task_id, title, brief, mode, status, stage)
+     values ('dreview_1','proj_1','ptask_design','ptask_1','Checkout design','Brief.','annotated-spec','in_progress','brief')`,
+  );
+  const run = (type: string, payload: Record<string, unknown>) =>
+    f.commands.execute(parseCommand({ type, payload } as any));
+
+  // A missing or blank reason is rejected before it reaches the domain.
+  assert.throws(() => parseCommand({ type: "projectTask.skipDesign", payload: { taskId: "ptask_1", reason: "   " } } as any));
+  assert.throws(() => parseCommand({ type: "projectTask.skipDesign", payload: { taskId: "ptask_1" } } as any));
+  assert.equal((await run("projectTask.reenableDesign", { taskId: "ptask_1" })).ok, false, "nothing to re-enable yet");
+
+  const skipped = await run("projectTask.skipDesign", { taskId: "ptask_1", reason: "Copy-only change" });
+  assert.equal(skipped.ok, true, skipped.error);
+  assert.equal((await run("projectTask.skipDesign", { taskId: "ptask_1", reason: "again" })).ok, false);
+
+  const view = await getProjectTaskView(f.db, "ptask_1");
+  assert.equal(view?.designBlock, null);
+  assert.equal(view?.designSkip?.reason, "Copy-only change");
+  assert.ok(view?.designSkip?.skippedBy);
+  assert.ok(view?.designSkip?.skippedAt);
+  // A skip is not an approval: no spec, and the design review is untouched.
+  assert.equal(view?.designSpec, null);
+  const review = await f.db.one<Record<string, any>>(`select status, pinned_spec_version_id from design_reviews where id = 'dreview_1'`);
+  assert.equal(review?.status, "in_progress");
+  assert.equal(review?.pinned_spec_version_id, null);
+
+  const started = await drop(f.commands);
+  assert.equal(started.result?.started, true, started.error);
+
+  // Re-enabling restores the block and keeps exactly one design ticket.
+  const reenabled = await run("projectTask.reenableDesign", { taskId: "ptask_1" });
+  assert.equal(reenabled.ok, true, reenabled.error);
+  const restored = await getProjectTaskView(f.db, "ptask_1");
+  assert.equal(restored?.designSkip, null);
+  assert.equal(restored?.designBlock?.designTaskId, "ptask_design");
+  assert.equal(
+    Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from project_tasks where kind = 'design'`))?.n ?? 0),
+    1,
+  );
+});
+
 test("a cancelled ticket refuses instead of starting", async (t) => {
   const f = await startFixture(t, { task: { status: "cancelled" } });
 
@@ -546,6 +600,7 @@ test("continuing on another harness drops the last run's account; the same harne
   const db = await seedAccounts(await openMemoryDb());
   await startBuiltinPlugins(db);
   t.after(async () => {
+    await commands.preparationSettled();
     await db.close();
     await rm(root, { recursive: true, force: true });
   });

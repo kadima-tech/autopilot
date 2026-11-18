@@ -25,23 +25,37 @@ use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::{AdapterContext, AdapterResult};
 use serde_json::{json, Value};
 
-use crate::app_server::{run_codex_app_server, AppServerEvent, AppServerOptions, Mint};
+use autopilot_worker_kit::tool_calls::{ToolCallRef, ToolCallResult, ToolCalls};
+use autopilot_worker_kit::tools::TOOLCHAIN_HOME_ENV;
+
+use crate::app_server::{codex_tool_item, run_codex_app_server, AppServerEvent, AppServerOptions, CodexToolItem, Mint};
 
 /// Configuration a sandbox needs. `workspace-write` blocks the network by
 /// default, but every tool a run is given reaches the control plane over
 /// HTTP; the sandbox still confines writes to the worktree.
-pub fn sandbox_config(sandbox: &str) -> Vec<String> {
-    if sandbox == "workspace-write" {
-        vec!["-c".into(), "sandbox_workspace_write.network_access=true".into()]
-    } else {
-        Vec::new()
+pub fn sandbox_config(sandbox: &str, writable_roots: &[String]) -> Vec<String> {
+    if sandbox != "workspace-write" {
+        return Vec::new();
     }
+    let mut config = vec!["-c".into(), "sandbox_workspace_write.network_access=true".into()];
+    // Directories outside the worktree the run may write to, such as the
+    // per-project toolchain home where the agent installs a missing compiler.
+    if !writable_roots.is_empty() {
+        config.extend(["-c".into(), format!("sandbox_workspace_write.writable_roots={}", serde_json::to_string(writable_roots).unwrap_or_default())]);
+    }
+    config
+}
+
+/// The directories a run may write besides its worktree.
+pub fn writable_roots_for(env: &autopilot_worker_kit::Env) -> Vec<String> {
+    env.get(TOOLCHAIN_HOME_ENV).cloned().into_iter().collect()
 }
 
 pub struct CodexArgs<'a> {
     pub resume_session_id: Option<&'a str>,
     pub worktree: &'a str,
     pub sandbox: &'a str,
+    pub writable_roots: &'a [String],
     pub model: Option<&'a str>,
     pub images: &'a [String],
     pub extra: &'a [String],
@@ -62,7 +76,7 @@ pub fn codex_args(options: &CodexArgs<'_>) -> Vec<String> {
     }
     // Autopilot's approval gate has already decided this run may execute.
     args.extend(["-c".into(), "approval_policy=\"never\"".into()]);
-    args.extend(sandbox_config(options.sandbox));
+    args.extend(sandbox_config(options.sandbox, options.writable_roots));
     if options.resume_session_id.is_some() {
         if options.sandbox == "danger-full-access" {
             args.push("--dangerously-bypass-approvals-and-sandbox".into());
@@ -102,15 +116,6 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let using_broker = subscription_billing(ctx)?;
     let images = ctx.attachment_paths();
     let worktree = ctx.worktree.display().to_string();
-    let args = codex_args(&CodexArgs {
-        resume_session_id: ctx.resume_session_id.as_deref(),
-        worktree: &worktree,
-        sandbox: &sandbox,
-        model: model.as_deref(),
-        images: &images,
-        extra: &extra_args(ctx),
-        prompt: &prompt,
-    });
 
     // Codex keeps auth in CODEX_HOME, so the per-run home links the real
     // one's credentials. A vault credential supplies OPENAI_API_KEY instead,
@@ -134,6 +139,17 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         None => Default::default(),
     };
     let tool_env = agent_tool_env(ctx).await?;
+    let writable_roots = writable_roots_for(&tool_env);
+    let args = codex_args(&CodexArgs {
+        resume_session_id: ctx.resume_session_id.as_deref(),
+        worktree: &worktree,
+        sandbox: &sandbox,
+        writable_roots: &writable_roots,
+        model: model.as_deref(),
+        images: &images,
+        extra: &extra_args(ctx),
+        prompt: &prompt,
+    });
     // A settings-only profile supplies an empty directory; the login still comes from the machine.
     let codex_home = profile_env.get("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home.clone());
     let linked = if using_vault || using_broker { Vec::new() } else { link_into(&codex_home, &credentials).await? };
@@ -161,11 +177,11 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         for key in ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"] {
             env.remove(key);
         }
-        return run_subscription(ctx, binary, env, &sandbox, model, prompt, images, &codex_home).await;
+        return run_subscription(ctx, binary, env, &sandbox, writable_roots, model, prompt, images, &codex_home).await;
     }
 
     ctx.step(format!("Starting Codex (sandbox: {sandbox})"), 1, 3);
-    let mut stream = Stream::default();
+    let mut stream = Stream::new(ToolCalls::new());
     let mut on_line = |line: &str| handle_line(ctx, &mut stream, line);
     let result = run_harness(
         ctx,
@@ -175,7 +191,24 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     if result.code != 0 {
         anyhow::bail!(fail_message(&result, "codex", &stream.last_error));
     }
-    finalize_run(ctx, &stream.last_text, stream.tool_calls, "Codex finished without file changes.").await
+    finalize_run(ctx, &stream.last_text, stream.tools.count, "Codex finished without file changes.").await
+}
+
+/// Report a tool item: announced, or finished under the same id.
+fn report_tool(ctx: &AdapterContext, tools: &mut ToolCalls, tool: CodexToolItem, started: bool) {
+    let call = ToolCallRef { call_id: tool.call_id.clone(), name: Some(tool.name.clone()), args: Some(tool.args.clone()) };
+    if started {
+        tools.started(ctx, call, None);
+    } else {
+        let result = ToolCallResult {
+            ok: Some(tool.ok),
+            output: Some(Value::String(tool.output)),
+            exit_code: tool.exit_code,
+            duration_ms: tool.duration_ms,
+            ..Default::default()
+        };
+        tools.completed(ctx, call, result, None);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -184,6 +217,7 @@ async fn run_subscription(
     binary: String,
     env: autopilot_worker_kit::Env,
     sandbox: &str,
+    writable_roots: Vec<String>,
     model: Option<String>,
     prompt: String,
     images: Vec<String>,
@@ -199,12 +233,11 @@ async fn run_subscription(
             mint_access_token(control_base.as_deref(), &capability, Some(Duration::from_millis(BROKER_REFRESH_BUDGET_MS)), force).await
         })
     });
+    let tools = std::sync::Mutex::new(ToolCalls::new());
     let on_event = |event: AppServerEvent| match event {
         AppServerEvent::Message(text) if !text.is_empty() => ctx.emit("agent.message", json!({ "text": text })),
         AppServerEvent::Thinking(text) if !text.is_empty() => ctx.emit("agent.thinking", json!({ "text": text })),
-        AppServerEvent::Tool { name, args, ok, output } => {
-            ctx.emit("tool.call", json!({ "name": name, "args": args, "ok": ok, "output": output }))
-        }
+        AppServerEvent::Tool { tool, started } => report_tool(ctx, &mut tools.lock().unwrap_or_else(|p| p.into_inner()), tool, started),
         AppServerEvent::Progress(text) if !text.is_empty() => ctx.progress(text),
         AppServerEvent::Error(text) if !text.is_empty() => ctx.emit("agent.message", json!({ "text": format!("Error: {text}") })),
         _ => {}
@@ -215,6 +248,7 @@ async fn run_subscription(
         env,
         model,
         sandbox: sandbox.to_owned(),
+        writable_roots,
         prompt,
         images,
         resume_session_id: ctx.resume_session_id.clone(),
@@ -235,15 +269,22 @@ async fn run_subscription(
     finalize_run(ctx, &result.last_text, result.tool_calls, "Codex finished without file changes.").await
 }
 
-#[derive(Default)]
-struct Stream {
-    last_text: String,
-    last_error: String,
+/// What `codex exec --json` gathered for the run.
+pub(crate) struct Stream {
+    pub last_text: String,
+    pub last_error: String,
     last_thinking: String,
-    tool_calls: usize,
+    pub tools: ToolCalls,
 }
 
-fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str) {
+impl Stream {
+    pub(crate) fn new(tools: ToolCalls) -> Self {
+        Self { last_text: String::new(), last_error: String::new(), last_thinking: String::new(), tools }
+    }
+}
+
+/// Maps one `codex exec --json` line to events.
+pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str) {
     let Ok(event) = serde_json::from_str::<Value>(line) else { return };
     let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
     match kind {
@@ -286,21 +327,14 @@ fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str) {
         }
         return;
     }
+    if let Some(tool) = codex_tool_item(item).filter(|_| matches!(kind, "item.started" | "item.completed")) {
+        report_tool(ctx, &mut stream.tools, tool, kind == "item.started");
+        return;
+    }
     if kind != "item.completed" {
         return;
     }
     match item_type {
-        "command_execution" | "mcp_tool_call" | "web_search" => {
-            stream.tool_calls += 1;
-            let name = if item_type == "command_execution" { "shell".to_owned() } else { item.get("tool").map(|t| str_of(Some(t))).unwrap_or_else(|| item_type.to_owned()) };
-            let args = item.get("arguments").filter(|a| !a.is_null()).cloned().unwrap_or_else(|| json!({ "command": str_of(item.get("command")) }));
-            let ok = item.get("status").and_then(Value::as_str) != Some("failed") && item.get("exit_code") != Some(&json!(1));
-            let output = item.get("aggregated_output").filter(|v| !v.is_null()).or(item.get("output"));
-            ctx.emit(
-                "tool.call",
-                json!({ "name": name, "args": args, "ok": ok, "output": autopilot_contracts::js::truncate(&str_of(output), 2000) }),
-            );
-        }
         "file_change" => {
             for change in item.get("changes").and_then(Value::as_array).into_iter().flatten() {
                 let kind = change.get("kind").and_then(Value::as_str).unwrap_or("edit");
@@ -350,7 +384,7 @@ mod tests {
     const NETWORK: &str = "sandbox_workspace_write.network_access=true";
 
     fn base<'a>(resume: Option<&'a str>, sandbox: &'a str) -> CodexArgs<'a> {
-        CodexArgs { resume_session_id: resume, worktree: "/tmp/worktree", sandbox, model: None, images: &[], extra: &[], prompt: "do the thing" }
+        CodexArgs { resume_session_id: resume, worktree: "/tmp/worktree", sandbox, writable_roots: &[], model: None, images: &[], extra: &[], prompt: "do the thing" }
     }
 
     #[test]
@@ -386,13 +420,71 @@ mod tests {
 
     #[test]
     fn only_the_workspace_sandbox_gets_network_access() {
-        for args in [codex_args(&base(None, "workspace-write")), codex_args(&base(Some("t"), "workspace-write")), crate::app_server::app_server_args("workspace-write")] {
+        for args in [codex_args(&base(None, "workspace-write")), codex_args(&base(Some("t"), "workspace-write")), crate::app_server::app_server_args("workspace-write", &[])] {
             let index = args.iter().position(|arg| arg == NETWORK).unwrap();
             assert_eq!(args[index - 1], "-c");
         }
         for sandbox in ["read-only", "danger-full-access"] {
             assert!(!codex_args(&base(None, sandbox)).contains(&NETWORK.to_owned()));
-            assert_eq!(crate::app_server::app_server_args(sandbox), ["app-server", "--listen", "stdio://"]);
+            assert_eq!(crate::app_server::app_server_args(sandbox, &[]), ["app-server", "--listen", "stdio://"]);
         }
+    }
+
+    #[test]
+    fn the_toolchain_home_is_a_writable_root_of_the_workspace_sandbox_only() {
+        let roots = vec!["/repo/.git/autopilot/toolchains".to_owned()];
+        let config = format!("sandbox_workspace_write.writable_roots={}", serde_json::to_string(&roots).unwrap());
+        assert!(codex_args(&CodexArgs { writable_roots: &roots, ..base(None, "workspace-write") }).contains(&config));
+        assert!(crate::app_server::app_server_args("workspace-write", &roots).contains(&config));
+        assert!(!codex_args(&CodexArgs { writable_roots: &roots, ..base(None, "danger-full-access") }).contains(&config));
+        assert!(!codex_args(&base(None, "workspace-write")).iter().any(|arg| arg.contains("writable_roots")));
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+
+    use autopilot_worker_kit::testing::{context_with, Recorded};
+    use autopilot_worker_kit::tool_calls::ToolCalls;
+    use serde_json::{json, Value};
+
+    use super::{handle_line, Stream};
+
+    #[test]
+    fn exec_commands_pair_by_item_id_and_keep_their_exit_code() {
+        let sink = Arc::new(Recorded::default());
+        let ctx = context_with(std::path::Path::new("/repo"), sink.clone());
+        let clock = Arc::new(AtomicU64::new(0));
+        let reader = clock.clone();
+        let mut stream = Stream::new(ToolCalls::with_clock(Box::new(move || reader.load(Ordering::SeqCst) as f64)));
+        let feed = |stream: &mut Stream, event: Value| handle_line(&ctx, stream, &event.to_string());
+        feed(&mut stream, json!({ "type": "item.started", "item": { "id": "item_1", "type": "command_execution", "command": "bash -lc 'pnpm test'", "aggregated_output": "", "exit_code": null, "status": "in_progress" } }));
+        clock.store(3_200, Ordering::SeqCst);
+        feed(&mut stream, json!({ "type": "item.completed", "item": { "id": "item_1", "type": "command_execution", "command": "bash -lc 'pnpm test'", "aggregated_output": "2 failing\n", "exit_code": 2, "status": "failed" } }));
+        feed(&mut stream, json!({ "type": "item.completed", "item": { "id": "item_2", "type": "mcp_tool_call", "server": "docs", "tool": "search", "arguments": { "query": "leases" }, "status": "completed" } }));
+        feed(&mut stream, json!({ "type": "item.completed", "item": { "id": "item_3", "type": "command_execution", "command": "true", "aggregated_output": "", "exit_code": 0, "status": "completed" } }));
+        let calls: Vec<Value> = sink.events.lock().unwrap().iter().filter(|(k, _)| k == "tool.call").map(|(_, p)| Value::Object(p.clone())).collect();
+        assert_eq!(
+            calls,
+            [
+                json!({ "name": "shell", "args": { "command": "bash -lc 'pnpm test'" }, "ok": true, "output": "", "callId": "item_1", "phase": "started" }),
+                json!({ "name": "shell", "args": {}, "ok": false, "output": "2 failing\n", "phase": "completed", "callId": "item_1", "durationMs": 3200, "exitCode": 2 }),
+                json!({ "name": "search", "args": { "query": "leases" }, "ok": true, "output": "", "phase": "completed", "callId": "item_2" }),
+                json!({ "name": "shell", "args": { "command": "true" }, "ok": true, "output": "", "phase": "completed", "callId": "item_3", "exitCode": 0 }),
+            ]
+        );
+        assert_eq!(stream.tools.count, 3);
+    }
+
+    #[test]
+    fn a_long_output_is_passed_on_whole() {
+        let sink = Arc::new(Recorded::default());
+        let ctx = context_with(std::path::Path::new("/repo"), sink.clone());
+        let mut stream = Stream::new(ToolCalls::new());
+        let output = "x".repeat(5_000);
+        handle_line(&ctx, &mut stream, &json!({ "type": "item.completed", "item": { "id": "item_1", "type": "command_execution", "command": "cat big", "aggregated_output": output, "exit_code": 0 } }).to_string());
+        assert_eq!(sink.events.lock().unwrap()[0].1["output"], json!(output));
     }
 }

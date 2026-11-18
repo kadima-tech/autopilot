@@ -4,25 +4,15 @@ import type { Db } from "../db";
 import { openMemoryDb, seedAccounts } from "../db/testing";
 import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
-import type { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import type { JevDeps } from "./jev-routing";
+import { fakeRepos } from "./testing";
 
 /**
  * The end-to-end routing contract: Jev picks among the active harness's live
  * models, explicit/saved choices win, routing-off keeps saved choices, and
  * every failure still starts work with a visible, recorded fallback.
  */
-
-function fakeRepos(): RepoManager {
-  return {
-    ensureMirror: async () => "/tmp/autopilot-test/repo.git",
-    setRemote: async () => {},
-    createWorktree: async () => {},
-    homePath: (workstreamId: string) => `/tmp/autopilot-test/${workstreamId}`,
-    fetchBase: async () => ({ ref: "refs/heads/main" }),
-  } as unknown as RepoManager;
-}
 
 function caps(models: string[] = ["sonnet", "opus"]) {
   return {

@@ -1,6 +1,5 @@
-//! Pieces the planning and design widgets share: the transcript card, the
-//! speaker label above an agent's message, and a button that decides on a
-//! target through the chat.
+//! Pieces the planning and design widgets share: the transcript card and a
+//! button that decides on a target through the chat.
 
 use autopilot_chat::{decide_key, WidgetCx};
 use autopilot_ui::markdown;
@@ -25,15 +24,6 @@ pub fn card() -> Div {
         .border_1()
         .border_color(color(theme.base.line))
         .text_size(text::control())
-}
-
-/// The web's `.planning-message-label`: a small uppercase speaker line.
-pub fn speaker(label: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(text::badge())
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color(theme().base.faint))
-        .child(label.into())
 }
 
 pub fn title(text: impl Into<SharedString>) -> Div {

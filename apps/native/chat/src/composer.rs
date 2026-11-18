@@ -1,20 +1,22 @@
 //! The one composer: a single, top-aligned text box. Its key hints only rest
 //! over an empty, unfocused field, out of flow so focusing never moves the
-//! text. The bottom left carries the harness instance and model (the shared
-//! `HarnessPicker`) and the bottom right carries Attach and the send controls.
+//! text. The bottom left is one group of quiet selects (the shared
+//! `HarnessPicker`'s instance and model, then the surface's policy and tool
+//! approval) and the bottom right carries Attach and the send controls.
 //! It knows nothing about which chat it is in; the source supplies the live
 //! choices and the view performs writes.
 
 use crate::keymap::{Phase, Rules, SendMode};
 use crate::source::HarnessChoice;
 use crate::write::WriteState;
+use autopilot_shared::harness::policy::{TOOL_APPROVAL_HINT, TOOL_APPROVAL_LABELS};
 use autopilot_shared::harness::InstanceChoice;
 use autopilot_shared::voice::{self, Voice};
 use autopilot_ui::attachments::{ATTACH_LABEL, DROP_HINT};
-use autopilot_ui::harness_picker::{self, HarnessPicker};
+use autopilot_ui::harness_picker::{self, HarnessPicker, INLINE_GAP};
 use autopilot_ui::text_input::Paste;
 use autopilot_ui::theme::{color, text, theme, translucent};
-use autopilot_ui::{Button, Checkbox, ChoiceBuilder, Segmented, TextInput};
+use autopilot_ui::{Button, Checkbox, Select, TextInput};
 use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, Entity, ExternalPaths, FocusHandle,
     Focusable, Pixels, SharedString, Window,
@@ -48,12 +50,14 @@ pub struct ComposerImages {
     pub on_paste: TakePaste,
 }
 
-/// A switch between a few named policies, shown in the composer's bottom row
+/// A choice between a few named policies, shown in the composer's bottom row
 /// (Planning's autonomy: Review changes, Manage board, Delegate within
 /// limits). `selected` is `None` until the saved value is known.
 #[derive(Clone)]
 pub struct PolicyControl {
     pub labels: Vec<SharedString>,
+    /// What the policy governs.
+    pub tooltip: SharedString,
     pub selected: Option<usize>,
     pub on_select: SelectPolicy,
 }
@@ -66,6 +70,8 @@ pub const STOP_KEY: &str = "stop";
 pub struct ComposerFocus {
     pub selector: FocusHandle,
     pub model: FocusHandle,
+    pub policy: FocusHandle,
+    pub approve: FocusHandle,
     pub attach: FocusHandle,
     pub send: FocusHandle,
     pub send_now: FocusHandle,
@@ -79,11 +85,13 @@ impl ComposerFocus {
         Self {
             selector: tab(cx, 1),
             model: tab(cx, 2),
-            attach: tab(cx, 3),
-            send: tab(cx, 4),
-            send_now: tab(cx, 5),
-            stop: tab(cx, 6),
-            talk: tab(cx, 7),
+            policy: tab(cx, 3),
+            approve: tab(cx, 4),
+            attach: tab(cx, 5),
+            send: tab(cx, 6),
+            send_now: tab(cx, 7),
+            stop: tab(cx, 8),
+            talk: tab(cx, 9),
         }
     }
 }
@@ -214,7 +222,7 @@ impl Composer {
         self
     }
 
-    /// The tool auto-approve switch beside the picker; `None` hides it.
+    /// The tool-approval choice beside the picker; `None` hides it.
     pub fn auto_approve(
         mut self,
         state: Option<bool>,
@@ -224,7 +232,7 @@ impl Composer {
         self
     }
 
-    /// A policy switch beside the picker; `None` hides it.
+    /// A policy choice beside the picker; `None` hides it.
     pub fn policy(mut self, policy: Option<PolicyControl>) -> Self {
         self.policy = policy;
         self
@@ -290,6 +298,15 @@ fn resting_hints(hints: &str, focused: bool, has_text: bool, narrow: bool) -> Op
     (!hints.is_empty() && !focused && !has_text && !narrow).then_some(hints)
 }
 
+/// A bottom-row select in the harness picker's inline style.
+fn row_select(id: &'static str, focus: FocusHandle, tab_index: isize) -> Select {
+    Select::new(id)
+        .compact()
+        .quiet()
+        .upward()
+        .focus_handle(focus, tab_index)
+}
+
 impl RenderOnce for Composer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let base = theme().base;
@@ -322,13 +339,13 @@ impl RenderOnce for Composer {
             button
                 .tooltip_text(voice::RETENTION)
                 .disabled(control.voice.is_busy())
-                .focus_handle(self.focus.talk.clone(), 7)
+                .focus_handle(self.focus.talk.clone(), 9)
                 .on_click(move |_: &ClickEvent, window, cx| press(window, cx))
         });
         let attach = images.as_ref().map(|images| {
             let pick = images.on_pick.clone();
             Button::new("chat-attach", ATTACH_LABEL)
-                .focus_handle(self.focus.attach.clone(), 3)
+                .focus_handle(self.focus.attach.clone(), 5)
                 .on_click(move |_: &ClickEvent, window, cx| pick(window, cx))
         });
         let stop_button = self.rules.can_stop.then(|| {
@@ -337,14 +354,14 @@ impl RenderOnce for Composer {
                 .pending(self.stopping)
                 .pending_label("Stopping…")
                 .disabled(self.pending && !self.stopping)
-                .focus_handle(self.focus.stop.clone(), 6)
+                .focus_handle(self.focus.stop.clone(), 8)
                 .on_click(move |_: &ClickEvent, window, cx| stop(window, cx))
         });
         let send_now_button = self.rules.can_interrupt.then(|| {
             Button::new("chat-send-now", "Send now")
                 .pending(self.sending == Some(SendMode::Interrupt))
                 .disabled(!plan.send_enabled)
-                .focus_handle(self.focus.send_now.clone(), 5)
+                .focus_handle(self.focus.send_now.clone(), 7)
                 .on_click(move |_: &ClickEvent, window, cx| submit_now(true, window, cx))
         });
         let send_button = (self.rules.shows_primary() && rules.phase != Phase::Locked).then(|| {
@@ -360,7 +377,7 @@ impl RenderOnce for Composer {
                 .tooltip_text(name)
                 .pending_label("…")
                 .disabled(!plan.send_enabled || (rules.phase == Phase::Running && !rules.can_queue))
-                .focus_handle(self.focus.send.clone(), 4)
+                .focus_handle(self.focus.send.clone(), 6)
                 .on_click(move |_: &ClickEvent, window, cx| submit(false, window, cx))
         });
         let actions = div()
@@ -393,20 +410,21 @@ impl RenderOnce for Composer {
         });
 
         let approve = self.auto_approve.map(|(on, toggle)| {
-            Checkbox::new("chat-auto-approve", "Auto-approve")
-                .checked(on)
-                .on_toggle(move |checked: &bool, window, cx| toggle(*checked, window, cx))
+            row_select("chat-auto-approve", self.focus.approve.clone(), 4)
+                .tooltip_text(TOOL_APPROVAL_HINT)
+                .options(TOOL_APPROVAL_LABELS)
+                .selected(Some(usize::from(on)))
+                .on_select(move |ix: &usize, window, cx| toggle(*ix == 1, window, cx))
         });
 
         let policy = self.policy.map(|control| {
             let select = control.on_select;
-            let mut segmented = Segmented::new("chat-policy")
-                .items(control.labels)
-                .on_select(move |ix: &usize, window, cx| select(*ix, window, cx));
-            if let Some(ix) = control.selected {
-                segmented = segmented.selected(ix);
-            }
-            segmented
+            row_select("chat-policy", self.focus.policy.clone(), 3)
+                .tooltip_text(control.tooltip)
+                .options(control.labels)
+                .selected(control.selected)
+                .placeholder("Policy")
+                .on_select(move |ix: &usize, window, cx| select(*ix, window, cx))
         });
 
         let speak = voice.as_ref().map(|control| {
@@ -567,7 +585,7 @@ impl RenderOnce for Composer {
                             .flex()
                             .items_center()
                             .flex_wrap()
-                            .gap(px(12.))
+                            .gap(INLINE_GAP)
                             .children(selector)
                             .children(policy)
                             .children(approve)

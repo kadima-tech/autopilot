@@ -1027,6 +1027,18 @@ pub struct Diff {
     pub note: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub error: Option<String>,
+    /// The forge returned only part of the change; `note` says so and where the rest is.
+    #[serde(deserialize_with = "de::flag")]
+    pub truncated: bool,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub compare_url: Option<String>,
+}
+
+impl Diff {
+    /// What to say above a patch that is not the whole change.
+    pub fn partial_note(&self) -> Option<&str> {
+        self.note.as_deref().filter(|_| self.truncated)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2077,6 +2089,20 @@ pub(crate) fn encode(segment: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_diff_says_when_the_forge_returned_only_part_of_it() {
+        let partial: Diff = serde_json::from_value(json!({
+            "patch": "diff --git a/a b/a", "files": 300, "truncated": true,
+            "compareUrl": "https://forge.example/compare", "note": "Only part of this change."
+        }))
+        .expect("diff");
+        assert_eq!(partial.partial_note(), Some("Only part of this change."));
+        assert_eq!(partial.compare_url.as_deref(), Some("https://forge.example/compare"));
+
+        let whole: Diff = serde_json::from_value(json!({ "patch": "", "note": "No changes yet." })).expect("diff");
+        assert_eq!(whole.partial_note(), None);
+    }
 
     #[test]
     fn snapshots_carry_runtimes_and_project_filter_fields() {

@@ -132,6 +132,8 @@ pub const AUTONOMY: [(&str, &str); 3] = [
     ("delegate", "Delegate within limits"),
 ];
 
+pub const AUTONOMY_HINT: &str = "What the project manager may do without asking";
+
 /// The settings `PUT` the web's settings dialog sends, with only the autonomy
 /// changed; every other saved field goes back as it was.
 pub fn autonomy_settings(settings: &Value, autonomy: &str) -> Value {
@@ -581,6 +583,8 @@ pub enum PlanningTarget {
     },
     /// Switch the screen to a breakout conversation.
     Breakout { conversation_id: String },
+    /// Open an inline refinement session as a working breakout.
+    WorkingSession { session_id: String },
     /// Open a memory's plain page and correction form.
     Memory { memory_id: String },
 }
@@ -601,6 +605,7 @@ impl PlanningTarget {
                 action_id: Some(action),
             } => format!("refinement:{session_id}:{action}"),
             Self::Breakout { conversation_id } => format!("breakout:{conversation_id}"),
+            Self::WorkingSession { session_id } => format!("refinement-working:{session_id}"),
             Self::Memory { memory_id } => format!("memory:{memory_id}"),
         }
     }
@@ -625,6 +630,7 @@ impl PlanningTarget {
             "breakout" if second.is_none() => Self::Breakout {
                 conversation_id: first,
             },
+            "refinement-working" if second.is_none() => Self::WorkingSession { session_id: first },
             "memory" if second.is_none() => Self::Memory { memory_id: first },
             _ => return None,
         })
@@ -937,6 +943,26 @@ impl ApiClient {
         decode_breakout(value)
     }
 
+    /// Open an existing refinement session on its working surface
+    /// (`POST …/:id/refinements/:sessionId/open`). An inline session is moved,
+    /// not duplicated.
+    pub fn planning_open_refinement(
+        &self,
+        conversation_id: &str,
+        session_id: &str,
+    ) -> ApiResult<PlanningBreakout> {
+        let value = self.send_json(
+            "POST",
+            &format!(
+                "{}/refinements/{}/open",
+                conversation_path(conversation_id),
+                encode(session_id)
+            ),
+            json!({}),
+        )?;
+        decode_breakout(value)
+    }
+
     /// Every note in the project, archived and dismissed included, as the
     /// web's Notes list reads them.
     pub fn project_notes(&self, project_id: &str) -> ApiResult<Vec<ProjectNote>> {
@@ -1095,6 +1121,9 @@ mod tests {
             },
             PlanningTarget::Breakout {
                 conversation_id: "c2".into(),
+            },
+            PlanningTarget::WorkingSession {
+                session_id: "s3".into(),
             },
         ] {
             assert_eq!(PlanningTarget::parse(&target.key()), Some(target));

@@ -23,6 +23,8 @@ pub struct VaultKey {
 
 pub struct ActiveRun {
     pub cancel: CancellationToken,
+    /// Set by a steering `cancel`: the turn's unfinished work is kept.
+    pub keep_work: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub workstream_id: String,
 }
 
@@ -38,6 +40,8 @@ pub struct Shared {
     pub vault: Mutex<VaultKey>,
     pub active: Mutex<HashMap<String, ActiveRun>>,
     pub sleep: SleepGuard,
+    /// The (possibly encrypted) workspace checkouts live in; taken on revocation.
+    pub workspace: Mutex<Option<crate::workspace_vault::OpenWorkspace>>,
     outbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
 }
 
@@ -53,6 +57,7 @@ impl Shared {
             vault: Mutex::default(),
             active: Mutex::default(),
             sleep: SleepGuard::default(),
+            workspace: Mutex::default(),
             outbox: Mutex::default(),
         }
     }

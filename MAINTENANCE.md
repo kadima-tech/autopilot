@@ -9,7 +9,21 @@
 - **Plugins:** each harness's worker half is a Rust crate under `apps/worker/plugins`. Each harness definition moved to `plugins/harness-*/definition.json`, so the server half and the worker read one source. The built-in harness manifests dropped their `worker` entry. JavaScript worker plugins (worker plugin API v1, `plugins.update`) are no longer loaded; the control plane still packages them until the API port decides their future.
 - **Consolidated:** the OS secret store and the machine id moved from `apps/native/shared` into `crates/platform`, which both clients now use. `git-access.ts` and `Date#toISOString` were ported to `crates/contracts`.
 - **Verified:** scripted runs end to end over the shared and git transports, a live Claude Code run, and `deploy/docker/smoke-test.sh` on locally built images.
+- **Merged main (#360–#387) into the port:** main's TypeScript worker changes were ported rather than kept: forge workspaces (`LeaseGit` forge/mirror, forge fetch/push with `--force-with-lease`, diff stat, changed paths, `mergesCleanly`, `cancel.keepWork`), encrypted workspaces at rest (`apps/worker/src/workspace_vault.rs`; the passphrase matches the TypeScript derivation, so existing volumes unlock), the shared tool-call pairing (`apps/worker/kit/src/tool_calls.rs`) with every harness's stream tests, the toolchain PATH and home, Codex writable roots and `localImage` input, the tool command's post timeout, and Claude's versioned model labels.
 - **Watch:** a harness CLI's stream format changes now mean a Rust change in its crate. The Codex app-server test needs `node` (it drives `tests/fake-codex-app-server.mjs`).
+
+### 2026-11-17 — Forge workspaces: the control plane stops handling repository contents
+
+- **Why:** the API container on the Pi (512 MB) kept being OOM-killed (exit 137). For a worker with its own checkout it still cloned the repository, checked out a working copy at every lease, packed over `/api/git`, merged, diffed and pushed.
+- **Changed:** a workstream now has a mode, fixed by the first runtime that claims it. `forge` (a git runtime advertising `forgeWorkspace`, a repository on a registered forge with a credential): the worker fetches from and pushes to the forge, and the API keeps only the branch name and `workstreams.head_sha`. `mirror` (everything else): the previous model. Starting a ticket and adding a forge repository no longer clone anything; the mirror is prepared when a `mirror` claim first needs it.
+- **Bounded:** mirrors get `pack.threads=1`, `pack.windowMemory=64m`, `pack.deltaCacheSize=32m`, `core.packedGitLimit=128m`, `core.packedGitWindowSize=16m`, `core.deltaBaseCacheLimit=32m` (applied the next time a mirror is opened through `ensureMirror`/`setRemote`), and a run's diffstat no longer builds the patch.
+- **Left on disk, on purpose:** existing mirrors (`DATA_DIR/repos/<repoId>.git`, and any `*.partial-*` an interrupted clone left) and checkouts (`DATA_DIR/worktrees/<workstreamId>`) are not deleted or migrated. Workstreams started before this stay `mirror` and still need their mirror.
+- **Removing them by hand** (the operator decides; nothing does this automatically). A mirror is safe to remove once no unarchived workstream of that repository is `mirror`:
+  1. List what still needs a mirror: `select r.id, r.name, count(*) from workstreams w join repos r on r.id = w.repo_id where not w.archived and coalesce(w.workspace_mode, case when w.repo_ready then 'mirror' end) = 'mirror' group by 1, 2;`
+  2. Check those branches are on the forge or no longer wanted; a `mirror` branch that was never pushed exists only in that mirror.
+  3. Stop the API (or make sure no run is active), then remove `DATA_DIR/repos/<repoId>.git` and the matching `DATA_DIR/worktrees/<workstreamId>` directories. On the Pi: `docker run --rm -v autopilot_autopilot_data:/data alpine rm -rf /data/repos/<repoId>.git`.
+  4. Nothing else needs changing: `repos.mirror_path` may point at a missing directory, and a later `mirror` claim clones it again.
+- **Watch after deploy:** `/data/repos` should gain nothing for forge repositories, and `why-api-restarts.py` should show no new kill. Branches now appear on the forge before a pull request exists.
 
 ### 2026-11-17 — Git workers fetch from the forge; archiving removes checkouts
 

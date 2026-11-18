@@ -22,6 +22,8 @@ export function registerPlanningRoutes(app: FastifyInstance, planning: PlanningS
   app.post<{Params:{id:string}}>("/api/planning/conversations/:id/breakouts",(req,reply)=>respond(reply,async()=>({ok:true,breakout:await planning.openBreakout(req.params.id,req.body)})));
   /** Start a refinement working session (a breakout holding the notes and their drafts). Creates no ticket. */
   app.post<{Params:{id:string}}>("/api/planning/conversations/:id/refinements",(req,reply)=>respond(reply,async()=>({ok:true,...await planning.startRefinementSession(req.params.id,req.body)})));
+  /** Open an existing refinement session on its working surface, moving an inline session without duplicating it. */
+  app.post<{Params:{id:string;sessionId:string}}>("/api/planning/conversations/:id/refinements/:sessionId/open",(req,reply)=>respond(reply,async()=>({ok:true,...await planning.openRefinementSession(req.params.id,req.params.sessionId)})));
   /** Send the reviewed summary back to the PM thread. Nothing is applied here. */
   app.post<{Params:{id:string}}>("/api/planning/breakouts/:id/return",(req,reply)=>respond(reply,async()=>({ok:true,breakout:await planning.returnBreakout(req.params.id,req.body)})));
   /** Alias of chat.send for a PM or breakout conversation. */

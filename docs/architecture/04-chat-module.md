@@ -5,8 +5,10 @@ and prompt parts (`packages/contracts/src/prompt-parts.ts`) exist, every chat is
 stored in `events` (S1), the worker runs every surface through one chat runner
 on worker protocol v2 (C4, C5), every leased turn goes through a `TurnSource`
 and PM, breakout and design turns share `chat_turns` (C6), and `chat.send`,
-`chat.stop` and `chat.decide` run through one `ChatEngine` (C7). The web and
-native clients do not use the engine yet. Line references are at `cdd0ca1`.
+`chat.stop` and `chat.decide` run through one `ChatEngine` (C7). The native client reads
+every chat, the workstream's included, from `GET /api/chat/:surface/:id`; its
+workstream writes still go through `workstream.message`, `approval.resolve`
+and `task.retry`, with `chat.stop` for Stop. Line references are at `cdd0ca1`.
 
 ## Why
 
@@ -108,8 +110,75 @@ trailing item and the turn is running), places `anchored` entries by
 | `workstreamProjection` | `DetailPane` `condenseActivity`, `firstTaskPromptSeq`, `renderEvent`, `summarizeActivity`/`latestActivity`, `RunCompleted.runsWithAgentAnswer` | `runId` becomes `turnId`. The opening `task.created` becomes the user's prompt. `groupTimeline` (:1053) is unused in DetailPane and was not ported. |
 | `planningProjection(context)` | `lib/planning.ts` `planningConversationEntries` plus PlanningWorkspace's card rules (:249-273, :302) | Refinement sessions without an event are anchored; pending proposals without an event trail. Both only on the newest page. |
 
+The core also folds tool calls and keeps bursts whole:
+
+- A later `tool.call` row with the same turn and `callId` folds into the first,
+  which keeps its seq and place. The burst's count, summary and entries
+  therefore see one row per call.
+- A row that projects to nothing (a superseded `agent.message` draft, a
+  `turn.status` row) does not split the burst around it; if it belongs to the
+  burst's turn it still ends the burst's duration.
+
+#### Tool calls
+
+The `tool.call` event payload is
+
+```ts
+{ runId, name, args, ok, output,           // as before; `output` capped at 64,000 characters
+  callId?: string,                         // shared by a call's two events
+  phase?: "started" | "completed",         // absent on events stored before pairing
+  durationMs?: number, exitCode?: number,
+  range?: { start, end },                  // 1-based inclusive lines a file read returned
+  edit?: { path, additions, deletions, diff } } // `file.changed`'s fields plus a unified diff, capped like `output`
+```
+
+Every harness adapter reports calls through `ToolCalls`
+(`apps/worker/kit/src/tool_calls.rs`), under one rule: emit a
+`started` event when the stream announces a call, emit a `completed` event
+with the same `callId` when its result arrives, and send `completed` alone
+when the harness only reports finished calls. The result event carries no
+`args`; the fold takes them from the call. Duration is the harness's own
+figure when it gives one, otherwise the time between the two events.
+
+A `tool.call` entry's widget data is a `ToolCallView`, built only by
+`toolCallView(payload, show)`:
+
+```ts
+{ name, ok, status: "started" | "completed",
+  content: "recorded" | "missing" | "withheld",
+  callId?, durationMs?, exitCode?,
+  intent?, args?, command?, output?, range?, edit? }
+```
+
+`content` separates the three cases a client must not confuse: `recorded`
+(`output` is what the call printed, even when empty), `missing` (no result was
+captured: a call still running, or an event from before pairing with no
+output) and `withheld`.
+
+#### Activity on each surface
+
+| Surface | Activity types | Tool calls |
+|---|---|---|
+| Workstream | `WORKSTREAM_ACTIVITY_TYPES` | full |
+| Design | `WORKSTREAM_ACTIVITY_TYPES` (its store holds `agent.thinking`, `tool.call`, `run.progress`) | full |
+| PM, breakout | `INTENT_ACTIVITY_TYPES`: `agent.progress`, `tool.call` | `withheld` |
+| Head of Product | `INTENT_ACTIVITY_TYPES` | `withheld` |
+
+On an intent surface `toolCallView(payload, "intent")` keeps the tool's name,
+status, duration and exit code and drops `intent`, `args`, `command`,
+`output`, `range` and `edit`; reasoning and raw `run.progress` rows stay in
+the store and out of the transcript. That is the whole rule and the only
+place it is written. `intentActivityEntries(row)` projects both row types for
+the PM, breakout and Head of Product chats.
+
+`agentStreamRows` (`apps/api/src/domain/chat/agent-stream.ts`) decides what
+those chats store for one streamed worker event: the raw event, plus the
+`agent.progress` intent line. The Head of Product stores them as they arrive
+with the turn id; its `agent.message` is still published only at completion,
+after project scope is rechecked.
+
 `chatEntriesFromWorkstreamEvents(events, { live })` and
-`chatEntriesFromPlanning(events, detail, { breakouts, latestPage })` are thin
+`chatEntriesFromPlanning(events, detail, { breakouts, latestPage, live })` are thin
 wrappers. After S1 every surface projects stored chat rows through the same
 core. `chatEntriesFromDesign(review)` stays only for design conversations
 derived from the review record (and its legacy fallback), which cannot be
@@ -117,8 +186,8 @@ backfilled.
 
 Parity is tested: the workstream fixture's expected grouping
 (`packages/contracts/src/fixtures/workstream-events.json`) is pinned to the
-former workbench's DetailPane functions, and the native projector is checked
-against it.
+former workbench's DetailPane functions. The native app has no projector; it
+shows the entries the server projected.
 
 ### Prompt parts (`packages/contracts/src/prompt-parts.ts`)
 
@@ -343,9 +412,11 @@ with `planning_events_legacy`.
   API serves `git http-backend`, otherwise none (no leases, as before). The
   mode goes to `claimNext(runtimeId, adapters, { transport })`, and the hub
   marks every lease to a git runtime `workspace.transport: "git"`. A
-  workstream lease also gets `git: LeaseGit { url, repoId, branch, headSha,
+  workstream lease also gets `git: LeaseGit`, in one of two shapes (below);
+  this paragraph describes the `mirror` one, `{ url, repoId, branch, headSha,
   baseRef, pushRef, token }` (a pinned design travels inline as `body` and
-  `relativePath`). The chat runner then works in the worker's data
+  `relativePath`, and a written spec brings the chosen option's HTML with it
+  as `mock`). The chat runner then works in the worker's data
   directory: `worktrees/<workstream>/home` from a per-repository bare cache
   for git-worktree turns, `scratch/<surface>/<chat>/<turn>` for scratch
   turns, with tool URLs rebased onto the address it connected to. Before
@@ -357,10 +428,36 @@ with `planning_events_legacy`.
   cancel discards pushed work, a steering interrupt keeps it, matching a
   shared worktree. Covered by `apps/api/src/domain/git-transport.test.ts`
   and `apps/worker/src/workspace.rs`.
+- **Forge workspaces** (additive; `capabilities.forgeWorkspace: true`).
+  `claimNext` also receives `forgeWorkspace` and `fleet` (which modes some
+  connected runtime takes), and `decideWorkspaceClaim`
+  (`domain/forge-workspace.ts`) decides per candidate: the first claim fixes
+  `workstreams.workspace_mode`, to `forge` for a git runtime with the
+  capability when the repository's remote is on a registered forge with a
+  credential that seals to it, otherwise to `mirror`; later claims skip a
+  workstream whose mode the runtime does not take, and a run no connected
+  runtime can take records why in `runs.waiting` (the turn's `waiting`). A
+  `mirror` claim on an unprepared workstream starts `prepareWorkstream` and
+  leaves the run queued. A `forge` lease carries `git: { mode: "forge",
+  repoId, branch, baseBranch, expectedHead, forge: { url, access } }`, with no
+  endpoint or token, `workspace.path: ""`, no `worktrees` row and the pinned
+  design inline only. The worker fetches base and branch from the forge,
+  refuses a branch that does not contain `expectedHead`, pushes
+  `HEAD:refs/heads/<branch>` with `--force-with-lease` on the fetched head,
+  and reports `headSha`, `diffStat`, `changedPaths` and (conflict fix)
+  `mergesCleanly` on `complete`. `completeRun` stores `head_sha` and takes the
+  diffstat, visual-evidence paths and conflict verdict from that report;
+  `openChangeFor`, `integrate` and `reconcileMergedChange` ask the provider
+  (`RepoProvider.compare`, the change request's mergeability) instead of the
+  mirror. `cancel` carries `keepWork` for a steering interrupt, because the
+  worker's push is the integration: without it a cancelled turn pushes
+  nothing. Covered by `apps/api/src/domain/forge-workspace.test.ts`, which
+  runs with a repository manager that throws on every git call.
 - The tool shim is table-driven: each verb and alias names one grant and the
   lease's `toolGrants` give its URL. A verb without a grant is refused locally
-  ("not available on this run"). Breakouts are granted context, focus, action
-  and note only; the API still refuses plan and refine for them.
+  ("not available on this run"). Breakouts are granted context, focus, action,
+  refine and note; the API still refuses plan, board changes and worker starts
+  for them, and refine only works a session the breakout holds.
 
 ### Single chat store (S1, built)
 
@@ -388,7 +485,9 @@ with `planning_events_legacy`.
   `run.progress`), plus the `agent.progress` intent rows as before. The PM
   detail endpoint and the prompt transcript still read the old view: no raw
   stream and the latest `agent.message` per turn. `planningProjection` shows
-  the latest `agent.message` per turn too.
+  the latest `agent.message` per turn too, with the turn's `agent.progress`
+  and `tool.call` rows folded into intent-only activity (see "Activity on
+  each surface").
 - Design stores the same agent stream types with `chat_id = review id` and
   `turn_id = execution id`. Old reviews stay derived.
 - EventStore: `appendChat(ref, turnId, type, payload, { db? })`,
@@ -423,7 +522,8 @@ the section below describes its implementation.
   `examples/gallery.rs`. Moved from `plugins/engineering/src/view.rs:1645-1762`.
 - `autopilot-chat` (new, GPUI): `ChatView` entity, timeline, composer,
   `WidgetRegistry` and built-in widgets (prompt, answer, activity, line,
-  approval, run status, diff summary), from `view.rs:1332-1370`,
+  approval, run status, diff summary, and the agent's stream: tool call,
+  progress, file changed, commit, test), from `view.rs:1332-1370`,
   `:1478-1534`, `:1764-1846`, `:1196`.
 
   ```rust
@@ -440,6 +540,10 @@ the section below describes its implementation.
       fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, window: &mut Window, cx: &mut App) -> AnyElement;
   }
   ```
+- Every surface's chat is an `ApiChatSource` over `/api/chat/:surface/:id`
+  with a `ChatBackend` for its writes and pinned items: `WorkstreamBackend`
+  (`plugins/engineering/src/backend.rs`), `PlanningBackend`, `DesignBackend`
+  and the supervisor's.
 - `engineering` (later the app): TopBar (project picker from web
   `ProjectTabs.tsx:12`; views from `App.tsx:249-282`), StatusBar (from
   `App.tsx:352-375`), Sidebar (status groups, runtimes, harnesses from

@@ -225,6 +225,27 @@ pub fn harness_accounts(harness: &Harness) -> Vec<HarnessInstanceOption> {
     harness_instance_options(std::slice::from_ref(harness), &HarnessPolicy::default())
 }
 
+/// The labels a tight row (the composer's picker) gives `options`: the
+/// harness alone, with the account only where the harness is offered on
+/// more than one.
+pub fn short_instance_labels(options: &[HarnessInstanceOption]) -> Vec<String> {
+    options
+        .iter()
+        .map(|option| {
+            let several = options
+                .iter()
+                .filter(|o| o.adapter == option.adapter)
+                .count()
+                > 1;
+            if several {
+                option.label()
+            } else {
+                option.harness_name.clone()
+            }
+        })
+        .collect()
+}
+
 /// The instance a run or turn used, labelled as every picker labels it.
 pub fn find_instance(
     harnesses: &[Harness],
@@ -725,6 +746,27 @@ pub(crate) mod tests {
 
     fn policy(configuration: serde_json::Value) -> HarnessPolicy {
         HarnessPolicy::read(configuration.as_object().unwrap())
+    }
+
+    #[test]
+    fn short_labels_name_the_account_only_where_a_harness_has_several() {
+        let harnesses = [
+            claude(),
+            Harness {
+                profiles: vec![account("prof_codex", "team")],
+                ..harness("codex", "Codex", "codex")
+            },
+        ];
+        let options = harness_instance_options(&harnesses, &HarnessPolicy::default());
+        assert_eq!(
+            short_instance_labels(&options),
+            [
+                "Claude Code · sjaak@kadima.tech",
+                "Claude Code · home",
+                "Codex"
+            ]
+        );
+        assert_eq!(short_instance_labels(&options[..1]), ["Claude Code"]);
     }
 
     #[test]

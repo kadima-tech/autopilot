@@ -28,7 +28,8 @@ pub struct AgentPromptInput<'a> {
 /// Which design version is authoritative and how to read it.
 pub fn design_handoff_section(design: Option<&DesignHandoffReference>) -> String {
     let Some(design) = design else { return String::new() };
-    [
+    let mock = design.mock.as_ref();
+    let mut lines = vec![
         "## Pinned design (authoritative)".to_string(),
         String::new(),
         "This ticket has an approved, pinned design. Implement exactly this version; do not substitute a draft or a later run.".to_string(),
@@ -38,10 +39,17 @@ pub fn design_handoff_section(design: Option<&DesignHandoffReference>) -> String
         format!("- Title: {}", design.title),
         format!("- Mode: `{}`", design.mode.as_str()),
         format!("- Location: `{}`", design.path),
+    ];
+    lines.extend(mock.map(|mock| format!("- Visual mock: `{}`", mock.path)));
+    lines.extend([
         String::new(),
         "The design review record is the source of truth. The location above is that exact pinned version materialised read-only for this worktree; read it with your file-reading tool before planning implementation. Do not edit or replace it.".to_string(),
-    ]
-    .join("\n")
+    ]);
+    if mock.is_some() {
+        lines.extend([String::new(), constants::text("DESIGN_MOCK_RULE").to_string()]);
+    }
+    lines.extend([String::new(), constants::text("DESIGN_DEVIATION_RULE").to_string()]);
+    lines.join("\n")
 }
 
 fn trimmed(value: Option<&str>) -> Option<&str> {

@@ -7,10 +7,11 @@
 
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme, UI_FONT};
+use autopilot_ui::disclosure::nested;
 use autopilot_ui::{
-    harness, markdown, mono, Banner, Button, Checkbox, Chip, Collapsible, Count, CountTone,
-    DotTone, EmptyNote, Field, Keycap, Panel, Pill, Segmented, Select, SelectableList, StageBadge,
-    StatusDot, Surface, Tabs, Tag, TextInput,
+    code_block, harness, markdown, mono, role_label, Banner, Button, Checkbox, Chip, Collapsible,
+    Count, CountTone, Disclosure, DotTone, EmptyNote, Field, Keycap, Panel, Pill, Ring, Segmented,
+    Select, SelectableList, StageBadge, StatusDot, Surface, Tabs, Tag, TextInput,
 };
 use gpui::{
     div, prelude::*, px, size, AnyElement, App, Application, Bounds, Context, Entity, FocusHandle,
@@ -266,6 +267,26 @@ impl Render for Gallery {
                 .into_any_element(),
         ]);
 
+        let tree = section("Disclosure, code block, ring and role label").children([
+            role_label("ASSISTANT").into_any_element(),
+            Disclosure::new("disclosure-open", "Bash · inspect widgets")
+                .open(true)
+                .on_toggle(|_, _, _| {})
+                .child(code_block("$ rg -n Activity\nactivity.rs:10: pub struct Activity;"))
+                .child(nested(
+                    Disclosure::new("disclosure-closed", "Output · 1 line").on_toggle(|_, _, _| {}),
+                ))
+                .into_any_element(),
+            Disclosure::new("disclosure-plain", "Grep · withheld, nothing to open")
+                .into_any_element(),
+            row()
+                .child(Ring::new(true))
+                .child("Working")
+                .child(Ring::new(false))
+                .child("Completed")
+                .into_any_element(),
+        ]);
+
         let fields = section("Text input").children([
             self.field.clone().into_any_element(),
             self.filled.clone().into_any_element(),
@@ -354,6 +375,7 @@ impl Render for Gallery {
             .child(choices)
             .child(forms)
             .child(notices)
+            .child(tree)
             .child(fields)
             .child(prose);
 

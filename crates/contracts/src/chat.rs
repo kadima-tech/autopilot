@@ -423,6 +423,7 @@ fn by_time_then(a_time: &str, b_time: &str, a_key: &str, b_key: &str) -> std::cm
 pub fn chat_entries_from_events<P: ChatProjection>(strategy: &P, events: &[ChatEventRow], live: bool) -> Vec<ChatEntry> {
     let mut rows: Vec<ChatEventRow> = events.iter().filter(|row| strategy.visible(row)).cloned().collect();
     rows.sort_by_key(|row| row.seq);
+    let rows = fold_tool_calls(rows);
     let state = strategy.prepare(&rows);
     let mut anchored = strategy.anchored(&state);
     anchored.sort_by(|a, b| by_time_then(&a.created_at, &b.created_at, &a.key, &b.key));
@@ -430,18 +431,22 @@ pub fn chat_entries_from_events<P: ChatProjection>(strategy: &P, events: &[ChatE
 
     let mut entries: Vec<ChatEntry> = Vec::new();
     let mut burst: Vec<ChatEventRow> = Vec::new();
+    // The last row inside the open burst that projected to nothing.
+    let mut silent: Option<ChatEventRow> = None;
     let mut cursor = 0;
-    let close = |entries: &mut Vec<ChatEntry>, burst: &mut Vec<ChatEventRow>, live: bool, ended_by: Option<&ChatEventRow>| {
+    let close = |entries: &mut Vec<ChatEntry>, burst: &mut Vec<ChatEventRow>, silent: &mut Option<ChatEventRow>, live: bool, ended_by: Option<&ChatEventRow>| {
         if !burst.is_empty() {
-            entries.push(activity_entry(burst, live, ended_by, |row| strategy.entries(row, &state)));
+            let end = ended_by.filter(|row| ends_burst(&burst[0], row)).or(silent.as_ref());
+            entries.push(activity_entry(burst, live, end, |row| strategy.entries(row, &state)));
             burst.clear();
         }
+        *silent = None;
     };
 
     for row in &rows {
         let at = ms(&row.created_at);
         while cursor < anchored.len() && ms(&anchored[cursor].created_at) <= at {
-            close(&mut entries, &mut burst, false, None);
+            close(&mut entries, &mut burst, &mut silent, false, None);
             entries.push(anchored[cursor].clone());
             cursor += 1;
         }
@@ -449,17 +454,162 @@ pub fn chat_entries_from_events<P: ChatProjection>(strategy: &P, events: &[ChatE
             burst.push(row.clone());
             continue;
         }
-        close(&mut entries, &mut burst, false, Some(row));
-        entries.extend(strategy.entries(row, &state));
+        let projected = strategy.entries(row, &state);
+        // A row the transcript does not show (a superseded draft, a status row) must not split the burst around it.
+        if !burst.is_empty() && projected.is_empty() {
+            silent = Some(row.clone());
+            continue;
+        }
+        close(&mut entries, &mut burst, &mut silent, false, Some(row));
+        entries.extend(projected);
     }
     if cursor < anchored.len() {
-        close(&mut entries, &mut burst, false, None);
+        close(&mut entries, &mut burst, &mut silent, false, None);
         entries.extend(anchored[cursor..].iter().cloned());
     }
     // Only the trailing burst is still happening.
-    close(&mut entries, &mut burst, live, None);
+    close(&mut entries, &mut burst, &mut silent, live, None);
     entries.extend(strategy.trailing(&state));
     entries
+}
+
+/// One row per tool call: a later `tool.call` with the same turn and `callId`
+/// folds into the first, which keeps its place in the transcript.
+fn fold_tool_calls(rows: Vec<ChatEventRow>) -> Vec<ChatEventRow> {
+    let mut calls: HashMap<String, usize> = HashMap::new();
+    let mut folded: Vec<ChatEventRow> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let call_id = if row.kind == "tool.call" { row.payload.get("callId").and_then(Value::as_str).filter(|id| !id.is_empty()) } else { None };
+        let Some(call_id) = call_id else {
+            folded.push(row);
+            continue;
+        };
+        let key = format!("{}:{call_id}", row.turn_id.as_deref().unwrap_or(""));
+        let Some(&index) = calls.get(&key) else {
+            calls.insert(key, folded.len());
+            folded.push(row);
+            continue;
+        };
+        let first = &mut folded[index];
+        let first_args = first.payload.get("args").cloned();
+        let has_duration = first.payload.contains_key("durationMs") || row.payload.contains_key("durationMs");
+        for (field, value) in &row.payload {
+            first.payload.insert(field.clone(), value.clone());
+        }
+        if !has_keys(row.payload.get("args")) {
+            match first_args {
+                Some(args) => first.payload.insert("args".into(), args),
+                None => first.payload.shift_remove("args"),
+            };
+        }
+        if !has_duration {
+            let elapsed = ms(&row.created_at) - ms(&first.created_at);
+            if elapsed.is_finite() && elapsed >= 0.0 {
+                first.payload.insert("durationMs".into(), json!(elapsed as i64));
+            }
+        }
+    }
+    folded
+}
+
+fn has_keys(value: Option<&Value>) -> bool {
+    matches!(value, Some(Value::Object(map)) if !map.is_empty())
+}
+
+const INTENT_MAX: usize = 120;
+
+fn first_line(text: &str) -> String {
+    let line = text.split('\n').map(crate::js::trim).find(|part| !part.is_empty()).unwrap_or("");
+    if crate::js::length(line) > INTENT_MAX {
+        format!("{}…", crate::js::slice(line, 0, INTENT_MAX - 1))
+    } else {
+        line.to_string()
+    }
+}
+
+fn tool_command(args: &Map<String, Value>) -> Option<String> {
+    let command = args.get("command").filter(|value| !value.is_null()).or_else(|| args.get("cmd"));
+    let text = match command? {
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => parts.iter().map(|part| s(Some(part))).collect::<Vec<_>>().join(" "),
+        _ => return None,
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+const INTENT_PATH_KEYS: &[&str] = &["file_path", "filePath", "path", "notebook_path"];
+const INTENT_TEXT_KEYS: &[&str] = &["pattern", "query", "url", "prompt"];
+
+fn tool_intent(args: &Map<String, Value>) -> Option<String> {
+    let text = |keys: &[&str]| keys.iter().filter_map(|key| args.get(*key).and_then(Value::as_str)).find(|value| !crate::js::trim(value).is_empty());
+    if let Some(description) = text(&["description"]) {
+        return Some(first_line(description));
+    }
+    if let Some(command) = tool_command(args) {
+        return Some(first_line(&command));
+    }
+    if let Some(file) = text(INTENT_PATH_KEYS) {
+        let name = file.rsplit(['/', '\\']).next().unwrap_or("");
+        return Some(if name.is_empty() { file } else { name }.to_string());
+    }
+    text(INTENT_TEXT_KEYS).map(first_line)
+}
+
+/// How much of a tool call a surface shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolCallShow {
+    Full,
+    /// The tool's name, duration and outcome only.
+    Intent,
+}
+
+/// The one place a `tool.call` payload becomes what a chat shows
+/// (`ToolCallView` in `chat.ts`). `Intent` surfaces (PM, breakout, Head of
+/// Product) never get its arguments, command, output, read range or diff.
+pub fn tool_call_view(payload: &Map<String, Value>, show: ToolCallShow) -> Value {
+    let finite = |key: &str| payload.get(key).filter(|value| value.as_f64().is_some_and(f64::is_finite)).cloned();
+    let phase = payload.get("phase").and_then(Value::as_str);
+    let mut view = Map::new();
+    view.insert("name".into(), json!(str_default(payload, "name", "tool")));
+    view.insert("ok".into(), json!(payload.get("ok") != Some(&Value::Bool(false))));
+    view.insert("status".into(), json!(if phase == Some("started") { "started" } else { "completed" }));
+    view.insert("content".into(), json!("withheld"));
+    if let Some(call_id) = payload.get("callId").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+        view.insert("callId".into(), json!(call_id));
+    }
+    for key in ["durationMs", "exitCode"] {
+        if let Some(value) = finite(key) {
+            view.insert(key.into(), value);
+        }
+    }
+    if show == ToolCallShow::Intent {
+        return Value::Object(view);
+    }
+
+    let empty = Map::new();
+    let args = match payload.get("args") {
+        Some(Value::Object(map)) => map,
+        _ => &empty,
+    };
+    let output = s(payload.get("output"));
+    let edit = payload.get("edit").filter(|value| value.is_object());
+    let recorded = phase == Some("completed") || !output.is_empty() || edit.is_some();
+    view.insert("content".into(), json!(if recorded { "recorded" } else { "missing" }));
+    if let Some(intent) = tool_intent(args) {
+        view.insert("intent".into(), json!(intent));
+    }
+    view.insert("args".into(), Value::Object(args.clone()));
+    if let Some(command) = tool_command(args) {
+        view.insert("command".into(), json!(command));
+    }
+    view.insert("output".into(), json!(output));
+    if let Some(range) = payload.get("range").filter(|value| value.is_object()) {
+        view.insert("range".into(), range.clone());
+    }
+    if let Some(edit) = edit {
+        view.insert("edit".into(), edit.clone());
+    }
+    Value::Object(view)
 }
 
 /// An event in the burst's own turn ends it; an unrelated later row does not.
@@ -578,7 +728,7 @@ fn latest_activity(row: &ChatEventRow) -> String {
                 if lines > 0 { format!(" · {lines} lines") } else { String::new() }
             )
         }
-        "run.progress" => str_default(p, "message", "Working"),
+        "run.progress" | "agent.progress" => str_default(p, "message", "Working"),
         "agent.thinking" => latest_thinking_line(&s(p.get("text"))),
         "file.changed" => format!(
             "{} +{} −{}",
@@ -697,6 +847,20 @@ fn payload_value(row: &ChatEventRow) -> Value {
 /// Events the model emits while it works; they fold into one burst.
 pub const WORKSTREAM_ACTIVITY_TYPES: &[&str] = &["run.progress", "agent.thinking", "tool.call", "file.changed", "git.commit", "test.result"];
 
+/// The entry for one activity event, on every surface that shows the full stream.
+fn activity_entries(row: &ChatEventRow) -> Vec<ChatEntry> {
+    let kind = row.kind.as_str();
+    match kind {
+        "agent.thinking" => vec![thinking_entry(row)],
+        "tool.call" => vec![widget_entry(row, ChatRole::Agent, WidgetKind::ToolCall, tool_call_view(&row.payload, ToolCallShow::Full), None)],
+        "run.progress" => vec![widget_entry(row, ChatRole::System, WidgetKind::RunProgress, payload_value(row), None)],
+        "file.changed" | "git.commit" | "test.result" => {
+            vec![widget_entry(row, ChatRole::Agent, WidgetKind::from_wire(kind).expect("a widget kind"), payload_value(row), None)]
+        }
+        _ => vec![],
+    }
+}
+
 pub struct WorkstreamState {
     first_task_seq: Option<i64>,
     answered_turns: HashSet<String>,
@@ -777,6 +941,9 @@ fn run_status(row: &ChatEventRow, status: &str, extra: (&str, Value)) -> ChatEnt
 fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEntry> {
     let p = &row.payload;
     let kind = row.kind.as_str();
+    if WORKSTREAM_ACTIVITY_TYPES.contains(&kind) {
+        return activity_entries(row);
+    }
     vec![match kind {
         "user.message" => text_entry(row, ChatRole::User, s(p.get("text")), p.get("attachments")),
         "task.created" => {
@@ -789,7 +956,6 @@ fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEn
             }
         }
         "agent.message" => text_entry(row, ChatRole::Agent, s(p.get("text")), None),
-        "agent.thinking" => thinking_entry(row),
         "agent.image" => {
             let image = p.get("image").and_then(parse_image_output);
             widget_entry(row, ChatRole::Agent, WidgetKind::Image, json!({ "image": image }), None)
@@ -798,17 +964,14 @@ fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEn
             let reason = crate::js::trim(&s(p.get("reason"))).to_string();
             text_entry(row, ChatRole::System, format!("Screenshot not captured: {}", if reason.is_empty() { "no reason given" } else { &reason }), None)
         }
-        "tool.call" => widget_entry(row, ChatRole::Agent, WidgetKind::ToolCall, payload_value(row), None),
-        "run.progress" => widget_entry(row, ChatRole::System, WidgetKind::RunProgress, payload_value(row), None),
-        "file.changed" | "git.commit" | "test.result" => {
-            widget_entry(row, ChatRole::Agent, WidgetKind::from_wire(kind).expect("a widget kind"), payload_value(row), None)
-        }
         "run.completed" => {
             let answered = row.turn_id.as_ref().is_some_and(|turn| state.answered_turns.contains(turn));
             run_status(row, "completed", ("hasAnswer", json!(answered)))
         }
         "run.failed" => run_status(row, "failed", ("error", json!(s(p.get("error"))))),
         "run.stalled" => run_status(row, "stalled", ("reason", json!(s(p.get("reason"))))),
+        "run.paused" => run_status(row, "paused", ("reason", json!(s(p.get("reason"))))),
+        "run.continued" => run_status(row, "continued", ("reason", json!(s(p.get("reason"))))),
         "run.cancelled" => run_status(row, "cancelled", ("reason", json!(s(p.get("reason"))))),
         "approval.requested" | "approval.resolved" => widget_entry(row, ChatRole::System, WidgetKind::Approval, payload_value(row), None),
         "change.requested" | "change.opened" | "change.ready" | "change.failed" => {
@@ -872,6 +1035,17 @@ pub const PLANNING_TRANSCRIPT_TYPES: &[&str] = &[
     "breakout.returned",
     PM_REPORT_EVENT,
 ];
+
+/// What an intent-only surface folds into its activity burst: the control
+/// plane's `agent.progress` lines and tool calls with their content withheld.
+pub const INTENT_ACTIVITY_TYPES: &[&str] = &["agent.progress", "tool.call"];
+
+pub fn intent_activity_entries(row: &ChatEventRow) -> Vec<ChatEntry> {
+    if row.kind == "tool.call" {
+        return vec![widget_entry(row, ChatRole::Agent, WidgetKind::ToolCall, tool_call_view(&row.payload, ToolCallShow::Intent), None)];
+    }
+    vec![widget_entry(row, ChatRole::System, WidgetKind::RunProgress, json!({ "message": s(row.payload.get("message")) }), None)]
+}
 
 /// What a planning projection reads beside the events.
 #[derive(Debug, Clone, PartialEq)]
@@ -949,10 +1123,10 @@ fn is_refine_note(action: &PlanningAction) -> bool {
 }
 
 /// A session with the full actions behind its proposals.
-fn refinement_data(session: &NoteRefinementSession, actions: &[PlanningAction]) -> Value {
+fn refinement_data(session: &NoteRefinementSession, actions: &[PlanningAction], working_session: bool) -> Value {
     let ids: HashSet<&str> = session.notes.iter().flat_map(|note| note.proposals.iter().map(|proposal| proposal.action_id.as_str())).collect();
     let actions: Vec<&PlanningAction> = actions.iter().filter(|action| ids.contains(action.id.as_str())).collect();
-    json!({ "session": session, "actions": actions })
+    json!({ "session": session, "actions": actions, "workingSession": working_session })
 }
 
 /// The PM and breakout transcript.
@@ -964,7 +1138,11 @@ impl ChatProjection for PlanningProjection {
     type State = PlanningState;
 
     fn visible(&self, row: &ChatEventRow) -> bool {
-        PLANNING_TRANSCRIPT_TYPES.contains(&row.kind.as_str())
+        PLANNING_TRANSCRIPT_TYPES.contains(&row.kind.as_str()) || INTENT_ACTIVITY_TYPES.contains(&row.kind.as_str())
+    }
+
+    fn activity_types(&self) -> &[&str] {
+        INTENT_ACTIVITY_TYPES
     }
 
     fn prepare(&self, rows: &[ChatEventRow]) -> PlanningState {
@@ -992,6 +1170,7 @@ impl ChatProjection for PlanningProjection {
                     vec![text_entry(row, ChatRole::Agent, s(p.get("text")), None)]
                 }
             }
+            "agent.progress" | "tool.call" => intent_activity_entries(row),
             "panel.focus" => vec![widget_entry(row, ChatRole::Agent, WidgetKind::PlanningFocus, json!({ "focus": p }), None)],
             "config.requested" => {
                 let id = s(p.get("request").and_then(|request| request.get("id")));
@@ -1042,7 +1221,7 @@ impl ChatProjection for PlanningProjection {
             "refinement.started" => {
                 let session = context.refinements.iter().find(|item| p.get("sessionId") == Some(&Value::String(item.id.clone())));
                 match session {
-                    Some(session) => vec![widget_entry(row, ChatRole::Agent, WidgetKind::PlanningRefinement, refinement_data(session, &context.actions), None)],
+                    Some(session) => vec![widget_entry(row, ChatRole::Agent, WidgetKind::PlanningRefinement, refinement_data(session, &context.actions, context.breakout.is_some()), None)],
                     None => vec![],
                 }
             }
@@ -1084,7 +1263,7 @@ impl ChatProjection for PlanningProjection {
             .into_iter()
             .map(|session| {
                 let mut entry = ChatEntry::bare(format!("refinement-{}", session.id), None, None, session.created_at.clone(), ChatRole::Agent, ChatEntryKind::Widget);
-                entry.widget = Some(ChatWidget { kind: WidgetKind::PlanningRefinement, data: refinement_data(session, &self.context.actions) });
+                entry.widget = Some(ChatWidget { kind: WidgetKind::PlanningRefinement, data: refinement_data(session, &self.context.actions, self.context.breakout.is_some()) });
                 entry
             })
             .collect()
@@ -1118,6 +1297,7 @@ pub fn chat_row_from_planning_event(event: &PlanningEvent) -> ChatEventRow {
 }
 
 /// The planning transcript from its events and the detail beside them.
+#[allow(clippy::too_many_arguments)]
 pub fn chat_entries_from_planning(
     events: &[PlanningEvent],
     actions: &[PlanningAction],
@@ -1126,6 +1306,7 @@ pub fn chat_entries_from_planning(
     detail_breakouts: &[PlanningBreakout],
     option_breakouts: &[PlanningBreakout],
     latest_page: Option<bool>,
+    live: bool,
 ) -> Vec<ChatEntry> {
     let context = PlanningProjectionContext {
         actions: actions.to_vec(),
@@ -1135,7 +1316,7 @@ pub fn chat_entries_from_planning(
         latest_page: latest_page.unwrap_or(true),
     };
     let rows: Vec<ChatEventRow> = events.iter().map(chat_row_from_planning_event).collect();
-    chat_entries_from_events(&PlanningProjection { context }, &rows, false)
+    chat_entries_from_events(&PlanningProjection { context }, &rows, live)
 }
 
 /* ------------------------------------------------------------------ */
@@ -1307,7 +1488,7 @@ impl ChatProjection for DesignStreamProjection {
     type State = ();
 
     fn activity_types(&self) -> &[&str] {
-        &["agent.thinking", "tool.call", "run.progress"]
+        WORKSTREAM_ACTIVITY_TYPES
     }
 
     fn prepare(&self, _rows: &[ChatEventRow]) {}
@@ -1317,10 +1498,7 @@ impl ChatProjection for DesignStreamProjection {
         match row.kind.as_str() {
             "user.message" => vec![text_entry(row, ChatRole::User, s(p.get("text")), p.get("attachments"))],
             "agent.message" => vec![text_entry(row, ChatRole::Agent, s(p.get("text")), None)],
-            "agent.thinking" => vec![thinking_entry(row)],
-            "tool.call" => vec![widget_entry(row, ChatRole::Agent, WidgetKind::ToolCall, payload_value(row), None)],
-            "run.progress" => vec![widget_entry(row, ChatRole::System, WidgetKind::RunProgress, payload_value(row), None)],
-            _ => vec![],
+            _ => activity_entries(row),
         }
     }
 }
@@ -1487,5 +1665,62 @@ mod tests {
         let entries = chat_entries_from_events(&PlanningProjection { context }, &rows, false);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].text.as_deref(), Some("Final"));
+    }
+
+    fn tool(entry: &ChatEntry) -> &Value {
+        &entry.widget.as_ref().unwrap().data
+    }
+
+    #[test]
+    fn a_call_and_its_result_fold_into_one_entry() {
+        let rows = vec![
+            row(1, "tool.call", json!({ "name": "Bash", "callId": "c1", "phase": "started", "args": { "command": "ls -la", "description": "list files" } }), "2026-11-16T10:00:00Z", Some("r1")),
+            row(2, "tool.call", json!({ "name": "Bash", "callId": "c1", "phase": "completed", "args": {}, "output": "", "exitCode": 0 }), "2026-11-16T10:00:08Z", Some("r1")),
+            row(3, "tool.call", json!({ "name": "Read", "callId": "c2", "phase": "started", "args": { "file_path": "/src/composer.rs" } }), "2026-11-16T10:00:09Z", Some("r1")),
+            row(4, "tool.call", json!({ "name": "Read", "args": { "file_path": "/src/old.rs" } }), "2026-11-16T10:00:10Z", Some("r1")),
+        ];
+        let entries = chat_entries_from_events(&WorkstreamProjection, &rows, true);
+        let activity = entries[0].activity.as_ref().unwrap();
+        assert_eq!(activity.events, 3);
+        let bash = tool(&activity.entries[0]);
+        assert_eq!(
+            *bash,
+            json!({
+                "name": "Bash", "ok": true, "status": "completed", "content": "recorded", "callId": "c1", "durationMs": 8000, "exitCode": 0,
+                "intent": "list files", "args": { "command": "ls -la", "description": "list files" }, "command": "ls -la", "output": "",
+            })
+        );
+        assert_eq!(activity.entries[0].seq, Some(1));
+        assert_eq!(tool(&activity.entries[1])["status"], "started");
+        assert_eq!(tool(&activity.entries[1])["content"], "missing");
+        assert_eq!(tool(&activity.entries[1])["intent"], "composer.rs");
+        // An event from before pairing: one row, its empty output not known to be a result.
+        assert_eq!(tool(&activity.entries[2])["status"], "completed");
+        assert_eq!(tool(&activity.entries[2])["content"], "missing");
+    }
+
+    #[test]
+    fn planning_shows_activity_without_arguments_or_output() {
+        let rows = vec![
+            row(1, "user.message", json!({ "text": "Plan" }), "2026-11-16T10:00:00Z", Some("t1")),
+            row(2, "agent.progress", json!({ "message": "Reviewing project context" }), "2026-11-16T10:00:01Z", Some("t1")),
+            row(3, "tool.call", json!({ "name": "Bash", "callId": "c1", "phase": "started", "args": { "command": "cat secrets" } }), "2026-11-16T10:00:02Z", Some("t1")),
+            row(4, "agent.message", json!({ "text": "Draft" }), "2026-11-16T10:00:03Z", Some("t1")),
+            row(5, "tool.call", json!({ "name": "Bash", "callId": "c1", "phase": "completed", "output": "hunter2", "exitCode": 1, "ok": false, "range": { "start": 1, "end": 2 }, "edit": { "path": "a", "diff": "+x" } }), "2026-11-16T10:00:04Z", Some("t1")),
+            row(6, "agent.thinking", json!({ "text": "private" }), "2026-11-16T10:00:05Z", Some("t1")),
+            row(7, "agent.message", json!({ "text": "Final" }), "2026-11-16T10:00:06Z", Some("t1")),
+        ];
+        let context = PlanningProjectionContext { actions: vec![], refinements: vec![], breakout: None, breakouts: vec![], latest_page: true };
+        let entries = chat_entries_from_events(&PlanningProjection { context }, &rows, false);
+        assert_eq!(entries.iter().map(|entry| entry.key.as_str()).collect::<Vec<_>>(), ["event-1", "activity:t1:2", "event-7"]);
+        let activity = entries[1].activity.as_ref().unwrap();
+        assert!(!activity.live);
+        assert_eq!(activity.duration, "5s");
+        assert_eq!(activity.entries.len(), 2);
+        assert_eq!(*tool(&activity.entries[0]), json!({ "message": "Reviewing project context" }));
+        assert_eq!(
+            *tool(&activity.entries[1]),
+            json!({ "name": "Bash", "ok": false, "status": "completed", "content": "withheld", "callId": "c1", "durationMs": 2000, "exitCode": 1 })
+        );
     }
 }

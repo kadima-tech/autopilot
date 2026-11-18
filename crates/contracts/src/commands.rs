@@ -430,6 +430,15 @@ pub struct TaskRef {
     pub task_id: String,
 }
 
+/// A human skips one ticket's design gate, with a reason.
+#[contract]
+pub struct ProjectTaskSkipDesign {
+    #[contract(id)]
+    pub task_id: String,
+    #[contract(trim, min(1, "Say why the design pass is being skipped"), max = 2000)]
+    pub reason: String,
+}
+
 #[contract]
 pub struct ProjectNoteCreate {
     #[contract(id)]
@@ -968,6 +977,8 @@ payloads! {
         "projectTask.ignore" => ProjectTaskIgnore(ProjectTaskIgnore),
         "projectTask.reorder" => ProjectTaskReorder(ProjectTaskReorder),
         "projectTask.delete" => ProjectTaskDelete(TaskRef),
+        "projectTask.skipDesign" => ProjectTaskSkipDesign(ProjectTaskSkipDesign),
+        "projectTask.reenableDesign" => ProjectTaskReenableDesign(TaskRef),
         "projectNote.create" => ProjectNoteCreate(ProjectNoteCreate),
         "projectNote.update" => ProjectNoteUpdate(ProjectNoteUpdate),
         "projectNote.shape" => ProjectNoteShape(ProjectNoteStep),

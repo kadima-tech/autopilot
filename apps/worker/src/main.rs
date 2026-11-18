@@ -22,6 +22,7 @@ mod sleep_guard;
 mod state;
 mod vault;
 mod workspace;
+mod workspace_vault;
 
 use std::sync::Arc;
 
@@ -145,8 +146,20 @@ async fn serve() -> i32 {
         Some(name) => name,
         None => tokio::task::spawn_blocking(autopilot_platform::machine::computer_name).await.ok().flatten().unwrap_or_else(control::host_name),
     };
-    let git = workspace::GitTransport { data_dir: config.data_dir.clone(), control_base: workspace::control_base_from_url(&config.control_url) };
+    let opened = match workspace_vault::encryption_mode(std::env::var("AUTOPILOT_WORKSPACE_ENCRYPTION").ok().as_deref()) {
+        Ok(mode) => workspace_vault::open_workspace(&config.data_dir, &identity.secret_key, mode, workspace_vault::platform_driver(), &log).await,
+        Err(err) => Err(err),
+    };
+    let opened = match opened {
+        Ok(opened) => opened,
+        Err(err) => {
+            log(&format!("could not open the workspace: {err:#}"));
+            return 1;
+        }
+    };
+    let git = workspace::GitTransport { data_dir: opened.root.clone(), control_base: workspace::control_base_from_url(&config.control_url) };
     let shared = Arc::new(state::Shared::new(config, identity, name, machine_id, git));
+    *shared.workspace.lock().unwrap_or_else(|p| p.into_inner()) = Some(opened);
 
     let stopping = shared.clone();
     tokio::spawn(async move {
@@ -157,6 +170,10 @@ async fn serve() -> i32 {
         stopping.sleep.stop();
         // A sandbox left behind keeps a container and its credentials around.
         autopilot_worker_kit::openshell::reap_sandboxes();
+        let workspace = stopping.workspace.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some(workspace) = workspace {
+            workspace.close().await;
+        }
         std::process::exit(0);
     });
     control::run(shared).await;

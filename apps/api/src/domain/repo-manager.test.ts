@@ -2,11 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { baseRefFor, RepoManager } from "./repo-manager";
+import { baseRefFor, forgeRefused, RepoManager } from "./repo-manager";
 
 const run = promisify(execFile);
 
@@ -57,6 +57,115 @@ test("a bare mirror is configured so fetch origin <base> updates origin/<base>",
   assert.equal(gc.stdout.trim(), "0", "auto-gc stays in the platform, not the sandboxed agent");
 });
 
+test("a mirror's git is bounded to fit a small control plane, and a diffstat needs no patch", async (t) => {
+  const f = await cloneFixture(t);
+  const mirror = await f.manager.ensureMirror("repo_test", f.remote);
+  const config = async (key: string) => (await git(mirror, "config", "--get", key)).stdout.trim();
+  assert.deepEqual(
+    await Promise.all(
+      ["pack.threads", "pack.windowMemory", "pack.deltaCacheSize", "core.packedGitLimit", "core.packedGitWindowSize", "core.deltaBaseCacheLimit"].map(config),
+    ),
+    ["1", "64m", "32m", "128m", "16m", "32m"],
+  );
+
+  const work = path.join(f.root, "work");
+  await git(f.root, "clone", "-q", mirror, work);
+  await writeFile(path.join(work, "README.md"), "# base\nmore\n");
+  await writeFile(path.join(work, "new.txt"), "one\ntwo\n");
+  await git(work, "add", "-A");
+  await git(work, "commit", "-qm", "change");
+  await git(work, "push", "-q", "origin", "HEAD:refs/heads/ws/change");
+  const stat = { files: 2, additions: 3, deletions: 0 };
+  assert.deepEqual(await f.manager.diffStat(mirror, "main", "ws/change"), stat);
+  const { patch, ...counted } = await f.manager.diff(mirror, "main", "ws/change");
+  assert.deepEqual(counted, stat);
+  assert.match(patch, /\+more/);
+});
+
+async function cloneFixture(t: { after(fn: () => Promise<void>): void }) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-mirror-clone-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "source");
+  await git(root, "init", "-q", "-b", "main", source);
+  await writeFile(path.join(source, "README.md"), "# base\n");
+  await git(source, "add", "-A");
+  await git(source, "commit", "-qm", "base");
+  const remote = path.join(root, "remote.git");
+  await git(root, "clone", "-q", "--bare", source, remote);
+  const manager = new RepoManager(path.join(root, "data"));
+  const reposDir = path.dirname(manager.mirrorPath("repo_test"));
+  await mkdir(reposDir, { recursive: true });
+  return { root, remote, manager, reposDir, target: manager.mirrorPath("repo_test") };
+}
+
+test("what an interrupted clone left at the mirror path is replaced by a clone", async (t) => {
+  const f = await cloneFixture(t);
+  await mkdir(path.join(f.target, "objects"), { recursive: true });
+  await writeFile(path.join(f.target, "objects", "half-written.pack"), "junk");
+  const stale = `${f.target}.partial-earlier`;
+  await mkdir(stale);
+  await writeFile(path.join(stale, "HEAD"), "junk");
+  const other = path.join(f.reposDir, "repo_other.git");
+  await mkdir(other);
+
+  const mirror = await f.manager.ensureMirror("repo_test", f.remote);
+
+  assert.equal(mirror, f.target);
+  assert.equal(await f.manager.readFileAt(mirror, "main", "README.md"), "# base");
+  assert.equal(existsSync(path.join(f.target, "objects", "half-written.pack")), false);
+  assert.deepEqual((await readdir(f.reposDir)).sort(), ["repo_other.git", "repo_test.git"], "the stale partial is gone, another repository's directory is not");
+});
+
+test("a failed clone leaves neither a mirror nor a partial behind, and the next attempt succeeds", async (t) => {
+  const f = await cloneFixture(t);
+
+  await assert.rejects(f.manager.ensureMirror("repo_test", path.join(f.root, "missing.git")));
+  assert.deepEqual(await readdir(f.reposDir), []);
+
+  await f.manager.ensureMirror("repo_test", f.remote);
+  assert.deepEqual(await readdir(f.reposDir), ["repo_test.git"]);
+});
+
+test("an existing mirror is kept, not cloned again", async (t) => {
+  const f = await cloneFixture(t);
+  const mirror = await f.manager.ensureMirror("repo_test", f.remote);
+  await writeFile(path.join(mirror, "marker"), "kept");
+
+  await f.manager.ensureMirror("repo_test", path.join(f.root, "missing.git"));
+
+  assert.equal(existsSync(path.join(mirror, "marker")), true);
+});
+
+test("a mirror path outside the repos directory is never cleared", async (t) => {
+  const f = await cloneFixture(t);
+  const outside = path.join(f.root, "data", "elsewhere.git");
+  await mkdir(outside, { recursive: true });
+  await writeFile(path.join(outside, "keep.txt"), "not ours");
+
+  await assert.rejects(f.manager.ensureMirror("../elsewhere", f.remote), /Refusing to clone outside/);
+
+  assert.equal(existsSync(path.join(outside, "keep.txt")), true);
+});
+
+test("only a refusal by the forge counts as one", () => {
+  for (const refused of [
+    "remote: Repository not found.",
+    "fatal: Authentication failed for 'https://forge.example/acme/app.git/'",
+    "fatal: could not read Username for 'https://forge.example': terminal prompts disabled",
+    "fatal: could not read Password for 'https://octo@forge.example': terminal prompts disabled",
+    "git@forge.example: Permission denied (publickey).",
+    "fatal: unable to access 'https://forge.example/acme/app.git/': The requested URL returned error: 403",
+    "remote: HTTP Basic: Access denied",
+  ]) assert.equal(forgeRefused(refused), true, refused);
+  for (const local of [
+    "fatal: destination path '/data/repos/repo_403.git' already exists and is not an empty directory.",
+    "git clone did not finish within 30 minutes and was stopped; the remote may be unreachable or too slow",
+    "fatal: could not create leading directories of '/data/repos/repo_1.git': Permission denied",
+    "fatal: write error: No space left on device",
+    "fatal: unable to access 'https://forge.example/acme/app.git/': Could not resolve host: forge.example",
+  ]) assert.equal(forgeRefused(local), false, local);
+});
+
 test("a branch that merged the base is mergeable; an unreadable head is unknown with git's reason", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-mirror-merge-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -105,7 +214,9 @@ test("releasing an archived workstream removes its checkout and keeps its leftov
   const manager = new RepoManager(path.join(root, "data"));
   const mirror = await manager.ensureMirror("repo_test", source);
   const home = manager.homePath("ws_1");
-  await manager.createWorktree({ repoPath: mirror, worktreePath: home, branch: "ws/one", baseRef: "refs/heads/main" });
+  await manager.createBranch(mirror, "ws/one", "refs/heads/main");
+  assert.equal(existsSync(home), false, "creating the branch checks nothing out");
+  await manager.resetTo(mirror, home, "ws/one");
   await writeFile(path.join(home, "unfinished.txt"), "work nobody committed\n");
 
   const kept = await manager.releaseWorkstream(mirror, "ws_1", "ws/one", "Archived: One");
@@ -119,4 +230,34 @@ test("releasing an archived workstream removes its checkout and keeps its leftov
   assert.equal(await manager.releaseWorkstream(mirror, "ws_1", "ws/one", "Archived: One"), null);
   await manager.resetTo(mirror, home, "ws/one");
   assert.equal(await manager.currentSha(home), kept);
+});
+
+test("a clone or fetch that hangs is stopped with a clear error", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-mirror-timeout-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // A transport that never answers, without touching the network.
+  const hang = path.join(root, "hang.sh");
+  await writeFile(hang, "#!/bin/sh\nexec sleep 5 2>/dev/null\n", { mode: 0o755 });
+  const previous = { command: process.env.GIT_SSH_COMMAND, variant: process.env.GIT_SSH_VARIANT };
+  process.env.GIT_SSH_COMMAND = hang;
+  process.env.GIT_SSH_VARIANT = "ssh";
+  t.after(() => {
+    if (previous.command === undefined) delete process.env.GIT_SSH_COMMAND;
+    else process.env.GIT_SSH_COMMAND = previous.command;
+    if (previous.variant === undefined) delete process.env.GIT_SSH_VARIANT;
+    else process.env.GIT_SSH_VARIANT = previous.variant;
+  });
+
+  const source = path.join(root, "source");
+  await git(root, "init", "-q", "-b", "main", source);
+  await git(source, "commit", "-q", "--allow-empty", "-m", "base");
+  const manager = new RepoManager(path.join(root, "data"), 300);
+  const remote = "ssh://git@host.invalid/acme/app.git";
+
+  await assert.rejects(
+    manager.ensureMirror("repo_hang", remote),
+    /git clone did not finish within 300 ms and was stopped; the remote may be unreachable or too slow/,
+  );
+  const mirror = await manager.ensureMirror("repo_local", source);
+  await assert.rejects(manager.fetchBase(mirror, remote, "main"), /git fetch did not finish within 300 ms/);
 });

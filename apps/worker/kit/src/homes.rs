@@ -107,13 +107,6 @@ pub async fn link_into(dir: &Path, links: &[Link]) -> anyhow::Result<Vec<String>
 
 /// Remove a file, symlink or directory if it exists (`rm -rf`).
 pub async fn remove_path(path: &Path) {
-    match tokio::fs::symlink_metadata(path).await {
-        Ok(meta) if meta.is_dir() => {
-            let _ = tokio::fs::remove_dir_all(path).await;
-        }
-        Ok(_) => {
-            let _ = tokio::fs::remove_file(path).await;
-        }
-        Err(_) => {}
-    }
+    let path = path.to_path_buf();
+    let _ = tokio::task::spawn_blocking(move || crate::tree::remove(&path)).await;
 }

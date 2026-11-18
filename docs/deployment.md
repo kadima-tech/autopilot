@@ -73,21 +73,79 @@ Each must be at least 24 characters.
 
 ### Workspace transports: shared disk or git
 
-The API keeps the authoritative bare mirror of every repository and a worktree
-per workstream under `DATA_DIR`. A runtime reaches that work in one of two
-ways, chosen per runtime when it connects:
+Starting a ticket does not touch git: it records the workstream and queues its
+run. What happens next depends on where the workstream's branch lives (see
+*Where a branch lives* below), which the first runtime to claim the run
+decides. A runtime reaches its work in one of two ways, chosen per runtime when
+it connects:
 
 | Mode | When | How a workstream turn runs |
 |---|---|---|
 | `shared` | the runtime reads back the API's `<DATA_DIR>/install-id` (same disk, same path) | in the API's worktree, by path. Fastest; unchanged from before. |
-| `git` | it cannot read the file, advertises `workspaces: ["git"]`, and the API found `git http-backend` | in the runtime's own clone, fetched from and pushed back to the API over `/api/git/<repoId>.git` |
+| `git` | it cannot read the file, advertises `workspaces: ["git"]`, and the API found `git http-backend` | in the runtime's own clone: fetched from and pushed to the forge (a `forge` workstream), or to the API over `/api/git/<repoId>.git` (a `mirror` workstream) |
 | none | neither (a runtime older than the git transport) | no leases; it stays connected and visible, and the API logs why |
 
 At boot the API writes `install-id`, every `hello.ok` names it, and the runtime
 answers with what it read. The API log says which mode each runtime got
 (`shares this data directory`, `takes leases over git`, or `receives no leases`).
 
-**Git mode.** Each lease carries a `git` block: the endpoint, the branch, its
+#### Where a branch lives: forge or mirror
+
+Each workstream has a mode (`workstreams.workspace_mode`), fixed by the first
+runtime that claims one of its runs and kept for its life:
+
+| Mode | Fixed when the first claim is by | What the API does with the repository |
+|---|---|---|
+| `forge` | a `git` runtime that advertises `forgeWorkspace`, for a repository whose remote is on a registered forge that has a git credential the API can seal to that runtime | Nothing. No clone, no checkout, no fetch, no pack, no merge, no diff. It stores the branch name and the head commit the worker reports (`workstreams.head_sha`). |
+| `mirror` | any other runtime: a `shared` one, a `git` one for a repository with no remote, a remote on no registered forge or no credential, or a worker older than forge workspaces | Today's model: a bare mirror under `DATA_DIR/repos`, a checkout under `DATA_DIR/worktrees`, and for a `git` runtime the `/api/git` endpoint. The mirror is cloned (if missing), the base fetched and the branch created when that first claim happens; the run is leased once that is done. A failed clone or fetch (both stop after 30 minutes) fails the run with the reason. |
+
+In `forge` mode:
+
+- The worker fetches the base and the workstream branch from the forge, creates
+  the branch from the base when the forge has none, and pushes it back to
+  `refs/heads/<branch>` with `--force-with-lease` on the head it fetched. **The
+  branch appears on the forge as soon as a run commits, before any pull
+  request exists.** A run that commits nothing creates no branch.
+- **The forge credential needs push rights** to the repository (for GitHub, the
+  `repo` scope). It travels in the lease sealed to the runtime's approved key.
+  A run on a `forge` workstream whose credential is missing fails with that
+  reason; it never falls back to the mirror, which does not hold the branch.
+- The lease names the head the API last recorded. The worker accepts the
+  forge's branch when it is that commit or a descendant (someone pushed on top);
+  a branch that was rewritten or deleted fails the run rather than being built
+  on. A push the forge refuses because the branch moved during the run fails
+  the run too, and nothing is overwritten.
+- `complete` carries the head, the diffstat and changed paths of the branch
+  against its base, and for a conflict-fix run whether the base now merges. The
+  API opens the pull request for a branch the forge reports ahead of its base,
+  without pushing; merge conflicts are read from the pull request, and a merge
+  or a merge made in the browser is recorded without syncing anything.
+- The Changes tab reads the forge's comparison. GitHub returns at most 300
+  files and leaves out very large patches; the tab then says so and links to the
+  full comparison.
+- A terminal cannot be opened on the control plane: the checkout is on the
+  worker. The request says which computer last ran the workstream.
+- Design grounding reads the project's first repository from its mirror. When
+  there is none (a project only ever worked on in `forge` mode) the grounding
+  lists what it could not read; it does not clone.
+
+A `forge` workstream is only leased to runtimes that push to forges, and a
+`mirror` workstream never to one that would work on it from the forge: its
+commits are not there. **Workstreams started before this existed are `mirror`.**
+When the only connected runtimes work from the forge, such a run stays queued
+and its chat says to start the ticket again as a new workstream; nothing is
+migrated.
+
+For a control plane on a small machine with workers elsewhere (the Pi cluster),
+every forge repository runs in `forge` mode and `DATA_DIR/repos` stops growing.
+Adding a forge repository to a project no longer clones it either. Mirrors that
+are already there are left on disk; see `MAINTENANCE.md` for removing them.
+What still runs git on the API is `mirror` mode, where its memory is bounded by
+the mirror's own config (`pack.threads=1`, `pack.windowMemory=64m`,
+`pack.deltaCacheSize=32m`, `core.packedGitLimit=128m`,
+`core.packedGitWindowSize=16m`, `core.deltaBaseCacheLimit=32m`).
+
+**Git mode, `mirror` workstreams.** Each lease carries a `git` block: the endpoint, the branch, its
 tip, the base ref, a lease token and, for a repository with a network remote,
 the forge (`forge.url`, plus the forge's git credential sealed to the runtime's
 approved X25519 key). The worker fetches the base branch, and with it nearly
@@ -108,9 +166,10 @@ design turns need no repository: they run in the worker's `scratch/` directory
 with their context sent in the lease. Tool callbacks use the address the
 worker connected to, not `AUTOPILOT_API_URL`.
 
-**Archiving cleans up checkouts.** Archiving a workstream removes the API's
+**Archiving cleans up checkouts.** Archiving a `mirror` workstream removes the API's
 checkout (`DATA_DIR/worktrees/<id>`; uncommitted leftovers are first committed
-to the branch as `Archived: <title>`) and sends connected git runtimes
+to the branch as `Archived: <title>`); a `forge` workstream has none, and its
+branch stays on the forge. Either way connected git runtimes are sent
 `workspaces.release`, which removes their worktree. The bare repositories are
 left as they are (refs and objects); pruning them is not done yet. A runtime that was offline gets the most recently archived
 workstreams when it next connects. A workstream with a run in flight keeps its
@@ -148,7 +207,9 @@ Nothing is baked into the image. The worker image installs the CLIs
    `autopilot_opencode_data` (OpenCode's config and `auth.json`).
 
 The control plane never sees harness credentials. Forge access lives on the API,
-which clones, pushes and opens pull requests. It uses, first usable wins:
+which opens pull requests, clones and pushes `mirror` workstreams, and hands
+the credential (sealed) to the worker of a `forge` workstream. It uses, first
+usable wins:
 
 1. `GITHUB_TOKEN` / `GH_TOKEN` in the stack environment, an explicit override;
 2. the GitHub connection made in the app (connect GitHub on a project; the

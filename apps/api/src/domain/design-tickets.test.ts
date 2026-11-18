@@ -313,7 +313,7 @@ test("start pauses at G1/G2/G3, pinning hands the spec to the linked feature, an
   feature = await getProjectTaskView(db, featureId);
   assert.equal(feature?.designBlock, null, "approving the design unblocks the feature automatically");
   assert.equal(feature?.designSpec?.versionId, spec.id);
-  assert.match(String(feature?.designSpec?.body), /Pin/);
+  assert.match(String(feature?.designSpec?.body), /Chosen design \(G2\)/);
   assert.equal(feature?.designSpec?.version, 1);
   assert.equal(feature?.status, "backlog", "G3 does not move the implementation ticket");
 
@@ -379,7 +379,7 @@ test("new-feature and iteration intents compile different brief, critique and sp
   assert.match(newBrief, /Existing patterns to reuse/);
   assert.match(newCritique, /missing states/i);
   assert.match(newCritique, /pattern conflict/i);
-  assert.match(newSpec, /Existing patterns reused/);
+  assert.doesNotMatch(newSpec, /Existing surface this changes|Stage rail|Gate bar/, "the spec describes the feature, not the design tool");
 
   const iterationId = await createFeature(commands, {
     title: "Checkout empty state iteration",
@@ -405,7 +405,7 @@ test("new-feature and iteration intents compile different brief, critique and sp
   assert.match(iterationBrief, /40% of sessions/);
   assert.match(iterationCritique, /evidence/i);
   assert.match(iterationCritique, /regress/i);
-  assert.match(iterationSpec, /Changes vs stays/);
+  assert.match(iterationSpec, /Existing surface this changes/);
   assert.match(iterationSpec, /40% of sessions/);
 });
 

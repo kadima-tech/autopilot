@@ -245,6 +245,11 @@ create table if not exists project_tasks (
   -- Default-off flag on a feature ticket. Setting it creates/links one design
   -- ticket; clearing it before any design work started removes that ticket.
   needs_design      boolean not null default false,
+  -- A human skipped this feature's design gate: who, when and why. Stored as a
+  -- skip, never as an approval; clearing it restores the block.
+  design_skipped_at timestamptz,
+  design_skipped_by text,
+  design_skip_reason text,
   -- A design ticket points at the feature/implementation ticket it serves.
   design_for_task_id text references project_tasks(id) on delete set null,
   design_intent     text,
@@ -538,6 +543,9 @@ create table if not exists workstreams (
   pr_status    jsonb,
   imported_session jsonb,
   external_path text,
+  repo_ready   boolean not null default true,
+  workspace_mode text,
+  head_sha     text,
   stats        jsonb not null default '{}'::jsonb,
   archived     boolean not null default false,
   created_at   timestamptz not null default now(),
@@ -590,6 +598,7 @@ create table if not exists runs (
   billing_label     text,
   billing_source    text,
   broker_account_id text,
+  waiting        text,
   created_at     timestamptz not null default now()
 );
 
@@ -1384,6 +1393,10 @@ create index if not exists chat_pending_messages_chat_idx on chat_pending_messag
  * already applied so boot stays replayable.
  */
 export const MIGRATIONS: string[] = [
+  // The ticket as the run started from it (`RunTaskSnapshot`). Null for a run
+  // that predates snapshots or has no linked ticket; never backfilled, since
+  // the live ticket is not what that run was given.
+  `alter table runs add column if not exists task_snapshot jsonb`,
   // Distinguish a conflict-resolution turn from ordinary work. Old rows are
   // ordinary work, which is the safe default.
   `alter table runs add column if not exists mode text not null default 'work'`,
@@ -1454,6 +1467,13 @@ export const MIGRATIONS: string[] = [
   // holds changes that were never committed, so the diff view must read it
   // directly rather than pretending an empty mirror branch is the whole story.
   `alter table workstreams add column if not exists external_path text`,
+  // False while a new workstream's mirror, base and branch are still being
+  // prepared; its runs are not leased until then.
+  `alter table workstreams add column if not exists repo_ready boolean not null default true`,
+  // Where the branch lives: 'forge' (the worker pushes it there; the control
+  // plane keeps only head_sha) or 'mirror'. Null until a runtime first claims it.
+  `alter table workstreams add column if not exists workspace_mode text`,
+  `alter table workstreams add column if not exists head_sha text`,
   // A workstream can execute one planning task. The FK is nullable because
   // imported/standalone workstreams were never planned on the board.
   `alter table workstreams add column if not exists project_task_id text references project_tasks(id) on delete set null`,
@@ -1594,6 +1614,9 @@ export const MIGRATIONS: string[] = [
   `create index if not exists attachments_sha_idx on attachments (sha256)`,
   `alter table project_tasks add column if not exists kind text not null default 'feature'`,
   `alter table project_tasks add column if not exists needs_design boolean not null default false`,
+  `alter table project_tasks add column if not exists design_skipped_at timestamptz`,
+  `alter table project_tasks add column if not exists design_skipped_by text`,
+  `alter table project_tasks add column if not exists design_skip_reason text`,
   `alter table project_tasks add column if not exists design_for_task_id text references project_tasks(id) on delete set null`,
   `alter table project_tasks add column if not exists design_intent text`,
   `alter table project_tasks add column if not exists design_mode text`,
@@ -2088,6 +2111,7 @@ export const MIGRATIONS: string[] = [
   // Every turn of every chat, for readers that do not care which surface
   // stored it. Workstream turns are runs; their lease is fenced in memory.
   `alter table chat_turns add column if not exists waiting text`,
+  `alter table runs add column if not exists waiting text`,
   // `waiting` is last: replacing a view may only add columns at its end.
   `create or replace view chat_turns_all as
      select id, surface, chat_id, request_key, status, adapter, model, profile_id, runtime_id,
@@ -2095,7 +2119,7 @@ export const MIGRATIONS: string[] = [
        from chat_turns
      union all
      select id, 'workstream', workstream_id, null, status, adapter, coalesce(model, ''), profile_id, runtime_id,
-            0, null, attempt, '', summary, error, created_at, started_at, finished_at, null
+            0, null, attempt, '', summary, error, created_at, started_at, finished_at, waiting
        from runs`,
   // Per-device runtime identity. `legacy_unclaimed` is added with a true
   // default, which backfills every existing row, then the default is reset so
@@ -2122,6 +2146,11 @@ export const MIGRATIONS: string[] = [
   `alter table runs add column if not exists billing_label text`,
   `alter table runs add column if not exists billing_source text`,
   `alter table runs add column if not exists broker_account_id text`,
+  // A run that stopped on a usage limit waits for its reset: when it continues by
+  // itself (null: only by a manual resume), and how many automatic continues its
+  // chain has used. The chain is capped, so a limit that never clears stops.
+  `alter table runs add column if not exists paused_until timestamptz`,
+  `alter table runs add column if not exists continues integer not null default 0`,
   // A mint capability is bound to the lease that carried it; the token is a
   // random secret, never the refresh token or an access token.
   `alter table leases add column if not exists broker_token text`,

@@ -111,6 +111,8 @@ bounded before crossing the runtime socket.
 - `POST …/:id/messages`: `{text,requestId}` queues a turn.
 - `POST …/:id/stop`: stop and revoke the current turn.
 - `POST …/:id/actions/:actionId`: user `{decision:"apply"|"dismiss"}`.
+- `POST …/:id/refinements`: start a refinement working session (a breakout holding the notes).
+- `POST …/:id/refinements/:sessionId/open`: move an existing inline refinement session to its working breakout, keeping its drafts and revisions.
 - `POST /api/planning/tools`: bearer-scoped `{tool,input}` for a live PM turn.
 
 The existing single-user API boundary is unchanged; the scoped tools constrain

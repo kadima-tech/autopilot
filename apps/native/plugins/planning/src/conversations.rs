@@ -53,6 +53,9 @@ impl PlanningScreen {
                 Some(PlanningTarget::Breakout { conversation_id }) => {
                     this.open_conversation(conversation_id, cx);
                 }
+                Some(PlanningTarget::WorkingSession { session_id }) => {
+                    this.open_refinement(session_id, cx);
+                }
                 Some(PlanningTarget::Memory { memory_id }) => {
                     this.set_tab(PlanningTab::Memory, cx);
                     this.open_memory(memory_id, cx);
@@ -207,6 +210,28 @@ impl PlanningScreen {
             &self.client,
             cx,
             move |client| client.planning_start_refinement(&parent, &note_ids),
+            |this, result, cx| this.finish_breakout(result, cx),
+        );
+    }
+
+    /// Open an existing refinement session on its working surface. An inline
+    /// session is moved into a breakout with its drafts and revisions; the
+    /// screen then lands on that breakout.
+    pub(super) fn open_refinement(&mut self, session_id: String, cx: &mut Context<Self>) {
+        let Some((conversation, _)) = &self.chat else {
+            return;
+        };
+        if self.busy.is_some() {
+            return;
+        }
+        let parent = conversation.id.clone();
+        self.busy = Some(Busy::Refinement);
+        self.write_error = None;
+        cx.notify();
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.planning_open_refinement(&parent, &session_id),
             |this, result, cx| this.finish_breakout(result, cx),
         );
     }

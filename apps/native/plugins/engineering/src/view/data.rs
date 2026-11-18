@@ -1,11 +1,12 @@
-//! The Engineering view's data: its workstream list, the selection and the
-//! live events of the workstream on show.
+//! The Engineering view's data: its workstream list, the selection and what
+//! the stream says about the workstream on show.
 
 use super::{Detail, EngineeringScreen, Tab};
-use crate::chat_source::WorkstreamChatSource;
-use autopilot_chat::chat_view;
+use crate::backend::WorkstreamBackend;
+use autopilot_chat::{chat_view, ApiChatSource};
 use autopilot_plugin::Workspace;
 use autopilot_shared::api::{ApiClient, ApiResult, StoredEvent, Workstream};
+use std::sync::Arc;
 use autopilot_shared::present::workstreams;
 use autopilot_shared::stream::StreamMessage;
 use gpui::{prelude::*, Context};
@@ -41,8 +42,15 @@ impl EngineeringScreen {
                 self.set_workstreams(snapshot.workstreams.clone(), cx)
             }
             StreamMessage::Workstream(workstream) => self.upsert((**workstream).clone(), cx),
-            StreamMessage::Event(event) => self.apply_event((**event).clone(), cx),
+            StreamMessage::Event(event) => self.on_event(event, cx),
+            StreamMessage::Chat { .. } => {}
             _ => return,
+        }
+        // After the list, so the chat's refetch reads the workstream this message brought.
+        if let Some(detail) = self.detail.as_ref() {
+            detail
+                .source(cx)
+                .update(cx, |source, cx| source.on_stream(message, cx));
         }
         cx.notify();
     }
@@ -53,7 +61,7 @@ impl EngineeringScreen {
         workstreams::sort_recent(&mut list);
         self.workstreams = list;
         if let Some(ws) = self.selected_workstream().cloned() {
-            self.forward_workstream(ws, cx);
+            self.forward_workstream(ws);
         }
         self.restore_selection(cx);
     }
@@ -84,7 +92,7 @@ impl EngineeringScreen {
             self.load_archived(cx);
         }
         if selected {
-            self.forward_workstream(workstream.clone(), cx);
+            self.forward_workstream(workstream.clone());
         }
         let review_changed =
             workstreams::upsert(&mut self.workstreams, workstream, self.selected.as_deref());
@@ -93,12 +101,10 @@ impl EngineeringScreen {
         }
     }
 
-    /// The chat keys its composer and pinned items on the workstream.
-    fn forward_workstream(&self, workstream: Workstream, cx: &mut Context<Self>) {
+    /// The chat takes its lock, pinned items and open decisions from the workstream.
+    fn forward_workstream(&self, workstream: Workstream) {
         if let Some(detail) = self.detail.as_ref() {
-            detail
-                .source(cx)
-                .update(cx, |source, cx| source.set_workstream(workstream, cx));
+            detail.backend.set_workstream(workstream);
         }
     }
 
@@ -122,6 +128,7 @@ impl EngineeringScreen {
         }
         self.workstreams.retain(|ws| !ws.archived || ws.id == id);
         self.selected = Some(id.clone());
+        self.viewer = None;
         let workstream = self
             .workstreams
             .iter()
@@ -132,12 +139,14 @@ impl EngineeringScreen {
                 ..Default::default()
             });
         let client = self.client.clone();
-        let source = cx.new(|cx| WorkstreamChatSource::new(client, workstream, cx));
+        let backend = Arc::new(WorkstreamBackend::new(workstream));
+        let source = cx.new(|cx| ApiChatSource::new(client, backend.clone(), cx));
         let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
-        self.detail = Some(Detail::new(id, chat));
+        self.detail = Some(Detail::new(id, chat, backend));
         match self.current_tab() {
             Tab::Changes => self.load_diff(cx),
             Tab::Memory => self.load_memory_context(cx),
+            Tab::Task => self.load_task(cx),
             Tab::Activity => {}
         }
         self.load_change(cx);
@@ -145,7 +154,7 @@ impl EngineeringScreen {
         cx.notify();
     }
 
-    fn apply_event(&mut self, event: StoredEvent, cx: &mut Context<Self>) {
+    fn on_event(&mut self, event: &StoredEvent, cx: &mut Context<Self>) {
         let tab = self.current_tab();
         let Some(detail) = self.detail.as_mut() else {
             return;
@@ -153,13 +162,16 @@ impl EngineeringScreen {
         if event.workstream_id.as_deref() != Some(detail.workstream_id.as_str()) {
             return;
         }
+        if tab == Tab::Task && event.kind.starts_with("run.") {
+            self.load_task(cx);
+        }
+        let Some(detail) = self.detail.as_mut() else {
+            return;
+        };
         let touches_diff = matches!(
             event.kind.as_str(),
             "file.changed" | "git.commit" | "run.completed" | "workstream.integrated"
         );
-        detail
-            .source(cx)
-            .update(cx, |source, cx| source.apply_event(event, cx));
         if touches_diff {
             detail.diff_stale = true;
             if tab == Tab::Changes {

@@ -57,6 +57,59 @@ export interface MergeChangeRequestResult {
   message: string;
 }
 
+export interface BranchComparisonFile {
+  path: string;
+  additions: number;
+  deletions: number;
+  /** added, removed, modified or renamed. */
+  status: string;
+}
+
+/** `head` against its merge base with `base`, as the forge computes it. */
+export interface BranchComparison {
+  /** Commits on `head` that `base` lacks. */
+  aheadBy: number;
+  behindBy?: number;
+  files: BranchComparisonFile[];
+  /** Newest first, like `git log`. */
+  commits: Array<{ sha: string; subject: string }>;
+  /** Unified diff of the files the forge returned hunks for; empty when it returned none. */
+  patch: string;
+  /** The forge left out files or hunks, so `files` and `patch` are not the whole change. */
+  truncated: boolean;
+  /** The comparison on the forge's own site. */
+  url: string;
+}
+
+/** One file of a forge's comparison: its paths and the hunks, without the file header. */
+export interface ComparedFile {
+  path: string;
+  previousPath?: string | null;
+  status: string;
+  hunks: string;
+}
+
+/** A `git diff` style patch from per-file hunks, which is how forges return a comparison. */
+export function unifiedPatch(files: ComparedFile[]): string {
+  return files
+    .filter((file) => file.hunks.trim())
+    .map((file) => {
+      const before = file.previousPath || file.path;
+      return [
+        `diff --git a/${before} b/${file.path}`,
+        `--- ${file.status === "added" ? "/dev/null" : `a/${before}`}`,
+        `+++ ${file.status === "removed" ? "/dev/null" : `b/${file.path}`}`,
+        file.hunks.replace(/\n$/, ""),
+      ].join("\n");
+    })
+    .join("\n");
+}
+
+/** A branch or sha as a URL path, keeping the slashes of `ws/name`. */
+export function refPath(ref: string): string {
+  return ref.split("/").map(encodeURIComponent).join("/");
+}
+
 export interface RepoProvider {
   /** Whether a remote on `host` (lowercased) is this forge's. The first registered forge that says yes owns it. */
   matchesRemote?(host: string): boolean;
@@ -84,6 +137,8 @@ export interface RepoProvider {
   markChangeRequestReady(input: { repo: RepoRef; number: number }): Promise<ChangeRequestStatus>;
   /** Merge through the provider. A local fast-forward is not a merge. */
   mergeChangeRequest(input: MergeChangeRequestInput): Promise<MergeChangeRequestResult>;
+  /** What `head` adds to `base`, read from the forge so no clone is needed. Throws when either ref is missing there. */
+  compare(remoteUrl: string, base: string, head: string): Promise<BranchComparison>;
 }
 
 /** `git@github.com:owner/name.git` and `https://host/owner/name` → `owner/name`. */

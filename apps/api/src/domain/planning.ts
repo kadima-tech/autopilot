@@ -14,7 +14,8 @@ import { billChatTurn } from "./credential-broker";
 import { effectiveConfiguration } from "./app-settings";
 import { configuredAccounts } from "./accounts";
 import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/harness-resolver";
-import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
+import { CHAT_SPECS, HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
+import { agentStreamRows } from "./chat/agent-stream";
 import { loadHarnessFallbackOrder } from "./app-settings";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
@@ -22,7 +23,9 @@ import {
   createRefinementSession,
   dismissNoteInRefinement,
   getRefinementSession,
+  getRefinementSessionById,
   listRefinementSessions,
+  openRefinementsForNotes,
   loadRefinementContext,
   markNotePromotedInRefinements,
   refreshRefinementSessionState,
@@ -43,6 +46,14 @@ const keySchema = z.string().trim().min(1).max(120);
 const CONTEXT_READ_FAILED = "Could not read the project planning context. Retry the read; if it keeps failing, report this to the project owner.";
 /** Keep intentional domain errors; never pass a driver/query message through. */
 const TASK_NOT_IN_PROJECT = "Task does not belong to this project. Use the ticket's id or tracker identifier from the planning context.";
+/** True when two note-id lists cover exactly the same set, in any order. */
+function sameNotes(a: string[], b: string[]): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  if (left.size !== right.size) return false;
+  for (const id of left) if (!right.has(id)) return false;
+  return true;
+}
 function contextReadError(err: unknown): Error {
   if (err instanceof Error && (err.message === "Project not found" || err.message === TASK_NOT_IN_PROJECT)) return err;
   return new Error(CONTEXT_READ_FAILED);
@@ -717,6 +728,7 @@ export class PlanningService {
         latestPage: options.before === undefined,
       }),
       page.events,
+      { live: options.before === undefined && detail.turn?.status === "running" },
     );
     return { entries, hasOlder: page.hasMore, turn: detail.turn };
   }
@@ -845,8 +857,11 @@ export class PlanningService {
         this.changed(c.project_id,c.id);
         const tools={openChangeUrl:null,imageUrl:"",planningUrl:`${this.apiUrl}/api/planning/tools`,token};
         // PM and breakout runs share the planning endpoints but have different
-        // grants. The library decides which verbs make it into the lease.
-        const resolvedTools = await resolveLeaseToolGrants(this.db, {
+        // grants. The library decides which verbs the role may call, and the
+        // surface spec is the allow-list: a tool missing from the spec cannot
+        // ride into the lease even if a grant row exists.
+        const leaseSurface = breakout ? "breakout" : "planning";
+        const granted = await resolveLeaseToolGrants(this.db, {
           projectId: String(c.project_id),
           role: breakout ? "breakout" : "pm",
           apiBaseUrl: this.apiUrl,
@@ -860,6 +875,11 @@ export class PlanningService {
             "planning.config": tools.planningUrl,
           },
         });
+        const allowed = new Set<string>(CHAT_SPECS[leaseSurface].tools);
+        const resolvedTools = {
+          ...granted,
+          grants: granted.grants.filter((grant) => allowed.has(grant.id)),
+        };
         await pinLeaseTools(this.db, String(t.id), resolvedTools);
         // Same billing rule as a workstream run; a subscription turn carries a
         // mint capability and no key.
@@ -885,19 +905,8 @@ export class PlanningService {
       if (msg.event.type==="agent.message" && typeof payload.text==="string") {
         // Every update is kept; readers show the latest per turn.
         await this.event(chat,t.id,"agent.message",{text:payload.text.slice(0,100000)});
-      } else if (CHAT_AGENT_STREAM_TYPES.has(msg.event.type)) {
-        await this.event(chat,t.id,msg.event.type,payload);
       }
-      if (msg.event.type==="run.progress" || msg.event.type==="tool.call") {
-        // The PM workspace shows intent, never raw shell arguments; the raw call stays in the chat store.
-        const args=payload.args && typeof payload.args==="object" ? payload.args : {};
-        const command=String(args.command??args.cmd??(typeof payload.args==="string"?payload.args:""));
-        const operation=command.match(/autopilot\s+planning\s+(context|focus|action|plan)\b/)?.[1];
-        const labels:Record<string,string>={context:"Reviewing project context",focus:"Highlighting an item for you",action:"Preparing a project change",plan:"Updating the project plan"};
-        const message=operation?labels[operation]:msg.event.type==="run.progress"?String(payload.message??""):"";
-        if(message && !/^(bash|shell|working|agent progress)$/i.test(message.trim()))
-          await this.event(chat,t.id,"agent.progress",{message:message.slice(0,500)});
-      }
+      for (const row of agentStreamRows(msg.event.type,payload)) await this.event(chat,t.id,row.type,row.payload);
       this.changed((await this.conversation(t.conversation_id)).project_id,t.conversation_id);
     }
     return false;
@@ -1011,9 +1020,10 @@ export class PlanningService {
       if (!access.ok) throw new Error(access.error ?? "This tool is not available.");
     }
     // A breakout agent may read project context, capture notes, focus the
-    // existing context panel and propose new tickets. It is narrower than the
-    // PM on purpose: it cannot rewrite the shared plan, run refinement, change
-    // the board or start a worker. The server, not the prompt, enforces this.
+    // existing context panel, propose new tickets and work the refinement
+    // sessions it holds. It is narrower than the PM on purpose: it cannot
+    // rewrite the shared plan, start a refinement, change the board or start a
+    // worker. The server, not the prompt, enforces this.
     if (c.kind === "breakout") {
       if (request.tool === "plan") {
         throw new Error("This breakout can only capture notes, read context, propose new tickets and work its own refinement sessions. Plan changes belong to the PM thread.");
@@ -1489,6 +1499,11 @@ export class PlanningService {
    * Start a refinement as a working session: a breakout under this PM thread
    * that holds the notes and their drafts. The user and the breakout agent then
    * discuss each ticket there. Nothing is proposed or created by starting.
+   *
+   * A note may live in one open session. Starting again for the same notes
+   * returns the existing working session, or hands an older inline session to
+   * one, instead of opening a duplicate. Notes already held by a different
+   * session are refused so two live sessions never share a note.
    */
   async startRefinementSession(parentConversationId: string, input: unknown) {
     const body = z.object({ noteIds: z.array(keySchema).min(1).max(50).optional() }).parse(input ?? {});
@@ -1496,15 +1511,132 @@ export class PlanningService {
     if (parent.kind !== "pm") throw new Error("A refinement session can only start from a project-manager conversation.");
     const projectId = String(parent.project_id);
     const notes = await this.refinementNotes(projectId, body.noteIds);
+    const ids = notes.map((note) => note.id);
+    const open = await openRefinementsForNotes(this.db, projectId, ids);
+    const exact = open.find((session) => sameNotes(session.noteIds, ids));
+    if (exact) return this.openRefinementWorkingSession(parent, exact);
+    const overlapping = open.find((session) => session.noteIds.some((id) => ids.includes(id)));
+    if (overlapping) {
+      throw new Error("Some of those notes are already in an open refinement session. Open that session instead of starting another one.");
+    }
+    return this.createRefinementWorkingSession(parent, notes);
+  }
+  /** A fresh breakout holding `notes`; no ticket and no proposal exists yet. */
+  private async createRefinementWorkingSession(parent: Row, notes: Array<{ id: string; title: string; producedTickets: unknown[] }>) {
+    const projectId = String(parent.project_id);
     const first = notes[0].title.trim() || "Untitled note";
     const title = `Refine: ${first}${notes.length > 1 ? ` +${notes.length - 1} more` : ""}`.slice(0, 160);
-    const breakout = await this.openBreakout(parentConversationId, {
+    const breakout = await this.openBreakout(String(parent.id), {
       title,
       problem: `Refine ${notes.length === 1 ? "this rough note" : `these ${notes.length} rough notes`} into tickets by discussion, one ticket at a time. Nothing is created until the user decides.`,
     });
     const conversation = await this.conversation(breakout.conversationId);
     const session = await this.beginRefinement(conversation, null, projectId, notes, "Refine rough notes into planned work");
     return { breakout, session };
+  }
+  /**
+   * Open an existing live session on its working surface.
+   *
+   * A session already in a breakout is returned as is. An inline PM session is
+   * moved, with its items and every pending draft and revision, into one new
+   * breakout under that PM thread; the session id stays the same and the old
+   * inline card stops being live because the session no longer belongs to the
+   * PM conversation.
+   */
+  private async openRefinementWorkingSession(parent: Row, open: { id: string; conversationId: string; conversationKind: string }) {
+    const projectId = String(parent.project_id);
+    if (open.conversationKind === "breakout") {
+      const breakout = await this.breakoutForConversation(open.conversationId);
+      const session = await getRefinementSession(this.db, projectId, open.conversationId, open.id);
+      if (!breakout || !session) throw new Error("The refinement session's working conversation is missing.");
+      return { breakout, session };
+    }
+    if (open.conversationId !== String(parent.id)) {
+      throw new Error("This refinement session belongs to another project-manager conversation.");
+    }
+    return this.handOffRefinementSession(parent, open.id);
+  }
+  /** Move one inline session and its drafts to a breakout under its PM thread. */
+  private async handOffRefinementSession(parent: Row, sessionId: string) {
+    const projectId = String(parent.project_id);
+    const session = await getRefinementSessionById(this.db, projectId, sessionId);
+    if (!session || session.conversationId !== String(parent.id)) {
+      throw new Error("This refinement session is not in this project-manager conversation.");
+    }
+    const notes = await Promise.all(
+      session.notes.map((item) => this.db.one<Row>(`select id,title from project_notes where id=$1 and project_id=$2`, [item.noteId, projectId])),
+    );
+    const scoped = notes
+      .filter((note): note is Row => Boolean(note))
+      .map((note) => ({ id: String(note.id), title: String(note.title), producedTickets: [] as unknown[] }));
+    if (scoped.length === 0) throw new Error("This refinement session has no notes to work.");
+    const first = scoped[0].title.trim() || "Untitled note";
+    const title = `Refine: ${first}${scoped.length > 1 ? ` +${scoped.length - 1} more` : ""}`.slice(0, 160);
+    const breakout = await this.openBreakout(String(parent.id), {
+      title,
+      problem: `Refine ${scoped.length === 1 ? "this rough note" : `these ${scoped.length} rough notes`} into tickets by discussion, one ticket at a time. Nothing is created until the user decides.`,
+    });
+    const moved = await this.tx(async (db) => {
+      const updated = await db.one<Row>(
+        `update note_refinement_sessions set conversation_id=$2, updated_at=now()
+          where id=$1 and conversation_id=$3 returning id`,
+        [sessionId, breakout.conversationId, parent.id],
+      );
+      if (!updated) throw new Error("This refinement session is no longer in this conversation.");
+      // The ledger stays the single proposal store; only its conversation
+      // changes, so the drafts and their revision history move together.
+      await db.rows(
+        `update planning_actions set conversation_id=$2
+          where conversation_id=$1 and action->>'kind'='refine_note' and action->>'sessionId'=$3`,
+        [parent.id, breakout.conversationId, sessionId],
+      );
+      return true;
+    });
+    if (!moved) throw new Error("The refinement session could not be moved.");
+    const conversation = await this.conversation(breakout.conversationId);
+    const current = await getRefinementSession(this.db, projectId, breakout.conversationId, sessionId);
+    if (!current) throw new Error("The refinement session could not be read back.");
+    await this.event(conversation, null, "refinement.started", {
+      sessionId: current.id,
+      reason: "Moved from the project-manager conversation",
+      handedOffFrom: String(parent.id),
+      notes: current.notes.map((note) => ({
+        noteId: note.noteId,
+        title: note.title,
+        state: note.state,
+        producedTickets: note.producedTickets,
+      })),
+    });
+    this.changed(projectId, String(parent.id));
+    this.changed(projectId, breakout.conversationId);
+    return { breakout, session: current };
+  }
+  /**
+   * Open one existing session on its working surface. The card calls this for
+   * a session that predates the working-session door; a session already in a
+   * breakout is idempotent.
+   */
+  async openRefinementSession(conversationId: string, sessionId: string) {
+    const parent = await this.conversation(conversationId);
+    const projectId = String(parent.project_id);
+    const session = await getRefinementSessionById(this.db, projectId, sessionId);
+    if (!session) throw new Error("Unknown refinement session for this project.");
+    const row = await this.db.one<Row>(
+      `select kind from planning_conversations where id=$1`,
+      [session.conversationId],
+    );
+    if (!row) throw new Error("The refinement session's conversation is missing.");
+    const ownerKind = String(row.kind);
+    if (ownerKind === "breakout") {
+      const breakout = await this.breakoutForConversation(session.conversationId);
+      if (!breakout) throw new Error("The refinement session's breakout is missing.");
+      return { breakout, session };
+    }
+    if (ownerKind === "mcp") throw new Error("This refinement session belongs to an external proposal surface.");
+    if (parent.kind !== "pm" || session.conversationId !== conversationId) {
+      throw new Error("This refinement session belongs to another project-manager conversation.");
+    }
+    return this.handOffRefinementSession(parent, sessionId);
   }
   /**
    * The PM's refinement tool: scope notes, read scoped context, propose one
@@ -1519,17 +1651,19 @@ export class PlanningService {
       if (c.kind === "breakout") {
         throw new Error("This breakout can only work refinement sessions the user started; it cannot start one.");
       }
-      const scope = request.mode === "named" && request.noteIds ? request.noteIds : undefined;
-      const notes = await this.refinementNotes(projectId, scope);
-      const current = await this.beginRefinement(c, t.id, projectId, notes, request.reason);
+      // The PM door opens the same working session as Notes -> Refine. It
+      // never leaves a second, inline session behind in the PM thread.
+      const started = await this.startRefinementSession(String(c.id), {
+        ...(request.mode === "named" && request.noteIds ? { noteIds: request.noteIds } : {}),
+      });
       const settings = await this.settings(projectId);
       const context = await loadRefinementContext(
         this.db,
         projectId,
-        current,
+        started.session,
         settings.instructions ?? "",
       );
-      return { ok: true, result: context };
+      return { ok: true, result: { ...context, breakout: started.breakout } };
     }
     const session = await getRefinementSession(this.db, projectId, String(c.id), request.sessionId);
     if (!session) throw new Error("Unknown refinement session for this conversation.");

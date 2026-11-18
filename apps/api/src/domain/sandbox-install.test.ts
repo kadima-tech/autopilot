@@ -14,6 +14,7 @@ function service(hub: {
   commands.attachHub({
     installHarness: async () => ({ ok: false, detail: "not used here" }),
     releaseWorkspaces: () => undefined,
+    wake: () => undefined,
     ...hub,
   });
   return commands;

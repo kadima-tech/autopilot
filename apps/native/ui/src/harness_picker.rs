@@ -25,7 +25,7 @@ use autopilot_shared::harness::{
 use autopilot_shared::present::now_seconds;
 use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, Context, ElementId, Entity, FocusHandle,
-    Global, SharedString, Window,
+    Global, Pixels, SharedString, Window,
 };
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -260,6 +260,11 @@ type PickInstance = Rc<dyn Fn(InstanceChoice, &mut Window, &mut App)>;
 type PickModel = Rc<dyn Fn(String, &mut Window, &mut App)>;
 type Refresh = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// The space between the quiet selects of a composer's bottom row.
+pub const INLINE_GAP: Pixels = px(8.);
+/// An inline select is as wide as its value, up to this.
+const INLINE_MAX: Pixels = px(240.);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Layout {
     /// Two labelled fields with the status lines under them (dialogs, tabs).
@@ -370,8 +375,14 @@ impl HarnessPicker {
     fn instance_select(&self) -> Select {
         let choices = self.view.instance_choices.clone();
         let handler = self.on_instance.clone();
+        let inline = self.layout == Layout::Inline;
+        let labels = if inline {
+            &self.view.instance_short_labels
+        } else {
+            &self.view.instance_labels
+        };
         let mut select = Select::new(ElementId::Name(format!("{}-instance", self.id).into()))
-            .options(self.view.instance_labels.clone())
+            .options(labels.clone())
             .selected(self.view.instance_selected)
             .placeholder(self.view.instance_label.clone())
             .disabled(self.locked() || handler.is_none())
@@ -380,11 +391,17 @@ impl HarnessPicker {
                     handler(choice.clone(), window, cx);
                 }
             });
-        if self.layout == Layout::Inline {
-            select = select.compact().upward().quiet().tooltip_text(format!(
-                "Harness instance. Effective: {}",
-                self.view.summary()
-            ));
+        if inline {
+            let full = self
+                .view
+                .instance_selected
+                .and_then(|ix| self.view.instance_labels.get(ix))
+                .unwrap_or(&self.view.instance_label);
+            select = select
+                .compact()
+                .upward()
+                .quiet()
+                .tooltip_text(format!("Harness instance: {full}"));
             if let Some((instance, _)) = &self.focus {
                 select = select.focus_handle(instance.clone(), 1);
             }
@@ -418,7 +435,8 @@ impl HarnessPicker {
                         .compact()
                         .upward()
                         .quiet()
-                        .tooltip_text(format!("Model. Effective: {}", self.view.model_label));
+                        .display(self.view.model_label.clone())
+                        .tooltip_text(format!("Model: {}", self.view.model_label));
                     if let Some((_, model)) = &self.focus {
                         select = select.focus_handle(model.clone(), 2);
                     }
@@ -488,21 +506,19 @@ impl RenderOnce for HarnessPicker {
                 let row = div()
                     .id(ElementId::Name(format!("{}-row", self.id).into()))
                     .flex()
-                    .items_end()
-                    .gap(px(2.))
+                    .items_center()
+                    .gap(INLINE_GAP)
                     .min_w_0()
                     .child(
                         div()
-                            .flex_1()
-                            .min_w(px(120.))
-                            .max_w(px(320.))
+                            .min_w_0()
+                            .max_w(INLINE_MAX)
                             .child(self.instance_select()),
                     )
                     .child(
                         div()
-                            .flex_1()
-                            .min_w(px(110.))
-                            .max_w(px(280.))
+                            .min_w_0()
+                            .max_w(INLINE_MAX)
                             .child(self.model_control()),
                     )
                     .when_some(self.fixed.clone(), |el, reason| el.tooltip(tooltip(reason)));

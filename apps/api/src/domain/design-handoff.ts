@@ -17,6 +17,18 @@ interface ResolvedPinnedDesign {
   mode: DesignOutputMode;
   format: DesignArtifactFormat;
   body: string;
+  /** The HTML of the option the reviewer chose, when the pinned spec itself is written text. */
+  mock: string | null;
+}
+
+/** The line a ticket's text carries so its pinned spec survives a round trip through a tracker. */
+export function pinnedSpecMarker(reviewId: string, versionId: string): string {
+  return `<!-- design-spec:${reviewId}:${versionId} -->`;
+}
+
+function readPinnedSpecMarker(text: unknown): { reviewId: string; versionId: string } | null {
+  const found = /<!-- design-spec:([A-Za-z0-9_-]+):([A-Za-z0-9_-]+) -->/.exec(String(text ?? ""));
+  return found ? { reviewId: found[1]!, versionId: found[2]! } : null;
 }
 
 function parseArtifact(value: unknown): Row | null {
@@ -70,6 +82,35 @@ function unreadableReference(
 }
 
 /**
+ * The visual the reviewer chose at G2, for a spec that is not itself that visual.
+ *
+ * A written spec describes the chosen option but cannot carry its layout, so
+ * the option's HTML travels with it. Versions are append-only, so the
+ * directions version the spec was compiled from still holds exactly what was
+ * chosen.
+ */
+async function chosenMock(db: Db, reviewId: string, spec: Row): Promise<string | null> {
+  if (spec.format === "html") return null;
+  const meta = parseArtifact(spec.meta) ?? {};
+  const optionId = meta.optionId ?? meta.directionId;
+  if (typeof optionId !== "string" || !optionId) return null;
+  const versions = await db.rows<Row>(
+    `select version, artifact from design_versions where review_id = $1 and stage = 'directions' order by version desc`,
+    [reviewId],
+  );
+  const options = (row: Row): Row[] => {
+    const found = parseArtifact(row.artifact)?.options;
+    return Array.isArray(found) ? found : [];
+  };
+  const source = versions.find((row) => Number(row.version) === Number(meta.iteration));
+  for (const row of source ? [source, ...versions] : versions) {
+    const html = options(row).find((option) => option?.id === optionId)?.html;
+    if (typeof html === "string" && html.trim()) return html;
+  }
+  return null;
+}
+
+/**
  * Resolve the one approved, pinned spec attached to a feature ticket.
  *
  * A ticket without a design reference returns null. A ticket that claims one
@@ -81,16 +122,35 @@ async function resolvePinnedDesign(
   projectTaskId: string,
 ): Promise<ResolvedPinnedDesign | null> {
   const ticket = await db.one<Row>(
-    `select id, design_spec_version_id, design_spec_review_id
+    `select id, project_id, objective, design_spec_version_id, design_spec_review_id
        from project_tasks where id = $1`,
     [projectTaskId],
   );
   if (!ticket) return null;
 
-  const declaredVersionId =
-    ticket.design_spec_version_id == null ? null : String(ticket.design_spec_version_id);
-  const declaredReviewId =
-    ticket.design_spec_review_id == null ? null : String(ticket.design_spec_review_id);
+  // A ticket synced back from a tracker keeps the marker in its text but not
+  // the columns. The marker is only trusted for a review of the same project.
+  const marked =
+    ticket.design_spec_version_id == null && ticket.design_spec_review_id == null
+      ? readPinnedSpecMarker(ticket.objective)
+      : null;
+  const markedReview = marked
+    ? await db.one<Row>(`select id from design_reviews where id = $1 and project_id = $2`, [
+        marked.reviewId,
+        ticket.project_id,
+      ])
+    : null;
+
+  const declaredVersionId = markedReview
+    ? marked!.versionId
+    : ticket.design_spec_version_id == null
+      ? null
+      : String(ticket.design_spec_version_id);
+  const declaredReviewId = markedReview
+    ? marked!.reviewId
+    : ticket.design_spec_review_id == null
+      ? null
+      : String(ticket.design_spec_review_id);
 
   let review: Row | null = null;
   let versionId: string;
@@ -206,6 +266,7 @@ async function resolvePinnedDesign(
     mode: normalizeMode(version.mode),
     format,
     body,
+    mock: await chosenMock(db, String(review.id), artifact),
   };
 }
 
@@ -249,21 +310,35 @@ async function excludeScratchDir(worktree: string): Promise<void> {
  * scratch: the platform excludes it from the commit, and the file is marked
  * read-only so the snapshot is not mistaken for editable source.
  */
-async function materialise(
-  worktree: string,
-  design: ResolvedPinnedDesign,
-): Promise<string> {
-  const extension = design.format === "html" ? "html" : "md";
-  const dir = path.join(path.resolve(worktree), ".autopilot", "design", safeSegment(design.reviewId));
-  const file = path.join(dir, `${safeSegment(design.versionId)}-v${design.version}.${extension}`);
-  await mkdir(dir, { recursive: true });
+async function materialise(worktree: string, design: ResolvedPinnedDesign, files: DesignFiles): Promise<void> {
+  await mkdir(path.dirname(files.file), { recursive: true });
   await excludeScratchDir(worktree);
+  await writeSnapshot(files.file, design.body);
+  if (files.mock && design.mock) await writeSnapshot(files.mock, design.mock);
+}
+
+interface DesignFiles {
+  file: string;
+  mock: string | null;
+}
+
+/** Where the pinned design's files go under `root`; relative paths when `root` is empty. */
+function designFiles(root: string, design: ResolvedPinnedDesign): DesignFiles {
+  const extension = design.format === "html" ? "html" : "md";
+  const dir = path.join(root, ".autopilot", "design", safeSegment(design.reviewId));
+  const name = `${safeSegment(design.versionId)}-v${design.version}`;
+  return {
+    file: path.join(dir, `${name}.${extension}`),
+    mock: design.mock ? path.join(dir, `${name}-mock.html`) : null,
+  };
+}
+
+async function writeSnapshot(file: string, contents: string): Promise<void> {
   // A rerun may find the previous snapshot still there (untracked scratch is
   // not cleaned by the git reset), and a read-only file cannot be overwritten.
   await rm(file, { force: true });
-  await writeFile(file, design.body, { encoding: "utf8", mode: 0o444 });
+  await writeFile(file, contents, { encoding: "utf8", mode: 0o444 });
   await chmod(file, 0o444).catch(() => undefined);
-  return file;
 }
 
 /**
@@ -272,6 +347,10 @@ async function materialise(
  * Throws instead of returning a partial reference when the ticket points at a
  * missing, draft or unreadable artifact, so the lease is never granted and the
  * worker never has to guess.
+ *
+ * Without a worktree on the control plane (a forge workspace) nothing is
+ * written here: with `includeBody` the design travels inline under relative
+ * paths, and the worker writes it into its own checkout.
  */
 export async function prepareDesignHandoff(
   db: Db,
@@ -282,13 +361,15 @@ export async function prepareDesignHandoff(
   if (!projectTaskId) return null;
   const design = await resolvePinnedDesign(db, projectTaskId);
   if (!design) return null;
-  if (!worktree?.trim()) {
+  const root = worktree?.trim() ? path.resolve(worktree) : "";
+  if (!root && !options.includeBody) {
     throw new Error(
       `This ticket has a pinned design (review \`${design.reviewId}\`, version \`${design.versionId}\`), ` +
         "but this run has no worktree to materialise the artifact in. Start the ticket with a repository so the worker can read the design.",
     );
   }
-  const file = await materialise(worktree, design);
+  const { file, mock } = designFiles(root, design);
+  if (root) await materialise(root, design, { file, mock });
   return {
     reviewId: design.reviewId,
     versionId: design.versionId,
@@ -297,7 +378,15 @@ export async function prepareDesignHandoff(
     mode: design.mode,
     format: design.format,
     path: file,
-    ...(options.includeBody ? { relativePath: path.relative(path.resolve(worktree), file), body: design.body } : {}),
+    ...(options.includeBody ? { relativePath: path.relative(root, file), body: design.body } : {}),
+    ...(mock && design.mock
+      ? {
+          mock: {
+            path: mock,
+            ...(options.includeBody ? { relativePath: path.relative(root, mock), body: design.mock } : {}),
+          },
+        }
+      : {}),
   };
 }
 

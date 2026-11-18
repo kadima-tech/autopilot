@@ -1,0 +1,50 @@
+# Worker workspaces encrypted at rest
+
+Everything a worker checks out (bare repository caches, worktrees, run
+artifacts, delivered credentials, scratch turns) is stored in one encrypted
+volume under the worker's data directory, including a Mac acting as a worker.
+
+| Platform | Volume | Needs |
+| --- | --- | --- |
+| macOS | AES-256 APFS sparsebundle (`workspace.vault.sparsebundle`) | `hdiutil` (built in) |
+| Linux | gocryptfs directory (`workspace.vault`) | `gocryptfs` and `fusermount` |
+
+It is mounted at `<dataDir>/workspace` while the worker runs and unmounted on
+SIGINT/SIGTERM. The passphrase is HKDF-SHA256 of the runtime's X25519 device key
+(`apps/worker/src/identity.rs`, the key the control plane approves),
+so there is no second key store. An approved device unlocks at start with no
+prompt. What a worker can read at runtime is unchanged; archiving a workstream
+still deletes its worktree (`releaseGitWorktrees`, inside the volume).
+
+## Modes (`AUTOPILOT_WORKSPACE_ENCRYPTION`)
+
+- `auto` (default): a fresh data directory is encrypted. A worker that already
+  has unencrypted checkouts keeps them and logs how to opt in. Without the
+  volume tool, a fresh worker logs a warning and stays unencrypted.
+- `on`: encrypt always. Existing checkouts are copied into the volume, worktree
+  links are repaired, then the plaintext is removed. Fails if the tool is missing.
+- `off`: unencrypted, explicitly. An existing encrypted volume is never bypassed.
+- `reset`: recovery, below.
+
+An existing volume that cannot be unlocked is a hard start failure, never a
+silent fall back to plaintext.
+
+## Revocation
+
+When the control plane refuses the runtime (`approval.state === "rejected"`) the
+worker unmounts and deletes the volume. A revoked device also has no vault key,
+so it cannot decrypt credentials.
+
+## Losing the key
+
+There is no recovery key for a checkout. If the device key is lost or replaced
+(Keychain reset, new OS install, key file removed), the volume is unreadable and
+its data is unrecoverable. A checkout is a cache of the forge, so recovery is:
+start the worker once with `AUTOPILOT_WORKSPACE_ENCRYPTION=reset`; it deletes the
+old volume, creates one for the new key, and re-clones on the next lease.
+Commits that were not yet pushed from that machine are lost. Re-approve the new
+key in Settings so the worker receives leases and the vault key again.
+
+Out of scope: the control-plane database and its own data directory, network
+transport, and third-party backups. A running, unlocked worker is readable by
+its own user; this protects a stolen, returned or decommissioned machine.

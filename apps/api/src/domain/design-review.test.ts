@@ -7,21 +7,11 @@ import { CommandService } from "./commands";
 import { DesignChatHandler } from "./chat/handlers/design";
 import { DesignAgentService } from "./design-agent";
 import { loadDesignReviewView, listDesignReviewSummaries, runDesignStage } from "./design-review";
-import type { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import { configureAccount, openMemoryDb, seedAccounts } from "../db/testing";
+import { fakeRepos } from "./testing";
 
 type Row = Record<string, any>;
-
-function fakeRepos(): RepoManager {
-  return {
-    ensureMirror: async () => "/tmp/autopilot-test/repo.git",
-    setRemote: async () => {},
-    createWorktree: async () => {},
-    homePath: (workstreamId: string) => `/tmp/autopilot-test/${workstreamId}`,
-    fetchBase: async () => ({ ref: "refs/heads/main" }),
-  } as unknown as RepoManager;
-}
 
 function service(db: Db): CommandService {
   return new CommandService(db, new EventStore(db), fakeRepos(), {} as AppUpdater);
@@ -195,7 +185,7 @@ test("the three human gates enforce stage order and hand off exactly one ticket"
   assert.equal(g3.status, "handed_off", "G3 pins the spec and hands off in one approval");
   assert.equal(g3.pinnedSpecVersionId, spec.id);
   assert.equal(g3.handoffProjectTaskId, "ptask_source", "the linked feature is the implementation ticket");
-  assert.match(g3.pinnedSpec.artifact.body, /Pin/);
+  assert.match(g3.pinnedSpec.artifact.body, /Chosen design \(G2\)/);
   assert.ok(g3.handoffVersionId);
   const handoffVersion = g3.versions.find((version: any) => version.stage === "handoff");
   assert.equal(handoffVersion.artifact.meta.pinnedSpecVersionId, spec.id);

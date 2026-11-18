@@ -5,7 +5,6 @@ import type { Db } from "../db";
 import { EventStore } from "./store";
 import { openMemoryDb, seedAccounts } from "../db/testing";
 import { CommandService } from "./commands";
-import type { RepoManager } from "./repo-manager";
 import {
   createRoutingPolicy,
   getRoutingPolicy,
@@ -16,6 +15,7 @@ import {
   updateRoutingPolicy,
 } from "./routing";
 import { registerRoutingRoutes } from "../routing-routes";
+import { fakeRepos } from "./testing";
 
 type Row = Record<string, any>;
 
@@ -84,16 +84,6 @@ function graph(fallback = "claude/opus", conditionValue = "high") {
       { id: "e5", fromNode: "jev", fromPort: "none", toNode: "fb", toPort: "in" },
     ],
   };
-}
-
-function fakeRepos(): RepoManager {
-  return {
-    ensureMirror: async () => "/tmp/mirror",
-    setRemote: async () => {},
-    createWorktree: async () => {},
-    homePath: (id: string) => `/tmp/${id}`,
-    fetchBase: async () => ({ ref: "refs/heads/main" }),
-  } as unknown as RepoManager;
 }
 
 async function select(db: Db, policyId: string) {

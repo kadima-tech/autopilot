@@ -1,6 +1,5 @@
 //! The live model catalog, ported from `apps/web/src/lib/models.ts`
-//! (`safeCatalog`, `catalogForAdapter`, `modelSupport`, `modelOptionLabel`,
-//! `catalogFreshness`) and the option and status rules of `ModelPicker.tsx`.
+//! (`safeCatalog`, `catalogForAdapter`, `modelSupport`, `catalogFreshness`) and the option and status rules of `ModelPicker.tsx`.
 //!
 //! A harness row's catalog is preferred while it has models; otherwise the
 //! best catalog an online runtime reported in `capabilities.harnesses` (or
@@ -284,17 +283,23 @@ pub struct ModelOption {
     pub label: String,
 }
 
-/// `modelOptionLabel`.
+/// The name a model goes by: its label, else its id.
+fn model_name(model: &HarnessModel) -> &str {
+    if model.label.is_empty() {
+        &model.id
+    } else {
+        &model.label
+    }
+}
+
+/// A model's row in the select: its name, marked when the harness reports
+/// it as the default.
 pub fn model_option_label(model: &HarnessModel) -> String {
-    let base = if !model.label.is_empty() && model.label != model.id {
-        format!("{} ({})", model.label, model.id)
-    } else {
-        model.id.clone()
-    };
+    let name = model_name(model);
     if model.default {
-        format!("{base} — reported default")
+        format!("{name} — reported default")
     } else {
-        base
+        name.to_owned()
     }
 }
 
@@ -307,13 +312,7 @@ pub fn model_short_label(adapter: &str, value: &str, catalog: &ModelCatalog) -> 
             .models
             .iter()
             .find(|m| m.id == model)
-            .map(|m| {
-                if m.label.is_empty() {
-                    m.id.clone()
-                } else {
-                    m.label.clone()
-                }
-            })
+            .map(|m| model_name(m).to_owned())
             .unwrap_or(model),
     }
 }
@@ -651,7 +650,7 @@ mod tests {
                 "Not set — auto-routing uses the harness default",
                 "haiku (unsupported)",
                 "Harness default — use the claude configured model",
-                "Opus (opus) — reported default",
+                "Opus — reported default",
                 "sonnet",
             ]
         );

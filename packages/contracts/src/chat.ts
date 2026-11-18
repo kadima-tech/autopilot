@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AttachmentRef, StoredEvent } from "./index";
+import type { AttachmentRef, LineRange, StoredEvent, ToolEdit } from "./index";
 import { ChatDeliveryMode, parseImageOutput } from "./index";
 import type { NoteRefinementSession, PlanningAction, PlanningBreakout, PlanningDetail, PlanningEvent } from "./planning";
 import type { DesignConversationEntry, DesignReviewView, DesignVersionView, DesignVisualOption } from "./design-review";
@@ -147,6 +147,30 @@ export interface ChatEntry {
   delivery?: ChatDelivery;
 }
 
+/** A tool call as its `tool.call` entry carries it: the call's events folded by `callId`. */
+export interface ToolCallView {
+  name: string;
+  ok: boolean;
+  callId?: string;
+  /** `started` until the call's result arrives. */
+  status: "started" | "completed";
+  durationMs?: number;
+  exitCode?: number;
+  /**
+   * `recorded`: `output` is what the call printed, even when empty.
+   * `missing`: the harness reported no result. `withheld`: the surface shows
+   * intent only, so the fields below are absent.
+   */
+  content: "recorded" | "missing" | "withheld";
+  /** What the call is for, in one line: its description, command, file or pattern. */
+  intent?: string;
+  args?: Record<string, unknown>;
+  command?: string;
+  output?: string;
+  range?: LineRange;
+  edit?: ToolEdit;
+}
+
 /* ------------------------------------------------------------------ */
 /* Pending messages: queue and steer                                   */
 /* ------------------------------------------------------------------ */
@@ -264,18 +288,24 @@ export function chatEntriesFromEvents<State>(
   events: ChatEventRow[],
   options: ChatProjectionOptions = {},
 ): ChatEntry[] {
-  const rows = [...events].filter((row) => strategy.visible?.(row) ?? true).sort((a, b) => a.seq - b.seq);
+  const rows = foldToolCalls([...events].filter((row) => strategy.visible?.(row) ?? true).sort((a, b) => a.seq - b.seq));
   const state = strategy.prepare(rows);
   const anchored = [...(strategy.anchored?.(state) ?? [])].sort(
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.key.localeCompare(b.key),
   );
   const entries: ChatEntry[] = [];
   let burst: ChatEventRow[] | null = null;
+  /** The last row inside the open burst that projected to nothing. */
+  let silent: ChatEventRow | undefined;
   let cursor = 0;
 
   const closeBurst = (live: boolean, endedBy?: ChatEventRow) => {
-    if (burst) entries.push(activityEntry(burst, live, endedBy, (row) => strategy.entries(row, state)));
+    if (burst) {
+      const end = endedBy && endsBurst(burst[0]!, endedBy) ? endedBy : silent;
+      entries.push(activityEntry(burst, live, end, (row) => strategy.entries(row, state)));
+    }
     burst = null;
+    silent = undefined;
   };
 
   for (const row of rows) {
@@ -288,8 +318,14 @@ export function chatEntriesFromEvents<State>(
       (burst ??= []).push(row);
       continue;
     }
+    const projected = strategy.entries(row, state);
+    // A row the transcript does not show (a superseded draft, a status row) must not split the burst around it.
+    if (burst && projected.length === 0) {
+      silent = row;
+      continue;
+    }
     closeBurst(false, row);
-    entries.push(...strategy.entries(row, state));
+    entries.push(...projected);
   }
   if (cursor < anchored.length) {
     closeBurst(false);
@@ -300,6 +336,106 @@ export function chatEntriesFromEvents<State>(
   closeBurst(Boolean(options.live));
   entries.push(...(strategy.trailing?.(state) ?? []));
   return entries;
+}
+
+/**
+ * One row per tool call: a later `tool.call` with the same turn and `callId`
+ * folds into the first, which keeps its place in the transcript.
+ */
+function foldToolCalls(rows: ChatEventRow[]): ChatEventRow[] {
+  const calls = new Map<string, number>();
+  const folded: ChatEventRow[] = [];
+  for (const row of rows) {
+    const callId = row.type === "tool.call" ? row.payload.callId : undefined;
+    if (typeof callId !== "string" || !callId) {
+      folded.push(row);
+      continue;
+    }
+    const key = `${row.turnId ?? ""}:${callId}`;
+    const index = calls.get(key);
+    if (index === undefined) {
+      calls.set(key, folded.length);
+      folded.push(row);
+      continue;
+    }
+    const first = folded[index]!;
+    const payload: Record<string, unknown> = { ...first.payload, ...row.payload };
+    if (!hasKeys(row.payload.args)) payload.args = first.payload.args;
+    if (payload.durationMs === undefined) {
+      const elapsed = Date.parse(row.createdAt) - Date.parse(first.createdAt);
+      if (Number.isFinite(elapsed) && elapsed >= 0) payload.durationMs = elapsed;
+    }
+    folded[index] = { ...first, payload };
+  }
+  return folded;
+}
+
+function hasKeys(value: unknown): boolean {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value) && Object.keys(value as object).length > 0;
+}
+
+const INTENT_MAX = 120;
+
+function firstLine(text: string): string {
+  const line = text.split("\n").find((part) => part.trim())?.trim() ?? "";
+  return line.length > INTENT_MAX ? `${line.slice(0, INTENT_MAX - 1)}…` : line;
+}
+
+function toolCommand(args: Record<string, unknown>): string | undefined {
+  const command = args.command ?? args.cmd;
+  if (typeof command === "string") return command || undefined;
+  if (Array.isArray(command)) return command.map((part) => str(part)).join(" ") || undefined;
+  return undefined;
+}
+
+const INTENT_PATH_KEYS = ["file_path", "filePath", "path", "notebook_path"];
+const INTENT_TEXT_KEYS = ["pattern", "query", "url", "prompt"];
+
+function toolIntent(args: Record<string, unknown>): string | undefined {
+  const text = (keys: string[]) => keys.map((key) => args[key]).find((value) => typeof value === "string" && value.trim()) as string | undefined;
+  const description = text(["description"]);
+  if (description) return firstLine(description);
+  const command = toolCommand(args);
+  if (command) return firstLine(command);
+  const file = text(INTENT_PATH_KEYS);
+  if (file) return file.split(/[\\/]/).pop() || file;
+  const other = text(INTENT_TEXT_KEYS);
+  return other ? firstLine(other) : undefined;
+}
+
+/**
+ * The one place a `tool.call` payload becomes what a chat shows. `intent`
+ * surfaces (PM, breakout, Head of Product) get the tool's name, duration and
+ * outcome only: never its arguments, command, output, read range or diff.
+ */
+export function toolCallView(payload: Record<string, unknown>, show: "full" | "intent"): ToolCallView {
+  const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
+  const view: ToolCallView = {
+    name: str(payload.name ?? "tool"),
+    ok: payload.ok !== false,
+    status: payload.phase === "started" ? "started" : "completed",
+    content: "withheld",
+  };
+  if (typeof payload.callId === "string" && payload.callId) view.callId = payload.callId;
+  const durationMs = number(payload.durationMs);
+  if (durationMs !== undefined) view.durationMs = durationMs;
+  const exitCode = number(payload.exitCode);
+  if (exitCode !== undefined) view.exitCode = exitCode;
+  if (show === "intent") return view;
+
+  const args = hasKeys(payload.args) ? (payload.args as Record<string, unknown>) : {};
+  const output = str(payload.output);
+  const edit = payload.edit && typeof payload.edit === "object" ? (payload.edit as ToolEdit) : undefined;
+  view.content = payload.phase === "completed" || output !== "" || edit ? "recorded" : "missing";
+  const intent = toolIntent(args);
+  if (intent) view.intent = intent;
+  view.args = args;
+  const command = toolCommand(args);
+  if (command) view.command = command;
+  view.output = output;
+  if (payload.range && typeof payload.range === "object") view.range = payload.range as LineRange;
+  if (edit) view.edit = edit;
+  return view;
 }
 
 /** An event in the burst's own turn ends it; an unrelated later row does not. */
@@ -408,6 +544,7 @@ function latestActivity(row: ChatEventRow): string {
       return `${payload.ok === false ? "Failed " : ""}${str(payload.name ?? "tool")}${lines ? ` · ${lines} lines` : ""}`;
     }
     case "run.progress":
+    case "agent.progress":
       return str(payload.message ?? "Working");
     case "agent.thinking":
       return latestThinkingLine(str(payload.text));
@@ -494,6 +631,25 @@ export const WORKSTREAM_ACTIVITY_TYPES: ReadonlySet<string> = new Set([
   "test.result",
 ]);
 
+/** The entry for one activity event, on every surface that shows the full stream. */
+function activityEntries(row: ChatEventRow): ChatEntry[] {
+  const p = row.payload;
+  switch (row.type) {
+    case "agent.thinking":
+      return [{ ...base(row, "agent", "thinking"), text: str(p.text) }];
+    case "tool.call":
+      return [widgetEntry(row, "agent", "tool.call", toolCallView(p, "full"))];
+    case "run.progress":
+      return [widgetEntry(row, "system", "run.progress", p)];
+    case "file.changed":
+    case "git.commit":
+    case "test.result":
+      return [widgetEntry(row, "agent", row.type, p)];
+    default:
+      return [];
+  }
+}
+
 interface WorkstreamState {
   firstTaskSeq: number | null;
   answeredTurns: Set<string>;
@@ -568,20 +724,17 @@ function workstreamEntries(row: ChatEventRow, state: WorkstreamState): ChatEntry
     }
     case "agent.message":
       return [textEntry(row, "agent", str(p.text))];
-    case "agent.thinking":
-      return [{ ...base(row, "agent", "thinking"), text: str(p.text) }];
     case "agent.image":
       return [widgetEntry(row, "agent", "image", { image: parseImageOutput(p.image) })];
     case "agent.image.missing":
       return [textEntry(row, "system", `Screenshot not captured: ${str(p.reason).trim() || "no reason given"}`)];
+    case "agent.thinking":
     case "tool.call":
-      return [widgetEntry(row, "agent", "tool.call", p)];
     case "run.progress":
-      return [widgetEntry(row, "system", "run.progress", p)];
     case "file.changed":
     case "git.commit":
     case "test.result":
-      return [widgetEntry(row, "agent", row.type, p)];
+      return activityEntries(row);
     case "run.completed":
       return [widgetEntry(row, "system", "run.status", {
         status: "completed",
@@ -592,6 +745,10 @@ function workstreamEntries(row: ChatEventRow, state: WorkstreamState): ChatEntry
       return [widgetEntry(row, "system", "run.status", { status: "failed", error: str(p.error), payload: p })];
     case "run.stalled":
       return [widgetEntry(row, "system", "run.status", { status: "stalled", reason: str(p.reason), payload: p })];
+    case "run.paused":
+      return [widgetEntry(row, "system", "run.status", { status: "paused", reason: str(p.reason), payload: p })];
+    case "run.continued":
+      return [widgetEntry(row, "system", "run.status", { status: "continued", reason: str(p.reason), payload: p })];
     case "run.cancelled":
       return [widgetEntry(row, "system", "run.status", { status: "cancelled", reason: str(p.reason), payload: p })];
     case "approval.requested":
@@ -641,6 +798,17 @@ export const PLANNING_TRANSCRIPT_TYPES: ReadonlySet<string> = new Set([
   "breakout.returned",
   PM_REPORT_EVENT,
 ]);
+
+/**
+ * What an intent-only surface folds into its activity burst: the control
+ * plane's `agent.progress` lines and tool calls with their content withheld.
+ */
+export const INTENT_ACTIVITY_TYPES: ReadonlySet<string> = new Set(["agent.progress", "tool.call"]);
+
+export function intentActivityEntries(row: ChatEventRow): ChatEntry[] {
+  if (row.type === "tool.call") return [widgetEntry(row, "agent", "tool.call", toolCallView(row.payload, "intent"))];
+  return [widgetEntry(row, "system", "run.progress", { message: str(row.payload.message) })];
+}
 
 export interface PlanningProjectionContext {
   actions: PlanningAction[];
@@ -732,6 +900,9 @@ function planningEntries(row: ChatEventRow, { context, superseded, configuration
     }
     case "agent.message":
       return superseded.has(row.seq) ? [] : [textEntry(row, "agent", str(p.text))];
+    case "agent.progress":
+    case "tool.call":
+      return intentActivityEntries(row);
     case "panel.focus":
       return [widgetEntry(row, "agent", "planning.focus", { focus: p })];
     case "config.requested": {
@@ -767,7 +938,7 @@ function planningEntries(row: ChatEventRow, { context, superseded, configuration
       return [widgetEntry(row, "system", "pm.report", { report: p })];
     case "refinement.started": {
       const session = context.refinements.find((item) => item.id === p.sessionId);
-      return session ? [widgetEntry(row, "agent", "planning.refinement", refinementData(session, context.actions))] : [];
+      return session ? [widgetEntry(row, "agent", "planning.refinement", refinementData(session, context.actions, context.breakout !== null))] : [];
     }
     case "action.proposed":
       return context.actions
@@ -782,12 +953,12 @@ function planningEntries(row: ChatEventRow, { context, superseded, configuration
 }
 
 /** A session with the full actions behind its proposals, for their outcome and criteria. */
-function refinementData(session: NoteRefinementSession, actions: PlanningAction[]) {
+function refinementData(session: NoteRefinementSession, actions: PlanningAction[], workingSession: boolean) {
   const ids = new Set(session.notes.flatMap((note) => note.proposals.map((proposal) => proposal.actionId)));
-  return { session, actions: actions.filter((action) => ids.has(action.id)) };
+  return { session, actions: actions.filter((action) => ids.has(action.id)), workingSession };
 }
 
-function refinementEntry(session: NoteRefinementSession, actions: PlanningAction[]): ChatEntry {
+function refinementEntry(session: NoteRefinementSession, actions: PlanningAction[], workingSession: boolean): ChatEntry {
   return {
     key: `refinement-${session.id}`,
     seq: null,
@@ -795,13 +966,14 @@ function refinementEntry(session: NoteRefinementSession, actions: PlanningAction
     createdAt: session.createdAt,
     role: "agent",
     kind: "widget",
-    widget: { type: "planning.refinement", data: refinementData(session, actions) },
+    widget: { type: "planning.refinement", data: refinementData(session, actions, workingSession) },
   };
 }
 
 export function planningProjection(context: PlanningProjectionContext): ChatProjectionStrategy<PlanningState> {
   return {
-    visible: (row) => PLANNING_TRANSCRIPT_TYPES.has(row.type),
+    visible: (row) => PLANNING_TRANSCRIPT_TYPES.has(row.type) || INTENT_ACTIVITY_TYPES.has(row.type),
+    activityTypes: INTENT_ACTIVITY_TYPES,
     prepare: (rows) => ({
       context,
       started: new Set(rows.filter((row) => row.type === "refinement.started").map((row) => str(row.payload.sessionId))),
@@ -815,7 +987,7 @@ export function planningProjection(context: PlanningProjectionContext): ChatProj
         ? [...context.refinements]
             .filter((session) => !started.has(session.id))
             .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id))
-            .map((session) => refinementEntry(session, context.actions))
+            .map((session) => refinementEntry(session, context.actions, context.breakout !== null))
         : [],
     trailing: ({ proposed }) =>
       context.latestPage
@@ -841,7 +1013,7 @@ export function chatRowFromPlanningEvent(event: PlanningEvent): ChatEventRow {
 export function chatEntriesFromPlanning(
   events: PlanningEvent[],
   detail: Pick<PlanningDetail, "actions" | "refinements" | "breakout"> & { breakouts?: PlanningBreakout[] },
-  options: { breakouts?: PlanningBreakout[]; latestPage?: boolean } = {},
+  options: ChatProjectionOptions & { breakouts?: PlanningBreakout[]; latestPage?: boolean } = {},
 ): ChatEntry[] {
   const context: PlanningProjectionContext = {
     actions: detail.actions,
@@ -850,7 +1022,7 @@ export function chatEntriesFromPlanning(
     breakouts: [...(options.breakouts ?? []), ...(detail.breakouts ?? [])],
     latestPage: options.latestPage ?? true,
   };
-  return chatEntriesFromEvents(planningProjection(context), events.map(chatRowFromPlanningEvent));
+  return chatEntriesFromEvents(planningProjection(context), events.map(chatRowFromPlanningEvent), options);
 }
 
 /* ------------------------------------------------------------------ */
@@ -925,14 +1097,8 @@ function designStreamEntries(row: ChatEventRow): ChatEntry[] {
       return [textEntry(row, "user", str(p.text), p.attachments)];
     case "agent.message":
       return [textEntry(row, "agent", str(p.text))];
-    case "agent.thinking":
-      return [{ ...base(row, "agent", "thinking"), text: str(p.text) }];
-    case "tool.call":
-      return [widgetEntry(row, "agent", "tool.call", p)];
-    case "run.progress":
-      return [widgetEntry(row, "system", "run.progress", p)];
     default:
-      return [];
+      return activityEntries(row);
   }
 }
 
@@ -956,7 +1122,7 @@ export function chatEntriesFromDesignEvents(
       );
   if (rows.length === 0) return record;
   const stream = chatEntriesFromEvents(
-    { activityTypes: new Set(["agent.thinking", "tool.call", "run.progress"]), prepare: () => null, entries: designStreamEntries },
+    { activityTypes: WORKSTREAM_ACTIVITY_TYPES, prepare: () => null, entries: designStreamEntries },
     rows,
     options,
   );

@@ -1,6 +1,9 @@
 import {
   execTool,
   parseRepoSlug,
+  refPath,
+  unifiedPatch,
+  type BranchComparison,
   type ChangeRequest,
   type ChangeRequestInput,
   type ChangeRequestStatus,
@@ -320,6 +323,73 @@ class GitHubProvider implements RepoProvider {
       message: String(payload.message ?? "merged"),
     };
   }
+
+  async compare(remoteUrl: string, base: string, head: string): Promise<BranchComparison> {
+    const slug = parseRepoSlug(remoteUrl);
+    if (!slug) throw new Error(`Cannot parse the GitHub repository from "${remoteUrl}"`);
+    const identity = await this.identity();
+    if (!identity) throw new Error("GitHub is not authenticated");
+
+    const res = await fetch(`${API}/repos/${slug}/compare/${refPath(base)}...${refPath(head)}?per_page=100`, {
+      headers: {
+        authorization: `Bearer ${identity.token}`,
+        accept: "application/vnd.github+json",
+        "user-agent": "autopilot",
+      },
+    });
+    const payload = (await res.json().catch(() => ({}))) as GitHubComparison;
+    if (!res.ok) {
+      throw new Error(`GitHub could not compare ${base} with ${head}: ${payload.message ?? `HTTP ${res.status}`}`);
+    }
+
+    const files = payload.files ?? [];
+    const commits = payload.commits ?? [];
+    const aheadBy = Number(payload.ahead_by ?? commits.length);
+    return {
+      aheadBy,
+      behindBy: Number(payload.behind_by ?? 0),
+      files: files.map((file) => ({
+        path: String(file.filename ?? ""),
+        additions: Number(file.additions ?? 0),
+        deletions: Number(file.deletions ?? 0),
+        status: String(file.status ?? "modified"),
+      })),
+      commits: commits
+        .map((commit) => ({ sha: String(commit.sha ?? ""), subject: String(commit.commit?.message ?? "").split("\n")[0] ?? "" }))
+        .reverse(),
+      patch: unifiedPatch(
+        files.map((file) => ({
+          path: String(file.filename ?? ""),
+          previousPath: file.previous_filename ?? null,
+          status: String(file.status ?? "modified"),
+          hunks: file.patch ?? "",
+        })),
+      ),
+      // A text change without a patch means GitHub judged the diff too large to send.
+      truncated: files.length >= COMPARE_FILE_LIMIT || files.some((file) => Number(file.changes ?? 0) > 0 && !file.patch),
+      url: String(payload.html_url ?? `https://github.com/${slug}/compare/${refPath(base)}...${refPath(head)}`),
+    };
+  }
+}
+
+/** GitHub returns at most this many files for a comparison, and no way to page them. */
+const COMPARE_FILE_LIMIT = 300;
+
+interface GitHubComparison {
+  ahead_by?: number;
+  behind_by?: number;
+  html_url?: string;
+  commits?: Array<{ sha?: string; commit?: { message?: string } }>;
+  files?: Array<{
+    filename?: string;
+    previous_filename?: string;
+    status?: string;
+    additions?: number;
+    deletions?: number;
+    changes?: number;
+    patch?: string;
+  }>;
+  message?: string;
 }
 
 interface GitHubPull {

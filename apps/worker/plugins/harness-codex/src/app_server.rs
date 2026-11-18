@@ -41,9 +41,47 @@ pub type Mint = Arc<dyn Fn(bool) -> BoxFuture<'static, MintResult> + Send + Sync
 pub enum AppServerEvent {
     Message(String),
     Thinking(String),
-    Tool { name: String, args: Value, ok: bool, output: String },
+    /// A tool item; `started` when it was announced, its result following under the same `call_id`.
+    Tool { tool: CodexToolItem, started: bool },
     Progress(String),
     Error(String),
+}
+
+/// A tool item, in one shape for `codex exec --json` (snake case) and the app-server (camel case).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CodexToolItem {
+    pub call_id: Option<String>,
+    pub name: String,
+    pub args: Value,
+    pub ok: bool,
+    pub output: String,
+    pub exit_code: Option<f64>,
+    pub duration_ms: Option<f64>,
+}
+
+/// The tool item an item event carries, or `None` for any other item.
+pub fn codex_tool_item(item: &Value) -> Option<CodexToolItem> {
+    let kind = item.get("type").and_then(Value::as_str).unwrap_or_default();
+    let normalized = kind.to_lowercase().replace('_', "");
+    if !matches!(normalized.as_str(), "commandexecution" | "mcptoolcall" | "websearch") {
+        return None;
+    }
+    let field = |keys: &[&str]| keys.iter().find_map(|key| item.get(*key).filter(|v| !v.is_null()));
+    let exit_code = field(&["exitCode", "exit_code"]).and_then(Value::as_f64);
+    let duration_ms = field(&["durationMs", "duration_ms"]).and_then(Value::as_f64);
+    Some(CodexToolItem {
+        call_id: item.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_owned),
+        name: if normalized.starts_with("command") {
+            "shell".into()
+        } else {
+            field(&["tool", "server"]).map(|v| str_of(Some(v))).unwrap_or_else(|| kind.to_owned())
+        },
+        args: item.get("arguments").filter(|a| !a.is_null()).cloned().unwrap_or_else(|| json!({ "command": str_of(item.get("command")) })),
+        ok: item.get("status").and_then(Value::as_str) != Some("failed") && exit_code.is_none_or(|code| code == 0.0),
+        output: str_of(field(&["aggregatedOutput", "aggregated_output", "output"])),
+        exit_code,
+        duration_ms,
+    })
 }
 
 pub struct AppServerOptions {
@@ -52,6 +90,8 @@ pub struct AppServerOptions {
     pub env: Env,
     pub model: Option<String>,
     pub sandbox: String,
+    /// Directories outside the worktree the sandboxed run may write to.
+    pub writable_roots: Vec<String>,
     pub prompt: String,
     pub images: Vec<String>,
     pub resume_session_id: Option<String>,
@@ -71,9 +111,9 @@ pub struct AppServerResult {
 }
 
 /// How the app-server is started: its sandbox configuration applies to every thread.
-pub fn app_server_args(sandbox: &str) -> Vec<String> {
+pub fn app_server_args(sandbox: &str, writable_roots: &[String]) -> Vec<String> {
     let mut args = vec!["app-server".to_owned()];
-    args.extend(sandbox_config(sandbox));
+    args.extend(sandbox_config(sandbox, writable_roots));
     args.extend(["--listen".to_owned(), "stdio://".to_owned()]);
     args
 }
@@ -109,7 +149,7 @@ fn tail(stderr: &str) -> String {
 impl Connection {
     fn spawn(options: &AppServerOptions) -> anyhow::Result<Self> {
         let mut child = tokio::process::Command::new(&options.binary)
-            .args(app_server_args(&options.sandbox))
+            .args(app_server_args(&options.sandbox, &options.writable_roots))
             .current_dir(&options.cwd)
             .env_clear()
             .envs(&options.env)
@@ -261,7 +301,7 @@ impl Turn<'_> {
     fn emit(&mut self, event: AppServerEvent) {
         match &event {
             AppServerEvent::Message(text) if !text.is_empty() => self.last_text = text.clone(),
-            AppServerEvent::Tool { .. } => self.tool_calls += 1,
+            AppServerEvent::Tool { started: false, .. } => self.tool_calls += 1,
             _ => {}
         }
         (self.on_event)(event);
@@ -415,22 +455,8 @@ pub fn item_events(item: &Value, event_type: &str) -> Vec<AppServerEvent> {
         }
         _ => {}
     }
-    let shell = matches!(kind, "commandExecution" | "command_execution");
-    if completed && (shell || matches!(kind, "mcpToolCall" | "mcp_tool_call" | "webSearch" | "web_search")) {
-        let name = if shell {
-            "shell".to_owned()
-        } else {
-            item.get("tool").or(item.get("server")).filter(|v| !v.is_null()).map(|v| str_of(Some(v))).unwrap_or_else(|| kind.to_owned())
-        };
-        let one = json!(1);
-        let ok = item.get("status").and_then(Value::as_str) != Some("failed") && item.get("exitCode") != Some(&one) && item.get("exit_code") != Some(&one);
-        let output = ["aggregatedOutput", "aggregated_output", "output"].iter().find_map(|key| item.get(*key).filter(|v| !v.is_null()));
-        events.push(AppServerEvent::Tool {
-            name,
-            args: item.get("arguments").filter(|a| !a.is_null()).cloned().unwrap_or_else(|| json!({ "command": str_of(item.get("command")) })),
-            ok,
-            output: autopilot_contracts::js::truncate(&str_of(output), 2000),
-        });
+    if let Some(tool) = codex_tool_item(item).filter(|_| completed || event_type.ends_with("/started")) {
+        events.push(AppServerEvent::Tool { tool, started: !completed });
     }
     if completed && matches!(kind, "fileChange" | "file_change") {
         for change in item.get("changes").and_then(Value::as_array).into_iter().flatten() {
@@ -528,7 +554,8 @@ async fn drive(turn: &mut Turn<'_>, options: &AppServerOptions) -> Result<(), St
     turn.session_id = Some(thread_id.clone());
 
     let mut input = vec![json!({ "type": "text", "text": options.prompt })];
-    input.extend(options.images.iter().map(|image| json!({ "type": "image", "url": image })));
+    // A file on disk is a `localImage`; an `image` must be a data URL.
+    input.extend(options.images.iter().map(|image| json!({ "type": "localImage", "path": image })));
     turn.request("turn/start", json!({ "threadId": thread_id, "input": input })).await?;
 
     // The turn may run for hours; it stops only when the app-server falls
@@ -570,8 +597,26 @@ mod tests {
     #[test]
     fn completed_items_become_events() {
         let events = item_events(&json!({ "type": "commandExecution", "command": "ls", "exitCode": 1, "aggregatedOutput": "x" }), "item/completed");
-        assert_eq!(events, [AppServerEvent::Tool { name: "shell".into(), args: json!({ "command": "ls" }), ok: false, output: "x".into() }]);
+        let AppServerEvent::Tool { tool, started: false } = &events[0] else { panic!("{events:?}") };
+        assert_eq!((tool.name.as_str(), tool.ok, tool.output.as_str()), ("shell", false, "x"));
+        assert!(matches!(item_events(&json!({ "type": "commandExecution", "id": "c" }), "item/started")[0], AppServerEvent::Tool { started: true, .. }));
         assert!(item_events(&json!({ "type": "agentMessage", "text": "hi" }), "item/started").is_empty());
         assert_eq!(item_events(&json!({ "type": "agentMessage", "text": "hi" }), "item/completed"), [AppServerEvent::Message("hi".into())]);
+    }
+}
+
+#[cfg(test)]
+mod tool_item_tests {
+    use super::*;
+
+    #[test]
+    fn an_app_server_command_reads_like_an_exec_one() {
+        let tool = codex_tool_item(&json!({ "id": "call_1", "type": "commandExecution", "command": "ls", "aggregatedOutput": "a\n", "exitCode": 0, "durationMs": 41, "status": "completed" })).unwrap();
+        assert_eq!(
+            tool,
+            CodexToolItem { call_id: Some("call_1".into()), name: "shell".into(), args: json!({ "command": "ls" }), ok: true, output: "a\n".into(), exit_code: Some(0.0), duration_ms: Some(41.0) }
+        );
+        assert!(!codex_tool_item(&json!({ "type": "commandExecution", "command": "x", "exitCode": 3 })).unwrap().ok, "any non-zero exit is a failure");
+        assert!(codex_tool_item(&json!({ "type": "agentMessage", "text": "hi" })).is_none());
     }
 }

@@ -484,6 +484,15 @@ export interface DesignHandoffReference {
   relativePath?: string;
   /** The artifact itself, sent only to a `git` transport worker, which cannot read `path`. */
   body?: string;
+  /** The visual the reviewer chose, when the pinned artifact is written text describing it. */
+  mock?: DesignHandoffFile;
+}
+
+/** One materialised file of a pinned design; `relativePath` and `body` as on the reference. */
+export interface DesignHandoffFile {
+  path: string;
+  relativePath?: string;
+  body?: string;
 }
 
 export interface DesignVersionView {

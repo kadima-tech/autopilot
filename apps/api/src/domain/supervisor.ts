@@ -1,6 +1,7 @@
 import {
   SUPERVISOR_ID, SUPERVISOR_LIMITS, PmReportSchema, projectConditions, supervisorStatusText,
-  type ChatEntry, type ChatRef, type SupervisorOverview, type SupervisorProject,
+  INTENT_ACTIVITY_TYPES, chatEntriesFromEvents, intentActivityEntries,
+  type ChatProjectionStrategy, type ChatRef, type ChatTurnState, type SupervisorOverview, type SupervisorProject,
   type SupervisorReport, type SupervisorDelegation,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
@@ -13,6 +14,16 @@ import { ChatError, type ChatHandler, type ChatSendInput, type ChatEngine } from
 
 type Row = Record<string, any>;
 const REF: ChatRef = { surface: "supervisor", id: SUPERVISOR_ID };
+
+/** Messages as text, with the agent's work folded into intent-only activity like a PM chat. */
+const SUPERVISOR_PROJECTION: ChatProjectionStrategy<null> = {
+  activityTypes: INTENT_ACTIVITY_TYPES,
+  prepare: () => null,
+  entries: (row) => INTENT_ACTIVITY_TYPES.has(row.type) ? intentActivityEntries(row) : [{
+    key: `supervisor:${row.seq}`, seq: row.seq, turnId: row.turnId, createdAt: row.createdAt,
+    role: row.type === "user.message" ? "user" : "agent", kind: "text", text: String(row.payload.text),
+  }],
+};
 
 /**
  * Operator-only portfolio read model. The current control plane authenticates one
@@ -164,19 +175,18 @@ export class SupervisorService implements ChatHandler {
   }
   async decide(): Promise<never> { throw new ChatError("Use the originating project's existing approval controls."); }
 
-  async project(_ref: ChatRef, page: { before?: number; limit: number }) {
+  async project(_ref: ChatRef, page: { before?: number; limit: number; turn?: ChatTurnState | null }) {
     const rows = await this.db.rows<Row>(
       `select e.seq,e.turn_id,e.type,e.payload,e.created_at from events e
        where e.chat_surface='supervisor' and e.chat_id=$1 and ($2::bigint is null or e.seq<$2)
-         and e.type in ('user.message','agent.message')
+         and e.type = any($4::text[])
          and not exists (select 1 from jsonb_array_elements_text(e.payload->'projectIds') as scoped(project_id)
            where not exists(select 1 from projects p where p.id=scoped.project_id))
-       order by e.seq desc limit $3`, [SUPERVISOR_ID, page.before ?? null, page.limit+1]);
+       order by e.seq desc limit $3`, [SUPERVISOR_ID, page.before ?? null, page.limit+1, ["user.message","agent.message",...INTENT_ACTIVITY_TYPES]]);
     const hasOlder = rows.length > page.limit;
-    const entries: ChatEntry[] = rows.slice(0,page.limit).reverse().map(row => ({ key: `supervisor:${row.seq}`,
-      seq: Number(row.seq), turnId: row.turn_id??null, createdAt: toIso(row.created_at)!,
-      role: row.type === "user.message" ? "user" : "agent", kind: "text", text: String(row.payload.text),
-    }));
+    const entries = chatEntriesFromEvents(SUPERVISOR_PROJECTION, rows.slice(0,page.limit).map(row => ({
+      seq: Number(row.seq), type: String(row.type), payload: row.payload, createdAt: toIso(row.created_at)!, turnId: row.turn_id??null,
+    })), { live: page.before === undefined && page.turn?.status === "running" });
     if (page.before === undefined) {
       // Escalations arrive as live views of the originating PM reports, not
       // copied notifications or a second source of approval state.

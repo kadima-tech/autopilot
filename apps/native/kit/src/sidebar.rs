@@ -1,15 +1,13 @@
-//! The sidebar: status groups (`sidebar_groups`), then the Runtimes and
-//! Harnesses sections, each a Collapsible. Rows are plain data so the
-//! component holds no borrow of the screen's state.
+//! The sidebar: the status groups (`sidebar_groups`), each a Collapsible.
+//! Rows are plain data so the component holds no borrow of the screen's
+//! state.
 
-use super::nav::{HARNESSES, RUNTIMES};
-use autopilot_shared::api::Runtime;
 use autopilot_shared::present::palette::{NEW_TASK, SEARCH_PLACEHOLDER};
-use autopilot_shared::present::{harness_tone, runtime_detail, GroupKey, HarnessRow};
+use autopilot_shared::present::GroupKey;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
-    mono, Button, Collapsible, Count, CountTone, DotTone, EmptyNote, Panel, SearchField,
-    SelectableList, StatusDot, Tag,
+    Button, Collapsible, CountTone, DotTone, EmptyNote, Panel, SearchField, SelectableList,
+    StatusDot,
 };
 use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
 use std::rc::Rc;
@@ -41,12 +39,6 @@ type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct Sidebar {
     pub groups: Vec<Group>,
-    pub runtimes: Vec<Runtime>,
-    pub runtimes_open: bool,
-    pub harnesses: Vec<HarnessRow>,
-    pub harness_instances: usize,
-    pub harness_sign_in: usize,
-    pub harnesses_open: bool,
     pub on_toggle: OnToggle,
     /// Called with the row's index among all navigable rows.
     pub on_select: OnSelect,
@@ -157,118 +149,6 @@ impl Sidebar {
             move |ix, window, cx| select(offset + ix, window, cx),
         )
     }
-
-    fn runtimes(runtimes: &[Runtime], open: bool, on_toggle: &OnToggle) -> AnyElement {
-        let toggle = on_toggle.clone();
-        let online = runtimes.iter().filter(|r| r.is_online()).count();
-        Collapsible::new("group-runtimes", "Runtimes")
-            .open(open)
-            .count(online)
-            .on_toggle(move |open, window, cx| toggle(RUNTIMES, *open, window, cx))
-            .child(if runtimes.is_empty() {
-                EmptyNote::new("No runtimes connected.")
-                    .compact()
-                    .into_any_element()
-            } else {
-                div()
-                    .flex()
-                    .flex_col()
-                    .children(runtimes.iter().map(|runtime| {
-                        machine_row(
-                            if runtime.is_online() {
-                                DotTone::Live
-                            } else {
-                                DotTone::Idle
-                            },
-                            div().child(if runtime.name.is_empty() {
-                                runtime.id.clone()
-                            } else {
-                                runtime.name.clone()
-                            }),
-                            runtime_detail(runtime),
-                            None,
-                        )
-                    }))
-                    .into_any_element()
-            })
-            .into_any_element()
-    }
-
-    fn harnesses(
-        rows: &[HarnessRow],
-        instances: usize,
-        sign_in: usize,
-        open: bool,
-        on_toggle: &OnToggle,
-    ) -> AnyElement {
-        let toggle = on_toggle.clone();
-        let base = theme().base;
-        let mut section = Collapsible::new("group-harnesses", "Harnesses")
-            .open(open)
-            .on_toggle(move |open, window, cx| toggle(HARNESSES, *open, window, cx));
-        if sign_in > 0 {
-            section = section
-                .count(sign_in)
-                .count_tone(CountTone::Attention)
-                .trailing(Count::new(instances));
-        } else if instances > 0 {
-            section = section.count(instances);
-        }
-        let body = div().flex().flex_col().children(rows.iter().map(|row| {
-            let tone: DotTone = harness_tone(&row.status).into();
-            let title = div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(row.title.clone())
-                .children(row.plan.clone().map(Tag::new))
-                .when(row.needs_sign_in, |el| {
-                    el.child(
-                        div()
-                            .text_size(text::badge())
-                            .text_color(color(base.amber))
-                            .child("sign-in needed"),
-                    )
-                });
-            let models = match row.models {
-                Some(1) => Some("1 model".to_owned()),
-                Some(n) => Some(format!("{n} models")),
-                None => None,
-            };
-            let meta = [Some(row.meta.clone()).filter(|m| !m.is_empty()), models]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" · ");
-            let head = row.group.clone().map(|(name, count)| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .px(px(12.))
-                    .pt(px(6.))
-                    .text_size(text::small())
-                    .text_color(color(base.dim))
-                    .child(name)
-                    .child(Count::new(count))
-            });
-            div().flex().flex_col().children(head).child(machine_row(
-                tone,
-                title,
-                meta,
-                row.login_command.clone(),
-            ))
-        }));
-        section
-            .child(if rows.is_empty() {
-                EmptyNote::new("No harnesses detected.")
-                    .compact()
-                    .into_any_element()
-            } else {
-                body.into_any_element()
-            })
-            .into_any_element()
-    }
 }
 
 fn render_row(row: &Row) -> AnyElement {
@@ -314,61 +194,10 @@ fn render_row(row: &Row) -> AnyElement {
         .into_any_element()
 }
 
-fn machine_row(
-    tone: DotTone,
-    title: impl IntoElement,
-    detail: String,
-    command: Option<String>,
-) -> AnyElement {
-    let base = theme().base;
-    div()
-        .flex()
-        .items_start()
-        .gap(px(9.))
-        .px(px(12.))
-        .py(px(6.))
-        .child(div().flex_none().pt(px(5.)).child(StatusDot::new(tone)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .text_size(text::body())
-                .child(title)
-                .when(!detail.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .text_size(text::small())
-                            .text_color(color(base.faint))
-                            .child(detail),
-                    )
-                })
-                .when_some(command, |el, command| {
-                    el.child(
-                        div()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_color(color(base.dim))
-                            .child(mono(command)),
-                    )
-                }),
-        )
-        .into_any_element()
-}
-
 impl RenderOnce for Sidebar {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let Sidebar {
             groups,
-            runtimes,
-            runtimes_open,
-            harnesses,
-            harness_instances,
-            harness_sign_in,
-            harnesses_open,
             on_toggle,
             on_select,
             on_search,
@@ -400,15 +229,7 @@ impl RenderOnce for Sidebar {
                             .into_iter()
                             .enumerate()
                             .map(|(ix, group)| Self::group(group, ix == 0, &on_toggle, &on_select)),
-                    )
-                    .child(Self::runtimes(&runtimes, runtimes_open, &on_toggle))
-                    .child(Self::harnesses(
-                        &harnesses,
-                        harness_instances,
-                        harness_sign_in,
-                        harnesses_open,
-                        &on_toggle,
-                    )),
+                    ),
             )
     }
 }

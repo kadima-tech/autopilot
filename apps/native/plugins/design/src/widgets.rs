@@ -3,21 +3,21 @@
 //! the review's next step.
 
 use super::questions::Slot;
-use autopilot_kit::cards::{self, card, decide, hint, prose, row, speaker, title};
-use autopilot_chat::widgets::{tone_line, AttentionCard};
+use autopilot_kit::cards::{self, card, decide, hint, prose, row, title};
+use autopilot_chat::widgets::{builtins, tone_line, AttentionCard};
 use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::design::questions::{ANSWERED, ANSWER_QUESTIONS, FORM_LABEL, OPEN, WAITING};
 use autopilot_shared::design::{stage_label, APPROVE, NEXT_STEP, OPEN_OPTIONS, START};
 use autopilot_shared::present::{plural, Tone};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::Button;
+use autopilot_ui::{role_label, Button};
 use gpui::{div, prelude::*, px, AnyElement, App, ClickEvent, SharedString, Window};
 use serde_json::Value;
 
 /// The Design chat's own widgets.
 pub(super) fn set(form: Slot) -> WidgetRegistry {
-    autopilot_kit::widgets::engineering()
+    builtins()
         .with(Brief)
         .with(Stage { question: false })
         .with(Stage { question: true })
@@ -78,7 +78,7 @@ impl ChatWidget for Brief {
             .bg(color(base.panel_2))
             .border_1()
             .border_color(color(base.line))
-            .child(speaker("YOU · BRIEF"))
+            .child(role_label("YOU · BRIEF"))
             .child(div().text_size(text::body()).child(lead))
             .when(expanded, |el| {
                 el.child(prose(ctx, &body, &entry.markdown_id()))
@@ -128,7 +128,7 @@ impl ChatWidget for Stage {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(speaker(label))
+            .child(role_label(label))
             .child(prose(ctx, &data.text("body"), &entry.markdown_id()))
             .when(self.question, |el| {
                 let answered = data.data["answered"].as_bool() == Some(true);

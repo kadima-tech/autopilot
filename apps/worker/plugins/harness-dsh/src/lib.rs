@@ -1,7 +1,6 @@
 //! DeepSeek Harness (`dsh`) on the worker: `dsh headless --json`, the API
 //! key's balance and model list.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -21,6 +20,7 @@ use autopilot_worker_kit::openshell::openshell_enabled;
 use autopilot_worker_kit::paths::home_dir;
 use autopilot_worker_kit::run::{credential_env, extra_args, fail_message, run_harness, setting, vault_credential, HarnessRun};
 use autopilot_worker_kit::sandbox::unconfined_fallback;
+use autopilot_worker_kit::tool_calls::{ToolCallRef, ToolCallResult, ToolCalls};
 use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::usage::{array_of, bool_of, empty_usage, fetch_usage_json, unavailable, usage_error};
 use autopilot_worker_kit::{AdapterContext, AdapterResult, WorkerHarness, WorkerPlugin};
@@ -210,17 +210,17 @@ async fn ensure_route(home: &Path, profile: &str, provider: &str, effort: Option
     }
 }
 
-/// Tool arguments must be an object: the event contract rejects scalars.
-fn as_record(value: Option<&Value>) -> Value {
-    value.filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}))
+/// What `dsh headless --json` gathered for the run.
+pub(crate) struct Stream {
+    pub last_text: String,
+    pub last_error: String,
+    pub tools: ToolCalls,
 }
 
-#[derive(Default)]
-struct Stream {
-    last_text: String,
-    last_error: String,
-    tool_calls: usize,
-    tool_names: HashMap<String, String>,
+impl Stream {
+    pub(crate) fn new(tools: ToolCalls) -> Self {
+        Self { last_text: String::new(), last_error: String::new(), tools }
+    }
 }
 
 /// DSH's stream is session-scoped: `session`, `status`, `final`. The final
@@ -285,7 +285,7 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     ]);
 
     ctx.step(format!("Starting DeepSeek Harness (profile {profile})"), 1, 3);
-    let mut stream = Stream::default();
+    let mut stream = Stream::new(ToolCalls::new());
     let mut on_line = |line: &str| {
         if let Ok(event) = serde_json::from_str::<Value>(line) {
             handle_event(ctx, &mut stream, &event);
@@ -299,10 +299,10 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     if result.code != 0 {
         anyhow::bail!(fail_message(&result, "dsh", &stream.last_error));
     }
-    finalize_run(ctx, &stream.last_text, stream.tool_calls, "DeepSeek Harness finished without file changes.").await
+    finalize_run(ctx, &stream.last_text, stream.tools.count, "DeepSeek Harness finished without file changes.").await
 }
 
-fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Value) {
+pub(crate) fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Value) {
     let field = |key: &str| event.get(key).filter(|v| !v.is_null());
     match event.get("type").and_then(Value::as_str).unwrap_or_default() {
         "session" => {
@@ -328,18 +328,24 @@ fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Value) {
             }
         }
         "tool_call" => {
-            stream.tool_calls += 1;
-            let name = field("tool").or(field("name")).map(|v| str_of(Some(v))).unwrap_or_else(|| "tool".into());
-            if let Some(call) = event.get("callId").and_then(Value::as_str) {
-                stream.tool_names.insert(call.to_owned(), name.clone());
-            }
-            ctx.emit("tool.call", json!({ "name": name, "args": as_record(field("input").or(field("arguments"))), "ok": true, "output": "" }));
+            let call = ToolCallRef {
+                call_id: event.get("callId").and_then(Value::as_str).map(str::to_owned),
+                name: Some(field("tool").or(field("name")).map(|v| str_of(Some(v))).unwrap_or_else(|| "tool".into())),
+                args: field("input").or(field("arguments")).cloned(),
+            };
+            stream.tools.started(ctx, call, None);
         }
         "tool_result" => {
-            let name = stream.tool_names.get(&str_of(field("callId"))).cloned().unwrap_or_else(|| "tool".into());
+            let call = ToolCallRef { call_id: event.get("callId").and_then(Value::as_str).map(str::to_owned), ..Default::default() };
             let status = field("status").map(|v| str_of(Some(v))).unwrap_or_else(|| "completed".into());
-            let output = autopilot_contracts::js::truncate(&str_of(field("result").or(field("output"))), 2000);
-            ctx.emit("tool.call", json!({ "name": name, "args": {}, "ok": status != "error", "output": output }));
+            let result = ToolCallResult {
+                ok: Some(status != "error"),
+                output: field("result").or(field("output")).cloned(),
+                exit_code: field("exitCode").or(field("exit_code")).and_then(Value::as_f64),
+                duration_ms: field("durationMs").or(field("duration_ms")).and_then(Value::as_f64),
+                ..Default::default()
+            };
+            stream.tools.completed(ctx, call, result, None);
         }
         "final" => {
             if event.pointer("/reason/kind").and_then(Value::as_str) == Some("error") {
@@ -362,14 +368,8 @@ fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Value) {
                 stream.last_text = text.to_owned();
                 ctx.emit("agent.message", json!({ "text": text }));
             }
-            let tool = field("tool");
-            if tool.is_some_and(|t| autopilot_contracts::js::truthy(Some(t))) || kind == "tool" {
-                stream.tool_calls += 1;
-                let name = tool.and_then(|t| t.get("name")).or(tool).or(field("name")).filter(|v| !v.is_null()).map(|v| str_of(Some(v)));
-                let args = as_record(field("input").or(tool.and_then(|t| t.get("input"))).or(field("arguments")));
-                let output = autopilot_contracts::js::truncate(&str_of(field("output")), 2000);
-                let ok = event.get("status").and_then(Value::as_str) != Some("error");
-                ctx.emit("tool.call", json!({ "name": name.unwrap_or_else(|| "tool".into()), "args": args, "ok": ok, "output": output }));
+            if field("tool").is_some_and(|t| autopilot_contracts::js::truthy(Some(t))) || kind == "tool" {
+                stream.tools.observe(ctx, event);
             }
         }
     }
@@ -378,6 +378,46 @@ fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn replay(events: &[Value]) -> (Vec<Value>, usize) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::Arc;
+        let sink = Arc::new(autopilot_worker_kit::testing::Recorded::default());
+        let ctx = autopilot_worker_kit::testing::context_with(std::path::Path::new("/repo"), sink.clone());
+        let clock = Arc::new(AtomicU64::new(0));
+        let reader = clock.clone();
+        let mut stream = Stream::new(ToolCalls::with_clock(Box::new(move || reader.load(Ordering::SeqCst) as f64)));
+        for (index, event) in events.iter().enumerate() {
+            if index == 1 {
+                clock.store(1_500, Ordering::SeqCst);
+            }
+            handle_event(&ctx, &mut stream, event);
+        }
+        let calls = sink.events.lock().unwrap().iter().filter(|(k, _)| k == "tool.call").map(|(_, p)| Value::Object(p.clone())).collect();
+        (calls, stream.tools.count)
+    }
+
+    #[test]
+    fn a_tool_call_and_its_result_are_two_events_under_one_call_id() {
+        let (calls, count) = replay(&[
+            json!({ "type": "tool_call", "callId": "call_1", "tool": "shell", "input": { "command": "ls" } }),
+            json!({ "type": "tool_result", "callId": "call_1", "status": "completed", "result": "a\nb", "exitCode": 0 }),
+            json!({ "type": "tool_call", "callId": "call_2", "tool": "read_file", "input": { "path": "a.rs", "offset": 10, "limit": 2 } }),
+            json!({ "type": "tool_result", "callId": "call_2", "status": "error", "output": "no such file" }),
+            json!({ "type": "tool_call", "callId": "call_3", "tool": "read_file", "input": { "path": "b.rs", "offset": 10, "limit": 2 } }),
+            json!({ "type": "tool_result", "callId": "call_3", "result": "fn b() {\n}" }),
+        ]);
+        assert_eq!(calls[1], json!({ "name": "shell", "args": {}, "ok": true, "output": "a\nb", "phase": "completed", "callId": "call_1", "durationMs": 1500, "exitCode": 0 }));
+        assert_eq!(calls[3], json!({ "name": "read_file", "args": {}, "ok": false, "output": "no such file", "phase": "completed", "callId": "call_2", "durationMs": 0 }));
+        assert_eq!(calls[5]["range"], json!({ "start": 10, "end": 11 }));
+        assert_eq!(count, 3);
+    }
+
+    #[test]
+    fn an_unrecognised_tool_event_is_still_reported() {
+        let (calls, _) = replay(&[json!({ "type": "tool", "tool": { "name": "grep", "input": { "pattern": "x" } }, "output": "hit", "status": "completed" })]);
+        assert_eq!(calls, [json!({ "name": "grep", "args": { "pattern": "x" }, "ok": true, "output": "hit", "phase": "completed" })]);
+    }
 
     #[test]
     fn a_stored_key_takes_the_key_route() {
