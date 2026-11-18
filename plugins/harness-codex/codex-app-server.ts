@@ -441,7 +441,7 @@ export async function runCodexAppServer(options: CodexAppServerOptions): Promise
       turnComplete = resolve;
     });
     const input: Array<Record<string, unknown>> = [{ type: "text", text: options.prompt }];
-    for (const image of options.images) input.push({ type: "image", url: image });
+    for (const image of options.images) input.push({ type: "localImage", path: image });
     await connection.request("turn/start", { threadId, input });
 
     // The turn may run for hours; it is stopped only when the app-server falls
