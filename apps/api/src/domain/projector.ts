@@ -86,6 +86,8 @@ export function project(events: StoredEvent[]): Projection {
   const approvals = new Map<string, DerivedAttention>();
   const resolved = new Set<string>();
   const stalledReason = new Map<string, string>();
+  // A usage-limit pause that nothing will continue by itself needs the user.
+  const pauses = new Map<string, { reason: string; autoContinue: boolean }>();
   const files = new Map<string, { additions: number; deletions: number }>();
   const commits = new Set<string>();
   const stats = emptyStats();
@@ -149,6 +151,14 @@ export function project(events: StoredEvent[]): Projection {
       case "run.stalled":
         endRun(p.runId, "stalled");
         stalledReason.set(p.runId, String(p.reason ?? "lease expired"));
+        break;
+      case "run.paused":
+        endRun(p.runId, "paused");
+        pauses.set(p.runId, { reason: String(p.reason ?? ""), autoContinue: p.autoContinue === true });
+        break;
+      case "run.continued":
+        // The paused run is done; its continuation is a new run with its own events.
+        touchRun(p.runId, null, "continued");
         break;
       case "approval.requested":
         if (p.action === "tool") toolApprovals.add(p.approvalId);
@@ -232,9 +242,24 @@ export function project(events: StoredEvent[]): Projection {
     const lastId = runIds[runIds.length - 1];
     if (lastId !== latestRunId) continue;
     const last = runs.get(lastId);
-    if (!last || (last.status !== "failed" && last.status !== "stalled")) continue;
+    if (!last || (last.status !== "failed" && last.status !== "stalled" && last.status !== "paused")) continue;
     const dedupeKey = `run-failed:${lastId}`;
     if (resolved.has(dedupeKey)) continue;
+    if (last.status === "paused") {
+      const pause = pauses.get(lastId);
+      // Waiting for the limit to reset is not something the user has to do.
+      if (pause?.autoContinue) continue;
+      failures.push({
+        dedupeKey,
+        kind: "failure",
+        severity: "normal",
+        title: "Run paused on a usage limit",
+        detail: pause?.reason || "The run is paused until its usage limit resets. Resume it when it has.",
+        action: "retry",
+        runId: lastId,
+      });
+      continue;
+    }
     const stalled = last.status === "stalled";
     failures.push({
       dedupeKey,
@@ -270,6 +295,7 @@ export function project(events: StoredEvent[]): Projection {
   else if (attentions.length > 0) status = "needs_action";
   else if (some("running") || some("leased")) status = "running";
   else if (some("queued")) status = "queued";
+  else if (some("paused")) status = "queued";
   else if (some("completed")) status = "ready_to_merge";
   else if (some("cancelled") && !some("completed")) status = "cancelled";
 

@@ -93,6 +93,8 @@ import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { resolvePolicyRoute } from "./routing";
 import type { ChatEngine } from "./chat/engine";
 import { newId } from "./ids";
+import { autoContinueEnabled, decideRunPause } from "./run-pause";
+import { MAX_AUTO_CONTINUES } from "./usage-limit";
 import {
   chooseModelWithJev,
   loadJevCredential,
@@ -1912,11 +1914,25 @@ export class CommandService {
     };
   }
 
-  private async retryTask(runId: string, actorId: string): Promise<CommandResult> {
+  private async retryTask(runId: string, actorId: string, automatic = false): Promise<CommandResult> {
     const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
     if (!run) return { ok: false, error: "Unknown run" };
     const task = await this.db.one<Row>(`select * from tasks where id = $1`, [run.task_id]);
     if (!task) return { ok: false, error: "Unknown task" };
+
+    // A paused run is continued once: a second resume finds it already continued.
+    const paused = run.status === "paused";
+    if (paused) {
+      const claimed = await this.db.one<Row>(
+        `update runs set paused_until = null where id = $1 and status = 'paused'
+            and not exists (select 1 from runs n where n.task_id = $2 and n.attempt > $3) returning id`,
+        [runId, run.task_id, run.attempt],
+      );
+      if (!claimed) return { ok: false, error: "This run was already continued." };
+    }
+    // Automatic continues are counted along the chain and capped; a person's resume starts the count again.
+    const continues = paused && automatic ? Number(run.continues ?? 0) + 1 : 0;
+    if (paused && automatic && continues > MAX_AUTO_CONTINUES) return { ok: false, error: "Automatic continues are used up." };
 
     const nextRunId = newId("run");
     const attempt = Number(run.attempt ?? 1) + 1;
@@ -1924,8 +1940,8 @@ export class CommandService {
     // gate as the first attempt instead of slipping straight into the queue.
     const requiresApproval = continuationRequiresApproval(task);
     await this.db.rows(
-      `insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id)
-       values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      `insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id, continues)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [
         nextRunId,
         task.id,
@@ -1937,12 +1953,26 @@ export class CommandService {
         // A retry is the same task: keep the account it was routed to instead
         // of silently falling back to the ambient sign-in.
         run.profile_id ?? null,
+        continues,
       ],
     );
 
     const events: EventInput[] = [
       { type: "attention.resolved", payload: { dedupeKey: `run-failed:${runId}`, by: actorId } },
     ];
+    if (paused) {
+      events.push({
+        type: "run.continued",
+        payload: {
+          runId,
+          nextRunId,
+          automatic,
+          reason: automatic
+            ? `The usage limit reset, so the run continued by itself (continue ${continues} of ${MAX_AUTO_CONTINUES}).`
+            : "Resumed by the user.",
+        },
+      });
+    }
     if (requiresApproval) {
       events.push(
         await this.requestExecutionApproval({
@@ -1962,6 +1992,51 @@ export class CommandService {
     }
     await this.store.append(run.workstream_id, events, actorId);
     return { ok: true, result: { runId: nextRunId } };
+  }
+
+  /**
+   * Continue every run whose usage limit has reset.
+   *
+   * Called from the dispatcher's existing tick. A project that switched
+   * automatic continue off after the pause keeps its run paused for a manual
+   * resume. Each continue is claimed in the database, so two passes never
+   * continue one run twice.
+   */
+  async continuePausedRuns(now = new Date()): Promise<number> {
+    const due = await this.db.rows<Row>(
+      `select r.id, r.workstream_id, r.continues, w.project_id from runs r join workstreams w on w.id = r.workstream_id
+        where r.status = 'paused' and r.paused_until is not null and r.paused_until <= $1`,
+      [now.toISOString()],
+    );
+    let continued = 0;
+    for (const run of due) {
+      if (!(await autoContinueEnabled(this.db, String(run.project_id)))) {
+        await this.db.rows(`update runs set paused_until = null where id = $1`, [run.id]);
+        await this.store.append(
+          String(run.workstream_id),
+          [
+            {
+              type: "run.paused",
+              payload: {
+                runId: run.id,
+                reason: "Automatic continue was switched off for this project, so the paused run waits for you to resume it.",
+                limit: "",
+                resetsAt: null,
+                resumeAt: null,
+                autoContinue: false,
+                continues: Number(run.continues ?? 0),
+                maxContinues: MAX_AUTO_CONTINUES,
+              },
+            },
+          ],
+          "system",
+        );
+        continue;
+      }
+      const result = await this.retryTask(String(run.id), "system", true);
+      if (result.ok) continued += 1;
+    }
+    return continued;
   }
 
   private async cancelRun(runId: string, actorId: string): Promise<CommandResult> {
@@ -5637,14 +5712,19 @@ export class CommandService {
       }
     }
 
+    // A usage limit is the one failure that waits instead of failing: the run
+    // pauses and is continued after the reset, or by the user.
+    const pause = finalStatus === "failed" && !wasInterrupted ? await decideRunPause(this.db, run, ws ?? null, error) : null;
+
     await this.db.rows(
       `update runs set status = $2, summary = $3, error = $4, finished_at = now(),
               input_tokens = $5, output_tokens = $6, cost_usd = $7, duration_ms = $8,
-              usage_source = $9, usage_detail = $10, usage_recorded_at = now()
+              usage_source = $9, usage_detail = $10, usage_recorded_at = now(),
+              paused_until = $11
         where id = $1`,
       [
         runId,
-        finalStatus,
+        pause ? "paused" : finalStatus,
         summary ?? "",
         error ?? integrationError ?? null,
         inputTokens,
@@ -5653,6 +5733,7 @@ export class CommandService {
         durationMs,
         usageSource,
         usageDetail,
+        pause?.pausedUntil ?? null,
       ],
     );
 
@@ -5676,6 +5757,8 @@ export class CommandService {
         type: "run.completed",
         payload: { runId, summary: summary ?? "", diffstat, images, ...(visualEvidence ? { visualEvidence } : {}) },
       });
+    } else if (pause) {
+      events.push({ type: "run.paused", payload: { runId, ...pause.payload } });
     } else if (finalStatus === "failed") {
       events.push({ type: "run.failed", payload: { runId, error: error ?? integrationError ?? "Unknown failure" } });
     } else {

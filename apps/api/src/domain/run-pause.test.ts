@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { CommandService } from "./commands";
+import { MAX_AUTO_CONTINUES } from "./usage-limit";
+import { EventStore } from "./store";
+import { openMemoryDb } from "../db/testing";
+
+type Row = Record<string, any>;
+const LIMIT = "You've hit your 5-hour limit";
+
+async function fixture(t: test.TestContext, planning: Record<string, unknown> = {}) {
+  const db = await openMemoryDb();
+  t.after(() => db.close());
+  await db.rows(`insert into projects (id, name, slug, configuration) values ('p1','One','one',$1::jsonb)`, [JSON.stringify({ planning })]);
+  await db.exec(`
+    insert into workstreams (id, project_id, title, objective, status, branch, base_branch)
+      values ('ws_1','p1','Work','Work','running','agent/work','main');
+    insert into tasks (id, workstream_id, title, objective, risk, status, requires_approval)
+      values ('work_1','ws_1','Work','Work','low','running',false);
+    insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id)
+      values ('run_1','work_1','ws_1',1,'running','claude','m','profile_1');
+  `);
+  const store = new EventStore(db);
+  await store.append("ws_1", [{ type: "run.queued", payload: { runId: "run_1", taskId: "work_1", attempt: 1, adapter: "claude", model: "m" } }], "system");
+  const commands = new CommandService(db, store, {} as any, {} as any);
+  const events = async (type: string) =>
+    (await db.rows<Row>(`select payload from events where type = $1 order by seq`, [type])).map((row) =>
+      typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload,
+    );
+  const run = (id: string) => db.one<Row>(`select * from runs where id = $1`, [id]);
+  const latest = async () => (await db.one<Row>(`select * from runs order by attempt desc limit 1`))!;
+  return { db, commands, events, run, latest };
+}
+
+const later = (hours: number) => new Date(Date.now() + hours * 3_600_000);
+
+test("a usage limit pauses the run, says which limit and when, then continues it after the reset", async (t) => {
+  const f = await fixture(t);
+  await f.commands.completeRun("run_1", "failed", "", `${LIMIT}, resets ${new Date(Date.now() + 3_600_000).toISOString()}`);
+  const paused = await f.run("run_1");
+  assert.equal(paused!.status, "paused");
+  const [event] = await f.events("run.paused");
+  assert.equal(event.limit, "5-hour limit");
+  assert.equal(event.autoContinue, true);
+  assert.ok(event.resetsAt && event.resumeAt && event.reason.includes("Continues automatically"));
+  assert.equal((await f.events("run.failed")).length, 0);
+
+  // Before the reset nothing continues.
+  assert.equal(await f.commands.continuePausedRuns(), 0);
+  // After it, one new run on the same account, recorded as a continue.
+  assert.equal(await f.commands.continuePausedRuns(later(2)), 1);
+  assert.equal(await f.commands.continuePausedRuns(later(2)), 0);
+  const next = await f.latest();
+  assert.equal(next.status, "queued");
+  assert.equal(next.adapter, "claude");
+  assert.equal(next.profile_id, "profile_1");
+  assert.equal(next.continues, 1);
+  const [continued] = await f.events("run.continued");
+  assert.equal(continued.runId, "run_1");
+  assert.equal(continued.nextRunId, next.id);
+  assert.equal(continued.automatic, true);
+});
+
+test("with automatic continue off the run stays paused and offers a manual resume", async (t) => {
+  const f = await fixture(t, { autoContinue: false });
+  await f.commands.completeRun("run_1", "failed", "", LIMIT);
+  const [event] = await f.events("run.paused");
+  assert.equal(event.autoContinue, false);
+  assert.equal(event.resumeAt, null);
+  assert.equal((await f.run("run_1"))!.paused_until, null);
+  assert.equal(await f.commands.continuePausedRuns(later(48)), 0);
+  const attention = await f.db.one<Row>(`select * from attention_items where run_id = 'run_1'`);
+  assert.equal(attention!.action, "retry");
+
+  const resumed = await f.commands.execute({ type: "task.retry", payload: { runId: "run_1" } } as any);
+  assert.equal(resumed.ok, true);
+  assert.equal((await f.events("run.continued"))[0].automatic, false);
+  assert.equal((await f.latest()).status, "queued");
+  // The same pause cannot be resumed twice.
+  assert.equal((await f.commands.execute({ type: "task.retry", payload: { runId: "run_1" } } as any)).ok, false);
+});
+
+test("switching automatic continue off while paused keeps the run paused", async (t) => {
+  const f = await fixture(t);
+  await f.commands.completeRun("run_1", "failed", "", LIMIT);
+  await f.db.rows(`update projects set configuration = '{"planning":{"autoContinue":false}}'::jsonb where id = 'p1'`);
+  assert.equal(await f.commands.continuePausedRuns(later(2)), 0);
+  assert.equal((await f.run("run_1"))!.status, "paused");
+  assert.equal((await f.events("run.paused")).at(-1).autoContinue, false);
+});
+
+test("a limit that never clears stops at the cap and waits for the user", async (t) => {
+  const f = await fixture(t);
+  let when = 0;
+  for (let round = 1; round <= MAX_AUTO_CONTINUES; round += 1) {
+    const current = await f.latest();
+    await f.commands.completeRun(current.id, "failed", "", LIMIT);
+    when += 2;
+    assert.equal(await f.commands.continuePausedRuns(later(when * 24)), 1, `continue ${round}`);
+  }
+  const last = await f.latest();
+  assert.equal(last.continues, MAX_AUTO_CONTINUES);
+  await f.commands.completeRun(last.id, "failed", "", LIMIT);
+  const pauses = await f.events("run.paused");
+  assert.equal(pauses.at(-1).autoContinue, false);
+  assert.match(pauses.at(-1).reason, /already continued/);
+  assert.equal(await f.commands.continuePausedRuns(later(9999)), 0);
+  assert.equal((await f.db.rows(`select id from runs`)).length, MAX_AUTO_CONTINUES + 1);
+  assert.equal((await f.events("run.failed")).length, 0);
+});
+
+test("other failures still fail, and a refused credential is not paused", async (t) => {
+  const f = await fixture(t);
+  await f.commands.completeRun("run_1", "failed", "", "tests failed");
+  assert.equal((await f.run("run_1"))!.status, "failed");
+  const g = await fixture(t);
+  await g.commands.completeRun("run_1", "failed", "", `401 Unauthorized. ${LIMIT}`);
+  assert.equal((await g.run("run_1"))!.status, "failed");
+  assert.equal((await g.events("run.paused")).length, 0);
+});

@@ -339,6 +339,7 @@ export const RunStatus = z.enum([
   "failed",
   "cancelled",
   "stalled",
+  "paused",
 ]);
 export type RunStatus = z.infer<typeof RunStatus>;
 
@@ -730,6 +731,29 @@ export const EventPayloads = {
   }),
   "run.failed": z.object({ runId: Id, error: z.string() }),
   "run.stalled": z.object({ runId: Id, reason: z.string().default("lease expired") }),
+  /** The harness account hit a usage limit; the run waits for it to reset instead of failing. */
+  "run.paused": z.object({
+    runId: Id,
+    /** What the user reads: which limit, when it resets, and whether it continues by itself. */
+    reason: z.string().default(""),
+    /** Which limit, e.g. "5-hour limit". */
+    limit: z.string().default(""),
+    /** When the limit resets (RFC3339); null when neither the harness nor its usage said. */
+    resetsAt: z.string().nullable().default(null),
+    /** When the run continues by itself; null when it waits for a manual resume. */
+    resumeAt: z.string().nullable().default(null),
+    autoContinue: z.boolean().default(false),
+    /** Automatic continues already used, and the most one run may use. */
+    continues: z.number().int().default(0),
+    maxContinues: z.number().int().default(0),
+  }),
+  /** A paused run was continued as a new run, automatically or by the user. */
+  "run.continued": z.object({
+    runId: Id,
+    nextRunId: Id,
+    automatic: z.boolean().default(false),
+    reason: z.string().default(""),
+  }),
   "user.message": z.object({
     runId: Id.optional(),
     text: z.string(),
@@ -835,6 +859,8 @@ export const EVENT_TEXT_LIMITS: Record<string, Record<string, number>> = {
   "run.cancelled": { reason: 8_000 },
   "run.failed": { error: 16_000 },
   "run.stalled": { reason: 8_000 },
+  "run.paused": { reason: 8_000 },
+  "run.continued": { reason: 8_000 },
   "approval.requested": { title: 2_000, detail: 16_000 },
   "test.result": { detail: 8_000 },
   "change.requested": { body: 64_000 },

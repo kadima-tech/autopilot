@@ -2142,6 +2142,11 @@ export const MIGRATIONS: string[] = [
   `alter table runs add column if not exists billing_label text`,
   `alter table runs add column if not exists billing_source text`,
   `alter table runs add column if not exists broker_account_id text`,
+  // A run that stopped on a usage limit waits for its reset: when it continues by
+  // itself (null: only by a manual resume), and how many automatic continues its
+  // chain has used. The chain is capped, so a limit that never clears stops.
+  `alter table runs add column if not exists paused_until timestamptz`,
+  `alter table runs add column if not exists continues integer not null default 0`,
   // A mint capability is bound to the lease that carried it; the token is a
   // random secret, never the refresh token or an access token.
   `alter table leases add column if not exists broker_token text`,

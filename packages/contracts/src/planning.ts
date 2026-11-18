@@ -9,6 +9,8 @@ export const PlanningSettingsSchema = z.object({
   model: z.string().max(160).optional(),
   instructions: z.string().max(6000).optional(),
   maxWorkers: z.number().int().min(1).max(8).default(2),
+  /** Continue a run that stopped on a usage limit once the limit resets. Off: it stays paused for a manual resume. */
+  autoContinue: z.boolean().default(true),
 });
 export type PlanningSettings = z.infer<typeof PlanningSettingsSchema>;
 export const PlanningFocusSchema = z.object({

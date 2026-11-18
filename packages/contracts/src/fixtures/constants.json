@@ -926,6 +926,12 @@
     "run.stalled": {
       "reason": 8000
     },
+    "run.paused": {
+      "reason": 8000
+    },
+    "run.continued": {
+      "reason": 8000
+    },
     "approval.requested": {
       "title": 2000,
       "detail": 16000
