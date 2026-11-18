@@ -16,6 +16,7 @@ pub use plugin::EngineeringPlugin;
 use crate::fork::ForkDialog;
 use autopilot_kit::widgets;
 use autopilot_chat::WidgetRegistry;
+use autopilot_kit::verify_inspector::{VerifyInspector, VerifyInspectorEvent};
 use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::{Host, ViewContext, Workspace};
@@ -115,6 +116,10 @@ pub struct EngineeringScreen {
     others: OtherTabs,
     /// The Check tab: the playbook's tests, run and screenshot for the selected work.
     verify: Entity<VerifyPanel>,
+    /// The command inspector beside Activity, opened by the header's Verify.
+    inspector: Entity<VerifyInspector>,
+    inspector_open: bool,
+    _inspector: Subscription,
     _workspace: Subscription,
 }
 
@@ -132,9 +137,18 @@ impl EngineeringScreen {
         let mut others = OtherTabs::new(context.clone(), PLUGIN, DETAIL_SLOT);
         others.sync(&app.config);
         let verify = cx.new(|_| VerifyPanel::new(context.client.clone()));
+        let inspector = cx.new(|_| VerifyInspector::new(context.client.clone()));
+        let closed = cx.subscribe(&inspector, |this, _, event: &VerifyInspectorEvent, cx| {
+            match event {
+                VerifyInspectorEvent::Close => this.set_inspector(false, cx),
+            }
+        });
         let mut screen = Self {
             others,
             verify,
+            inspector,
+            inspector_open: false,
+            _inspector: closed,
             client: context.client,
             links: context.links,
             host: context.host,
