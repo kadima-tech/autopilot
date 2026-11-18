@@ -12,6 +12,7 @@ mod conversations;
 mod header;
 mod memory;
 mod plugin;
+mod refinement;
 mod tabs;
 mod widgets;
 
@@ -123,6 +124,8 @@ pub struct PlanningScreen {
     breakout_title: Entity<TextInput>,
     breakout_problem: Entity<TextInput>,
     board: board::BoardState,
+    /// The note shown beside the open refinement session's conversation.
+    refined_note: usize,
     /// The selected project, for its playbook: what a reviewer can run.
     project_record: Option<Project>,
     /// Run the tests, run the app and take a screenshot from a ticket.
@@ -223,6 +226,7 @@ impl PlanningScreen {
             breakout_title,
             breakout_problem,
             board,
+            refined_note: 0,
         }
     }
 
@@ -634,6 +638,7 @@ impl PlanningScreen {
     fn render_main(&self, cx: &mut Context<Self>) -> AnyElement {
         let chat = self.chat.as_ref().map(|(_, chat)| chat.clone());
         let other = self.others.element();
+        let refinement = self.refinement_session(cx).map(|(session, _)| session);
         let on_own_tab = other.is_none();
         let body: Option<AnyElement> = match self.tab {
             _ if !on_own_tab => other.map(IntoElement::into_any_element),
@@ -666,7 +671,12 @@ impl PlanningScreen {
             .children(body)
             .when_some(
                 chat.filter(|_| on_own_tab && self.tab.keeps_composer()),
-                |el, chat| el.child(chat),
+                |el, chat| match refinement.filter(|_| self.tab == PlanningTab::Conversation) {
+                    // A refinement session has its own arrangement: notes,
+                    // conversation and drafts together.
+                    Some(session) => el.child(self.render_refinement(session, chat, cx)),
+                    None => el.child(chat),
+                },
             )
             .into_any_element()
     }

@@ -78,6 +78,7 @@ pub mod pm_report;
 pub mod present;
 pub mod projects;
 pub mod read_cache;
+pub mod refinement;
 pub mod routing;
 /// Runtime identity and approval: the contracts' implementation.
 pub use autopilot_contracts::runtime_identity;
