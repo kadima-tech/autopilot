@@ -3,6 +3,8 @@ import { bugReportOptionsFromEnv } from "./bug-report";
 import { registerBugReportRoutes } from "./bug-report-routes";
 import { github } from "./forge";
 import { githubIntegrationDriver, resolveGithubCredential } from "./github";
+import { githubRepositoryCatalog } from "./repository-catalog";
+import { REPOSITORY_PM_INSTRUCTIONS, repositorySearchTool } from "./repository-tool";
 import { registerGithubRoutes } from "./routes";
 
 export default defineTrustedPlugin({
@@ -15,6 +17,10 @@ export default defineTrustedPlugin({
       const config = await resolveGithubCredential(db, null, (input, init) => fetch(input, init), { env: {} });
       return config.token || null;
     });
+    const catalog = githubRepositoryCatalog(db);
+    github.repositories = catalog;
+    host.tools.register(repositorySearchTool(() => catalog));
+    host.agents?.extend(REPOSITORY_PM_INSTRUCTIONS);
     host.trackers.register(githubIntegrationDriver);
     host.forges.register(github);
     host.core.routes((app) => {

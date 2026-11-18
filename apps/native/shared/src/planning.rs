@@ -342,19 +342,7 @@ pub fn history_entry(
                     .unwrap_or(task),
                 _ => "task".to_owned(),
             };
-            match text_at(input, "kind").as_str() {
-                "create_task" => format!("Create task: {target}"),
-                "update_task" if text_at(input, "status") == "cancelled" => {
-                    format!("Cancel task: {target}")
-                }
-                "update_task" => format!("Update task: {target}"),
-                "delegate" => format!("Start worker for {target}"),
-                "refine_note" if text_at(input, "intent") == "update" => {
-                    format!("Update ticket from note: {target}")
-                }
-                "refine_note" => format!("Create ticket from note: {target}"),
-                _ => "Project change".to_owned(),
-            }
+            action_label(input, &target)
         }
         None => "Project change".to_owned(),
     };
@@ -782,6 +770,29 @@ pub fn apply_label(action: &Value) -> &'static str {
 }
 
 /// A transcript line for a recorded action outcome, a port of the web's
+/// What an approval card calls a proposed action. A repository action names
+/// the exact repository (or the creation details) the user is approving.
+fn action_label(input: &Value, target: &str) -> String {
+    match text_at(input, "kind").as_str() {
+        "create_task" => format!("Create task: {target}"),
+        "update_task" if text_at(input, "status") == "cancelled" => format!("Cancel task: {target}"),
+        "update_task" => format!("Update task: {target}"),
+        "delegate" => format!("Start worker for {target}"),
+        "refine_note" if text_at(input, "intent") == "update" => {
+            format!("Update ticket from note: {target}")
+        }
+        "refine_note" => format!("Create ticket from note: {target}"),
+        "add_repository" => format!("Link repository {}", text_at(input, "fullName")),
+        "create_repository" => {
+            let owner = text_at(input, "owner");
+            let name = text_at(input, "name");
+            let full = if owner.is_empty() { name } else { format!("{owner}/{name}") };
+            format!("Create {} repository {full}", text_at(input, "visibility"))
+        }
+        _ => "Project change".to_owned(),
+    }
+}
+
 /// `planningHistoryEntry` for the event types the projection keeps.
 pub fn outcome_title(event_type: &str, payload: &Value) -> String {
     let operation = match payload.get("action") {
@@ -791,19 +802,7 @@ pub fn outcome_title(event_type: &str, payload: &Value) -> String {
                 (_, task) if !task.is_empty() => task,
                 _ => "task".to_owned(),
             };
-            match text_at(input, "kind").as_str() {
-                "create_task" => format!("Create task: {target}"),
-                "update_task" if text_at(input, "status") == "cancelled" => {
-                    format!("Cancel task: {target}")
-                }
-                "update_task" => format!("Update task: {target}"),
-                "delegate" => format!("Start worker for {target}"),
-                "refine_note" if text_at(input, "intent") == "update" => {
-                    format!("Update ticket from note: {target}")
-                }
-                "refine_note" => format!("Create ticket from note: {target}"),
-                _ => "Project change".to_owned(),
-            }
+            action_label(input, &target)
         }
         _ => "Project change".to_owned(),
     };

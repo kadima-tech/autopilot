@@ -11,6 +11,7 @@ import {
   type MergeChangeRequestResult,
   type ProviderStatus,
   type RepoProvider,
+  type RepositoryCatalog,
 } from "../../apps/api/src/domain/providers/types";
 import { githubGitEnv, isGithubRemote } from "./forge-git-auth";
 
@@ -44,6 +45,9 @@ class GitHubProvider implements RepoProvider {
   matchesRemote(host: string): boolean {
     return host === "github.com" || host.endsWith(".github.com") || host.includes("github");
   }
+
+  /** Set by the plugin: it owns the account credential and the project connections. */
+  repositories?: RepositoryCatalog;
 
   private cached: GitHubIdentity | null = null;
   private probedAt = 0;
