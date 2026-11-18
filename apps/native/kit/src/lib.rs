@@ -15,6 +15,7 @@ pub mod pm_report;
 pub mod screen;
 pub mod sidebar;
 pub mod tracker_panel;
+pub mod verify_inspector;
 pub mod verify_panel;
 pub mod widgets;
 mod write_status;

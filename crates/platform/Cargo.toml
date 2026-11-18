@@ -1,0 +1,11 @@
+[package]
+name = "autopilot-platform"
+version = "0.1.0"
+description = "What the native app and the worker need from the operating system: the secure secret store and this machine's identity"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+autopilot-contracts = { path = "../contracts" }
+base64 = "0.22"

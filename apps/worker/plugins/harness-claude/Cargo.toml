@@ -1,0 +1,19 @@
+[package]
+name = "autopilot-worker-harness-claude"
+version = "0.1.0"
+description = "The worker half of the Claude Code harness plugin (plugins/harness-claude)"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+autopilot-contracts = { path = "../../../../crates/contracts" }
+autopilot-worker-kit = { path = "../../kit" }
+anyhow = "1"
+async-trait = "0.1"
+regex = "1"
+reqwest = { version = "0.12", default-features = false }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "time"] }
+unicode-normalization = "0.1"

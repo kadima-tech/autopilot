@@ -71,7 +71,7 @@ pub mod images;
 pub mod layout;
 pub mod layout_edit;
 pub mod local_plugins;
-pub mod machine;
+pub use autopilot_platform::machine;
 pub mod markdown;
 pub mod memory;
 pub mod planning;
@@ -79,6 +79,7 @@ pub mod pm_report;
 pub mod present;
 pub mod projects;
 pub mod read_cache;
+pub mod refinement;
 pub mod routing;
 /// Runtime identity and approval: the contracts' implementation.
 pub use autopilot_contracts::runtime_identity;

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, watch } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { buildWorker, workerBinary } from "./worker.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const dataDir = path.resolve(root, process.env.DATA_DIR ?? ".data");
@@ -66,8 +67,8 @@ let shuttingDown = false;
 let watcher = null;
 const pendingRestarts = new Set();
 
-function start({ name, args, cwd, env }) {
-  const child = spawn(nodeBin, args, {
+function start({ name, command, args, cwd, env }) {
+  const child = spawn(command ?? nodeBin, args, {
     cwd,
     env: { ...childEnv, ...env },
     stdio: ["ignore", "pipe", "pipe"],
@@ -99,7 +100,7 @@ function start({ name, args, cwd, env }) {
       if (index >= 0) children.splice(index, 1);
       const timer = setTimeout(() => {
         pendingRestarts.delete(timer);
-        if (!shuttingDown && !restarting) start({ name, args, cwd, env });
+        if (!shuttingDown && !restarting) start({ name, command, args, cwd, env });
       }, 2000);
       pendingRestarts.add(timer);
     }
@@ -176,9 +177,14 @@ async function startRemote() {
     console.log("");
     return false;
   }
+  if (!buildWorker()) {
+    console.error("[dev] the worker did not build; see cargo's output above");
+    return false;
+  }
   start({
     name: "worker",
-    args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "workers/runtime-agent/src/index.ts"],
+    command: workerBinary,
+    args: [],
     cwd: root,
     env: {
       CONTROL_URL: `${remoteUrl.replace(/^http/, "ws")}/api/worker`,
@@ -212,9 +218,14 @@ async function startAll() {
     return false;
   }
 
+  if (!buildWorker()) {
+    console.error("[dev] the worker did not build; see cargo's output above");
+    return false;
+  }
   start({
     name: "worker",
-    args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "workers/runtime-agent/src/index.ts"],
+    command: workerBinary,
+    args: [],
     cwd: root,
     env: {
       CONTROL_URL: `ws://127.0.0.1:${apiPort}/api/worker`,

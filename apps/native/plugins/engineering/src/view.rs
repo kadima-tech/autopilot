@@ -17,6 +17,7 @@ use crate::fork::ForkDialog;
 use autopilot_kit::widgets;
 use autopilot_chat::WidgetRegistry;
 use autopilot_kit::ci_panel::{CiEvent, CiPanel};
+use autopilot_kit::verify_inspector::{VerifyInspector, VerifyInspectorEvent};
 use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::{Host, ViewContext, Workspace};
@@ -119,6 +120,10 @@ pub struct EngineeringScreen {
     /// The repository's live CI: the header's entry point and its dialog.
     ci: Entity<CiPanel>,
     _ci: Subscription,
+    /// The command inspector beside Activity, opened by the header's Verify.
+    inspector: Entity<VerifyInspector>,
+    inspector_open: bool,
+    _inspector: Subscription,
     _workspace: Subscription,
 }
 
@@ -141,11 +146,20 @@ impl EngineeringScreen {
         let ci_events = cx.subscribe(&ci, move |this, _, event: &CiEvent, _| match event {
             CiEvent::OpenConnections => this.open_connections(&host),
         });
+        let inspector = cx.new(|_| VerifyInspector::new(context.client.clone()));
+        let closed = cx.subscribe(&inspector, |this, _, event: &VerifyInspectorEvent, cx| {
+            match event {
+                VerifyInspectorEvent::Close => this.set_inspector(false, cx),
+            }
+        });
         let mut screen = Self {
             others,
             verify,
             ci,
             _ci: ci_events,
+            inspector,
+            inspector_open: false,
+            _inspector: closed,
             client: context.client,
             links: context.links,
             host: context.host,

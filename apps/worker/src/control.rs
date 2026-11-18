@@ -1,0 +1,487 @@
+//! The connection to the control plane: register, take leases, answer its
+//! requests, and re-register when the machine's harnesses change.
+
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use autopilot_contracts::harness::{DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog};
+use autopilot_contracts::runtime_identity::RuntimeApprovalState;
+use autopilot_contracts::worker::{
+    CredentialsReport, HarnessInstallResult, HelloOk, Lease, ModelsRefreshResult, SandboxInstallResult, VaultDelivery, WorkerCapabilities, WorkerHello,
+    WorkerToControl, WorkspaceProbe,
+};
+use autopilot_contracts::worker_protocol::{WorkspaceTransport, WORKER_PROTOCOL_VERSION};
+use autopilot_worker_kit::openshell::{detect_openshell, sandbox_signature};
+use futures::{SinkExt, StreamExt};
+use indexmap::IndexMap;
+use serde_json::Value;
+use tokio::sync::mpsc;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_util::sync::CancellationToken;
+
+use crate::catalog::attach_model_catalogs;
+use crate::detect::{candidates_signature, detect_config_candidates, detect_harnesses, harness_signature, usable_adapters};
+use crate::instances::{attach_usage, detect_instances, instance_signature};
+use crate::state::{ActiveRun, Shared};
+use crate::vault::{credential_probe_result, unseal_vault_key};
+use crate::workspace::release_git_worktrees;
+
+struct Scan {
+    harnesses: Vec<DetectedHarness>,
+    candidates: Vec<HarnessConfigCandidate>,
+    instances: Vec<HarnessInstance>,
+    sandbox: DetectedSandbox,
+    catalogs: IndexMap<String, HarnessModelCatalog>,
+}
+
+impl Scan {
+    fn signature(&self) -> String {
+        [
+            harness_signature(&self.harnesses),
+            candidates_signature(&self.candidates),
+            instance_signature(&self.instances),
+            sandbox_signature(Some(&self.sandbox)),
+        ]
+        .join("\u{0}")
+    }
+}
+
+/// What the worker keeps between messages.
+#[derive(Default)]
+struct Session {
+    last_signature: Mutex<String>,
+    shared_workspace: Mutex<Option<bool>>,
+    sandbox_installing: AtomicBool,
+    harness_installs: Mutex<HashSet<String>>,
+    plugins_noted: AtomicBool,
+}
+
+fn send(shared: &Shared, message: WorkerToControl) {
+    if let Ok(value) = serde_json::to_value(message) {
+        shared.send(value);
+    }
+}
+
+async fn scan(shared: &Shared, force: bool, model_only: Option<&str>) -> Scan {
+    let (harnesses, sandbox) = tokio::join!(detect_harnesses(force), detect_openshell(force));
+    let candidates = detect_config_candidates();
+    let instances = attach_usage(detect_instances(&harnesses, &candidates, &shared.config.runtime_id).await).await;
+    // Models are read after instances so discovery uses the same account
+    // directory (and so the same credential) the harness runs with.
+    let (harnesses, catalogs) = attach_model_catalogs(harnesses, &instances, force, model_only).await;
+    Scan { harnesses, candidates, instances, sandbox, catalogs }
+}
+
+fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
+    // `scripted` is always available: the platform's own smoke-test double.
+    let mut adapters = vec!["scripted".to_owned()];
+    for adapter in usable_adapters(&scan.harnesses) {
+        if crate::registry::harness(&adapter).is_some() && !adapters.contains(&adapter) {
+            adapters.push(adapter);
+        }
+    }
+    let config = &shared.config;
+    WorkerToControl::Hello(Box::new(WorkerHello {
+        runtime_id: config.runtime_id.clone(),
+        token: config.token.clone(),
+        name: shared.name.clone(),
+        host: host_name(),
+        os: node_platform().into(),
+        arch: node_arch().into(),
+        machine_id: shared.machine_id.clone(),
+        public_key: Some(shared.identity.public_key.clone()),
+        fingerprint: Some(shared.identity.fingerprint.clone()),
+        capabilities: WorkerCapabilities {
+            adapters,
+            models: vec![
+                "scripted/deterministic".into(),
+                autopilot_worker_kit::env::raw_var("OPENCODE_MODEL").unwrap_or_else(|| "opencode/big-pickle".into()),
+            ],
+            cwd_worktrees: true,
+            max_concurrent: (config.max_concurrent > 0).then_some(config.max_concurrent),
+            harnesses: Some(scan.harnesses.clone()),
+            config_candidates: Some(scan.candidates.clone()),
+            sandbox: Some(Some(scan.sandbox.clone())),
+            instances: Some(scan.instances.clone()),
+            protocol: Some(WORKER_PROTOCOL_VERSION),
+            supervisor_chat: Some(true),
+            voice_chat: Some(true),
+            workspaces: Some(vec![WorkspaceTransport::Shared, WorkspaceTransport::Git]),
+            forge_workspace: Some(true),
+        },
+    }))
+}
+
+/// The host name as the OS reports it.
+pub fn host_name() -> String {
+    autopilot_platform::machine::host_name().unwrap_or_else(|| "localhost".into())
+}
+
+/// `process.platform`, which the control plane already understands.
+fn node_platform() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        other => other,
+    }
+}
+
+/// `process.arch`.
+fn node_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    }
+}
+
+async fn register(shared: &Shared, session: &Session, force: bool) {
+    let scan = scan(shared, force, None).await;
+    *session.last_signature.lock().unwrap_or_else(|p| p.into_inner()) = scan.signature();
+    send(shared, hello(shared, &scan));
+    let ready: Vec<&str> = scan.harnesses.iter().filter(|h| h.status == autopilot_contracts::harness::HarnessStatus::Ready).map(|h| h.name.as_str()).collect();
+    let count = scan.instances.len();
+    shared.log(&format!(
+        "harnesses: {} · {count} instance{}",
+        if ready.is_empty() { "none detected".to_owned() } else { ready.join(", ") },
+        if count == 1 { "" } else { "s" }
+    ));
+}
+
+/// Unwrap the sealed vault key and prove which profile credentials open. The
+/// probe decrypts and discards; only the ready/unreadable verdict travels.
+fn install_vault_key(shared: &Arc<Shared>, delivery: &VaultDelivery) {
+    install_vault(shared, delivery);
+    // Each configured account's allowance is read once the vault is in.
+    tokio::spawn(crate::profile_usage::report(shared.clone()));
+}
+
+fn install_vault(shared: &Shared, delivery: &VaultDelivery) {
+    let mut vault = shared.vault.lock().unwrap_or_else(|p| p.into_inner());
+    vault.key = None;
+    vault.error = None;
+    shared.usage.replace(Vec::new(), delivery.broker_profiles.clone().unwrap_or_default());
+    let Some(envelope) = delivery.vault_key.as_ref().and_then(Option::as_ref) else { return };
+    let key = match unseal_vault_key(envelope, &shared.identity.secret_key) {
+        Ok(key) => key,
+        Err(err) => {
+            vault.error = Some(err.to_string());
+            shared.log(&format!("vault key unavailable: {err}"));
+            return;
+        }
+    };
+    let probes = delivery.credentials.clone().unwrap_or_default();
+    vault.key = Some(key.clone());
+    drop(vault);
+    if probes.is_empty() {
+        return;
+    }
+    let profiles: Vec<_> = probes.iter().map(|probe| credential_probe_result(&key, probe)).collect();
+    // The credentials that decrypt here are the accounts whose allowance this runtime reads.
+    let readable = probes.iter().zip(&profiles).filter(|(_, result)| result.ready).map(|(probe, _)| probe.clone()).collect();
+    shared.usage.replace(readable, delivery.broker_profiles.clone().unwrap_or_default());
+    let ready = profiles.iter().filter(|profile| profile.ready).count();
+    let total = profiles.len();
+    send(shared, WorkerToControl::CredentialsReport(CredentialsReport { profiles }));
+    shared.log(&format!("credential readiness: {ready}/{total} profile credential{} decrypt", if total == 1 { "" } else { "s" }));
+}
+
+async fn answer_workspace_probe(shared: Arc<Shared>, session: Arc<Session>, probe_path: String) {
+    let install_id = if shared.config.force_git {
+        None
+    } else {
+        tokio::fs::read_to_string(&probe_path).await.ok().map(|id| id.trim().to_owned()).filter(|id| !id.is_empty())
+    };
+    let visible = install_id.is_some();
+    send(&shared, WorkerToControl::WorkspaceProbe(WorkspaceProbe { install_id }));
+    let mut reported = session.shared_workspace.lock().unwrap_or_else(|p| p.into_inner());
+    if *reported != Some(visible) {
+        *reported = Some(visible);
+        if !visible {
+            let data = shared.config.data_dir.display();
+            shared.log(&if shared.config.force_git {
+                format!("AUTOPILOT_WORKER_TRANSPORT=git: leases will run over git in {data}")
+            } else {
+                format!("control plane data directory ({probe_path}) is not visible here; leases will run over git in {data}")
+            });
+        }
+    }
+}
+
+async fn handle_lease(shared: Arc<Shared>, lease: Lease) {
+    let cancel = CancellationToken::new();
+    let keep_work = Arc::new(AtomicBool::new(false));
+    let run_id = lease.run_id.clone();
+    let run = ActiveRun { cancel: cancel.clone(), keep_work: keep_work.clone(), workstream_id: lease.workstream_id.clone() };
+    shared.active.lock().unwrap_or_else(|p| p.into_inner()).insert(run_id.clone(), run);
+    shared.sleep.update(shared.active_count());
+    crate::lease::run_chat_lease(shared.clone(), lease, cancel, keep_work).await;
+    shared.active.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id);
+    shared.sleep.update(shared.active_count());
+}
+
+async fn handle_workspaces_release(shared: Arc<Shared>, ids: Vec<String>) {
+    let ids: Vec<String> = ids.into_iter().filter(|id| !id.is_empty()).collect();
+    if ids.is_empty() {
+        return;
+    }
+    let busy: HashSet<String> = shared.active.lock().unwrap_or_else(|p| p.into_inner()).values().map(|run| run.workstream_id.clone()).collect();
+    let released = release_git_worktrees(&shared.git, &ids, &busy).await;
+    if !released.is_empty() {
+        shared.log(&format!("removed the worktrees of {} archived workstream(s)", released.len()));
+    }
+}
+
+/// Re-read live model catalogs at the user's request, bypassing the cache.
+async fn handle_models_refresh(shared: Arc<Shared>, request_id: String, harness_id: Option<String>) {
+    if request_id.is_empty() {
+        return;
+    }
+    let scan = scan(&shared, true, harness_id.as_deref()).await;
+    let catalogs = scan.catalogs;
+    let ok = catalogs.values().any(|catalog| catalog.status == autopilot_contracts::harness::HarnessModelStatus::Ok);
+    let detail = catalogs.is_empty().then(|| "No harness matched the refresh request.".to_owned());
+    let names = catalogs.keys().cloned().collect::<Vec<_>>().join(", ");
+    send(&shared, WorkerToControl::ModelsRefreshResult(ModelsRefreshResult { request_id, catalogs, ok, detail }));
+    shared.log(&format!("refreshed model catalogs for {}", if names.is_empty() { "no harnesses".into() } else { names }));
+}
+
+/// Install a harness CLI, then rescan and re-register before answering, so
+/// the computer already lists it when the result arrives.
+async fn handle_harness_install(shared: Arc<Shared>, session: Arc<Session>, request_id: String, harness_id: String) {
+    if request_id.is_empty() {
+        return;
+    }
+    if !session.harness_installs.lock().unwrap_or_else(|p| p.into_inner()).insert(harness_id.clone()) {
+        let detail = format!("{harness_id} is already being installed here.");
+        send(&shared, WorkerToControl::HarnessInstallResult(HarnessInstallResult { request_id, ok: false, detail }));
+        return;
+    }
+    shared.log(&format!("installing harness {harness_id} at the control plane's request"));
+    let result = crate::install::install_harness(&harness_id).await;
+    if result.ok {
+        register(&shared, &session, true).await;
+    }
+    shared.log(&format!("harness install {harness_id}: {}", result.detail));
+    send(&shared, WorkerToControl::HarnessInstallResult(HarnessInstallResult { request_id, ok: result.ok, detail: result.detail }));
+    session.harness_installs.lock().unwrap_or_else(|p| p.into_inner()).remove(&harness_id);
+}
+
+/// Install OpenShell; the result carries fresh detection so the panel can
+/// update before the next rescan.
+async fn handle_sandbox_install(shared: Arc<Shared>, session: Arc<Session>, request_id: String) {
+    if request_id.is_empty() {
+        return;
+    }
+    if session.sandbox_installing.swap(true, Ordering::SeqCst) {
+        let detail = "An OpenShell installation is already running on this runtime.".to_owned();
+        send(&shared, WorkerToControl::SandboxInstallResult(SandboxInstallResult { request_id, ok: false, detail, sandbox: None }));
+        return;
+    }
+    shared.log("installing OpenShell at the control plane's request");
+    let result = crate::install::install_openshell().await;
+    let sandbox = detect_openshell(false).await;
+    send(
+        &shared,
+        WorkerToControl::SandboxInstallResult(SandboxInstallResult { request_id, ok: result.ok, detail: result.detail.clone(), sandbox: Some(Some(sandbox)) }),
+    );
+    shared.log(&format!("OpenShell install {}: {}", if result.ok { "finished" } else { "failed" }, result.detail));
+    session.sandbox_installing.store(false, Ordering::SeqCst);
+    if result.ok {
+        register(&shared, &session, true).await;
+    }
+}
+
+fn parse<T: serde::de::DeserializeOwned>(shared: &Shared, kind: &str, message: Value) -> Option<T> {
+    match serde_json::from_value(message) {
+        Ok(value) => Some(value),
+        Err(err) => {
+            shared.log(&format!("ignoring a malformed {kind} message: {err}"));
+            None
+        }
+    }
+}
+
+fn text_field(message: &Value, key: &str) -> String {
+    autopilot_contracts::js::to_string(message.get(key)).unwrap_or_default()
+}
+
+fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
+    let Ok(message) = serde_json::from_str::<Value>(raw) else { return };
+    let kind = message.get("type").and_then(Value::as_str).unwrap_or_default().to_owned();
+    match kind.as_str() {
+        "hello.ok" => {
+            let Some(ok) = parse::<HelloOk>(shared, &kind, message) else { return };
+            let protocol = if ok.protocol.unwrap_or(1) >= 2 { 2 } else { 1 };
+            shared.protocol.store(protocol, Ordering::Relaxed);
+            shared.log(&format!("registered as {} (worker protocol v{protocol})", ok.runtime_id));
+            if let Some(approval) = ok.approval.as_ref() {
+                let fingerprint = approval.fingerprint.clone().unwrap_or_else(|| shared.identity.fingerprint.clone());
+                shared.log(&match approval.state {
+                    RuntimeApprovalState::Pending => format!(
+                        "approval pending for fingerprint {fingerprint}{}; approve this runtime in the Autopilot app — it receives no leases until then",
+                        if approval.key_changed { " (key changed)" } else { "" }
+                    ),
+                    RuntimeApprovalState::Approved => format!("approved (fingerprint {fingerprint})"),
+                    RuntimeApprovalState::Rejected => {
+                        // A refused (revoked) device loses its checkouts.
+                        tokio::spawn(crate::workspace_vault::revoke(shared.clone()));
+                        format!("the control plane refused this runtime's key (fingerprint {fingerprint})")
+                    }
+                    other => format!("approval state: {} (fingerprint {fingerprint})", other.as_str()),
+                });
+            }
+            if let Some(probe) = ok.workspace_probe.clone() {
+                tokio::spawn(answer_workspace_probe(shared.clone(), session.clone(), probe));
+            }
+            // Unwrapped before the next message is read, so a lease cannot race it.
+            install_vault_key(shared, &ok.vault);
+        }
+        "broker.token.result" => {
+            if let Some(result) = parse::<autopilot_contracts::worker::BrokerTokenResult>(shared, &kind, message) {
+                shared.usage.answer(result);
+            }
+        }
+        "workspace.exec" => {
+            if let Some(request) = parse::<autopilot_contracts::worker::WorkspaceExec>(shared, &kind, message) {
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    let result = crate::workspace_exec::handle(&request, &shared.git).await;
+                    send(&shared, WorkerToControl::WorkspaceExecResult(result));
+                });
+            }
+        }
+        "vault.update" => {
+            // An account's allowance is read again: its credential may be new.
+            shared.usage.forget();
+            // A lease already in flight keeps the credential it decrypted.
+            if let Some(update) = parse::<autopilot_contracts::worker::VaultUpdate>(shared, &kind, message) {
+                install_vault_key(shared, &update.vault);
+            }
+        }
+        "plugins.update" => {
+            if !session.plugins_noted.swap(true, Ordering::Relaxed) && message.get("plugins").and_then(Value::as_array).is_some_and(|p| !p.is_empty()) {
+                shared.log("installed plugins with worker code are not loaded: this worker's harnesses are built in");
+            }
+        }
+        "lease" => {
+            if let Some(lease) = parse::<Lease>(shared, &kind, message) {
+                tokio::spawn(handle_lease(shared.clone(), lease));
+            }
+        }
+        "sandbox.install" => {
+            tokio::spawn(handle_sandbox_install(shared.clone(), session.clone(), text_field(&message, "requestId")));
+        }
+        "harness.install" => {
+            tokio::spawn(handle_harness_install(shared.clone(), session.clone(), text_field(&message, "requestId"), text_field(&message, "harnessId")));
+        }
+        "models.refresh" => {
+            let harness_id = message.get("harnessId").and_then(Value::as_str).map(str::to_owned);
+            tokio::spawn(handle_models_refresh(shared.clone(), text_field(&message, "requestId"), harness_id));
+        }
+        "workspaces.release" => {
+            let ids = message.get("workstreamIds").and_then(Value::as_array).map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+            tokio::spawn(handle_workspaces_release(shared.clone(), ids));
+        }
+        "cancel" => {
+            let run_id = text_field(&message, "runId");
+            if let Some(run) = shared.active.lock().unwrap_or_else(|p| p.into_inner()).get(&run_id) {
+                shared.log(&format!("cancel requested for {run_id}"));
+                // A steering interrupt keeps the turn's unfinished work.
+                if message.get("keepWork") == Some(&Value::Bool(true)) {
+                    run.keep_work.store(true, Ordering::SeqCst);
+                }
+                run.cancel.cancel();
+            }
+        }
+        "error" => {
+            let text = text_field(&message, "message");
+            shared.log(&format!("control plane error: {text}"));
+            if let Some(run_id) = text.split("stale lease epoch for run ").nth(1).and_then(|rest| rest.split_whitespace().next()) {
+                if let Some(run) = shared.active.lock().unwrap_or_else(|p| p.into_inner()).get(run_id) {
+                    shared.log(&format!("abandoning {run_id}: another lease owns this run now"));
+                    run.cancel.cancel();
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+async fn connect_once(shared: &Arc<Shared>, session: &Arc<Session>) {
+    let url = &shared.config.control_url;
+    shared.log(&format!("connecting to {url}"));
+    let socket = match tokio_tungstenite::connect_async(url.as_str()).await {
+        Ok((socket, _)) => socket,
+        Err(err) => {
+            shared.log(&format!("socket error: {err}"));
+            return;
+        }
+    };
+    shared.log("connected");
+    let (mut write, mut read) = socket.split();
+    let (outbox, mut queued) = mpsc::unbounded_channel::<String>();
+    shared.set_outbox(Some(outbox));
+    let writer = tokio::spawn(async move {
+        while let Some(text) = queued.recv().await {
+            if write.send(Message::Text(text.into())).await.is_err() {
+                break;
+            }
+        }
+    });
+    {
+        let (shared, session) = (shared.clone(), session.clone());
+        tokio::spawn(async move { register(&shared, &session, false).await });
+    }
+    while let Some(frame) = read.next().await {
+        match frame {
+            Ok(Message::Text(text)) => handle_message(shared, session, text.as_str()),
+            Ok(Message::Close(_)) => break,
+            Ok(_) => {}
+            Err(err) => {
+                shared.log(&format!("socket error: {err}"));
+                break;
+            }
+        }
+    }
+    shared.set_outbox(None);
+    writer.abort();
+}
+
+/// Re-probe periodically so a harness installed while the runtime is up joins
+/// without a restart; re-register only when something changed.
+async fn rescan(shared: Arc<Shared>, session: Arc<Session>) {
+    let mut ticker = tokio::time::interval(Duration::from_millis(crate::config::HARNESS_RESCAN_MS));
+    ticker.tick().await;
+    loop {
+        ticker.tick().await;
+        if !shared.connected() {
+            continue;
+        }
+        tokio::spawn(crate::profile_usage::report(shared.clone()));
+        let scan = scan(&shared, true, None).await;
+        let signature = scan.signature();
+        {
+            let mut last = session.last_signature.lock().unwrap_or_else(|p| p.into_inner());
+            if *last == signature {
+                continue;
+            }
+            *last = signature;
+        }
+        shared.log("harness, usage or sandbox changed; re-registering");
+        send(&shared, hello(&shared, &scan));
+    }
+}
+
+/// Stay connected for the life of the process.
+pub async fn run(shared: Arc<Shared>) {
+    let session = Arc::new(Session::default());
+    tokio::spawn(rescan(shared.clone(), session.clone()));
+    loop {
+        connect_once(&shared, &session).await;
+        shared.log("disconnected, retrying in 2s");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}

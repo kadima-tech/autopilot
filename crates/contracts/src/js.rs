@@ -151,6 +151,36 @@ pub fn parse_date_ms(text: &str) -> Option<f64> {
     Some(seconds as f64 * 1000.0 + millis.floor())
 }
 
+/// `new Date(ms).toISOString()`: `2026-11-16T09:30:00.123Z`.
+pub fn iso_from_ms(ms: f64) -> String {
+    let total = ms.floor() as i64;
+    let millis = total.rem_euclid(1000);
+    let seconds = total.div_euclid(1000);
+    let days = seconds.div_euclid(86_400);
+    let secs = seconds.rem_euclid(86_400);
+    // Civil date from days (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{millis:03}Z",
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
+}
+
+/// `new Date().toISOString()`.
+pub fn now_iso() -> String {
+    iso_from_ms(now_ms())
+}
+
 /// Milliseconds since the epoch, like `Date.now()`.
 pub fn now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
@@ -167,6 +197,15 @@ mod tests {
         assert_eq!(parse_date_ms("2026-11-16T10:30:00+01:00"), parse_date_ms("2026-11-16T09:30:00Z"));
         assert_eq!(parse_date_ms("2026-11-16"), parse_date_ms("2026-11-16T00:00:00Z"));
         assert_eq!(parse_date_ms("yesterday"), None);
+    }
+
+    #[test]
+    fn iso_strings_round_trip() {
+        assert_eq!(iso_from_ms(0.0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(iso_from_ms(1_794_821_400_123.0), "2026-11-16T09:30:00.123Z");
+        assert_eq!(iso_from_ms(951_782_400_000.0), "2000-02-29T00:00:00.000Z");
+        let now = now_ms().floor();
+        assert_eq!(parse_date_ms(&iso_from_ms(now)), Some(now));
     }
 
 

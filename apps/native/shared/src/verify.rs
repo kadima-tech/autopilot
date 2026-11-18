@@ -2,6 +2,7 @@
 //! the tests, the app (with fake or real data) and a screenshot. The playbook
 //! is `configuration.playbook`; a button shows only when its command is there.
 
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 /// One operation, as `workstream.verify` names it.
@@ -117,6 +118,153 @@ pub fn outcome(result: Option<&Value>) -> VerifyOutcome {
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* A finished task's run, build and test steps                         */
+/* ------------------------------------------------------------------ */
+
+/// What the worker itself established for a step.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StepEvidence {
+    /// `unverified`, `passed` or `failed`.
+    pub state: String,
+    pub detail: String,
+}
+
+impl StepEvidence {
+    /// A step the worker did not run is never shown as working.
+    pub fn is_unverified(&self) -> bool {
+        self.state != "passed" && self.state != "failed"
+    }
+}
+
+/// One step of a finished run: a command, where it runs and what the worker
+/// established about it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VerifyStep {
+    pub id: String,
+    pub name: String,
+    /// `Run`, `Build` or `Test`.
+    pub group: String,
+    pub command: String,
+    pub directory: String,
+    pub source: String,
+    pub service: bool,
+    /// Said before a long-running or destructive step starts.
+    pub confirm: Option<String>,
+    pub evidence: StepEvidence,
+}
+
+/// `GET /api/workstreams/:id/verify-steps`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StepsReply {
+    pub steps: Vec<VerifyStep>,
+    /// The checkout on this machine.
+    pub checkout: String,
+    /// Why nothing can run here, when that is so.
+    pub unavailable: Option<String>,
+}
+
+impl StepsReply {
+    /// A step's working directory on this machine.
+    pub fn directory(&self, step: &VerifyStep) -> String {
+        match step.directory.as_str() {
+            "" | "." => self.checkout.clone(),
+            sub => format!("{}/{sub}", self.checkout.trim_end_matches('/')),
+        }
+    }
+}
+
+/// A local attempt at one step.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StepRun {
+    pub id: String,
+    pub step_id: String,
+    pub command: String,
+    pub directory: String,
+    /// `running`, `stopping`, `passed`, `failed`, `stopped` or `error`; the app
+    /// itself adds `unknown` when the output stream was lost before a status came.
+    pub status: String,
+    pub exit_code: Option<i64>,
+}
+
+impl StepRun {
+    /// It has not finished: the output is still coming and it can be stopped.
+    pub fn is_busy(&self) -> bool {
+        matches!(self.status.as_str(), "running" | "stopping")
+    }
+
+    /// "Local running", "Local failed · exit 1": what happened here, never the worker's word.
+    pub fn status_line(&self) -> String {
+        let status = match self.status.as_str() {
+            "stopping" => "stop requested",
+            "error" => "could not start",
+            "unknown" => "outcome unknown",
+            other => other,
+        };
+        match self.exit_code {
+            Some(code) if !self.is_busy() => format!("Local {status} · exit {code}"),
+            _ => format!("Local {status}"),
+        }
+    }
+}
+
+/// `GET /api/step-runs/:id?after=n`: the output since `after`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct StepOutput {
+    pub run: StepRun,
+    pub output: String,
+    pub next: usize,
+}
+
+/// A step's output as it arrives.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StepLog {
+    pub run: StepRun,
+    pub text: String,
+    /// The offset to ask for next.
+    pub next: usize,
+}
+
+impl StepLog {
+    pub fn started(run: StepRun) -> Self {
+        Self {
+            run,
+            text: String::new(),
+            next: 0,
+        }
+    }
+
+    /// The output stream failed: the run's outcome is not known, and it is not
+    /// shown as anything else.
+    pub fn lose(&mut self) {
+        self.run.status = "unknown".to_owned();
+        self.text
+            .push_str("Output stream disconnected before status was received.\n");
+    }
+
+    pub fn apply(&mut self, reply: StepOutput) {
+        self.text.push_str(&reply.output);
+        self.next = reply.next;
+        self.run = reply.run;
+    }
+
+    /// The last `max` lines, so a long build does not flood the panel.
+    pub fn tail(&self, max: usize) -> String {
+        let lines: Vec<&str> = self.text.lines().collect();
+        lines[lines.len().saturating_sub(max)..].join("\n")
+    }
+}
+
+/// How to poll a run's output.
+pub fn output_path(run_id: &str, after: usize) -> String {
+    format!("/api/step-runs/{run_id}?after={after}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,5 +309,76 @@ mod tests {
             }
         );
         assert_eq!(outcome(None), VerifyOutcome::default());
+    }
+
+    #[test]
+    fn steps_read_what_the_worker_established_and_what_to_confirm() {
+        let reply: StepsReply = serde_json::from_value(json!({
+            "steps": [
+                { "id": "test", "name": "Test", "group": "Test", "command": "pnpm test", "directory": ".",
+                  "source": "Launch configuration", "service": false, "confirm": null,
+                  "evidence": { "state": "passed", "detail": "Worker passed · exit 0" } },
+                { "id": "run", "name": "Start app", "group": "Run", "command": "pnpm dev", "directory": "apps/api",
+                  "service": true, "confirm": "Start app keeps running until you stop it.",
+                  "evidence": { "state": "unverified", "detail": "Unverified" } }
+            ],
+            "checkout": "/data/ws/home/", "unavailable": null
+        }))
+        .unwrap();
+        assert!(!reply.steps[0].evidence.is_unverified());
+        assert!(reply.steps[1].evidence.is_unverified());
+        assert_eq!(reply.directory(&reply.steps[0]), "/data/ws/home/");
+        assert_eq!(reply.directory(&reply.steps[1]), "/data/ws/home/apps/api");
+        assert!(reply.steps[1].confirm.is_some());
+        assert!(StepEvidence::default().is_unverified());
+    }
+
+    #[test]
+    fn a_local_attempt_reports_its_own_status_and_exit() {
+        let run = |status: &str, code: Option<i64>| StepRun {
+            status: status.into(),
+            exit_code: code,
+            ..StepRun::default()
+        };
+        assert_eq!(run("running", None).status_line(), "Local running");
+        assert!(run("running", None).is_busy() && run("stopping", None).is_busy());
+        assert_eq!(
+            run("failed", Some(1)).status_line(),
+            "Local failed · exit 1"
+        );
+        assert_eq!(run("stopping", None).status_line(), "Local stop requested");
+        assert_eq!(run("error", None).status_line(), "Local could not start");
+        let mut log = StepLog::started(run("running", None));
+        log.lose();
+        assert_eq!(log.run.status_line(), "Local outcome unknown");
+        assert!(!log.run.is_busy());
+        assert!(!run("passed", Some(0)).is_busy());
+    }
+
+    #[test]
+    fn output_is_appended_and_the_next_offset_kept() {
+        let mut log = StepLog::started(StepRun::default());
+        log.apply(StepOutput {
+            run: StepRun {
+                status: "running".into(),
+                ..StepRun::default()
+            },
+            output: "a\nb\n".into(),
+            next: 4,
+        });
+        log.apply(StepOutput {
+            run: StepRun {
+                status: "failed".into(),
+                exit_code: Some(2),
+                ..StepRun::default()
+            },
+            output: "c\n".into(),
+            next: 6,
+        });
+        assert_eq!(log.text, "a\nb\nc\n");
+        assert_eq!(log.next, 6);
+        assert_eq!(log.run.status, "failed");
+        assert_eq!(log.tail(2), "b\nc");
+        assert_eq!(output_path("step_1", 6), "/api/step-runs/step_1?after=6");
     }
 }

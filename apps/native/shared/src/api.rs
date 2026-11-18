@@ -1874,6 +1874,65 @@ impl ApiClient {
         )
     }
 
+    /// `GET /api/workstreams/:id/verify-steps`: the run, build and test steps
+    /// of a finished task, read fresh each time.
+    pub fn verify_steps(&self, workstream_id: &str) -> ApiResult<crate::verify::StepsReply> {
+        self.get_fresh(&format!(
+            "/api/workstreams/{}/verify-steps",
+            encode(workstream_id)
+        ))
+    }
+
+    /// Run a step on this machine, in the task's checkout.
+    pub fn start_step(
+        &self,
+        workstream_id: &str,
+        step_id: &str,
+    ) -> ApiResult<crate::verify::StepRun> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            run: crate::verify::StepRun,
+        }
+        let value = self.send_json(
+            "POST",
+            &format!(
+                "/api/workstreams/{}/verify-steps/{}/run",
+                encode(workstream_id),
+                encode(step_id)
+            ),
+            serde_json::json!({}),
+        )?;
+        serde_json::from_value::<Body>(value)
+            .map(|body| body.run)
+            .map_err(|error| ApiError::Decode(error.to_string()))
+    }
+
+    /// The output of a local step since `after`.
+    pub fn step_output(&self, run_id: &str, after: usize) -> ApiResult<crate::verify::StepOutput> {
+        self.get_fresh(&crate::verify::output_path(&encode(run_id), after))
+    }
+
+    /// Ask a local step to stop.
+    pub fn stop_step(&self, run_id: &str) -> ApiResult<()> {
+        self.send_json(
+            "DELETE",
+            &format!("/api/step-runs/{}", encode(run_id)),
+            serde_json::json!({}),
+        )
+        .map(|_| ())
+    }
+
+    /// A read that is never cached: what a running command printed is only
+    /// true now.
+    fn get_fresh<T: DeserializeOwned>(&self, path: &str) -> ApiResult<T> {
+        if self.cache_only {
+            return Err(ApiError::NotCached);
+        }
+        let value: Value = self.read(self.request_on(&self.agent, "GET", path).call())?;
+        serde_json::from_value(value).map_err(|error| ApiError::Decode(error.to_string()))
+    }
+
     /// Register this native install as a client device. Idempotent by key.
     pub fn register_client_device(
         &self,

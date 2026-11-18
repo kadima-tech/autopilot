@@ -91,7 +91,7 @@ test("repository proposals always wait for the user, even with auto-approve and 
     const res = (await f.propose("refused", { kind: "create_repository", forge: "fake", name: "dupe", visibility: "public" })).result as any;
     const outcome = await f.service.applyAction(res.actionId);
     assert.equal(outcome.ok, false);
-    assert.match(String(outcome.error), /not created.*name already exists/);
+    assert.match(String((outcome as { error?: string }).error), /not created.*name already exists/);
     assert.equal((await f.repos()).length, 1);
     f.state.createError = null;
   });
@@ -109,7 +109,7 @@ test("repository proposals always wait for the user, even with auto-approve and 
     const res = (await f.propose("halfway", { kind: "create_repository", forge: "fake", name: "billing", visibility: "private" })).result as any;
     const outcome = await f.service.applyAction(res.actionId);
     assert.equal(outcome.ok, false);
-    assert.match(String(outcome.error), /Created acme\/billing .*linking it to the project failed/);
+    assert.match(String((outcome as { error?: string }).error), /Created acme\/billing .*linking it to the project failed/);
   });
 });
 
