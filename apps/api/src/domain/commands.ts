@@ -93,7 +93,14 @@ import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { resolvePolicyRoute } from "./routing";
 import type { ChatEngine } from "./chat/engine";
 import { newId } from "./ids";
-import { autoContinueEnabled, decideRunPause, rescheduleWindowPauses } from "./run-pause";
+import {
+  autoContinueEnabled,
+  decideRunPause,
+  pauseWasSuperseded,
+  rescheduleWindowPauses,
+  supersededPauseEvent,
+  supersedePauses,
+} from "./run-pause";
 import { MAX_AUTO_CONTINUES } from "./usage-limit";
 import {
   chooseModelWithJev,
@@ -1997,6 +2004,11 @@ export class CommandService {
         [runId, run.task_id, run.attempt],
       );
       if (!claimed) return { ok: false, error: "This run was already continued." };
+    } else if (run.status === "cancelled" && (await pauseWasSuperseded(this.db, runId))) {
+      return {
+        ok: false,
+        error: "This paused run was superseded by a later run on the same workstream, so there is nothing left to resume. Retry the latest run or send a message instead.",
+      };
     }
     // Automatic continues are counted along the chain and capped; a person's resume starts the count again.
     const continues = paused && automatic ? Number(run.continues ?? 0) + 1 : 0;
@@ -2027,6 +2039,7 @@ export class CommandService {
 
     const events: EventInput[] = [
       { type: "attention.resolved", payload: { dedupeKey: `run-failed:${runId}`, by: actorId } },
+      ...(await this.supersededPauseEvents(String(run.workstream_id))),
     ];
     if (paused) {
       events.push({
@@ -2062,6 +2075,11 @@ export class CommandService {
     return { ok: true, result: { runId: nextRunId } };
   }
 
+  /** Close the paused runs of a workstream that a run just started on, as the events that say so. */
+  private async supersededPauseEvents(workstreamId: string): Promise<EventInput[]> {
+    return (await supersedePauses(this.db, workstreamId)).map(({ runId }) => supersededPauseEvent(runId));
+  }
+
   private windowPausesRescheduled = false;
 
   /**
@@ -2075,6 +2093,10 @@ export class CommandService {
   async continuePausedRuns(now = new Date()): Promise<number> {
     if (!this.windowPausesRescheduled) {
       this.windowPausesRescheduled = true;
+      // Pauses a later run overtook before superseding existed must not be scheduled or continued now.
+      for (const { runId, workstreamId } of await supersedePauses(this.db)) {
+        await this.store.append(workstreamId, [supersededPauseEvent(runId)], "system");
+      }
       for (const { runId, workstreamId, pause } of await rescheduleWindowPauses(this.db)) {
         await this.store.append(workstreamId, [{ type: "run.paused", payload: { runId, ...pause.payload } }], "system");
       }
@@ -2480,6 +2502,7 @@ export class CommandService {
         },
       },
     ];
+    events.push(...(await this.supersededPauseEvents(workstreamId)));
     if (routing.notice) events.push({ type: "run.progress", payload: { runId, message: routing.notice } });
     if (requiresApproval) {
       events.push(
@@ -5755,6 +5778,7 @@ export class CommandService {
     let integrated = false;
     let integrationError: string | null = null;
     let diffstat: { files: number; additions: number; deletions: number } | undefined;
+    let branchDiffstat: typeof diffstat;
     // The run's changed paths; null when there is no repository diff to judge.
     let changedPaths: string[] | null = null;
     let finalStatus: "completed" | "failed" | "cancelled" = status;
@@ -5791,6 +5815,7 @@ export class CommandService {
 
     if (forge && finalStatus === "completed") {
       diffstat = forge.diffStat;
+      branchDiffstat = forge.diffStat;
       changedPaths = forge.changedPaths;
       // Without a head the branch is not on the forge, so there is nothing a pull request could show.
       integrated = Boolean(forge.headSha);
@@ -5801,6 +5826,7 @@ export class CommandService {
         try {
           diffstat = await this.repos.diffStat(repoPath, run.base_sha ?? ws.base_branch, run.branch);
           changedPaths = await this.repos.diffNames(repoPath, run.base_sha ?? ws.base_branch, run.branch);
+          branchDiffstat = await this.repos.branchDiffStat(repoPath, String(ws.base_branch), run.branch);
         } catch {
           /* diff is advisory */
         }
@@ -5856,7 +5882,7 @@ export class CommandService {
     if (finalStatus === "completed") {
       events.push({
         type: "run.completed",
-        payload: { runId, summary: summary ?? "", diffstat, images, ...(visualEvidence ? { visualEvidence } : {}) },
+        payload: { runId, summary: summary ?? "", diffstat, branchDiffstat, images, ...(visualEvidence ? { visualEvidence } : {}) },
       });
     } else if (pause) {
       events.push({ type: "run.paused", payload: { runId, ...pause.payload } });

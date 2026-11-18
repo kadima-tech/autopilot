@@ -284,11 +284,55 @@ async fn conflict_diagnosis(worktree: &Path, conflicts: &[UnmergedPath]) -> Stri
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileChange {
+    pub path: String,
+    pub additions: u64,
+    pub deletions: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommittedChange {
     pub sha: String,
     pub subject: String,
-    pub files: Vec<String>,
+    pub files: Vec<FileChange>,
     pub parents: Vec<String>,
+}
+
+fn parse_numstat(numstat: &str) -> Vec<FileChange> {
+    let count = |field: Option<&str>| field.and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+    numstat
+        .split('\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let mut parts = line.split('\t');
+            let (additions, deletions) = (count(parts.next()), count(parts.next()));
+            FileChange { path: parts.next().unwrap_or_default().to_owned(), additions, deletions }
+        })
+        .collect()
+}
+
+async fn head_parents(worktree: &Path) -> Result<Vec<String>, CommandError> {
+    Ok(git(worktree, &["show", "-s", "--format=%P", "HEAD"]).await?.split(' ').filter(|p| !p.is_empty()).map(str::to_owned).collect())
+}
+
+/// What HEAD itself changed, per file.
+///
+/// A merge's diff against its first parent is everything the merged-in branch
+/// gained, which is not this branch's work. A merge reports only the paths it
+/// had to reconcile (those that differ from every parent), each measured
+/// against the merged-in parent.
+pub async fn head_changes(worktree: &Path, parents: &[String]) -> Result<Vec<FileChange>, CommandError> {
+    let Some(merged_in) = parents.get(1) else {
+        return Ok(parse_numstat(&git(worktree, &["show", "--numstat", "--format=", "HEAD"]).await?));
+    };
+    let reconciled = git(worktree, &["diff-tree", "--no-commit-id", "--name-only", "-r", "--cc", "HEAD"]).await?;
+    let paths: Vec<&str> = reconciled.split('\n').filter(|path| !path.is_empty()).collect();
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args = vec!["diff", "--numstat", "--no-renames", merged_in.as_str(), "HEAD", "--"];
+    args.extend(paths);
+    Ok(parse_numstat(&git(worktree, &args).await?))
 }
 
 async fn merge_head(worktree: &Path) -> String {
@@ -347,14 +391,9 @@ pub async fn commit_worktree_changes(worktree: &Path, subject: &str) -> anyhow::
     // a hook or a signing key the runtime lacks would fail a resolved run.
     git(worktree, &["-c", "commit.gpgsign=false", "commit", "--no-verify", "-m", subject]).await?;
     let sha = git(worktree, &["rev-parse", "HEAD"]).await?;
-    let parents = git(worktree, &["show", "-s", "--format=%P", "HEAD"]).await?.split(' ').filter(|p| !p.is_empty()).map(str::to_owned).collect();
+    let parents = head_parents(worktree).await?;
     let committed_subject = git(worktree, &["log", "-1", "--format=%s"]).await?;
-    let files = git(worktree, &["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD", "HEAD~1"])
-        .await?
-        .split('\n')
-        .filter(|f| !f.is_empty())
-        .map(str::to_owned)
-        .collect();
+    let files = head_changes(worktree, &parents).await?;
     Ok(Some(CommittedChange { sha, subject: committed_subject, files, parents }))
 }
 
@@ -363,19 +402,17 @@ fn cut(text: &str, max: usize) -> String {
     autopilot_contracts::js::truncate(text, max)
 }
 
-/// Emit `file.changed` for every file in HEAD's numstat.
-pub async fn emit_head_numstat(ctx: &AdapterContext) -> anyhow::Result<usize> {
-    let numstat = git(&ctx.worktree, &["show", "--numstat", "--format=", "HEAD"]).await?;
-    let mut count = 0;
-    for line in numstat.split('\n').filter(|line| !line.is_empty()) {
-        let mut parts = line.split('\t');
-        let additions = parts.next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
-        let deletions = parts.next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
-        let file = parts.next().unwrap_or_default();
-        ctx.emit("file.changed", json!({ "path": file, "additions": additions, "deletions": deletions }));
-        count += 1;
+fn emit_file_changes(ctx: &AdapterContext, files: &[FileChange]) {
+    for file in files {
+        ctx.emit("file.changed", json!({ "path": file.path, "additions": file.additions, "deletions": file.deletions }));
     }
-    Ok(count)
+}
+
+/// Emit `file.changed` for every file HEAD changed.
+pub async fn emit_head_numstat(ctx: &AdapterContext) -> anyhow::Result<usize> {
+    let files = head_changes(&ctx.worktree, &head_parents(&ctx.worktree).await?).await?;
+    emit_file_changes(ctx, &files);
+    Ok(files.len())
 }
 
 /// Commit whatever the harness produced, and report it as events.
@@ -401,7 +438,7 @@ pub async fn finalize_run(ctx: &AdapterContext, last_text: &str, tool_calls: usi
         return Ok(AdapterResult { summary: if summary.is_empty() { fallback_summary.to_owned() } else { summary }, reply: None });
     };
 
-    emit_head_numstat(ctx).await?;
+    emit_file_changes(ctx, &committed.files);
     ctx.emit(
         "git.commit",
         json!({ "sha": committed.sha, "subject": committed.subject, "branch": ctx.branch, "parents": committed.parents }),
@@ -436,6 +473,95 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].path, "a.txt");
         assert_eq!(entries[1], UnmergedPath { path: "b.txt".into(), base: Some("aaa".into()), ours: Some("bbb".into()), theirs: Some("ccc".into()) });
+    }
+
+    fn write(dir: &Path, file: &str, contents: &str) {
+        std::fs::write(dir.join(file), contents).unwrap();
+    }
+
+    async fn commit(dir: &Path, subject: &str) -> CommittedChange {
+        commit_worktree_changes(dir, subject).await.unwrap().unwrap()
+    }
+
+    fn change(path: &str, additions: u64, deletions: u64) -> FileChange {
+        FileChange { path: path.to_owned(), additions, deletions }
+    }
+
+    async fn repo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q", "-b", "main"]).await.unwrap();
+        write(dir.path(), "shared.txt", "a\nb\nc\n");
+        commit(dir.path(), "base").await;
+        dir
+    }
+
+    /// `ws` adds a file (and, when `conflicting`, edits the shared line); `main` then gains three files and its own edit to that line.
+    async fn diverged(conflicting: bool) -> tempfile::TempDir {
+        let dir = repo().await;
+        let at = dir.path();
+        git(at, &["checkout", "-q", "-b", "ws"]).await.unwrap();
+        if conflicting {
+            write(at, "shared.txt", "a\nws\nc\n");
+        }
+        write(at, "ws.txt", "mine\n");
+        commit(at, "ws work").await;
+        git(at, &["checkout", "-q", "main"]).await.unwrap();
+        write(at, "shared.txt", "a\nmain\nc\n");
+        for file in ["one.txt", "two.txt", "three.txt"] {
+            write(at, file, "theirs\n");
+        }
+        commit(at, "main work").await;
+        git(at, &["checkout", "-q", "ws"]).await.unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn a_normal_commit_reports_its_own_numstat() {
+        let dir = repo().await;
+        write(dir.path(), "shared.txt", "a\nb\nc\nd\n");
+        write(dir.path(), "new.txt", "one\ntwo\n");
+        let committed = commit(dir.path(), "change").await;
+        assert_eq!(committed.parents.len(), 1);
+        assert_eq!(committed.files, vec![change("new.txt", 2, 0), change("shared.txt", 1, 0)]);
+    }
+
+    #[tokio::test]
+    async fn a_merge_commit_reports_only_the_paths_it_resolved() {
+        let dir = diverged(true).await;
+        let at = dir.path();
+        assert!(git(at, &["merge", "main"]).await.is_err(), "the merge conflicts");
+        write(at, "shared.txt", "a\nboth\nc\n");
+        let committed = commit(at, "Merge main into ws").await;
+        assert_eq!(committed.parents.len(), 2);
+        assert_eq!(committed.files, vec![change("shared.txt", 1, 1)]);
+    }
+
+    #[tokio::test]
+    async fn a_merge_without_conflicts_reports_no_files() {
+        let dir = diverged(false).await;
+        let at = dir.path();
+        git(at, &["merge", "-q", "--no-ff", "--no-commit", "main"]).await.unwrap();
+        let committed = commit(at, "Merge main into ws").await;
+        assert_eq!(committed.parents.len(), 2);
+        assert_eq!(committed.files, Vec::new());
+    }
+
+    #[tokio::test]
+    async fn an_octopus_merge_is_measured_without_failing() {
+        let dir = repo().await;
+        let at = dir.path();
+        for branch in ["left", "right"] {
+            git(at, &["checkout", "-q", "-b", branch, "main"]).await.unwrap();
+            write(at, &format!("{branch}.txt"), "x\n");
+            commit(at, branch).await;
+        }
+        git(at, &["checkout", "-q", "main"]).await.unwrap();
+        write(at, "main.txt", "x\n");
+        commit(at, "main work").await;
+        git(at, &["merge", "-q", "--no-commit", "left", "right"]).await.unwrap();
+        let committed = commit(at, "Merge left and right").await;
+        assert_eq!(committed.parents.len(), 3);
+        assert_eq!(committed.files, Vec::new());
     }
 
     #[test]

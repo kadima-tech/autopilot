@@ -721,6 +721,8 @@ export const EventPayloads = {
     runId: Id,
     summary: z.string().default(""),
     diffstat: diffstat.optional(),
+    /** What the whole branch changed against its base when the run finished. */
+    branchDiffstat: diffstat.optional(),
     /** Screenshots the run published, shown as the task's visual output. */
     images: z.array(ImageOutput).default([]),
     /**

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CommandService } from "./commands";
+import { SUPERSEDED_PAUSE_REASON } from "./run-pause";
 import { MAX_AUTO_CONTINUES, RESET_GRACE_MS } from "./usage-limit";
 import { EventStore } from "./store";
 import { openMemoryDb } from "../db/testing";
@@ -205,4 +206,50 @@ test("a window pause left waiting for a manual resume is scheduled once, when it
     assert.equal((await left.run("run_1"))!.paused_until, null, name);
     assert.equal((await left.events("run.paused")).length, 1, name);
   }
+});
+
+test("a run started on the workstream supersedes its paused run, which is then never continued or resumed", async (t) => {
+  const f = await fixture(t);
+  await f.commands.completeRun("run_1", "failed", "", `${LIMIT}, resets ${new Date(Date.now() + 3_600_000).toISOString()}`);
+  assert.equal((await f.run("run_1"))!.status, "paused");
+  await f.db.rows(`update runs set created_at = now() - interval '1 minute', profile_id = null, adapter = 'scripted', model = 'scripted/deterministic' where id = 'run_1'`);
+
+  const sent = await f.commands.messageWorkstream("ws_1", "Carry on from here", [], "user");
+  assert.equal(sent.ok, true, JSON.stringify(sent));
+  const superseded = (await f.run("run_1"))!;
+  assert.equal(superseded.status, "cancelled");
+  assert.equal(superseded.paused_until, null);
+  assert.deepEqual(await f.events("run.cancelled"), [{ runId: "run_1", reason: SUPERSEDED_PAUSE_REASON }]);
+  assert.equal((await f.events("run.paused")).length, 1, "the pause stays in the log");
+
+  assert.equal(await f.commands.continuePausedRuns(later(2)), 0);
+  assert.equal((await f.events("run.continued")).length, 0);
+  const resumed = await f.commands.execute({ type: "task.retry", payload: { runId: "run_1" } } as any, "user");
+  assert.equal(resumed.ok, false);
+  assert.match(String((resumed as { error?: string }).error), /superseded by a later run/);
+  assert.equal((await f.db.rows(`select id from runs`)).length, 2);
+
+  const workstream = await f.db.one<Row>(`select status from workstreams where id = 'ws_1'`);
+  assert.equal(workstream!.status, "queued");
+  assert.equal((await f.db.rows(`select id from attention_items where workstream_id = 'ws_1'`)).length, 0);
+});
+
+test("a pause overtaken before superseding existed is closed at the first sweep instead of rescheduled", async (t) => {
+  const f = await fixture(t);
+  const past = new Date(Date.now() - 3_600_000).toISOString();
+  await f.db.rows(`update runs set status = 'paused', created_at = now() - interval '1 hour' where id = 'run_1'`);
+  const payload = { runId: "run_1", reason: `Paused on the 5-hour limit. ${OLD_REASON}`, limit: "5-hour limit", resetsAt: past, resumeAt: null, autoContinue: false, continues: 0, maxContinues: MAX_AUTO_CONTINUES };
+  await f.db.rows(`insert into events (workstream_id, run_id, type, payload) values ('ws_1','run_1','run.paused',$1::jsonb)`, [JSON.stringify(payload)]);
+  await f.db.exec(`
+    insert into tasks (id, workstream_id, title, objective, risk, status, requires_approval)
+      values ('work_2','ws_1','Follow-up','Follow-up','low','done',false);
+    insert into runs (id, task_id, workstream_id, attempt, status, adapter, model)
+      values ('run_2','work_2','ws_1',1,'completed','claude','m');
+  `);
+
+  assert.equal(await f.commands.continuePausedRuns(later(2)), 0);
+  assert.equal((await f.run("run_1"))!.status, "cancelled");
+  assert.equal((await f.events("run.paused")).length, 1, "not rescheduled");
+  assert.deepEqual(await f.events("run.cancelled"), [{ runId: "run_1", reason: SUPERSEDED_PAUSE_REASON }]);
+  assert.equal((await f.db.rows(`select id from runs`)).length, 2);
 });

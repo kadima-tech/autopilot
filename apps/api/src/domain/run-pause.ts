@@ -1,4 +1,4 @@
-import { PlanningSettingsSchema } from "@autopilot/contracts";
+import { PlanningSettingsSchema, type EventInput } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { billedToApiCredits } from "./credential-broker";
 import {
@@ -99,6 +99,45 @@ export function pauseOutcome(facts: PauseFacts): RunPause {
   };
 }
 
+// A continued run keeps the status 'paused'; its continuation is a later attempt of the same task.
+const NOT_CONTINUED = `not exists (select 1 from runs n where n.task_id = r.task_id and n.attempt > r.attempt)`;
+
+/** Why a paused run was closed when another run of its workstream took the work over. */
+export const SUPERSEDED_PAUSE_REASON = "Superseded by a later run on this workstream.";
+
+/**
+ * Close the paused runs that a later run of their workstream took over, in
+ * one workstream or in all of them, and return them.
+ *
+ * Continuing such a run would do again what the later run already picked up,
+ * so it is cancelled; the caller records why.
+ */
+export async function supersedePauses(db: Db, workstreamId: string | null = null): Promise<Array<{ runId: string; workstreamId: string }>> {
+  const closed = await db.rows<Row>(
+    `update runs r set status = 'cancelled', paused_until = null
+      where r.status = 'paused' and ($1::text is null or r.workstream_id = $1)
+        and ${NOT_CONTINUED}
+        and exists (select 1 from runs n where n.workstream_id = r.workstream_id and n.created_at > r.created_at)
+      returning r.id, r.workstream_id`,
+    [workstreamId],
+  );
+  return closed.map((run) => ({ runId: String(run.id), workstreamId: String(run.workstream_id) }));
+}
+
+export const supersededPauseEvent = (runId: string): EventInput => ({
+  type: "run.cancelled",
+  payload: { runId, reason: SUPERSEDED_PAUSE_REASON },
+});
+
+/** Whether a run is a pause that `supersedePauses` closed. */
+export async function pauseWasSuperseded(db: Db, runId: string): Promise<boolean> {
+  const closed = await db.one<Row>(
+    `select 1 as found from events where run_id = $1 and type = 'run.cancelled' and payload->>'reason' = $2 limit 1`,
+    [runId, SUPERSEDED_PAUSE_REASON],
+  );
+  return Boolean(closed);
+}
+
 // Pauses recorded before a window counted as evidence end with this sentence and were never scheduled.
 const UNSCHEDULED_WINDOW_HOLD = "This run is billed to API credits, so it waits for you to resume it.";
 
@@ -116,7 +155,7 @@ export async function rescheduleWindowPauses(db: Db): Promise<Array<{ runId: str
             (select e.payload from events e where e.run_id = r.id and e.type = 'run.paused' order by e.seq desc limit 1) as pause
        from runs r join workstreams w on w.id = r.workstream_id
       where r.status = 'paused' and r.paused_until is null
-        and not exists (select 1 from runs n where n.task_id = r.task_id and n.attempt > r.attempt)`,
+        and ${NOT_CONTINUED}`,
   );
   const rescheduled = [];
   for (const run of waiting) {
