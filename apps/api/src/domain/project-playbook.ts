@@ -64,3 +64,39 @@ export function playbookPrompt(playbook: ProjectPlaybook): string {
   const lines = LABELS.filter(([key]) => playbook[key]).map(([key, label]) => `### ${label}\n${playbook[key]}`);
   return lines.length ? `\nProject playbook (how to work in this project; follow its rules):\n${lines.join("\n\n")}` : "";
 }
+
+/** What a reviewer can run from the playbook, and the playbook field each reads. */
+export const VERIFY_ACTIONS = ["test", "run", "fake", "real", "capture"] as const;
+export type VerifyAction = (typeof VERIFY_ACTIONS)[number];
+
+const VERIFY_FIELD: Record<VerifyAction, keyof ProjectPlaybook> = {
+  test: "test",
+  run: "run",
+  fake: "runFake",
+  real: "runReal",
+  capture: "capture",
+};
+
+const VERIFY_NAME: Record<VerifyAction, string> = {
+  test: "run the tests",
+  run: "run the app",
+  fake: "run the app with fake data",
+  real: "run the app with real data",
+  capture: "take a screenshot",
+};
+
+/** The command a playbook gives for an action, or why it has none. */
+export function verifyCommand(
+  playbook: ProjectPlaybook,
+  action: VerifyAction,
+): { ok: true; command: string } | { ok: false; error: string } {
+  const command = playbook[VERIFY_FIELD[action]];
+  return command
+    ? { ok: true, command }
+    : { ok: false, error: `This project's playbook has no command to ${VERIFY_NAME[action]}. Add \`${VERIFY_FIELD[action]}\` to the project's playbook.` };
+}
+
+/** The operations a playbook offers, so a screen shows only the buttons that can run. */
+export function availableVerifyActions(playbook: ProjectPlaybook): VerifyAction[] {
+  return VERIFY_ACTIONS.filter((action) => Boolean(playbook[VERIFY_FIELD[action]]));
+}

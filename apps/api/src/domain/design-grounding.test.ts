@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { playbookPrompt, projectPlaybook } from "./project-playbook";
 import test from "node:test";
-import { DesignArtifactSchema, type DesignArtifact, type DesignGrounding } from "@autopilot/contracts";
+import { splitCommandLine, DesignArtifactSchema, type DesignArtifact, type DesignGrounding } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { CommandService } from "./commands";
 import {
@@ -12,7 +12,6 @@ import {
   discoverComponentFiles,
   discoverTokenSource,
   createDesignGroundingCollector,
-  splitCommandLine,
   deliverDesignGrounding,
   ensureDesignGrounding,
   requestedGroundingScreens,

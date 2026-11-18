@@ -110,6 +110,11 @@ function workstreamPath(config: GitTransportConfig, workstreamId: string): strin
   return path.join(config.dataDir, "worktrees", segment(workstreamId));
 }
 
+/** Where this runtime keeps a workstream's checkout. */
+export function workstreamHome(config: GitTransportConfig, workstreamId: string): string {
+  return path.join(workstreamPath(config, workstreamId), "home");
+}
+
 /** Environment for a fetch from the forge: its credential, and never an interactive prompt. */
 function forgeFetchEnv(access: ForgeGitAccess | null | undefined): Record<string, string> {
   return {

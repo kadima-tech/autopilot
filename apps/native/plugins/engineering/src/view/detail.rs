@@ -682,6 +682,14 @@ impl EngineeringScreen {
             (None, Tab::Activity) => detail.chat.clone().into_any_element(),
             (None, Tab::Changes) => self.render_changes(detail),
             (None, Tab::Memory) => self.render_memory(detail),
+            (None, Tab::Verify) => {
+                let project = self.app.project(&ws.project_id).cloned();
+                self.verify
+                    .update(cx, |panel, _| panel.show(&ws.id, project.as_ref()));
+                screen::tab_body("verify-tab")
+                    .child(self.verify.clone())
+                    .into_any_element()
+            }
         };
         div()
             .flex_1()

@@ -1793,6 +1793,25 @@ impl ApiClient {
         )
     }
 
+    /// Run a playbook operation in a workstream's checkout (`workstream.verify`).
+    /// The tests may run for minutes, so this waits as long as the control
+    /// plane does (15 minutes).
+    pub fn verify_workstream(
+        &self,
+        workstream_id: &str,
+        action: crate::verify::VerifyAction,
+        route: Option<&str>,
+    ) -> ApiResult<CommandResponse> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(16 * 60))
+            .build();
+        self.command_on(
+            &agent,
+            "workstream.verify",
+            crate::verify::payload(workstream_id, action, route),
+        )
+    }
+
     /// Register this native install as a client device. Idempotent by key.
     pub fn register_client_device(
         &self,

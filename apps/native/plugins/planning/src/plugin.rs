@@ -71,6 +71,10 @@ fn sync(screen: &mut PlanningScreen, app: &Workspace, cx: &mut Context<PlanningS
     screen.sync_other_tabs(&app.config, cx);
     screen.set_projects(projects, app.scope.project_id().map(str::to_owned), cx);
     screen.set_workstreams(app.workstreams.clone(), cx);
+    screen.set_project_record(
+        app.scope.project_id().and_then(|id| app.project(id)).cloned(),
+        cx,
+    );
 }
 
 struct PlanningView {

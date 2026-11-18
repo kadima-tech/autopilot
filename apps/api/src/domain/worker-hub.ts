@@ -100,7 +100,16 @@ function preserveLastKnownCatalogs(previous: unknown, next: unknown): Record<str
   return { ...incoming, harnesses };
 }
 
-type RuntimeRequestResult = { ok: boolean; detail: string };
+type RuntimeRequestResult = {
+  ok: boolean;
+  detail: string;
+  /** What a `workspace.exec` printed, and the PNG a capture wrote. */
+  output?: string;
+  screenshot?: { name: string; mimeType: string; data: string };
+};
+
+/** How long a playbook command may run before the request gives up; the worker kills it first. */
+export const WORKSPACE_EXEC_TIMEOUT_MS = 15 * 60 * 1000;
 
 /** A request sent to one runtime, waiting for its `*.result` message. */
 interface RuntimeRequestWaiter {
@@ -382,6 +391,42 @@ export class WorkerHub {
   }
 
   /**
+   * Run one playbook command in a workstream's checkout on the runtime that
+   * holds it (the one that ran the workstream last, else any online runtime).
+   *
+   * A runtime that fetches its own checkout (`git` transport) resolves the
+   * path itself; a shared data directory is addressed by `workspace`.
+   */
+  execInWorkspace(input: {
+    runtimeId?: string | null;
+    workstreamId: string;
+    action: "test" | "run" | "fake" | "real" | "capture";
+    command: string;
+    workspace?: string;
+    route?: string;
+  }): Promise<RuntimeRequestResult> {
+    const target = input.runtimeId ? this.sockets.get(input.runtimeId) : undefined;
+    const shared = target ? target.mode !== "git" : true;
+    return this.requestRuntime({
+      runtimeId: target && target.ws.readyState === WebSocket.OPEN ? input.runtimeId! : undefined,
+      doing: `running the ${input.action} command`,
+      nobody: "No runtime is online, so there is no checkout to run this in.",
+      timeoutMs: WORKSPACE_EXEC_TIMEOUT_MS,
+      timeoutDetail: "The runtime did not finish the command within 15 minutes.",
+      message: (requestId) => ({
+        type: "workspace.exec",
+        requestId,
+        workstreamId: input.workstreamId,
+        action: input.action,
+        command: input.command,
+        detached: input.action !== "test" && input.action !== "capture",
+        ...(shared && input.workspace ? { workspace: input.workspace } : {}),
+        ...(input.route ? { route: input.route } : {}),
+      }),
+    });
+  }
+
+  /**
    * Send one request to a runtime and wait for its result message.
    *
    * Without a runtime id the local runtime is preferred, because that is the
@@ -606,6 +651,18 @@ export class WorkerHub {
             this.store.bus.emit("message", { kind: "runtime" });
           }
           pending.resolve({ ok: Boolean(msg.ok), detail: String(msg.detail ?? "") });
+          return;
+        }
+
+        if (msg.type === "workspace.exec.result") {
+          const pending = this.takeRuntimeRequest(msg.requestId, runtimeId);
+          if (!pending) return;
+          pending.resolve({
+            ok: Boolean(msg.ok),
+            detail: String(msg.detail ?? ""),
+            ...(typeof msg.output === "string" ? { output: msg.output } : {}),
+            ...(msg.screenshot ? { screenshot: msg.screenshot } : {}),
+          });
           return;
         }
 

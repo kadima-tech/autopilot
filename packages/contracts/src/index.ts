@@ -1023,6 +1023,16 @@ export const CommandPayloads = {
     autoApprove: z.boolean().optional(),
   }),
   "workstream.integrate": z.object({ workstreamId: Id }),
+  /**
+   * Run one of the project's playbook operations in a workstream's checkout, so
+   * a reviewer can run the tests, start the app (`fake` or `real` data) or take
+   * a screenshot before approving. `route` names the screen for `capture`.
+   */
+  "workstream.verify": z.object({
+    workstreamId: Id,
+    action: z.enum(["test", "run", "fake", "real", "capture"]),
+    route: z.string().trim().max(200).optional(),
+  }),
   /** Mark a draft pull/merge request ready for review. */
   "workstream.markReady": z.object({ workstreamId: Id }),
   /** Start a follow-up run that brings the latest base in and resolves conflicts. */
@@ -3556,6 +3566,17 @@ export type WorkerToControl =
     }
   | WorkerHello
   | { type: "workspace.probe"; installId: string | null }
+  | {
+      type: "workspace.exec.result";
+      requestId: string;
+      ok: boolean;
+      /** The exit status line, or why the command could not run. */
+      detail: string;
+      /** The tail of the command's output. */
+      output?: string;
+      /** The PNG a `capture` wrote. */
+      screenshot?: { name: string; mimeType: string; data: string };
+    }
   | { type: "heartbeat"; runId: string; leaseId: string; epoch: number }
   | {
       type: "sandbox.install.result";
@@ -3787,6 +3808,23 @@ export type ControlToWorker =
       type: "workspaces.release";
       workstreamIds: string[];
     }
+  | {
+      /**
+       * Run one playbook command in a workstream's checkout and report back with
+       * `workspace.exec.result`. `workspace` is the checkout's path when the
+       * control plane knows it (a shared data directory); a `git` runtime
+       * resolves its own worktree when it is absent.
+       */
+      type: "workspace.exec";
+      requestId: string;
+      workstreamId: string;
+      action: "test" | "run" | "fake" | "real" | "capture";
+      command: string;
+      workspace?: string;
+      route?: string;
+      /** `run`, `fake` and `real` start the app and return; the others wait for the exit. */
+      detached: boolean;
+    }
   | { type: "error"; message: string };
 
 export * from "./planning";
@@ -3807,6 +3845,7 @@ export * from "./chat";
 export * from "./pm-reports";
 export * from "./visual-evidence";
 export * from "./worker-protocol";
+export * from "./command-line";
 export * from "./git-access";
 export * from "./runtime-identity";
 export * from "./tools";

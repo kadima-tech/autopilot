@@ -79,3 +79,21 @@ to their Markdown body. Harness bodies are preserved verbatim; their structured
 5. Confirm the artifact body and `currentState.provenance` cite the same commit.
 6. Pick a direction whose `impact.add` is non-empty; the canvas must show its
    `whyExistingInsufficient` text before G3 is available.
+
+## The project playbook beyond design
+
+`configuration.playbook` (`toolchains`, `run`, `runFake`, `runReal`, `test`,
+`capture`, `rules`) is the project's own instructions. Besides design passes,
+every engineering run receives it in its prompt, and a reviewer can run it
+before approving work:
+
+- `workstream.verify` (`action`: `test`, `run`, `fake`, `real`, `capture`;
+  `route` for a capture) sends a `workspace.exec` to the runtime that ran the
+  workstream. The runtime runs the playbook command, without a shell, in that
+  workstream's checkout. A test or capture waits and answers with the exit
+  status, the output tail and (capture) the PNG; a run starts the app and
+  returns. The PNG is stored as the latest run's published image, so it shows
+  on the ticket with the run's other screenshots.
+- The native Engineering view has a **Check** tab and the ticket page a
+  **Check this work** section; both show only the operations the playbook has a
+  command for, and say so when it has none.

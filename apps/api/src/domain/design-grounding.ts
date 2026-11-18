@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import WebSocket from "ws";
-import { DesignGroundingSchema } from "@autopilot/contracts";
+import { DesignGroundingSchema, fillCommandPlaceholders, splitCommandLine } from "@autopilot/contracts";
 import type {
   DesignArtifact,
   DesignContext,
@@ -1404,11 +1404,6 @@ export function createChromeScreenshotCapture(): DesignGroundingScreenCapture | 
 }
 
 
-/** Split a command line into arguments, honouring single and double quotes. No shell is involved. */
-export function splitCommandLine(line: string): string[] {
-  return [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((match) => match[1] ?? match[2] ?? match[3] ?? "");
-}
-
 /**
  * Screenshot any product by running an operator-configured command.
  *
@@ -1425,9 +1420,7 @@ export function createCommandScreenshotCapture(commandLine: string, cwd?: string
     needsUrl: false,
     describe: () => `Command (${argv[0]})`,
     async capture(input) {
-      const fill = (arg: string) =>
-        arg.replaceAll("{out}", input.outFile).replaceAll("{route}", input.url).replaceAll("{url}", input.url);
-      const [bin, ...args] = argv.map(fill);
+      const [bin, ...args] = fillCommandPlaceholders(argv, { out: input.outFile, route: input.url, url: input.url });
       await new Promise<void>((resolve, reject) => {
         const child = spawn(bin!, args, { cwd, stdio: ["ignore", "ignore", "pipe"] });
         let stderr = "";

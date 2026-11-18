@@ -75,6 +75,13 @@
           "handles": []
         },
         {
+          "id": "verify",
+          "kind": "tab",
+          "title": "Check",
+          "slot": "autopilot.engineering/detail",
+          "handles": []
+        },
+        {
           "id": "all-work",
           "kind": "command",
           "title": "All Work",

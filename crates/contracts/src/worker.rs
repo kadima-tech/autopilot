@@ -232,6 +232,8 @@ pub enum WorkerToControl {
     HarnessInstallResult(HarnessInstallResult),
     #[serde(rename = "models.refresh.result")]
     ModelsRefreshResult(ModelsRefreshResult),
+    #[serde(rename = "workspace.exec.result")]
+    WorkspaceExecResult(WorkspaceExecResult),
 }
 
 /// The encrypted material an approved runtime receives on connect and when the
@@ -382,6 +384,39 @@ pub struct WorkspacesRelease {
     pub workstream_ids: Vec<String>,
 }
 
+/// Run one playbook command in a workstream's checkout; answered by `workspace.exec.result`.
+#[view]
+pub struct WorkspaceExec {
+    pub request_id: String,
+    pub workstream_id: String,
+    pub action: String,
+    pub command: String,
+    #[contract(optional)]
+    pub workspace: Option<String>,
+    #[contract(optional)]
+    pub route: Option<String>,
+    pub detached: bool,
+}
+
+/// The PNG a `capture` wrote.
+#[view]
+pub struct ExecScreenshot {
+    pub name: String,
+    pub mime_type: String,
+    pub data: String,
+}
+
+#[view]
+pub struct WorkspaceExecResult {
+    pub request_id: String,
+    pub ok: bool,
+    pub detail: String,
+    #[contract(optional)]
+    pub output: Option<String>,
+    #[contract(optional)]
+    pub screenshot: Option<ExecScreenshot>,
+}
+
 #[view]
 pub struct ErrorMessage {
     pub message: String,
@@ -416,6 +451,8 @@ pub enum ControlToWorker {
     Cancel(CancelRequest),
     #[serde(rename = "workspaces.release")]
     WorkspacesRelease(WorkspacesRelease),
+    #[serde(rename = "workspace.exec")]
+    WorkspaceExec(WorkspaceExec),
     #[serde(rename = "error")]
     Error(ErrorMessage),
 }
