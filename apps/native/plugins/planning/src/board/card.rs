@@ -7,7 +7,7 @@ use crate::PlanningScreen;
 use autopilot_kit::cards::hint;
 use autopilot_shared::design::{column_status, ProjectTask, TaskAssignee};
 use autopilot_shared::planning::board::{
-    assign_payload, assignee_initials, assignee_title, blocked_label, ignorable, ignore_payload,
+    assign_payload, assignee_initials, assignee_title, blocked_label, design_skipped_label, ignorable, ignore_payload,
     move_status, move_status_title, step, tracker_label, BoardViewer, DropPosition, TaskMove,
 };
 use autopilot_shared::present::workstream_tone;
@@ -126,6 +126,7 @@ impl PlanningScreen {
             .filter(|(target, _, _)| drag_active && *target == id && !dragging)
             .map(|(_, _, position)| *position);
         let blocked = blocked_label(task);
+        let skipped = design_skipped_label(task);
         let can_ignore = ignorable(task);
         let ignored = can_ignore && task.ignored;
         let owner_open = self
@@ -425,6 +426,23 @@ impl PlanningScreen {
                         .text_color(color(base.amber))
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
                         .child(div().text_color(color(base.dim)).child(detail)),
+                )
+            })
+            .when_some(skipped, |el, (label, detail)| {
+                el.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .px(px(6.))
+                        .py(px(4.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_dashed()
+                        .border_color(color(base.line))
+                        .text_size(px(10.))
+                        .text_color(color(base.dim))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
+                        .child(div().child(detail)),
                 )
             })
             .when(ignored, |el| {

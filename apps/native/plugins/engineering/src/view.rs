@@ -20,6 +20,7 @@ use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::{Host, ViewContext, Workspace};
 use autopilot_shared::api::{ApiClient, Workstream};
+use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::layout::contribution_ref;
 use autopilot_shared::present;
 use autopilot_shared::view_state::EngineeringState;
@@ -40,6 +41,7 @@ const CHAT_SLOT: &str = "chat";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Activity,
+    Task,
     Changes,
     Memory,
     /// Run the tests, run the app and take a screenshot from the playbook.
@@ -47,11 +49,18 @@ enum Tab {
 }
 
 impl Tab {
-    const ALL: [Tab; 4] = [Tab::Activity, Tab::Changes, Tab::Memory, Tab::Verify];
+    const ALL: [Tab; 5] = [
+        Tab::Activity,
+        Tab::Task,
+        Tab::Changes,
+        Tab::Memory,
+        Tab::Verify,
+    ];
 
     fn key(self) -> &'static str {
         match self {
             Tab::Activity => "activity",
+            Tab::Task => "task",
             Tab::Changes => "changes",
             Tab::Memory => "memory",
             Tab::Verify => "verify",
@@ -61,6 +70,7 @@ impl Tab {
     fn label(self) -> &'static str {
         match self {
             Tab::Activity => "Activity",
+            Tab::Task => "Task",
             Tab::Changes => "Changes",
             Tab::Memory => "Memory",
             Tab::Verify => "Check",
@@ -95,6 +105,11 @@ pub struct EngineeringScreen {
     /// The window's focus, taken back after a row click or a closed dialog.
     focus: FocusHandle,
     diff_scroll: UniformListScrollHandle,
+    /// The Task tab's images open here, over the whole view.
+    viewer: Option<(Vec<AttachmentRef>, usize)>,
+    viewer_focus: FocusHandle,
+    focus_viewer: bool,
+    return_focus: Option<FocusHandle>,
     fork: Option<(Entity<ForkDialog>, Subscription)>,
     /// The tabs other plugins contribute to the detail.
     others: OtherTabs,
@@ -140,6 +155,10 @@ impl EngineeringScreen {
                 .unwrap_or(Tab::Activity),
             focus: context.focus,
             diff_scroll: UniformListScrollHandle::new(),
+            viewer: None,
+            viewer_focus: cx.focus_handle(),
+            focus_viewer: false,
+            return_focus: None,
             fork: None,
             _workspace: workspace,
         };
@@ -180,7 +199,8 @@ impl EngineeringScreen {
 }
 
 impl Render for EngineeringScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewer = self.render_viewer(window, cx);
         div()
             .flex_1()
             .min_h_0()
@@ -188,5 +208,6 @@ impl Render for EngineeringScreen {
             .child(self.render_sidebar(cx))
             .child(self.render_detail(cx))
             .children(self.fork.as_ref().map(|(dialog, _)| dialog.clone()))
+            .children(viewer)
     }
 }

@@ -425,6 +425,46 @@ pub fn blocked_label(task: &ProjectTask) -> Option<(String, String)> {
     Some((format!("Blocked by {}", block.design_task_title), detail))
 }
 
+pub const SKIP_DESIGN_REASON_REQUIRED: &str = "Say why the design pass is being skipped.";
+pub const SKIP_DESIGN_FAILED: &str = "Could not skip the design pass.";
+pub const REENABLE_DESIGN_FAILED: &str = "Could not re-enable the design pass.";
+
+/// `projectTask.skipDesign`: a skip needs a reason, so a blank one is refused
+/// here with the same wording the server uses.
+pub fn skip_design_payload(task_id: &str, reason: &str) -> Result<Value, &'static str> {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err(SKIP_DESIGN_REASON_REQUIRED);
+    }
+    Ok(json!({ "taskId": task_id, "reason": reason }))
+}
+
+/// `projectTask.reenableDesign`.
+pub fn reenable_design_payload(task_id: &str) -> Value {
+    json!({ "taskId": task_id })
+}
+
+/// Whether a human can skip this ticket's design gate: only while it blocks.
+pub fn can_skip_design(task: &ProjectTask) -> bool {
+    task.design_block.is_some()
+}
+
+/// A skipped gate, as a headline and who skipped it with why. It is a skip,
+/// never worded as an approval.
+pub fn design_skipped_label(task: &ProjectTask) -> Option<(String, String)> {
+    let skip = task.design_skip.as_ref()?;
+    let day = skip.skipped_at.get(..10).unwrap_or(&skip.skipped_at);
+    let by = if skip.skipped_by.is_empty() {
+        String::new()
+    } else {
+        format!(" by {}", skip.skipped_by)
+    };
+    Some((
+        "Design skipped".to_owned(),
+        format!("Skipped{by} on {day}: {}", skip.reason),
+    ))
+}
+
 /// `sourceLabel`: the tracker and ticket key, whatever drives delivery.
 pub fn tracker_label(task: &ProjectTask) -> String {
     let provider = match task.external_source.as_deref() {
@@ -1094,5 +1134,34 @@ mod tests {
             move_error("unreachable", true),
             "Could not save the move. The board was restored."
         );
+    }
+
+    #[test]
+    fn skipping_design_needs_a_reason_and_is_worded_as_a_skip() {
+        assert_eq!(
+            skip_design_payload("t1", "  "),
+            Err(SKIP_DESIGN_REASON_REQUIRED)
+        );
+        assert_eq!(
+            skip_design_payload("t1", " Copy only ").unwrap(),
+            json!({ "taskId": "t1", "reason": "Copy only" })
+        );
+        assert_eq!(reenable_design_payload("t1"), json!({ "taskId": "t1" }));
+
+        let mut t = task("t1", "planned", 0.0);
+        assert!(!can_skip_design(&t));
+        assert!(design_skipped_label(&t).is_none());
+        t.design_block = Some(TaskDesignBlock::default());
+        assert!(can_skip_design(&t));
+        t.design_block = None;
+        t.design_skip = Some(crate::design::TaskDesignSkip {
+            reason: "Copy only".into(),
+            skipped_by: "Ada".into(),
+            skipped_at: "2026-11-18T10:00:00.000Z".into(),
+        });
+        assert!(!can_skip_design(&t));
+        let (title, detail) = design_skipped_label(&t).unwrap();
+        assert_eq!(title, "Design skipped");
+        assert_eq!(detail, "Skipped by Ada on 2026-11-18: Copy only");
     }
 }

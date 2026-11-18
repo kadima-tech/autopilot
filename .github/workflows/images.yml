@@ -22,10 +22,13 @@ concurrency:
   group: images-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Every job runs on the repository variable CI_RUNNER (the Blacksmith runner,
+# e.g. blacksmith-2vcpu-ubuntu-2404), as in our other repositories. Unset falls
+# back to GitHub's ubuntu-latest, so deleting the variable is the way back.
 jobs:
   # Typecheck plus the small suites; the API suite runs beside it in shards.
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -44,7 +47,7 @@ jobs:
   # TypeScript side fails `check` when a fixture is stale; this side fails when
   # the Rust no longer answers the same.
   contracts-rust:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -57,7 +60,7 @@ jobs:
   # The API suite is most of the test time; Node's own sharding splits its
   # files across runners.
   api-tests:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -76,7 +79,7 @@ jobs:
           TEST_SHARD: ${{ matrix.shard }}
 
   smoke:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -115,7 +118,7 @@ jobs:
   publish:
     if: github.event_name != 'pull_request'
     needs: [check, api-tests, smoke]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # Publishes run one at a time per ref; a newer commit's publish replaces a
     # waiting older one, so `latest` always ends on the newest commit.
     concurrency:

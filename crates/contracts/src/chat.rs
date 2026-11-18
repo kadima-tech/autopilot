@@ -970,6 +970,8 @@ fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEn
         }
         "run.failed" => run_status(row, "failed", ("error", json!(s(p.get("error"))))),
         "run.stalled" => run_status(row, "stalled", ("reason", json!(s(p.get("reason"))))),
+        "run.paused" => run_status(row, "paused", ("reason", json!(s(p.get("reason"))))),
+        "run.continued" => run_status(row, "continued", ("reason", json!(s(p.get("reason"))))),
         "run.cancelled" => run_status(row, "cancelled", ("reason", json!(s(p.get("reason"))))),
         "approval.requested" | "approval.resolved" => widget_entry(row, ChatRole::System, WidgetKind::Approval, payload_value(row), None),
         "change.requested" | "change.opened" | "change.ready" | "change.failed" => {

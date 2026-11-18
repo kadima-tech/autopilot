@@ -73,3 +73,9 @@ test("a broker refusal during the callback fails the run, not the login silently
     /needs a reconnect/,
   );
 });
+
+test("an attached image is sent as a local file, not a url", async (t) => {
+  const fixture = await options(t, { count: 0 });
+  const result = await runCodexAppServer({ ...fixture.options, images: ["/tmp/attached.png"] });
+  assert.equal(result.lastText, "hello from the fake app-server");
+});

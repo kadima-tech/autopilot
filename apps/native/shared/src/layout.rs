@@ -574,7 +574,7 @@ mod tests {
             config
                 .resolved
                 .slot_ids("autopilot.engineering/detail", "autopilot.engineering"),
-            ["activity", "changes", "memory", "verify"]
+            ["activity", "task", "changes", "memory", "verify"]
         );
         assert!(config
             .resolved
@@ -585,7 +585,7 @@ mod tests {
     #[test]
     fn a_views_tabs_follow_the_layout_and_never_come_out_empty() {
         let mut layout = WorkspaceConfig::default().resolved;
-        let all = ["activity", "changes", "memory", "verify"];
+        let all = ["activity", "task", "changes", "memory", "verify"];
         let tabs =
             |layout: &Layout| layout.slot_tabs("autopilot.engineering", "detail", &all, |tab| tab);
         assert_eq!(tabs(&layout), all);

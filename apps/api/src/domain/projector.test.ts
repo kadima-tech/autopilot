@@ -317,3 +317,27 @@ test("a projection refresh reads only the events it can project", async () => {
   assert.match(query, /run\.progress/);
   assert.match(query, /payload->>'step'/);
 });
+
+test("a run paused on a usage limit needs the user only when nothing will continue it", () => {
+  const paused = (autoContinue: boolean) =>
+    event(2, "run.paused", { runId: "run_test", reason: "Paused on the 5-hour limit.", autoContinue });
+  const waiting = project([queued, paused(true)]);
+  assert.equal(waiting.attentions.length, 0);
+  assert.equal(waiting.status, "queued");
+
+  const manual = project([queued, paused(false)]);
+  assert.equal(manual.status, "needs_action");
+  assert.equal(manual.attentions[0]!.action, "retry");
+  assert.match(manual.attentions[0]!.detail, /5-hour limit/);
+
+  // Once continued, the paused run no longer holds the workstream back.
+  const next = event(4, "run.queued", { runId: "run_2", taskId: "task_test", attempt: 2, adapter: "scripted", model: "m" });
+  const done = project([
+    queued,
+    paused(true),
+    event(3, "run.continued", { runId: "run_test", nextRunId: "run_2", automatic: true }),
+    next,
+    event(5, "run.completed", { runId: "run_2" }),
+  ]);
+  assert.equal(done.status, "ready_to_merge");
+});

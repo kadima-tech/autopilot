@@ -84,6 +84,7 @@ pub use autopilot_contracts::runtime_identity;
 pub mod stream;
 pub mod surface;
 pub mod task_refs;
+pub mod task_snapshot;
 pub mod text;
 pub mod theme;
 pub mod usage;

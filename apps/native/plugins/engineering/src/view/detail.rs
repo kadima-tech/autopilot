@@ -9,13 +9,21 @@ use autopilot_kit::screen::section_head;
 use autopilot_chat::{ApiChatSource, ChatView};
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
 use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, Workstream};
+use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::memory::WorkerMemoryContext;
+use autopilot_shared::task_snapshot::{Target, WorkstreamTaskSnapshot};
+use autopilot_plugin::{intents, Intent};
+use autopilot_ui::images::{self, thumbnail};
+use autopilot_ui::markdown;
 use autopilot_shared::present::{self, parse_patch, ParsedDiff};
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, theme};
-use autopilot_ui::{diff_row, mono, Banner, Button, ButtonVariant, EmptyNote, Pill, Tabs};
+use autopilot_ui::{
+    diff_row, mono, Banner, Button, ButtonVariant, EmptyNote, ImageViewer, Pill, Tabs,
+};
 use gpui::{
     div, prelude::*, px, uniform_list, AnyElement, App, ClickEvent, Context, Entity, FontWeight,
+    SharedString, Window,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -31,12 +39,21 @@ pub(super) enum DiffState {
     Failed(String),
 }
 
+/// The run-start ticket the Task tab shows.
+pub(super) enum TaskState {
+    Idle,
+    Loading,
+    Loaded(WorkstreamTaskSnapshot),
+    Failed(String),
+}
+
 pub(super) struct Detail {
     pub(super) workstream_id: String,
     pub(super) chat: Entity<ChatView<ApiChatSource>>,
     pub(super) backend: Arc<WorkstreamBackend>,
     pub(super) diff: DiffState,
     pub(super) diff_stale: bool,
+    pub(super) task: TaskState,
     /// The immutable memory snapshot this workstream's latest run started
     /// with. Loaded on demand; `None` means no snapshot (or not loaded yet).
     pub(super) memory: Option<WorkerMemoryContext>,
@@ -63,6 +80,7 @@ impl Detail {
             backend,
             diff: DiffState::Idle,
             diff_stale: false,
+            task: TaskState::Idle,
             memory: None,
             memory_loading: false,
             memory_error: None,
@@ -258,6 +276,9 @@ impl EngineeringScreen {
                 self.load_diff(cx);
             }
         }
+        if tab == Tab::Task {
+            self.load_task(cx);
+        }
         if tab == Tab::Memory {
             let needs = self
                 .detail
@@ -362,16 +383,6 @@ impl EngineeringScreen {
                             .child(sub),
                     )
                     .child(self.render_head_actions(ws, cx)),
-            )
-            .when(
-                !ws.objective.trim().is_empty() && ws.objective.trim() != ws.title.trim(),
-                |el| {
-                    el.child(
-                        autopilot_ui::clamped(&present::summary_line(&ws.objective), 3)
-                            .text_size(px(12.))
-                            .text_color(color(theme().base.dim)),
-                    )
-                },
             )
             .children(self.render_action_status())
             .children(self.render_stopped_banner(ws, cx))
@@ -551,6 +562,263 @@ impl EngineeringScreen {
             .into_any_element()
     }
 
+    /// Read the ticket the latest run started from. Reopening the tab reads
+    /// again, so a run that has since started shows its capture.
+    pub(super) fn load_task(&mut self, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail.as_mut() else {
+            return;
+        };
+        if matches!(detail.task, TaskState::Loading) {
+            return;
+        }
+        if !matches!(detail.task, TaskState::Loaded(_)) {
+            detail.task = TaskState::Loading;
+        }
+        let id = detail.workstream_id.clone();
+        let request_id = id.clone();
+        self.fetch(
+            cx,
+            move |client| client.workstream_task_snapshot(&request_id),
+            move |this, result, _| {
+                let Some(detail) = this.detail.as_mut().filter(|d| d.workstream_id == id) else {
+                    return;
+                };
+                detail.task = match result {
+                    Ok(snapshot) => TaskState::Loaded(snapshot),
+                    Err(error) => TaskState::Failed(error.to_string()),
+                };
+            },
+        );
+    }
+
+    /// Show the owning surface for a ticket; the Task tab never edits one.
+    fn open_ticket(&self, id: &str, design: bool, project_id: &str) {
+        let name = if design {
+            intents::DESIGN_TASK_OPEN
+        } else {
+            intents::TASK_OPEN
+        };
+        self.host
+            .intent(Intent::new(name).with("id", id).in_project(project_id));
+    }
+
+    /// The ticket as the latest run started from it: read-only, in the
+    /// description, relations and attachments the run was given.
+    pub(super) fn render_task(
+        &self,
+        detail: &Detail,
+        ws: &Workstream,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let base = theme().base;
+        let body = screen::tab_body("workstream-task");
+        let snapshot = match &detail.task {
+            TaskState::Idle | TaskState::Loading => {
+                return body
+                    .child(EmptyNote::new("Loading the run's ticket…"))
+                    .into_any_element()
+            }
+            TaskState::Failed(error) => {
+                return body
+                    .child(Banner::error(format!(
+                        "Could not load the run's ticket: {error}"
+                    )))
+                    .into_any_element()
+            }
+            TaskState::Loaded(snapshot) => snapshot,
+        };
+        let ticket = match snapshot.shown() {
+            Ok(ticket) => ticket,
+            Err(absent) => {
+                return body
+                    .child(EmptyNote::new(absent.message()))
+                    .into_any_element()
+            }
+        };
+        let project_id = ws.project_id.clone();
+
+        let notice = snapshot.outdated_notice().map(|message| {
+            let banner = Banner::warning(message);
+            match &snapshot.current {
+                Some(current) => {
+                    let (id, design, project) =
+                        (current.id.clone(), ticket.is_design(), project_id.clone());
+                    banner.action(
+                        Button::new("task-open-current", "Open current ticket").on_click(
+                            cx.listener(move |this, _: &ClickEvent, _, _| {
+                                this.open_ticket(&id, design, &project)
+                            }),
+                        ),
+                    )
+                }
+                None => banner,
+            }
+        });
+
+        let description = ticket.visible_description();
+        let description = if description.is_empty() {
+            div()
+                .child(EmptyNote::new("This ticket had no description."))
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .children(markdown::render(&description, "task-description", &self.links))
+                .into_any_element()
+        };
+
+        let relations = ticket.relations();
+        let relations = (!relations.is_empty()).then(|| {
+            let rows = relations.into_iter().enumerate().map(|(ix, relation)| {
+                let value = match relation.target {
+                    Some(target) => {
+                        let project = project_id.clone();
+                        Button::new(
+                            SharedString::from(format!("task-relation-{ix}")),
+                            relation.value,
+                        )
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| match &target {
+                            Target::Url(url) if url.starts_with("http") => cx.open_url(url),
+                            Target::Url(_) => {}
+                            Target::Task { id, design } => this.open_ticket(id, *design, &project),
+                        }))
+                        .into_any_element()
+                    }
+                    None => div().child(relation.value).into_any_element(),
+                };
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .w(px(110.))
+                            .flex_none()
+                            .text_size(px(12.))
+                            .text_color(color(base.faint))
+                            .child(relation.label),
+                    )
+                    .child(value)
+            });
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(section_head("Relations", None))
+                .children(rows)
+        });
+
+        let images = ticket.images();
+        let attachments = (!images.is_empty()).then(|| {
+            let mut thumbs = Vec::with_capacity(images.len());
+            for (ix, image) in images.iter().enumerate() {
+                let picture = images::attachment(&image.id, cx);
+                let (all, weak) = (images.clone(), cx.entity().downgrade());
+                thumbs.push(
+                    thumbnail(
+                        SharedString::from(format!("task-image-{ix}")),
+                        &picture,
+                        200.,
+                        140.,
+                        move |_: &ClickEvent, _, cx| {
+                            let _ = weak.update(cx, |this, cx| this.open_viewer(all.clone(), ix, cx));
+                        },
+                    )
+                    .into_any_element(),
+                );
+            }
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(section_head("Attachments", None))
+                .child(div().flex().flex_wrap().gap(px(8.)).children(thumbs))
+        });
+
+        body.children(notice)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(ticket.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(color(base.faint))
+                            .child(format!(
+                                "As the run started · {}",
+                                ticket.captured_at.chars().take(16).collect::<String>()
+                            )),
+                    ),
+            )
+            .child(section_head("Description", None))
+            .child(description)
+            .children(relations)
+            .children(attachments)
+            .into_any_element()
+    }
+
+    pub(super) fn open_viewer(
+        &mut self,
+        images: Vec<AttachmentRef>,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if index < images.len() {
+            self.viewer = Some((images, index));
+            self.focus_viewer = true;
+            cx.notify();
+        }
+    }
+
+    fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.viewer = None;
+        let back = self.return_focus.take().unwrap_or_else(|| self.focus.clone());
+        window.focus(&back);
+        cx.notify();
+    }
+
+    /// The image viewer, last in the view; focus moves into it on open and
+    /// back where it was on close.
+    pub(super) fn render_viewer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<ImageViewer> {
+        let (images, index) = self.viewer.clone()?;
+        if std::mem::take(&mut self.focus_viewer) && !self.viewer_focus.is_focused(window) {
+            self.return_focus = window.focused(cx);
+            window.focus(&self.viewer_focus);
+        }
+        let weak = cx.entity().downgrade();
+        let (close, show) = (weak.clone(), weak);
+        Some(ImageViewer::new(
+            images,
+            index,
+            self.viewer_focus.clone(),
+            move |window, cx| {
+                let _ = close.update(cx, |this, cx| this.close_viewer(window, cx));
+            },
+            move |index, _, cx| {
+                let _ = show.update(cx, |this, cx| {
+                    if let Some((_, shown)) = this.viewer.as_mut() {
+                        *shown = index;
+                        cx.notify();
+                    }
+                });
+            },
+        ))
+    }
+
     pub(super) fn load_memory_context(&mut self, cx: &mut Context<Self>) {
         let Some(workstream_id) = self.selected.clone() else {
             return;
@@ -680,6 +948,7 @@ impl EngineeringScreen {
         let body = match (self.others.element(), self.current_tab()) {
             (Some(other), _) => other.into_any_element(),
             (None, Tab::Activity) => detail.chat.clone().into_any_element(),
+            (None, Tab::Task) => self.render_task(detail, &ws, cx),
             (None, Tab::Changes) => self.render_changes(detail),
             (None, Tab::Memory) => self.render_memory(detail),
             (None, Tab::Verify) => {

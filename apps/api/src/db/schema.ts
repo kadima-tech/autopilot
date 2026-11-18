@@ -245,6 +245,11 @@ create table if not exists project_tasks (
   -- Default-off flag on a feature ticket. Setting it creates/links one design
   -- ticket; clearing it before any design work started removes that ticket.
   needs_design      boolean not null default false,
+  -- A human skipped this feature's design gate: who, when and why. Stored as a
+  -- skip, never as an approval; clearing it restores the block.
+  design_skipped_at timestamptz,
+  design_skipped_by text,
+  design_skip_reason text,
   -- A design ticket points at the feature/implementation ticket it serves.
   design_for_task_id text references project_tasks(id) on delete set null,
   design_intent     text,
@@ -1388,6 +1393,10 @@ create index if not exists chat_pending_messages_chat_idx on chat_pending_messag
  * already applied so boot stays replayable.
  */
 export const MIGRATIONS: string[] = [
+  // The ticket as the run started from it (`RunTaskSnapshot`). Null for a run
+  // that predates snapshots or has no linked ticket; never backfilled, since
+  // the live ticket is not what that run was given.
+  `alter table runs add column if not exists task_snapshot jsonb`,
   // Distinguish a conflict-resolution turn from ordinary work. Old rows are
   // ordinary work, which is the safe default.
   `alter table runs add column if not exists mode text not null default 'work'`,
@@ -1605,6 +1614,9 @@ export const MIGRATIONS: string[] = [
   `create index if not exists attachments_sha_idx on attachments (sha256)`,
   `alter table project_tasks add column if not exists kind text not null default 'feature'`,
   `alter table project_tasks add column if not exists needs_design boolean not null default false`,
+  `alter table project_tasks add column if not exists design_skipped_at timestamptz`,
+  `alter table project_tasks add column if not exists design_skipped_by text`,
+  `alter table project_tasks add column if not exists design_skip_reason text`,
   `alter table project_tasks add column if not exists design_for_task_id text references project_tasks(id) on delete set null`,
   `alter table project_tasks add column if not exists design_intent text`,
   `alter table project_tasks add column if not exists design_mode text`,
@@ -2134,6 +2146,11 @@ export const MIGRATIONS: string[] = [
   `alter table runs add column if not exists billing_label text`,
   `alter table runs add column if not exists billing_source text`,
   `alter table runs add column if not exists broker_account_id text`,
+  // A run that stopped on a usage limit waits for its reset: when it continues by
+  // itself (null: only by a manual resume), and how many automatic continues its
+  // chain has used. The chain is capped, so a limit that never clears stops.
+  `alter table runs add column if not exists paused_until timestamptz`,
+  `alter table runs add column if not exists continues integer not null default 0`,
   // A mint capability is bound to the lease that carried it; the token is a
   // random secret, never the refresh token or an access token.
   `alter table leases add column if not exists broker_token text`,

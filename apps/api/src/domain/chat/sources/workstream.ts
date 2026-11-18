@@ -28,6 +28,7 @@ import type { EventStore } from "../../store";
 import { configuredAccounts } from "../../accounts";
 import { checkHarnessAccess, queuedWithoutAccount, OPENSHELL_UNAVAILABLE, openShellAvailable } from "../harness-resolver";
 import { HARNESS_SPECS } from "../specs";
+import { captureRunTaskSnapshot } from "../../run-task-snapshot";
 import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
 import { effectiveConfiguration } from "../../app-settings";
 import { playbookPrompt, projectPlaybook } from "../../project-playbook";
@@ -263,6 +264,8 @@ export class WorkstreamTurnSource implements TurnSource {
 
   async expire(): Promise<EndedTurn[]> {
     const ended: EndedTurn[] = [];
+    // A run paused on a usage limit continues here once the limit has reset, on the dispatcher's own tick.
+    if (await this.commands.continuePausedRuns?.()) this.store.bus.emit("message", { kind: "runtime" });
     if (this.leases.size === 0) return ended;
     const now = Date.now();
     for (const [runId, lease] of [...this.leases.entries()]) {
@@ -679,6 +682,11 @@ export class WorkstreamTurnSource implements TurnSource {
       },
       { includeBody: Boolean(gitLease) },
     );
+    await captureRunTaskSnapshot(this.db, {
+      runId: String(run.id),
+      projectTaskId: run.ws_project_task_id ?? null,
+      attachments,
+    });
     // The project's own instructions (toolchains, how to run, test and
     // screenshot it, and its rules) reach every engineering run.
     task.objective += playbookPrompt(projectPlaybook(projectConfiguration));

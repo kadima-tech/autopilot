@@ -339,6 +339,7 @@ export const RunStatus = z.enum([
   "failed",
   "cancelled",
   "stalled",
+  "paused",
 ]);
 export type RunStatus = z.infer<typeof RunStatus>;
 
@@ -730,6 +731,29 @@ export const EventPayloads = {
   }),
   "run.failed": z.object({ runId: Id, error: z.string() }),
   "run.stalled": z.object({ runId: Id, reason: z.string().default("lease expired") }),
+  /** The harness account hit a usage limit; the run waits for it to reset instead of failing. */
+  "run.paused": z.object({
+    runId: Id,
+    /** What the user reads: which limit, when it resets, and whether it continues by itself. */
+    reason: z.string().default(""),
+    /** Which limit, e.g. "5-hour limit". */
+    limit: z.string().default(""),
+    /** When the limit resets (RFC3339); null when neither the harness nor its usage said. */
+    resetsAt: z.string().nullable().default(null),
+    /** When the run continues by itself; null when it waits for a manual resume. */
+    resumeAt: z.string().nullable().default(null),
+    autoContinue: z.boolean().default(false),
+    /** Automatic continues already used, and the most one run may use. */
+    continues: z.number().int().default(0),
+    maxContinues: z.number().int().default(0),
+  }),
+  /** A paused run was continued as a new run, automatically or by the user. */
+  "run.continued": z.object({
+    runId: Id,
+    nextRunId: Id,
+    automatic: z.boolean().default(false),
+    reason: z.string().default(""),
+  }),
   "user.message": z.object({
     runId: Id.optional(),
     text: z.string(),
@@ -835,6 +859,8 @@ export const EVENT_TEXT_LIMITS: Record<string, Record<string, number>> = {
   "run.cancelled": { reason: 8_000 },
   "run.failed": { error: 16_000 },
   "run.stalled": { reason: 8_000 },
+  "run.paused": { reason: 8_000 },
+  "run.continued": { reason: 8_000 },
   "approval.requested": { title: 2_000, detail: 16_000 },
   "test.result": { detail: 8_000 },
   "change.requested": { body: 64_000 },
@@ -1324,6 +1350,17 @@ export const CommandPayloads = {
     trigger: BoardStartTrigger.default("board"),
   }),
   "projectTask.delete": z.object({ taskId: Id }),
+  /**
+   * A human skips the design gate of one ticket, with a reason. Only the
+   * current gate is skipped; the design ticket stays, and the skip is stored as
+   * a skip, never as an approval.
+   */
+  "projectTask.skipDesign": z.object({
+    taskId: Id,
+    reason: z.string().trim().min(1, "Say why the design pass is being skipped").max(2000),
+  }),
+  /** Re-enable the design pass of a skipped ticket: the block returns. */
+  "projectTask.reenableDesign": z.object({ taskId: Id }),
   /**
    * Rough notes are project-scoped scratch material above the planning board.
    *
@@ -2086,6 +2123,13 @@ export interface ProjectTaskDesignBlock {
   awaitingGate: DesignGate | null;
 }
 
+/** A recorded, reversible human decision to skip a ticket's design gate. */
+export interface ProjectTaskDesignSkip {
+  reason: string;
+  skippedBy: string;
+  skippedAt: string;
+}
+
 /**
  * The design loop state shown on a design ticket.
  *
@@ -2232,6 +2276,11 @@ export interface ProjectTaskView {
    */
   designBlock: ProjectTaskDesignBlock | null;
   /**
+   * Present while a human has skipped this ticket's design gate. It is not an
+   * approval: `designBlock` is null and `designSpec` stays empty.
+   */
+  designSkip: ProjectTaskDesignSkip | null;
+  /**
    * Display state: an imported ticket the viewer has ignored.
    *
    * Ignoring never changes the workflow status or the external issue. The board
@@ -2297,6 +2346,47 @@ export interface ProjectTaskView {
     running: number;
     needsAction: number;
   };
+}
+
+/**
+ * The ticket as a run started from it, persisted on the run once. Not the
+ * live ticket: later edits never rewrite it.
+ */
+export interface RunTaskSnapshot {
+  taskId: string;
+  title: string;
+  /** The full description, untruncated. */
+  description: string;
+  kind: ProjectTaskKind;
+  /** Tracker identity, when the ticket came from one. */
+  identifier: string | null;
+  url: string | null;
+  /** The tracker's workflow state name at that point. */
+  state: string | null;
+  /** The pinned design spec's identity (not its body), when one was attached. */
+  designSpec: { reviewId: string; versionId: string; version: number; title: string } | null;
+  designTicket: { id: string; title: string } | null;
+  /** The design ticket this ticket serves, when it is one. */
+  designFor: { id: string; title: string } | null;
+  /** References to the images the run was given. */
+  attachments: Array<{ id: string; name: string; mimeType: string; size: number }>;
+  /** Hash of the content fields; compared with the live ticket for the notice. */
+  fingerprint: string;
+  capturedAt: string;
+}
+
+/** `GET /api/workstreams/:id/task-snapshot`. */
+export interface WorkstreamTaskSnapshot {
+  runId: string | null;
+  runStatus: string | null;
+  /** The linked ticket, from the workstream or else the snapshot. */
+  taskId: string | null;
+  /** Null: no linked ticket, or a run recorded before snapshots existed. */
+  snapshot: RunTaskSnapshot | null;
+  /** The ticket now, for the link; null when it no longer exists. */
+  current: { id: string; projectId: string; title: string } | null;
+  /** The ticket's content differs from the snapshot (or it is gone). */
+  changed: boolean;
 }
 
 /**
