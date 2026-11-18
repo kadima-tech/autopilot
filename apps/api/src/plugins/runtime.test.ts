@@ -249,13 +249,19 @@ test("an installed plugin's harness needs its worker code approved, then joins t
   await db.close();
 });
 
-test("a plugin's instructions for an agent reach that role's lease, and only with the permission", { skip: !isolates }, async () => {
+test("a plugin's instructions for an agent reach that role's lease, and only with the permission", { skip: !isolates }, async (t) => {
   const { db, runtime } = await runtimeWith(HELLO);
+  // A failed assertion must not leave the plugin's process holding the test run open.
+  t.after(async () => {
+    runtime.stop();
+    await db.close();
+  });
   const lease = (role: "engineering" | "pm") => resolveLeaseToolGrants(db, { projectId: "proj_1", role, endpoints: {}, apiBaseUrl: "http://control.test" });
   const engineering = await lease("engineering");
   assert.equal(engineering.instructions.length, 1);
   assert.match(engineering.instructions[0]!, /keeps notes between runs/);
-  assert.deepEqual((await lease("pm")).instructions, []);
+  // Built-in plugins may extend the PM; this plugin's text must not reach it.
+  assert.equal((await lease("pm")).instructions.some((text) => /keeps notes between runs/.test(text)), false);
 
   assert.ok((await setPluginEnabled(db, "example.hello", false)).ok);
   await runtime.reload();
@@ -269,8 +275,6 @@ test("a plugin's instructions for an agent reach that role's lease, and only wit
   assert.equal(status?.state, "failed");
   assert.match(status?.error ?? "", /agents:extend/);
   assert.deepEqual((await lease("engineering")).instructions, []);
-  runtime.stop();
-  await db.close();
 });
 
 test("an installed plugin keeps running across reloads that restart its process", { skip: !isolates }, async () => {

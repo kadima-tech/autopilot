@@ -28,15 +28,29 @@ COPY plugins/harness-detect/package.json plugins/harness-detect/
 COPY plugins/harness-dsh/package.json plugins/harness-dsh/
 COPY plugins/harness-grok/package.json plugins/harness-grok/
 COPY plugins/harness-opencode/package.json plugins/harness-opencode/
-COPY workers/runtime-agent/package.json workers/runtime-agent/
 RUN --mount=type=cache,id=autopilot-pnpm,target=/pnpm/store \
     pnpm config set store-dir /pnpm/store && pnpm install --frozen-lockfile
 COPY tsconfig.base.json ./
 COPY packages packages
 COPY plugins plugins
+COPY packages/contracts/src packages/contracts/src
 COPY apps/api apps/api
-COPY workers workers
 COPY skills skills
+
+# The Rust worker (apps/worker). The image has no native app, so the
+# workspace is narrowed to the crates the worker builds from.
+FROM rust:1-bookworm AS worker-build
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates crates
+COPY apps/worker apps/worker
+COPY plugins plugins
+COPY packages/contracts/src packages/contracts/src
+RUN sed -i '/"apps\/native\//d' Cargo.toml
+RUN --mount=type=cache,id=autopilot-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=autopilot-cargo-target,target=/src/target \
+    cargo build --release -p autopilot-worker \
+ && cp target/release/autopilot-worker /usr/local/bin/autopilot-worker
 
 # OS packages and the entrypoint: independent of the source, so a code change
 # never rebuilds them.
@@ -90,8 +104,9 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
 CMD ["/app/node_modules/.bin/tsx", "apps/api/src/server.ts"]
 
 FROM worker-tools AS worker
-COPY --from=deps --chown=root:root /app /app
+COPY --from=worker-build /usr/local/bin/autopilot-worker /usr/local/bin/autopilot-worker
 ARG AUTOPILOT_COMMIT=unknown
 ENV AUTOPILOT_COMMIT=${AUTOPILOT_COMMIT}
 USER node
-CMD ["/app/node_modules/.bin/tsx", "workers/runtime-agent/src/index.ts"]
+WORKDIR /home/node
+CMD ["/usr/local/bin/autopilot-worker"]

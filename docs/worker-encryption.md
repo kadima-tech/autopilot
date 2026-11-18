@@ -11,7 +11,7 @@ volume under the worker's data directory, including a Mac acting as a worker.
 
 It is mounted at `<dataDir>/workspace` while the worker runs and unmounted on
 SIGINT/SIGTERM. The passphrase is HKDF-SHA256 of the runtime's X25519 device key
-(`workers/runtime-agent/src/identity.ts`, the key the control plane approves),
+(`apps/worker/src/identity.rs`, the key the control plane approves),
 so there is no second key store. An approved device unlocks at start with no
 prompt. What a worker can read at runtime is unchanged; archiving a workstream
 still deletes its worktree (`releaseGitWorktrees`, inside the volume).

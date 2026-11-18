@@ -86,6 +86,7 @@ named! {
     "schema:PlanningFocusSchema" => crate::planning::PlanningFocus,
     "schema:PlanningSettingsSchema" => crate::planning::PlanningSettings,
     "schema:RefineNoteProposalSchema" => crate::planning::RefineNoteProposal,
+    "schema:RepositoryVisibilitySchema" => crate::planning::RepositoryVisibility,
     "schema:ChatRef" => crate::chat::ChatRef,
     "schema:ChatSurface" => crate::chat::ChatSurface,
     "schema:ImageAttachmentInput" => crate::commands::ImageAttachmentInput,
