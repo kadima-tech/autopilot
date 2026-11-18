@@ -490,6 +490,11 @@ export interface BillingResolutionInput {
 /** How a run on a harness the broker does not serve pays: whatever it signs in with. */
 export const OWN_SIGN_IN_LABEL = "Harness sign-in";
 
+/** Whether a recorded run is known to pay with an API key, rather than a sign-in that may be a subscription. */
+export function billedToApiCredits(run: { billing_mode?: unknown; billing_label?: unknown }): boolean {
+  return run.billing_mode === "credits" && run.billing_label !== OWN_SIGN_IN_LABEL;
+}
+
 export interface ResolvedBilling {
   billing: LeaseBilling;
   account: Row | null;
@@ -499,7 +504,9 @@ export interface ResolvedBilling {
  * Decide how a run pays, before it is leased.
  *
  * Profile beats project; an absent setting is the explicit `credits` default,
- * never a silent subscription. A subscription run needs a healthy broker
+ * never a silent subscription. On a harness the broker does not serve, that
+ * default is labelled as the harness's own sign-in: only an API-key credential
+ * or an explicit setting is known to be API credits. A subscription run needs a healthy broker
  * account now: if the account is missing or needs a reconnect, the run fails
  * with the reconnect instruction and does not switch to API credits.
  */
@@ -523,9 +530,10 @@ export async function resolveBilling(
   const source: BillingSource = fromProfile ? "profile" : fromProject ? "project" : "default";
 
   if (mode === "credits") {
+    const ownSignIn = source === "default" && !isSubscriptionHarness(input.adapter);
     return {
       ok: true,
-      billing: { mode, label: billingModeLabel("credits"), source, accountId: null },
+      billing: { mode, label: ownSignIn ? OWN_SIGN_IN_LABEL : billingModeLabel("credits"), source, accountId: null },
       account: null,
     };
   }

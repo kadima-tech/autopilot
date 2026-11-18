@@ -3,6 +3,7 @@ import {
   agentsPerComputer,
   HARNESS_CATALOG,
   PROJECT_STAGES,
+  billingModeLabel,
   effectiveProjectConfiguration,
   emptyHarnessModelCatalog,
   harnessDefinition,
@@ -152,9 +153,7 @@ export function mapRun(row: Row): RunView {
             label:
               typeof row.billing_label === "string" && row.billing_label
                 ? row.billing_label
-                : row.billing_mode === "subscription"
-                  ? "Subscription usage"
-                  : "API credits",
+                : billingModeLabel(row.billing_mode),
             source:
               row.billing_source === "profile" || row.billing_source === "project"
                 ? row.billing_source

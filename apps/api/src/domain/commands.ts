@@ -93,7 +93,7 @@ import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { resolvePolicyRoute } from "./routing";
 import type { ChatEngine } from "./chat/engine";
 import { newId } from "./ids";
-import { autoContinueEnabled, decideRunPause } from "./run-pause";
+import { autoContinueEnabled, decideRunPause, rescheduleWindowPauses } from "./run-pause";
 import { MAX_AUTO_CONTINUES } from "./usage-limit";
 import {
   chooseModelWithJev,
@@ -2062,6 +2062,8 @@ export class CommandService {
     return { ok: true, result: { runId: nextRunId } };
   }
 
+  private windowPausesRescheduled = false;
+
   /**
    * Continue every run whose usage limit has reset.
    *
@@ -2071,6 +2073,12 @@ export class CommandService {
    * continue one run twice.
    */
   async continuePausedRuns(now = new Date()): Promise<number> {
+    if (!this.windowPausesRescheduled) {
+      this.windowPausesRescheduled = true;
+      for (const { runId, workstreamId, pause } of await rescheduleWindowPauses(this.db)) {
+        await this.store.append(workstreamId, [{ type: "run.paused", payload: { runId, ...pause.payload } }], "system");
+      }
+    }
     const due = await this.db.rows<Row>(
       `select r.id, r.workstream_id, r.continues, w.project_id from runs r join workstreams w on w.id = r.workstream_id
         where r.status = 'paused' and r.paused_until is not null and r.paused_until <= $1`,

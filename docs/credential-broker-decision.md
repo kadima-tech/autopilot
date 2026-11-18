@@ -27,7 +27,13 @@ credits run. The interaction was open. The two shapes and their tradeoffs:
 
 - `projects.configuration.billingMode` is `"subscription"` or `"credits"`; a
   profile's `settings.billingMode` wins over it when both are set.
-- A missing setting resolves to **API credits**, never to subscription.
+- A missing setting resolves to **API credits**, never to subscription. On a
+  harness the broker does not serve (Claude Code with its own or a vault
+  sign-in, API-key harnesses) a missing setting keeps the stored mode `credits`
+  but is labelled **Harness sign-in**: the run draws on whatever the harness
+  signs in with, which may be the user's subscription. Such a run is labelled
+  **API credits** only when the account holds an API key or a profile or
+  project setting says credits.
 - The resolved `{ mode, label, source }` is written to the `runs` row and the
   lease before the harness starts, and rendered as a chip in the workbench top
   bar and in settings.
@@ -35,6 +41,21 @@ credits run. The interaction was open. The two shapes and their tradeoffs:
   reconnect instruction. It does not fall back.
 - The run schema and the lease already carry the mode, so adding per-run
   confirmation later is a client/lease-start change, not a schema change.
+
+**Usage-limit pauses.** A run that fails on a usage limit is paused instead of
+failed. What it waits on decides what happens next, not the billing label:
+
+- A window that resets by itself (the 5-hour or weekly limit named by the
+  harness, or a window the account reports as exhausted) continues
+  automatically one minute after the reset, or after 30 minutes when no reset
+  time is known. This holds for a run labelled API credits too.
+- It waits for a manual resume instead when the project switched automatic
+  continue off, or after three automatic continues of the same run.
+- An account that is out of credit (for example "credit balance is too low",
+  `insufficient_quota`, a spending limit) does not reset by itself, so the run
+  always waits for a manual resume.
+- A refused credential is never a pause; the run fails with the reconnect
+  state.
 
 To switch to per-run confirmation, add the choice at task start and write the
 same `billing_mode`/`billing_label`/`billing_source` fields; no broker change is

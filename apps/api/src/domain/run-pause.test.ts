@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CommandService } from "./commands";
-import { MAX_AUTO_CONTINUES } from "./usage-limit";
+import { MAX_AUTO_CONTINUES, RESET_GRACE_MS } from "./usage-limit";
 import { EventStore } from "./store";
 import { openMemoryDb } from "../db/testing";
 
@@ -117,4 +117,92 @@ test("other failures still fail, and a refused credential is not paused", async 
   await g.commands.completeRun("run_1", "failed", "", `401 Unauthorized. ${LIMIT}`);
   assert.equal((await g.run("run_1"))!.status, "failed");
   assert.equal((await g.events("run.paused")).length, 0);
+});
+
+const API_CREDITS = `update runs set billing_mode = 'credits', billing_label = 'API credits', billing_source = 'default'`;
+const OLD_REASON = "This run is billed to API credits, so it waits for you to resume it.";
+
+for (const [limit, error] of [
+  ["5-hour limit", LIMIT],
+  ["weekly limit", "You've reached your weekly limit"],
+] as const) {
+  test(`a ${limit} continues by itself at the reset even on a run labelled API credits`, async (t) => {
+    const f = await fixture(t);
+    await f.db.rows(API_CREDITS);
+    const reset = new Date(Date.now() + 3_600_000);
+    await f.commands.completeRun("run_1", "failed", "", `${error}, resets ${reset.toISOString()}`);
+    const [event] = await f.events("run.paused");
+    assert.equal(event.limit, limit);
+    assert.equal(event.autoContinue, true);
+    assert.equal(event.resumeAt, new Date(reset.getTime() + RESET_GRACE_MS).toISOString());
+    assert.match(event.reason, /Continues automatically/);
+    assert.doesNotMatch(event.reason, /API credits/);
+    assert.equal(new Date((await f.run("run_1"))!.paused_until).getTime(), reset.getTime() + RESET_GRACE_MS);
+    assert.equal(await f.commands.continuePausedRuns(later(2)), 1);
+  });
+}
+
+test("an API-key run that is out of credit waits for the user, and says why", async (t) => {
+  const f = await fixture(t);
+  await f.db.rows(API_CREDITS);
+  await f.commands.completeRun("run_1", "failed", "", "Your credit balance is too low to access the API");
+  const paused = await f.run("run_1");
+  assert.equal(paused!.status, "paused");
+  assert.equal(paused!.paused_until, null);
+  const [event] = await f.events("run.paused");
+  assert.equal(event.autoContinue, false);
+  assert.equal(event.resumeAt, null);
+  assert.match(event.reason, /This run is billed to API credits and the account is out of credit, so it waits for you to resume it\.$/);
+  assert.equal(await f.commands.continuePausedRuns(later(9999)), 0);
+
+  const g = await fixture(t);
+  await g.db.rows(`update runs set billing_mode = 'credits', billing_label = 'Harness sign-in'`);
+  await g.commands.completeRun("run_1", "failed", "", "insufficient_quota");
+  const [own] = await g.events("run.paused");
+  assert.equal(own.autoContinue, false);
+  assert.doesNotMatch(own.reason, /API credits/);
+});
+
+test("with automatic continue off, a run labelled API credits gives that as the reason", async (t) => {
+  const f = await fixture(t, { autoContinue: false });
+  await f.db.rows(API_CREDITS);
+  await f.commands.completeRun("run_1", "failed", "", LIMIT);
+  const [event] = await f.events("run.paused");
+  assert.equal(event.autoContinue, false);
+  assert.match(event.reason, /Automatic continue is off for this project/);
+  assert.doesNotMatch(event.reason, /API credits/);
+});
+
+test("a window pause left waiting for a manual resume is scheduled once, when it is safe to", async (t) => {
+  const stuck = async (planning: Record<string, unknown>, resetsAt: string | null, reason = OLD_REASON) => {
+    const f = await fixture(t, planning);
+    await f.db.rows(`${API_CREDITS}, status = 'paused'`);
+    const payload = { runId: "run_1", reason: `Paused on the 5-hour limit. ${reason}`, limit: "5-hour limit", resetsAt, resumeAt: null, autoContinue: false, continues: 0, maxContinues: MAX_AUTO_CONTINUES };
+    await f.db.rows(`insert into events (workstream_id, run_id, type, payload) values ('ws_1','run_1','run.paused',$1::jsonb)`, [JSON.stringify(payload)]);
+    return f;
+  };
+  const past = new Date(Date.now() - 3_600_000).toISOString();
+
+  const f = await stuck({}, past);
+  assert.equal(await f.commands.continuePausedRuns(), 1);
+  const corrected = (await f.events("run.paused")).at(-1);
+  assert.equal(corrected.autoContinue, true);
+  assert.doesNotMatch(corrected.reason, /API credits/);
+  assert.equal((await f.events("run.continued"))[0].automatic, true);
+  assert.equal(await f.commands.continuePausedRuns(), 0);
+
+  const future = await stuck({}, new Date(Date.now() + 3_600_000).toISOString());
+  assert.equal(await future.commands.continuePausedRuns(), 0);
+  assert.ok((await future.run("run_1"))!.paused_until);
+  assert.equal(await future.commands.continuePausedRuns(later(2)), 1);
+
+  for (const [name, left] of [
+    ["automatic continue off", await stuck({ autoContinue: false }, past)],
+    ["no reset time", await stuck({}, null)],
+    ["held for another reason", await stuck({}, past, "Automatic continue is off for this project, so it waits for you to resume it.")],
+  ] as const) {
+    assert.equal(await left.commands.continuePausedRuns(later(2)), 0, name);
+    assert.equal((await left.run("run_1"))!.paused_until, null, name);
+    assert.equal((await left.events("run.paused")).length, 1, name);
+  }
 });
