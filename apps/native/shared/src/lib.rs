@@ -42,8 +42,8 @@
 //!   `--control` line protocol.
 //! - [`view_state`]: what each built-in view saves in the state file.
 //! - [`task_refs`]: `ptask_…` ids in agent text and the titles they render as.
-//! - [`voice`]: press-to-talk for the supervising agent: its lifecycle, wording
-//!   and what may be spoken aloud.
+//! - [`voice`]: voice mode: the wake phrase, listening, thinking and speaking
+//!   lifecycle, its wording, its settings and models, and what may be spoken.
 //! - [`text`]: pointer selection in plain text (the word a double-click hits).
 //! - [`theme`]: the colour tokens, checked against `theme.tokens.css`.
 //! - [`usage`]: recorded run consumption and harness health, with honest

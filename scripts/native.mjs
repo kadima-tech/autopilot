@@ -2,6 +2,8 @@
 // scripts/dev.mjs), build the GPUI binary, and run it against that API.
 // On macOS the binary runs from a development app bundle, because
 // notifications are only delivered to a process with a bundle identifier.
+// The bundle is signed ad hoc, so every rebuild is a new app to macOS: it
+// asks again for the microphone and speech recognition (voice mode).
 // Nothing here touches the Tauri shell.
 //
 // Installed plugins approved on this computer are built into the app
@@ -148,6 +150,8 @@ const INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Autopilot listens for "Hey Autopilot" and your spoken commands only while voice mode is on.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Autopilot turns your spoken commands into text with Apple's speech recogniser, running on this Mac only.</string>
 </dict>
 </plist>
 `;

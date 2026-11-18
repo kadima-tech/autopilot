@@ -8,6 +8,7 @@ members = [
     "apps/native/shared",
     "apps/native/ui",
     "apps/native/chat",
+    "apps/native/voice",
     "apps/native/plugin",
     "apps/native/kit",
     "apps/native/plugins/engineering",

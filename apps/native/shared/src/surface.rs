@@ -183,6 +183,8 @@ pub struct ViewState {
     /// user's layout before the control plane answers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<crate::layout::WorkspaceConfig>,
+    /// Voice mode: whether it is on and how it is set up.
+    pub voice: crate::voice::VoiceSettings,
 }
 
 impl ViewState {
@@ -291,6 +293,7 @@ mod tests {
             .into_iter()
             .collect(),
             workspace: Some(crate::layout::WorkspaceConfig::default()),
+            voice: crate::voice::VoiceSettings::default(),
         };
         state.save(&path).expect("save");
         assert_eq!(ViewState::load(&path), state);

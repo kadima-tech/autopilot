@@ -118,9 +118,14 @@ pub struct SettingsScreen {
     sections: Vec<SettingsSection>,
     /// The sections other plugins contribute.
     others: OtherTabs,
+    /// Preferences → Voice.
+    voice: Entity<crate::voice::VoicePanel>,
+    /// A section opened by id that the layout does not list; it stays.
+    opened: Option<SettingsSection>,
     /// Preferences → Harness defaults, created when first opened.
     defaults_editor: Option<Entity<autopilot_kit::harness_editor::HarnessEditor>>,
     _defaults_events: Option<Subscription>,
+    _voice_events: Subscription,
     /// The Add account dialog: the harness and method chosen so far.
     add_account: Option<AddAccountForm>,
     add_account_busy: bool,
@@ -180,7 +185,12 @@ impl SettingsScreen {
             cx.observe(&broker_plan_input, |_, _, cx| cx.notify()),
             cx.observe(&broker_token_input, |_, _, cx| cx.notify()),
         ];
+        let voice = cx.new(crate::voice::VoicePanel::new);
+        let voice_events = cx.subscribe(&voice, |_, _, event: &ScreenEvent, cx| cx.emit(event.clone()));
         let mut screen = Self {
+            voice,
+            opened: None,
+            _voice_events: voice_events,
             client,
             runtimes,
             harnesses,
@@ -3198,15 +3208,17 @@ pub enum SettingsSection {
     HarnessDefaults,
     Security,
     Activity,
+    Voice,
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 5] = [
+    pub const ALL: [SettingsSection; 6] = [
         SettingsSection::Accounts,
         SettingsSection::Computers,
         SettingsSection::HarnessDefaults,
         SettingsSection::Security,
         SettingsSection::Activity,
+        SettingsSection::Voice,
     ];
 
     /// The section's contribution id in the layout.
@@ -3217,6 +3229,7 @@ impl SettingsSection {
             SettingsSection::HarnessDefaults => "harness-defaults",
             SettingsSection::Security => "security",
             SettingsSection::Activity => "activity",
+            SettingsSection::Voice => "voice",
         }
     }
 
@@ -3227,6 +3240,7 @@ impl SettingsSection {
             SettingsSection::HarnessDefaults => "Harness defaults",
             SettingsSection::Security => "Security",
             SettingsSection::Activity => "Activity",
+            SettingsSection::Voice => "Voice",
         }
     }
 
@@ -3238,6 +3252,7 @@ impl SettingsSection {
             SettingsSection::HarnessDefaults => "How every project runs unless it overrides a setting in its Harnesses tab.",
             SettingsSection::Security => "Advanced: the encrypted store your accounts are kept in, its recovery key, and per-account keys.",
             SettingsSection::Activity => "Who approved, removed or changed what, and when.",
+            SettingsSection::Voice => "Talk to Autopilot: the wake phrase, how speech becomes text, where audio goes, and the voice that answers.",
         }
     }
 }
@@ -3267,7 +3282,10 @@ pub fn attention_items(
 impl SettingsScreen {
     /// The sections the layout asks for. A selected section that left them
     /// gives way to the first.
-    pub fn set_sections(&mut self, sections: Vec<SettingsSection>, cx: &mut Context<Self>) {
+    pub fn set_sections(&mut self, mut sections: Vec<SettingsSection>, cx: &mut Context<Self>) {
+        if let Some(opened) = self.opened.filter(|opened| !sections.contains(opened)) {
+            sections.push(opened);
+        }
         if sections == self.sections || sections.is_empty() {
             return;
         }
@@ -3292,6 +3310,25 @@ impl SettingsScreen {
 
     pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
         self.others.on_stream(message, cx);
+    }
+
+    /// Show a section by its layout id, whether or not the layout served
+    /// lists it: a control plane older than the section does not.
+    pub fn open_section(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(section) = SettingsSection::ALL.into_iter().find(|section| section.key() == key) else {
+            return false;
+        };
+        if !self.sections.contains(&section) {
+            self.sections.push(section);
+            self.opened = Some(section);
+        }
+        self.show_section(section, cx);
+        true
+    }
+
+    /// Voice mode as the host last published it.
+    pub fn set_voice(&mut self, snapshot: autopilot_shared::voice::settings::Snapshot, cx: &mut Context<Self>) {
+        self.voice.update(cx, |voice, cx| voice.set_snapshot(snapshot, cx));
     }
 
     fn show_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
@@ -3432,6 +3469,7 @@ impl Render for SettingsScreen {
                 .child(self.credentials_panel(cx))
                 .into_any_element(),
             SettingsSection::Activity => self.audit_panel(cx),
+            SettingsSection::Voice => self.voice.clone().into_any_element(),
         };
         div()
             .size_full()

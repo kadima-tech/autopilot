@@ -15,6 +15,7 @@ mod report;
 pub mod switcher;
 mod task_links;
 mod views;
+mod voice;
 
 pub use overlays::{bindings as overlay_bindings, NewTask, OpenSearch};
 pub use views::plugins;
@@ -24,6 +25,7 @@ use crate::capture::CaptureCenter;
 use crate::control;
 use crate::shell::Connection;
 use crate::usage::UsagePanel;
+use crate::voice::VoiceService;
 use autopilot_plugin::{intents, Intent, Registry, View, Workspace};
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::attention;
@@ -64,6 +66,14 @@ pub struct ShowView {
     pub view: String,
 }
 
+/// Development harness: which voice surface to open for a screenshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceShot {
+    Popover,
+    /// Settings on the Voice section; `--capture` captures that window.
+    Settings,
+}
+
 pub struct Options {
     pub api: String,
     pub token: Option<String>,
@@ -73,6 +83,8 @@ pub struct Options {
     pub capture: Option<(PathBuf, Duration, bool)>,
     /// Development harness: start with the allowance popover open.
     pub open_usage: bool,
+    /// Development harness: start with a voice surface open.
+    pub open_voice: Option<VoiceShot>,
     pub show_changes: Option<bool>,
     pub state: Option<PathBuf>,
     pub screen: Option<ViewId>,
@@ -131,6 +143,8 @@ pub struct AppWindow {
     stream: Option<LiveStream>,
     /// The Preferences window, while it is open.
     preferences: Option<gpui::WindowHandle<crate::preferences::PreferencesWindow>>,
+    /// Development harness: a screenshot to take of the Preferences window.
+    preferences_capture: Option<(PathBuf, Duration, bool)>,
     /// What the state file said, for views not opened yet.
     saved: ViewState,
     attention: attention::Tracker,
@@ -140,6 +154,8 @@ pub struct AppWindow {
     bug_report: Entity<BugReporter>,
     /// Harness health and recorded usage; also renders the shared inspector.
     usage: Entity<UsagePanel>,
+    /// Voice mode: the microphone, the wake phrase and the voice agent.
+    voice: Entity<VoiceService>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -187,8 +203,13 @@ impl AppWindow {
         })
         .detach();
 
-        if let Some((path, delay, exit)) = options.capture {
-            harness::capture_after(path, delay, exit, window, cx);
+        let mut preferences_capture = None;
+        match options.capture {
+            Some(capture) if options.open_voice == Some(VoiceShot::Settings) => {
+                preferences_capture = Some(capture)
+            }
+            Some((path, delay, exit)) => harness::capture_after(path, delay, exit, window, cx),
+            None => {}
         }
 
         let mut saved = options
@@ -268,6 +289,12 @@ impl AppWindow {
         // The popover is rendered inside the status bar, so the window has to
         // repaint when the panel's own state changes (open, fetch, close).
         let usage_redraw = cx.observe(&usage, |_, _, cx| cx.notify());
+        let voice = {
+            let (client, settings) = (client.clone(), saved.voice.clone());
+            cx.new(|cx| VoiceService::new(client, settings, cx))
+        };
+        let voice_events = cx.subscribe_in(&voice, window, Self::on_voice_event);
+        let voice_redraw = cx.observe(&voice, |_, _, cx| cx.notify());
         let tasks = Rc::new(RefCell::new(TaskDirectory::default()));
 
         // The layout last served stands in until the control plane answers,
@@ -303,6 +330,7 @@ impl AppWindow {
             inbound,
             stream: None,
             preferences: None,
+            preferences_capture,
             saved,
             attention: attention::Tracker::default(),
             overlays: overlays::Overlays::default(),
@@ -310,7 +338,10 @@ impl AppWindow {
             capture,
             bug_report,
             usage,
+            voice,
             _subscriptions: vec![
+                voice_events,
+                voice_redraw,
                 capture_events,
                 switcher_events,
                 usage_events,
@@ -318,6 +349,7 @@ impl AppWindow {
                 catalog_events,
             ],
         };
+        view.sync_voice(cx);
         view.apply_layout(cx);
         let wanted = wanted.map(|id| id.as_str().to_owned());
         view.show_start_view(wanted.as_deref(), window, cx);

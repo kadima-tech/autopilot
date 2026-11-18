@@ -27,9 +27,11 @@ pub enum StreamMessage {
     /// A design review changed; refetch it.
     Design,
     /// A unified chat changed (`{kind:"chat", surface, id}`); refetch its view.
+    /// `event` is the stored row that changed it, when there is one.
     Chat {
         surface: String,
         id: String,
+        event: Option<Box<Value>>,
     },
     /// One global note capture changed (`{kind:"note-capture", capture}`).
     NoteCapture(Box<NoteCapture>),
@@ -62,6 +64,11 @@ impl StreamMessage {
             "chat" => Self::Chat {
                 surface: text("surface")?,
                 id: text("id")?,
+                event: value
+                    .get("event")
+                    .filter(|event| event.is_object())
+                    .cloned()
+                    .map(Box::new),
             },
             "note-capture" => {
                 Self::NoteCapture(Box::new(NoteCapture::from_value(value.get("capture")?)?))
@@ -287,7 +294,15 @@ mod tests {
         ));
         assert!(matches!(
             StreamMessage::parse(r#"{"kind":"chat","surface":"planning","id":"c1"}"#),
-            Some(StreamMessage::Chat { surface, id }) if surface == "planning" && id == "c1"
+            Some(StreamMessage::Chat { surface, id, event: None })
+                if surface == "planning" && id == "c1"
+        ));
+        assert!(matches!(
+            StreamMessage::parse(
+                r#"{"kind":"chat","seq":4,"surface":"supervisor","id":"voice","event":{"type":"ui.focus","payload":{}}}"#
+            ),
+            Some(StreamMessage::Chat { id, event: Some(event), .. })
+                if id == "voice" && event["type"] == "ui.focus"
         ));
         assert!(matches!(
             StreamMessage::parse(r#"{"kind":"board"}"#),

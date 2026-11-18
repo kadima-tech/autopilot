@@ -208,6 +208,7 @@ impl AppWindow {
             screen: Some(ViewId::new(&self.active)),
             views,
             workspace: Some(app.config.clone()),
+            voice: self.voice.read(cx).settings().clone(),
         }
     }
 
@@ -258,6 +259,8 @@ impl AppWindow {
                     }
                     self.capture
                         .update(cx, |capture, cx| capture.on_stream(&message, cx));
+                    self.voice
+                        .update(cx, |voice, cx| voice.on_stream(&message, cx));
                     self.forward(&message, cx);
                     return true;
                 }
@@ -280,7 +283,7 @@ impl AppWindow {
                 return false;
             }
             Inbound::Host(request) => self.on_request(request, window, cx),
-            Inbound::OpenTask(id) => self.open_task(&id, window, cx),
+            Inbound::OpenTask(id) => self.open_task(&id, None, window, cx),
             Inbound::Config(config) => self.set_config(*config, window, cx),
         }
         cx.notify();

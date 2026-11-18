@@ -378,6 +378,13 @@
           "title": "Activity",
           "slot": "autopilot.settings/sections",
           "handles": []
+        },
+        {
+          "id": "voice",
+          "kind": "tab",
+          "title": "Voice",
+          "slot": "autopilot.settings/sections",
+          "handles": []
         }
       ]
     },
@@ -559,6 +566,7 @@
         "autopilot.settings/harness-defaults",
         "autopilot.settings/security",
         "autopilot.settings/activity",
+        "autopilot.settings/voice",
         "autopilot.workspace/layout",
         "autopilot.workspace/plugins"
       ],

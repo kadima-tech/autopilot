@@ -67,6 +67,12 @@ pub mod intents {
     /// Show a project's harness settings: `{ "id" }`.
     pub const PROJECT_SETTINGS_OPEN: &str = "project.settings.open";
     pub const PROJECT_IMPORT: &str = "project.import";
+    /// Show a section of Settings: `{ "section" }`, by its layout id.
+    pub const SETTINGS_SECTION_OPEN: &str = "settings.section.open";
+
+    /// An argument any navigation intent may carry: the thing in the view to
+    /// draw attention to, as a voice target. No view draws it yet.
+    pub const HIGHLIGHT: &str = "highlight";
 
     /// Sent to the view on show rather than routed by the layout.
     /// Create whatever the view creates (⌘N). Unhandled, the host opens New task.
@@ -144,6 +150,8 @@ pub enum HostRequest {
     Note(String),
     OpenPalette,
     NewTask,
+    /// Change voice mode: turn it on or off, or replace its settings.
+    Voice(autopilot_shared::voice::settings::Command),
 }
 
 /// A view's handle on the host. Requests are queued and run on the host's
@@ -191,6 +199,8 @@ pub struct Workspace {
     pub loaded: bool,
     /// The installed plugins and the layout, as the control plane serves them.
     pub config: WorkspaceConfig,
+    /// Voice mode: its settings, its state and its models.
+    pub voice: autopilot_shared::voice::settings::Snapshot,
 }
 
 impl Workspace {

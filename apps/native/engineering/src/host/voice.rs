@@ -1,0 +1,272 @@
+//! Voice mode in the host: where a voice target takes the window, and
+//! keeping the views and the state file in step with the service.
+
+use super::{AppWindow, VoiceShot};
+use crate::voice::{ServiceEvent, VoiceService};
+use autopilot_plugin::{intents, Intent};
+use autopilot_shared::present::ProjectScope;
+use autopilot_shared::voice::{TargetKind, VoiceTarget};
+use gpui::{Context, Entity, Window};
+use serde_json::Value;
+
+/// The Voice section's id in the Settings layout.
+const SETTINGS_SECTION: &str = "voice";
+
+/// How the window shows a voice target.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Step {
+    Intent(Intent),
+    /// A task by id: the host knows whether it is a design task or a board
+    /// card.
+    Task { id: String, highlight: Value },
+    /// Show the view that handles an intent, under All Work, selecting nothing.
+    Show(&'static str),
+    Preferences,
+}
+
+/// Where a target goes. Every intent carries the whole target as its
+/// `highlight` argument, for the view to mark what was meant; no view reads
+/// it yet. `None` for a kind this build does not know, or a target missing
+/// the id its kind needs.
+pub(super) fn step(target: &VoiceTarget) -> Option<Step> {
+    let highlight = serde_json::to_value(target).ok()?;
+    let intent = |name: &str| {
+        let intent = Intent::new(name).with(intents::HIGHLIGHT, highlight.clone());
+        match &target.project_id {
+            Some(project) => intent.in_project(project.clone()),
+            None => intent,
+        }
+    };
+    let workstream = |id: &String| intent(intents::WORKSTREAM_OPEN).with("id", id.clone());
+    Some(match &target.kind {
+        TargetKind::Project => {
+            Step::Intent(intent(intents::PROJECT_OPEN).with("id", target.project_id.clone()?))
+        }
+        TargetKind::Board => Step::Intent(intent(intents::BOARD_OPEN)),
+        TargetKind::Task => match &target.task_id {
+            Some(id) => Step::Task {
+                id: id.clone(),
+                highlight,
+            },
+            None => Step::Intent(intent(intents::BOARD_OPEN)),
+        },
+        TargetKind::Workstream | TargetKind::Approval => {
+            Step::Intent(workstream(target.workstream_id.as_ref()?))
+        }
+        TargetKind::Decision => {
+            let pm = intent(intents::PM_OPEN);
+            Step::Intent(match &target.conversation_id {
+                Some(conversation) => pm.with("conversation", conversation.clone()),
+                None => pm,
+            })
+        }
+        TargetKind::Design => {
+            Step::Intent(intent(intents::DESIGN_TASK_OPEN).with("id", target.task_id.clone()?))
+        }
+        TargetKind::Settings => match &target.project_id {
+            Some(project) => {
+                Step::Intent(intent(intents::PROJECT_SETTINGS_OPEN).with("id", project.clone()))
+            }
+            None => Step::Preferences,
+        },
+        // Engineering's sidebar leads with the Needs Action group.
+        TargetKind::NeedsYou => match &target.workstream_id {
+            Some(id) => Step::Intent(workstream(id)),
+            None => Step::Show(intents::WORKSTREAM_OPEN),
+        },
+        TargetKind::Other(_) => return None,
+    })
+}
+
+impl AppWindow {
+    pub(super) fn on_voice_event(
+        &mut self,
+        _: &Entity<VoiceService>,
+        event: &ServiceEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ServiceEvent::Navigate(target) => self.show_target(target, window, cx),
+            ServiceEvent::Changed => self.sync_voice(cx),
+            ServiceEvent::OpenSettings => self.open_voice_settings(window, cx),
+        }
+    }
+
+    fn show_target(&mut self, target: &VoiceTarget, window: &mut Window, cx: &mut Context<Self>) {
+        match step(target) {
+            Some(Step::Intent(intent)) => self.dispatch(intent, window, cx),
+            Some(Step::Task { id, highlight }) => self.open_task(&id, Some(highlight), window, cx),
+            Some(Step::Show(handles)) => {
+                self.set_scope(ProjectScope::All, cx);
+                self.show_handler(handles, window, cx);
+            }
+            Some(Step::Preferences) => self.open_preferences(window, cx),
+            None => {}
+        }
+    }
+
+    /// Give the views the service's current state, and save the settings
+    /// when they changed.
+    pub(super) fn sync_voice(&mut self, cx: &mut Context<Self>) {
+        let snapshot = self.voice.read(cx).snapshot().clone();
+        let settings_changed = snapshot.settings != self.saved.voice;
+        self.workspace.update(cx, |app, cx| {
+            if app.voice != snapshot {
+                app.voice = snapshot;
+                cx.notify();
+            }
+        });
+        if settings_changed {
+            self.save_state(cx);
+        }
+        cx.notify();
+    }
+
+    /// Development harness: open a voice surface for a screenshot.
+    pub(crate) fn open_voice(&mut self, shot: VoiceShot, window: &mut Window, cx: &mut Context<Self>) {
+        match shot {
+            VoiceShot::Popover => self.toggle_voice(cx),
+            VoiceShot::Settings => self.open_voice_settings(window, cx),
+        }
+    }
+
+    pub(crate) fn toggle_voice(&mut self, cx: &mut Context<Self>) {
+        self.voice.update(cx, |voice, cx| voice.toggle(cx));
+    }
+
+    fn open_voice_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_preferences(window, cx);
+        let Some(id) = self
+            .app(cx)
+            .config
+            .resolved
+            .preferences_view()
+            .map(|view| view.id.clone())
+        else {
+            return;
+        };
+        if let Some(open) = self.views.get(&id) {
+            let intent =
+                Intent::new(intents::SETTINGS_SECTION_OPEN).with("section", SETTINGS_SECTION);
+            open.view.handle(&intent, window, cx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn target(kind: TargetKind) -> VoiceTarget {
+        VoiceTarget {
+            kind,
+            project_id: Some("proj_1".into()),
+            task_id: Some("ptask_1".into()),
+            workstream_id: Some("ws_1".into()),
+            conversation_id: Some("conv_1".into()),
+            action_id: Some("act_1".into()),
+            approval_id: Some("apr_1".into()),
+        }
+    }
+
+    fn intent(target: &VoiceTarget) -> Intent {
+        match step(target) {
+            Some(Step::Intent(intent)) => intent,
+            other => panic!("expected an intent for {:?}, got {other:?}", target.kind),
+        }
+    }
+
+    #[test]
+    fn every_kind_goes_to_the_view_that_shows_it() {
+        let cases = [
+            (TargetKind::Project, intents::PROJECT_OPEN, Some(("id", "proj_1"))),
+            (TargetKind::Board, intents::BOARD_OPEN, None),
+            (TargetKind::Workstream, intents::WORKSTREAM_OPEN, Some(("id", "ws_1"))),
+            (TargetKind::Approval, intents::WORKSTREAM_OPEN, Some(("id", "ws_1"))),
+            (TargetKind::Decision, intents::PM_OPEN, Some(("conversation", "conv_1"))),
+            (TargetKind::Design, intents::DESIGN_TASK_OPEN, Some(("id", "ptask_1"))),
+            (TargetKind::Settings, intents::PROJECT_SETTINGS_OPEN, Some(("id", "proj_1"))),
+            (TargetKind::NeedsYou, intents::WORKSTREAM_OPEN, Some(("id", "ws_1"))),
+        ];
+        let count = cases.len();
+        for (kind, name, argument) in cases {
+            let target = target(kind.clone());
+            let intent = intent(&target);
+            assert_eq!(intent.name, name, "{kind:?}");
+            assert_eq!(
+                intent.scope,
+                Some(ProjectScope::Project("proj_1".into())),
+                "{kind:?} opens in its project"
+            );
+            if let Some((key, value)) = argument {
+                assert_eq!(intent.text(key), Some(value), "{kind:?}");
+            }
+            assert_eq!(
+                intent.args[intents::HIGHLIGHT],
+                serde_json::to_value(&target).unwrap(),
+                "{kind:?} carries what to highlight"
+            );
+        }
+        assert_eq!(
+            count + 1,
+            TargetKind::KNOWN.len(),
+            "task is the one kind that is not an intent"
+        );
+    }
+
+    #[test]
+    fn a_task_is_opened_by_the_host_which_knows_design_tasks_from_board_cards() {
+        let task = target(TargetKind::Task);
+        assert_eq!(
+            step(&task),
+            Some(Step::Task {
+                id: "ptask_1".into(),
+                highlight: serde_json::to_value(&task).unwrap(),
+            })
+        );
+        let no_id = VoiceTarget {
+            task_id: None,
+            ..task
+        };
+        assert_eq!(intent(&no_id).name, intents::BOARD_OPEN);
+    }
+
+    #[test]
+    fn targets_without_a_project_go_to_the_app_wide_view() {
+        let bare = |kind| VoiceTarget {
+            kind,
+            ..VoiceTarget::default()
+        };
+        assert_eq!(step(&bare(TargetKind::Settings)), Some(Step::Preferences));
+        assert_eq!(
+            step(&bare(TargetKind::NeedsYou)),
+            Some(Step::Show(intents::WORKSTREAM_OPEN))
+        );
+        let pm = intent(&bare(TargetKind::Decision));
+        assert_eq!((pm.name.as_str(), pm.scope.clone()), (intents::PM_OPEN, None));
+        assert_eq!(pm.text("conversation"), None);
+        assert_eq!(intent(&bare(TargetKind::Board)).scope, None);
+    }
+
+    #[test]
+    fn a_target_missing_its_id_or_of_an_unknown_kind_goes_nowhere() {
+        let bare = |kind| VoiceTarget {
+            kind,
+            ..VoiceTarget::default()
+        };
+        for kind in [
+            TargetKind::Project,
+            TargetKind::Workstream,
+            TargetKind::Approval,
+            TargetKind::Design,
+            TargetKind::Other("calendar".into()),
+        ] {
+            assert_eq!(step(&bare(kind.clone())), None, "{kind:?}");
+        }
+        let unknown: VoiceTarget =
+            serde_json::from_value(json!({ "kind": "calendar", "projectId": "proj_1" })).unwrap();
+        assert_eq!(step(&unknown), None);
+    }
+}

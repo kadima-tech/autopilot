@@ -1392,6 +1392,24 @@ impl ApiClient {
         self.get_json(&chat_view_path(surface, id, before, limit))
     }
 
+    /// `POST /api/voice/messages`: a spoken command for the voice agent, or
+    /// (`Origin::System`) something the app wants it to raise.
+    pub fn voice_send(
+        &self,
+        text: &str,
+        request_key: &str,
+        origin: crate::voice::Origin,
+        about: Option<&crate::voice::VoiceTarget>,
+    ) -> ApiResult<Value> {
+        let body = crate::voice::target::message_body(text, request_key, origin, about);
+        self.send_json("POST", "/api/voice/messages", body)
+    }
+
+    /// `POST /api/voice/stop`: stop the voice agent's running turn.
+    pub fn voice_stop(&self) -> ApiResult<Value> {
+        self.send_json("POST", "/api/voice/stop", serde_json::json!({}))
+    }
+
     /// The newest page of a chat as last read, for a first paint.
     pub fn cached_chat_view(
         &self,

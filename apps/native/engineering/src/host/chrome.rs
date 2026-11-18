@@ -267,6 +267,16 @@ impl AppWindow {
         let press = Rc::new(move |window: &mut Window, cx: &mut App| {
             let _ = view.update(cx, |view, cx| view.open_usage(window, cx));
         });
+        let voice_popover: Vec<AnyElement> = self
+            .voice
+            .update(cx, |voice, cx| voice.popover(window, cx))
+            .into_iter()
+            .flatten()
+            .collect();
+        let voice_view = cx.entity().downgrade();
+        let voice_press = Rc::new(move |_: &mut Window, cx: &mut App| {
+            let _ = voice_view.update(cx, |view, cx| view.toggle_voice(cx));
+        });
         let report_view = cx.entity().downgrade();
         let report = crate::bug_report::trigger(
             self.bug_report.read(cx).preparing(),
@@ -282,6 +292,9 @@ impl AppWindow {
             harness: Some(harness),
             on_harness: Some(press),
             usage_popover,
+            voice: Some(self.voice.read(cx).segment()),
+            on_voice: Some(voice_press),
+            voice_popover,
             report: Some(report),
         }
     }

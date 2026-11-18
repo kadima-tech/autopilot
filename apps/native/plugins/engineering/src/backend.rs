@@ -114,7 +114,7 @@ impl ChatBackend for WorkstreamBackend {
         match message {
             StreamMessage::Event(event) => event.workstream_id.as_deref() == Some(self.id.as_str()),
             StreamMessage::Workstream(workstream) => workstream.id == self.id,
-            StreamMessage::Chat { surface, id } => surface == "workstream" && *id == self.id,
+            StreamMessage::Chat { surface, id, .. } => surface == "workstream" && *id == self.id,
             // A reconnect starts with a snapshot; events may have passed meanwhile.
             StreamMessage::Snapshot(_) => true,
             _ => false,

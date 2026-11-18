@@ -146,7 +146,7 @@ impl ChatBackend for DesignBackend {
 
     fn changed(&self, message: &StreamMessage) -> bool {
         match message {
-            StreamMessage::Chat { surface, id } => surface == "design" && *id == self.review_id,
+            StreamMessage::Chat { surface, id, .. } => surface == "design" && *id == self.review_id,
             StreamMessage::Design => true,
             _ => false,
         }

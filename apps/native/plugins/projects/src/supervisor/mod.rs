@@ -75,7 +75,6 @@ impl SupervisorScreen {
         // Conversation first; a detail tab replaces it only when chosen.
         chat.update(cx, |chat, cx| {
             chat.set_transcript(Transcript::Full, cx);
-            chat.enable_voice(cx);
         });
         cx.observe(&chat, |_, _, cx| cx.notify()).detach();
         cx.spawn(async move |this, cx| loop {

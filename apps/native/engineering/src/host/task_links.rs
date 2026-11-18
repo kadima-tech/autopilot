@@ -48,7 +48,15 @@ impl AppWindow {
         );
     }
 
-    pub(super) fn open_task(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Show a task where its kind lives. `highlight` rides along for the
+    /// view to mark what was meant.
+    pub(super) fn open_task(
+        &mut self,
+        id: &str,
+        highlight: Option<serde_json::Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(task) = self.tasks.borrow().get(id).cloned() else {
             return;
         };
@@ -57,12 +65,12 @@ impl AppWindow {
         } else {
             intents::TASK_OPEN
         };
-        self.dispatch(
-            Intent::new(intent)
-                .with("id", task.id)
-                .in_project(task.project_id),
-            window,
-            cx,
-        );
+        let mut intent = Intent::new(intent)
+            .with("id", task.id)
+            .in_project(task.project_id);
+        if let Some(highlight) = highlight {
+            intent = intent.with(intents::HIGHLIGHT, highlight);
+        }
+        self.dispatch(intent, window, cx);
     }
 }
