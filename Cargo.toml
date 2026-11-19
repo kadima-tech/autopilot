@@ -1,11 +1,12 @@
 # One Cargo workspace for every Rust crate in the repository: the shared
-# contracts, the native app and (next) the worker and the API.
+# contracts, the native app, the worker and the API (`apps/server`).
 [workspace]
 resolver = "2"
 members = [
     "crates/contracts",
     "crates/contracts/derive",
     "crates/platform",
+    "apps/server",
     "apps/worker",
     "apps/worker/kit",
     "apps/worker/plugins/harness-claude",

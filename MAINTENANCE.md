@@ -2,6 +2,15 @@
 
 ## Maintenance Log
 
+### 2026-11-19 — Started porting the API to Rust (`apps/server`)
+
+- **Added:** `apps/server`, the `autopilot-server` binary (axum and sqlx). It owns the port and the database, starts the TypeScript API as a child on a loopback port against the same database, and forwards every route it has not ported. HTTP, server-sent events, git transfers and the worker's WebSocket all stream through. Ported so far: health, auth session/login/logout, the eleven `/api/routing/*` routes, and the built-in harness registry. `pnpm dev` runs it (`AUTOPILOT_API=typescript` for the old path), and a `server-rust` CI job runs its tests and clippy. How it works and how to move a route: `docs/server.md`.
+- **Database:** embedded PGlite is now the native `pglite-rs` engine in multi-process mode, in `DATA_DIR/pgdata-native`. It is PostgreSQL 17; the WebAssembly PGlite wrote PostgreSQL 18 files to `pgdata`, which 17 cannot open. The first start over such an install runs `maintenance.ts` and then `export-to-postgres.ts` into the new database (counts and fingerprints checked), and never writes `pgdata`. `DATABASE_URL` installs (the cluster) are unaffected.
+- **Parity:** a ported route keeps its TypeScript handler as the reference. `apps/server/tests/parity.rs` sends each request to both and fails on any difference in status or JSON; a one-character message change was used to check it catches one.
+- **Also:** the TypeScript API stops itself when its supervising server is gone (`AUTOPILOT_SUPERVISOR_PID`), and the server stops a postmaster a killed predecessor left running. Parsing a plugin's `definition.json` moved into `autopilot-contracts` (`plugin_harness_definitions`) for the worker and the server, and `scripts/worker.mjs` became `scripts/rust-binaries.mjs`, which builds both binaries.
+- **Verified:** `pnpm dev` with the worker registering through the server, the native app attached to it (captured), a `kill -9` of the server (the child stops, and the next start stops the orphaned postmaster and reopens the data), and the WASM-to-native copy on a real install.
+- **Not changed:** the Docker image still runs the TypeScript API directly. Switching it is a separate change, because the cluster autodeploys from it.
+
 ### 2026-11-18 — Ported the worker to Rust; removed the TypeScript worker
 
 - **Replaced:** `workers/runtime-agent` (TypeScript) with `apps/worker`, the `autopilot-worker` binary. It covers the same ground: the protocol, the runtime identity, the vault, detection, usage, model catalogs, the git transport, the lease runner, the scripted adapter, the installers, OpenShell, and the `autopilot` tool command, which is now the binary itself instead of a generated Node script. `pnpm dev`, `pnpm native` (via `scripts/worker.mjs`), the worker image and CI all build and run it.
@@ -178,6 +187,12 @@
 - **Fix:** if a process was doubled up, stop everything and start once. If it is a broken checkpoint, back up `pgdata`, then run `pg_resetwal -f` (native tools matching `PG_VERSION`), dedupe primary keys, clear `pgdata/postgresql.conf`, and run `db:maintenance`. See the first entry above.
 - **Prevent:** stop the API with SIGTERM and let it close the database. Never run `AUTOPILOT_DB_RECOVERY=1` against the live database, because its settings persist in `postgresql.conf`.
 - **Variant, a slow open rather than an abort:** after an unclean stop, `open database` can outlast the launcher's 45 s health wait, and every retry is killed before recovery finishes. Open it once with no time limit (`openDb()` in a script, `AUTOPILOT_DB_LOG=1`), then start normally. Seen 2026-11-15.
+
+### Moving an API route to Rust
+
+- **Trigger:** porting a route group from `apps/api` to `apps/server`, until the TypeScript API is gone (first done for routing on 2026-11-19).
+- **How:** follow "Moving a route" in `docs/server.md`: port the handler and its domain module, add its requests to `apps/server/tests/parity.rs`, mark the TypeScript handler as the reference, and keep logic other TypeScript code still calls where it is. Break one message on purpose to see the parity test fail before trusting it. A write that the TypeScript side broadcasts on its event bus waits until `/api/stream` moves.
+- **Watch:** a TypeScript change to a ported route fails the parity test until the Rust side matches. The fix is to port the change, not to drop the case from the test.
 
 ### Porting a contracts change to Rust
 

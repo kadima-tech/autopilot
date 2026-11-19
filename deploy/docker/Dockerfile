@@ -62,7 +62,7 @@ COPY crates crates
 COPY apps/worker apps/worker
 COPY plugins plugins
 COPY packages/contracts/src packages/contracts/src
-RUN sed -i '/"apps\/native\//d' Cargo.toml
+RUN sed -i -e '/"apps\/native\//d' -e '/"apps\/server"/d' Cargo.toml
 RUN --mount=type=cache,id=autopilot-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=autopilot-cargo-target-${TARGETARCH},target=/src/target \
     . /rust-target.env \

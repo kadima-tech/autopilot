@@ -1,0 +1,10 @@
+//! Control-plane logic ported from `apps/api/src/domain`, one module per
+//! TypeScript module and with the same names. Contract types and rules come
+//! from `autopilot-contracts`, never a copy.
+
+pub mod app_settings;
+pub mod ids;
+pub mod model_selection;
+pub mod routing;
+pub mod runtime_capabilities;
+pub mod workspace;

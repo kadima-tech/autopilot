@@ -1,0 +1,131 @@
+//! The built-in server plugins, and what the plugins in effect provide.
+//!
+//! Port of the parts of `apps/api/src/plugins` moved so far: the built-in
+//! plugin list (`builtins.ts`) and the harness definitions a reload puts in
+//! effect (`runtime.ts`). A built-in plugin's files are compiled in by
+//! `build.rs` from the repository's `plugins/` folder.
+
+use std::sync::OnceLock;
+
+use anyhow::Result;
+use autopilot_contracts::harnesses::{
+    harness_definitions_problem, plugin_harness_definitions, set_harness_definitions, HarnessDefinition,
+};
+use autopilot_contracts::workspace::{active_plugins, PluginManifest};
+use sqlx::PgPool;
+
+use crate::domain::workspace::list_plugins;
+
+pub struct BuiltinSource {
+    pub dir: &'static str,
+    pub manifest: &'static str,
+    pub definitions: Option<&'static str>,
+}
+
+const SOURCES: &[BuiltinSource] = include!(concat!(env!("OUT_DIR"), "/builtin_plugins.rs"));
+
+pub struct BuiltinServerPlugin {
+    pub manifest: PluginManifest,
+    /// The harnesses its `setup` defines.
+    pub harnesses: Vec<HarnessDefinition>,
+}
+
+/// Every built-in server plugin. A file that does not parse stops the
+/// server: it is our own code, and starting without a harness or an
+/// integration would be a silent loss.
+pub fn builtin_server_plugins() -> &'static [BuiltinServerPlugin] {
+    static PLUGINS: OnceLock<Vec<BuiltinServerPlugin>> = OnceLock::new();
+    PLUGINS.get_or_init(|| {
+        SOURCES
+            .iter()
+            .map(|source| {
+                let value: serde_json::Value = serde_json::from_str(source.manifest)
+                    .unwrap_or_else(|err| panic!("plugins/{}/plugin.json is not JSON: {err}", source.dir));
+                let manifest = autopilot_contracts::parse(&value)
+                    .unwrap_or_else(|err| panic!("plugins/{}/plugin.json is not a manifest: {err}", source.dir));
+                let harnesses = source.definitions.map_or_else(Vec::new, |json| {
+                    plugin_harness_definitions(json)
+                        .unwrap_or_else(|err| panic!("plugins/{}/definition.json is not valid: {err}", source.dir))
+                });
+                BuiltinServerPlugin { manifest, harnesses }
+            })
+            .collect()
+    })
+}
+
+fn builtin_server_plugin(id: &str) -> Option<&'static BuiltinServerPlugin> {
+    builtin_server_plugins().iter().find(|plugin| plugin.manifest.id == id)
+}
+
+/// The harnesses the plugins in effect define, in the order a reload meets
+/// them. Two plugins must not define the same harness: the later one is left
+/// out as a whole rather than half-registered.
+///
+/// Not yet ported: harnesses an installed (isolated) plugin defines from its
+/// own process. Those are still put in effect by the TypeScript API only.
+pub fn harnesses_in_effect(installed: &[autopilot_contracts::workspace::InstalledPlugin]) -> Vec<HarnessDefinition> {
+    let mut harnesses: Vec<HarnessDefinition> = Vec::new();
+    for plugin in active_plugins(installed) {
+        if !plugin.builtin || plugin.manifest.server.is_none() {
+            continue;
+        }
+        let Some(builtin) = builtin_server_plugin(&plugin.manifest.id) else { continue };
+        let mut next = harnesses.clone();
+        next.extend(builtin.harnesses.iter().cloned());
+        match harness_definitions_problem(&next) {
+            Some(clash) => eprintln!("[plugin {}] failed to start: {clash}", plugin.manifest.id),
+            None => harnesses = next,
+        }
+    }
+    harnesses
+}
+
+/// Put in effect the harnesses the enabled plugins define. Plugins are turned
+/// on and off through commands the TypeScript API still handles, so readers
+/// refresh before they use the registry.
+pub async fn refresh_harness_registry(db: &PgPool) -> Result<()> {
+    let installed = list_plugins(db).await?;
+    set_harness_definitions(harnesses_in_effect(&installed));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use autopilot_contracts::workspace::InstalledPlugin;
+
+    fn installed(enabled: impl Fn(&str) -> bool) -> Vec<InstalledPlugin> {
+        builtin_server_plugins()
+            .iter()
+            .map(|plugin| InstalledPlugin {
+                manifest: plugin.manifest.clone(),
+                enabled: enabled(&plugin.manifest.id),
+                builtin: true,
+                server: None,
+                provides: None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_folder_in_plugins_is_embedded() {
+        assert_eq!(builtin_server_plugins().len(), SOURCES.len());
+        let dirs: Vec<&str> = SOURCES.iter().map(|source| source.dir).collect();
+        for expected in ["github", "gitlab", "harness-claude", "harness-detect", "linear"] {
+            assert!(dirs.contains(&expected), "{expected} missing from {dirs:?}");
+        }
+        let mut sorted = dirs.clone();
+        sorted.sort_unstable();
+        assert_eq!(dirs, sorted, "folder order, as the TypeScript runtime reads them");
+    }
+
+    #[test]
+    fn a_disabled_harness_plugin_takes_its_harness_out_of_effect() {
+        let all = harnesses_in_effect(&installed(|_| true));
+        assert!(all.iter().any(|h| h.id() == "claude"));
+        assert!(all.iter().any(|h| h.id() == "gemini"), "detection-only harnesses come from harness-detect");
+        let without = harnesses_in_effect(&installed(|id| id != "autopilot.harness-claude"));
+        assert!(!without.iter().any(|h| h.id() == "claude"));
+        assert_eq!(without.len() + 1, all.len());
+    }
+}

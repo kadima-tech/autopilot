@@ -1,0 +1,43 @@
+[package]
+name = "autopilot-server"
+version = "0.1.0"
+description = "The Autopilot control plane in Rust. It owns the port and the database, serves the routes ported so far and forwards the rest to the TypeScript API it supervises until that is gone"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "autopilot-server"
+path = "src/main.rs"
+
+[dependencies]
+autopilot-contracts = { path = "../../crates/contracts" }
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+base64 = "0.22"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+getrandom = "0.2"
+hmac = "0.12"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+indexmap = { version = "2", features = ["serde"] }
+libc = "0.2"
+pglite-rs = { version = "0.2.7", default-features = false, features = ["socket", "multiple-process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "json", "chrono"] }
+tokio = { version = "1", features = ["full"] }
+tower = { version = "0.5", features = ["util"] }
+
+[dev-dependencies]
+tempfile = "3"
+libc = "0.2"
+pglite-rs = { version = "0.2.7", default-features = false, features = ["socket", "multiple-process"] }
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "json", "chrono"] }
+tokio = { version = "1", features = ["full"] }
