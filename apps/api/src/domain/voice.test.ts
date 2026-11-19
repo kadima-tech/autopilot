@@ -2,90 +2,23 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
 import { SUPERVISOR_ID, VOICE_CHAT_ID, VOICE_RULES, type ChatRef } from "@autopilot/contracts";
-import { openMemoryDb, seedAccounts } from "../db/testing";
-import type { AppUpdater } from "./app-update";
 import { registerAuth } from "./auth";
 import { registerChatRoutes } from "../chat-routes";
 import { registerVoiceRoutes } from "../voice-routes";
-import { CommandService } from "./commands";
-import { PlanningService } from "./planning";
-import { ensurePmConversation } from "./pm-reports";
-import { EventStore, type StreamMessage } from "./store";
-import { SupervisorService } from "./supervisor";
-import { createChatEngine } from "./chat/create-engine";
-import { fakeRepos } from "./testing";
-import { VOICE_TOOLS, VoiceService, voiceMatchScore } from "./voice";
+import type { StreamMessage } from "./store";
+import { VOICE_TOOLS } from "./voice";
+import { voiceMatchScore } from "./voice-fast";
+import { voiceContext, voiceFixture } from "./voice.fixture";
+
+const fixture = (t: Parameters<typeof voiceFixture>[0], runtime?: Record<string, unknown>) => voiceFixture(t, "codex", runtime);
 
 const VOICE: ChatRef = { surface: "supervisor", id: VOICE_CHAT_ID };
 const HEAD: ChatRef = { surface: "supervisor", id: SUPERVISOR_ID };
 const OPERATOR = "operator-token-at-least-24-characters";
 
-async function fixture(t: { after: (fn: () => Promise<void>) => void }, runtime: Record<string, unknown> = { supervisorChat: true, voiceChat: true }) {
-  const db = await seedAccounts(await openMemoryDb());
-  await db.exec(`
-    insert into projects(id,name,slug,configuration) values
-      ('atlas','Atlas','atlas','{"planning":{"autonomy":"delegate"}}'),
-      ('beacon','Beacon','beacon','{"planning":{"autonomy":"review"}}');
-    insert into repos(id,project_id,name,mirror_path,default_branch,sort_order) values
-      ('repo_atlas','atlas','web','/tmp/autopilot-test/repo.git','main',0),
-      ('repo_api','beacon','api','/tmp/autopilot-test/repo.git','main',0),
-      ('repo_app','beacon','app','/tmp/autopilot-test/repo.git','main',1);
-    insert into project_tasks(id,project_id,title,objective,status,sort_order,external_identifier) values
-      ('ptask_login','atlas','Fix login redirect loop','Users bounce between login and home.','planned',0,'COR-4262'),
-      ('ptask_export','atlas','Export invoices as CSV','','backlog',1,null),
-      ('ptask_billing','beacon','Rework billing page','','planned',0,'BEA-7');
-    insert into workstreams(id,project_id,title,status,branch,base_branch) values
-      ('ws_run','atlas','Tidy the settings screen','running','agent/tidy','main'),
-      ('ws_blocked','beacon','Migrate the invoices table','blocked','agent/migrate','main');
-    insert into tasks(id,workstream_id,title) values ('task_run','ws_run','Tidy the settings screen');
-    insert into runs(id,task_id,workstream_id,status,adapter) values ('run_1','task_run','ws_run','running','codex');
-    insert into leases(id,run_id,runtime_id,epoch,expires_at,tool_token) values ('lease_1','run_1','runtime',1,now()+interval '1 hour','run-token');
-    insert into attention_items(id,workstream_id,dedupe_key,kind,title,detail,action) values
-      ('att_1','ws_blocked','ws_blocked:stalled','failure','Run stalled','Needs database credentials','inspect');`);
-  await db.rows(`insert into runtimes(id,name,token,status,capabilities) values('runtime','Runtime','secret','online',$1::jsonb)`,
-    [JSON.stringify({ adapters: ["codex"], models: ["codex/default"], ...runtime })]);
-  const store = new EventStore(db);
-  const commands = new CommandService(db, store, fakeRepos(), {} as AppUpdater);
-  t.after(async () => { await commands.preparationSettled(); await db.close(); });
-  const planning = new PlanningService(db, store, commands, ".autopilot/voice-tests", "http://cp");
-  const supervisor: SupervisorService = new SupervisorService(db, store, planning, () => engine);
-  const engine = createChatEngine({ db, store, commands, planning, supervisor });
-  const clock = { now: Date.now() };
-  const voice = new VoiceService(db, store, supervisor, commands, planning, () => engine, "http://cp", () => clock.now);
-
-  const conversation = String((await ensurePmConversation(db, "atlas")).id);
-  await db.rows(
-    `insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason) values
-      ('pact_create',$1,'pturn_x','k1',$2::jsonb,'The checkout needs a retry path'),
-      ('pact_refine',$1,'pturn_x','k2',$3::jsonb,'Promote the onboarding note')`,
-    [conversation, JSON.stringify({ kind: "create_task", title: "Add checkout retries", objective: "", status: "backlog" }),
-      JSON.stringify({ kind: "refine_note", sessionId: "rs_1", noteId: "note_1", title: "Guided onboarding" })]);
-  await db.rows(
-    `insert into configuration_requests(id,project_id,conversation_id,request_key,name,purpose,secret,required)
-     values('creq_1','atlas',$1,'stripe','STRIPE_SECRET_KEY','charging cards',true,true)`, [conversation]);
-  const asked = await commands.requestToolApproval({ token: "run-token", tool: "Bash", input: { command: "pnpm add left-pad --save-dev" } });
-  const approvalId = String((asked.result as { approvalId: string }).approvalId);
-
-  let n = 0;
-  /** Send a message and lease its turn, as a worker would. */
-  const turn = async (text: string, extra: Record<string, unknown> = {}) => {
-    const sent = await voice.message({ text, requestKey: `k${++n}`, ...extra });
-    const lease = (await supervisor.agent.claimNext("runtime", ["codex"]))!;
-    assert.equal(lease.runId, sent.turnId);
-    const fence = { runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch };
-    const token = lease.tools!.token;
-    return {
-      lease, fence, token,
-      call: async <T = any>(tool: string, input: unknown = {}) => (await voice.tool(token, tool, { input })).result as T,
-      end: (summary = "Done.") => supervisor.agent.onComplete("runtime", { ...fence, status: "completed", summary }),
-    };
-  };
-  return { db, store, commands, planning, supervisor, engine, voice, clock, conversation, approvalId, turn };
-}
-
 test("the voice chat and the Head of Product keep separate transcripts and separate active turns", async t => {
   const f = await fixture(t);
-  const spoken = await f.voice.message({ text: "What needs me?", requestKey: "v1" });
+  const spoken = await f.voice.message({ text: "What is going on today?", requestKey: "v1" });
   const typed = await f.engine.send(HEAD, { text: "Give me the portfolio report", requestKey: "h1" });
   assert.ok(spoken.turnId && typed.turnId && spoken.turnId !== typed.turnId);
   const active = await f.db.rows<any>(`select chat_id from chat_turns where surface='supervisor' and status='queued' order by chat_id`);
@@ -94,7 +27,7 @@ test("the voice chat and the Head of Product keep separate transcripts and separ
 
   const voiceView = await f.engine.view(VOICE);
   const headView = await f.engine.view(HEAD);
-  assert.deepEqual(voiceView.entries.filter(e => e.kind === "text").map(e => e.text), ["What needs me?"]);
+  assert.deepEqual(voiceView.entries.filter(e => e.kind === "text").map(e => e.text), ["What is going on today?"]);
   assert.deepEqual(headView.entries.filter(e => e.kind === "text").map(e => e.text), ["Give me the portfolio report"]);
   assert.equal(voiceView.entries.some(e => e.eventType === "pm.report"), false);
   assert.equal(voiceView.turn?.id, spoken.turnId);
@@ -111,7 +44,7 @@ test("a voice lease carries the token, the grants with usage and the voice promp
   assert.equal(head.tools, null);
   assert.equal((await f.db.one<any>(`select token from chat_turns where id=$1`, [head.runId]))!.token, null);
 
-  const { lease } = await f.turn("What needs me?");
+  const { lease } = await f.turn("What is going on today?");
   assert.equal(lease.purpose, "supervisor");
   assert.equal(lease.workstreamId, VOICE_CHAT_ID);
   assert.deepEqual(lease.chat!.promptParts, ["role.voice"]);
@@ -122,9 +55,11 @@ test("a voice lease carries the token, the grants with usage and the voice promp
   }
   assert.match(lease.tools!.token, /^[0-9a-f]{64}$/);
   assert.equal((await f.db.one<any>(`select token from chat_turns where id=$1`, [lease.runId]))!.token, lease.tools!.token);
-  const context = JSON.parse(lease.task.objective);
-  assert.deepEqual(context.message, { text: "What needs me?", origin: "user" });
+  const context = voiceContext(lease.task.objective);
+  assert.deepEqual(context.message, { text: "What is going on today?", origin: "user" });
   assert.equal(context.notice, undefined);
+  assert.equal(lease.chat!.contextFile, undefined, "the context is inline, not a file to read first");
+  assert.deepEqual(context.portfolio.projects.map((project: any) => project.name), ["Atlas", "Beacon"]);
   assert.match(VOICE_RULES, /confirmationKey/);
 });
 
@@ -133,7 +68,7 @@ test("a tool call needs the token of a running voice turn", async t => {
   await f.engine.send(HEAD, { text: "Report", requestKey: "h1" });
   const head = (await f.supervisor.agent.claimNext("runtime", ["codex"]))!;
   await f.db.rows(`update chat_turns set token='head-token' where id=$1`, [head.runId]);
-  const live = await f.turn("What needs me?");
+  const live = await f.turn("What is going on today?");
 
   const app = Fastify();
   t.after(() => app.close());
@@ -201,7 +136,7 @@ test("status reads the portfolio and resolves a spoken reference", async t => {
 
 test("pending lists every kind of thing waiting on the user and never a configuration value", async t => {
   const f = await fixture(t);
-  const { call } = await f.turn("What needs me?");
+  const { call } = await f.turn("What is going on today?");
   const pending = await call("pending");
   assert.equal(pending.count, 5);
   const byKind = Object.fromEntries(pending.items.map((item: any) => [item.kind, item]));
@@ -390,7 +325,7 @@ test("start_work goes through the board start: autonomy decides, and several rep
 
 test("a voice draft is forwarded while the agent streams; the final message is what is spoken", async t => {
   const f = await fixture(t);
-  const { fence, lease, end } = await f.turn("What needs me?");
+  const { fence, lease, end } = await f.turn("What is going on today?");
   const stream: any[] = [];
   f.store.bus.on("message", (message: any) => { if (message.kind === "chat" && message.event) stream.push(message); });
   const send = (type: string, payload: Record<string, unknown>) => f.supervisor.agent.onEvent("runtime", { ...fence, event: { type, payload } });
@@ -399,18 +334,18 @@ test("a voice draft is forwarded while the agent streams; the final message is w
   await send("agent.message", { text: "Two things need you." });
   const drafts = stream.filter(m => m.event.type === "agent.message").map(m => [m.id, m.event.turnId, m.event.payload.text, m.event.payload.final]);
   assert.deepEqual(drafts, [[VOICE_CHAT_ID, lease.runId, "Two things", false], [VOICE_CHAT_ID, lease.runId, "Two things need you.", false]]);
-  assert.deepEqual((await f.engine.view(VOICE)).entries.filter(e => e.kind === "text").map(e => e.text), ["What needs me?"], "a draft is not a transcript line");
+  assert.deepEqual((await f.engine.view(VOICE)).entries.filter(e => e.kind === "text").map(e => e.text), ["What is going on today?"], "a draft is not a transcript line");
 
   await end("Two things need you: an approval on Atlas and a blocked migration on Beacon.");
   const final = stream.filter(m => m.event.type === "agent.message").at(-1);
   assert.deepEqual([final.event.payload.text, final.event.payload.final], ["Two things need you: an approval on Atlas and a blocked migration on Beacon.", true]);
   assert.deepEqual(stream.filter(m => m.event.type === "turn.status").map(m => m.event.payload.status), ["completed"]);
   assert.deepEqual((await f.engine.view(VOICE)).entries.filter(e => e.kind === "text").map(e => [e.role, e.text]), [
-    ["user", "What needs me?"], ["agent", "Two things need you: an approval on Atlas and a blocked migration on Beacon."]]);
+    ["user", "What is going on today?"], ["agent", "Two things need you: an approval on Atlas and a blocked migration on Beacon."]]);
 
   // The next turn reads the conversation without the drafts.
   const next = await f.turn("Thanks");
-  assert.deepEqual(JSON.parse(next.lease.task.objective).transcript.map((entry: any) => entry.role), ["user", "you", "user"]);
+  assert.deepEqual(voiceContext(next.lease.task.objective).transcript.map((entry: any) => entry.role), ["user", "you", "user"]);
 
   // The Head of Product still withholds its draft until completion.
   await f.engine.send(HEAD, { text: "Report", requestKey: "h1" });
@@ -424,7 +359,7 @@ test("a system notice names its item for the agent, and is refused while a voice
   const f = await fixture(t);
   const about = { kind: "approval", workstreamId: "ws_run", approvalId: f.approvalId };
   const notice = await f.turn("A tool approval is waiting on the settings workstream", { origin: "system", about });
-  const context = JSON.parse(notice.lease.task.objective);
+  const context = voiceContext(notice.lease.task.objective);
   assert.deepEqual(context.message, { text: "A tool approval is waiting on the settings workstream", origin: "system" });
   assert.match(context.notice, /system notice.*voice\.show.*one short question/);
   assert.deepEqual(context.about.target, { ...about, projectId: "atlas" });
@@ -444,7 +379,7 @@ test("a system notice names its item for the agent, and is refused while a voice
 
 test("without a runtime that runs the voice role, a message gets the sourced status fallback", async t => {
   const f = await fixture(t, { supervisorChat: true });
-  const result = await f.voice.message({ text: "What needs me?", requestKey: "v1" });
+  const result = await f.voice.message({ text: "What is going on today?", requestKey: "v1" });
   assert.equal(result.turnId, undefined);
   assert.equal((await f.db.rows(`select id from chat_turns`)).length, 0);
   const entries = (await f.engine.view(VOICE)).entries.filter(e => e.kind === "text");

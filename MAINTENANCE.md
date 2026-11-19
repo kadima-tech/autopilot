@@ -2,6 +2,17 @@
 
 ## Maintenance Log
 
+### 2026-11-18 — Ported the worker to Rust; removed the TypeScript worker
+
+- **Replaced:** `workers/runtime-agent` (TypeScript) with `apps/worker`, the `autopilot-worker` binary. It covers the same ground: the protocol, the runtime identity, the vault, detection, usage, model catalogs, the git transport, the lease runner, the scripted adapter, the installers, OpenShell, and the `autopilot` tool command, which is now the binary itself instead of a generated Node script. `pnpm dev`, `pnpm native` (via `scripts/worker.mjs`), the worker image and CI all build and run it.
+- **Compatibility:** a runtime key the TypeScript worker stored (`v1:` + PKCS#8 in the same keychain item or file) still opens, so an approved runtime stays approved.
+- **Plugins:** each harness's worker half is a Rust crate under `apps/worker/plugins`. Each harness definition moved to `plugins/harness-*/definition.json`, so the server half and the worker read one source. The built-in harness manifests dropped their `worker` entry. JavaScript worker plugins (worker plugin API v1, `plugins.update`) are no longer loaded; the control plane still packages them until the API port decides their future.
+- **Consolidated:** the OS secret store and the machine id moved from `apps/native/shared` into `crates/platform`, which both clients now use. `git-access.ts` and `Date#toISOString` were ported to `crates/contracts`.
+- **Verified:** scripted runs end to end over the shared and git transports, a live Claude Code run, and `deploy/docker/smoke-test.sh` on locally built images.
+- **Merged main (#360–#387) into the port:** main's TypeScript worker changes were ported rather than kept: forge workspaces (`LeaseGit` forge/mirror, forge fetch/push with `--force-with-lease`, diff stat, changed paths, `mergesCleanly`, `cancel.keepWork`), encrypted workspaces at rest (`apps/worker/src/workspace_vault.rs`; the passphrase matches the TypeScript derivation, so existing volumes unlock), the shared tool-call pairing (`apps/worker/kit/src/tool_calls.rs`) with every harness's stream tests, the toolchain PATH and home, Codex writable roots and `localImage` input, the tool command's post timeout, and Claude's versioned model labels.
+- **Merged main again (#384–#391, voice):** ported account usage read with each account's own credential (`credentials.usage`, `broker.token`; `apps/worker/src/profile_usage.rs`, `credential_usage` on Claude, Codex and DSH, Claude's rate-limit header probe), `workspace.exec` playbook commands, git fetch progress and one fetch per repository cache at a time, Claude's fresh start when its session lives on another computer, and the `voiceChat` capability. `command-line.ts` and `repositoryNameFromRemote` were ported to `crates/contracts`.
+- **Watch:** a harness CLI's stream format changes now mean a Rust change in its crate. The Codex app-server test needs `node` (it drives `tests/fake-codex-app-server.mjs`).
+
 ### 2026-11-17 — Forge workspaces: the control plane stops handling repository contents
 
 - **Why:** the API container on the Pi (512 MB) kept being OOM-killed (exit 137). For a worker with its own checkout it still cloned the repository, checked out a working copy at every lease, packed over `/api/git`, merged, diffed and pushed.
@@ -173,6 +184,6 @@
 - **Trigger:** any change under `packages/contracts/src`, including one that arrives by merging `main` (first seen merging #297 on 2026-11-16).
 - **How:** run `pnpm --filter @autopilot/contracts fixtures`, then `pnpm contracts:test`. The conformance test names every schema with no Rust counterpart and every case Rust answers differently; the constants test does the same for exported constants, and the prompts test for composed prompts. Port until all three pass, and `pnpm contracts:clippy` is clean. A new zod feature (as `z.looseObject` and keyed `z.record` were) goes into `crates/contracts/src/schema.rs`; probe zod for its exact messages first.
 - **Watch:** if the generator throws "no conformance sample for regex", add a sample for the new pattern in `packages/contracts/scripts/conformance.ts`.
-- **Recurs:** with every contract change until the API and the worker are in Rust.
+- **Recurs:** with every contract change until the API is in Rust (the worker is, since 2026-11-18).
 
-Other candidates to watch: harness CLI upgrades in the worker image, token rotation, and bumping `gpui` (re-check the pinned helper crates and `docs/architecture/03-native-surfaces.md`).
+Other candidates to watch: harness CLI upgrades in the worker image (a changed stream format is a change in that harness's crate under `apps/worker/plugins`), token rotation, and bumping `gpui` (re-check the pinned helper crates and `docs/architecture/03-native-surfaces.md`).

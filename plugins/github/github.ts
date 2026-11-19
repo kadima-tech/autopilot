@@ -698,6 +698,21 @@ export async function createGithubRepository(
   return repository;
 }
 
+/**
+ * The accounts a repository can be created under: the connected login first,
+ * then its organisations. Whether an organisation lets the account create one
+ * is GitHub's answer at creation time.
+ */
+export async function listGithubRepositoryOwners(
+  config: Pick<GithubConfig, "token" | "apiBaseUrl">,
+  fetchImpl: GithubFetchLike,
+): Promise<string[]> {
+  const viewer = await githubApiRequest(config, fetchImpl, "/user");
+  const organisations = await githubApiRequest(config, fetchImpl, "/user/orgs?per_page=100");
+  const logins = [viewer, ...(Array.isArray(organisations) ? organisations : [])].map((node) => text(node?.login));
+  return logins.filter((login, index) => login && logins.indexOf(login) === index);
+}
+
 export interface GithubUser {
   id: string;
   login: string;

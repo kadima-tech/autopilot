@@ -132,6 +132,34 @@ create table if not exists access_grants (
   updated_at      timestamptz not null default now()
 );
 create index if not exists access_grants_project_idx on access_grants (project_id, environment_key);
+-- Where a repository is checked out on someone's computer. The path is that
+-- computer's; the control plane records it and never opens it.
+create table if not exists repo_local_sources (
+  repo_id    text not null references repos(id) on delete cascade,
+  machine_id text not null,
+  path       text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (repo_id, machine_id)
+);
+
+-- A local configuration file of a repository, as the native app's AEAD
+-- ciphertext under the install vault key.
+create table if not exists project_vault_files (
+  id             text primary key,
+  project_id     text not null references projects(id) on delete cascade,
+  repo_id        text not null references repos(id) on delete cascade,
+  rel_path       text not null,
+  vault_id       text not null references credential_vaults(id) on delete cascade,
+  ciphertext     jsonb not null,
+  size           integer not null,
+  sha256         text not null,
+  mode           integer not null,
+  source_machine text,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  unique (repo_id, rel_path)
+);
 
 -- One subscription account the credential broker owns.
 --
@@ -275,6 +303,10 @@ create table if not exists project_tasks (
   design_skipped_at timestamptz,
   design_skipped_by text,
   design_skip_reason text,
+  -- Discovery, the first phase of an engineering run: what the agent inspected,
+  -- what it could not, the risks, its recommendation, and the human decision on
+  -- a split. One JSON record so the board, the ticket and the run read one state.
+  discovery         jsonb,
   -- A design ticket points at the feature/implementation ticket it serves.
   design_for_task_id text references project_tasks(id) on delete set null,
   design_intent     text,
@@ -1435,6 +1467,8 @@ export const MIGRATIONS: string[] = [
   `alter table workstreams add column if not exists pr_number integer`,
   `alter table workstreams add column if not exists pr_provider text`,
   `alter table repos add column if not exists provider text`,
+  `alter table repos add column if not exists ci_provider text`,
+  `alter table repos add column if not exists ci_target text`,
   `alter table runs add column if not exists profile_id text`,
   // Consumption is additive so an existing install keeps its runs; null is
   // "not measured" and is labelled in the UI rather than rendered as zero.
@@ -1642,6 +1676,7 @@ export const MIGRATIONS: string[] = [
   `alter table project_tasks add column if not exists design_skipped_at timestamptz`,
   `alter table project_tasks add column if not exists design_skipped_by text`,
   `alter table project_tasks add column if not exists design_skip_reason text`,
+  `alter table project_tasks add column if not exists discovery jsonb`,
   `alter table project_tasks add column if not exists design_for_task_id text references project_tasks(id) on delete set null`,
   `alter table project_tasks add column if not exists design_intent text`,
   `alter table project_tasks add column if not exists design_mode text`,

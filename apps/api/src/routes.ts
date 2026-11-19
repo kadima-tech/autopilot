@@ -4,7 +4,7 @@ import { MAX_AGENTS_PER_COMPUTER, PROJECT_NOTE_STATUSES, parseCommand } from "@a
 import type { Db } from "./db";
 import { toIso } from "./db";
 import type { AppUpdater } from "./domain/app-update";
-import { loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
+import { appSettingsView, loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
 import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import type { EnvironmentService } from "./domain/environments";
@@ -48,7 +48,9 @@ import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
 import { comparisonDiff, forgeTerminalMessage } from "./domain/forge-workspace";
-import { detectProviders, providerForRemote } from "./domain/providers";
+import { detectProviders, providerForRemote, repositoryOwners } from "./domain/providers";
+import { RepositoryCi } from "./domain/repository-ci";
+import { getProjectVault } from "./domain/project-vault";
 import {
   listHarnessViews,
   listProjectViews,
@@ -94,7 +96,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return Number(row?.n ?? 0);
   };
 
-  app.get("/api/settings", async () => loadAppSettings(db));
+  app.get("/api/settings", async () => appSettingsView(db));
 
   const saveSettings = async (body: unknown, reply: FastifyReply) => {
     let command;
@@ -242,6 +244,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     if (!project) return reply.code(404).send({ error: "not found" });
     return { project };
   });
+
+  app.get("/api/projects/:id/vault", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const project = await db.one(`select id from projects where id = $1`, [req.params.id]);
+    if (!project) return reply.code(404).send({ error: "not found" });
+    return { vault: await getProjectVault(db, req.params.id) };
+  });
+
+  app.get("/api/forges/repository-owners", async () => repositoryOwners());
 
   /**
    * Tracker connections for one project.
@@ -900,6 +910,42 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return result;
   };
 
+  /**
+   * Live CI for the repository a workstream works in, read through whichever
+   * provider the repository's CI is assigned to. Read-only: nothing here
+   * re-runs, cancels or merges.
+   */
+  const repositoryCi = new RepositoryCi(db);
+  const ciError = (err: unknown, reply: FastifyReply) => {
+    const message = err instanceof Error ? err.message : String(err);
+    const failure = (err as { failure?: string }).failure;
+    // Distinct from 401, which a client reads as "your token is gone".
+    const status = failure === "denied" || failure === "logs_denied" ? 403 : failure === "no_connection" ? 409 : failure ? 502 : message.startsWith("unknown") ? 404 : 400;
+    return reply.code(status).send({ error: message, ...(failure ? { failure } : {}) });
+  };
+  app.get("/api/workstreams/:id/ci", async (req: FastifyRequest<{ Params: { id: string } }>, reply) =>
+    repositoryCi.view(req.params.id).catch((err) => ciError(err, reply)),
+  );
+  app.put(
+    "/api/workstreams/:id/ci-source",
+    async (req: FastifyRequest<{ Params: { id: string }; Body: { provider?: string | null; target?: string | null } }>, reply) => {
+      try {
+        await repositoryCi.assign(req.params.id, req.body?.provider ?? null, req.body?.target ?? null);
+        return await repositoryCi.view(req.params.id);
+      } catch (err) {
+        return ciError(err, reply);
+      }
+    },
+  );
+  app.get(
+    "/api/workstreams/:id/ci/logs",
+    async (req: FastifyRequest<{ Params: { id: string }; Querystring: { runId?: string } }>, reply) => {
+      const runId = String(req.query.runId ?? "").trim();
+      if (!runId) return reply.code(400).send({ error: "runId is required" });
+      return repositoryCi.logs(req.params.id, runId).catch((err) => ciError(err, reply));
+    },
+  );
+
   app.post("/api/workstreams/:id/archive", async (req: FastifyRequest<{ Params: { id: string } }>, reply) =>
     setArchived(req.params.id, true, reply),
   );
@@ -1238,6 +1284,16 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(toolResultStatus(result)).send(result);
   };
 
+  /** `autopilot discovery record`: the engineering agent's discovery result, written to the ticket. */
+  app.post("/api/agent/tools/discovery", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.recordDiscoveryTool({
+      token: runToken(req.headers as Record<string, unknown>, body),
+      input: body,
+    });
+    return reply.code(toolResultStatus(result)).send(result);
+  });
+
   app.get("/api/agent/tools", async () => ({
     tools: [
       {
@@ -1343,6 +1399,30 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
             environment: { type: "string" },
             target: { type: "string", description: "What will be changed." },
             operation: { type: "string", description: "Exactly what the write does." },
+          },
+        },
+      },
+      {
+        name: "record_discovery",
+        description:
+          "Record what discovery found on an engineering ticket before implementing: what was inspected and what could not be, the risks, and a recommendation (proceed, split or blocked on missing access). The agent never splits a ticket itself.",
+        method: "POST",
+        endpoint: "/api/agent/tools/discovery",
+        input: {
+          type: "object",
+          required: ["recommendation"],
+          properties: {
+            recommendation: { type: "string", enum: ["proceed", "split", "blocked"] },
+            summary: { type: "string", description: "What was found." },
+            inspected: { type: "array", items: { type: "string" }, description: "What was inspected." },
+            couldNotInspect: { type: "array", items: { type: "string" }, description: "What could not be inspected." },
+            risks: { type: "array", items: { type: "string" }, description: "The risks found." },
+            missingAccess: { type: "string", description: "For blocked: exactly what access is missing." },
+            packages: {
+              type: "array",
+              description: "For split: at least two work packages and the risk each removes.",
+              items: { type: "object", properties: { title: { type: "string" }, risk: { type: "string" } } },
+            },
           },
         },
       },

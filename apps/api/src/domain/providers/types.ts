@@ -11,6 +11,7 @@
  * provider rather than a special case.
  */
 import type { ChangeRequestStatus, ProviderCapabilities, ProviderStatus } from "@autopilot/contracts";
+import type { CiSource } from "./ci";
 
 export type { ChangeRequestStatus, ProviderCapabilities, ProviderStatus };
 
@@ -142,6 +143,8 @@ export class RepositoryCatalogError extends Error {
  */
 export interface RepositoryCatalog {
   list(projectId: string, query?: string): Promise<{ repositories: RepositoryChoice[]; truncated: boolean }>;
+  /** The accounts and organisations a repository can be created under, the connected account first. */
+  owners?(): Promise<string[]>;
   create(input: {
     owner?: string;
     name: string;
@@ -151,6 +154,10 @@ export interface RepositoryCatalog {
 }
 
 export interface RepoProvider {
+  /** Live CI state for a repository, when this provider runs or reports CI. */
+  ci?: CiSource;
+  /** What its CI is called ("GitHub Actions", "GitLab CI"); `label` when absent. */
+  ciLabel?: string;
   /** Repository discovery and creation on this forge, when it offers them. */
   repositories?: RepositoryCatalog;
   /** Whether a remote on `host` (lowercased) is this forge's. The first registered forge that says yes owns it. */

@@ -76,7 +76,7 @@ part every side reads; the schema is `PluginManifest` in
 | `permissions` | What the plugin asks to be allowed to do, as `<area>:<action>` names. `tasks:write` is needed to provide a tracker. `worker:execute` is needed to have worker code, and is the one permission the person installing must approve by name: asking for it is not enough. |
 | `client` | The native half: the Rust crate that implements `autopilot_plugin::Plugin`, where it is in the source, and the SDK version it was written against. |
 | `server` | The control-plane half: its entry module and the server plugin API version it was written for. |
-| `worker` | The worker half: its entry module and the worker plugin API version it was written for. It runs inside the worker process. |
+| `worker` | The worker half of an installed plugin: its entry module and the worker plugin API version it was written for. The Rust worker does not load these yet (see Harness plugins); a built-in harness's worker half is a Rust crate and its manifest has no `worker` entry. |
 | `contributes` | What the plugin provides. Each entry has an `id`, a `kind`, a `title`, and for most kinds the `slot` it fills. |
 
 ### Contribution kinds
@@ -259,19 +259,22 @@ client can offer a connection for a tracker without knowing it.
 
 A harness has two halves. Its **definition** (`HarnessDefinition`, in
 `packages/contracts/src/harnesses/types.ts`) is data: its name, how to detect
-it, its settings, its sign-in methods, where it keeps its config. Its
-**worker module** (`WorkerHarnessModule`) is code: the adapter that drives
-one run, and optionally its account, usage and model probes.
+it, its settings, its sign-in methods, where it keeps its config. A built-in
+harness keeps it in `plugins/harness-*/definition.json`, which the server half
+registers and the worker half compiles in. Its **worker half** is a Rust
+crate, `apps/worker/plugins/harness-*`, implementing `WorkerHarness`
+(`apps/worker/kit`): the adapter that drives one run, and optionally its
+account, usage and model probes and a helper command its CLI can call back
+(`autopilot-worker harness-helper <id>`).
 
 `packages/contracts/src/harnesses` holds no harness. It is a registry
 (`HARNESS_DEFINITIONS`, replaced in place by `setHarnessDefinitions`) and the
 tables derived from it are functions, so they follow the plugins in effect.
 The control plane fills it from the server plugins' `host.harnesses.define`;
-a worker fills it, and its module registry
-(`workers/runtime-agent/src/harness-modules`), from the worker plugins'
-`host.harnesses.define` and `host.harnesses.module`
-(`workers/runtime-agent/src/plugins.ts`). `scripted` is not a plugin: it is
-the platform's own test double.
+the worker fills the Rust registry (`harnesses::set_harness_definitions`) and
+its module map from the harness crates listed in
+`apps/worker/src/registry.rs`. `scripted` is not a plugin: it is the
+platform's own test double.
 
 **A harness is offered only when it has a configured account.** A harness's
 definition declares how an account for it is added (`credentials`: a vault
@@ -291,7 +294,11 @@ define wherever it reads one (`offeredCapabilities`,
 off removes it from the catalog, from routing and from lease dispatch without
 the worker restarting, and turning it on again needs no new report.
 
-**A harness from an installed plugin** (`examples/plugins/echo-harness`):
+**A harness from an installed plugin** (`examples/plugins/echo-harness`) is
+accepted and packaged by the control plane as below, but the Rust worker does
+not load JavaScript worker code: it logs the `plugins.update` once and runs
+only its built-in harnesses. Running third-party harness code on a worker is
+open again; the control plane side is unchanged until the API port decides it.
 
 1. Its manifest has a `worker` entry and asks for `worker:execute`. Installing
    it is refused unless the install approves that permission by name
@@ -315,9 +322,9 @@ of a run). That is what running a harness requires, and it is why the
 approval is separate and explicit. The plugin's server half stays isolated.
 
 Rules that tests enforce (`packages/contracts/src/harnesses.test.ts`): shared
-code (`packages/contracts`, `packages/plugin-api`, `apps/api`,
-`workers/runtime-agent`, the native app) names no harness, a harness plugin
-names no other harness, and no other plugin names one.
+code (`packages/contracts`, `packages/plugin-api`, `apps/api`, the worker's
+`src` and `kit`, the native app) names no harness, a harness plugin (either
+half) names no other harness, and no other plugin names one.
 
 ## Native client
 
@@ -417,6 +424,6 @@ in on a first launch.
 | Server plugin runtime: built-in plugins in process, installed plugins isolated, per-plugin storage, install from a git source | Built |
 | Plugin tools | Built |
 | Plugin trackers and forges; Linear, GitHub and GitLab as built-in plugins | Built. The app's Integrations tab shows a panel per tracker in effect: the Linear and GitHub plugins contribute their own (`apps/native/plugins/{linear,github}`), and a tracker whose plugin contributes none gets a generic panel that edits the connection's settings as JSON. Forge status in that tab is still drawn by the Projects view. The Linear and GitHub panels' form rules are still in `autopilot-shared`. |
-| Plugin harnesses; the six driven harnesses and the detection-only list as built-in plugins; a harness from an installed plugin, with its worker code approved at install | Built. Two harness-specific lists remain in shared code and are not behind a plugin yet: the model-API hosts the sandbox allows (`workers/runtime-agent/src/openshell.ts`) and the Conductor import's `opencode:` model prefix (`apps/api/src/domain/conductor.ts`). |
+| Plugin harnesses; the six driven harnesses and the detection-only list as built-in plugins; a harness from an installed plugin, with its worker code approved at install | Built. Two harness-specific lists remain in shared code and are not behind a plugin yet: the model-API hosts the sandbox allows (`apps/worker/kit/src/openshell.rs`) and the Conductor import's `opencode:` model prefix (`apps/api/src/domain/conductor.ts`). |
 | Plugin agents | A plugin can add instructions and tools to the engineering, PM and breakout agents. A plugin defining a standalone agent of its own is not built. |
 | Installing a plugin's client code: per-computer approval, fetch, a generated build, relaunch | Built for an app started with `pnpm native`. A packaged app that cannot rebuild itself is not covered. |

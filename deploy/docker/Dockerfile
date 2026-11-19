@@ -28,15 +28,50 @@ COPY plugins/harness-detect/package.json plugins/harness-detect/
 COPY plugins/harness-dsh/package.json plugins/harness-dsh/
 COPY plugins/harness-grok/package.json plugins/harness-grok/
 COPY plugins/harness-opencode/package.json plugins/harness-opencode/
-COPY workers/runtime-agent/package.json workers/runtime-agent/
 RUN --mount=type=cache,id=autopilot-pnpm,target=/pnpm/store \
     pnpm config set store-dir /pnpm/store && pnpm install --frozen-lockfile
 COPY tsconfig.base.json ./
 COPY packages packages
 COPY plugins plugins
+COPY packages/contracts/src packages/contracts/src
 COPY apps/api apps/api
-COPY workers workers
 COPY skills skills
+
+# The Rust worker (apps/worker). The image has no native app, so the
+# workspace is narrowed to the crates the worker builds from.
+#
+# It is compiled on the build machine's own processor for the image's
+# processor: rustc under emulation takes most of an hour for arm64.
+FROM --platform=$BUILDPLATFORM rust:1-bookworm AS worker-build
+ARG TARGETARCH
+WORKDIR /src
+RUN case "$TARGETARCH" in \
+      arm64) triple=aarch64-unknown-linux-gnu; gcc=aarch64-linux-gnu; libc=arm64 ;; \
+      amd64) triple=x86_64-unknown-linux-gnu; gcc=x86_64-linux-gnu; libc=amd64 ;; \
+      *) echo "no Rust target for $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && printf 'triple=%s\ngcc=%s\n' "$triple" "$gcc" > /rust-target.env \
+ && rustup target add "$triple" \
+ && if [ "$(rustc -vV | sed -n 's/^host: //p')" != "$triple" ]; then \
+      apt-get update \
+   && apt-get install -y --no-install-recommends "gcc-$(echo "$gcc" | tr _ -)" "libc6-dev-$libc-cross" \
+   && rm -rf /var/lib/apt/lists/*; \
+    fi
+COPY Cargo.toml Cargo.lock ./
+COPY crates crates
+COPY apps/worker apps/worker
+COPY plugins plugins
+COPY packages/contracts/src packages/contracts/src
+RUN sed -i '/"apps\/native\//d' Cargo.toml
+RUN --mount=type=cache,id=autopilot-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=autopilot-cargo-target-${TARGETARCH},target=/src/target \
+    . /rust-target.env \
+ && if command -v "$gcc-gcc" >/dev/null; then \
+      env=$(echo "$triple" | tr 'a-z-' 'A-Z_') \
+   && export "CARGO_TARGET_${env}_LINKER=$gcc-gcc" "CC_$(echo "$triple" | tr - _)=$gcc-gcc"; \
+    fi \
+ && cargo build --release -p autopilot-worker --target "$triple" \
+ && cp "target/$triple/release/autopilot-worker" /usr/local/bin/autopilot-worker
 
 # OS packages and the entrypoint: independent of the source, so a code change
 # never rebuilds them.
@@ -90,8 +125,9 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
 CMD ["/app/node_modules/.bin/tsx", "apps/api/src/server.ts"]
 
 FROM worker-tools AS worker
-COPY --from=deps --chown=root:root /app /app
+COPY --from=worker-build /usr/local/bin/autopilot-worker /usr/local/bin/autopilot-worker
 ARG AUTOPILOT_COMMIT=unknown
 ENV AUTOPILOT_COMMIT=${AUTOPILOT_COMMIT}
 USER node
-CMD ["/app/node_modules/.bin/tsx", "workers/runtime-agent/src/index.ts"]
+WORKDIR /home/node
+CMD ["/usr/local/bin/autopilot-worker"]

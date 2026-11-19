@@ -20,6 +20,7 @@ import type {
 import type { RecoveryWrap } from "./harness-credentials";
 import type { SealedBoxEnvelope } from "./harness-credentials";
 import type { ComputerView } from "./computers";
+import type { VaultRotationProjectFile } from "./project-vault";
 
 /** Where a client device sits in the approval lifecycle, as a runtime does. */
 export type ClientDeviceApprovalState = (typeof RUNTIME_APPROVAL_STATES)[number];
@@ -138,6 +139,8 @@ export interface VaultRotationView {
     id: string;
     ciphertext: CredentialCiphertext;
   }>;
+  /** Project vault files, each re-encrypted under its own `projectVaultAad`. */
+  projectFiles: VaultRotationProjectFile[];
   recipients: Array<{
     kind: "runtime" | "device";
     id: string;
@@ -171,4 +174,6 @@ export interface VaultRotationInput {
   brokerAccounts?: RotatedCredential[];
   /** Refreshed ciphertext for every stored environment access credential, keyed by grant id. */
   accessGrants?: RotatedCredential[];
+  /** Refreshed ciphertext for every project vault file, keyed by file id. */
+  projectFiles?: RotatedCredential[];
 }

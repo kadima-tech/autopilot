@@ -1,6 +1,8 @@
 import {
   projectHarnessPolicy,
+  type AppSettings,
   type HarnessModel,
+  type JevKeySource,
   type ProjectRoutingView,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
@@ -23,9 +25,16 @@ export const DEFAULT_JEV_ENDPOINT = "https://thejevai.com/v1/systemone";
 export const DEFAULT_JEV_MODEL = "typesafe/jev-1.14";
 export const DEFAULT_JEV_TIMEOUT_MS = 2_500;
 /** Jev's documented request limit is 8 questions and 32 KiB of JSON. */
-const MAX_CANDIDATES = 60;
+export const JEV_MAX_CANDIDATES = 60;
+export const JEV_MAX_REQUEST_BYTES = 32 * 1024;
+const MAX_CANDIDATES = JEV_MAX_CANDIDATES;
 const MAX_PROMPT_CHARS = 6_000;
 const MAX_TEXT_CHARS = 400;
+/** Below this confidence a voice decision is not acted on; the agent answers instead. */
+export const DEFAULT_JEV_VOICE_MIN_CONFIDENCE = 0.6;
+/** The option a voice decision takes when the command needs reasoning or none of the others fits. */
+export const JEV_VOICE_ESCALATE = "escalate";
+const INSTALL_KEY = "jev:apiKey";
 const MAX_TIMEOUT_MS = 10_000;
 const MIN_TIMEOUT_MS = 250;
 
@@ -64,7 +73,7 @@ export type JevChoice =
 
 export interface JevCredential {
   apiKey: string;
-  source: "project" | "environment";
+  source: JevKeySource;
   integrationId: string | null;
 }
 
@@ -143,6 +152,9 @@ export function resolveJevConfig(deps: JevDeps = {}): JevConfig {
   };
 }
 
+/** Never echoes the key or the database detail; the caller can retry. */
+const SAVE_FAILED = "Could not save the Jev API key.";
+
 function keyFromConfig(value: unknown): string {
   const config = recordOf(parseJson(value));
   return clean(config?.apiKey ?? config?.api_key, 512);
@@ -152,9 +164,20 @@ function keyFromEnv(env: NodeJS.ProcessEnv): string {
   return clean(env.JEV_API_KEY, 512);
 }
 
+/** The key saved for the whole install (Settings), if any. A failed read is "none", never an error. */
+async function installKey(db: Db): Promise<string> {
+  try {
+    const row = (await db.rows<{ value?: unknown }>(`select value from app_settings where key = $1`, [INSTALL_KEY]))[0];
+    return keyFromConfig(row?.value);
+  } catch {
+    return "";
+  }
+}
+
 /**
- * The project key wins over the install-wide env fallback, matching the
- * existing tracker-credential pattern. Neither is ever returned to a client.
+ * The project's key wins, then the one saved for the whole install, then the
+ * `JEV_API_KEY` environment variable. An empty `projectId` is a caller that
+ * spans projects (voice). None is ever returned to a client.
  */
 export async function loadJevCredential(
   db: Db,
@@ -185,8 +208,35 @@ export async function loadJevCredential(
       };
     }
   }
+  const saved = await installKey(db);
+  if (saved) return { apiKey: saved, source: "install", integrationId: null };
   const apiKey = keyFromEnv(env);
   return apiKey ? { apiKey, source: "environment", integrationId: null } : null;
+}
+
+/** `AppSettings.jev`: whether a key is available to callers that span projects. Never the key. */
+export async function installJevView(db: Db, env: NodeJS.ProcessEnv = process.env): Promise<NonNullable<AppSettings["jev"]>> {
+  const credential = await loadJevCredential(db, "", env);
+  return { configured: Boolean(credential), source: credential && credential.source !== "project" ? credential.source : null };
+}
+
+/** Store or revoke the install-wide Jev key. Write-only, like the project's: readers get `configured` and `source`. */
+export async function saveInstallJevApiKey(db: Db, apiKey: string | null | undefined): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const key = clean(apiKey, 512);
+    if (!key) {
+      await db.rows(`delete from app_settings where key = $1`, [INSTALL_KEY]);
+      return { ok: true };
+    }
+    await db.rows(
+      `insert into app_settings (key, value, updated_at) values ($1,$2::jsonb,now())
+       on conflict (key) do update set value = excluded.value, updated_at = now()`,
+      [INSTALL_KEY, JSON.stringify({ apiKey: key })],
+    );
+    return { ok: true };
+  } catch {
+    return { ok: false, error: SAVE_FAILED };
+  }
 }
 
 export interface ProjectRoutingDeps extends JevDeps {}
@@ -243,23 +293,98 @@ export async function saveJevApiKey(
     );
     return { ok: true };
   } catch {
-    // Never echo the key or the database detail. The caller can retry.
-    return { ok: false, error: "Could not save the Jev API key." };
+    return { ok: false, error: SAVE_FAILED };
   }
 }
+
+/** A request that produced no usable answers: the code, and a sentence that never contains the key. */
+export interface JevFailure {
+  ok: false;
+  code: JevFailureCode;
+  reason: string;
+}
+
+const failed = (code: JevFailureCode, reason: string): JevFailure => ({ ok: false, code, reason });
+
+function endpointFailure(status: number): JevFailure {
+  if (status === 401 || status === 403) return failed("invalid_key", "Jev rejected the saved API key");
+  if (status === 429 || status === 529) return failed("rate_limited", `Jev is rate limiting this install (HTTP ${status})`);
+  return failed("http_error", `Jev returned HTTP ${status}`);
+}
+
+export interface JevQuestion {
+  type: "choice";
+  instructions: string;
+  /** Option key to what it means; Jev answers with one key. */
+  criteria: Record<string, string>;
+}
+
+const INVALID_DECISION = failed("invalid_response", "Jev returned an invalid decision");
+
+/**
+ * One request to Jev: the transport, the time budget and the reading of the
+ * envelope, shared by every decision. Returns the answers by question id.
+ */
+async function askJev(
+  apiKey: string,
+  state: Record<string, unknown>,
+  questions: Record<string, JevQuestion>,
+  deps: JevDeps,
+): Promise<{ ok: true; answers: Record<string, unknown> } | JevFailure> {
+  const config = resolveJevConfig(deps);
+  const unreachable = failed("unreachable", "Jev could not be reached");
+  const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
+  if (typeof fetchImpl !== "function") return unreachable;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), config.timeoutMs);
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetchImpl(config.endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ model: config.model, state, questions }),
+      signal: controller.signal,
+    });
+    text = await response.text();
+  } catch {
+    return controller.signal.aborted ? failed("timeout", `Jev did not answer within ${config.timeoutMs}ms`) : unreachable;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (!response.ok) return endpointFailure(response.status);
+
+  let body: unknown = null;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    body = null;
+  }
+  const root = recordOf(body);
+  if (!root) return failed("invalid_response", "Jev returned an unreadable decision");
+  if (typeof root.code === "number" && root.code !== 0) return INVALID_DECISION;
+  const answers = recordOf(recordOf(recordOf(root.data)?.result)?.answers);
+  return answers ? { ok: true, answers } : INVALID_DECISION;
+}
+
+/** One question's answer: the key chosen and how sure Jev is; null when it is not a usable choice. */
+function choiceOf(answers: Record<string, unknown>, question: string, max = 240): { choice: string; confidence: number | null } | null {
+  const answer = recordOf(answers[question]);
+  const choice = clean(answer?.choice, max);
+  if (!answer || answer.type !== "choice" || !choice) return null;
+  return { choice, confidence: confidenceOf(answer.confidence) };
+}
+
+const HARNESS_DEFAULT = "; using the harness default.";
 
 function failure(code: JevFailureCode, reason: string): JevChoice {
   return { ok: false, code, reason };
-}
-
-function endpointFailure(status: number): JevChoice {
-  if (status === 401 || status === 403) {
-    return failure("invalid_key", "Jev rejected the saved API key; using the harness default.");
-  }
-  if (status === 429 || status === 529) {
-    return failure("rate_limited", `Jev is rate limiting this install (HTTP ${status}); using the harness default.`);
-  }
-  return failure("http_error", `Jev returned HTTP ${status}; using the harness default.`);
 }
 
 function confidenceOf(value: unknown): number | null {
@@ -287,7 +412,6 @@ export async function chooseModelWithJev(
   input: JevChoiceInput,
   deps: JevDeps = {},
 ): Promise<JevChoice> {
-  const config = resolveJevConfig(deps);
   if (!input.credential?.apiKey) {
     return failure("unconfigured", "Jev is not configured for this project; using the harness default.");
   }
@@ -341,79 +465,27 @@ export async function chooseModelWithJev(
     })),
   };
 
-  const payload = {
-    model: config.model,
-    state,
-    questions: {
-      model: {
-        type: "choice",
-        instructions:
-          "Choose the one model best suited to complete this task on the active harness. " +
-          "The candidate keys are the only models the harness currently reports; pick exactly one key. " +
-          "Optimize for quality first, then context capacity and cost. Do not invent a model.",
-        criteria,
-      },
-      task_kind: {
-        type: "choice",
-        instructions:
-          "Classify the task so the routing record can explain the model choice. Pick exactly one kind.",
-        criteria: TASK_KINDS,
-      },
+  const asked = await askJev(input.credential.apiKey, state, {
+    model: {
+      type: "choice",
+      instructions:
+        "Choose the one model best suited to complete this task on the active harness. " +
+        "The candidate keys are the only models the harness currently reports; pick exactly one key. " +
+        "Optimize for quality first, then context capacity and cost. Do not invent a model.",
+      criteria,
     },
-  };
-
-  const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
-  if (typeof fetchImpl !== "function") {
-    return failure("unreachable", "Jev could not be reached; using the harness default.");
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), config.timeoutMs);
-  let response: Response;
-  let text: string;
-  try {
-    response = await fetchImpl(config.endpoint, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${input.credential.apiKey}`,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-    text = await response.text();
-  } catch {
-    return controller.signal.aborted
-      ? failure("timeout", `Jev did not answer within ${config.timeoutMs}ms; using the harness default.`)
-      : failure("unreachable", "Jev could not be reached; using the harness default.");
-  } finally {
-    clearTimeout(timer);
-  }
-
-  if (!response.ok) return endpointFailure(response.status);
-
-  let body: unknown = null;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch {
-    body = null;
-  }
-  const root = recordOf(body);
-  if (!root) {
-    return failure("invalid_response", "Jev returned an unreadable decision; using the harness default.");
-  }
-  const code = root.code;
-  if (typeof code === "number" && code !== 0) {
-    return failure("invalid_response", "Jev returned an invalid decision; using the harness default.");
-  }
-  const result = recordOf(recordOf(root.data)?.result);
-  const answers = recordOf(result?.answers);
-  const answer = recordOf(answers?.model);
-  const choice = clean(answer?.choice, 240);
-  if (!answer || answer.type !== "choice" || !choice) {
-    return failure("invalid_response", "Jev returned an invalid decision; using the harness default.");
-  }
+    task_kind: {
+      type: "choice",
+      instructions:
+        "Classify the task so the routing record can explain the model choice. Pick exactly one kind.",
+      criteria: TASK_KINDS,
+    },
+  }, deps);
+  if (!asked.ok) return failure(asked.code, `${asked.reason}${HARNESS_DEFAULT}`);
+  const { answers } = asked;
+  const answer = choiceOf(answers, "model");
+  if (!answer) return failure(INVALID_DECISION.code, `${INVALID_DECISION.reason}${HARNESS_DEFAULT}`);
+  const { choice } = answer;
 
   const match =
     candidates.find((model) => model.id === choice) ??
@@ -426,9 +498,9 @@ export async function chooseModelWithJev(
     );
   }
 
-  const rawKind = clean(recordOf(answers?.task_kind)?.choice, 60);
+  const rawKind = choiceOf(answers, "task_kind", 60)?.choice ?? "";
   const kind = rawKind in TASK_KINDS ? rawKind : "other";
-  const confidence = confidenceOf(answer?.confidence);
+  const { confidence } = answer;
   const percent = confidence === null ? "" : ` (confidence ${Math.round(confidence * 100)}%)`;
   const stale = input.stale ? " from a live list that may be stale" : "";
   const label = match.label || match.id;
@@ -441,4 +513,77 @@ export async function chooseModelWithJev(
     confidence,
     reason: `Jev chose ${displayed} for a ${kindLabel(kind)} task${percent}${stale}.`,
   };
+}
+
+export interface JevVoiceOption {
+  /** What Jev answers with; it carries the ids the action needs. */
+  key: string;
+  /** One short human sentence: titles, identifiers and project names. */
+  description: string;
+}
+
+export interface JevVoiceIntentInput {
+  credential: JevCredential | null;
+  /** What the user said. */
+  query: string;
+  /** What the app is showing, the trimmed portfolio and whatever else helps the choice. */
+  state: Record<string, unknown>;
+  /** Most relevant first; the tail is dropped when the request would be too large. */
+  options: JevVoiceOption[];
+}
+
+export type JevVoiceIntent =
+  | { ok: true; choice: string; confidence: number | null; offered: number; trimmed: boolean }
+  | (JevFailure & { offered?: number; trimmed?: boolean });
+
+/** The confidence a voice decision needs, from `JEV_VOICE_MIN_CONFIDENCE` when that is a number from 0 to 1. */
+export function resolveJevVoiceMinConfidence(env: NodeJS.ProcessEnv = process.env): number {
+  const value = Number(env.JEV_VOICE_MIN_CONFIDENCE);
+  return env.JEV_VOICE_MIN_CONFIDENCE?.trim() && Number.isFinite(value) && value >= 0 && value <= 1 ? value : DEFAULT_JEV_VOICE_MIN_CONFIDENCE;
+}
+
+const VOICE_INSTRUCTIONS =
+  "The user spoke a command to an app that runs software projects. Choose the one option that does exactly what they asked. " +
+  `Choose "${JEV_VOICE_ESCALATE}" when the command needs reasoning, a longer answer, several steps, or when no option clearly fits. Never guess between similar options.`;
+
+/** The request for a voice decision, cut to Jev's limits: at most 60 options and 32 KiB, dropping from the tail. */
+export function jevVoiceRequest(input: Pick<JevVoiceIntentInput, "query" | "state" | "options">): {
+  state: Record<string, unknown>;
+  questions: Record<string, JevQuestion>;
+  offered: string[];
+  trimmed: boolean;
+} {
+  const escalate: JevVoiceOption = { key: JEV_VOICE_ESCALATE, description: "Needs reasoning, a longer answer, or none of these fits." };
+  const seen = new Set<string>([JEV_VOICE_ESCALATE]);
+  const unique = input.options.filter((option) => option.key && !seen.has(option.key) && seen.add(option.key));
+  let kept = unique.slice(0, MAX_CANDIDATES - 1);
+  const state = { ...input.state, query: clean(input.query, MAX_PROMPT_CHARS) };
+  const build = () => ({
+    intent: {
+      type: "choice" as const,
+      instructions: VOICE_INSTRUCTIONS,
+      criteria: Object.fromEntries([...kept, escalate].map((option) => [option.key, clean(option.description, MAX_TEXT_CHARS)])),
+    },
+  });
+  const size = () => Buffer.byteLength(JSON.stringify({ model: DEFAULT_JEV_MODEL, state, questions: build() }), "utf8");
+  // The model name in the real request may be longer than the default's; the margin covers it.
+  while (kept.length && size() > JEV_MAX_REQUEST_BYTES - 256) kept = kept.slice(0, -1);
+  return { state, questions: build(), offered: [...kept.map((option) => option.key), JEV_VOICE_ESCALATE], trimmed: kept.length < unique.length };
+}
+
+/**
+ * Ask Jev which one of the offered actions a spoken command means. It returns
+ * a key that was offered or a failure; whether the confidence is enough to act
+ * on is the caller's decision.
+ */
+export async function chooseVoiceIntentWithJev(input: JevVoiceIntentInput, deps: JevDeps = {}): Promise<JevVoiceIntent> {
+  if (!input.credential?.apiKey) return failed("unconfigured", "Jev is not configured for this install");
+  const request = jevVoiceRequest(input);
+  const sent = { offered: request.offered.length, trimmed: request.trimmed };
+  const asked = await askJev(input.credential.apiKey, request.state, request.questions, deps);
+  if (!asked.ok) return { ...asked, ...sent };
+  const answer = choiceOf(asked.answers, "intent", 600);
+  if (!answer) return { ...INVALID_DECISION, ...sent };
+  if (!request.offered.includes(answer.choice)) return { ...failed("unsupported", "Jev chose an action that was not offered"), ...sent };
+  return { ok: true, ...answer, ...sent };
 }

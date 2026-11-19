@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { configureAttachmentStore } from "./attachments";
 import test from "node:test";
 import { DESIGN_MODE_DEFINITIONS, DESIGN_SKILL_PACKS } from "@autopilot/contracts";
 import type { AppUpdater } from "./app-update";
@@ -609,6 +613,37 @@ test("a studio message is stored with its turn and rendered once before the resp
   assert.equal(refused.ok, false, "a busy review reports the failed send");
   assert.equal((await db.one<Row>(`select count(*)::int as n from events where chat_surface = 'design' and chat_id = $1 and type = 'user.message'`, [review.id]))?.n, 1);
   assert.equal((await db.one<Row>(`select count(*)::int as n from chat_turns where review_id = $1`, [review.id]))?.n, 1);
+});
+
+test("a later design turn still carries the images attached to an earlier one", async (t) => {
+  const db = await seedAccounts(await openMemoryDb());
+  t.after(async () => db.close());
+  configureAttachmentStore(await mkdtemp(path.join(tmpdir(), "autopilot-design-attach-")));
+  await seed(db, { withTask: true });
+  const store = new EventStore(db);
+  const commands = new CommandService(db, store, fakeRepos(), {} as AppUpdater);
+  const reviewId = String(reviewOf(await start(commands)).id);
+  const agent = new DesignAgentService(db, store, "/tmp/autopilot-test");
+  commands.attachDesignExecution(agent.execution);
+
+  const png = { name: "before.png", mimeType: "image/png", data: Buffer.from("not-really-a-png").toString("base64") };
+  const first = await commands.execute({
+    type: "design.message.send",
+    payload: { reviewId, text: "Adjust it to match this screenshot.", harness: "claude", attachments: [png] },
+  } as any);
+  assert.equal(first.ok, true, first.error);
+  const firstLease = await agent.lease("rt_1", ["claude"]);
+  assert.deepEqual(firstLease?.task.attachments?.map((image) => image.name), ["before.png"]);
+  await db.rows(`update chat_turns set status = 'completed' where review_id = $1`, [reviewId]);
+
+  const second = await commands.execute({
+    type: "design.message.send",
+    payload: { reviewId, text: "Now some feedback on the new design.", harness: "claude" },
+  } as any);
+  assert.equal(second.ok, true, second.error);
+  const lease = await agent.lease("rt_1", ["claude"]);
+  assert.deepEqual(lease?.task.attachments?.map((image) => image.name), ["before.png"]);
+  assert.match(lease?.task.objective ?? "", /attached earlier in this conversation[^:]*: "before\.png"/);
 });
 
 test("a design turn runs on the account the composer chose", async (t) => {

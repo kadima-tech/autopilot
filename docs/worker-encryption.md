@@ -11,7 +11,7 @@ volume under the worker's data directory, including a Mac acting as a worker.
 
 It is mounted at `<dataDir>/workspace` while the worker runs and unmounted on
 SIGINT/SIGTERM. The passphrase is HKDF-SHA256 of the runtime's X25519 device key
-(`workers/runtime-agent/src/identity.ts`, the key the control plane approves),
+(`apps/worker/src/identity.rs`, the key the control plane approves),
 so there is no second key store. An approved device unlocks at start with no
 prompt. What a worker can read at runtime is unchanged; archiving a workstream
 still deletes its worktree (`releaseGitWorktrees`, inside the volume).
@@ -44,6 +44,10 @@ start the worker once with `AUTOPILOT_WORKSPACE_ENCRYPTION=reset`; it deletes th
 old volume, creates one for the new key, and re-clones on the next lease.
 Commits that were not yet pushed from that machine are lost. Re-approve the new
 key in Settings so the worker receives leases and the vault key again.
+
+Project vault files restored into a worktree (`docs/project-vault.md`) are
+plaintext there like the rest of the checkout, so they are covered by this
+volume and by nothing else.
 
 Out of scope: the control-plane database and its own data directory, network
 transport, and third-party backups. A running, unlocked worker is readable by

@@ -14,11 +14,7 @@
 //! recovery key are stored here; credential ciphertext lives on the control
 //! plane.
 
-use std::collections::HashMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::Mutex;
 
 use crate::harness_credentials::{
     create_recovery_key, create_vault_key, format_recovery_key, is_vault_key, parse_recovery_key,
@@ -27,14 +23,6 @@ use crate::harness_credentials::{
 pub const VAULT_SERVICE: &str = "tech.kadima.autopilot.native.vault";
 pub const VAULT_KEY_ACCOUNT: &str = "vault-key";
 pub const RECOVERY_KEY_ACCOUNT: &str = "vault-recovery-key";
-
-/// A small, write-once secure store for the vault.
-pub trait SecretStore: Send + Sync {
-    /// Short name for diagnostics: `keychain`, `libsecret`, `dpapi`, `file`.
-    fn kind(&self) -> &'static str;
-    fn read(&self, account: &str) -> Result<Option<String>, String>;
-    fn write(&self, account: &str, secret: &str) -> Result<(), String>;
-}
 
 /** The keys of one vault. Both values are secrets; neither is serializable. */
 #[derive(Clone)]
@@ -123,283 +111,11 @@ pub fn restore_vault(
 /* Platform stores                                                     */
 /* ------------------------------------------------------------------ */
 
-fn run(
-    command: &str,
-    args: &[&str],
-    input: Option<&str>,
-) -> Result<(bool, String, String), String> {
-    let mut child = Command::new(command)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| format!("could not run {command}"))?;
-    if let Some(input) = input {
-        child
-            .stdin
-            .take()
-            .ok_or_else(|| format!("could not write to {command}"))?
-            .write_all(input.as_bytes())
-            .map_err(|_| format!("could not write to {command}"))?;
-    } else if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(b"");
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|_| format!("could not finish {command}"))?;
-    Ok((
-        output.status.success(),
-        String::from_utf8_lossy(&output.stdout).trim().to_owned(),
-        String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-    ))
-}
+pub use autopilot_platform::secret_store::{FileStore, MemoryStore, SecretStore};
+use autopilot_platform::secret_store::{platform_store, StoreSpec};
 
-#[cfg(target_os = "macos")]
-pub struct KeychainStore;
-
-#[cfg(target_os = "macos")]
-impl SecretStore for KeychainStore {
-    fn kind(&self) -> &'static str {
-        "keychain"
-    }
-
-    fn read(&self, account: &str) -> Result<Option<String>, String> {
-        let (ok, stdout, stderr) = run(
-            "security",
-            &[
-                "find-generic-password",
-                "-s",
-                VAULT_SERVICE,
-                "-a",
-                account,
-                "-w",
-            ],
-            None,
-        )?;
-        if ok {
-            let value = stdout.trim();
-            return Ok((!value.is_empty()).then(|| value.to_owned()));
-        }
-        // A missing item is not an error. Anything else (a locked keychain, a
-        // denied prompt) must fail: treating it as missing would overwrite the
-        // user's vault with a fresh key.
-        if stderr.to_ascii_lowercase().contains("could not be found")
-            || stderr
-                .to_ascii_lowercase()
-                .contains("specified item could not be found")
-        {
-            return Ok(None);
-        }
-        Err("could not read the vault key from the macOS Keychain".to_owned())
-    }
-
-    fn write(&self, account: &str, secret: &str) -> Result<(), String> {
-        let (ok, _, _) = run(
-            "security",
-            &[
-                "add-generic-password",
-                "-U",
-                "-s",
-                VAULT_SERVICE,
-                "-a",
-                account,
-                "-w",
-                secret,
-            ],
-            None,
-        )?;
-        if ok {
-            Ok(())
-        } else {
-            Err("could not save the vault key to the macOS Keychain".to_owned())
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-pub struct LibsecretStore;
-
-#[cfg(target_os = "linux")]
-impl SecretStore for LibsecretStore {
-    fn kind(&self) -> &'static str {
-        "libsecret"
-    }
-
-    fn read(&self, account: &str) -> Result<Option<String>, String> {
-        let (ok, stdout, _) = run(
-            "secret-tool",
-            &["lookup", "service", VAULT_SERVICE, "account", account],
-            None,
-        )?;
-        if !ok {
-            return Ok(None);
-        }
-        Ok((!stdout.is_empty()).then_some(stdout))
-    }
-
-    fn write(&self, account: &str, secret: &str) -> Result<(), String> {
-        let (ok, _, _) = run(
-            "secret-tool",
-            &[
-                "store",
-                "--label",
-                "Autopilot credential vault",
-                "service",
-                VAULT_SERVICE,
-                "account",
-                account,
-            ],
-            Some(secret),
-        )?;
-        if ok {
-            Ok(())
-        } else {
-            Err("could not save the vault key to the Secret Service".to_owned())
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn has_secret_tool() -> bool {
-    Command::new("secret-tool")
-        .arg("--version")
-        .output()
-        .map(|output| output.status.success())
-        .unwrap_or(false)
-}
-
-/** A stated fallback for a headless Linux box with no Secret Service. */
-pub struct FileStore {
-    dir: PathBuf,
-}
-
-impl FileStore {
-    pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
-    }
-
-    fn file(&self, account: &str) -> PathBuf {
-        let safe: String = account
-            .chars()
-            .map(|ch| {
-                if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '.' {
-                    ch
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        self.dir.join(format!("{safe}.key"))
-    }
-}
-
-impl SecretStore for FileStore {
-    fn kind(&self) -> &'static str {
-        "file"
-    }
-
-    fn read(&self, account: &str) -> Result<Option<String>, String> {
-        match std::fs::read_to_string(self.file(account)) {
-            Ok(value) => {
-                let value = value.trim();
-                Ok((!value.is_empty()).then(|| value.to_owned()))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(_) => Err("could not read the vault key file".to_owned()),
-        }
-    }
-
-    fn write(&self, account: &str, secret: &str) -> Result<(), String> {
-        std::fs::create_dir_all(&self.dir)
-            .map_err(|_| "could not create the vault key directory".to_owned())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o700));
-        }
-        let file = self.file(account);
-        std::fs::write(&file, secret)
-            .map_err(|_| "could not write the vault key file".to_owned())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600));
-        }
-        Ok(())
-    }
-}
-
-/** Read through libsecret, save through it, and use the file store when it fails. */
-#[cfg(target_os = "linux")]
-pub struct FallbackStore {
-    primary: LibsecretStore,
-    fallback: FileStore,
-}
-
-#[cfg(target_os = "linux")]
-impl SecretStore for FallbackStore {
-    fn kind(&self) -> &'static str {
-        "libsecret"
-    }
-
-    fn read(&self, account: &str) -> Result<Option<String>, String> {
-        let primary = self.primary.read(account)?;
-        if primary.is_some() {
-            return Ok(primary);
-        }
-        self.fallback.read(account)
-    }
-
-    fn write(&self, account: &str, secret: &str) -> Result<(), String> {
-        match self.primary.write(account, secret) {
-            Ok(()) => Ok(()),
-            Err(_) => self.fallback.write(account, secret),
-        }
-    }
-}
-
-/** An in-memory store for unit tests. */
-#[derive(Default)]
-pub struct MemoryStore {
-    items: Mutex<HashMap<String, String>>,
-}
-
-impl MemoryStore {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn contains(&self, account: &str) -> bool {
-        self.items
-            .lock()
-            .map(|items| items.contains_key(account))
-            .unwrap_or(false)
-    }
-}
-
-impl SecretStore for MemoryStore {
-    fn kind(&self) -> &'static str {
-        "memory"
-    }
-
-    fn read(&self, account: &str) -> Result<Option<String>, String> {
-        Ok(self
-            .items
-            .lock()
-            .map_err(|_| "the test vault store is poisoned".to_owned())?
-            .get(account)
-            .cloned())
-    }
-
-    fn write(&self, account: &str, secret: &str) -> Result<(), String> {
-        self.items
-            .lock()
-            .map_err(|_| "the test vault store is poisoned".to_owned())?
-            .insert(account.to_owned(), secret.to_owned());
-        Ok(())
-    }
-}
+/// The native vault's keychain service, Secret Service label and error noun.
+pub const VAULT_STORE: StoreSpec = StoreSpec { service: VAULT_SERVICE, label: "Autopilot credential vault", noun: "the vault key" };
 
 pub fn vault_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("AUTOPILOT_NATIVE_VAULT_DIR") {
@@ -426,107 +142,10 @@ pub fn vault_dir() -> PathBuf {
 
 /// The platform store, or a forced file store for tests/headless CI.
 pub fn default_store() -> Box<dyn SecretStore> {
-    if std::env::var("AUTOPILOT_NATIVE_VAULT_STORE")
+    let force_file = std::env::var("AUTOPILOT_NATIVE_VAULT_STORE")
         .map(|value| value.eq_ignore_ascii_case("file"))
-        .unwrap_or(false)
-    {
-        return Box::new(FileStore::new(vault_dir()));
-    }
-    #[cfg(target_os = "macos")]
-    {
-        Box::new(KeychainStore)
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let file = FileStore::new(vault_dir());
-        if has_secret_tool() {
-            Box::new(FallbackStore {
-                primary: LibsecretStore,
-                fallback: file,
-            })
-        } else {
-            Box::new(file)
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        Box::new(DpapiStore::new(vault_dir()))
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    {
-        Box::new(FileStore::new(vault_dir()))
-    }
-}
-
-#[cfg(target_os = "windows")]
-pub struct DpapiStore {
-    dir: PathBuf,
-}
-
-#[cfg(target_os = "windows")]
-impl DpapiStore {
-    pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
-    }
-
-    fn file(&self, account: &str) -> PathBuf {
-        self.dir.join(format!("{account}.dpapi"))
-    }
-}
-
-#[cfg(target_os = "windows")]
-impl SecretStore for DpapiStore {
-    fn kind(&self) -> &'static str {
-        "dpapi"
-    }
-
-    fn read(&self, account: &str) -> Result<Option<String>, String> {
-        let blob = match std::fs::read_to_string(self.file(account)) {
-            Ok(blob) => blob,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err("could not read the DPAPI vault blob".to_owned()),
-        };
-        let (ok, stdout, _) = run(
-            "powershell.exe",
-            &[
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "$b=[Console]::In.ReadToEnd();$e=[Convert]::FromBase64String($b.Trim());$p=[System.Security.Cryptography.ProtectedData]::Unprotect($e,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser);[Console]::Out.Write([Convert]::ToBase64String($p))",
-            ],
-            Some(blob.trim()),
-        )?;
-        if !ok {
-            return Err("could not unprotect the vault key with Windows DPAPI".to_owned());
-        }
-        let decoded = base64::engine::general_purpose::STANDARD
-            .decode(stdout.trim())
-            .map_err(|_| "could not decode the DPAPI vault key".to_owned())?;
-        let value = String::from_utf8(decoded)
-            .map_err(|_| "the DPAPI vault key is not UTF-8".to_owned())?;
-        Ok((!value.trim().is_empty()).then(|| value.trim().to_owned()))
-    }
-
-    fn write(&self, account: &str, secret: &str) -> Result<(), String> {
-        std::fs::create_dir_all(&self.dir)
-            .map_err(|_| "could not create the DPAPI vault directory".to_owned())?;
-        let input = base64::engine::general_purpose::STANDARD.encode(secret.as_bytes());
-        let (ok, stdout, _) = run(
-            "powershell.exe",
-            &[
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "$b=[Console]::In.ReadToEnd();$p=[Convert]::FromBase64String($b.Trim());$e=[System.Security.Cryptography.ProtectedData]::Protect($p,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser);[Console]::Out.Write([Convert]::ToBase64String($e))",
-            ],
-            Some(&input),
-        )?;
-        if !ok || stdout.trim().is_empty() {
-            return Err("could not protect the vault key with Windows DPAPI".to_owned());
-        }
-        std::fs::write(self.file(account), stdout.trim())
-            .map_err(|_| "could not write the DPAPI vault blob".to_owned())
-    }
+        .unwrap_or(false);
+    platform_store(VAULT_STORE, vault_dir(), force_file)
 }
 
 #[cfg(test)]
@@ -574,7 +193,7 @@ mod tests {
     fn the_file_store_writes_mode_600() {
         let dir = std::env::temp_dir().join(format!("autopilot-vault-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let store = FileStore::new(&dir);
+        let store = FileStore::new(&dir, VAULT_STORE.noun);
         assert!(store.read(VAULT_KEY_ACCOUNT).unwrap().is_none());
         store.write(VAULT_KEY_ACCOUNT, "secret").unwrap();
         assert_eq!(

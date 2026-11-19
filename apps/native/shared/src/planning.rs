@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 
 pub mod board;
+pub mod discovery;
 pub mod task_detail;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -817,7 +818,7 @@ pub fn outcome_title(event_type: &str, payload: &Value) -> String {
     }
 }
 
-fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+pub(crate) fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value
         .get(key)
         .and_then(Value::as_array)

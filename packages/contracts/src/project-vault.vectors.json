@@ -1,0 +1,16 @@
+{
+  "note": "Fixed cross-language vector for autopilot.project-vault-file.v1, under the vault key of harness-credentials.vectors.json. Consumed by packages/contracts and crates/contracts.",
+  "file": {
+    "projectId": "proj_1",
+    "repoId": "repo_1",
+    "path": ".env"
+  },
+  "plaintext": "API_KEY=sk-live-1234567890\n",
+  "nonce": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYn",
+  "ciphertext": {
+    "v": 1,
+    "alg": "xchacha20poly1305-ietf",
+    "nonce": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYn",
+    "ciphertext": "dapBvAy4VZXB1hO3nOkSf27TrYO1OWWqqz6oR1RPw6Hlg718eBT_HwbhCVADbh9TBLBDrg"
+  }
+}

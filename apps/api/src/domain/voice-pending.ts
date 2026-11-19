@@ -17,7 +17,8 @@ export interface VoicePendingItem {
   createdAt: string;
 }
 
-const clip = (text: unknown, max = 160) => {
+/** Text on one line, cut to what is comfortable to hear. */
+export const clip = (text: unknown, max = 160) => {
   const flat = String(text ?? "").replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
@@ -124,10 +125,14 @@ export async function resolveVoiceTarget(db: Db, input: unknown): Promise<VoiceT
   };
   switch (target.kind) {
     case "needs-you":
+    case "head-of-product":
       return { kind: target.kind };
+    case "settings-section":
+      return { kind: target.kind, section: target.section };
     case "settings":
     case "project":
     case "board":
+    case "notes":
       if (target.projectId) await project(target.projectId);
       return { kind: target.kind, ...(target.projectId ? { projectId: target.projectId } : {}) };
     case "task":
@@ -184,6 +189,12 @@ export async function describeVoiceTarget(db: Db, target: VoiceTarget): Promise<
       return `The project ${await projectName()}.`;
     case "board":
       return `The board of ${await projectName()}.`;
+    case "notes":
+      return `The notes of ${await projectName()}.`;
+    case "head-of-product":
+      return "The Head of Product.";
+    case "settings-section":
+      return `The ${clip(target.section, 40)} settings.`;
     case "settings":
       return target.projectId ? `The settings of ${await projectName()}.` : "The settings.";
     case "needs-you":

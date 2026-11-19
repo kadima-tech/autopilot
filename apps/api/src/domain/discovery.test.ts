@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { parseCommand } from "@autopilot/contracts";
+import type { AppUpdater } from "./app-update";
+import { CommandService } from "./commands";
+import { discoveryFromRow, prepareDiscoveryRun } from "./discovery";
+import { getProjectTaskView } from "./project-tasks";
+import { project } from "./projector";
+import { RepoManager } from "./repo-manager";
+import { EventStore } from "./store";
+import { openMemoryDb } from "../db/testing";
+
+type Row = Record<string, any>;
+
+/** An engineering ticket with one leased run on it, the way the agent's tool sees it. */
+async function fixture(t: { after(fn: () => Promise<void>): void }, kind = "feature") {
+  const db = await openMemoryDb();
+  t.after(() => db.close());
+  await db.rows(`insert into projects (id, name, slug) values ('proj_1','Autopilot','autopilot')`);
+  await db.rows(
+    `insert into project_tasks (id, project_id, title, objective, status, sort_order, kind)
+     values ('ptask_1','proj_1','Move webhook delivery to the job queue','Deliver through the queue.','in_progress',0,$1)`,
+    [kind],
+  );
+  await db.rows(
+    `insert into workstreams (id, project_id, project_task_id, title, status, branch, base_branch)
+     values ('ws_1','proj_1','ptask_1','Webhooks','running','agent/webhooks','main')`,
+  );
+  await db.rows(`insert into tasks (id, workstream_id, title) values ('task_1','ws_1','Webhooks')`);
+  await db.rows(`insert into runs (id, task_id, workstream_id, status, adapter) values ('run_1','task_1','ws_1','running','claude')`);
+  await db.rows(
+    `insert into leases (id, run_id, runtime_id, epoch, expires_at, tool_token)
+     values ('lease_1','run_1','rt_1',1, now() + interval '1 hour','run-token')`,
+  );
+  const store = new EventStore(db);
+  const commands = new CommandService(db, store, new RepoManager(path.join(os.tmpdir(), "autopilot-discovery")), {} as AppUpdater);
+  const record = (input: Record<string, unknown>) => commands.recordDiscoveryTool({ token: "run-token", input });
+  const decide = (payload: Record<string, unknown>, actor = "Sjaak Meulen") =>
+    commands.execute(parseCommand({ type: "projectTask.decideDiscovery", payload: { taskId: "ptask_1", ...payload } } as any), actor);
+  const stored = async () => discoveryFromRow((await db.one<Row>(`select * from project_tasks where id = 'ptask_1'`))!);
+  const projection = async () => project(await store.forWorkstream("ws_1"));
+  const begin = () => prepareDiscoveryRun(db, "ptask_1", "ws_1");
+  return { db, store, commands, record, decide, stored, projection, begin };
+}
+
+const inspected = ["Webhook dispatcher", "Retry tests", "Queue configuration"];
+const packages = [
+  { title: "Make webhook delivery idempotent", risk: "Prevents replayed jobs from sending duplicate customer webhooks." },
+  { title: "Route delivery through the queue", risk: "Isolates the cutover and gives operators a rollback path." },
+];
+
+test("an engineering run starts in discovery and tells the agent not to implement yet", async (t) => {
+  const f = await fixture(t);
+  assert.equal(await f.stored(), null);
+
+  const { prompt } = await f.begin();
+
+  assert.match(prompt, /Do not write or change code yet/);
+  assert.match(prompt, /autopilot discovery record/);
+  const discovery = await f.stored();
+  assert.equal(discovery?.status, "discovering");
+  assert.equal(discovery?.label, "Discovering");
+  assert.equal(discovery?.open, false);
+  assert.equal(discovery?.workstreamId, "ws_1");
+  // The ticket shows it is in discovery, not implementing.
+  const view = await getProjectTaskView(f.db, "ptask_1");
+  assert.equal(view?.discovery?.status, "discovering");
+});
+
+test("PM, design and other non-engineering tickets get no discovery step", async (t) => {
+  const f = await fixture(t, "design");
+
+  assert.deepEqual(await f.begin(), { prompt: "", supersededWorkstreamId: null });
+  assert.equal(await f.stored(), null);
+  const refused = await f.record({ recommendation: "proceed", inspected });
+  assert.equal(refused.ok, false);
+  assert.match(refused.error ?? "", /engineering tickets only/);
+  assert.equal((await getProjectTaskView(f.db, "ptask_1"))?.discovery, null);
+});
+
+test("proceed records the findings and continues with no decision to wait for", async (t) => {
+  const f = await fixture(t);
+  await f.begin();
+
+  const recorded = await f.record({
+    recommendation: "proceed",
+    summary: "The existing retry guard covers queue replays.",
+    inspected,
+    risks: ["Queue retries are bounded"],
+  });
+
+  assert.equal(recorded.ok, true, recorded.error);
+  assert.match(String(recorded.result?.message), /Continue into implementation/);
+  const discovery = await f.stored();
+  assert.equal(discovery?.status, "proceed");
+  assert.equal(discovery?.recommendation, "proceed");
+  assert.deepEqual(discovery?.inspected, inspected);
+  assert.deepEqual(discovery?.couldNotInspect, []);
+  assert.equal(discovery?.open, false);
+  // No decision is open, so nothing needs the user and delivery is not blocked.
+  assert.equal((await f.projection()).attentions.length, 0);
+  const events = await f.store.forWorkstream("ws_1");
+  assert.ok(events.some((event) => event.type === "discovery.recorded"));
+  // Recorded once.
+  const again = await f.record({ recommendation: "proceed", inspected });
+  assert.equal(again.ok, false);
+  assert.match(again.error ?? "", /already recorded/);
+});
+
+test("proceed or split on a picture the agent could not verify is refused", async (t) => {
+  const f = await fixture(t);
+  await f.begin();
+
+  const unverified = await f.record({ recommendation: "proceed", inspected, couldNotInspect: ["Staging queue configuration"] });
+  assert.equal(unverified.ok, false);
+  assert.match(unverified.error ?? "", /blocked/);
+  const empty = await f.record({ recommendation: "proceed" });
+  assert.equal(empty.ok, false);
+  const oneSplit = await f.record({ recommendation: "split", inspected, packages: packages.slice(0, 1) });
+  assert.equal(oneSplit.ok, false);
+  assert.match(oneSplit.error ?? "", /at least two/);
+  // Nothing was recorded by any refusal.
+  assert.equal((await f.stored())?.status, "discovering");
+  assert.equal((await f.stored())?.recommendation, null);
+});
+
+test("missing access stops the run in a needs-you state and records no recommendation", async (t) => {
+  const f = await fixture(t);
+  await f.begin();
+
+  const noAccess = await f.record({ recommendation: "blocked", couldNotInspect: ["Staging queue"] });
+  assert.equal(noAccess.ok, false);
+  assert.match(noAccess.error ?? "", /missing access/);
+
+  const blocked = await f.record({
+    recommendation: "blocked",
+    inspected: ["Webhook dispatcher"],
+    couldNotInspect: ["Staging queue retry and dead-letter configuration"],
+    missingAccess: "Read access to the staging queue retry and dead-letter configuration",
+  });
+  assert.equal(blocked.ok, true, blocked.error);
+  const discovery = await f.stored();
+  assert.equal(discovery?.status, "blocked");
+  assert.equal(discovery?.label, "Needs you · Missing access");
+  assert.equal(discovery?.open, true);
+  assert.equal(discovery?.recommendation, null, "no recommendation on an unverified picture");
+  assert.deepEqual(discovery?.packages, []);
+  assert.match(discovery?.missingAccess ?? "", /staging queue/i);
+  const attention = (await f.projection()).attentions;
+  assert.equal(attention.length, 1);
+  assert.match(attention[0]!.title, /Missing access/);
+  assert.equal((await f.projection()).status, "needs_action");
+
+  // A human cannot decide a block: the access is the answer.
+  const decided = await f.decide({ decision: "accept_risk" });
+  assert.equal(decided.ok, false);
+  assert.match(decided.error ?? "", /missing access/i);
+
+  // Starting again once the access exists re-runs discovery and clears the old block.
+  await f.db.rows(`insert into workstreams (id, project_id, project_task_id, title, status, branch, base_branch)
+                   values ('ws_2','proj_1','ptask_1','Webhooks again','running','agent/webhooks-2','main')`);
+  const next = await prepareDiscoveryRun(f.db, "ptask_1", "ws_2");
+  assert.equal(next.supersededWorkstreamId, "ws_1");
+  assert.equal((await f.stored())?.status, "discovering");
+  assert.equal((await f.stored())?.missingAccess, null);
+});
+
+test("a split recommendation pauses everything until the user decides, and the agent cannot deliver", async (t) => {
+  const f = await fixture(t);
+  await f.begin();
+
+  const recorded = await f.record({
+    recommendation: "split",
+    summary: "Two independent risks.",
+    inspected,
+    risks: ["Duplicate customer webhooks on replay", "Harder rollback during cutover"],
+    packages,
+  });
+
+  assert.equal(recorded.ok, true, recorded.error);
+  assert.match(String(recorded.result?.message), /Stop now/);
+  const discovery = await f.stored();
+  assert.equal(discovery?.status, "split_proposed");
+  assert.equal(discovery?.label, "Needs you · Decide how to proceed");
+  assert.equal(discovery?.open, true);
+  assert.deepEqual(discovery?.packages, packages);
+  // The proposal is in the conversation (with the packages and their risks) and on the ticket.
+  const message = String(((await f.store.forWorkstream("ws_1")).find((e) => e.type === "discovery.recorded")?.payload as any).message);
+  assert.match(message, /Make webhook delivery idempotent — removes: Prevents replayed jobs/);
+  assert.match(message, /split as suggested, adjust the split, or accept the risk/);
+  assert.equal((await f.projection()).status, "needs_action");
+  // Nothing is delivered while the decision is open.
+  const pr = await f.commands.requestChange({ token: "run-token", title: "Move webhooks" });
+  assert.equal(pr.ok, false);
+  assert.match(pr.error ?? "", /Discovery is open/);
+  // A later run is told to do nothing either.
+  const prompt = (await f.begin()).prompt;
+  assert.match(prompt, /waiting on the user/);
+  assert.equal((await f.stored())?.status, "split_proposed");
+});
+
+test("the user splits as adjusted: ordinary unstarted tickets, a recorded decision, nothing implemented", async (t) => {
+  const f = await fixture(t);
+  await f.begin();
+  await f.record({ recommendation: "split", inspected, risks: ["Duplicate delivery"], packages });
+  const workstreamsBefore = Number((await f.db.one<Row>(`select count(*)::int as n from workstreams`))?.n);
+
+  const adjusted = [
+    { title: "Make delivery idempotent first", risk: packages[0]!.risk },
+    { title: "Cut over to the queue", risk: packages[1]!.risk },
+  ];
+  const decided = await f.decide({ decision: "split", packages: adjusted });
+
+  assert.equal(decided.ok, true, decided.error);
+  const discovery = await f.stored();
+  assert.equal(discovery?.status, "split_recorded");
+  assert.equal(discovery?.open, false);
+  assert.equal(discovery?.decision?.kind, "split");
+  assert.equal(discovery?.decision?.decidedBy, "Sjaak Meulen");
+  assert.ok(discovery?.decision?.decidedAt);
+  assert.deepEqual(discovery?.decision?.packages, adjusted);
+  const created = await f.db.rows<Row>(
+    `select id, title, status, kind, objective from project_tasks where id <> 'ptask_1' order by sort_order, created_at, id`,
+  );
+  assert.deepEqual(created.map((row) => row.title).sort(), ["Cut over to the queue", "Make delivery idempotent first"]);
+  assert.ok(created.every((row) => row.status === "backlog" && row.kind === "feature"), "ordinary tickets, never started");
+  assert.deepEqual([...discovery!.decision!.createdTaskIds].sort(), created.map((row) => row.id).sort());
+  assert.match(String(created[0]?.objective), /Risk this package removes/);
+  // No worker was started for the original or the packages.
+  assert.equal(Number((await f.db.one<Row>(`select count(*)::int as n from workstreams`))?.n), workstreamsBefore);
+  // The open decision is closed everywhere: attention cleared, event in the conversation.
+  assert.equal((await f.projection()).attentions.length, 0);
+  assert.ok((await f.store.forWorkstream("ws_1")).some((event) => event.type === "discovery.decided"));
+  // Decided once.
+  assert.equal((await f.decide({ decision: "split" })).ok, false);
+});
+
+test("the discovery decision needs two or more packages for a split and refuses invalid input", async (t) => {
+  const f = await fixture(t);
+  await f.begin();
+  await f.record({ recommendation: "split", inspected, packages });
+
+  assert.throws(() => parseCommand({ type: "projectTask.decideDiscovery", payload: { taskId: "ptask_1", decision: "merge" } } as any));
+  assert.throws(() =>
+    parseCommand({
+      type: "projectTask.decideDiscovery",
+      payload: { taskId: "ptask_1", decision: "split", packages: [{ title: "  ", risk: "r" }] },
+    } as any),
+  );
+  const one = await f.decide({ decision: "split", packages: packages.slice(0, 1) });
+  assert.equal(one.ok, false);
+  assert.match(one.error ?? "", /at least two/);
+  assert.equal((await f.stored())?.status, "split_proposed", "a refused decision changes nothing");
+});

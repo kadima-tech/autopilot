@@ -5,7 +5,9 @@
 //! than one view opens.
 
 pub mod cards;
+pub mod ci_panel;
 pub mod harness_editor;
+pub mod jev_key;
 pub mod nav;
 pub mod new_task;
 pub mod other_tabs;
@@ -14,6 +16,7 @@ pub mod pm_report;
 pub mod screen;
 pub mod sidebar;
 pub mod tracker_panel;
+pub mod verify_inspector;
 pub mod verify_panel;
 pub mod widgets;
 mod write_status;

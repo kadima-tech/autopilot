@@ -122,6 +122,7 @@ const USER_PATH_NOTES: Record<string, string> = {
   "repos.source_path": "the repository's checkout on this machine; the target seeds the mirror from remote_url instead",
   "harness_profiles.source_path": "a harness config directory on this machine; re-create the profile on the target",
   "workstreams.external_path": "an imported Conductor workspace on this machine; only shown for reference",
+  "repo_local_sources.path": "a checkout on someone's computer; only a worker on that computer reads it, as a seed",
 };
 
 /** Session settings that make the JSON rendering of a row identical on both servers. */

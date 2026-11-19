@@ -69,6 +69,9 @@ insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, cip
   ('cred_1', 'hp_1', 'claude', 'claude_code_oauth_token', 'vault_install', '{"v": 1, "alg": "x"}');
 insert into access_grants (id, project_id, environment, environment_key, kind, identity, state, vault_id, ciphertext)
   values ('gnt_1', 'proj_1', 'Org / app / Production', 'org-app-production', 'cloud project', 'agent-app-production', 'ready', 'vault_install', '{"v": 1, "alg": "x"}'::jsonb);
+insert into repo_local_sources (repo_id, machine_id, path) values ('repo_1', 'mach_1', '/Users/me/src/autopilot');
+insert into project_vault_files (id, project_id, repo_id, rel_path, vault_id, ciphertext, size, sha256, mode, source_machine) values
+  ('pvf_1', 'proj_1', 'repo_1', '.env', 'vault_install', '{"v": 1, "alg": "x"}', 12, 'aa', 384, 'mach_1');
 insert into broker_accounts (id, harness_id, display_name, account_id, vault_id, ciphertext, token_endpoint, client_id)
   values ('bracct_1', 'codex', 'Work', 'acct_1', 'vault_install', '{"v": 1}'::jsonb, 'https://auth.openai.com/oauth/token', 'client');
 insert into broker_refresh_leases (account_id, owner_id, generation, expires_at)
@@ -199,7 +202,7 @@ test("export copies every table with identical values, resets sequences and rewr
     );
     assert.deepEqual(
       dryRun.flagged.map((f) => `${f.table}.${f.column}`).sort(),
-      ["harness_profiles.source_path", "repos.mirror_path", "repos.source_path", "workstreams.external_path"],
+      ["harness_profiles.source_path", "repo_local_sources.path", "repos.mirror_path", "repos.source_path", "workstreams.external_path"],
     );
     assert.equal(dryRun.deferredForeignKeys.map((fk) => fk.table).join(), "memories,memories,project_tasks");
     assert.deepEqual(await targetContents(target), [], "a dry run writes nothing to the target");

@@ -14,9 +14,10 @@ use crate::environments::{
     EnvironmentKind, EnvironmentRequirement, ENVIRONMENT_KEY_MAX, ENVIRONMENT_NAME_MAX, ENVIRONMENT_REQUIREMENTS_MAX, ENVIRONMENT_URL_MAX,
     ENVIRONMENT_VERSION_MAX,
 };
-use crate::events::ApprovalDecision;
+use crate::events::{ApprovalDecision, DiscoveryDecisionKind};
 use crate::harness_credentials::{harness_credential_kind_schema, CredentialCiphertext, RecoveryWrap, VaultRecipient};
 use crate::planning::{DesignDecision, DESIGN_DECISION_MAX_REASON};
+use crate::project_vault::{LocalCheckoutInput, PROJECT_VAULT_MAX_FILE_BYTES, PROJECT_VAULT_MAX_PATH};
 use crate::{contract, payloads};
 
 /// A browser-supplied image: base64 (optionally a data URL), not yet stored.
@@ -39,9 +40,11 @@ pub struct RepositoryInput {
     pub remote_url: Option<String>,
     #[contract(trim)]
     pub default_branch: Option<String>,
-    /// Existing checkout to seed the mirror from instead of cloning the remote.
+    /// A path on the control plane's own disk to seed the mirror from.
     #[contract(trim)]
     pub source_path: Option<String>,
+    /// The checkout this repository was added from, on the computer that has it.
+    pub local_checkout: Option<LocalCheckoutInput>,
 }
 
 /// The surfaces a command may address (the supervisor has its own route).
@@ -272,9 +275,64 @@ pub struct HarnessVaultRotate {
     /// Required when a live broker account exists.
     #[contract(max = 100)]
     pub broker_accounts: Option<Vec<RotatedCiphertext>>,
+    /// Required when a project vault file exists.
+    #[contract(max = 5000)]
+    pub project_files: Option<Vec<RotatedCiphertext>>,
     /// Required when an environment access credential is stored.
     #[contract(max = 200)]
     pub access_grants: Option<Vec<RotatedCiphertext>>,
+}
+
+/// Store one local configuration file in the project vault; ciphertext only.
+#[contract]
+pub struct ProjectVaultFileSave {
+    #[contract(id)]
+    pub project_id: String,
+    #[contract(id)]
+    pub repo_id: String,
+    #[contract(min = 1, max = PROJECT_VAULT_MAX_PATH)]
+    pub path: String,
+    pub ciphertext: CredentialCiphertext,
+    #[contract(min = 1, max = PROJECT_VAULT_MAX_FILE_BYTES)]
+    pub size: i64,
+    #[contract(min = 64, max = 64)]
+    pub sha256: String,
+    #[contract(min = 0, max = 0o777)]
+    pub mode: i64,
+    #[contract(trim, max = 80)]
+    pub source_machine_id: Option<String>,
+}
+
+#[contract]
+pub struct ProjectVaultFileRemove {
+    #[contract(id)]
+    pub project_id: String,
+    #[contract(id)]
+    pub file_id: String,
+}
+
+/// Record where a repository is checked out on one computer.
+#[contract]
+pub struct ProjectRepositoryLinkCheckout {
+    #[contract(id)]
+    pub project_id: String,
+    #[contract(id)]
+    pub repo_id: String,
+    pub local_checkout: LocalCheckoutInput,
+}
+
+/// Create an empty private repository on a forge for a checkout without a remote.
+#[contract]
+pub struct ForgeRepositoryCreate {
+    #[contract(trim, min = 1, max = 80)]
+    pub forge: String,
+    #[contract(trim, max = 200)]
+    pub owner: Option<String>,
+    #[contract(trim, min = 1, max = 200)]
+    pub name: String,
+    /// The approved client device the push credential is sealed to.
+    #[contract(trim, max = 200)]
+    pub device_id: Option<String>,
 }
 
 /// Register this native app as a trusted client device (idempotent by key).
@@ -459,6 +517,26 @@ pub struct ProjectTaskSkipDesign {
     pub task_id: String,
     #[contract(trim, min(1, "Say why the design pass is being skipped"), max = 2000)]
     pub reason: String,
+}
+
+/// One work package in a split, with the risk it removes.
+#[contract]
+pub struct DiscoveryPackageInput {
+    #[contract(trim, min = 1, max = 200)]
+    pub title: String,
+    #[contract(trim, min = 1, max = 2000)]
+    pub risk: String,
+}
+
+/// A human decides an open discovery: split the ticket or accept the risk.
+#[contract]
+pub struct ProjectTaskDecideDiscovery {
+    #[contract(id)]
+    pub task_id: String,
+    pub decision: DiscoveryDecisionKind,
+    /// For a split: the packages to create, as suggested or adjusted.
+    #[contract(max = 8, default)]
+    pub packages: Vec<DiscoveryPackageInput>,
 }
 
 #[contract]
@@ -773,6 +851,9 @@ pub struct AppSettingsUpdate {
     pub harness_fallback_order: Option<Vec<String>>,
     /// Replaces the global harness defaults; validated by `parse_harness_defaults`.
     pub harness_defaults: Option<Map<String, Value>>,
+    /// The install-wide Jev key: write-only; null or empty revokes it.
+    #[contract(max = 512)]
+    pub jev_api_key: Option<Option<String>>,
 }
 
 #[contract]
@@ -987,6 +1068,10 @@ payloads! {
         "harness.vault.rewrap" => HarnessVaultRewrap(HarnessVaultRewrap),
         "harness.credential.save" => HarnessCredentialSave(HarnessCredentialSave),
         "harness.vault.rotate" => HarnessVaultRotate(HarnessVaultRotate),
+        "project.vault.file.save" => ProjectVaultFileSave(ProjectVaultFileSave),
+        "project.vault.file.remove" => ProjectVaultFileRemove(ProjectVaultFileRemove),
+        "project.repository.linkCheckout" => ProjectRepositoryLinkCheckout(ProjectRepositoryLinkCheckout),
+        "forge.repository.create" => ForgeRepositoryCreate(ForgeRepositoryCreate),
         "device.register" => DeviceRegister(DeviceRegister),
         "project.create" => ProjectCreate(ProjectCreate),
         "project.update" => ProjectUpdate(ProjectUpdate),
@@ -1002,6 +1087,7 @@ payloads! {
         "projectTask.delete" => ProjectTaskDelete(TaskRef),
         "projectTask.skipDesign" => ProjectTaskSkipDesign(ProjectTaskSkipDesign),
         "projectTask.reenableDesign" => ProjectTaskReenableDesign(TaskRef),
+        "projectTask.decideDiscovery" => ProjectTaskDecideDiscovery(ProjectTaskDecideDiscovery),
         "projectNote.create" => ProjectNoteCreate(ProjectNoteCreate),
         "projectNote.update" => ProjectNoteUpdate(ProjectNoteUpdate),
         "projectNote.shape" => ProjectNoteShape(ProjectNoteStep),

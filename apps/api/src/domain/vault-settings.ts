@@ -21,6 +21,7 @@ import type { Db } from "../db";
 import { listClientDeviceViews } from "./client-devices";
 import { getVault, listCredentialViews, listRotationCredentials } from "./harness-credentials";
 import { listAccessGrantRotationSecrets } from "./access-grant-store";
+import { listRotationProjectFiles } from "./project-vault";
 import { listAudit } from "./settings-audit";
 import { listRuntimeViews } from "./views";
 
@@ -126,6 +127,7 @@ export async function getVaultRotation(db: Db): Promise<VaultRotationView> {
     credentials,
     brokerAccounts: await listBrokerRotationAccounts(db),
     accessGrants: await listAccessGrantRotationSecrets(db),
+    projectFiles: await listRotationProjectFiles(db),
     recipients: (vault?.recipients ?? []).map((recipient) => ({
       kind: recipient.kind,
       id: recipient.id,

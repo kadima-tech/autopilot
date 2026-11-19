@@ -701,6 +701,10 @@ function workstreamLine(row: ChatEventRow): string {
       return "Run started";
     case "attention.resolved":
       return `Attention resolved · ${str(p.dedupeKey)}`;
+    // Discovery's own account of itself: one text, shared with the ticket.
+    case "discovery.recorded":
+    case "discovery.decided":
+      return str(p.message) || row.type;
     case "workstream.integrated":
       return `Merged into ${str(p.branch)}`;
     case "workstream.archived":

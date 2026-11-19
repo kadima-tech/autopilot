@@ -113,6 +113,18 @@ test("workstream events classify into user, agent, system and widget entries", (
   assert.equal(burst.turnId, "run_1");
 });
 
+test("discovery's own account reaches the run conversation as one system text", () => {
+  const message = "Discovery · Needs you · Decide how to proceed\n1. Make delivery idempotent — removes: duplicates";
+  const entries = chatEntriesFromWorkstreamEvents([
+    { seq: 1, workstreamId: "ws_1", runId: "run_1", type: "discovery.recorded", payload: { projectTaskId: "t1", status: "split_proposed", message }, actorId: "worker", createdAt: "2026-11-18T10:00:00.000Z" },
+    { seq: 2, workstreamId: "ws_1", runId: null, type: "discovery.decided", payload: { projectTaskId: "t1", decision: "accept_risk", message: "Risk accepted by Ada." }, actorId: "Ada", createdAt: "2026-11-18T10:05:00.000Z" },
+  ] as StoredEvent[]);
+  assert.deepEqual(entries.map((entry) => [entry.role, entry.kind, entry.text]), [
+    ["system", "text", message],
+    ["system", "text", "Risk accepted by Ada."],
+  ]);
+});
+
 test("projection is pure: same input, same output, input untouched", () => {
   const before = JSON.stringify(fixture.events);
   const shuffled = [...fixture.events].reverse();

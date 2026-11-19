@@ -5,6 +5,7 @@
 //! server's.
 
 use crate::design::{ProjectTask, TaskWorkstream};
+use crate::planning::discovery::{discovery_of, headline};
 use crate::planning::board::{
     blocked_label, is_running, move_status, neighbour_column, tracker_label,
 };
@@ -85,6 +86,9 @@ pub struct RunLine {
 pub struct TaskDetail {
     pub title: String,
     pub state: DetailState,
+    /// The state in words: discovery's own wording while it has one, else the state's.
+    pub headline: String,
+
     pub kind: &'static str,
     pub source: String,
     pub owner: Option<String>,
@@ -104,6 +108,9 @@ fn any_ws<'a>(task: &'a ProjectTask, status: &str) -> Option<&'a TaskWorkstream>
 }
 
 pub fn detail_state(task: &ProjectTask) -> DetailState {
+    if discovery_of(task).is_some_and(|d| d.open) {
+        return DetailState::NeedsAction;
+    }
     match task.status.as_str() {
         "done" => DetailState::Done,
         "cancelled" => DetailState::Cancelled,
@@ -155,6 +162,18 @@ fn blockers(task: &ProjectTask) -> Vec<Blocker> {
             tone: Tone::Red,
         });
     }
+    if let Some(discovery) = discovery_of(task).filter(|d| d.open) {
+        list.push(Blocker {
+            title: discovery.label.clone(),
+            needed: if discovery.status == "blocked" {
+                "Supply the access named below, then start the ticket again. Nothing is implemented until discovery can inspect."
+            } else {
+                "Decide how to proceed in the ticket's Now section. Nothing is implemented until you do."
+            }
+            .to_owned(),
+            tone: Tone::Amber,
+        });
+    }
     if task.progress.needs_action > 0 {
         let n = task.progress.needs_action;
         list.push(Blocker {
@@ -178,6 +197,24 @@ fn blockers(task: &ProjectTask) -> Vec<Blocker> {
 }
 
 fn now_line(task: &ProjectTask, state: DetailState) -> String {
+    // Discovery first: the run is inspecting, or stopped on the user.
+    if let Some(discovery) = discovery_of(task) {
+        match discovery.status.as_str() {
+            "discovering" => {
+                return "Discovering · Inspecting the code and the access available. Implementation has not begun."
+                    .into()
+            }
+            "blocked" => {
+                return "Discovery stopped: it cannot inspect what it needs. No recommendation is recorded and nothing is implemented."
+                    .into()
+            }
+            "split_proposed" => {
+                return "Discovery recommends splitting this ticket. Implementation is paused until you decide."
+                    .into()
+            }
+            _ => {}
+        }
+    }
     match state {
         DetailState::Running => {
             let live: Vec<&str> = task
@@ -290,6 +327,7 @@ pub fn task_detail(task: &ProjectTask) -> TaskDetail {
     TaskDetail {
         title: task.title.clone(),
         state,
+        headline: headline(task).unwrap_or_else(|| state.label().to_owned()),
         kind: if task.kind == "design" {
             "Design"
         } else {
@@ -428,6 +466,44 @@ mod tests {
             .unwrap()
             .unavailable
             .is_none());
+    }
+
+    #[test]
+    fn an_open_discovery_outranks_running_and_names_what_is_needed() {
+        use crate::design::TaskDiscovery;
+        let mut t = task("in_progress");
+        t.discovery = Some(TaskDiscovery {
+            status: "split_proposed".into(),
+            label: "Needs you · Decide how to proceed".into(),
+            open: true,
+            ..Default::default()
+        });
+        let d = task_detail(&t);
+        assert_eq!(d.state, DetailState::NeedsAction);
+        assert_eq!(d.headline, "Needs you · Decide how to proceed");
+        assert!(d.now.contains("Implementation is paused"));
+        assert_eq!(d.blockers[0].title, "Needs you · Decide how to proceed");
+
+        t.discovery = Some(TaskDiscovery {
+            status: "blocked".into(),
+            label: "Needs you · Missing access".into(),
+            open: true,
+            ..Default::default()
+        });
+        let d = task_detail(&t);
+        assert!(d.now.contains("No recommendation is recorded"));
+        assert!(d.blockers[0].needed.contains("Supply the access"));
+
+        t.discovery = Some(TaskDiscovery {
+            status: "discovering".into(),
+            label: "Discovering".into(),
+            ..Default::default()
+        });
+        let d = task_detail(&t);
+        assert_eq!(d.state, DetailState::Running);
+        assert_eq!(d.headline, "Discovering");
+        assert!(d.now.starts_with("Discovering"));
+        assert!(d.blockers.is_empty());
     }
 
     #[test]

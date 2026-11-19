@@ -120,12 +120,14 @@ pub struct SettingsScreen {
     others: OtherTabs,
     /// Preferences → Voice.
     voice: Entity<crate::voice::VoicePanel>,
+    /// The install-wide Jev key, under Harness defaults; Voice reads its state.
+    install_jev: Entity<crate::jev::InstallJevPanel>,
     /// A section opened by id that the layout does not list; it stays.
     opened: Option<SettingsSection>,
     /// Preferences → Harness defaults, created when first opened.
     defaults_editor: Option<Entity<autopilot_kit::harness_editor::HarnessEditor>>,
     _defaults_events: Option<Subscription>,
-    _voice_events: Subscription,
+    _voice_events: [Subscription; 2],
     /// The Add account dialog: the harness and method chosen so far.
     add_account: Option<AddAccountForm>,
     add_account_busy: bool,
@@ -185,10 +187,21 @@ impl SettingsScreen {
             cx.observe(&broker_plan_input, |_, _, cx| cx.notify()),
             cx.observe(&broker_token_input, |_, _, cx| cx.notify()),
         ];
-        let voice = cx.new(crate::voice::VoicePanel::new);
-        let voice_events = cx.subscribe(&voice, |_, _, event: &ScreenEvent, cx| cx.emit(event.clone()));
+        let install_jev = {
+            let client = client.clone();
+            cx.new(|cx| crate::jev::InstallJevPanel::new(client, cx))
+        };
+        let voice = {
+            let jev = install_jev.clone();
+            cx.new(|cx| crate::voice::VoicePanel::new(jev, cx))
+        };
+        let voice_events = [
+            cx.subscribe(&voice, |_, _, event: &ScreenEvent, cx| cx.emit(event.clone())),
+            cx.subscribe(&voice, |this, _, open: &crate::voice::OpenSection, cx| this.show_section(open.0, cx)),
+        ];
         let mut screen = Self {
             voice,
+            install_jev,
             opened: None,
             _voice_events: voice_events,
             client,
@@ -315,22 +328,8 @@ impl SettingsScreen {
                 let local = vault_store::load_vault(store.as_ref()).map_err(ApiError::Local)?;
                 let mut warning = None;
                 let mut this_device_id = None;
-                match client_identity::ensure_client_identity(store.as_ref()) {
-                    Ok(identity) => {
-                        let host = autopilot_shared::machine::host_name();
-                        let machine_id = autopilot_shared::machine::machine_id();
-                        match client.register_client_device(
-                            &client_identity::device_name(),
-                            host.as_deref(),
-                            machine_id.as_deref(),
-                            std::env::consts::OS,
-                            std::env::consts::ARCH,
-                            &identity.public_key,
-                        ) {
-                            Ok(device) => this_device_id = Some(device.id),
-                            Err(error) => warning = Some(error.message()),
-                        }
-                    }
+                match client_identity::register_this_device(&client, store.as_ref()) {
+                    Ok(device) => this_device_id = Some(device.id),
                     Err(error) => warning = Some(error),
                 }
                 let settings = client.vault_settings()?;
@@ -542,32 +541,23 @@ impl SettingsScreen {
                 let credentials: Vec<CredentialToRotate> = rotation
                     .credentials
                     .iter()
-                    .map(|credential| CredentialToRotate {
-                        id: credential.id.clone(),
-                        ciphertext: credential.ciphertext.clone(),
-                    })
+                    .map(|credential| CredentialToRotate::credential(&credential.id, &credential.ciphertext))
                     .collect();
                 let broker_credentials: Vec<CredentialToRotate> = rotation
                     .broker_accounts
                     .iter()
-                    .map(|account| CredentialToRotate {
-                        id: account.id.clone(),
-                        ciphertext: account.ciphertext.clone(),
-                    })
+                    .map(|account| CredentialToRotate::credential(&account.id, &account.ciphertext))
                     .collect();
-                let access_credentials: Vec<CredentialToRotate> = rotation
-                    .access_grants
-                    .iter()
-                    .map(|grant| CredentialToRotate {
-                        id: grant.id.clone(),
-                        ciphertext: grant.ciphertext.clone(),
-                    })
-                    .collect();
+                let access_credentials: Vec<CredentialToRotate> =
+                    rotation.access_grants.iter().map(|g| CredentialToRotate::credential(&g.id, &g.ciphertext)).collect();
+                let project_files: Vec<CredentialToRotate> =
+                    rotation.project_files.iter().map(CredentialToRotate::project_file).collect();
                 let prepared = prepare_vault_rotation(
                     &state.vault_key,
                     &state.recovery_key,
                     &credentials,
                     &broker_credentials,
+                    &project_files,
                     &access_credentials,
                     &targets,
                 )
@@ -577,6 +567,7 @@ impl SettingsScreen {
                     &prepared.recipients,
                     &prepared.credentials,
                     &prepared.broker_accounts,
+                    &prepared.project_files,
                     &prepared.access_grants,
                 )?;
                 // Rotation clears the broker's sealed copy. Re-seal the new key
@@ -603,20 +594,21 @@ impl SettingsScreen {
                     recovery_key: state.recovery_key.clone(),
                 };
                 vault_store::persist_vault(store.as_ref(), &next).map_err(ApiError::Local)?;
-                Ok((vault, next, credentials.len(), targets.len(), broker_sealed, broker_credentials.len()))
+                Ok((vault, next, credentials.len(), targets.len(), broker_sealed, broker_credentials.len(), project_files.len()))
             },
             move |this, result, cx| {
                 this.rotate_busy = false;
                 match result {
-                    Ok((vault, next, credentials, devices, broker_sealed, broker_accounts)) => {
+                    Ok((vault, next, credentials, devices, broker_sealed, broker_accounts, project_files)) => {
                         this.vault = Some(vault);
                         this.local_vault = Some(next);
                         this.rotate_open = false;
                         this.revoked = None;
                         this.note = Some(format!(
-                            "Vault key rotated; {credentials} credential{} and {broker_accounts} subscription account{} re-encrypted, {devices} device{} re-wrapped{}. ",
+                            "Vault key rotated; {credentials} credential{}, {broker_accounts} subscription account{} and {project_files} project vault file{} re-encrypted, {devices} device{} re-wrapped{}. ",
                             if credentials == 1 { "" } else { "s" },
                             if broker_accounts == 1 { "" } else { "s" },
+                            if project_files == 1 { "" } else { "s" },
                             if devices == 1 { "" } else { "s" },
                             if broker_sealed { "; vault key sealed to the broker" } else { "; broker accounts will need the vault key sealed again" },
                         ));
@@ -3470,7 +3462,13 @@ impl Render for SettingsScreen {
             )
             .into_any_element(),
             SettingsSection::Computers => self.computers_section(&computers, cx),
-            SettingsSection::HarnessDefaults => self.defaults_editor(cx).into_any_element(),
+            SettingsSection::HarnessDefaults => div()
+                .flex()
+                .flex_col()
+                .gap(px(18.))
+                .child(self.install_jev.clone())
+                .child(self.defaults_editor(cx))
+                .into_any_element(),
             SettingsSection::Security => div()
                 .flex()
                 .flex_col()

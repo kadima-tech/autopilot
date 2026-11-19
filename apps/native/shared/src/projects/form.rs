@@ -1,17 +1,27 @@
 //! The project dialog's validation and payloads (`ProjectDialog.tsx`), and
 //! the tab order write (`store.reorderProject`).
 
+use super::checkout::is_local_path;
 use super::{plural, Stage};
 use crate::api::{Project, Repository};
 use serde_json::{json, Map, Value};
 
-/// A repository typed into the dialog.
+/// Where a repository is checked out on this computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalCheckout {
+    pub path: String,
+    pub machine_id: String,
+}
+
+/// A repository as the dialog sends it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoDraft {
     pub name: String,
-    /// A remote URL or a local checkout path.
+    /// The remote's URL: typed, or read from the checkout. Never a folder.
     pub remote_url: String,
     pub default_branch: String,
+    /// The folder the repository was added from, when it was a folder.
+    pub local_checkout: Option<LocalCheckout>,
 }
 
 impl Default for RepoDraft {
@@ -20,13 +30,21 @@ impl Default for RepoDraft {
             name: String::new(),
             remote_url: String::new(),
             default_branch: "main".to_owned(),
+            local_checkout: None,
         }
     }
 }
 
+/// The control plane cannot open a folder on this computer, so a path is
+/// never sent as the remote.
+pub const FOLDER_AS_REMOTE: &str = "That is a folder on this computer, not a remote. Choose it with the folder field so its remote can be read, or enter the repository's remote URL.";
+
 impl RepoDraft {
     /// `repoPayload`: blank fields are left out so the server derives them.
-    fn payload(&self) -> Map<String, Value> {
+    fn payload(&self) -> Result<Map<String, Value>, String> {
+        if is_local_path(&self.remote_url) {
+            return Err(FOLDER_AS_REMOTE.to_owned());
+        }
         let mut out = Map::new();
         for (key, value) in [
             ("name", &self.name),
@@ -38,7 +56,13 @@ impl RepoDraft {
                 out.insert(key.to_owned(), json!(value));
             }
         }
-        out
+        if let Some(checkout) = &self.local_checkout {
+            out.insert(
+                "localCheckout".to_owned(),
+                json!({ "path": checkout.path, "machineId": checkout.machine_id }),
+            );
+        }
+        Ok(out)
     }
 }
 
@@ -82,12 +106,12 @@ impl ProjectForm {
         }
         let repo = &self.first_repo;
         if !repo.name.trim().is_empty() && repo.remote_url.trim().is_empty() {
-            return Err("Enter a remote URL (or a local checkout path) for the first repository, or leave its name blank.".to_owned());
+            return Err("Enter a remote URL (or choose a local checkout) for the first repository, or leave its name blank.".to_owned());
         }
         let repositories: Vec<Value> = if repo.remote_url.trim().is_empty() {
             Vec::new()
         } else {
-            vec![Value::Object(repo.payload())]
+            vec![Value::Object(repo.payload()?)]
         };
         Ok(json!({
             "name": self.name.trim(),
@@ -113,9 +137,9 @@ impl ProjectForm {
 
 pub fn add_repository_payload(project_id: &str, repo: &RepoDraft) -> Result<Value, String> {
     if repo.remote_url.trim().is_empty() {
-        return Err("Enter a remote URL or a local checkout path for the repository.".to_owned());
+        return Err("Enter a remote URL or choose a local checkout for the repository.".to_owned());
     }
-    let mut payload = repo.payload();
+    let mut payload = repo.payload()?;
     payload.insert("projectId".into(), json!(project_id));
     Ok(Value::Object(payload))
 }
@@ -246,19 +270,56 @@ mod tests {
             .create_payload()
             .unwrap_err()
             .starts_with("Enter a remote URL"));
-        form.first_repo.remote_url = " /tmp/checkout ".into();
+        form.first_repo.remote_url = " git@github.com:acme/web.git ".into();
         form.stage = Stage::Active;
         assert_eq!(
             form.create_payload().unwrap()["repositories"],
-            json!([{ "name": "web", "remoteUrl": "/tmp/checkout", "defaultBranch": "main" }])
+            json!([{ "name": "web", "remoteUrl": "git@github.com:acme/web.git", "defaultBranch": "main" }])
         );
         form.first_repo.name.clear();
         form.first_repo.default_branch = " ".into();
         assert_eq!(
             form.create_payload().unwrap()["repositories"],
-            json!([{ "remoteUrl": "/tmp/checkout" }])
+            json!([{ "remoteUrl": "git@github.com:acme/web.git" }])
         );
         assert_eq!(form.create_payload().unwrap()["stage"], json!("active"));
+    }
+
+    #[test]
+    fn a_folder_is_never_sent_as_the_remote() {
+        let mut form = ProjectForm {
+            name: "Home Network".into(),
+            ..Default::default()
+        };
+        for folder in ["/Volumes/Development/home-network", "~/code/app", "file:///Users/me/app", "./app"] {
+            form.first_repo.remote_url = folder.into();
+            assert_eq!(form.create_payload(), Err(FOLDER_AS_REMOTE.to_owned()), "{folder}");
+            assert_eq!(
+                add_repository_payload("p", &form.first_repo),
+                Err(FOLDER_AS_REMOTE.to_owned()),
+                "{folder}"
+            );
+        }
+        // What the dialog sends for a folder: the remote git reported, and where the folder is.
+        form.first_repo = RepoDraft {
+            name: "home-network".into(),
+            remote_url: "git@github.com:kadima-tech/home-network.git".into(),
+            default_branch: "main".into(),
+            local_checkout: Some(LocalCheckout {
+                path: "/Volumes/Development/home-network".into(),
+                machine_id: "mach_1".into(),
+            }),
+        };
+        let expected = json!({
+            "name": "home-network",
+            "remoteUrl": "git@github.com:kadima-tech/home-network.git",
+            "defaultBranch": "main",
+            "localCheckout": { "path": "/Volumes/Development/home-network", "machineId": "mach_1" },
+        });
+        assert_eq!(form.create_payload().unwrap()["repositories"], json!([expected]));
+        let mut added = expected;
+        added["projectId"] = json!("p");
+        assert_eq!(add_repository_payload("p", &form.first_repo).unwrap(), added);
     }
 
     #[test]

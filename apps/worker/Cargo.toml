@@ -1,0 +1,42 @@
+[package]
+name = "autopilot-worker"
+version = "0.1.0"
+description = "The Autopilot worker: connects a computer to the control plane and runs leased chat turns through the harnesses installed on it"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "autopilot-worker"
+path = "src/main.rs"
+
+[dependencies]
+autopilot-contracts = { path = "../../crates/contracts" }
+autopilot-platform = { path = "../../crates/platform" }
+autopilot-worker-kit = { path = "kit" }
+autopilot-worker-harness-antigravity = { path = "plugins/harness-antigravity" }
+autopilot-worker-harness-claude = { path = "plugins/harness-claude" }
+autopilot-worker-harness-codex = { path = "plugins/harness-codex" }
+autopilot-worker-harness-dsh = { path = "plugins/harness-dsh" }
+autopilot-worker-harness-grok = { path = "plugins/harness-grok" }
+autopilot-worker-harness-opencode = { path = "plugins/harness-opencode" }
+anyhow = "1"
+async-trait = "0.1"
+base64 = "0.22"
+crypto_box = "0.9"
+futures = "0.3"
+indexmap = { version = "2", features = ["serde"] }
+libc = "0.2"
+getrandom = "0.2"
+hkdf = "0.12"
+regex = "1"
+reqwest = { version = "0.12", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
+tokio-util = "0.7"
+
+[dev-dependencies]
+tempfile = "3"

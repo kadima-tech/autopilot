@@ -519,6 +519,55 @@ test("a human can skip the design gate with a reason, delegate, and re-enable it
   );
 });
 
+test("an open split refuses to start a worker; accepting the risk records it and starts through the normal path", async (t) => {
+  const f = await startFixture(t, { autonomy: "review" });
+  const run = (type: string, payload: Record<string, unknown>, actor = "Sjaak Meulen") =>
+    f.commands.execute(parseCommand({ type, payload } as any), actor);
+  const discovery = {
+    status: "split_proposed",
+    inspected: ["Webhook dispatcher"],
+    couldNotInspect: [],
+    risks: ["Duplicate customer webhooks on replay"],
+    summary: "Two risks.",
+    recommendation: "split",
+    missingAccess: null,
+    packages: [
+      { title: "Make delivery idempotent", risk: "Prevents duplicate webhooks." },
+      { title: "Route through the queue", risk: "Gives operators a rollback path." },
+    ],
+    decision: null,
+    workstreamId: null,
+    updatedAt: new Date().toISOString(),
+  };
+  await f.db.rows(`update project_tasks set discovery = $1::jsonb where id = 'ptask_1'`, [JSON.stringify(discovery)]);
+
+  // Nothing is implemented while the decision is open: a drop is refused, no worker, no approval.
+  const refused = await drop(f.commands);
+  assert.equal(refused.result?.started, false);
+  assert.match(String(refused.result?.startError ?? ""), /waiting on you/);
+  assert.equal(Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from workstreams`))?.n), 0);
+  assert.equal(Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from approvals`))?.n), 0);
+
+  const accepted = await run("projectTask.decideDiscovery", { taskId: "ptask_1", decision: "accept_risk" });
+
+  assert.equal(accepted.ok, true, accepted.error);
+  // The existing worker-start approval applies (review autonomy); no second kind of approval exists.
+  assert.equal(accepted.result?.started, true, JSON.stringify(accepted.result));
+  assert.equal(accepted.result?.startState, "approval");
+  const view = await getProjectTaskView(f.db, "ptask_1");
+  assert.equal(view?.discovery?.status, "risk_accepted");
+  assert.equal(view?.discovery?.label, "Implementing · Risk accepted");
+  assert.equal(view?.discovery?.decision?.kind, "accept_risk");
+  assert.equal(view?.discovery?.decision?.decidedBy, "Sjaak Meulen");
+  assert.ok(view?.discovery?.decision?.decidedAt);
+  assert.deepEqual(view?.discovery?.decision?.accepted.sort(), [
+    "Duplicate customer webhooks on replay",
+    "Gives operators a rollback path.",
+    "Prevents duplicate webhooks.",
+  ]);
+  assert.equal(Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from project_tasks`))?.n), 1, "accepting creates no packages");
+});
+
 test("a cancelled ticket refuses instead of starting", async (t) => {
   const f = await startFixture(t, { task: { status: "cancelled" } });
 

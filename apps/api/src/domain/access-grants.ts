@@ -35,7 +35,7 @@ import {
   type CredentialCiphertext,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { getVault, runtimeCannotOpenVault } from "./harness-credentials";
+import { getVault, runtimeVaultAccess } from "./harness-credentials";
 import { loadGrantRow, mapGrant, type Row } from "./access-grant-store";
 import { newId } from "./ids";
 import { recordAudit } from "./settings-audit";
@@ -568,8 +568,8 @@ export async function readAccess(
     return { ok: false, error: "The grant's credential is not in the vault", needsYou: "Store the issued credential in the vault" };
   }
   if (!run.runtimeId) return { ok: false, error: "This run has no runtime to deliver the credential to" };
-  const denied = await runtimeCannotOpenVault(ctx.db, run.runtimeId, String(row.vault_id ?? ""));
-  if (denied) return { ok: false, error: denied, needsYou: "Approve this computer for the vault" };
+  const delivery = await runtimeVaultAccess(ctx.db, run.runtimeId, String(row.vault_id ?? ""));
+  if (!delivery.ok) return { ok: false, error: delivery.error, needsYou: "Approve this computer for the vault" };
   await ctx.db.rows(`update access_grants set last_used_at = now() where id = $1`, [grant.id]);
   await appendNote(ctx, run, `Read completed · Retained access · ${accessGrantFields(grant, grant.stateLabel).replace(/\n/g, " · ")}`);
   return { ok: true, grant, credential: { ciphertext: row.ciphertext } };

@@ -1,119 +1,37 @@
-//! What the voice agent points at (`VoiceTarget` in the server contract), and
-//! the voice chat's events as they arrive on the stream.
+//! The voice chat as the app sends to it and reads from it: the message body
+//! (`VoiceMessage` in the server contract) and the chat's events as they
+//! arrive on the stream.
 
-use serde::{Deserialize, Serialize};
+use autopilot_contracts::voice::{VoiceMessage, VoiceOrigin, VoiceTarget, VoiceVia, VoiceView};
 use serde_json::Value;
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(from = "String", into = "String")]
-pub enum TargetKind {
-    Project,
-    Board,
-    Task,
-    Workstream,
-    Decision,
-    Approval,
-    Design,
-    Settings,
-    #[default]
-    NeedsYou,
-    /// A kind a later server added.
-    Other(String),
-}
-
-impl TargetKind {
-    pub const KNOWN: [TargetKind; 9] = [
-        TargetKind::Project,
-        TargetKind::Board,
-        TargetKind::Task,
-        TargetKind::Workstream,
-        TargetKind::Decision,
-        TargetKind::Approval,
-        TargetKind::Design,
-        TargetKind::Settings,
-        TargetKind::NeedsYou,
-    ];
-
-    pub fn key(&self) -> &str {
-        match self {
-            TargetKind::Project => "project",
-            TargetKind::Board => "board",
-            TargetKind::Task => "task",
-            TargetKind::Workstream => "workstream",
-            TargetKind::Decision => "decision",
-            TargetKind::Approval => "approval",
-            TargetKind::Design => "design",
-            TargetKind::Settings => "settings",
-            TargetKind::NeedsYou => "needs-you",
-            TargetKind::Other(kind) => kind,
-        }
-    }
-}
-
-impl From<String> for TargetKind {
-    fn from(kind: String) -> Self {
-        Self::KNOWN
-            .into_iter()
-            .find(|known| known.key() == kind)
-            .unwrap_or(TargetKind::Other(kind))
-    }
-}
-
-impl From<TargetKind> for String {
-    fn from(kind: TargetKind) -> Self {
-        kind.key().to_owned()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct VoiceTarget {
-    pub kind: TargetKind,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub task_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub workstream_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub conversation_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub action_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub approval_id: Option<String>,
-}
-
-/// Who a message to the voice agent is from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Origin {
-    #[default]
-    User,
-    System,
-}
-
-/// The body of `POST /api/voice/messages`.
+/// The body of `POST /api/voice/messages`. `view` is what the app is showing,
+/// so the server can tell what "this" and "the board" mean.
 pub fn message_body(
     text: &str,
     request_key: &str,
-    origin: Origin,
+    origin: VoiceOrigin,
     about: Option<&VoiceTarget>,
+    view: Option<&VoiceView>,
 ) -> Value {
-    let mut body = serde_json::json!({ "text": text, "requestKey": request_key });
-    if origin == Origin::System {
-        body["origin"] = "system".into();
-    }
-    if let Some(about) = about {
-        body["about"] = serde_json::to_value(about).unwrap_or_default();
-    }
-    body
+    let message = VoiceMessage {
+        text: text.to_owned(),
+        request_key: request_key.to_owned(),
+        origin: (origin == VoiceOrigin::System).then_some(origin),
+        about: about.cloned(),
+        view: view.cloned(),
+    };
+    serde_json::to_value(message).unwrap_or_default()
 }
 
 /// One event of the voice chat, as far as voice mode acts on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VoiceEvent {
-    /// `agent.message` with `final: true`: the text to speak.
-    Reply(String),
-    /// `ui.focus`: show this.
+    /// `agent.message` with `final: true`: the text to speak, and which tier
+    /// answered when the server says.
+    Reply { text: String, via: Option<VoiceVia> },
+    /// `ui.focus`: show this. A target of a kind this build does not know is
+    /// not read, so the app stays where it is.
     Focus(VoiceTarget),
     /// `turn.status` saying the turn ended badly.
     TurnFailed(String),
@@ -128,7 +46,13 @@ impl VoiceEvent {
             "agent.message" => {
                 let done = payload.get("final").and_then(Value::as_bool) == Some(true);
                 let text = payload.get("text")?.as_str()?;
-                done.then(|| Self::Reply(text.to_owned()))
+                let via = payload
+                    .get("via")
+                    .and_then(|via| serde_json::from_value(via.clone()).ok());
+                done.then(|| Self::Reply {
+                    text: text.to_owned(),
+                    via,
+                })
             }
             "ui.focus" => serde_json::from_value(payload.get("target")?.clone())
                 .ok()
@@ -155,31 +79,26 @@ impl VoiceEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use autopilot_contracts::voice::VoiceTargetKind;
     use serde_json::json;
 
     #[test]
-    fn a_target_reads_every_known_kind_and_keeps_an_unknown_one() {
-        for kind in TargetKind::KNOWN {
-            let target: VoiceTarget =
-                serde_json::from_value(json!({ "kind": kind.key(), "projectId": "proj_1" }))
-                    .unwrap();
-            assert_eq!(target.kind, kind);
+    fn a_target_reads_every_known_kind_and_ignores_fields_it_does_not_know() {
+        for kind in VoiceTargetKind::ALL {
+            let target: VoiceTarget = serde_json::from_value(
+                json!({ "kind": kind.as_str(), "projectId": "proj_1", "later": { "field": true } }),
+            )
+            .unwrap();
+            assert_eq!(target.kind, *kind);
             assert_eq!(target.project_id.as_deref(), Some("proj_1"));
         }
-        let target: VoiceTarget = serde_json::from_value(
-            json!({ "kind": "calendar", "taskId": "ptask_1", "later": { "field": true } }),
-        )
-        .unwrap();
-        assert_eq!(target.kind, TargetKind::Other("calendar".into()));
-        assert_eq!(target.task_id.as_deref(), Some("ptask_1"));
     }
 
     #[test]
     fn a_target_is_sent_with_only_the_ids_it_has() {
         let target = VoiceTarget {
-            kind: TargetKind::NeedsYou,
             approval_id: Some("apr_1".into()),
-            ..VoiceTarget::default()
+            ..VoiceTarget::of(VoiceTargetKind::NeedsYou)
         };
         assert_eq!(
             serde_json::to_value(&target).unwrap(),
@@ -188,18 +107,17 @@ mod tests {
     }
 
     #[test]
-    fn a_message_names_its_origin_and_target_only_when_it_has_them() {
+    fn a_message_names_its_origin_target_and_view_only_when_it_has_them() {
         assert_eq!(
-            message_body("what is blocked?", "key-1", Origin::User, None),
+            message_body("what is blocked?", "key-1", VoiceOrigin::User, None, None),
             json!({ "text": "what is blocked?", "requestKey": "key-1" })
         );
         let about = VoiceTarget {
-            kind: TargetKind::Approval,
             approval_id: Some("apr_1".into()),
-            ..VoiceTarget::default()
+            ..VoiceTarget::of(VoiceTargetKind::Approval)
         };
         assert_eq!(
-            message_body("A deploy is waiting.", "key-2", Origin::System, Some(&about)),
+            message_body("A deploy is waiting.", "key-2", VoiceOrigin::System, Some(&about), None),
             json!({
                 "text": "A deploy is waiting.",
                 "requestKey": "key-2",
@@ -207,19 +125,47 @@ mod tests {
                 "about": { "kind": "approval", "approvalId": "apr_1" }
             })
         );
+        let view = VoiceView {
+            screen: "planning".into(),
+            project_id: Some("proj_1".into()),
+            tab: Some("board".into()),
+            ..VoiceView::default()
+        };
+        assert_eq!(
+            message_body("open this", "key-3", VoiceOrigin::User, None, Some(&view)),
+            json!({
+                "text": "open this",
+                "requestKey": "key-3",
+                "view": { "screen": "planning", "projectId": "proj_1", "tab": "board" }
+            })
+        );
     }
 
     #[test]
-    fn only_a_final_agent_message_is_a_reply() {
+    fn only_a_final_agent_message_is_a_reply_and_it_carries_its_tier_when_sent() {
         let message = |done: Value| {
             json!({ "type": "agent.message", "payload": { "text": "Two are blocked.", "final": done } })
         };
         assert_eq!(
             VoiceEvent::read(&message(json!(true))),
-            Some(VoiceEvent::Reply("Two are blocked.".into()))
+            Some(VoiceEvent::Reply {
+                text: "Two are blocked.".into(),
+                via: None
+            })
         );
         assert_eq!(VoiceEvent::read(&message(json!(false))), None);
         assert_eq!(VoiceEvent::read(&message(Value::Null)), None);
+
+        let fast = json!({ "type": "agent.message", "payload": { "text": "Done.", "final": true, "via": { "tier": 1, "ms": 412 } } });
+        assert_eq!(
+            VoiceEvent::read(&fast),
+            Some(VoiceEvent::Reply {
+                text: "Done.".into(),
+                via: Some(VoiceVia { tier: 1, ms: 412 })
+            })
+        );
+        let odd = json!({ "type": "agent.message", "payload": { "text": "Done.", "final": true, "via": "soon" } });
+        assert!(matches!(VoiceEvent::read(&odd), Some(VoiceEvent::Reply { via: None, .. })));
     }
 
     #[test]
@@ -231,7 +177,7 @@ mod tests {
         let Some(VoiceEvent::Focus(target)) = VoiceEvent::read(&focus) else {
             panic!("expected a focus");
         };
-        assert_eq!((target.kind, target.task_id.as_deref()), (TargetKind::Task, Some("ptask_1")));
+        assert_eq!((target.kind, target.task_id.as_deref()), (VoiceTargetKind::Task, Some("ptask_1")));
 
         let failed = json!({ "type": "turn.status", "payload": { "status": "failed", "error": "no harness" } });
         assert_eq!(
@@ -244,6 +190,7 @@ mod tests {
             json!({ "type": "turn.status", "payload": { "status": "running" } }),
             json!({ "type": "user.message", "payload": { "text": "hi" } }),
             json!({ "type": "ui.focus", "payload": {} }),
+            json!({ "type": "ui.focus", "payload": { "target": { "kind": "calendar", "projectId": "proj_1" } } }),
             json!({ "type": "later.kind", "payload": {} }),
             json!({}),
         ] {

@@ -13,6 +13,7 @@ import {
   type RepoProvider,
   type RepositoryCatalog,
 } from "../../apps/api/src/domain/providers/types";
+import { githubCi } from "./ci";
 import { githubGitEnv, isGithubRemote } from "./forge-git-auth";
 
 const API = "https://api.github.com";
@@ -41,6 +42,8 @@ class GitHubProvider implements RepoProvider {
   label = "GitHub";
   changeNoun = "pull request";
   mergedState = "closed" as const;
+  ciLabel = "GitHub Actions";
+  ci = githubCi(() => this.token());
 
   matchesRemote(host: string): boolean {
     return host === "github.com" || host.endsWith(".github.com") || host.includes("github");

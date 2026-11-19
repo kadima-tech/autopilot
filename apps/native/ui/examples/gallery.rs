@@ -10,7 +10,8 @@ use autopilot_ui::theme::{color, text, theme, UI_FONT};
 use autopilot_ui::disclosure::nested;
 use autopilot_ui::{
     code_block, harness, markdown, mono, role_label, Banner, Button, Checkbox, Chip, Collapsible,
-    Count, CountTone, Disclosure, DotTone, EmptyNote, Field, Keycap, Panel, Pill, Ring, Segmented,
+    Count, CountTone, Disclosure, DotTone, EmptyNote, Field, Keycap, Panel, PathField, Pill, Ring,
+    Segmented,
     Select, SelectableList, StageBadge, StatusDot, Surface, Tabs, Tag, TextInput,
 };
 use gpui::{
@@ -67,6 +68,8 @@ struct Gallery {
     list_scroll: UniformListScrollHandle,
     field: Entity<TextInput>,
     filled: Entity<TextInput>,
+    folder: Entity<PathField>,
+    ticked: [bool; 3],
 }
 
 impl Gallery {
@@ -86,6 +89,14 @@ impl Gallery {
             list_scroll: UniformListScrollHandle::new(),
             field,
             filled,
+            folder: cx.new(|cx| {
+                let field = PathField::new("git@github.com:acme/checkout.git, or drop a folder", cx);
+                field.input().update(cx, |input, cx| {
+                    input.set_text("/Volumes/Development/Web/Kadima/home-network", cx)
+                });
+                field
+            }),
+            ticked: [true, true, false],
         }
     }
 }
@@ -292,6 +303,39 @@ impl Render for Gallery {
             self.filled.clone().into_any_element(),
         ]);
 
+        let scan = [
+            (".env", "412 B", "environment file"),
+            ("apps/web/.env.local", "1.2 KB", "environment file"),
+            ("certs/dev.pem", "1.7 KB", "key or certificate"),
+        ];
+        let folders = section("Path field, checkout summary and vault scan list").children([
+            Field::new("Remote URL or local checkout", self.folder.clone())
+                .hint("github.com/kadima-tech/home-network · main · 3 local config files found")
+                .into_any_element(),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .children(scan.iter().enumerate().map(|(ix, (path, size, reason))| {
+                    row()
+                        .child(
+                            Checkbox::new(("scan", ix), *path)
+                                .checked(self.ticked[ix])
+                                .on_toggle(cx.listener(move |this, on: &bool, _, cx| {
+                                    this.ticked[ix] = *on;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_size(text::small())
+                                .text_color(color(base.faint))
+                                .child(format!("{size} · {reason}")),
+                        )
+                }))
+                .into_any_element(),
+        ]);
+
         let mut tasks = TaskDirectory::default();
         tasks.set(&[ProjectTask {
             id: "ptask_92e782f4a3".into(),
@@ -370,6 +414,7 @@ impl Render for Gallery {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("autopilot-ui"),
             )
+            .child(folders)
             .child(buttons)
             .child(labels)
             .child(choices)

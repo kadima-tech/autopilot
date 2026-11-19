@@ -1,0 +1,709 @@
+//! The agent's run tools: the `autopilot` command.
+//!
+//! Every harness can run a shell command, but their tool/MCP support differs.
+//! A command on PATH is the one interface all of them share: it calls the
+//! control plane with the run-scoped token. Which verbs work is decided by
+//! the lease's tool grants; a verb whose grant is missing is refused before
+//! anything is sent.
+//!
+//! ```text
+//! autopilot pr open …           pr.open: describe the pull request the platform will open
+//! autopilot image add …         image.add: publish a screenshot of the change
+//! autopilot image unavailable … image.add: say why a screenshot could not be captured
+//! autopilot memory propose …    memory.propose: surface a candidate learning
+//! autopilot discovery record …  discovery.record: record what discovery found on an engineering ticket
+//! autopilot planning <tool> …   planning.<tool>: PM and breakout project tools
+//! autopilot tool <key> …        a tool a plugin provides
+//! autopilot approval hook       Claude Code's PreToolUse hook
+//! ```
+//!
+//! The command is the worker binary itself (`autopilot-worker tool …`) behind
+//! a small wrapper in the run's git dir: it must not be committed, and it is
+//! reclaimed with the worktree. The run's grants and token are written beside
+//! it, because some harnesses scrub secrets from their shell's environment.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::context::AdapterContext;
+use crate::env::Env;
+use crate::homes::run_dir;
+use crate::process::APPROVAL_WAIT_MS;
+
+/// The file beside the wrapper holding the run's grants and token.
+const CONFIG_FILE: &str = "autopilot-tool.json";
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolConfig {
+    #[serde(default)]
+    grants: BTreeMap<String, String>,
+    #[serde(default)]
+    approval_url: String,
+    #[serde(default)]
+    approval_timeout_ms: Option<u64>,
+    #[serde(default)]
+    token: String,
+    /// How long a call waits for the control plane before it gives up.
+    #[serde(default)]
+    post_timeout_ms: Option<u64>,
+}
+
+/// The run's token and how long a call to the control plane may take.
+struct Auth {
+    token: String,
+    timeout: Duration,
+}
+
+const POST_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Where an agent installs a missing runtime or compiler; set in a run's environment.
+pub const TOOLCHAIN_HOME_ENV: &str = "AUTOPILOT_TOOLCHAIN_HOME";
+
+/// PATH with the usual developer toolchain directories appended.
+///
+/// A worker started by launchd, systemd or a menu-bar app gets a minimal PATH
+/// without `~/.cargo/bin`, `~/.local/bin` or Homebrew, so an agent reports "no
+/// Rust toolchain" on a machine that has one. Only directories that exist and
+/// are not already on PATH are added, after the inherited entries, so nothing
+/// the worker chose is shadowed.
+pub fn toolchain_path(base: &str, home: &Path) -> String {
+    let mut present: Vec<String> = Vec::new();
+    for dir in base.split(':').filter(|dir| !dir.is_empty()) {
+        if !present.iter().any(|known| known == dir) {
+            present.push(dir.to_owned());
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if !home.as_os_str().is_empty() {
+        candidates.extend([home.join(".cargo").join("bin"), home.join(".local").join("bin"), home.join("go").join("bin")]);
+    }
+    candidates.extend(["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/local/sbin"].map(PathBuf::from));
+    for dir in candidates {
+        let text = dir.display().to_string();
+        if dir.is_dir() && !present.contains(&text) {
+            present.push(text);
+        }
+    }
+    present.join(":")
+}
+
+/// Where an agent installs a missing runtime or compiler: one directory per
+/// repository, shared by its runs and kept out of the worktree, so installs
+/// are never committed and the next run reuses them. Its `bin` directories go
+/// on PATH after the worker's own tools, which win; rustup and cargo point at
+/// it only when the agent sets them for an install.
+async fn toolchain_env(ctx: &AdapterContext) -> anyhow::Result<(PathBuf, String)> {
+    let home = if ctx.is_scratch() {
+        ctx.worktree.join(".autopilot").join("toolchains")
+    } else {
+        crate::git::common_git_dir(&ctx.worktree).await?.join("autopilot").join("toolchains")
+    };
+    let bins = [home.join("bin"), home.join("cargo").join("bin")];
+    for dir in &bins {
+        tokio::fs::create_dir_all(dir).await?;
+    }
+    let base = toolchain_path(&std::env::var("PATH").unwrap_or_default(), &crate::paths::home_dir());
+    let path = std::iter::once(base).chain(bins.iter().map(|dir| dir.display().to_string())).collect::<Vec<_>>().join(":");
+    Ok((home, path))
+}
+
+/// The environment variable the wrapper names its own directory in, where
+/// the run's configuration lives.
+const TOOL_DIR_ENV: &str = "AUTOPILOT_TOOL_DIR";
+
+fn wrapper(worker: &Path) -> String {
+    format!(
+        "#!/bin/sh\n{TOOL_DIR_ENV}=\"$(cd \"$(dirname \"$0\")\" && pwd)\" exec {} tool \"$@\"\n",
+        shell_quote(&worker.display().to_string())
+    )
+}
+
+/// `autopilot-worker tool <args>`: run the command, print its output and
+/// return its exit code.
+pub async fn tool_main(args: Vec<String>) -> i32 {
+    let dir = std::env::var_os(TOOL_DIR_ENV).map(PathBuf::from);
+    let mut stdin = std::io::stdin();
+    let outcome = run_tool_command(args, dir.as_deref(), &mut stdin).await;
+    for line in &outcome.stdout {
+        println!("{line}");
+    }
+    for line in &outcome.stderr {
+        eprintln!("{line}");
+    }
+    outcome.code
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+/// Materialise the per-run tools and return the environment that advertises
+/// them. Adapters merge it into the harness env, so PATH, URLs and token
+/// travel together and two concurrent runs never see each other's token.
+pub async fn agent_tool_env(ctx: &AdapterContext) -> anyhow::Result<Env> {
+    let toolchain = toolchain_env(ctx).await.ok();
+    let base_path = toolchain
+        .as_ref()
+        .map(|(_, path)| path.clone())
+        .unwrap_or_else(|| toolchain_path(&std::env::var("PATH").unwrap_or_default(), &crate::paths::home_dir()));
+    let mut env = Env::new();
+    if let Some((home, _)) = toolchain.as_ref() {
+        env.insert(TOOLCHAIN_HOME_ENV.to_owned(), home.display().to_string());
+    }
+    let Some(tools) = ctx.tools.as_ref() else {
+        env.insert("PATH".to_owned(), base_path);
+        return Ok(env);
+    };
+    let grants: BTreeMap<String, String> = ctx.tool_grants.iter().map(|grant| (grant.id.clone(), grant.url.clone())).collect();
+    let bin_dir = run_dir(&ctx.worktree, ctx.is_scratch()).await?.join("autopilot").join("bin");
+    tokio::fs::create_dir_all(&bin_dir).await?;
+    let worker = std::env::current_exe()?;
+    let command = bin_dir.join("autopilot");
+    tokio::fs::write(&command, wrapper(&worker)).await?;
+    set_mode(&command, 0o755).await;
+
+    let config = ToolConfig {
+        grants: grants.clone(),
+        approval_url: tools.approval_url.clone().unwrap_or_default(),
+        approval_timeout_ms: Some(APPROVAL_WAIT_MS),
+        token: tools.token.clone(),
+        post_timeout_ms: None,
+    };
+    let config_path = bin_dir.join(CONFIG_FILE);
+    tokio::fs::write(&config_path, serde_json::to_vec_pretty(&config)?).await?;
+    set_mode(&config_path, 0o600).await;
+
+    let grant = |id: &str| grants.get(id).cloned().unwrap_or_default();
+    env.extend([
+        ("PATH".to_owned(), format!("{}:{base_path}", bin_dir.display())),
+        ("AUTOPILOT_TOOL_URL".to_owned(), grant("pr.open")),
+        ("AUTOPILOT_IMAGE_URL".to_owned(), grant("image.add")),
+        ("AUTOPILOT_MEMORY_URL".to_owned(), grant("memory.propose")),
+        ("AUTOPILOT_TOOL_TOKEN".to_owned(), tools.token.clone()),
+    ]);
+    Ok(env)
+}
+
+async fn set_mode(path: &Path, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).await;
+    }
+    #[cfg(not(unix))]
+    let _ = (path, mode);
+}
+
+/* ------------------------------------------------------------------ */
+/* The command itself                                                  */
+/* ------------------------------------------------------------------ */
+
+const PLANNING_TOOLS: [&str; 7] = ["context", "focus", "action", "plan", "refine", "note", "config"];
+
+const USAGE: &str = "usage:
+  autopilot pr open --title \"...\" [--body \"...\"] [--body-file FILE] [--draft]
+  autopilot image add <file> [--caption \"...\"]
+  autopilot image unavailable --reason \"...\"
+  autopilot screenshot <file> [--caption \"...\"]
+  autopilot discovery record [--input JSON | --input-file FILE]
+  autopilot planning context|focus|action|plan|refine|note|config [--input JSON | --input-file FILE]
+  autopilot tool <key> [JSON | --input-file FILE]";
+
+/// How the command ended: what to print and the exit code.
+#[derive(Debug, Default, PartialEq)]
+pub struct ToolOutcome {
+    pub stdout: Vec<String>,
+    pub stderr: Vec<String>,
+    pub code: i32,
+}
+
+impl ToolOutcome {
+    fn usage(message: &str) -> Self {
+        let mut stderr = Vec::new();
+        if !message.is_empty() {
+            stderr.push(format!("autopilot: {message}"));
+        }
+        stderr.push(USAGE.to_owned());
+        Self { stdout: Vec::new(), stderr, code: 2 }
+    }
+
+    fn fail(message: String) -> Self {
+        Self { stdout: Vec::new(), stderr: vec![format!("autopilot: {message}")], code: 1 }
+    }
+
+    fn print(lines: Vec<String>) -> Self {
+        Self { stdout: lines, stderr: Vec::new(), code: 0 }
+    }
+}
+
+/// The run's tool configuration, found beside the wrapper that ran us.
+fn load_config(dir: Option<&Path>) -> ToolConfig {
+    let candidates: Vec<PathBuf> = dir.map(|dir| vec![dir.join(CONFIG_FILE)]).unwrap_or_default();
+    candidates
+        .iter()
+        .find_map(|file| std::fs::read(file).ok().and_then(|raw| serde_json::from_slice(&raw).ok()))
+        .unwrap_or_default()
+}
+
+/// Run `autopilot <args>`; `wrapper_dir` is the directory of the wrapper
+/// (from `$0`), where the run's configuration lives.
+pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, stdin: &mut dyn std::io::Read) -> ToolOutcome {
+    let config = load_config(wrapper_dir);
+    let token = std::env::var("AUTOPILOT_TOOL_TOKEN").ok().filter(|t| !t.is_empty()).unwrap_or_else(|| config.token.clone());
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+
+    if words.first() == Some(&"approval") && words.get(1) == Some(&"hook") {
+        return approval_hook(&config, &token, stdin).await;
+    }
+    if words.is_empty() || matches!(words[0], "help" | "--help" | "-h") {
+        return ToolOutcome::usage("");
+    }
+
+    // Each verb (and alias) names the grant it needs.
+    let (grant, rest, verb): (String, &[&str], Verb) = match words.as_slice() {
+        ["pr", "open", rest @ ..] => ("pr.open".into(), rest, Verb::PullRequest),
+        ["open-pr", rest @ ..] | ["open_pull_request", rest @ ..] => ("pr.open".into(), rest, Verb::PullRequest),
+        ["image", "add", rest @ ..] | ["screenshot", rest @ ..] => ("image.add".into(), rest, Verb::Image),
+        ["image", "unavailable", rest @ ..] => ("image.add".into(), rest, Verb::ImageUnavailable),
+        ["memory", rest @ ..] => {
+            if rest.first() != Some(&"propose") {
+                return ToolOutcome::usage("memory supports propose");
+            }
+            ("memory.propose".into(), rest, Verb::Memory)
+        }
+        ["discovery", rest @ ..] => {
+            if rest.first() != Some(&"record") {
+                return ToolOutcome::usage("discovery supports record");
+            }
+            ("discovery.record".into(), rest, Verb::Discovery)
+        }
+        ["planning", rest @ ..] => {
+            let Some(tool) = rest.first().filter(|tool| PLANNING_TOOLS.contains(tool)) else {
+                return ToolOutcome::usage("planning supports context, focus, action, plan, refine, note and config");
+            };
+            (format!("planning.{tool}"), rest, Verb::Planning)
+        }
+        ["tool", rest @ ..] => {
+            let Some(key) = rest.first() else { return ToolOutcome::usage("tool needs the tool's key") };
+            ((*key).to_owned(), rest, Verb::Plugin)
+        }
+        _ => return ToolOutcome::usage("unknown command"),
+    };
+    let Some(url) = config.grants.get(&grant).filter(|url| !url.is_empty()) else {
+        let refusal = match verb {
+            Verb::Memory => "memory propose is not available on this run".to_owned(),
+            Verb::Discovery => "discovery record is not available on this run".to_owned(),
+            Verb::Planning => format!("planning {} is not available on this run", rest[0]),
+            Verb::Plugin => format!("the tool {} is not available on this run", rest[0]),
+            _ => "this command is not available on this run".to_owned(),
+        };
+        return ToolOutcome::usage(&refusal);
+    };
+    if token.is_empty() {
+        return ToolOutcome::usage("this command is only available inside an Autopilot run");
+    }
+    let rest: Vec<String> = rest.iter().map(|s| (*s).to_owned()).collect();
+    let auth = Auth { token, timeout: config.post_timeout_ms.filter(|ms| *ms > 0).map(Duration::from_millis).unwrap_or(POST_TIMEOUT) };
+    match verb {
+        Verb::PullRequest => open_pull_request(&rest, url, &auth, stdin).await,
+        Verb::Image => publish_image(&rest, url, &auth).await,
+        Verb::ImageUnavailable => image_unavailable(&rest, url, &auth).await,
+        Verb::Memory => memory_propose(&rest[1..], url, &auth).await,
+        Verb::Discovery => discovery_record(&rest[1..], url, &auth).await,
+        Verb::Planning => planning_tool(&rest, url, &auth).await,
+        Verb::Plugin => plugin_tool(&rest[1..], url, &auth).await,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Verb {
+    PullRequest,
+    Image,
+    ImageUnavailable,
+    Memory,
+    Discovery,
+    Planning,
+    Plugin,
+}
+
+/// POST to the control plane; `Err` holds the message to print.
+async fn post(url: &str, auth: &Auth, payload: &Value) -> Result<Value, String> {
+    let response = match crate::http::client().post(url).bearer_auth(&auth.token).json(payload).timeout(auth.timeout).send().await {
+        Ok(response) => response,
+        Err(err) if err.is_timeout() => {
+            return Err(format!(
+                "the control plane did not answer within {} seconds. The action may still be applying: do not retry it blindly. \
+                 Check what was recorded first (for a planning tool, run: autopilot planning context) and retry only if it is missing.",
+                auth.timeout.as_secs_f64().round()
+            ))
+        }
+        Err(err) => return Err(format!("could not reach the control plane: {err}")),
+    };
+    let ok = response.status().is_success();
+    let data: Value = response.json().await.unwrap_or_else(|_| json!({ "ok": false, "error": "invalid response from Autopilot" }));
+    if !ok || data.get("ok") == Some(&Value::Bool(false)) {
+        return Err(data.get("error").and_then(Value::as_str).unwrap_or("the request could not be recorded").to_owned());
+    }
+    Ok(data)
+}
+
+fn result_text(data: &Value, key: &str) -> Option<String> {
+    data.get("result").and_then(|result| result.get(key)).and_then(Value::as_str).map(str::to_owned)
+}
+
+/// The value after a flag, refusing a missing one or another flag.
+fn take_value(args: &[String], index: usize, flag: &str) -> Result<String, ToolOutcome> {
+    match args.get(index + 1) {
+        Some(value) if !value.starts_with("--") => Ok(value.clone()),
+        _ => Err(ToolOutcome::usage(&format!("{flag} needs a value"))),
+    }
+}
+
+async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut dyn std::io::Read) -> ToolOutcome {
+    let (mut title, mut body, mut body_file, mut draft, mut as_json) = (None::<String>, String::new(), None::<String>, false, false);
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        match arg {
+            "--title" | "-t" | "--body" | "-b" | "--description" | "-d" | "--body-file" | "-F" => {
+                let value = match take_value(args, i, arg) {
+                    Ok(value) => value,
+                    Err(outcome) => return outcome,
+                };
+                match arg {
+                    "--title" | "-t" => title = Some(value),
+                    "--body-file" | "-F" => body_file = Some(value),
+                    _ => body = value,
+                }
+                i += 1;
+            }
+            "--draft" => draft = true,
+            "--json" => as_json = true,
+            "--help" | "-h" => return ToolOutcome::usage(""),
+            other => return ToolOutcome::usage(&format!("unknown option {other}")),
+        }
+        i += 1;
+    }
+    if let Some(file) = body_file {
+        let read = if file == "-" {
+            let mut text = String::new();
+            stdin.read_to_string(&mut text).map(|_| text)
+        } else {
+            std::fs::read_to_string(&file)
+        };
+        match read {
+            Ok(text) => body = text,
+            Err(err) => return ToolOutcome::fail(format!("could not read {file}: {err}")),
+        }
+    }
+    let Some(title) = title.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) else {
+        return ToolOutcome::usage("a pull request title is required");
+    };
+    match post(url, auth, &json!({ "title": title, "body": body, "draft": draft })).await {
+        Err(message) => ToolOutcome::fail(message),
+        Ok(data) if as_json => ToolOutcome::print(vec![data.to_string()]),
+        Ok(data) => {
+            let mut lines = vec![result_text(&data, "message")
+                .unwrap_or_else(|| "Pull request recorded. Autopilot will open it when the run finishes.".to_owned())];
+            lines.extend(result_text(&data, "url"));
+            ToolOutcome::print(lines)
+        }
+    }
+}
+
+fn image_mime(file: &str) -> &'static str {
+    match Path::new(file).extension().and_then(|ext| ext.to_str()).map(str::to_lowercase).as_deref() {
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("avif") => "image/avif",
+        _ => "image/png",
+    }
+}
+
+async fn publish_image(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
+    let Some(file) = args.first().filter(|file| !file.starts_with("--")) else {
+        return ToolOutcome::usage("image add needs a file path");
+    };
+    let mut caption = String::new();
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            flag @ ("--caption" | "-c") => {
+                caption = match take_value(args, i, flag) {
+                    Ok(value) => value,
+                    Err(outcome) => return outcome,
+                };
+                i += 1;
+            }
+            "--help" | "-h" => return ToolOutcome::usage(""),
+            other => return ToolOutcome::usage(&format!("unknown option {other}")),
+        }
+        i += 1;
+    }
+    let data = match std::fs::read(file) {
+        Ok(data) => data,
+        Err(err) => return ToolOutcome::fail(format!("could not read {file}: {err}")),
+    };
+    let name = Path::new(file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let payload = json!({
+        "name": name,
+        "mimeType": image_mime(file),
+        "data": base64::engine::general_purpose::STANDARD.encode(data),
+        "caption": caption,
+    });
+    match post(url, auth, &payload).await {
+        Err(message) => ToolOutcome::fail(message),
+        Ok(data) => {
+            let mut lines = vec![result_text(&data, "message").unwrap_or_else(|| "Image published.".to_owned())];
+            if let Some(url) = result_text(&data, "url") {
+                lines.push(url);
+            } else if let Some(id) = data.pointer("/result/image/id").and_then(Value::as_str) {
+                lines.push(id.to_owned());
+            }
+            ToolOutcome::print(lines)
+        }
+    }
+}
+
+async fn image_unavailable(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
+    let mut reason = String::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            flag @ ("--reason" | "-r") => {
+                reason = match take_value(args, i, flag) {
+                    Ok(value) => value,
+                    Err(outcome) => return outcome,
+                };
+                i += 1;
+            }
+            "--help" | "-h" => return ToolOutcome::usage(""),
+            other => return ToolOutcome::usage(&format!("unknown option {other}")),
+        }
+        i += 1;
+    }
+    if reason.trim().is_empty() {
+        return ToolOutcome::usage("image unavailable needs --reason");
+    }
+    match post(url, auth, &json!({ "unavailable": reason })).await {
+        Err(message) => ToolOutcome::fail(message),
+        Ok(data) => ToolOutcome::print(vec![result_text(&data, "message").unwrap_or_else(|| "Recorded.".to_owned())]),
+    }
+}
+
+/// `--input JSON` / `--input-file FILE`, or `{}` without arguments.
+fn json_input(args: &[String]) -> Result<Value, ToolOutcome> {
+    if args.is_empty() {
+        return Ok(json!({}));
+    }
+    if args.len() != 2 || !matches!(args[0].as_str(), "--input" | "--input-file") {
+        return Err(ToolOutcome::usage("use --input JSON or --input-file FILE"));
+    }
+    let raw = if args[0] == "--input-file" { std::fs::read_to_string(&args[1]).unwrap_or_default() } else { args[1].clone() };
+    serde_json::from_str(&raw).map_err(|_| ToolOutcome::usage("invalid JSON input"))
+}
+
+async fn memory_propose(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
+    let input = match json_input(args) {
+        Ok(input) => input,
+        Err(outcome) => return outcome,
+    };
+    match post(url, auth, &input).await {
+        Err(message) => ToolOutcome::fail(message),
+        Ok(data) => {
+            let mut lines = vec![result_text(&data, "message").unwrap_or_else(|| "Candidate learning recorded. No memory was written.".to_owned())];
+            lines.extend(result_text(&data, "candidateId"));
+            ToolOutcome::print(lines)
+        }
+    }
+}
+
+/// `autopilot discovery record`: what discovery found, written to the ticket.
+async fn discovery_record(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
+    let input = match json_input(args) {
+        Ok(input) => input,
+        Err(outcome) => return outcome,
+    };
+    match post(url, auth, &input).await {
+        Err(message) => ToolOutcome::fail(message),
+        Ok(data) => ToolOutcome::print(vec![result_text(&data, "message").unwrap_or_else(|| "Discovery recorded.".to_owned())]),
+    }
+}
+
+async fn planning_tool(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
+    let input = match json_input(&args[1..]) {
+        Ok(input) => input,
+        Err(outcome) => return outcome,
+    };
+    match post(url, auth, &json!({ "tool": args[0], "input": input })).await {
+        Err(message) => ToolOutcome::fail(message),
+        Ok(data) => ToolOutcome::print(vec![data.to_string()]),
+    }
+}
+
+/// A tool a plugin provides: its key is the grant, its input one JSON value.
+async fn plugin_tool(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
+    let input = if args.is_empty() {
+        json!({})
+    } else {
+        let from_file = args[0] == "--input-file";
+        if args.len() != if from_file { 2 } else { 1 } {
+            return ToolOutcome::usage("pass the input as one JSON argument or --input-file FILE");
+        }
+        let raw = if from_file { std::fs::read_to_string(&args[1]).unwrap_or_default() } else { args[0].clone() };
+        match serde_json::from_str(&raw) {
+            Ok(input) => input,
+            Err(_) => return ToolOutcome::usage("invalid JSON input"),
+        }
+    };
+    match post(url, auth, &json!({ "input": input })).await {
+        Err(message) => ToolOutcome::fail(message),
+        Ok(data) => ToolOutcome::print(vec![data.get("result").cloned().unwrap_or(data).to_string()]),
+    }
+}
+
+/// Claude Code's PreToolUse hook: ask Autopilot whether the call may run and
+/// wait for the user when no approval rule covers it. Any failure denies with
+/// a reason the model can read, never a silent hang.
+async fn approval_hook(config: &ToolConfig, token: &str, stdin: &mut dyn std::io::Read) -> ToolOutcome {
+    let answer = |decision: &str, reason: &str| {
+        ToolOutcome::print(vec![json!({
+            "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason }
+        })
+        .to_string()])
+    };
+    let mut raw = String::new();
+    let event: Value = match stdin.read_to_string(&mut raw).ok().and_then(|_| serde_json::from_str(&raw).ok()) {
+        Some(event) => event,
+        None => return answer("deny", "Autopilot could not read the tool request."),
+    };
+    if config.approval_url.is_empty() || token.is_empty() {
+        return ToolOutcome::default();
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(config.approval_timeout_ms.filter(|ms| *ms > 0).unwrap_or(APPROVAL_WAIT_MS));
+    let fail = |err: String| answer("deny", &format!("Autopilot could not decide on this tool call: {err}"));
+    let call = |request: reqwest::RequestBuilder| async move {
+        let response = request.bearer_auth(token).header("content-type", "application/json").send().await.map_err(|err| err.to_string())?;
+        let ok = response.status().is_success();
+        let data: Value = response.json().await.unwrap_or_else(|_| json!({ "ok": false, "error": "invalid response from Autopilot" }));
+        if !ok || data.get("ok") == Some(&Value::Bool(false)) {
+            return Err(data.get("error").and_then(Value::as_str).unwrap_or("request failed").to_owned());
+        }
+        Ok::<Value, String>(data.get("result").cloned().unwrap_or_else(|| json!({})))
+    };
+    let body = json!({ "tool": event.get("tool_name"), "input": event.get("tool_input").cloned().unwrap_or_else(|| json!({})) });
+    let mut result = match call(crate::http::client().post(&config.approval_url).json(&body)).await {
+        Ok(result) => result,
+        Err(err) => return fail(err),
+    };
+    let approval_id = result.get("approvalId").and_then(Value::as_str).unwrap_or_default().to_owned();
+    loop {
+        match result.get("decision").and_then(Value::as_str) {
+            Some("allow") => return answer("allow", "Approved in Autopilot."),
+            Some("deny") => {
+                let note = result.get("note").and_then(Value::as_str).map(|note| format!(" {note}")).unwrap_or_default();
+                return answer(
+                    "deny",
+                    &format!("The user denied this in Autopilot.{note} Do not retry it; find another way or explain what you need."),
+                );
+            }
+            _ => {}
+        }
+        if tokio::time::Instant::now() > deadline {
+            return answer("deny", "Nobody approved this in Autopilot in time. Continue without it and say what still needs to run.");
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let poll = format!("{}/{}", config.approval_url, urlencode(&approval_id));
+        result = match call(crate::http::client().get(&poll)).await {
+            Ok(result) => result,
+            Err(err) => return fail(err),
+        };
+    }
+}
+
+/// `encodeURIComponent`.
+fn urlencode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => (byte as char).to_string(),
+            other => format!("%{other:02X}"),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn ungranted_verbs_are_refused_before_anything_is_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), r#"{"grants":{"pr.open":"http://127.0.0.1:9/x"},"token":"t"}"#).unwrap();
+        let outcome = run_tool_command(vec!["image".into(), "add".into(), "a.png".into()], Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(outcome.code, 2);
+        assert_eq!(outcome.stderr[0], "autopilot: this command is not available on this run");
+        let planning = run_tool_command(vec!["planning".into(), "plan".into()], Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(planning.stderr[0], "autopilot: planning plan is not available on this run");
+        let unknown = run_tool_command(vec!["planning".into(), "nope".into()], Some(dir.path()), &mut std::io::empty()).await;
+        assert!(unknown.stderr[0].contains("planning supports"));
+        let missing_title = run_tool_command(vec!["pr".into(), "open".into()], Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(missing_title.stderr[0], "autopilot: a pull request title is required");
+    }
+
+    #[tokio::test]
+    async fn discovery_record_needs_its_grant_and_names_only_record() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), r#"{"grants":{"image.add":"http://127.0.0.1:9/x"},"token":"t"}"#).unwrap();
+        let args = ["discovery", "record", "--input", r#"{"recommendation":"proceed"}"#].map(String::from).to_vec();
+        let refused = run_tool_command(args, Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(refused.code, 2);
+        assert_eq!(refused.stderr[0], "autopilot: discovery record is not available on this run");
+        let other = run_tool_command(vec!["discovery".into(), "split".into()], Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(other.stderr[0], "autopilot: discovery supports record");
+    }
+
+    #[tokio::test]
+    async fn the_hook_denies_an_unreadable_request() {
+        let outcome = run_tool_command(vec!["approval".into(), "hook".into()], None, &mut "not json".as_bytes()).await;
+        assert!(outcome.stdout[0].contains("\"permissionDecision\":\"deny\""));
+    }
+
+    #[tokio::test]
+    async fn a_silent_control_plane_times_out_with_advice_not_to_retry_blindly() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/planning", listener.local_addr().unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let config = json!({ "grants": { "planning.action": url }, "token": "t", "postTimeoutMs": 200 });
+        std::fs::write(dir.path().join(CONFIG_FILE), config.to_string()).unwrap();
+        let args = ["planning", "action", "--input", "{}"].map(String::from).to_vec();
+        let outcome = run_tool_command(args, Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(outcome.code, 1);
+        assert!(outcome.stderr[0].contains("may still be applying: do not retry it blindly"), "{:?}", outcome.stderr);
+        drop(listener);
+    }
+
+    #[test]
+    fn toolchain_dirs_follow_the_inherited_path_once() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".cargo/bin")).unwrap();
+        let result = toolchain_path("/usr/bin:/bin", home.path());
+        let dirs: Vec<&str> = result.split(':').collect();
+        assert_eq!(&dirs[..2], ["/usr/bin", "/bin"]);
+        assert!(dirs.contains(&home.path().join(".cargo/bin").to_str().unwrap()));
+        assert!(!dirs.contains(&home.path().join("go/bin").to_str().unwrap()));
+        assert_eq!(toolchain_path(&result, home.path()), result);
+    }
+
+    #[test]
+    fn uri_components_encode_like_javascript() {
+        assert_eq!(urlencode("ap_1 2/3"), "ap_1%202%2F3");
+    }
+}

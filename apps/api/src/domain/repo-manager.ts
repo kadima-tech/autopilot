@@ -451,6 +451,17 @@ export class RepoManager {
   }
 
   /**
+   * What a branch changed since it left its base, however far the base moved
+   * on and whether or not it was merged back in. The fetched base is
+   * preferred: the mirror's own copy can be older than what the branch merged.
+   */
+  async branchDiffStat(repoPath: string, baseBranch: string, head: string): Promise<DiffStat> {
+    const fetched = `refs/remotes/origin/${baseBranch}`;
+    const base = (await this.hasRef(repoPath, fetched)) ? fetched : baseBranch;
+    return parseShortstat(await git(["-C", repoPath, "diff", "--shortstat", `${base}...${head}`]));
+  }
+
+  /**
    * Diff a live checkout against a base ref.
    *
    * Unlike `diff(base, head)` this includes the working tree, which is where an

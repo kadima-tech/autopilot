@@ -271,6 +271,34 @@ export async function attachmentRefsForTurn(
   });
 }
 
+/**
+ * The attachments the reviewer sent in earlier turns of a chat, oldest first,
+ * so a design agent that starts each turn fresh still sees the screenshots the
+ * conversation was about.
+ */
+export async function attachmentRefsBeforeTurn(
+  db: Db,
+  surface: string,
+  chatId: string,
+  turnId: string,
+): Promise<AttachmentRef[]> {
+  const rows = await db.rows<Record<string, any>>(
+    `select payload->'attachments' as attachments from events
+      where chat_surface = $1 and chat_id = $2 and turn_id <> $3 and type = 'user.message'
+      order by seq asc`,
+    [surface, chatId, turnId],
+  );
+  const seen = new Set<string>();
+  return rows.flatMap((row) =>
+    (Array.isArray(row.attachments) ? row.attachments : []).flatMap((value: unknown) => {
+      const parsed = AttachmentRef.safeParse(value);
+      if (!parsed.success || seen.has(parsed.data.id)) return [];
+      seen.add(parsed.data.id);
+      return [parsed.data];
+    }),
+  );
+}
+
 /** The attachments a turn's user message recorded, as base64 for its lease. */
 export async function attachmentPayloadsForTurn(
   db: Db,

@@ -247,6 +247,31 @@ async function approvedRecipients(
   ];
 }
 
+/**
+ * Whether a new ciphertext may be stored: the vault exists and its key is
+ * wrapped for every approved device. A missing wrap would make the secret
+ * undeliverable there, so the write is refused instead.
+ */
+export async function vaultAcceptsSecrets(db: Db): Promise<CredentialResult<{ vault: VaultView }>> {
+  const vault = await getVault(db);
+  if (!vault) {
+    return { ok: false, error: "Create the vault in the native app before attaching a credential" };
+  }
+  const approved = await approvedRecipients(db);
+  const wrapped = new Set(vault.recipients.map((r) => `${r.kind}:${r.id}`));
+  const missing = approved.filter((recipient) => !wrapped.has(`${recipient.kind}:${recipient.id}`));
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      error: `The vault key is not wrapped for approved ${missing
+        .map((recipient) => recipient.kind)
+        .filter((kind, index, all) => all.indexOf(kind) === index)
+        .join(" and ")} ${missing.map((recipient) => recipient.id).join(", ")}`,
+    };
+  }
+  return { ok: true, vault };
+}
+
 /** Attach one encrypted credential to a harness profile. */
 export async function saveCredential(
   db: Db,
@@ -268,26 +293,8 @@ export async function saveCredential(
       error: `${spec.label} belongs to ${spec.harnessId}, not ${profile.harness_id}`,
     };
   }
-  const vault = await getVault(db);
-  if (!vault) {
-    return { ok: false, error: "Create the vault in the native app before attaching a credential" };
-  }
-
-  // One wrapped copy per approved device. If an approved device is missing, the
-  // credential would be undeliverable there, so refuse instead of storing a
-  // half-usable secret.
-  const approved = await approvedRecipients(db);
-  const wrapped = new Set(vault.recipients.map((r) => `${r.kind}:${r.id}`));
-  const missing = approved.filter((recipient) => !wrapped.has(`${recipient.kind}:${recipient.id}`));
-  if (missing.length > 0) {
-    return {
-      ok: false,
-      error: `The vault key is not wrapped for approved ${missing
-        .map((recipient) => recipient.kind)
-        .filter((kind, index, all) => all.indexOf(kind) === index)
-        .join(" and ")} ${missing.map((recipient) => recipient.id).join(", ")}`,
-    };
-  }
+  const gate = await vaultAcceptsSecrets(db);
+  if (!gate.ok) return gate;
 
   const existing = await db.one<Row>(
     `select id from harness_credentials where profile_id = $1 and kind = $2`,
@@ -396,6 +403,43 @@ export async function listRotationCredentials(db: Db): Promise<VaultRotationCred
 }
 
 /**
+ * One kind of rotated ciphertext, checked against the rows it must replace:
+ * every stored id exactly once, nothing unknown, each a valid envelope.
+ */
+function rotationReplacements(
+  expectedIds: string[],
+  candidates: unknown,
+  noun: { one: string; many: string },
+): { ok: true; replacements: Map<string, RotatedCredential> } | { ok: false; error: string } {
+  const expected = new Set(expectedIds);
+  const replacements = new Map<string, RotatedCredential>();
+  for (const candidate of Array.isArray(candidates) ? candidates : []) {
+    if (!candidate || typeof candidate !== "object") {
+      return { ok: false, error: `a rotated ${noun.one} is malformed` };
+    }
+    const row = candidate as Partial<RotatedCredential>;
+    if (typeof row.id !== "string" || !row.id.trim()) {
+      return { ok: false, error: `a rotated ${noun.one} has no id` };
+    }
+    const id = row.id.trim();
+    if (replacements.has(id)) return { ok: false, error: `duplicate rotated ${noun.one} ${id}` };
+    if (!expected.has(id)) return { ok: false, error: `unknown ${noun.one} ${id}` };
+    if (!isCredentialCiphertext(row.ciphertext)) {
+      return { ok: false, error: `rotated ${noun.one} ${id} is not a valid ciphertext envelope` };
+    }
+    replacements.set(id, { id, ciphertext: row.ciphertext });
+  }
+  const missing = expectedIds.filter((id) => !replacements.has(id));
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      error: `the vault rotation is missing ${missing.length === 1 ? noun.one : noun.many} ${missing.join(", ")}`,
+    };
+  }
+  return { ok: true, replacements };
+}
+
+/**
  * Re-encrypt every credential and re-wrap the vault key in one transaction.
  *
  * The native app has already done the cryptography: it opened every credential
@@ -412,6 +456,7 @@ export async function rotateVault(
     recipients: unknown;
     credentials: unknown;
     brokerAccounts?: unknown;
+    projectFiles?: unknown;
     accessGrants?: unknown;
   },
 ): Promise<CredentialResult<{ vault: VaultView }>> {
@@ -425,68 +470,42 @@ export async function rotateVault(
   }
 
   const stored = await db.rows<Row>(`select id from harness_credentials order by id`);
-  const expected = new Set(stored.map((row) => String(row.id)));
-  const replacements = new Map<string, RotatedCredential>();
-  for (const candidate of input.credentials) {
-    if (!candidate || typeof candidate !== "object") {
-      return { ok: false, error: "a rotated credential is malformed" };
-    }
-    const row = candidate as Partial<RotatedCredential>;
-    if (typeof row.id !== "string" || !row.id.trim()) {
-      return { ok: false, error: "a rotated credential has no id" };
-    }
-    const id = row.id.trim();
-    if (replacements.has(id)) return { ok: false, error: `duplicate rotated credential ${id}` };
-    if (!expected.has(id)) return { ok: false, error: `unknown credential ${id}` };
-    if (!isCredentialCiphertext(row.ciphertext)) {
-      return { ok: false, error: `rotated credential ${id} is not a valid ciphertext envelope` };
-    }
-    replacements.set(id, { id, ciphertext: row.ciphertext });
-  }
-  const missing = [...expected].filter((id) => !replacements.has(id));
-  if (missing.length > 0) {
-    return {
-      ok: false,
-      error: `the vault rotation is missing credential${missing.length === 1 ? "" : "s"} ${missing.join(", ")}`,
-    };
-  }
+  const credentials = rotationReplacements(
+    stored.map((row) => String(row.id)),
+    input.credentials,
+    { one: "credential", many: "credentials" },
+  );
+  if (!credentials.ok) return credentials;
+  const replacements = credentials.replacements;
 
-  // Broker refresh tokens live under the same vault key. A rotation that
-  // silently skipped them would leave the broker unable to refresh, so the
-  // replacement set must cover every live account exactly.
+  // Broker refresh tokens and project vault files live under the same vault
+  // key. A rotation that skipped one would leave it unreadable, so each
+  // replacement set must cover its stored rows exactly.
   const brokerSecrets = await listBrokerRotationSecrets(db);
-  const brokerExpected = new Set(brokerSecrets.map((secret) => secret.id));
-  const brokerReplacements = new Map<string, RotatedCredential>();
-  if (!Array.isArray(input.brokerAccounts) && brokerExpected.size > 0) {
+  if (!Array.isArray(input.brokerAccounts) && brokerSecrets.length > 0) {
     return {
       ok: false,
       error: "the vault rotation is missing the subscription account credentials",
     };
   }
-  const incomingBroker = Array.isArray(input.brokerAccounts) ? input.brokerAccounts : [];
-  for (const candidate of incomingBroker) {
-    if (!candidate || typeof candidate !== "object") {
-      return { ok: false, error: "a rotated subscription account is malformed" };
-    }
-    const row = candidate as Partial<RotatedCredential>;
-    if (typeof row.id !== "string" || !row.id.trim()) {
-      return { ok: false, error: "a rotated subscription account has no id" };
-    }
-    const id = row.id.trim();
-    if (brokerReplacements.has(id)) return { ok: false, error: `duplicate rotated subscription account ${id}` };
-    if (!brokerExpected.has(id)) return { ok: false, error: `unknown subscription account ${id}` };
-    if (!isCredentialCiphertext(row.ciphertext)) {
-      return { ok: false, error: `rotated subscription account ${id} is not a valid ciphertext envelope` };
-    }
-    brokerReplacements.set(id, { id, ciphertext: row.ciphertext });
+  const broker = rotationReplacements(
+    brokerSecrets.map((secret) => secret.id),
+    input.brokerAccounts ?? [],
+    { one: "subscription account", many: "subscription accounts" },
+  );
+  if (!broker.ok) return broker;
+  const brokerReplacements = broker.replacements;
+
+  const storedFiles = await db.rows<Row>(`select id from project_vault_files order by id`);
+  if (!Array.isArray(input.projectFiles) && storedFiles.length > 0) {
+    return { ok: false, error: "the vault rotation is missing the project vault files" };
   }
-  const missingBroker = [...brokerExpected].filter((id) => !brokerReplacements.has(id));
-  if (missingBroker.length > 0) {
-    return {
-      ok: false,
-      error: `the vault rotation is missing subscription account${missingBroker.length === 1 ? "" : "s"} ${missingBroker.join(", ")}`,
-    };
-  }
+  const files = rotationReplacements(
+    storedFiles.map((row) => String(row.id)),
+    input.projectFiles ?? [],
+    { one: "project vault file", many: "project vault files" },
+  );
+  if (!files.ok) return files;
 
   // Environment access credentials live under the same vault key. Like the
   // broker's, the replacement set must cover every stored one exactly.
@@ -531,6 +550,12 @@ export async function rotateVault(
     }
     await applyBrokerRotation(inner, [...brokerReplacements.values()]);
     await applyAccessGrantRotation(inner, [...grantReplacements.values()]);
+    for (const replacement of files.replacements.values()) {
+      await inner.rows(
+        `update project_vault_files set ciphertext = $2::jsonb, updated_at = now() where id = $1`,
+        [replacement.id, JSON.stringify(replacement.ciphertext)],
+      );
+    }
     await recordAudit(inner, {
       action: "vault.rotate",
       subjectKind: "vault",
@@ -540,6 +565,7 @@ export async function rotateVault(
         credentials: replacements.size,
         recipients: checked.recipients.length,
         brokerAccounts: brokerReplacements.size,
+        projectFiles: files.replacements.size,
         accessGrants: grantReplacements.size,
       },
     });
@@ -616,23 +642,20 @@ export async function credentialProbesForRuntime(
 }
 
 /**
- * Why this runtime cannot open vault credentials, or null when it can.
- *
- * Delivery of any vault entry (a harness credential, an environment grant) to
- * a run goes through this one gate: an approved runtime whose current key the
- * vault key is wrapped for.
+ * Whether this runtime may be sent ciphertext under `vaultId`: it is approved
+ * and the vault key is wrapped for the key it presents now.
  */
-export async function runtimeCannotOpenVault(
+export async function runtimeVaultAccess(
   db: Db,
   runtimeId: string,
   vaultId: string = INSTALL_VAULT_ID,
-): Promise<string | null> {
+): Promise<{ ok: true } | { ok: false; error: string }> {
   const runtime = await db.one<Row>(
     `select id, approval_state, fingerprint from runtimes where id = $1`,
     [runtimeId],
   );
   if (!runtime || runtime.approval_state !== "approved" || !runtime.fingerprint) {
-    return `runtime ${runtimeId} is not approved to receive credentials`;
+    return { ok: false, error: `runtime ${runtimeId} is not approved to receive credentials` };
   }
   const wrapped = await db.one<Row>(
     `select 1 as present from credential_vault_recipients
@@ -642,9 +665,12 @@ export async function runtimeCannotOpenVault(
     [vaultId, runtimeId, runtime.fingerprint],
   );
   if (!wrapped) {
-    return `the vault key is not wrapped for runtime ${runtimeId}; approve it and rewrap the vault before it can run this credential`;
+    return {
+      ok: false,
+      error: `the vault key is not wrapped for runtime ${runtimeId}; approve it and rewrap the vault before it can run this credential`,
+    };
   }
-  return null;
+  return { ok: true };
 }
 
 /**
@@ -667,8 +693,8 @@ export async function leaseCredentialFor(
   if (!isCredentialCiphertext(row.ciphertext)) {
     return { ok: false, error: `the credential attached to profile ${profileId} is not a valid ciphertext envelope` };
   }
-  const denied = await runtimeCannotOpenVault(db, runtimeId, row.vault_id);
-  if (denied) return { ok: false, error: denied };
+  const access = await runtimeVaultAccess(db, runtimeId, String(row.vault_id));
+  if (!access.ok) return access;
   // The value is copied into the lease above, so a later rotation cannot change
   // an in-flight run. Record that this stored credential was actually used; a
   // timestamp is the only thing Settings adds, never the value.

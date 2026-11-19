@@ -4,6 +4,7 @@ use serde_json::{Map, Value};
 
 use crate::computers::ComputerView;
 use crate::harness_credentials::{CredentialCiphertext, RecoveryWrap, SealedBoxEnvelope, VaultRecipientKind, VaultView};
+use crate::project_vault::VaultRotationProjectFile;
 use crate::runtime_identity::RuntimeApprovalState;
 use crate::view;
 
@@ -136,6 +137,9 @@ pub struct VaultRotationView {
     pub credentials: Vec<VaultRotationCredential>,
     #[contract(default)]
     pub broker_accounts: Vec<VaultRotationBrokerAccount>,
+    /// Project vault files, each re-encrypted under its own AAD.
+    #[contract(default)]
+    pub project_files: Vec<VaultRotationProjectFile>,
     #[contract(default)]
     pub access_grants: Vec<VaultRotationAccessGrant>,
     #[contract(default)]
@@ -168,4 +172,5 @@ pub struct VaultRotationInput {
     pub broker_accounts: Option<Vec<RotatedCredential>>,
     #[contract(optional)]
     pub access_grants: Option<Vec<RotatedCredential>>,
+    pub project_files: Option<Vec<RotatedCredential>>,
 }

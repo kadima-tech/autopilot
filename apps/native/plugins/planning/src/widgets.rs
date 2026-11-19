@@ -124,6 +124,26 @@ impl ChatWidget for Refinement {
             action_id: None,
         }
         .key();
+        if working {
+            // The working session lays its notes and drafts out beside the
+            // conversation; the transcript keeps a one-line record, so the
+            // drafts are decided in one place only.
+            return row()
+                .py(px(2.))
+                .child(title("Refinement session"))
+                .child(Pill::new(
+                    if completed { "done" } else { "running" },
+                    if completed { "Ended" } else { "In refinement" },
+                ))
+                .child(hint(format!(
+                    "{} note{} · {} pending draft{} · shown beside the conversation",
+                    notes.len(),
+                    if notes.len() == 1 { "" } else { "s" },
+                    pending.len(),
+                    if pending.len() == 1 { "" } else { "s" },
+                )))
+                .into_any_element();
+        }
         let working_target = PlanningTarget::WorkingSession {
             session_id: session_id.clone(),
         }

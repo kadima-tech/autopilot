@@ -42,6 +42,7 @@ const CORE_TOOL_HANDLERS = new Set([
   "planning.note",
   "planning.config",
   "memory.propose",
+  "discovery.record",
 ]);
 
 /** A plugin's tool as the library and the lease need it. */
@@ -219,6 +220,23 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     ],
     roles: ["engineering"],
   },
+  {
+    key: "discovery.record",
+    name: "Record discovery",
+    description:
+      "Record what discovery found on the ticket: what was inspected and what could not be, the risks and the recommendation (proceed, split or blocked on missing access). The agent never splits a ticket or decides a split itself.",
+    permission: "ticket:discover",
+    parameters: [
+      param("recommendation", "string", "proceed, split or blocked.", true),
+      param("summary", "string", "What was found."),
+      param("inspected", "array", "What was inspected."),
+      param("couldNotInspect", "array", "What could not be inspected."),
+      param("risks", "array", "The risks found."),
+      param("missingAccess", "string", "For blocked: exactly what access is missing."),
+      param("packages", "array", "For split: at least two {title, risk} work packages."),
+    ],
+    roles: ["engineering"],
+  },
 ];
 
 /**
@@ -228,7 +246,7 @@ const BUILTIN_TOOLS: BuildinTool[] = [
  * at all. A revoked grant keeps its row, so an upgrade never resurrects it; a
  * grant that was never seeded has no row, so an upgrade can add it.
  */
-const SEED_VERSION = 4;
+const SEED_VERSION = 5;
 const SEED_KEY = "toolCatalogSeedVersion";
 
 function asRecord(value: unknown): Record<string, unknown> {

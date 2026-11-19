@@ -11,6 +11,8 @@ locally with no cloud services and no Docker.
 
 ## Run it
 
+Node 22+ with pnpm and Rust 1.90+ (the worker and the native app are Rust):
+
 ```sh
 pnpm install
 pnpm dev
@@ -27,7 +29,7 @@ pnpm native
 | Process | What it does |
 |---|---|
 | `api` | Fastify control plane, PGlite (embedded Postgres 17), event log, worktree manager |
-| `worker` | Runtime agent — enrolls, leases jobs, runs the harness adapter, streams events |
+| `worker` | The Rust worker (`autopilot-worker`, built by `pnpm dev`) — enrolls, leases jobs, runs the harness, streams events |
 
 `pnpm native` builds the native Rust app and attaches it to that API (or starts
 the stack itself when nothing is running). The native app is the only client;
@@ -98,7 +100,9 @@ Other commands:
 ```sh
 pnpm reset        # wipe .data (database, repos, worktrees) and start fresh
 pnpm typecheck    # tsc across all packages
-pnpm test         # contracts, worker, API and plugin tests
+pnpm test         # contracts, API and plugin tests
+pnpm worker:test  # the Rust worker, its kit and its harness plugins
+pnpm harnesses    # what the worker detects on this machine
 pnpm native:test  # native crate tests
 pnpm contracts:test   # Rust contracts, replayed against the TypeScript fixtures
 pnpm native:build # build the native binary
@@ -199,9 +203,18 @@ unrelated project tabs.
 The **+** button in the project bar (or *File → New Project…*, `⌘⇧N`) opens the project
 dialog. Name the project and, optionally, give it its first repository. A project can be
 created before any checkout exists; the gear button in the project bar opens
-**project settings**, where repositories can be added, assigned or removed. Adding a
-repository clones its bare mirror up front, so an unreachable remote fails in the dialog
-instead of on the first task.
+**project settings**, where repositories can be added, assigned or removed.
+
+A repository is added by its remote URL, or from a **folder on your computer**: drop it on
+the field or use *Choose…*. The app reads the folder with git where it is and adds the
+repository by its remote, filling in the name and default branch; the control plane is told
+where the folder is and never opens it, so this works when the control plane runs on another
+machine. A worker on the same computer uses the folder to speed up its first download. A
+folder with no remote gets an offer to create a private repository on a connected forge and
+push to it. The dialog also lists the folder's untracked local configuration (`.env` files,
+keys); what you tick is encrypted and kept in the **project vault**, restored into every
+run's checkout and kept out of commits. See [`docs/project-vault.md`](docs/project-vault.md)
+and "A checkout on your computer" in [`docs/deployment.md`](docs/deployment.md).
 
 An existing repository can be **assigned** to another project from that manager. This is
 the retrospective path for work imported one-project-per-repository: move the checkouts
@@ -593,7 +606,11 @@ apps/api/src/domain/
   views.ts                read models
 apps/native/              native GPUI client (Engineering, Planning, Design, Projects)
 packages/contracts/       zod schemas + the portable PR skill shared by api and worker
-workers/runtime-agent/    runtime daemon + adapters (scripted, opencode, …) + OpenShell backend
+crates/contracts/         the same contracts in Rust, for the worker and the native app
+crates/platform/          OS secure store and machine id, shared by the native app and the worker
+apps/worker/              the Rust worker: control loop, leases, detection, identity, vault
+apps/worker/kit/          what a harness's worker half is written against (process, git, tools, probes, OpenShell)
+apps/worker/plugins/      each harness plugin's worker half, compiled into the worker
 skills/pull-request/      the checked-in agent contract for branches and PRs
 ```
 
@@ -1011,7 +1028,7 @@ Honest list, so nothing here is mistaken for finished work.
 * **Workers must share the control plane's disk.** Leases hand over worktree paths,
   so only a runtime that can read the API's `DATA_DIR` receives work. A worker on
   another machine can enroll and report its harnesses but is not given leases.
-* **No Jev / routing model.** `routing.decided` is emitted with a deterministic policy.
+* **Jev decides two things only.** It picks a model when a task has none (with the project's own key, Settings → project → Automatic model routing, else the install-wide key) and picks the action for a spoken command that needs no reasoning (the install-wide key; `docs/voice.md`). The install-wide key is set in Settings → Harness defaults → Jev routing key. `routing.decided` is otherwise emitted with a deterministic policy, and every Jev failure falls back visibly.
   The record shape is in place; the classifier is not.
 * **Change-request state is polled.** Mergeability, review blockers and external
   merges are read from the provider every 30s while a workstream has a linked

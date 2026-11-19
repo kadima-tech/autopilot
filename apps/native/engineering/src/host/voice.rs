@@ -1,16 +1,16 @@
 //! Voice mode in the host: where a voice target takes the window, and
 //! keeping the views and the state file in step with the service.
 
-use super::{AppWindow, VoiceShot};
+use super::AppWindow;
 use crate::voice::{ServiceEvent, VoiceService};
 use autopilot_plugin::{intents, Intent};
 use autopilot_shared::present::ProjectScope;
-use autopilot_shared::voice::{TargetKind, VoiceTarget};
+use autopilot_shared::voice::{view, TargetKind, VoiceTarget, VoiceView};
 use gpui::{Context, Entity, Window};
 use serde_json::Value;
 
 /// The Voice section's id in the Settings layout.
-const SETTINGS_SECTION: &str = "voice";
+const VOICE_SECTION: &str = "voice";
 
 /// How the window shows a voice target.
 #[derive(Debug, Clone, PartialEq)]
@@ -22,12 +22,13 @@ pub(super) enum Step {
     /// Show the view that handles an intent, under All Work, selecting nothing.
     Show(&'static str),
     Preferences,
+    /// Settings on one section, by its layout id.
+    SettingsSection(String),
 }
 
 /// Where a target goes. Every intent carries the whole target as its
 /// `highlight` argument, for the view to mark what was meant; no view reads
-/// it yet. `None` for a kind this build does not know, or a target missing
-/// the id its kind needs.
+/// it yet. `None` for a target missing the id its kind needs.
 pub(super) fn step(target: &VoiceTarget) -> Option<Step> {
     let highlight = serde_json::to_value(target).ok()?;
     let intent = |name: &str| {
@@ -74,7 +75,12 @@ pub(super) fn step(target: &VoiceTarget) -> Option<Step> {
             Some(id) => Step::Intent(workstream(id)),
             None => Step::Show(intents::WORKSTREAM_OPEN),
         },
-        TargetKind::Other(_) => return None,
+        TargetKind::Notes => {
+            target.project_id.as_ref()?;
+            Step::Intent(intent(intents::NOTES_OPEN))
+        }
+        TargetKind::HeadOfProduct => Step::Intent(intent(intents::SUPERVISOR_OPEN)),
+        TargetKind::SettingsSection => Step::SettingsSection(target.section.clone()?),
     })
 }
 
@@ -89,7 +95,7 @@ impl AppWindow {
         match event {
             ServiceEvent::Navigate(target) => self.show_target(target, window, cx),
             ServiceEvent::Changed => self.sync_voice(cx),
-            ServiceEvent::OpenSettings => self.open_voice_settings(window, cx),
+            ServiceEvent::OpenSettings => self.open_settings_section(VOICE_SECTION, window, cx),
         }
     }
 
@@ -102,6 +108,7 @@ impl AppWindow {
                 self.show_handler(handles, window, cx);
             }
             Some(Step::Preferences) => self.open_preferences(window, cx),
+            Some(Step::SettingsSection(section)) => self.open_settings_section(&section, window, cx),
             None => {}
         }
     }
@@ -111,6 +118,9 @@ impl AppWindow {
     pub(super) fn sync_voice(&mut self, cx: &mut Context<Self>) {
         let snapshot = self.voice.read(cx).snapshot().clone();
         let settings_changed = snapshot.settings != self.saved.voice;
+        // Every command is preceded by a change of state (the wake phrase, or a reply ending), so this is current when one is sent.
+        let view = self.voice_view(cx);
+        self.voice.update(cx, |voice, _| voice.set_view(view));
         self.workspace.update(cx, |app, cx| {
             if app.voice != snapshot {
                 app.voice = snapshot;
@@ -123,19 +133,20 @@ impl AppWindow {
         cx.notify();
     }
 
-    /// Development harness: open a voice surface for a screenshot.
-    pub(crate) fn open_voice(&mut self, shot: VoiceShot, window: &mut Window, cx: &mut Context<Self>) {
-        match shot {
-            VoiceShot::Popover => self.toggle_voice(cx),
-            VoiceShot::Settings => self.open_voice_settings(window, cx),
-        }
-    }
-
     pub(crate) fn toggle_voice(&mut self, cx: &mut Context<Self>) {
         self.voice.update(cx, |voice, cx| voice.toggle(cx));
     }
 
-    fn open_voice_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// What the window shows now, as each voice command reports it.
+    fn voice_view(&self, cx: &Context<Self>) -> VoiceView {
+        let state = match self.views.get(&self.active) {
+            Some(open) => Some(open.view.state(cx)),
+            None => self.saved.views.get(&self.active).cloned(),
+        };
+        view::current(&self.active, self.app(cx).scope.project_id(), state.as_ref())
+    }
+
+    pub(crate) fn open_settings_section(&mut self, section: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_preferences(window, cx);
         let Some(id) = self
             .app(cx)
@@ -147,8 +158,7 @@ impl AppWindow {
             return;
         };
         if let Some(open) = self.views.get(&id) {
-            let intent =
-                Intent::new(intents::SETTINGS_SECTION_OPEN).with("section", SETTINGS_SECTION);
+            let intent = Intent::new(intents::SETTINGS_SECTION_OPEN).with("section", section);
             open.view.handle(&intent, window, cx);
         }
     }
@@ -168,6 +178,7 @@ mod tests {
             conversation_id: Some("conv_1".into()),
             action_id: Some("act_1".into()),
             approval_id: Some("apr_1".into()),
+            section: Some("voice".into()),
         }
     }
 
@@ -189,10 +200,12 @@ mod tests {
             (TargetKind::Design, intents::DESIGN_TASK_OPEN, Some(("id", "ptask_1"))),
             (TargetKind::Settings, intents::PROJECT_SETTINGS_OPEN, Some(("id", "proj_1"))),
             (TargetKind::NeedsYou, intents::WORKSTREAM_OPEN, Some(("id", "ws_1"))),
+            (TargetKind::Notes, intents::NOTES_OPEN, None),
+            (TargetKind::HeadOfProduct, intents::SUPERVISOR_OPEN, None),
         ];
         let count = cases.len();
         for (kind, name, argument) in cases {
-            let target = target(kind.clone());
+            let target = target(kind);
             let intent = intent(&target);
             assert_eq!(intent.name, name, "{kind:?}");
             assert_eq!(
@@ -210,9 +223,9 @@ mod tests {
             );
         }
         assert_eq!(
-            count + 1,
-            TargetKind::KNOWN.len(),
-            "task is the one kind that is not an intent"
+            count + 2,
+            TargetKind::ALL.len(),
+            "a task and a settings section are the kinds that are not an intent"
         );
     }
 
@@ -234,11 +247,21 @@ mod tests {
     }
 
     #[test]
-    fn targets_without_a_project_go_to_the_app_wide_view() {
-        let bare = |kind| VoiceTarget {
-            kind,
-            ..VoiceTarget::default()
+    fn a_settings_section_opens_settings_on_that_section() {
+        assert_eq!(
+            step(&target(TargetKind::SettingsSection)),
+            Some(Step::SettingsSection("voice".into()))
+        );
+        let accounts = VoiceTarget {
+            section: Some("accounts".into()),
+            ..VoiceTarget::of(TargetKind::SettingsSection)
         };
+        assert_eq!(step(&accounts), Some(Step::SettingsSection("accounts".into())));
+    }
+
+    #[test]
+    fn targets_without_a_project_go_to_the_app_wide_view() {
+        let bare = VoiceTarget::of;
         assert_eq!(step(&bare(TargetKind::Settings)), Some(Step::Preferences));
         assert_eq!(
             step(&bare(TargetKind::NeedsYou)),
@@ -248,25 +271,23 @@ mod tests {
         assert_eq!((pm.name.as_str(), pm.scope.clone()), (intents::PM_OPEN, None));
         assert_eq!(pm.text("conversation"), None);
         assert_eq!(intent(&bare(TargetKind::Board)).scope, None);
+        let head = intent(&bare(TargetKind::HeadOfProduct));
+        assert_eq!((head.name.as_str(), head.scope.clone()), (intents::SUPERVISOR_OPEN, None));
     }
 
     #[test]
     fn a_target_missing_its_id_or_of_an_unknown_kind_goes_nowhere() {
-        let bare = |kind| VoiceTarget {
-            kind,
-            ..VoiceTarget::default()
-        };
         for kind in [
             TargetKind::Project,
             TargetKind::Workstream,
             TargetKind::Approval,
             TargetKind::Design,
-            TargetKind::Other("calendar".into()),
+            TargetKind::Notes,
+            TargetKind::SettingsSection,
         ] {
-            assert_eq!(step(&bare(kind.clone())), None, "{kind:?}");
+            assert_eq!(step(&VoiceTarget::of(kind)), None, "{kind:?}");
         }
-        let unknown: VoiceTarget =
-            serde_json::from_value(json!({ "kind": "calendar", "projectId": "proj_1" })).unwrap();
-        assert_eq!(step(&unknown), None);
+        let unknown = json!({ "type": "ui.focus", "payload": { "target": { "kind": "calendar", "projectId": "proj_1" } } });
+        assert_eq!(autopilot_shared::voice::VoiceEvent::read(&unknown), None);
     }
 }

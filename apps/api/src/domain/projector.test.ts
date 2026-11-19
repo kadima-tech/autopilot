@@ -341,3 +341,82 @@ test("a run paused on a usage limit needs the user only when nothing will contin
   ]);
   assert.equal(done.status, "ready_to_merge");
 });
+
+const runQueued = (seq: number, runId: string) =>
+  event(seq, "run.queued", { runId, taskId: `task_${runId}`, attempt: 1, adapter: "claude", model: "m" });
+const pausedRun = [
+  runQueued(1, "run_old"),
+  event(2, "run.started", { runId: "run_old" }),
+  event(3, "run.paused", { runId: "run_old", reason: "Paused on the 5-hour limit.", autoContinue: false }),
+];
+
+test("a pause alone keeps the workstream waiting, with its attention", () => {
+  const view = project(pausedRun);
+  assert.equal(view.status, "needs_action");
+  assert.deepEqual(view.attentions.map((item) => item.title), ["Run paused on a usage limit"]);
+  const automatic = project([...pausedRun.slice(0, 2), event(3, "run.paused", { runId: "run_old", autoContinue: true })]);
+  assert.equal(automatic.status, "queued");
+  assert.equal(automatic.attentions.length, 0);
+});
+
+test("a pause no longer holds the workstream once a later run exists, superseding event or not", () => {
+  const superseded = event(4, "run.cancelled", { runId: "run_old", reason: "Superseded by a later run on this workstream." });
+  for (const [name, between] of [["old log", []], ["superseded", [superseded]]] as const) {
+    const later = [...pausedRun, ...between, runQueued(5, "run_new")];
+    assert.equal(project(later).status, "queued", name);
+    const running = [...later, event(6, "run.started", { runId: "run_new" })];
+    assert.equal(project(running).status, "running", name);
+    const completed = project([...running, event(7, "run.completed", { runId: "run_new", summary: "done" })]);
+    assert.equal(completed.status, "ready_to_merge", name);
+    assert.deepEqual(completed.attentions, [], name);
+  }
+});
+
+test("the header counts the whole branch a run reported, not the files of a merge commit", () => {
+  const work = [
+    runQueued(1, "run_a"),
+    event(2, "file.changed", { runId: "run_a", path: "src/a.ts", additions: 10, deletions: 1 }),
+    event(3, "git.commit", { runId: "run_a", sha: "aaa", subject: "Work", branch: "agent/work" }),
+  ];
+  // No run reported the branch yet: the per-file events are all there is.
+  assert.deepEqual(
+    (({ filesChanged, additions, deletions, commits }) => ({ filesChanged, additions, deletions, commits }))(project(work).stats),
+    { filesChanged: 1, additions: 10, deletions: 1, commits: 1 },
+  );
+
+  const merged = [
+    ...work,
+    event(4, "run.completed", { runId: "run_a", summary: "done", branchDiffstat: { files: 1, additions: 10, deletions: 1 } }),
+    runQueued(5, "run_b"),
+    // What a merge of the base reported before it was limited to the paths it resolved.
+    ...Array.from({ length: 244 }, (_, index) =>
+      event(6 + index, "file.changed", { runId: "run_b", path: `base/${index}.ts`, additions: 70, deletions: 70 }),
+    ),
+    event(300, "git.commit", { runId: "run_b", sha: "bbb", subject: "Merge main into agent/work", branch: "agent/work", parents: ["aaa", "ccc"] }),
+    event(301, "run.completed", { runId: "run_b", summary: "merged", diffstat: { files: 245, additions: 99, deletions: 9 }, branchDiffstat: { files: 2, additions: 14, deletions: 1 } }),
+  ];
+  const stats = project(merged).stats;
+  assert.equal(stats.filesChanged, 2);
+  assert.equal(stats.additions, 14);
+  assert.equal(stats.deletions, 1);
+  assert.equal(stats.commits, 2);
+
+  // A later run that reports nothing keeps the last measured branch.
+  const unmeasured = project([...merged, runQueued(302, "run_c"), event(303, "run.completed", { runId: "run_c", summary: "" })]);
+  assert.equal(unmeasured.stats.filesChanged, 2);
+
+  // Before the event carried the branch figure, a forge run's diffstat was it; a mirror run's was that run alone.
+  const leased = (worktree: string) => event(2, "run.leased", { runId: "run_a", runtimeId: "rt", epoch: 1, branch: "agent/work", worktree });
+  const earlier = (worktree: string) =>
+    project([
+      runQueued(1, "run_a"),
+      leased(worktree),
+      event(3, "file.changed", { runId: "run_a", path: "src/a.ts", additions: 10, deletions: 1 }),
+      event(4, "file.changed", { runId: "run_a", path: "src/b.ts", additions: 5, deletions: 0 }),
+      event(5, "run.completed", { runId: "run_a", summary: "", diffstat: { files: 1, additions: 3, deletions: 2 } }),
+    ]).stats;
+  assert.equal(earlier("").filesChanged, 1);
+  assert.equal(earlier("").additions, 3);
+  assert.equal(earlier("/data/ws/home").filesChanged, 2);
+  assert.equal(earlier("/data/ws/home").additions, 15);
+});
