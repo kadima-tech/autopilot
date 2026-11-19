@@ -120,6 +120,7 @@ pub struct SettingsScreen {
     others: OtherTabs,
     /// Preferences → Voice.
     voice: Entity<crate::voice::VoicePanel>,
+    access: Entity<crate::access::AccessPanel>,
     /// The install-wide Jev key, under Harness defaults; Voice reads its state.
     install_jev: Entity<crate::jev::InstallJevPanel>,
     /// A section opened by id that the layout does not list; it stays.
@@ -127,7 +128,7 @@ pub struct SettingsScreen {
     /// Preferences → Harness defaults, created when first opened.
     defaults_editor: Option<Entity<autopilot_kit::harness_editor::HarnessEditor>>,
     _defaults_events: Option<Subscription>,
-    _voice_events: [Subscription; 2],
+    _voice_events: [Subscription; 3],
     /// The Add account dialog: the harness and method chosen so far.
     add_account: Option<AddAccountForm>,
     add_account_busy: bool,
@@ -195,12 +196,18 @@ impl SettingsScreen {
             let jev = install_jev.clone();
             cx.new(|cx| crate::voice::VoicePanel::new(jev, cx))
         };
+        let access = {
+            let client = client.clone();
+            cx.new(|cx| crate::access::AccessPanel::new(client, cx))
+        };
         let voice_events = [
+            cx.subscribe(&access, |_, _, event: &ScreenEvent, cx| cx.emit(event.clone())),
             cx.subscribe(&voice, |_, _, event: &ScreenEvent, cx| cx.emit(event.clone())),
             cx.subscribe(&voice, |this, _, open: &crate::voice::OpenSection, cx| this.show_section(open.0, cx)),
         ];
         let mut screen = Self {
             voice,
+            access,
             install_jev,
             opened: None,
             _voice_events: voice_events,
@@ -3209,16 +3216,18 @@ pub enum SettingsSection {
     Computers,
     HarnessDefaults,
     Security,
+    ExternalAccess,
     Activity,
     Voice,
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 6] = [
+    pub const ALL: [SettingsSection; 7] = [
         SettingsSection::Accounts,
         SettingsSection::Computers,
         SettingsSection::HarnessDefaults,
         SettingsSection::Security,
+        SettingsSection::ExternalAccess,
         SettingsSection::Activity,
         SettingsSection::Voice,
     ];
@@ -3230,6 +3239,7 @@ impl SettingsSection {
             SettingsSection::Computers => "computers",
             SettingsSection::HarnessDefaults => "harness-defaults",
             SettingsSection::Security => "security",
+            SettingsSection::ExternalAccess => "external-access",
             SettingsSection::Activity => "activity",
             SettingsSection::Voice => "voice",
         }
@@ -3241,6 +3251,7 @@ impl SettingsSection {
             SettingsSection::Computers => "Computers",
             SettingsSection::HarnessDefaults => "Harness defaults",
             SettingsSection::Security => "Security",
+            SettingsSection::ExternalAccess => "External access",
             SettingsSection::Activity => "Activity",
             SettingsSection::Voice => "Voice",
         }
@@ -3253,6 +3264,7 @@ impl SettingsSection {
             SettingsSection::Computers => "The computers that run the app or take work, and whether they are allowed to.",
             SettingsSection::HarnessDefaults => "How every project runs unless it overrides a setting in its Harnesses tab.",
             SettingsSection::Security => "Advanced: the encrypted store your accounts are kept in, its recovery key, and per-account keys.",
+            SettingsSection::ExternalAccess => "Manage retained read access for projects' Engineering runs across harnesses. Each write requires its own approval.",
             SettingsSection::Activity => "Who approved, removed or changed what, and when.",
             SettingsSection::Voice => "Talk to Autopilot: the wake phrase, how speech becomes text, where audio goes, and the voice that answers.",
         }
@@ -3336,6 +3348,9 @@ impl SettingsScreen {
     fn show_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.others.close();
         self.section = section;
+        if section == SettingsSection::ExternalAccess {
+            self.access.update(cx, |access, cx| access.refresh(cx));
+        }
         cx.notify();
     }
 
@@ -3477,6 +3492,7 @@ impl Render for SettingsScreen {
                 .child(self.credentials_panel(cx))
                 .into_any_element(),
             SettingsSection::Activity => self.audit_panel(cx),
+            SettingsSection::ExternalAccess => self.access.clone().into_any_element(),
             SettingsSection::Voice => self.voice.clone().into_any_element(),
         };
         div()

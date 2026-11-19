@@ -52,6 +52,7 @@
 //!   parsing, sidebar groups, project filtering) so native views stay thin
 //!   and testable without a window.
 
+pub mod access_inventory;
 pub mod actions;
 pub mod api;
 pub mod attachments;

@@ -398,6 +398,13 @@
           "handles": []
         },
         {
+          "id": "external-access",
+          "kind": "tab",
+          "title": "External access",
+          "slot": "autopilot.settings/sections",
+          "handles": []
+        },
+        {
           "id": "activity",
           "kind": "tab",
           "title": "Activity",
@@ -591,6 +598,7 @@
         "autopilot.settings/computers",
         "autopilot.settings/harness-defaults",
         "autopilot.settings/security",
+        "autopilot.settings/external-access",
         "autopilot.settings/activity",
         "autopilot.settings/voice",
         "autopilot.workspace/layout",

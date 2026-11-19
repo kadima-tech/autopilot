@@ -7,6 +7,7 @@ import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
 import { completeSetupStep, revokeAccess, storeAccessCredential, verifySetup } from "./access-grants";
 import { listGrants } from "./access-grant-store";
+import { listAccessInventory } from "./access-inventory";
 import { rotateVault } from "./harness-credentials";
 import { project } from "./projector";
 import { RepoManager } from "./repo-manager";
@@ -349,4 +350,28 @@ test("vault rotation must re-encrypt environment credentials too", async (t) => 
   const [row] = await f.db.rows<any>(`select ciphertext from access_grants where id = $1`, [grantId]);
   const stored = typeof row.ciphertext === "string" ? JSON.parse(row.ciphertext) : row.ciphertext;
   assert.equal(stored.ciphertext, rotated.ciphertext);
+});
+
+test("the inventory lists every grant with its pending request and the writes approved through it", async (t) => {
+  const f = await fixture(t);
+  const pendingRun = await f.startRun();
+  const proposed = await f.propose(pendingRun.tool, STAGING, "autopilot-staging");
+  const pending = (proposed.result as any).approvalId as string;
+  const grantId = await readyGrant(f);
+  const run = await f.startRun();
+  const write = await run.tool("write", { grantId, target: "preview-worker", operation: "Restart preview worker" });
+  assert.equal(write.ok, true, write.error);
+  assert.equal((await f.decide((write.result as any).approvalId, "approved")).ok, true);
+
+  const entries = await listAccessInventory(f.db);
+  const ready = entries.find((entry) => entry.id === grantId)!;
+  assert.equal(ready.projectName, "Autopilot");
+  assert.equal(ready.state, "ready");
+  assert.equal(ready.source, "Check readiness");
+  assert.equal(ready.pendingApprovalId, null);
+  assert.deepEqual(ready.writes.map((w) => w.operation), ["Restart preview worker"]);
+  const waiting = entries.find((entry) => entry.environment === STAGING)!;
+  assert.equal(waiting.state, "awaiting_identity");
+  assert.equal(waiting.pendingApprovalId, pending);
+  assert.deepEqual(waiting.writes, []);
 });
