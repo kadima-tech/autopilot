@@ -740,6 +740,20 @@ export async function resolveLeaseToolGrants(
   return { grants, effective, instructions: agentInstructions(input.role) };
 }
 
+/**
+ * Keep the grants a chat surface may carry. The surface's spec lists the
+ * control plane's own endpoints it allows; a plugin tool is not on that list
+ * by name (plugins are added at runtime), so it rides along whenever its grant
+ * for the role resolved to the plugin endpoint.
+ */
+export function grantsForSurface(resolved: ResolvedToolGrants, surfaceTools: readonly string[]): ResolvedToolGrants {
+  const allowed = new Set(surfaceTools);
+  return {
+    ...resolved,
+    grants: resolved.grants.filter((grant) => allowed.has(grant.id) || pluginTools.has(grant.id)),
+  };
+}
+
 /** The route every plugin tool is called through, followed by the tool's key. */
 export const PLUGIN_TOOL_PATH = "/api/agent/tools/call";
 
