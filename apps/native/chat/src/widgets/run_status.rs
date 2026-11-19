@@ -1,6 +1,6 @@
 //! How a turn ended: completed (with its summary when no answer was
 //! streamed, and the screenshots the run published), failed, stalled, paused on a
-//! usage limit, continued or cancelled.
+//! usage limit, interrupted and resuming, resumed, continued or cancelled.
 
 use super::images::gallery;
 use super::{detail, tone_line};
@@ -75,6 +75,10 @@ impl ChatWidget for RunStatus {
                 error => error,
             }),
             "stalled" => tone_line(Tone::Amber).child(format!("Stalled: {}", data.text("reason"))),
+            "recovering" => {
+                tone_line(Tone::Amber).child(with_reason("Interrupted · resuming automatically", data.text("reason")))
+            }
+            "resumed" => tone_line(Tone::Green).child(with_reason("Resumed", data.text("reason"))),
             "paused" => tone_line(Tone::Amber).child(with_reason("Paused", data.text("reason"))),
             "continued" => {
                 tone_line(Tone::Faint).child(with_reason("Continued", data.text("reason")))

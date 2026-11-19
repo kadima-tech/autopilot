@@ -21,6 +21,17 @@ pub struct VaultKey {
     pub error: Option<String>,
 }
 
+/// A random per-process id. Long enough to avoid collisions, short enough to log.
+fn new_incarnation() -> String {
+    let mut bytes = [0u8; 16];
+    if getrandom::getrandom(&mut bytes).is_err() {
+        // A failed RNG must not make the worker unusable; the pid and clock
+        // still distinguish this process from a previous one.
+        return format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    }
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 pub struct ActiveRun {
     pub cancel: CancellationToken,
     /// Set by a steering `cancel`: the turn's unfinished work is kept.
@@ -33,6 +44,8 @@ pub struct Shared {
     pub identity: RuntimeIdentity,
     pub name: String,
     pub machine_id: Option<String>,
+    /// A new id for this process; a restarted worker must not adopt old leases.
+    pub incarnation: String,
     pub git: GitTransport,
     /// What the connected control plane speaks; a run that outlives a
     /// reconnect follows the new one.
@@ -54,6 +67,7 @@ impl Shared {
             identity,
             name,
             machine_id,
+            incarnation: new_incarnation(),
             git,
             protocol: AtomicI64::new(1),
             vault: Mutex::default(),

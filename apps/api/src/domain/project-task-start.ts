@@ -172,7 +172,7 @@ export async function projectWorkerLoad(db: Db, projectId: string): Promise<Proj
       `select count(*)::int as n
          from runs r join workstreams w on w.id = r.workstream_id
         where w.project_id = $1
-          and r.status in ('queued','leased','running','pending_approval')`,
+          and r.status in ('queued','leased','running','recovering','pending_approval')`,
       [projectId],
     ),
     db.one<Row>(

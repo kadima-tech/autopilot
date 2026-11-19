@@ -264,6 +264,8 @@ pub enum RunStatus {
     Cancelled,
     Stalled,
     Paused,
+    /// An interruption was recorded and the same run will be leased again.
+    Recovering,
 }
 
 #[contract]

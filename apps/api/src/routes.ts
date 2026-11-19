@@ -91,7 +91,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
 
   const countActiveRuns = async () => {
     const row = await db.one<Row>(
-      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running')`,
+      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running','recovering')`,
     );
     return Number(row?.n ?? 0);
   };
@@ -1551,6 +1551,52 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/debug/leases", async () => {
     const rows = await db.rows<Row>(`select * from leases order by created_at desc limit 50`);
     return rows.map((r) => ({ ...r, expires_at: toIso(r.expires_at), created_at: toIso(r.created_at) }));
+  });
+
+  /**
+   * One run with its recovery checkpoint and event log. This is the evidence a
+   * restart or a lost lease left behind: the interruption and the resume are
+   * rows on the same run, in order, each with its own timestamp.
+   */
+  app.get("/api/debug/runs/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const run = await db.one<Row>(`select * from runs where id = $1`, [req.params.id]);
+    if (!run) return reply.code(404).send({ ok: false, error: "Unknown run" });
+    const checkpoint = await db.one<Row>(`select * from run_checkpoints where run_id = $1`, [req.params.id]);
+    const events = await db.rows<Row>(
+      `select seq, type, payload, actor_id as "actorId", created_at as "createdAt"
+         from events where run_id = $1 order by seq asc`,
+      [req.params.id],
+    );
+    const worktrees = await db.rows<Row>(
+      `select id, path, branch, base_ref, status, created_at as "createdAt" from worktrees where run_id = $1 order by created_at asc`,
+      [req.params.id],
+    );
+    const workstream = await db.one<Row>(
+      `select w.id, w.pr_url, w.pr_number, w.pr_provider,
+              (select count(*)::int from runs x where x.workstream_id = w.id) as run_count,
+              (select count(*)::int from runs x where x.task_id = $2) as task_run_count
+         from workstreams w where w.id = $1`,
+      [run.workstream_id, run.task_id],
+    );
+    return {
+      run: { ...run, started_at: toIso(run.started_at), finished_at: toIso(run.finished_at), created_at: toIso(run.created_at) },
+      worktrees: worktrees.map((row) => ({ ...row, createdAt: toIso(row.createdAt) })),
+      workstream: workstream
+        ? {
+            ...workstream,
+            pr_url: workstream.pr_url ?? null,
+          }
+        : null,
+      checkpoint: checkpoint
+        ? {
+            ...checkpoint,
+            last_interrupted_at: toIso(checkpoint.last_interrupted_at),
+            last_resumed_at: toIso(checkpoint.last_resumed_at),
+            updated_at: toIso(checkpoint.updated_at),
+          }
+        : null,
+      events: events.map((event) => ({ ...event, seq: Number(event.seq), createdAt: toIso(event.createdAt) })),
+    };
   });
 
   /**

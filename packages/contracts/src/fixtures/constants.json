@@ -981,6 +981,14 @@
     "run.stalled": {
       "reason": 8000
     },
+    "run.interrupted": {
+      "reason": 8000,
+      "safePoint": 8000
+    },
+    "run.resumed": {
+      "reason": 8000,
+      "safePoint": 8000
+    },
     "run.paused": {
       "reason": 8000
     },

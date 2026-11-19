@@ -120,11 +120,12 @@ async function main() {
   commands.attachHub(hub);
   const chat = createChatEngine({ db, store, commands, planning, design, runtime: hub, supervisor });
 
-  // No worker can survive a platform restart: every lease was in memory. Close
-  // out turns the previous process left open before anything reads the snapshot.
+  // A restart forgets the in-memory leases. Rebuild them so the same worker
+  // process can adopt its runs, and record the interruption on each run before
+  // anything reads the snapshot.
   stage("reconcile in-flight runs");
   const recovered = await hub.recover("the platform restarted while this run was in flight");
-  if (recovered.workstream) console.log(`[api] closed ${recovered.workstream} orphaned run(s) from a previous process`);
+  if (recovered.workstream) console.log(`[api] marked ${recovered.workstream} in-flight run(s) for recovery after a restart`);
   await db.rows(`update runtimes set status = 'offline'`);
 
   stage("seed");

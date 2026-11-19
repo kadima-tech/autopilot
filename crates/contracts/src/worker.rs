@@ -83,6 +83,13 @@ pub struct WorkerHello {
     pub public_key: Option<String>,
     #[contract(optional)]
     pub fingerprint: Option<String>,
+    /// A new id for every worker process, so a restarted process is not
+    /// mistaken for the one that still owns its runs.
+    #[contract(optional)]
+    pub incarnation: Option<String>,
+    /// Run ids this process is actually executing.
+    #[contract(optional)]
+    pub active_runs: Option<Vec<String>>,
     pub capabilities: WorkerCapabilities,
 }
 

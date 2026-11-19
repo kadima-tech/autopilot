@@ -140,6 +140,8 @@ interface SocketEntry {
   /** It advertised `capabilities.forgeWorkspace`: it can be leased a branch that lives on the forge. */
   forgeWorkspace: boolean;
   protocol: number;
+  /** The worker process behind this socket; a restart gets a new id. */
+  incarnation: string | null;
   /** Only an approved device key is admitted to lease dispatch. */
   approved: boolean;
 }
@@ -232,6 +234,11 @@ export class WorkerHub {
   /** Let a workstream run's lease lapse on the next pass (tests). */
   expireLeaseNow(runId: string) {
     this.workstream.expireNow(runId);
+  }
+
+  /** Forget in-memory leases, as a fresh API process starts (tests). */
+  forgetLeases() {
+    this.workstream.forgetLeases();
   }
 
   /**
@@ -563,6 +570,12 @@ export class WorkerHub {
             transports: advertisedTransports(msg.capabilities as Record<string, unknown>),
             forgeWorkspace: msg.capabilities?.forgeWorkspace === true,
             protocol,
+            incarnation:
+              typeof msg.incarnation === "string" && msg.incarnation.trim()
+                ? msg.incarnation.trim().slice(0, 64)
+                : existing?.ws === ws
+                  ? (existing?.incarnation ?? null)
+                  : null,
             approved: identity.approved,
           });
           if (protocol < WORKER_PROTOCOL_VERSION && existing?.protocol !== protocol) {
@@ -589,8 +602,16 @@ export class WorkerHub {
 
           let adopted = 0;
           if (identity.approved) {
-            for (const source of this.sources) adopted += (await source.adopt?.(msg.runtimeId)) ?? 0;
+            const incarnation = this.sockets.get(msg.runtimeId)?.incarnation ?? null;
+            const activeRuns = Array.isArray(msg.activeRuns) ? msg.activeRuns.filter((runId): runId is string => typeof runId === "string") : null;
+            for (const source of this.sources) adopted += (await source.adopt?.(msg.runtimeId, incarnation, activeRuns)) ?? 0;
           }
+          // Adoption can release a lease it must not take (a restarted process,
+          // or a run the worker finished while disconnected). The slot count is
+          // derived from the live leases, not carried over from the old socket,
+          // or the replacement worker would look busy forever.
+          const live = this.sockets.get(msg.runtimeId);
+          if (live) live.active = this.sources.reduce((total, source) => total + source.activeForRuntime(msg.runtimeId), 0);
           if (adopted > 0) {
             console.warn(`[api] worker ${msg.runtimeId} re-adopted ${adopted} in-flight run(s)`);
           }
@@ -1085,7 +1106,7 @@ export class WorkerHub {
           (source, err) => {
             console.warn(`[api] could not lease a ${source.surface} turn: ${err instanceof Error ? err.message : String(err)}`);
           },
-          { transport, forgeWorkspace: slot.entry.forgeWorkspace, fleet },
+          { transport, forgeWorkspace: slot.entry.forgeWorkspace, fleet, incarnation: slot.entry.incarnation ?? undefined },
         );
         if (!claim) {
           slot.drained = true;

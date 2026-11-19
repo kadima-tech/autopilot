@@ -50,6 +50,10 @@ interface ConnectOptions {
   publicKey?: string | null;
   fingerprint?: string | null;
   legacyUnclaimed?: boolean;
+  /** The worker process id it registers; a different value means a restarted process. */
+  incarnation?: string;
+  /** Run ids the worker says it is still executing. */
+  activeRuns?: string[];
   /** Do not pre-insert a runtime row (a genuinely unknown device). */
   unknown?: boolean;
 }
@@ -192,6 +196,8 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise
         os: "linux",
         arch: "x64",
         ...(identity ? { publicKey: identity.publicKey, fingerprint: identity.fingerprint } : {}),
+        ...(options.incarnation ? { incarnation: options.incarnation } : {}),
+        ...(options.activeRuns ? { activeRuns: options.activeRuns } : {}),
         capabilities: {
           adapters: ["scripted", "codex", "claude"],
           models: [],
@@ -321,14 +327,12 @@ test("a re-leased run fences out the worker holding the previous epoch", async (
 
   expireInMemory(f.hub, "run_1");
   f.hub.wake();
-  await until(async () => (await runStatus(f.db, "run_1")) === "stalled");
-
-  await f.db.rows(`update runs set status = 'queued' where id = 'run_1'`);
-  f.hub.wake();
   const second = await zombie.next(isLease);
+  await until(async () => (await eventTypes(f.db, "run_1")).includes("run.interrupted"));
   assert.equal(second.runId, "run_1");
   assert.equal(second.epoch, first.epoch + 1);
   assert.notEqual(second.leaseId, first.leaseId);
+  assert.equal(await runStatus(f.db, "run_1"), "leased");
 
   zombie.send({
     type: "complete",
@@ -344,7 +348,7 @@ test("a re-leased run fences out the worker holding the previous epoch", async (
   assert.equal(await runStatus(f.db, "run_1"), "leased");
 });
 
-test("an expired lease marks the run stalled and records why", async (t) => {
+test("an expired lease is recorded, reclaimed by the same run, and resumed", async (t) => {
   const f = await fixture(t);
   await queueRun(f.db, "run_1");
   const worker = await f.connect("rt_a");
@@ -352,26 +356,35 @@ test("an expired lease marks the run stalled and records why", async (t) => {
 
   expireInMemory(f.hub, "run_1");
   f.hub.wake();
-  await until(async () => (await runStatus(f.db, "run_1")) === "stalled");
+  const resumed = await worker.next(isLease);
+  await until(async () => (await eventTypes(f.db, "run_1")).includes("run.resumed"));
 
   const row = await f.db.one<{ status: string }>(`select status from leases where id = $1`, [lease.leaseId]);
   assert.equal(row?.status, "expired");
-  const stalled = await f.db.one<{ payload: { reason: string } }>(
-    `select payload from events where run_id = 'run_1' and type = 'run.stalled'`,
+  const interrupted = await f.db.one<{ payload: { reason: string; recoverable: boolean; safePoint: string } }>(
+    `select payload from events where run_id = 'run_1' and type = 'run.interrupted'`,
   );
-  assert.match(stalled?.payload.reason ?? "", /lease expired/);
+  assert.match(interrupted?.payload.reason ?? "", /lease expired/);
+  assert.equal(interrupted?.payload.recoverable, true);
+  assert.ok((interrupted?.payload.safePoint ?? "").length > 0);
+
+  // The same run is leased again, on a new epoch; no second run or branch.
+  assert.equal(resumed.runId, "run_1");
+  assert.equal(resumed.epoch, lease.epoch + 1);
+  await until(async () => (await eventTypes(f.db, "run_1")).includes("run.resumed"));
+  const resumedEvent = await f.db.one<{ payload: { epoch: number; recovery: number }; created_at: string }>(
+    `select payload, created_at from events where run_id = 'run_1' and type = 'run.resumed'`,
+  );
+  assert.equal(resumedEvent?.payload.epoch, lease.epoch + 1);
+  assert.equal(resumedEvent?.payload.recovery, 1);
+  assert.ok(resumedEvent?.created_at);
 
   // A heartbeat for the expired lease no longer renews anything.
   worker.send({ type: "heartbeat", runId: "run_1", leaseId: lease.leaseId, epoch: lease.epoch });
-  worker.send({
-    type: "event",
-    runId: "run_1",
-    leaseId: lease.leaseId,
-    epoch: lease.epoch,
-    event: { type: "run.progress", payload: { message: "too late" } },
-  });
   await worker.next(isError);
-  assert.equal(await runStatus(f.db, "run_1"), "stalled");
+  const checkpoint = await f.db.one<Record<string, any>>(`select * from run_checkpoints where run_id = 'run_1'`);
+  assert.equal(checkpoint?.interruptions, 1);
+  assert.equal(checkpoint?.recoveries, 1);
 });
 
 test("two workers cannot both hold the lease for one run", async (t) => {
@@ -410,7 +423,7 @@ test("runs on one workstream are leased one at a time", async (t) => {
   assert.equal(second.runId, "run_2");
 });
 
-test("orphan reconciliation stalls every leased or running run and leaves the rest alone", async (t) => {
+test("orphan reconciliation records an interruption and keeps the run adoptable, leaving the rest alone", async (t) => {
   const f = await fixture(t);
   for (const id of ["run_leased", "run_running", "run_queued", "run_done"]) await queueRun(f.db, id);
   await f.db.rows(`update runs set status = 'leased' where id = 'run_leased'`);
@@ -426,25 +439,154 @@ test("orphan reconciliation stalls every leased or running run and leaves the re
 
   assert.equal(count, 2);
   for (const id of ["run_leased", "run_running"]) {
-    const run = await f.db.one<{ status: string; error: string; finished_at: unknown }>(
+    const run = await f.db.one<{ status: string; error: string | null; finished_at: unknown }>(
       `select status, error, finished_at from runs where id = $1`,
       [id],
     );
-    assert.equal(run?.status, "stalled");
-    assert.equal(run?.error, "control plane restarted");
-    assert.ok(run?.finished_at);
-    assert.deepEqual(await eventTypes(f.db, id), ["run.stalled"]);
+    // The run stays leased so the same worker process can adopt it; only the
+    // event log and checkpoint say it was interrupted.
+    assert.ok(run?.status === "leased" || run?.status === "running");
+    assert.equal(run?.error, null);
+    assert.equal(run?.finished_at, null);
+    assert.deepEqual(await eventTypes(f.db, id), ["run.interrupted"]);
+    const checkpoint = await f.db.one<Record<string, any>>(`select * from run_checkpoints where run_id = $1`, [id]);
+    assert.equal(checkpoint?.interruptions, 1);
+    assert.ok(checkpoint?.last_interrupted_at);
   }
   const leases = await f.db.rows<{ status: string }>(`select status from leases order by id`);
   assert.deepEqual(
     leases.map((lease) => lease.status),
-    ["expired", "expired"],
+    ["active", "active"],
   );
   assert.equal(await runStatus(f.db, "run_queued"), "queued");
   assert.equal(await runStatus(f.db, "run_done"), "completed");
   assert.deepEqual(await eventTypes(f.db, "run_queued"), []);
 
   assert.equal(await f.hub.reconcileOrphanRuns("again"), 0, "reconciliation is idempotent");
+});
+
+test("a restarted worker process reclaims the run instead of adopting work it cannot run", async (t) => {
+  const f = await fixture(t);
+  await queueRun(f.db, "run_1");
+  const firstWorker = await f.connect("rt_a", { incarnation: "worker-a" });
+  const first = await firstWorker.next(isLease);
+  f.hub.forgetLeases();
+  await f.hub.recover("control plane restarted");
+  assert.equal(await runStatus(f.db, "run_1"), "leased");
+  assert.deepEqual(await eventTypes(f.db, "run_1"), ["run.leased", "run.interrupted"]);
+
+  // Same runtime id, new process: it has no active children, so it must not
+  // adopt the old lease. The same run is requeued and leased to it instead.
+  const secondWorker = await f.connect("rt_a", {
+    incarnation: "worker-b",
+    publicKey: firstWorker.identity!.publicKey,
+    fingerprint: firstWorker.identity!.fingerprint,
+  });
+  const second = await secondWorker.next(isLease);
+  assert.equal(second.runId, "run_1");
+  assert.equal(second.epoch, first.epoch + 1);
+  await until(async () => (await eventTypes(f.db, "run_1")).includes("run.resumed"));
+
+  firstWorker.send({
+    type: "complete",
+    runId: "run_1",
+    leaseId: first.leaseId,
+    epoch: first.epoch,
+    status: "failed",
+    error: "late write from the replaced process",
+  });
+  await firstWorker.next(isError);
+  assert.deepEqual(f.completed, []);
+
+  secondWorker.send({ type: "complete", runId: "run_1", leaseId: second.leaseId, epoch: second.epoch, status: "completed" });
+  await until(async () => f.completed.length === 1);
+  assert.deepEqual(f.completed, [{ runId: "run_1", status: "completed" }]);
+});
+
+
+test("a reconnecting worker that no longer runs the lease reclaims it at once", async (t) => {
+  const f = await fixture(t);
+  await queueRun(f.db, "run_1");
+  const firstWorker = await f.connect("rt_a", { incarnation: "worker-a", activeRuns: ["run_1"] });
+  const first = await firstWorker.next(isLease);
+
+  f.hub.forgetLeases();
+  await f.hub.recover("control plane restarted");
+  assert.equal(await runStatus(f.db, "run_1"), "leased");
+
+  // The same process reconnects, but its harness finished while the control
+  // plane was down: it must not adopt a lease it cannot run.
+  const secondWorker = await f.connect("rt_a", {
+    incarnation: "worker-a",
+    publicKey: firstWorker.identity!.publicKey,
+    fingerprint: firstWorker.identity!.fingerprint,
+    activeRuns: [],
+  });
+  const second = await secondWorker.next(isLease);
+  assert.equal(second.runId, "run_1");
+  assert.equal(second.epoch, first.epoch + 1);
+  await until(async () => (await eventTypes(f.db, "run_1")).includes("run.resumed"));
+});
+
+test("a reconnecting worker process resumes the same lease after an API restart", async (t) => {
+  const f = await fixture(t);
+  await queueRun(f.db, "run_1");
+  const firstWorker = await f.connect("rt_a", { incarnation: "worker-a" });
+  const lease = await firstWorker.next(isLease);
+  const { ws } = await f.open();
+  const reconnected = f.hello(ws, "rt_a", {
+    incarnation: "worker-a",
+    publicKey: firstWorker.identity!.publicKey,
+    fingerprint: firstWorker.identity!.fingerprint,
+  });
+  await reconnected.next(isHelloOk);
+
+  f.hub.forgetLeases();
+  await f.hub.recover("control plane restarted");
+  await until(async () => (await eventTypes(f.db, "run_1")).includes("run.interrupted"));
+  assert.equal(await runStatus(f.db, "run_1"), "leased");
+
+  // The same worker process proves it is still there; a heartbeat resumes the
+  // lease, and no second run or lease was created.
+  const resumedWorker = new FakeWorker(ws);
+  resumedWorker.send({ type: "heartbeat", runId: "run_1", leaseId: lease.leaseId, epoch: lease.epoch });
+  await until(async () => (await eventTypes(f.db, "run_1")).includes("run.resumed"));
+  assert.equal((await f.db.rows(`select id from leases where run_id = 'run_1'`)).length, 1);
+  assert.equal((await f.db.rows(`select id from runs where id = 'run_1'`)).length, 1);
+  const checkpoint = await f.db.one<Record<string, any>>(`select * from run_checkpoints where run_id = 'run_1'`);
+  assert.equal(checkpoint?.interruptions, 1);
+  assert.equal(checkpoint?.recoveries, 0, "a reconnect of the same process spends no recovery");
+
+  resumedWorker.send({ type: "complete", runId: "run_1", leaseId: lease.leaseId, epoch: lease.epoch, status: "completed" });
+  await until(async () => f.completed.length === 1);
+});
+
+test("recovery is bounded and parks the run with one explicit resume action", async (t) => {
+  const f = await fixture(t);
+  await queueRun(f.db, "run_1");
+  const worker = await f.connect("rt_a");
+  const lease = await worker.next(isLease);
+  await f.db.rows(`update run_checkpoints set recoveries = 3 where run_id = 'run_1'`);
+
+  expireInMemory(f.hub, "run_1");
+  f.hub.wake();
+  await until(async () => (await runStatus(f.db, "run_1")) === "stalled");
+
+  const stalled = await f.db.one<{ payload: { reason: string } }>(
+    `select payload from events where run_id = 'run_1' and type = 'run.stalled'`,
+  );
+  assert.match(stalled?.payload.reason ?? "", /Parked after 3 automatic recovery attempts/);
+  assert.match(stalled?.payload.reason ?? "", /Resume this run/);
+  const checkpoint = await f.db.one<Record<string, any>>(`select * from run_checkpoints where run_id = 'run_1'`);
+  assert.ok(checkpoint?.parked_reason);
+  assert.equal(checkpoint?.recoveries, 3);
+  assert.equal((await f.db.one<{ status: string }>(`select status from leases where id = $1`, [lease.leaseId]))?.status, "expired");
+
+  // No further automatic lease: only a person can resume it.
+  f.hub.wake();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(worker.leases().length, 0);
+  assert.equal(await runStatus(f.db, "run_1"), "stalled");
 });
 
 /* ------------------------------------------------------------------ */
@@ -582,13 +724,18 @@ for (const surface of ["workstream", "planning", "design"] as Surface[]) {
 
       await turn.expire();
       f.hub.wake();
-      await until(async () => (await turn.status()) === turn.expired);
+      if (surface === "workstream") {
+        await until(async () => (await eventTypes(f.db, turn.runId)).includes("run.interrupted"));
+        assert.equal(await turn.status(), "leased", "the same run was reclaimed");
+      } else {
+        await until(async () => (await turn.status()) === turn.expired);
+      }
 
       worker.send(wire(protocol, surface, "heartbeat", fenceOf(lease)));
       await worker.next(staleErrorFor(turn.runId));
       worker.send(wire(protocol, surface, "complete", { ...fenceOf(lease), status: "completed", summary: "too late" }));
       await worker.next(staleErrorFor(turn.runId));
-      assert.equal(await turn.status(), turn.expired);
+      assert.equal(await turn.status(), surface === "workstream" ? "leased" : turn.expired);
     });
   }
 
