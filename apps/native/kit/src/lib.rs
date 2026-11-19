@@ -7,6 +7,7 @@
 pub mod cards;
 pub mod ci_panel;
 pub mod harness_editor;
+pub mod jev_key;
 pub mod nav;
 pub mod new_task;
 pub mod other_tabs;

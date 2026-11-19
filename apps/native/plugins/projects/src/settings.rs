@@ -118,12 +118,28 @@ impl ProjectsScreen {
                 DetailTab::Harnesses => self.harnesses_tab(project, window, cx),
                 DetailTab::Integrations => self.integrations_tab(project, window, cx),
                 DetailTab::Agents => self.agents_tab(project, cx),
+                DetailTab::Vault => self.vault_tab(project, cx),
                 DetailTab::Rules => rules_tab(project),
                 DetailTab::Skills => skills_tab(),
                 // Not settings: the area strip shows them.
                 DetailTab::Overview | DetailTab::Design => div().into_any_element(),
             },
         }
+    }
+
+    /// The Vault page for `project`, created once per opened project.
+    fn vault_tab(&mut self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+        if let Some((id, page)) = &self.vault {
+            if *id == project.id {
+                let (page, project) = (page.clone(), project.clone());
+                page.update(cx, |page, cx| page.set_project(project, cx));
+                return page.into_any_element();
+            }
+        }
+        let (client, owned) = (self.client.clone(), project.clone());
+        let page = cx.new(|cx| super::vault::VaultPage::new(client, owned, cx));
+        self.vault = Some((project.id.clone(), page.clone()));
+        page.into_any_element()
     }
 
     /// The project's own details and its place in the list. Name,

@@ -39,8 +39,24 @@ COPY skills skills
 
 # The Rust worker (apps/worker). The image has no native app, so the
 # workspace is narrowed to the crates the worker builds from.
-FROM rust:1-bookworm AS worker-build
+#
+# It is compiled on the build machine's own processor for the image's
+# processor: rustc under emulation takes most of an hour for arm64.
+FROM --platform=$BUILDPLATFORM rust:1-bookworm AS worker-build
+ARG TARGETARCH
 WORKDIR /src
+RUN case "$TARGETARCH" in \
+      arm64) triple=aarch64-unknown-linux-gnu; gcc=aarch64-linux-gnu; libc=arm64 ;; \
+      amd64) triple=x86_64-unknown-linux-gnu; gcc=x86_64-linux-gnu; libc=amd64 ;; \
+      *) echo "no Rust target for $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && printf 'triple=%s\ngcc=%s\n' "$triple" "$gcc" > /rust-target.env \
+ && rustup target add "$triple" \
+ && if [ "$(rustc -vV | sed -n 's/^host: //p')" != "$triple" ]; then \
+      apt-get update \
+   && apt-get install -y --no-install-recommends "gcc-$(echo "$gcc" | tr _ -)" "libc6-dev-$libc-cross" \
+   && rm -rf /var/lib/apt/lists/*; \
+    fi
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 COPY apps/worker apps/worker
@@ -48,9 +64,14 @@ COPY plugins plugins
 COPY packages/contracts/src packages/contracts/src
 RUN sed -i '/"apps\/native\//d' Cargo.toml
 RUN --mount=type=cache,id=autopilot-cargo-registry,target=/usr/local/cargo/registry \
-    --mount=type=cache,id=autopilot-cargo-target,target=/src/target \
-    cargo build --release -p autopilot-worker \
- && cp target/release/autopilot-worker /usr/local/bin/autopilot-worker
+    --mount=type=cache,id=autopilot-cargo-target-${TARGETARCH},target=/src/target \
+    . /rust-target.env \
+ && if command -v "$gcc-gcc" >/dev/null; then \
+      env=$(echo "$triple" | tr 'a-z-' 'A-Z_') \
+   && export "CARGO_TARGET_${env}_LINKER=$gcc-gcc" "CC_$(echo "$triple" | tr - _)=$gcc-gcc"; \
+    fi \
+ && cargo build --release -p autopilot-worker --target "$triple" \
+ && cp "target/$triple/release/autopilot-worker" /usr/local/bin/autopilot-worker
 
 # OS packages and the entrypoint: independent of the source, so a code change
 # never rebuilds them.

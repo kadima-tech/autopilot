@@ -1,3 +1,9 @@
+import {
+  sealForgeGitAccess,
+  splitGitConfigEnv,
+  type RepositoryOwnersView,
+  type SealedBoxEnvelope,
+} from "@autopilot/contracts";
 import { local } from "./local";
 import { remoteHost, type ProviderStatus, type RepoProvider } from "./types";
 
@@ -75,4 +81,31 @@ export async function forgeGitEnv(remoteUrl: string | null): Promise<NodeJS.Proc
 /** The registered providers that report CI, in registration order. */
 export function ciProviders(): RepoProvider[] {
   return registry().filter((provider) => provider.ci);
+}
+
+/**
+ * The forge's git credential for `remoteUrl`, sealed to one approved public
+ * key so it never crosses a connection in the clear. Null without a key or a
+ * credential.
+ */
+export async function sealedForgeAccess(remoteUrl: string, publicKey: string | null): Promise<SealedBoxEnvelope | null> {
+  const access = splitGitConfigEnv(await forgeGitEnv(remoteUrl).catch(() => ({})));
+  const hasCredential = Object.keys(access.env).length > 0 || access.config.length > 0;
+  return hasCredential && publicKey ? sealForgeGitAccess(access, publicKey).catch(() => null) : null;
+}
+
+/** Every forge that can create a repository, with the owners its connected account can create one under. */
+export async function repositoryOwners(): Promise<RepositoryOwnersView> {
+  const creating = forges.filter((forge) => forge.repositories?.owners);
+  return {
+    forges: await Promise.all(
+      creating.map(async (forge) => {
+        try {
+          return { forge: forge.id, label: forge.label, owners: await forge.repositories!.owners!(), error: null };
+        } catch (err) {
+          return { forge: forge.id, label: forge.label, owners: [], error: err instanceof Error ? err.message : String(err) };
+        }
+      }),
+    ),
+  };
 }

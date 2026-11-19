@@ -13,6 +13,10 @@ use crate::harness_credentials::{
     VaultDeviceView, VaultRecipient, VaultRotationView, VaultSettingsView, VaultView,
 };
 use crate::routing;
+pub use autopilot_contracts::project_vault::{
+    ProjectVaultFileView, ProjectVaultView, RepositoryLocalSource, RepositoryOwnersForge,
+    RepositoryOwnersView,
+};
 use crate::runtime_identity::RuntimeApprovalState;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -119,7 +123,7 @@ pub struct ProjectRouting {
 pub struct JevRouting {
     #[serde(deserialize_with = "de::flag")]
     pub configured: bool,
-    /// `project`, `environment` or absent.
+    /// `project`, `install`, `environment` or absent.
     #[serde(deserialize_with = "de::opt_string")]
     pub source: Option<String>,
     #[serde(deserialize_with = "de::string")]
@@ -150,6 +154,28 @@ pub struct Repository {
     pub workstream_count: i64,
     #[serde(deserialize_with = "de::number")]
     pub active_workstreams: i64,
+    /// The computers this repository is checked out on.
+    pub local_sources: Vec<RepositoryLocalSource>,
+}
+
+/// What `forge.repository.create` answers.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreatedRepository {
+    pub repository: CreatedRepositoryRef,
+    /// The forge's git credential, sealed to this device's key; `None` when
+    /// the device is not approved or the forge has no credential to hand out.
+    #[serde(default)]
+    pub access: Option<crate::harness_credentials::SealedBoxEnvelope>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedRepositoryRef {
+    pub full_name: String,
+    pub name: String,
+    pub remote_url: String,
+    #[serde(default)]
+    pub default_branch: Option<String>,
 }
 
 /// A tracker connection on a project (`ProjectIntegrationView`).
@@ -1105,6 +1131,14 @@ pub fn command_outcome(
 }
 
 /// `POST /api/commands` read through [`command_outcome`].
+/// `AppSettings.jev`; a control plane from before it reports no key.
+fn read_install_jev(settings: &Value) -> crate::voice::InstallJevView {
+    settings
+        .get("jev")
+        .and_then(|jev| serde_json::from_value(jev.clone()).ok())
+        .unwrap_or(crate::voice::InstallJevView { configured: false, source: None })
+}
+
 pub fn run_command(
     client: &ApiClient,
     kind: &str,
@@ -1400,9 +1434,28 @@ impl ApiClient {
         request_key: &str,
         origin: crate::voice::Origin,
         about: Option<&crate::voice::VoiceTarget>,
+        view: Option<&crate::voice::VoiceView>,
     ) -> ApiResult<Value> {
-        let body = crate::voice::target::message_body(text, request_key, origin, about);
+        let body = crate::voice::target::message_body(text, request_key, origin, about, view);
         self.send_json("POST", "/api/voice/messages", body)
+    }
+
+    /// Whether an install-wide Jev key is available (`GET /api/settings`); never the key.
+    pub fn install_jev(&self) -> ApiResult<crate::voice::InstallJevView> {
+        let settings: Value = self.get_json("/api/settings")?;
+        Ok(read_install_jev(&settings))
+    }
+
+    /// Save the install-wide Jev key, or revoke it with `None`. Write-only:
+    /// the answer says whether a key now exists.
+    pub fn save_install_jev_key(&self, key: Option<&str>) -> Result<crate::voice::InstallJevView, String> {
+        let saved = run_command(
+            self,
+            "app.settings.update",
+            serde_json::json!({ "jevApiKey": key }),
+            "Could not save the Jev key.",
+        )?;
+        Ok(read_install_jev(saved.as_ref().and_then(|result| result.get("settings")).unwrap_or(&Value::Null)))
     }
 
     /// `POST /api/voice/stop`: stop the voice agent's running turn.
@@ -1677,6 +1730,42 @@ impl ApiClient {
         self.get_json("/api/vault/rotation")
     }
 
+    /// A project's vault page: stored files (never ciphertext) and known checkouts.
+    pub fn project_vault(&self, project_id: &str) -> ApiResult<ProjectVaultView> {
+        #[derive(Deserialize)]
+        struct Body {
+            vault: ProjectVaultView,
+        }
+        self.get_json::<Body>(&format!("/api/projects/{}/vault", encode(project_id)))
+            .map(|body| body.vault)
+    }
+
+    /// The forges that can create a repository, and under which owners.
+    pub fn repository_owners(&self) -> ApiResult<RepositoryOwnersView> {
+        self.get_json("/api/forges/repository-owners")
+    }
+
+    /// Create an empty private repository; the answer carries the forge's git
+    /// credential sealed to `device_id`'s key when that device is approved.
+    pub fn create_forge_repository(
+        &self,
+        forge: &str,
+        owner: Option<&str>,
+        name: &str,
+        device_id: Option<&str>,
+    ) -> Result<CreatedRepository, String> {
+        let mut payload = serde_json::json!({ "forge": forge, "name": name });
+        if let Some(owner) = owner {
+            payload["owner"] = serde_json::json!(owner);
+        }
+        if let Some(device_id) = device_id {
+            payload["deviceId"] = serde_json::json!(device_id);
+        }
+        let result = run_command(self, "forge.repository.create", payload, "Could not create the repository.")?;
+        serde_json::from_value(result.unwrap_or_default())
+            .map_err(|_| "The control plane created the repository but answered in a shape this app does not read.".to_owned())
+    }
+
     /// The broker's Settings read: accounts, readiness and public key.
     pub fn broker_settings(&self) -> ApiResult<BrokerSettingsView> {
         self.get_json("/api/broker/settings")
@@ -1811,6 +1900,7 @@ impl ApiClient {
         recipients: &[VaultRecipient],
         credentials: &[RotatedCredential],
         broker_accounts: &[RotatedCredential],
+        project_files: &[RotatedCredential],
     ) -> ApiResult<VaultView> {
         #[derive(Deserialize)]
         struct Body {
@@ -1823,6 +1913,7 @@ impl ApiClient {
                 "recipients": recipients,
                 "credentials": credentials,
                 "brokerAccounts": broker_accounts,
+                "projectFiles": project_files,
             }),
         )
         .map(|body| body.vault)

@@ -4,7 +4,7 @@ import { composePrompt } from "./prompt-parts";
 import { VOICE_TARGET_REQUIRED, VoiceMessage, VoiceTargetKind, VoiceTargetSchema } from "./voice";
 import { leaseChat } from "./worker-protocol";
 
-const IDS = { projectId: "proj_1", taskId: "ptask_1", workstreamId: "ws_1", conversationId: "pconv_1", actionId: "pact_1", approvalId: "apv_1" };
+const IDS = { projectId: "proj_1", taskId: "ptask_1", workstreamId: "ws_1", conversationId: "pconv_1", actionId: "pact_1", approvalId: "apv_1", section: "voice" };
 
 test("every target kind needs exactly its own ids", () => {
   for (const kind of VoiceTargetKind.options) {
@@ -21,6 +21,10 @@ test("every target kind needs exactly its own ids", () => {
   }
   assert.deepEqual(VOICE_TARGET_REQUIRED.settings, []);
   assert.deepEqual(VOICE_TARGET_REQUIRED["needs-you"], []);
+  assert.deepEqual(VOICE_TARGET_REQUIRED["head-of-product"], []);
+  assert.deepEqual(VoiceTargetSchema.parse({ kind: "notes", projectId: "proj_1" }), { kind: "notes", projectId: "proj_1" });
+  assert.deepEqual(VoiceTargetSchema.parse({ kind: "settings-section", section: "voice" }), { kind: "settings-section", section: "voice" });
+  assert.equal(VoiceTargetSchema.safeParse({ kind: "settings-section", section: "" }).success, false);
   assert.equal(VoiceTargetSchema.safeParse({ kind: "inbox" }).success, false);
   assert.equal(VoiceTargetSchema.safeParse({ kind: "project", projectId: "" }).success, false);
 });
@@ -31,6 +35,10 @@ test("a voice message is text with a request key, optionally raised by the syste
   assert.deepEqual(VoiceMessage.parse(notice), notice);
   assert.equal(VoiceMessage.safeParse({ text: " ", requestKey: "k" }).success, false);
   assert.equal(VoiceMessage.safeParse({ text: "Hi", requestKey: "k", origin: "agent" }).success, false);
+  const viewed = { text: "Open this ticket", requestKey: "k3", view: { screen: "planning", projectId: "proj_1", taskId: "ptask_1", tab: "board", conversationId: "pconv_1" } };
+  assert.deepEqual(VoiceMessage.parse(viewed), viewed);
+  assert.deepEqual(VoiceMessage.parse({ ...viewed, view: { screen: "engineering", workstreamId: "ws_1" } }).view, { screen: "engineering", workstreamId: "ws_1" });
+  assert.equal(VoiceMessage.safeParse({ ...viewed, view: { projectId: "proj_1" } }).success, false, "a view names its screen");
   const bad = VoiceMessage.safeParse({ text: "Hi", requestKey: "k", about: { kind: "approval", workstreamId: "ws_1" } });
   assert.deepEqual(bad.error!.issues.map((issue) => issue.path), [["about", "approvalId"]]);
 });
@@ -39,7 +47,8 @@ test("the voice lease swaps the supervisor's role for the voice role and lists i
   const grants = [{ id: "voice.status", url: "http://cp/api/voice/tools/status", usage: "Read the portfolio: {}" }];
   const chat = leaseChat("supervisor", { voice: true, toolGrants: grants });
   assert.deepEqual(chat.promptParts, ["role.voice"]);
-  assert.equal(chat.contextFile?.file, "voice-context.txt");
+  assert.equal(chat.contextFile, undefined, "the context is inline in the objective");
+  assert.equal(leaseChat("supervisor", {}).contextFile?.file, "portfolio-context.txt");
   assert.deepEqual(leaseChat("supervisor", {}).promptParts, ["role.supervisor"]);
   assert.deepEqual(leaseChat("planning", { voice: true }).promptParts, ["role.pm", "tool.planning.pm"]);
   const prompt = composePrompt(chat.promptParts, { task: { title: "Voice", objective: "Answer" }, pluginTools: grants });

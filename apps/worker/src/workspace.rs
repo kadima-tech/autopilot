@@ -22,7 +22,7 @@ use autopilot_contracts::tools::LeaseToolGrant;
 use autopilot_contracts::worker::AgentToolAccess;
 use autopilot_contracts::worker_protocol::{LeaseGit, LeaseGitForge, LeaseGitForgeWorkspace, LeaseGitMirror, WorkspaceDiffStat, MAX_REPORTED_CHANGED_PATHS};
 use autopilot_worker_kit::command::CommandError;
-use autopilot_worker_kit::git::{commit_worktree_changes, git, git_with_env, normalize, resolve};
+use autopilot_worker_kit::git::{commit_worktree_changes, exclude_from_commits, git, git_with_env, normalize, resolve, AUTOPILOT_SCRATCH_PATTERN};
 use autopilot_worker_kit::homes::remove_path;
 
 #[derive(Clone)]
@@ -181,6 +181,8 @@ pub struct PreparedGitWorktree {
     /// Forge lease: the branch's head on the forge when it was fetched, which
     /// the push must still find there; `None` when the forge had no such branch.
     pub forge_head: Option<String>,
+    /// Where the fetched base branch is in the cache.
+    pub base_ref: String,
 }
 
 fn short(sha: &str) -> &str {
@@ -211,14 +213,51 @@ async fn ensure_repo_cache(repo: &Path, origin_url: &str, origin_refspec: &str) 
     git(repo, &["config", "--file", &worktree_config, "core.bare", "true"]).await?;
     let shared_config = repo.join("config").display().to_string();
     let _ = git(repo, &["config", "--file", &shared_config, "--unset-all", "core.bare"]).await;
-    let exclude = repo.join("info").join("exclude");
-    let excluded = tokio::fs::read_to_string(&exclude).await.unwrap_or_default();
-    if !excluded.split('\n').any(|line| line == ".autopilot/") {
-        tokio::fs::create_dir_all(repo.join("info")).await?;
-        let lead = if !excluded.is_empty() && !excluded.ends_with('\n') { "\n" } else { "" };
-        tokio::fs::write(&exclude, format!("{excluded}{lead}.autopilot/\n")).await?;
+    exclude_from_commits(repo, &[AUTOPILOT_SCRATCH_PATTERN.to_owned()]).await
+}
+
+/// Copy what a checkout of the same repository on this computer already has
+/// into the cache, so the forge fetch that follows only downloads the rest.
+///
+/// Only a cache that lacks the base is seeded. The checkout is a hint: it is
+/// never pushed to, its refs never become the base or the branch, and one
+/// that is missing or unusable is reported and skipped. Returns whether refs
+/// were fetched, for [`drop_seed_refs`].
+async fn seed_from_local_checkout(repo: &Path, seed: Option<&str>, base_branch: &str, on_progress: &(dyn Fn(&str) + Sync)) -> bool {
+    let Some(seed) = seed.filter(|seed| !seed.trim().is_empty()) else { return false };
+    if git(repo, &["rev-parse", "-q", "--verify", &format!("refs/remotes/origin/{base_branch}^{{commit}}")]).await.is_ok() {
+        return false;
     }
-    Ok(())
+    let skipped = |reason: &str| on_progress(&format!("Could not start from the checkout at {seed} ({reason}); downloading the whole repository instead"));
+    let path = Path::new(seed);
+    if !path.is_absolute() || !path.is_dir() {
+        skipped("it is not there any more");
+        return false;
+    }
+    if !is_repository(path).await {
+        skipped("it is not a git repository");
+        return false;
+    }
+    on_progress(&format!("Copying what the checkout at {seed} already has, so less is downloaded"));
+    match git_with_env(repo, &[("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned())], &["fetch", "--quiet", "--no-tags", seed, "+refs/heads/*:refs/seed/*"]).await {
+        Ok(_) => true,
+        Err(err) => {
+            skipped(&git_failure(&err));
+            true
+        }
+    }
+}
+
+/// Drop the refs a seed left: its objects stay for the fetch that just used
+/// them, but a local-only branch of someone's checkout must not stay a ref here.
+async fn drop_seed_refs(repo: &Path) {
+    let Ok(refs) = git(repo, &["for-each-ref", "--format=delete %(refname)", "refs/seed"]).await else { return };
+    if refs.is_empty() {
+        return;
+    }
+    let stdin = format!("{refs}\n");
+    let options = autopilot_worker_kit::command::CommandOptions { cwd: Some(repo), stdin: Some(stdin.as_bytes()), ..Default::default() };
+    let _ = autopilot_worker_kit::command::run("git", &["update-ref", "--stdin"], options).await;
 }
 
 /// Fetch a mirror lease and return the commit its worktree starts at.
@@ -366,17 +405,26 @@ pub async fn prepare_git_worktree(
         on_progress(&format!("Waiting for another run's download of {what} to finish"));
     };
     let guard = repo_lock_with(&repo, &waiting).await;
-    let (mut start, forge_head) = match lease {
+    let (fetched, seeded, base_ref) = match lease {
         LeaseGit::Forge(forge) => {
             // Mapped as a normal clone maps it, so an agent's own `git fetch origin <base>` reads the forge.
             ensure_repo_cache(&repo, &forge.forge.url, "+refs/heads/*:refs/remotes/origin/*").await?;
-            fetch_from_forge(&repo, forge, forge_access, on_progress).await?
+            let seeded = seed_from_local_checkout(&repo, forge.local_seed.as_deref(), &forge.base_branch, on_progress).await;
+            (fetch_from_forge(&repo, forge, forge_access, on_progress).await, seeded, format!("refs/remotes/origin/{}", forge.base_branch))
         }
         LeaseGit::Mirror(mirror) => {
             ensure_repo_cache(&repo, &control_url(&config.control_base, &mirror.url), "+refs/remotes/origin/*:refs/remotes/origin/*").await?;
-            (fetch_from_control_plane(&repo, mirror, base_branch, forge_access, on_forge_fallback, on_progress).await?, None)
+            // Only the forge's base fetch gains from a seed; the control plane serves the workstream's own commits.
+            let from_forge = mirror.forge.is_some() && !base_branch.is_empty() && base_branch != mirror.branch;
+            let seeded = from_forge && seed_from_local_checkout(&repo, mirror.local_seed.as_deref(), base_branch, on_progress).await;
+            let fetched = fetch_from_control_plane(&repo, mirror, base_branch, forge_access, on_forge_fallback, on_progress).await;
+            (fetched.map(|start| (start, None)), seeded, format!("refs/remotes/origin/{base_branch}"))
         }
     };
+    if seeded {
+        drop_seed_refs(&repo).await;
+    }
+    let (mut start, forge_head) = fetched?;
 
     let worktree_str = worktree.display().to_string();
     if !is_repository(&worktree).await {
@@ -408,7 +456,7 @@ pub async fn prepare_git_worktree(
             git(&worktree, &["config", "--worktree", "--replace-all", "http.extraHeader", &auth_header(&mirror.token)]).await?;
         }
     }
-    Ok(PreparedGitWorktree { path: worktree, repo, forge_head })
+    Ok(PreparedGitWorktree { path: worktree, repo, forge_head, base_ref })
 }
 
 /// Remove the worktrees kept for archived workstreams, skipping `busy` ones.
@@ -491,6 +539,11 @@ pub async fn push_git_worktree(
         let _ = commit_worktree_changes(worktree, &autopilot_contracts::js::truncate(subject, 120)).await;
     }
     let head = git(worktree, &["rev-parse", "HEAD"]).await?;
+    let already_there = match lease {
+        LeaseGit::Forge(_) => prepared.forge_head.as_deref(),
+        LeaseGit::Mirror(mirror) => Some(mirror.head_sha.as_str()),
+    };
+    crate::project_files::assert_no_project_files_pushed(worktree, already_there, &prepared.base_ref).await?;
     match lease {
         LeaseGit::Forge(forge) => push_to_forge(prepared, forge, &head, forge_access, conflict_fix).await,
         LeaseGit::Mirror(mirror) => {
@@ -761,5 +814,129 @@ mod tests {
         let report = push_git_worktree(&running, &fix, None, None, true).await.unwrap();
         assert_eq!(report.merges_cleanly, Some(Some(false)));
         assert_eq!(forge_head(&forge).await.unwrap(), head, "a branch that still conflicts is not pushed");
+    }
+
+    fn seeded_lease(url: &str, seed: &Path) -> LeaseGit {
+        serde_json::from_value(serde_json::json!({
+            "mode": "forge", "repoId": "repo_1", "branch": "ws/feature", "baseBranch": "main",
+            "expectedHead": null, "forge": { "url": url, "access": null }, "localSeed": seed.display().to_string()
+        }))
+        .unwrap()
+    }
+
+    /// Prepare `lease` in a fresh data directory and return what was reported.
+    async fn prepare_recording(root: &Path, data: &str, lease: &LeaseGit) -> (PreparedGitWorktree, Vec<String>) {
+        let config = GitTransport { data_dir: root.join(data), control_base: "http://127.0.0.1:1".into() };
+        let said = std::sync::Mutex::new(Vec::new());
+        let record = |message: &str| said.lock().unwrap().push(message.to_owned());
+        let quiet = |_: &str| {};
+        let prepared = prepare_git_worktree(&config, "ws_1", lease, "main", None, &quiet, &record).await.unwrap();
+        (prepared, said.into_inner().unwrap())
+    }
+
+    fn downloaded(said: &[String]) -> bool {
+        said.iter().any(|line| line.starts_with("Preparing to download") || line.starts_with("Downloading") || line.starts_with("Unpacking"))
+    }
+
+    async fn refs(repo: &Path) -> String {
+        git(repo, &["for-each-ref", "--format=%(refname) %(objectname)"]).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_local_checkout_seeds_the_cache_so_the_forge_sends_nothing_and_is_never_written_to() {
+        let root = tempfile::tempdir().unwrap();
+        let (forge, url) = forge(root.path()).await;
+        let main = git(&forge, &["rev-parse", "main"]).await.unwrap();
+
+        // Without a seed the forge sends the repository.
+        let (_, said) = prepare_recording(root.path(), "plain", &forge_lease(&url, None)).await;
+        assert!(downloaded(&said), "{said:?}");
+
+        // A checkout on this computer, with a branch that exists nowhere else.
+        let checkout = root.path().join("checkout");
+        git(root.path(), &["clone", "-q", &url, &checkout.display().to_string()]).await.unwrap();
+        git(&checkout, &["checkout", "-q", "-b", "local-only"]).await.unwrap();
+        commit(&checkout, "private.txt", "mine\n").await;
+        git(&checkout, &["checkout", "-q", "main"]).await.unwrap();
+        let bare = root.path().join("checkout.git");
+        git(root.path(), &["clone", "-q", "--bare", &checkout.display().to_string(), &bare.display().to_string()]).await.unwrap();
+
+        for (data, seed) in [("from-checkout", &checkout), ("from-bare", &bare)] {
+            let before = refs(seed).await;
+            let (prepared, said) = prepare_recording(root.path(), data, &seeded_lease(&url, seed)).await;
+            assert_eq!(said[0], format!("Copying what the checkout at {} already has, so less is downloaded", seed.display()));
+            assert!(!downloaded(&said), "the forge fetch had nothing left to send: {said:?}");
+            assert_eq!(git(&prepared.path, &["rev-parse", "HEAD"]).await.unwrap(), main, "the worktree starts from the forge's base");
+            assert_eq!(git(&prepared.repo, &["for-each-ref", "refs/seed"]).await.unwrap(), "", "the seed's refs do not stay");
+            assert!(git(&prepared.repo, &["rev-parse", "-q", "--verify", "refs/heads/local-only"]).await.is_err());
+
+            commit(&prepared.path, "one.txt", "1\n").await;
+            let lease = seeded_lease(&url, seed);
+            push_git_worktree(&prepared, &lease, None, None, false).await.unwrap();
+            assert_eq!(refs(seed).await, before, "nothing is pushed to the seed");
+
+            // The cache has the base now, so a later lease does not read the checkout again.
+            let config = GitTransport { data_dir: root.path().join(data), control_base: "http://127.0.0.1:1".into() };
+            let said = std::sync::Mutex::new(Vec::new());
+            let record = |message: &str| said.lock().unwrap().push(message.to_owned());
+            let quiet = |_: &str| {};
+            prepare_git_worktree(&config, "ws_1", &lease, "main", None, &quiet, &record).await.unwrap();
+            assert!(!said.into_inner().unwrap().iter().any(|line| line.starts_with("Copying")));
+            git(&forge, &["update-ref", "-d", "refs/heads/ws/feature"]).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_seed_that_is_gone_or_is_not_a_repository_is_said_and_skipped() {
+        let root = tempfile::tempdir().unwrap();
+        let (forge, url) = forge(root.path()).await;
+        let main = git(&forge, &["rev-parse", "main"]).await.unwrap();
+        let folder = root.path().join("just-a-folder");
+        tokio::fs::create_dir_all(&folder).await.unwrap();
+        for (data, seed, reason) in [
+            ("missing", root.path().join("moved-away"), "it is not there any more"),
+            ("relative", PathBuf::from("relative/checkout"), "it is not there any more"),
+            ("folder", folder.clone(), "it is not a git repository"),
+        ] {
+            let (prepared, said) = prepare_recording(root.path(), data, &seeded_lease(&url, &seed)).await;
+            assert_eq!(said[0], format!("Could not start from the checkout at {} ({reason}); downloading the whole repository instead", seed.display()));
+            assert!(downloaded(&said));
+            assert_eq!(git(&prepared.path, &["rev-parse", "HEAD"]).await.unwrap(), main);
+        }
+    }
+
+    #[tokio::test]
+    async fn vault_files_reach_the_checkout_and_never_the_forge() {
+        use crate::project_files::testing::{lease_file, restore};
+        let root = tempfile::tempdir().unwrap();
+        let (forge, url) = forge(root.path()).await;
+        let config = GitTransport { data_dir: root.path().join("data"), control_base: "http://127.0.0.1:1".into() };
+        let quiet = |_: &str| {};
+        let quiet = &quiet as &(dyn Fn(&str) + Sync);
+        let key = autopilot_contracts::harness_credentials::create_vault_key().unwrap();
+        let body = b"API_KEY=sk-live-1234567890\n";
+        let files = [lease_file(&key, ".env", body, 0o600)];
+
+        let lease = forge_lease(&url, None);
+        let prepared = prepare_git_worktree(&config, "ws_1", &lease, "main", None, quiet, quiet).await.unwrap();
+        restore(&prepared.path, &files, &key).await.unwrap();
+        assert_eq!(tokio::fs::read(prepared.path.join(".env")).await.unwrap(), body);
+        tokio::fs::write(prepared.path.join("feature.txt"), "work\n").await.unwrap();
+        commit_worktree_changes(&prepared.path, "Add the feature").await.unwrap().unwrap();
+        let head = push_git_worktree(&prepared, &lease, None, None, false).await.unwrap().head_sha.unwrap();
+        assert_eq!(git(&forge, &["ls-tree", "-r", "--name-only", &head]).await.unwrap(), "README.md\nfeature.txt");
+
+        // The next run still has the file (the clean leaves ignored files), and an
+        // agent's own commit of it fails the push and leaves the forge where it was.
+        let next = forge_lease(&url, Some(&head));
+        let running = prepare_git_worktree(&config, "ws_1", &next, "main", None, quiet, quiet).await.unwrap();
+        restore(&running.path, &files, &key).await.unwrap();
+        git(&running.path, &["add", "-f", ".env"]).await.unwrap();
+        git(&running.path, &["commit", "-q", "-m", "commit the env"]).await.unwrap();
+        for _ in 0..2 {
+            let error = push_git_worktree(&running, &next, Some("Interrupted: task"), None, false).await.unwrap_err().to_string();
+            assert!(error.contains("adds .env, a file restored from the project vault. Nothing was pushed."), "{error}");
+        }
+        assert_eq!(forge_head(&forge).await.unwrap(), head);
     }
 }

@@ -72,6 +72,34 @@ pub fn ensure_client_identity(store: &dyn SecretStore) -> Result<ClientIdentity,
     Ok(identity)
 }
 
+/// This device's raw secret key (base64url), for opening what the control
+/// plane sealed to it. `None` before the device has an identity.
+pub fn client_secret_key(store: &dyn SecretStore) -> Result<Option<String>, String> {
+    Ok(store
+        .read(CLIENT_DEVICE_KEY_ACCOUNT)?
+        .filter(|value| decode_secret(value).is_some())
+        .map(|value| value.trim().to_owned()))
+}
+
+/// Present this app's key to the control plane (idempotent by key) and
+/// return its device row, whose id names it in later commands.
+pub fn register_this_device(
+    client: &crate::api::ApiClient,
+    store: &dyn SecretStore,
+) -> Result<crate::harness_credentials::VaultDeviceView, String> {
+    let identity = ensure_client_identity(store)?;
+    client
+        .register_client_device(
+            &device_name(),
+            crate::machine::host_name().as_deref(),
+            crate::machine::machine_id().as_deref(),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            &identity.public_key,
+        )
+        .map_err(|error| error.message())
+}
+
 /// Load an existing identity without creating one.
 pub fn load_client_identity(store: &dyn SecretStore) -> Result<Option<ClientIdentity>, String> {
     let Some(value) = store.read(CLIENT_DEVICE_KEY_ACCOUNT)? else {

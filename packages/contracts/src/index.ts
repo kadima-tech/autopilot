@@ -4,6 +4,7 @@ import { z } from "zod";
 
 export * from "./harness-credentials";
 export * from "./vault-settings";
+export * from "./project-vault";
 export * from "./computers";
 export * from "./harnesses";
 export * from "./harness-settings";
@@ -40,6 +41,13 @@ import type { ChatSurface } from "./chat";
 import type { LeasePurpose } from "./worker-protocol";
 import type { LeaseChat, LeaseGit, WorkspaceDiffStat, WorkspaceTransport } from "./worker-protocol";
 import type { RuntimeApprovalState } from "./runtime-identity";
+import {
+  LocalCheckoutInput,
+  PROJECT_VAULT_MAX_FILE_BYTES,
+  PROJECT_VAULT_MAX_PATH,
+  type LeaseProjectFile,
+  type RepositoryLocalSource,
+} from "./project-vault";
 import {
   CredentialCiphertextSchema,
   HarnessCredentialKindSchema,
@@ -721,6 +729,8 @@ export const EventPayloads = {
     runId: Id,
     summary: z.string().default(""),
     diffstat: diffstat.optional(),
+    /** What the whole branch changed against its base when the run finished. */
+    branchDiffstat: diffstat.optional(),
     /** Screenshots the run published, shown as the task's visual output. */
     images: z.array(ImageOutput).default([]),
     /**
@@ -976,8 +986,10 @@ export const RepositoryInput = z.object({
   name: z.string().trim().optional(),
   remoteUrl: z.string().trim().optional(),
   defaultBranch: z.string().trim().optional(),
-  /** Existing checkout to seed the mirror from instead of cloning the remote. */
+  /** A path on the control plane's own disk to seed the mirror from; a checkout on another computer is `localCheckout`. */
   sourcePath: z.string().trim().optional(),
+  /** The checkout this repository was added from, on the computer that has it. */
+  localCheckout: LocalCheckoutInput.optional(),
 });
 export type RepositoryInput = z.infer<typeof RepositoryInput>;
 
@@ -1159,6 +1171,53 @@ export const CommandPayloads = {
       )
       .max(100)
       .optional(),
+    // Project vault files under the same key. Required when one exists.
+    projectFiles: z
+      .array(
+        z.object({
+          id: Id,
+          ciphertext: CredentialCiphertextSchema,
+        }),
+      )
+      .max(5000)
+      .optional(),
+  }),
+  /**
+   * Store one local configuration file in the project vault, or replace the
+   * one at that path. Ciphertext only: the native app encrypted it under the
+   * vault key with `projectVaultAad`.
+   */
+  "project.vault.file.save": z.object({
+    projectId: Id,
+    repoId: Id,
+    path: z.string().min(1).max(PROJECT_VAULT_MAX_PATH),
+    ciphertext: CredentialCiphertextSchema,
+    size: z.number().int().min(1).max(PROJECT_VAULT_MAX_FILE_BYTES),
+    sha256: z.string().min(64).max(64),
+    mode: z.number().int().min(0).max(0o777),
+    sourceMachineId: z.string().trim().max(80).optional(),
+  }),
+  "project.vault.file.remove": z.object({
+    projectId: Id,
+    fileId: Id,
+  }),
+  /** Record where a repository is checked out on one computer. */
+  "project.repository.linkCheckout": z.object({
+    projectId: Id,
+    repoId: Id,
+    localCheckout: LocalCheckoutInput,
+  }),
+  /**
+   * Create an empty private repository on a forge for a checkout that has no
+   * remote. The answer carries the forge's git credential sealed to the calling
+   * device, so the app can push the checkout from the computer that has it.
+   */
+  "forge.repository.create": z.object({
+    forge: z.string().trim().min(1).max(80),
+    owner: z.string().trim().max(200).optional(),
+    name: z.string().trim().min(1).max(200),
+    /** The approved client device the push credential is sealed to. */
+    deviceId: z.string().trim().max(200).optional(),
   }),
   /** Register this native app as a trusted client device (idempotent by key). */
   "device.register": z.object({
@@ -1646,6 +1705,8 @@ export const CommandPayloads = {
     harnessFallbackOrder: z.array(z.string().trim().min(1).max(80)).max(32).optional(),
     /** Replaces the global harness defaults; validated by `parseHarnessDefaults`. */
     harnessDefaults: z.record(z.string(), z.unknown()).optional(),
+    /** The install-wide Jev key: write-only, never returned; null or empty revokes it. */
+    jevApiKey: z.string().max(512).nullable().optional(),
   }),
   "app.update": z.object({}),
   /** Add a plugin to the workspace, or replace the installed version of it. */
@@ -2580,6 +2641,8 @@ export interface ProjectRepositoryView {
   /** Non-archived workstreams working in this repository. */
   workstreamCount: number;
   activeWorkstreams: number;
+  /** The computers this repository is checked out on, as their apps reported. */
+  localSources: RepositoryLocalSource[];
 }
 
 /**
@@ -2661,6 +2724,9 @@ export interface ProjectHarnessPolicy {
   autoRouteModels: boolean;
 }
 
+/** Where a Jev key comes from: the project's own, the one saved for the whole install, or `JEV_API_KEY`. */
+export type JevKeySource = "project" | "install" | "environment";
+
 /**
  * How this project's model routing is configured, for the UI and the routing
  * record. The Jev API key itself is never part of this view.
@@ -2669,7 +2735,7 @@ export interface ProjectRoutingView {
   autoRouteModels: boolean;
   jev: {
     configured: boolean;
-    source: "project" | "environment" | null;
+    source: JevKeySource | null;
     /** The decision model requested from Jev. */
     model: string;
     /** Documented production endpoint, possibly overridden by JEV_API_URL. */
@@ -2948,6 +3014,8 @@ export interface AppSettings {
   harnessFallbackOrder?: string[];
   /** Harness setup every project inherits unless it overrides a value. */
   harnessDefaults?: HarnessSettings;
+  /** Whether a Jev key is available to everything that spans projects (voice); never the key. */
+  jev?: { configured: boolean; source: Exclude<JevKeySource, "project"> | null };
 }
 
 /* ------------------------------------------------------------------ */
@@ -3905,6 +3973,11 @@ export type ControlToWorker =
        * harness child process alone. Absent for profiles without a credential.
        */
       credential?: LeaseCredential | null;
+      /**
+       * The repository's project vault files, for a workstream's own checkout.
+       * Ciphertext only, opened with the same vault key as `credential`.
+       */
+      projectFiles?: LeaseProjectFile[];
       /** Sent only with `workspace.transport: "git"`. */
       git?: LeaseGit;
       workspace: {

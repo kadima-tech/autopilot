@@ -6,20 +6,19 @@ import {
   profileBillingMode,
   projectBillingMode,
   projectHarnessPolicy,
-  sealForgeGitAccess,
-  splitGitConfigEnv,
 } from "@autopilot/contracts";
 import type { Db } from "../../../db";
 import { attachmentPayloads, runInputAttachmentIds } from "../../attachments";
 import type { CommandService } from "../../commands";
 import { buildWorkerKickoffTask } from "../../design-handoff";
 import { profilePayload } from "../../harness-profiles";
-import { leaseCredentialFor } from "../../harness-credentials";
+import { leaseCredentialFor, runtimeVaultAccess } from "../../harness-credentials";
+import { leaseProjectFiles, localSeedFor } from "../../project-vault";
 import { issueBrokerCapability, resolveBilling } from "../../credential-broker";
 import { newId } from "../../ids";
 import { StaleLeaseError } from "../../lease-fence";
 import { decideWorkspaceClaim, fixedWorkspaceMode, workspaceWaitReason, type WorkspaceMode } from "../../forge-workspace";
-import { forgeGitEnv, providerForRemote, remoteHost } from "../../providers";
+import { providerForRemote, remoteHost, sealedForgeAccess } from "../../providers";
 import { pinLeaseTools, resolveLeaseToolGrants } from "../../tools";
 import type { GitGrant } from "../../git-http";
 import { baseRefFor, type RepoManager } from "../../repo-manager";
@@ -53,6 +52,10 @@ function sameToken(left: string, right: string): boolean {
 }
 
 export const WORKSTREAM_LEASE_TTL_MS = 60000;
+
+/** Why a queued run waits when its repository's vault files cannot be opened by the connected computers. */
+export const PROJECT_VAULT_WAIT =
+  "This repository has project vault files, and no connected computer can open the vault yet. Approve the computer in Settings and rewrap the vault, and the run starts.";
 
 /** Fail a run that never reached a worker, and say why on its workstream. */
 export async function failUnleasedRun(
@@ -326,6 +329,10 @@ export class WorkstreamTurnSource implements TurnSource {
         const resolved = await leaseCredentialFor(this.db, runtimeId, profileId);
         if (!resolved.ok) continue;
         const repoId = run.ws_repo_id ? String(run.ws_repo_id) : "";
+        if (repoId && options.transport === "git" && !(await this.canOpenProjectFiles(runtimeId, repoId))) {
+          await this.noteWaiting(run, PROJECT_VAULT_WAIT);
+          continue;
+        }
         if (repoId && !forgeAccess.has(repoId)) forgeAccess.set(repoId, this.forgeAccess(runtimeId, repoId, options));
         const forge = (await forgeAccess.get(repoId)) ?? { provider: false, credential: false };
         const claim = decideWorkspaceClaim({
@@ -368,6 +375,12 @@ export class WorkstreamTurnSource implements TurnSource {
       [run.id, reason],
     );
     if (changed) this.store.bus.emit("message", { kind: "chat", surface: "workstream", id: String(run.workstream_id) });
+  }
+
+  /** False when the repository has vault files this runtime could not decrypt. */
+  private async canOpenProjectFiles(runtimeId: string, repoId: string): Promise<boolean> {
+    const stored = await this.db.one<Row>(`select 1 as present from project_vault_files where repo_id = $1 limit 1`, [repoId]);
+    return !stored || (await runtimeVaultAccess(this.db, runtimeId)).ok;
   }
 
   /** Whether a runtime that pushes to forges could work on this repository from its forge. */
@@ -450,6 +463,7 @@ export class WorkstreamTurnSource implements TurnSource {
     const pushRef = `refs/autopilot/runs/${run.id}`;
     await this.repos.deleteRef(mirror, pushRef);
     const forge = await this.forgeRemote(runtimeId, repo.remote_url);
+    const localSeed = await localSeedFor(this.db, runtimeId, String(repo.id));
     return {
       url: `/api/git/${repo.id}.git`,
       repoId: String(repo.id),
@@ -459,6 +473,7 @@ export class WorkstreamTurnSource implements TurnSource {
       pushRef,
       token: randomUUID(),
       ...(forge ? { forge } : {}),
+      ...(localSeed ? { localSeed } : {}),
       ...(keep ? { keep } : {}),
     };
   }
@@ -480,6 +495,7 @@ export class WorkstreamTurnSource implements TurnSource {
           `Connect ${provider.label} with an account that can push to the repository, check the computer is approved, then retry.`,
       );
     }
+    const localSeed = await localSeedFor(this.db, runtimeId, String(repo.id));
     return {
       mode: "forge",
       repoId: String(repo.id),
@@ -487,6 +503,7 @@ export class WorkstreamTurnSource implements TurnSource {
       baseBranch: String(run.ws_base ?? "main"),
       expectedHead,
       forge,
+      ...(localSeed ? { localSeed } : {}),
       ...(keep ? { keep } : {}),
     };
   }
@@ -504,12 +521,8 @@ export class WorkstreamTurnSource implements TurnSource {
   private async forgeRemote(runtimeId: string, remoteUrl: unknown): Promise<LeaseGitForge | null> {
     const url = typeof remoteUrl === "string" ? remoteUrl.trim() : "";
     if (!url || !remoteHost(url)) return null;
-    const access = splitGitConfigEnv(await forgeGitEnv(url).catch(() => ({})));
     const runtime = await this.db.one<Row>(`select public_key from runtimes where id = $1`, [runtimeId]);
-    const publicKey = runtime?.public_key ? String(runtime.public_key) : null;
-    const hasCredential = Object.keys(access.env).length > 0 || access.config.length > 0;
-    const sealed = hasCredential && publicKey ? await sealForgeGitAccess(access, publicKey).catch(() => null) : null;
-    return { url, access: sealed };
+    return { url, access: await sealedForgeAccess(url, runtime?.public_key ? String(runtime.public_key) : null) };
   }
 
   private async grant(
@@ -566,6 +579,8 @@ export class WorkstreamTurnSource implements TurnSource {
     let gitLease: LeaseGit | undefined;
     if (mode === "forge" && repoRow) gitLease = await this.forgeLease(runtimeId, run, repoRow, branch, baseSha, keep);
     else if (options.transport === "git" && repoRow && worktreePath) gitLease = await this.gitLease(runtimeId, run, repoRow, branch, keep);
+    // Only a worker with its own checkout restores them and guards its push; `claimNext` checked it can open the vault.
+    const projectFiles = gitLease && repoRow ? await leaseProjectFiles(this.db, String(repoRow.id)) : [];
 
     // A run-scoped tool token authorises exactly this lease. The image tool is
     // always available — a local repository can still produce a screenshot —
@@ -810,6 +825,7 @@ export class WorkstreamTurnSource implements TurnSource {
       billing,
       ...(brokerCapability ? { broker: brokerCapability } : {}),
       ...(gitLease ? { git: gitLease } : {}),
+      ...(projectFiles.length ? { projectFiles } : {}),
       workspace: {
         path: worktreePath ?? "",
         ...(options.transport === "git" ? { transport: "git" as const } : {}),

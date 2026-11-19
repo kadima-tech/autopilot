@@ -18,6 +18,7 @@ import {
   githubStateForStatus,
   isGithubAuthError,
   createGithubRepository,
+  listGithubRepositoryOwners,
   listGithubRepositories,
   mapGithubIntegration,
   parseGithubConfig,
@@ -1013,4 +1014,20 @@ test("repository creation posts to the user or the organization and reports GitH
     createGithubRepository(config, taken as any, { name: "new", visibility: "private" }),
     /Repository creation failed\. \(name already exists on this account\)/,
   );
+});
+
+test("the owners a repository can be created under are the connected login, then its organisations", async () => {
+  const respond = (status: number, payload: unknown) =>
+    ({ ok: status < 400, status, json: async () => payload, text: async () => JSON.stringify(payload), headers: { get: () => null } }) as any;
+  const config = { token: "t", apiBaseUrl: "https://api.github.com" };
+  const seen: string[] = [];
+  const ok = async (url: any) => {
+    seen.push(String(url));
+    return String(url).endsWith("/user") ? respond(200, { login: "me" }) : respond(200, [{ login: "acme" }, { login: "me" }, { login: "kadima" }]);
+  };
+  assert.deepEqual(await listGithubRepositoryOwners(config, ok as any), ["me", "acme", "kadima"]);
+  assert.deepEqual(seen, ["https://api.github.com/user", "https://api.github.com/user/orgs?per_page=100"]);
+
+  const refused = async () => respond(401, { message: "Bad credentials" });
+  await assert.rejects(listGithubRepositoryOwners(config, refused as any), /Bad credentials/);
 });

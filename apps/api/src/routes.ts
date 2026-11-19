@@ -4,7 +4,7 @@ import { MAX_AGENTS_PER_COMPUTER, PROJECT_NOTE_STATUSES, parseCommand } from "@a
 import type { Db } from "./db";
 import { toIso } from "./db";
 import type { AppUpdater } from "./domain/app-update";
-import { loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
+import { appSettingsView, loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
 import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import type { EnvironmentService } from "./domain/environments";
@@ -46,8 +46,9 @@ import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
 import { comparisonDiff, forgeTerminalMessage } from "./domain/forge-workspace";
-import { detectProviders, providerForRemote } from "./domain/providers";
+import { detectProviders, providerForRemote, repositoryOwners } from "./domain/providers";
 import { RepositoryCi } from "./domain/repository-ci";
+import { getProjectVault } from "./domain/project-vault";
 import {
   listHarnessViews,
   listProjectViews,
@@ -93,7 +94,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return Number(row?.n ?? 0);
   };
 
-  app.get("/api/settings", async () => loadAppSettings(db));
+  app.get("/api/settings", async () => appSettingsView(db));
 
   const saveSettings = async (body: unknown, reply: FastifyReply) => {
     let command;
@@ -241,6 +242,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     if (!project) return reply.code(404).send({ error: "not found" });
     return { project };
   });
+
+  app.get("/api/projects/:id/vault", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const project = await db.one(`select id from projects where id = $1`, [req.params.id]);
+    if (!project) return reply.code(404).send({ error: "not found" });
+    return { vault: await getProjectVault(db, req.params.id) };
+  });
+
+  app.get("/api/forges/repository-owners", async () => repositoryOwners());
 
   /**
    * Tracker connections for one project.

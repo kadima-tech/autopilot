@@ -5,6 +5,7 @@
 //! tracker connections ([`integrations`], [`github`]), and the New task
 //! dialog ([`new_task`]).
 
+pub mod checkout;
 pub mod conductor;
 pub mod fork;
 pub mod form;
@@ -16,6 +17,8 @@ pub mod new_design;
 pub mod new_task;
 pub mod sections;
 pub mod tools;
+pub mod vault;
+pub mod vault_scan;
 
 use crate::api::{Project, Repository, Workstream};
 use crate::design::ProjectTask;
@@ -240,15 +243,17 @@ pub enum DetailTab {
     Agents,
     Rules,
     Skills,
+    Vault,
 }
 
 impl DetailTab {
-    pub const ALL: [DetailTab; 10] = [
+    pub const ALL: [DetailTab; 11] = [
         DetailTab::Overview,
         DetailTab::Environments,
         DetailTab::Design,
         DetailTab::Routing,
         DetailTab::Repositories,
+        DetailTab::Vault,
         DetailTab::Harnesses,
         DetailTab::Integrations,
         DetailTab::Agents,
@@ -268,6 +273,7 @@ impl DetailTab {
             DetailTab::Agents => "Agents & tools",
             DetailTab::Rules => "Rules",
             DetailTab::Skills => "Skills",
+            DetailTab::Vault => "Vault",
         }
     }
 
@@ -283,6 +289,7 @@ impl DetailTab {
             DetailTab::Agents => "agents",
             DetailTab::Rules => "rules",
             DetailTab::Skills => "skills",
+            DetailTab::Vault => "vault",
         }
     }
 
@@ -363,7 +370,7 @@ pub fn repository_sub(repo: &Repository) -> String {
     )
 }
 
-/// `github · 2 workstreams · 1 active`.
+/// `github · 2 workstreams · 1 active · Checkout on Sjaak's MacBook Pro`.
 pub fn repository_meta(repo: &Repository, with_provider: bool) -> String {
     let mut text = String::new();
     if with_provider {
@@ -374,6 +381,9 @@ pub fn repository_meta(repo: &Repository, with_provider: bool) -> String {
     text.push_str(&format!("{count} workstream{}", plural(count)));
     if repo.active_workstreams > 0 {
         text.push_str(&format!(" · {} active", repo.active_workstreams));
+    }
+    if let Some(line) = vault::local_sources_line(&repo.local_sources) {
+        text.push_str(&format!(" · {line}"));
     }
     text
 }
@@ -568,6 +578,7 @@ mod tests {
                 "Design",
                 "Model routing",
                 "Repositories",
+                "Vault",
                 "Harnesses",
                 "Integrations",
                 "Agents & tools",
@@ -594,6 +605,17 @@ mod tests {
             repository_sub(&r),
             "git@github.com:acme/checkout.git · base main"
         );
+        r.local_sources = vec![crate::api::RepositoryLocalSource {
+            repo_id: "r".into(),
+            machine_id: "mach_1".into(),
+            computer_name: Some("Sjaak's MacBook Pro".into()),
+            path: "/Users/me/checkout".into(),
+        }];
+        assert_eq!(
+            repository_meta(&r, false),
+            "1 workstream · 1 active · Checkout on Sjaak's MacBook Pro"
+        );
+        r.local_sources.clear();
         assert_eq!(repository_meta(&r, false), "1 workstream · 1 active");
     }
 

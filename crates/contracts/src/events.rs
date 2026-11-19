@@ -368,6 +368,8 @@ pub struct RunCompleted {
     #[contract(default)]
     pub summary: String,
     pub diffstat: Option<Diffstat>,
+    /// What the whole branch changed against its base when the run finished.
+    pub branch_diffstat: Option<Diffstat>,
     /// Screenshots the run published.
     #[contract(default)]
     pub images: Vec<ImageOutput>,

@@ -80,6 +80,19 @@ test("a mirror's git is bounded to fit a small control plane, and a diffstat nee
   const { patch, ...counted } = await f.manager.diff(mirror, "main", "ws/change");
   assert.deepEqual(counted, stat);
   assert.match(patch, /\+more/);
+
+  // The base moves on and is merged into the branch: the branch still changed only its own two files.
+  const before = (await git(work, "rev-parse", "HEAD")).stdout.trim();
+  await git(work, "checkout", "-q", "-b", "base", "origin/main");
+  await writeFile(path.join(work, "theirs.txt"), "a\nb\nc\n");
+  await git(work, "add", "-A");
+  await git(work, "commit", "-qm", "base moved");
+  await git(work, "push", "-q", "origin", "HEAD:refs/heads/main");
+  await git(work, "checkout", "-q", before);
+  await git(work, "merge", "-q", "--no-edit", "base");
+  await git(work, "push", "-q", "origin", "HEAD:refs/heads/ws/change");
+  assert.deepEqual(await f.manager.branchDiffStat(mirror, "main", "ws/change"), stat);
+  assert.deepEqual(await f.manager.diffStat(mirror, before, "ws/change"), { files: 1, additions: 3, deletions: 0 });
 });
 
 async function cloneFixture(t: { after(fn: () => Promise<void>): void }) {

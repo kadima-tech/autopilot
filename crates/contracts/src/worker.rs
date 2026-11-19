@@ -11,6 +11,7 @@ use crate::harness::{
     DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog, HarnessUsage,
 };
 use crate::harness_credentials::{HarnessCredentialProbe, LeaseCredential, SealedBoxEnvelope};
+use crate::project_vault::LeaseProjectFile;
 use crate::runtime_identity::RuntimeApprovalState;
 use crate::views::ReportedRunUsage;
 use crate::worker_protocol::{LeaseChat, LeaseGit, LeasePurpose, WorkspaceDiffStat, WorkspaceTransport};
@@ -419,6 +420,9 @@ pub struct Lease {
     pub broker: Option<LeaseBrokerCapability>,
     #[contract(optional)]
     pub credential: Option<Option<LeaseCredential>>,
+    /// The repository's project vault files; ciphertext only.
+    #[contract(optional)]
+    pub project_files: Option<Vec<LeaseProjectFile>>,
     #[contract(optional)]
     pub git: Option<LeaseGit>,
     pub workspace: LeaseWorkspace,
@@ -586,6 +590,25 @@ mod tests {
         let LeaseGit::Forge(workspace) = &parsed else { panic!("forge") };
         assert_eq!(workspace.expected_head, None);
         assert_eq!(serde_json::to_value(&parsed).unwrap(), forge);
+    }
+
+    #[test]
+    fn a_lease_git_block_carries_a_local_seed_only_when_one_was_sent() {
+        let forge = json!({
+            "mode": "forge", "repoId": "repo_1", "branch": "ws/one", "baseBranch": "main", "expectedHead": null,
+            "forge": { "url": "https://forge.example/acme/app.git", "access": null }, "localSeed": "/Users/me/app"
+        });
+        let parsed: LeaseGit = serde_json::from_value(forge.clone()).unwrap();
+        let LeaseGit::Forge(workspace) = &parsed else { panic!("forge") };
+        assert_eq!(workspace.local_seed.as_deref(), Some("/Users/me/app"));
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), forge);
+
+        let mirror = json!({
+            "url": "/api/git/repo_1.git", "repoId": "repo_1", "branch": "ws/one", "headSha": "abc",
+            "baseRef": null, "pushRef": "refs/autopilot/runs/r", "token": "t", "localSeed": "/Users/me/app"
+        });
+        let LeaseGit::Mirror(workspace) = serde_json::from_value(mirror).unwrap() else { panic!("mirror") };
+        assert_eq!(workspace.local_seed.as_deref(), Some("/Users/me/app"));
     }
 
     #[test]

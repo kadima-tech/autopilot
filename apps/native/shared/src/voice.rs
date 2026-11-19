@@ -16,9 +16,14 @@ pub mod models;
 pub mod say;
 pub mod settings;
 pub mod target;
+pub mod view;
 
+pub use autopilot_contracts::views::{InstallJevView, JevKeySource};
+pub use autopilot_contracts::voice::{
+    VoiceOrigin as Origin, VoiceTarget, VoiceTargetKind as TargetKind, VoiceVia, VoiceView,
+};
 pub use settings::{SttEngine, SttProvider, VoiceSettings};
-pub use target::{Origin, TargetKind, VoiceEvent, VoiceTarget};
+pub use target::VoiceEvent;
 
 use crate::chat::{ChatEntry, ChatEntryKind, ChatRole};
 use crate::markdown::{self, Block};
@@ -290,6 +295,8 @@ pub struct Voice {
     pub heard: Option<String>,
     /// The last reply, as the agent wrote it.
     pub reply: Option<String>,
+    /// Which tier gave the last reply and how long it took, when the server said.
+    pub answered: Option<VoiceVia>,
     /// Why the last exchange ended without a reply.
     pub problem: Option<String>,
     /// What the popover offers to do about `problem`.
@@ -547,7 +554,7 @@ impl Voice {
 
     /// The agent's finished message. Outside an exchange it is a replay of
     /// something old, and is not spoken.
-    pub fn reply(&mut self, text: &str, now: Millis) -> Vec<Action> {
+    pub fn reply(&mut self, text: &str, via: Option<VoiceVia>, now: Millis) -> Vec<Action> {
         let expected = matches!(
             self.state,
             State::Thinking(Thinking::Sent { .. })
@@ -560,6 +567,7 @@ impl Voice {
             return Vec::new();
         }
         self.reply = Some(text.to_owned());
+        self.answered = via;
         self.dismiss_problem();
         match speakable(text) {
             Some(spoken) => {
@@ -783,9 +791,8 @@ mod tests {
 
     fn target(kind: TargetKind) -> VoiceTarget {
         VoiceTarget {
-            kind,
             project_id: Some("proj_1".into()),
-            ..VoiceTarget::default()
+            ..VoiceTarget::of(kind)
         }
     }
 
@@ -821,7 +828,7 @@ mod tests {
 
     fn speaking(at: Millis) -> (Voice, u64) {
         let mut voice = sent(at);
-        let actions = voice.reply("Two tasks are blocked.", at);
+        let actions = voice.reply("Two tasks are blocked.", None, at);
         let [Action::StopCapture, Action::Speak { id, .. }] = actions[..] else {
             panic!("expected speech, got {actions:?}");
         };
@@ -872,7 +879,7 @@ mod tests {
         );
         assert_eq!(voice.heard.as_deref(), Some("what is blocked?"));
 
-        let actions = voice.reply("**Two** tasks are blocked: `ptask_84b3474923`.", 5_000);
+        let actions = voice.reply("**Two** tasks are blocked: `ptask_84b3474923`.", None, 5_000);
         let [Action::StopCapture, Action::Speak { id: speech, text }] = &actions[..] else {
             panic!("expected speech, got {actions:?}");
         };
@@ -959,7 +966,7 @@ mod tests {
             [Action::StopTurn, Action::StartCapture { after_wake: true }]
         );
         assert!(matches!(voice.state(), State::Listening { .. }));
-        assert_eq!(voice.reply("too late", 4_500).len(), 2, "a reply in the new window is still spoken");
+        assert_eq!(voice.reply("too late", None, 4_500).len(), 2, "a reply in the new window is still spoken");
     }
 
     #[test]
@@ -1022,7 +1029,7 @@ mod tests {
             []
         );
         assert_eq!(voice.problem, None, "a failed check is not the user's problem");
-        assert_eq!(voice.reply("Done.", 4_000).len(), 2);
+        assert_eq!(voice.reply("Done.", None, 4_000).len(), 2);
     }
 
     #[test]
@@ -1146,13 +1153,13 @@ mod tests {
 
         let mut voice = sent(0);
         assert_eq!(
-            voice.reply("```\nfn main() {}\n```\nptask_84b3474923", 1_000).len(),
+            voice.reply("```\nfn main() {}\n```\nptask_84b3474923", None, 1_000).len(),
             2,
             "the code block notice is still spoken"
         );
         let mut voice = sent(0);
         assert_eq!(
-            voice.reply("ptask_84b3474923", 1_000),
+            voice.reply("ptask_84b3474923", None, 1_000),
             [Action::StartCapture { after_wake: false }]
         );
     }
@@ -1160,11 +1167,12 @@ mod tests {
     #[test]
     fn a_reply_outside_an_exchange_is_a_replay_and_stays_silent() {
         let mut voice = waiting();
-        assert_eq!(voice.reply("old news", 0), []);
+        assert_eq!(voice.reply("old news", None, 0), []);
+        assert_eq!(voice.answered, None);
         assert_eq!(voice.reply, None);
         assert_eq!(voice.focus(target(TargetKind::Board)), []);
         let mut off = Voice::default();
-        assert_eq!(off.reply("old news", 0), []);
+        assert_eq!(off.reply("old news", None, 0), []);
         assert_eq!(off.wake(0), []);
     }
 
@@ -1221,7 +1229,7 @@ mod tests {
         assert_eq!(voice.prompt("Second?", target(TargetKind::Board)), []);
         assert!(matches!(voice.state(), State::Thinking(_)), "not interrupted");
 
-        let actions = voice.reply("Done.", 1_000);
+        let actions = voice.reply("Done.", None, 1_000);
         let Action::Speak { id, .. } = actions[1] else {
             panic!("{actions:?}");
         };
@@ -1453,5 +1461,21 @@ https://example.com/x?token=abc. Key sk-live12345678901234 and `ws_e70a80fb6e`.\
         assert_eq!(latest_reply(&entries, false), Some(("b", "second")));
         assert_eq!(latest_reply(&entries, true), None);
         assert_eq!(latest_reply(&entries[2..], false), None);
+    }
+
+    #[test]
+    fn a_reply_keeps_which_tier_answered_until_the_next_one() {
+        let mut voice = Voice::default();
+        voice.turn_on(true);
+        voice.wake(0);
+        voice.speech_started();
+        let [Action::Transcribe { id }] = voice.utterance_ended()[..] else {
+            panic!("expected a transcription");
+        };
+        voice.transcribed(id, "open the board", 1_000);
+        let via = VoiceVia { tier: 0, ms: 380 };
+        voice.reply("Showing the board of Atlas.", Some(via), 1_400);
+        assert_eq!(voice.answered, Some(via));
+        assert_eq!(view::answered_label(via), "Answered in 0.4 s · instant");
     }
 }

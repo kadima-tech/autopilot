@@ -29,6 +29,7 @@ use serde_json::{json, Map, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::attachments::prepare_attachments;
+use crate::project_files::restore_project_files;
 use crate::state::Shared;
 use crate::vault::{credential_rejected_message, decrypt_lease_credential, looks_like_credential_rejection, Redactor};
 use crate::workspace::{
@@ -174,6 +175,12 @@ fn report_fields(fields: &mut Value, report: GitPushReport) {
     }
 }
 
+/// The vault key this runtime holds, or why it has none (when it knows).
+fn vault_key(shared: &Shared) -> Result<String, Option<String>> {
+    let vault = shared.vault.lock().unwrap_or_else(|p| p.into_inner());
+    vault.key.clone().ok_or_else(|| vault.error.clone())
+}
+
 /// Run one lease to its `complete` message. `keep_work` is set when the
 /// control plane cancelled to steer the turn: its unfinished work is kept.
 pub async fn run_chat_lease(shared: Arc<Shared>, lease: Lease, cancel: CancellationToken, keep_work: Arc<AtomicBool>) {
@@ -277,11 +284,7 @@ async fn turn(
     // Decrypt before touching the workspace: a credential that cannot be
     // opened fails the run with a clear reason, never a fallback login.
     if let Some(sealed) = lease.credential.as_ref().and_then(Option::as_ref) {
-        let (key, error) = {
-            let vault = shared.vault.lock().unwrap_or_else(|p| p.into_inner());
-            (vault.key.clone(), vault.error.clone())
-        };
-        let key = key.ok_or_else(|| {
+        let key = vault_key(shared).map_err(|error| {
             anyhow!(error.unwrap_or_else(|| "credential unavailable: this runtime has no wrapped vault key. Approve it and rewrap the vault.".into()))
         })?;
         let credential = decrypt_lease_credential(&key, sealed)?;
@@ -318,6 +321,15 @@ async fn turn(
             git_state.prepared = Some(prepared);
             git_state.access = access;
             design = materialise_design(&worktree, design).await?;
+            let (key, missing) = match vault_key(shared) {
+                Ok(key) => (Some(key), String::new()),
+                Err(error) => {
+                    (None, error.unwrap_or_else(|| "project files unavailable: this runtime has no wrapped vault key. Approve it and rewrap the vault.".into()))
+                }
+            };
+            let noting = |message: &str| sink.emit("run.progress", json!({ "message": message }).as_object().cloned().unwrap_or_default());
+            let files = lease.project_files.as_deref().unwrap_or_default();
+            restore_project_files(&worktree, files, key.as_deref(), &missing, &|secret| sink.redact(secret), &noting).await?;
         }
         tools = rebase_tools(&config.control_base, tools);
         grants = rebase_tool_grants(&config.control_base, grants);

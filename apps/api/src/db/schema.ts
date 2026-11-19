@@ -108,6 +108,35 @@ create table if not exists harness_credentials (
   unique (profile_id, kind)
 );
 
+-- Where a repository is checked out on someone's computer. The path is that
+-- computer's; the control plane records it and never opens it.
+create table if not exists repo_local_sources (
+  repo_id    text not null references repos(id) on delete cascade,
+  machine_id text not null,
+  path       text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (repo_id, machine_id)
+);
+
+-- A local configuration file of a repository, as the native app's AEAD
+-- ciphertext under the install vault key.
+create table if not exists project_vault_files (
+  id             text primary key,
+  project_id     text not null references projects(id) on delete cascade,
+  repo_id        text not null references repos(id) on delete cascade,
+  rel_path       text not null,
+  vault_id       text not null references credential_vaults(id) on delete cascade,
+  ciphertext     jsonb not null,
+  size           integer not null,
+  sha256         text not null,
+  mode           integer not null,
+  source_machine text,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  unique (repo_id, rel_path)
+);
+
 -- One subscription account the credential broker owns.
 --
 -- The refresh token is the native app's XChaCha20-Poly1305 ciphertext under the

@@ -7,6 +7,7 @@ import {
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { defaultHarnessFallbackOrder } from "./chat/specs";
+import { installJevView, saveInstallJevApiKey } from "./jev-routing";
 
 export const DEFAULT_APP_SETTINGS: AppSettings = { autoUpdate: true };
 
@@ -37,6 +38,11 @@ export async function loadAppSettings(db: Db): Promise<AppSettings> {
   }
 
   return settings;
+}
+
+/** The settings as a client reads them: the stored preferences and whether an install-wide Jev key is available. */
+export async function appSettingsView(db: Db): Promise<AppSettings> {
+  return { ...(await loadAppSettings(db)), jev: await installJevView(db) };
 }
 
 function harnessOrder(value: unknown): string[] | null {
@@ -76,10 +82,17 @@ export interface SaveSettingsResult {
 
 export async function saveAppSettings(
   db: Db,
-  patch: Partial<AppSettings> | undefined,
+  input: (Partial<Omit<AppSettings, "jev">> & { jevApiKey?: string | null }) | undefined,
 ): Promise<SaveSettingsResult> {
-  if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
     return { ok: false, error: "Settings must be an object" };
+  }
+  const { jevApiKey, ...patch } = input;
+  if (jevApiKey !== undefined) {
+    if (jevApiKey !== null && typeof jevApiKey !== "string") return { ok: false, error: "jevApiKey must be text" };
+    const saved = await saveInstallJevApiKey(db, jevApiKey);
+    if (!saved.ok) return saved;
+    if (Object.keys(patch).length === 0) return { ok: true, settings: await appSettingsView(db) };
   }
 
   const entries = Object.entries(patch);
@@ -120,7 +133,7 @@ export async function saveAppSettings(
     );
   }
 
-  return { ok: true, settings: await loadAppSettings(db) };
+  return { ok: true, settings: await appSettingsView(db) };
 }
 
 export type UpdateAction = "none" | "manual" | "wait" | "apply";

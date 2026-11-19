@@ -16,6 +16,7 @@ use crate::domain::{
 };
 use crate::harness::normalize_harness_model;
 use crate::harness_settings::{HarnessSettingKey, HarnessSettingSource, HarnessSettings};
+use crate::project_vault::RepositoryLocalSource;
 use crate::runtime_identity::RuntimeApprovalState;
 use crate::visual_evidence::VisualEvidence;
 use crate::view;
@@ -568,6 +569,9 @@ pub struct ProjectRepositoryView {
     pub sort_order: f64,
     pub workstream_count: i64,
     pub active_workstreams: i64,
+    /// The computers this repository is checked out on.
+    #[contract(default)]
+    pub local_sources: Vec<RepositoryLocalSource>,
 }
 
 #[crate::contract]
@@ -728,6 +732,7 @@ pub struct ProjectHarnessPolicy {
 #[crate::contract]
 pub enum JevKeySource {
     Project,
+    Install,
     Environment,
 }
 
@@ -941,6 +946,15 @@ pub struct AppSettings {
     pub harness_fallback_order: Option<Vec<String>>,
     #[contract(optional)]
     pub harness_defaults: Option<HarnessSettings>,
+    /// Whether a Jev key is available to everything that spans projects (voice); never the key.
+    #[contract(optional)]
+    pub jev: Option<InstallJevView>,
+}
+
+#[view]
+pub struct InstallJevView {
+    pub configured: bool,
+    pub source: Option<JevKeySource>,
 }
 
 /* ------------------------------------------------------------------ */

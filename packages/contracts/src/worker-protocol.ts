@@ -81,6 +81,7 @@ export interface LeaseGitMirror {
    * without a network remote; the worker then fetches everything from `url`.
    */
   forge?: LeaseGitForge;
+  localSeed?: string;
   /**
    * Set when the previous attempt was interrupted: the commit subject under
    * which the worker keeps what that attempt left in its own worktree (and any
@@ -103,6 +104,12 @@ export interface LeaseGitForgeWorkspace {
   /** The head the control plane last recorded, null before the first push; the worker refuses a forge branch that does not contain it. */
   expectedHead: string | null;
   forge: LeaseGitForge;
+  /**
+   * A checkout of this repository on the worker's own computer. The worker
+   * fetches from it first so the forge fetch is small; it is a cache hint,
+   * never pushed to, and may be missing.
+   */
+  localSeed?: string;
   keep?: string;
 }
 
@@ -143,9 +150,6 @@ const BREAKOUT_CONTEXT_OBJECTIVE =
   "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel, propose new tickets and work the refinement sessions this breakout holds; plan, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
 const DESIGN_CONTEXT_OBJECTIVE =
   "Read {path} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.";
-
-const VOICE_CONTEXT_OBJECTIVE =
-  "Read {path} for the conversation so far and the latest message. Answer that message, using your tools for anything about projects, tickets, workstreams or what is waiting on the user.";
 
 const TOOL_URL: Record<ToolGrantId, keyof LeaseToolUrls> = {
   "pr.open": "openChangeUrl",
@@ -225,7 +229,9 @@ export function leaseChat(
 ): LeaseChat {
   const { tools: grantable, promptParts, ...lease } = SURFACE_LEASES[surface];
   const voice = surface === "supervisor" && options.voice === true;
-  const rest = voice ? { ...lease, contextFile: { file: "voice-context.txt", objective: VOICE_CONTEXT_OBJECTIVE } } : lease;
+  // A voice turn's context is small and arrives in the objective, saving the model a file read before it can answer.
+  const { contextFile, ...inline } = lease;
+  const rest = voice ? inline : lease;
   const parts: PromptPartId[] =
     surface === "workstream" && options.conflictFix
       ? ["rules.worktree", "rules.conflict-fix", ...promptParts.slice(1)]

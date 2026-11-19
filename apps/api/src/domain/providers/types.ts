@@ -143,6 +143,8 @@ export class RepositoryCatalogError extends Error {
  */
 export interface RepositoryCatalog {
   list(projectId: string, query?: string): Promise<{ repositories: RepositoryChoice[]; truncated: boolean }>;
+  /** The accounts and organisations a repository can be created under, the connected account first. */
+  owners?(): Promise<string[]>;
   create(input: {
     owner?: string;
     name: string;
