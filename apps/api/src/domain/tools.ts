@@ -184,10 +184,13 @@ const BUILTIN_TOOLS: BuildinTool[] = [
   },
   {
     key: "planning.note",
-    name: "Capture project note",
-    description: "Capture a rough note in the project without creating a ticket.",
+    name: "Capture or read project note",
+    description:
+      "Capture a rough note in the project without creating a ticket, or read one note in full with operation \"read\" and its noteId (the planning context carries only an excerpt).",
     permission: "note:write",
-    parameters: [param("title", "string", "Short note title."), param("body", "string", "Note body.", true)],
+    parameters: [
+      param("operation", "string", "create (default) or read."),
+      param("noteId", "string", "The note to read in full when operation is read."),param("title", "string", "Short note title."), param("body", "string", "Note body.", true)],
     roles: ["pm", "breakout"],
   },
   {

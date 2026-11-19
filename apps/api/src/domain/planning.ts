@@ -112,6 +112,8 @@ const noteRequest = z.object({
   project: z.string().trim().min(1).max(160).optional(),
   reason: z.string().trim().min(1).max(500).optional(),
 });
+/** Read one note in full: the planning context only carries a short excerpt. */
+const noteReadRequest = z.object({ operation: z.literal("read"), noteId: keySchema }).strict();
 /** A draft's identity in the ledger: the same content in the same session is the same draft. */
 function refineRequestKey(action: PlanningActionInput): string {
   return `refine:${createHash("sha256").update(JSON.stringify(action)).digest("hex")}`;
@@ -1414,6 +1416,12 @@ export class PlanningService {
    * resolved by the same routing rules as the shipped capture control.
    */
   private async noteTool(t: Row, c: Row, raw: unknown) {
+    if ((raw as { operation?: unknown } | null)?.operation === "read") {
+      const { noteId } = noteReadRequest.parse(raw);
+      const note = await getProjectNoteView(this.db, String(t.project_id), noteId);
+      if (!note) throw new Error("Unknown note in this project. Use an id from the planning context.");
+      return { ok: true, result: { note } };
+    }
     const request = noteRequest.parse(raw ?? {});
     const result = await createPmNotes(this.db, this.store, {
       conversationId: String(c.id),
