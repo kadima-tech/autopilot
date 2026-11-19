@@ -1,9 +1,11 @@
 # Planning project manager
 
 Planning is a persistent project-manager conversation with the same palette,
-controls, type scale and resizable panes as Engineering. The right-hand context
-panel can show a plan, compact board, workers, an individual task, or an action
-that needs a decision. The full planning board remains available.
+controls, type scale and resizable panes as Engineering. The right-hand panel
+lists the project's active work. A proposal that needs a decision is a card in
+the conversation with Apply change and Dismiss; there is no separate decision
+panel or Decisions tab, and the PM prompt says so. The full planning board is the
+Board tab.
 
 ## Execution model
 
@@ -89,13 +91,12 @@ produce a decision focus event.
 
 ## Client focus behavior
 
-Only validated `panel.focus` events move context. The client tracks sequence
-numbers, so replay cannot undo manual navigation. User navigation and hiding the
-panel pause following; new focus is offered as an optional suggestion. Following
-again opens the latest suggestion and expands the panel. Approvals are also rendered inline in the conversation. A focus reason stays
-visible, the exact action/worker is highlighted, and task focus loads the task's
-full objective and results. Switching projects/conversations resets the cursor
-and cannot apply events from the previous selection.
+Only validated `panel.focus` events are shown. The native client renders each one
+as a highlighted line in the conversation: the PM's reason and where the item
+is (the approval card in this conversation, the Board tab, a ticket on the Board
+tab, the Active work panel or the project plan). A focus never moves the view on
+its own. Approvals are rendered inline in the conversation, and the pending
+action's tool result tells the PM to point the user at that card.
 
 Conversation history is paged (100 events, at most about 1 MB per page), with
 Earlier messages and Back to latest controls. Older content is retained on the

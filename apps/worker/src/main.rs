@@ -12,6 +12,7 @@ mod catalog;
 mod config;
 mod control;
 mod detect;
+mod forge_access;
 mod git_progress;
 mod identity;
 mod install;

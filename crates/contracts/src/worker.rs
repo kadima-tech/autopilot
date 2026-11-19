@@ -83,6 +83,13 @@ pub struct WorkerHello {
     pub public_key: Option<String>,
     #[contract(optional)]
     pub fingerprint: Option<String>,
+    /// A new id for every worker process, so a restarted process is not
+    /// mistaken for the one that still owns its runs.
+    #[contract(optional)]
+    pub incarnation: Option<String>,
+    /// Run ids this process is actually executing.
+    #[contract(optional)]
+    pub active_runs: Option<Vec<String>>,
     pub capabilities: WorkerCapabilities,
 }
 
@@ -149,6 +156,9 @@ pub struct LeaseComplete {
     /// Forge workspace, conflict-fix run: whether the base merges cleanly; null when git could not tell.
     #[contract(optional)]
     pub merges_cleanly: Option<Option<bool>>,
+    /// Git transport: the worktree's head when it holds commits that did not reach the remote.
+    #[contract(optional)]
+    pub unpushed_head: Option<String>,
     #[contract(optional)]
     pub usage: Option<ReportedRunUsage>,
 }

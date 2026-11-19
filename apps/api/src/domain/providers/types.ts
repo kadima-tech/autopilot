@@ -127,6 +127,9 @@ export interface RepositoryChoice {
 /** Why a forge's repository catalog could not answer. */
 export type RepositoryCatalogState = "no_connection" | "needs_reauthorization" | "refused";
 
+/** The forge has no such branch (or repository) to compare: nothing was pushed there under that name. */
+export class ForgeRefNotFoundError extends Error {}
+
 export class RepositoryCatalogError extends Error {
   constructor(
     readonly state: RepositoryCatalogState,

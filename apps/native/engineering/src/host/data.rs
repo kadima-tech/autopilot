@@ -275,7 +275,7 @@ impl AppWindow {
                 }
             }
             Inbound::Control(ControlInput::Message(Control::Capture { path })) => {
-                harness::report_capture(window, std::path::Path::new(&path));
+                harness::capture_to(path.into(), window, cx);
             }
             Inbound::Control(ControlInput::Message(Control::Quit))
             | Inbound::Control(ControlInput::Gone) => {

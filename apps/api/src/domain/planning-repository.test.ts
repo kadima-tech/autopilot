@@ -6,6 +6,10 @@ import { PlanningService } from "./planning";
 import { setForges, RepositoryCatalogError, type RepoProvider, type RepositoryChoice } from "./providers";
 import { EventStore } from "./store";
 import { repositorySearchTool } from "../../../../plugins/github/repository-tool";
+import { startBuiltinPlugins } from "../plugins/testing";
+import { PLUGIN_TOOL_PATH, checkToolAccess, setPluginTools } from "./tools";
+
+const REPOSITORY_SEARCH = "autopilot.github.repository.search";
 
 const choice = (fullName: string): RepositoryChoice => {
   const [owner, name] = fullName.split("/");
@@ -122,4 +126,40 @@ test("the search tool reports each honest state", async () => {
   assert.equal(((await failing(null).handler({ query: "zzz" }, ctx)) as any).state, "no_matches");
   assert.equal(((await failing(new RepositoryCatalogError("no_connection", "Connect GitHub")).handler({}, ctx)) as any).state, "no_connection");
   assert.equal(((await failing(new RepositoryCatalogError("needs_reauthorization", "expired")).handler({}, ctx)) as any).state, "needs_reauthorization");
+});
+
+test("the PM's lease carries the repository search tool, so it can find repositories itself", async (t) => {
+  const db = await seedAccounts(await openMemoryDb());
+  await db.rows(`insert into projects(id,name,slug) values('p1','One','one')`);
+  await db.rows(`insert into runtimes(id,name,token,status,capabilities) values('rt','Runtime','secret','online',$1::jsonb)`, [JSON.stringify({ adapters: ["codex"] })]);
+  await startBuiltinPlugins(db);
+  t.after(async () => {
+    setPluginTools([]);
+    setForges([]);
+    await db.close();
+  });
+  const store = new EventStore(db);
+  const commands = new CommandService(db, store, { mirrorPath: (id: string) => `/tmp/${id}` } as any, {} as any);
+  const service = new PlanningService(db, store, commands, "/tmp/autopilot-pm-repo-tests", "http://localhost");
+
+  const conversation = await service.create("p1");
+  await service.message(conversation.id, { text: "Is there already a repo for this?", requestId: "search" });
+  const lease = (await service.lease("rt", ["codex"]))!;
+  const search = lease.chat!.toolGrants.find((grant) => grant.id === REPOSITORY_SEARCH);
+  assert.ok(search, "the PM is granted repository search");
+  assert.equal(search.url, `http://localhost${PLUGIN_TOOL_PATH}/${REPOSITORY_SEARCH}`);
+  assert.match(search.usage ?? "", /autopilot tool autopilot\.github\.repository\.search/);
+  assert.ok(lease.chat!.toolGrants.some((grant) => grant.id === "planning.action"), "the planning verbs stay");
+  assert.equal(
+    (await checkToolAccess(db, { leaseId: lease.runId, projectId: "p1", role: "pm", toolKey: REPOSITORY_SEARCH })).ok,
+    true,
+    "a call from this turn is allowed",
+  );
+
+  // Revoking the grant takes effect on the next call, without a new lease.
+  await db.rows(`update tool_grants set revoked_at = now() where tool_id = (select id from tool_definitions where key = $1)`, [REPOSITORY_SEARCH]);
+  assert.equal(
+    (await checkToolAccess(db, { leaseId: lease.runId, projectId: "p1", role: "pm", toolKey: REPOSITORY_SEARCH })).ok,
+    false,
+  );
 });

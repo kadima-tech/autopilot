@@ -12,6 +12,7 @@
 //! autopilot image unavailable … image.add: say why a screenshot could not be captured
 //! autopilot memory propose …    memory.propose: surface a candidate learning
 //! autopilot discovery record …  discovery.record: record what discovery found on an engineering ticket
+//! autopilot playbook set …      playbook.record: record how to run, test or screenshot the project
 //! autopilot planning <tool> …   planning.<tool>: PM and breakout project tools
 //! autopilot tool <key> …        a tool a plugin provides
 //! autopilot approval hook       Claude Code's PreToolUse hook
@@ -212,6 +213,7 @@ const USAGE: &str = "usage:
   autopilot image unavailable --reason \"...\"
   autopilot screenshot <file> [--caption \"...\"]
   autopilot discovery record [--input JSON | --input-file FILE]
+  autopilot playbook set <toolchains|run|runFake|runReal|build|test|capture> --command \"...\" [--note \"...\"]
   autopilot planning context|focus|action|plan|refine|note|config [--input JSON | --input-file FILE]
   autopilot tool <key> [JSON | --input-file FILE]";
 
@@ -283,6 +285,12 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             }
             ("discovery.record".into(), rest, Verb::Discovery)
         }
+        ["playbook", rest @ ..] => {
+            if rest.first() != Some(&"set") {
+                return ToolOutcome::usage("playbook supports set");
+            }
+            ("playbook.record".into(), rest, Verb::Playbook)
+        }
         ["planning", rest @ ..] => {
             let Some(tool) = rest.first().filter(|tool| PLANNING_TOOLS.contains(tool)) else {
                 return ToolOutcome::usage("planning supports context, focus, action, plan, refine, note and config");
@@ -299,6 +307,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         let refusal = match verb {
             Verb::Memory => "memory propose is not available on this run".to_owned(),
             Verb::Discovery => "discovery record is not available on this run".to_owned(),
+            Verb::Playbook => "playbook set is not available on this run".to_owned(),
             Verb::Planning => format!("planning {} is not available on this run", rest[0]),
             Verb::Plugin => format!("the tool {} is not available on this run", rest[0]),
             _ => "this command is not available on this run".to_owned(),
@@ -316,6 +325,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         Verb::ImageUnavailable => image_unavailable(&rest, url, &auth).await,
         Verb::Memory => memory_propose(&rest[1..], url, &auth).await,
         Verb::Discovery => discovery_record(&rest[1..], url, &auth).await,
+        Verb::Playbook => playbook_set(&rest[1..], url, &auth).await,
         Verb::Planning => planning_tool(&rest, url, &auth).await,
         Verb::Plugin => plugin_tool(&rest[1..], url, &auth).await,
     }
@@ -328,6 +338,7 @@ enum Verb {
     ImageUnavailable,
     Memory,
     Discovery,
+    Playbook,
     Planning,
     Plugin,
 }
@@ -451,6 +462,9 @@ async fn publish_image(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
         Ok(data) => data,
         Err(err) => return ToolOutcome::fail(format!("could not read {file}: {err}")),
     };
+    if let Some(refusal) = blank_image_refusal(file, &data) {
+        return ToolOutcome::fail(refusal);
+    }
     let name = Path::new(file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let payload = json!({
         "name": name,
@@ -470,6 +484,13 @@ async fn publish_image(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
             ToolOutcome::print(lines)
         }
     }
+}
+
+/// Why an image is not evidence: it shows nothing. A capture of a screen that
+/// is locked, asleep or absent comes out like this, whatever the project.
+/// Formats the measurement cannot read are let through unmeasured.
+fn blank_image_refusal(file: &str, data: &[u8]) -> Option<String> {
+    autopilot_platform::screenshot::refusal(data).map(|why| format!("{file} was not published: {why}"))
 }
 
 async fn image_unavailable(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
@@ -535,6 +556,39 @@ async fn discovery_record(args: &[String], url: &str, auth: &Auth) -> ToolOutcom
         Err(message) => ToolOutcome::fail(message),
         Ok(data) => ToolOutcome::print(vec![result_text(&data, "message").unwrap_or_else(|| "Discovery recorded.".to_owned())]),
     }
+}
+
+/// `autopilot playbook set <entry> --command … [--note …]`: one command of
+/// the project's playbook, which every later run of the project starts with.
+async fn playbook_set(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
+    let payload = match playbook_entry(args) {
+        Ok(payload) => payload,
+        Err(outcome) => return outcome,
+    };
+    match post(url, auth, &payload).await {
+        Err(message) => ToolOutcome::fail(message),
+        Ok(data) => ToolOutcome::print(vec![result_text(&data, "message").unwrap_or_else(|| "Playbook entry recorded.".to_owned())]),
+    }
+}
+
+fn playbook_entry(args: &[String]) -> Result<Value, ToolOutcome> {
+    let Some(field) = args.first().filter(|field| !field.starts_with("--")) else {
+        return Err(ToolOutcome::usage("playbook set needs the entry to record"));
+    };
+    let (mut command, mut note) = (String::new(), String::new());
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--command" => command = take_value(args, i, "--command")?,
+            "--note" => note = take_value(args, i, "--note")?,
+            other => return Err(ToolOutcome::usage(&format!("unknown option {other}"))),
+        }
+        i += 2;
+    }
+    if command.trim().is_empty() {
+        return Err(ToolOutcome::usage("playbook set needs --command"));
+    }
+    Ok(json!({ "field": field, "command": command, "note": note }))
 }
 
 async fn planning_tool(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
@@ -700,6 +754,71 @@ mod tests {
         assert!(dirs.contains(&home.path().join(".cargo/bin").to_str().unwrap()));
         assert!(!dirs.contains(&home.path().join("go/bin").to_str().unwrap()));
         assert_eq!(toolchain_path(&result, home.path()), result);
+    }
+
+    fn png(pixel: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
+        let image = image::RgbaImage::from_fn(16, 16, |x, y| image::Rgba(pixel(x, y)));
+        let mut bytes = Vec::new();
+        image.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn a_real_screenshot_is_not_refused() {
+        let shot = png(|x, y| [(x * 15) as u8, (y * 15) as u8, 120, 255]);
+        assert_eq!(blank_image_refusal("shot.png", &shot), None);
+    }
+
+    #[test]
+    fn a_blank_image_is_refused_with_what_to_do_instead() {
+        let transparent = blank_image_refusal("shot.png", &png(|_, _| [0, 0, 0, 0])).unwrap();
+        assert!(transparent.starts_with("shot.png was not published: it is blank (every pixel is transparent)."), "{transparent}");
+        assert!(transparent.contains("Render the view off-screen with the project's capture command"), "{transparent}");
+        let white = blank_image_refusal("shot.png", &png(|_, _| [255, 255, 255, 255])).unwrap();
+        assert!(white.contains("every pixel is the same colour (#ffffffff)"), "{white}");
+        let nearly = blank_image_refusal("shot.png", &png(|x, _| [254 + (x % 2) as u8, 255, 255, 255])).unwrap();
+        assert!(nearly.contains("almost the same colour"), "{nearly}");
+    }
+
+    #[test]
+    fn an_image_the_measurement_cannot_read_is_let_through() {
+        assert_eq!(blank_image_refusal("shot.gif", b"GIF89a\x01\x00\x01\x00"), None);
+    }
+
+    #[tokio::test]
+    async fn a_blank_screenshot_is_refused_before_anything_is_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), r#"{"grants":{"image.add":"http://127.0.0.1:9/x"},"token":"t"}"#).unwrap();
+        let shot = dir.path().join("blank.png");
+        std::fs::write(&shot, png(|_, _| [0, 0, 0, 0])).unwrap();
+        let outcome = run_tool_command(vec!["image".into(), "add".into(), shot.to_string_lossy().into_owned()], Some(dir.path()), &mut std::io::empty()).await;
+        assert_ne!(outcome.code, 0);
+        assert!(outcome.stderr.join("\n").contains("was not published: it is blank"), "{:?}", outcome.stderr);
+    }
+
+    #[test]
+    fn a_playbook_entry_is_its_field_command_and_note() {
+        let args = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            playbook_entry(&args(&["capture", "--command", "app --capture {out}", "--note", "no title bar"])).unwrap(),
+            json!({ "field": "capture", "command": "app --capture {out}", "note": "no title bar" })
+        );
+        assert_eq!(playbook_entry(&args(&["test", "--command", "pnpm test"])).unwrap(), json!({ "field": "test", "command": "pnpm test", "note": "" }));
+        assert!(playbook_entry(&args(&["test"])).is_err());
+        assert!(playbook_entry(&args(&["--command", "x"])).is_err());
+        assert!(playbook_entry(&args(&["test", "--shell", "x"])).is_err());
+    }
+
+    #[tokio::test]
+    async fn playbook_set_needs_its_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), r#"{"grants":{"image.add":"http://127.0.0.1:9/x"},"token":"t"}"#).unwrap();
+        let words = ["playbook", "set", "test", "--command", "pnpm test"].map(str::to_owned).to_vec();
+        let outcome = run_tool_command(words, Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(outcome.code, 2);
+        assert!(outcome.stderr.join("\n").contains("playbook set is not available on this run"), "{:?}", outcome.stderr);
+        let outcome = run_tool_command(vec!["playbook".into(), "show".into()], Some(dir.path()), &mut std::io::empty()).await;
+        assert!(outcome.stderr.join("\n").contains("playbook supports set"), "{:?}", outcome.stderr);
     }
 
     #[test]

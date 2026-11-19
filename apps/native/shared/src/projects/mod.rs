@@ -15,6 +15,7 @@ pub mod integrations;
 pub mod mcp;
 pub mod new_design;
 pub mod new_task;
+pub mod playbook;
 pub mod sections;
 pub mod tools;
 pub mod vault;

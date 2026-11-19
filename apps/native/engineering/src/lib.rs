@@ -26,6 +26,8 @@ mod voice;
 use autopilot_plugin::Plugin;
 use autopilot_shared::api::API_TOKEN_ENV;
 use autopilot_shared::surface::{ControlEvent, Route, ViewId};
+use autopilot_shared::window_capture::CaptureFlags;
+use autopilot_ui::harness;
 use desktop::DesktopEvent;
 use futures::StreamExt;
 use gpui::{
@@ -34,23 +36,20 @@ use gpui::{
 };
 use host::{AppWindow, Options};
 use std::path::PathBuf;
-use std::time::Duration;
 gpui::actions!(app, [Quit, CloseWindow, OpenPreferences]);
 
 const USAGE: &str = "usage: autopilot-engineering [--api URL] [--web URL] \
 [--screen VIEW] [--workstream ID] [--tab activity|changes] \
 [--state PATH] [--control] [--open-usage] [--open-voice] [--open-settings SECTION] \
 [--window-size WxH] \
-[--capture PATH [--capture-delay-ms N] [--exit-after-capture]]";
+[--capture PATH [--capture-delay-ms N] [--exit-after-capture] [--capture-hidden]]";
 
 fn parse_args() -> Result<Options, String> {
     let mut api =
         std::env::var("AUTOPILOT_API_URL").unwrap_or_else(|_| "http://127.0.0.1:3001".to_owned());
     let mut workstream = None;
     let mut control = false;
-    let mut capture: Option<PathBuf> = None;
-    let mut delay = Duration::from_secs(5);
-    let mut exit_after_capture = false;
+    let mut capture = CaptureFlags::app();
     let mut open_usage = false;
     let mut open_voice = false;
     let mut open_settings = None;
@@ -61,6 +60,12 @@ fn parse_args() -> Result<Options, String> {
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
+        if capture
+            .accept(&arg, || args.next())
+            .map_err(|error| format!("{error}\n{USAGE}"))?
+        {
+            continue;
+        }
         let mut value = |name: &str| {
             args.next()
                 .ok_or_else(|| format!("{name} needs a value\n{USAGE}"))
@@ -69,12 +74,6 @@ fn parse_args() -> Result<Options, String> {
             "--api" => api = value("--api")?,
             "--workstream" => workstream = Some(value("--workstream")?),
             "--control" => control = true,
-            "--capture" => capture = Some(PathBuf::from(value("--capture")?)),
-            "--capture-delay-ms" => {
-                let ms = value("--capture-delay-ms")?;
-                delay = Duration::from_millis(ms.parse().map_err(|_| format!("bad delay {ms}"))?);
-            }
-            "--exit-after-capture" => exit_after_capture = true,
             // Development harness: open the allowance popover for a screenshot
             // without requiring a synthetic click on the status bar.
             "--open-usage" => open_usage = true,
@@ -114,7 +113,7 @@ fn parse_args() -> Result<Options, String> {
         token,
         workstream,
         control,
-        capture: capture.map(|path| (path, delay, exit_after_capture)),
+        capture,
         open_usage,
         open_voice,
         open_settings,
@@ -187,18 +186,22 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
 
             let (width, height) = options.window_size.unwrap_or((1320., 860.));
             let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+            let hidden = options.capture.hide_window();
             let window = cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("Autopilot".into()),
-                        appears_transparent: true,
-                        traffic_light_position: Some(point(px(14.), px(14.))),
-                    }),
-                    window_min_size: Some(size(px(900.), px(560.))),
-                    app_id: Some("tech.kadima.autopilot.native".to_owned()),
-                    ..Default::default()
-                },
+                harness::window_options(
+                    &options.capture,
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        titlebar: Some(TitlebarOptions {
+                            title: Some("Autopilot".into()),
+                            appears_transparent: true,
+                            traffic_light_position: Some(point(px(14.), px(14.))),
+                        }),
+                        window_min_size: Some(size(px(900.), px(560.))),
+                        app_id: Some("tech.kadima.autopilot.native".to_owned()),
+                        ..Default::default()
+                    },
+                ),
                 |window, cx| {
                     cx.new(|cx| AppWindow::new(options, registry, plugin_bindings, window, cx))
                 },
@@ -211,7 +214,9 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
                     return;
                 }
             };
-            cx.activate(true);
+            if !hidden {
+                cx.activate(true);
+            }
             // From any window, including Preferences itself (which brings it
             // forward). Deferred: the action is dispatched inside the active
             // window's own update, and when that is the main window it cannot

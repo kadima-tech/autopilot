@@ -111,6 +111,17 @@ test("a breakout agent gets a focused lease and narrower tools", async (t) => {
   });
   assert.equal((note.result as any).created.length, 1);
   const noteId = (note.result as any).created[0].noteId as string;
+  const long = "First-run setup is too long. ".repeat(40);
+  const filed = await f.service.tool(token, {
+    tool: "note",
+    input: { operation: "create", requestKey: "long", notes: [{ title: "Long", body: long }] },
+  });
+  const read = await f.service.tool(token, {
+    tool: "note",
+    input: { operation: "read", noteId: (filed.result as any).created[0].noteId },
+  });
+  assert.equal((read.result as any).note.body, long, "read returns the whole body, not an excerpt");
+  await assert.rejects(f.service.tool(token, { tool: "note", input: { operation: "read", noteId: "nope" } }), /Unknown note/);
 
   const proposal = await f.service.tool(token, action("ticket", {
     kind: "create_task",

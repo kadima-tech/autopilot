@@ -209,7 +209,7 @@ test("design source: claim, fenced complete with output, cancel, expire and reco
   assert.equal((await f.db.one(`select status from chat_turns where id = 'd4'`))?.status, "failed");
 });
 
-test("workstream source: one run per workstream, in-memory fence, cancel waits for the worker, expiry stalls", async (t) => {
+test("workstream source: one run per workstream, in-memory fence, cancel waits for the worker, expiry resumes", async (t) => {
   const f = await fixture(t);
   const commands = {
     completeRun: async (runId: string, status: string) => {
@@ -245,7 +245,11 @@ test("workstream source: one run per workstream, in-memory fence, cancel waits f
   assert.equal(third.runId, "r2");
   source.expireNow("r2");
   assert.deepEqual(await source.expire(), [{ runtimeId: "rt", ref: { surface: "workstream", id: "ws1" } }]);
-  assert.equal((await f.db.one(`select status from runs where id = 'r2'`))?.status, "stalled");
+  assert.equal((await f.db.one(`select status from runs where id = 'r2'`))?.status, "recovering");
+  assert.deepEqual(
+    (await f.db.rows<{ type: string }>(`select type from events where run_id = 'r2' order by seq`)).map((event) => event.type),
+    ["run.leased", "run.interrupted"],
+  );
 });
 
 test("workstream source: a run resumes only a session the claiming runtime recorded", async (t) => {

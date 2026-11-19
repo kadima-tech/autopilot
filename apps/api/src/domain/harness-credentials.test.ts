@@ -180,6 +180,14 @@ test("a credential is attached as an AEAD envelope and never appears in a row or
   assert.equal((await saveCredential(db, { profileId: "prof_test", kind: "claude_code_oauth_token", ciphertext: await encryptHarnessCredential(vaultKey, "sk-ant-oat01-rotated") })).ok, true);
   assert.equal((await rejectedAccounts(db)).size, 0);
   assert.equal((await account()).detail, null);
+  // A push the forge refused is not the harness refusing its account.
+  await noteCredentialOutcome(
+    db,
+    "prof_test",
+    "failed",
+    "The work is committed on Studio but was not pushed. Could not push ws to https://github.com/o/r.git: remote: Invalid username or token. fatal: Authentication failed for 'https://github.com/o/r.git'.",
+  );
+  assert.equal((await rejectedAccounts(db)).size, 0);
   await db.close();
 });
 

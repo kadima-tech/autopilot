@@ -3,6 +3,7 @@
 //! setup at a glance), Design's way into the Design screen, and the
 //! Repositories, Rules and Skills settings pages.
 
+use super::playbook::PlaybookEditor;
 use super::{columns, empty, panel, prose, ProjectsScreen};
 use autopilot_kit::screen::{show, ScreenEvent};
 use autopilot_shared::api::Project;
@@ -16,7 +17,7 @@ use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, StageBadge, StatusDot, Tabs, Tag};
 use gpui::{
-    div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, SharedString, Window,
+    div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, FontWeight, SharedString, Window,
 };
 
 fn metric(value: String, label: &'static str) -> AnyElement {
@@ -497,7 +498,25 @@ impl ProjectsScreen {
             .into_any_element()
     }
 
-    pub(super) fn repositories_tab(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+    /// The playbook editor for `project`, created once per opened project so
+    /// an edit typed for one is never saved to another.
+    fn playbook_editor_for(&mut self, project: &Project, cx: &mut Context<Self>) -> Entity<PlaybookEditor> {
+        if let Some((id, editor)) = &self.playbook_editor {
+            if *id == project.id {
+                let editor = editor.clone();
+                editor.update(cx, |editor, cx| editor.set_project(project, cx));
+                return editor;
+            }
+        }
+        let client = self.client.clone();
+        let editor = cx.new(|cx| PlaybookEditor::new(client, project, cx));
+        self._playbook_events = Some(cx.subscribe(&editor, |_, _, event: &ScreenEvent, cx| cx.emit(event.clone())));
+        self.playbook_editor = Some((project.id.clone(), editor.clone()));
+        editor
+    }
+
+    pub(super) fn repositories_tab(&mut self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+        let playbook = self.playbook_editor_for(project, cx);
         let base = theme().base;
         let manage = project.id.clone();
         let mut list = panel(
@@ -542,7 +561,7 @@ impl ProjectsScreen {
             ))
         };
         columns(
-            vec![list.into_any_element()],
+            vec![list.into_any_element(), playbook.into_any_element()],
             vec![panel("Ownership", None, Vec::new())
                 .child(prose("A repository belongs to exactly one project. Assigning an existing checkout moves its workstreams with it, which is how a plan that started as several imported projects becomes one container."))
                 .into_any_element()],

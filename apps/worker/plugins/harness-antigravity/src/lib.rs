@@ -15,7 +15,7 @@ use autopilot_worker_kit::tool_calls::ToolCalls;
 use autopilot_worker_kit::models::{
     clean_lines, cli_model_catalog, dedupe, default_model_line, from_id, is_bullet, is_list_heading, model_id_str, strip_bullet, ModelProbe,
 };
-use autopilot_worker_kit::run::{extra_args, fail_message, harness_model, run_harness, setting, HarnessRun};
+use autopilot_worker_kit::run::{extra_args, harness_exit, harness_model, run_harness, setting, HarnessRun};
 use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::{AdapterContext, AdapterResult, WorkerHarness, WorkerPlugin};
 use regex::Regex;
@@ -131,7 +131,7 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     )
     .await?;
     if result.code != 0 {
-        anyhow::bail!(fail_message(&result, "agy", &stream.last_error));
+        return Err(harness_exit(&result, "agy", &stream.last_error));
     }
     finalize_run(ctx, &stream.last_text, stream.tools.count, "Antigravity finished without file changes.").await
 }

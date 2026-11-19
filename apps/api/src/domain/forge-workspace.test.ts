@@ -15,15 +15,23 @@ import { WorkstreamTurnSource } from "./chat/sources/workstream";
 import type { ClaimOptions } from "./chat/turn-source";
 import { CommandService } from "./commands";
 import {
+  branchNotOnForgeMessage,
   comparisonDiff,
+  decideUnpushedClaim,
   decideWorkspaceClaim,
   fixedWorkspaceMode,
+  FORGE_ACCESS_PATH,
   forgeTerminalMessage,
+  unpushedAfterRun,
+  unpushedAttentionDetail,
+  unpushedDiscardedMessage,
+  unpushedWaitReason,
   workspaceWaitReason,
   type WorkspaceClaimInput,
 } from "./forge-workspace";
 import { decideIntegration } from "./integration";
 import { setForges, type BranchComparison, type RepoProvider } from "./providers";
+import { ForgeRefNotFoundError } from "./providers/types";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 
@@ -110,10 +118,13 @@ const COMPARISON: BranchComparison = {
 
 function fakeForge() {
   const calls: string[] = [];
+  /** The remotes a git credential was resolved for. */
+  const credentialsFor: string[] = [];
   const refusals: Array<{ projectId: string; remoteUrl: string }> = [];
   const state = {
     comparison: COMPARISON as BranchComparison | Error,
     credential: true,
+    token: "tok-123",
     change: {
       provider: "fake-forge",
       number: 7,
@@ -132,7 +143,10 @@ function fakeForge() {
     id: "fake-forge",
     label: "Fake forge",
     matchesRemote: (host: string) => host === "forge.example",
-    gitEnv: async () => (state.credential ? { FAKE_FORGE_TOKEN: "tok-123" } : {}),
+    gitEnv: async (remoteUrl?: string | null) => {
+      credentialsFor.push(String(remoteUrl));
+      return state.credential ? { FAKE_FORGE_TOKEN: state.token } : {};
+    },
     detect: async () => ({
       id: "fake-forge",
       label: "Fake forge",
@@ -166,7 +180,7 @@ function fakeForge() {
       return 'Fake forge refused the git credential as octo. Reconnect and grant the "repo" scope.';
     },
   } satisfies RepoProvider;
-  return { provider, calls, state, refusals };
+  return { provider, calls, credentialsFor, refusals, state };
 }
 
 async function fixture(t: { after(fn: () => Promise<void>): void }) {
@@ -259,7 +273,14 @@ test("a forge workspace runs, opens its pull request and merges without the cont
   assert.equal(lease.runId, created.runId, "no repository preparation stands between the task and its lease");
   assert.deepEqual(
     { ...lease.git, forge: { ...lease.git!.forge, access: null } },
-    { mode: "forge", repoId: "repo_1", branch: created.branch, baseBranch: "main", expectedHead: null, forge: { url: REMOTE, access: null } },
+    {
+      mode: "forge",
+      repoId: "repo_1",
+      branch: created.branch,
+      baseBranch: "main",
+      expectedHead: null,
+      forge: { url: REMOTE, access: null, refreshUrl: FORGE_ACCESS_PATH },
+    },
   );
   assert.deepEqual(await openForgeGitAccess(lease.git!.forge!.access!, f.secretKey), { env: { FAKE_FORGE_TOKEN: "tok-123" }, config: [] });
   assert.doesNotMatch(JSON.stringify(lease), /\/api\/git|tok-123/);
@@ -491,4 +512,180 @@ test("the diff routes answer a forge workspace from the forge's comparison, and 
   assert.equal(terminal.json().error, forgeTerminalMessage("Studio"));
   assert.match(forgeTerminalMessage("Studio"), /lives on Studio, the computer that last ran it/);
   assert.deepEqual(f.used, []);
+});
+
+const UNPUSHED = "9".repeat(40);
+
+test("only the runtime that holds a workstream's unpushed commits takes its runs", () => {
+  assert.equal(decideUnpushedClaim(null, "rt_1"), "take");
+  assert.equal(decideUnpushedClaim("rt_1", "rt_1"), "take");
+  assert.equal(decideUnpushedClaim("rt_1", "rt_2"), "wait");
+
+  assert.equal(unpushedWaitReason("Studio", true), "Waiting for Studio: it holds this workstream's unpushed commits");
+  assert.equal(
+    unpushedWaitReason("Studio", false),
+    "Waiting for Studio, which is offline: it holds this workstream's unpushed commits. Bring it back online, or discard those commits to continue on another computer from what the forge has.",
+  );
+});
+
+test("unpushed commits are held by the runtime that reported them until it pushes them", () => {
+  const held = { runtimeId: "rt_1", sha: UNPUSHED };
+  const ended = (fields: Partial<Parameters<typeof unpushedAfterRun>[1]>) =>
+    unpushedAfterRun(held, { runtimeId: "rt_1", status: "failed", headSha: null, unpushedHead: null, ...fields });
+
+  assert.deepEqual(unpushedAfterRun(null, { runtimeId: "rt_1", status: "failed", headSha: null, unpushedHead: UNPUSHED }), held);
+  assert.equal(unpushedAfterRun(null, { runtimeId: "rt_1", status: "completed", headSha: HEAD_1, unpushedHead: null }), null);
+  assert.equal(unpushedAfterRun(null, { runtimeId: null, status: "failed", headSha: null, unpushedHead: UNPUSHED }), null, "no runtime to wait for");
+
+  assert.deepEqual(ended({}), held, "a run that failed before it reached its checkout says nothing about them");
+  assert.deepEqual(ended({ status: "cancelled" }), held);
+  assert.equal(ended({ headSha: HEAD_1 }), null, "the holder pushed");
+  assert.equal(ended({ status: "completed" }), null, "the holder finished with nothing left over");
+  assert.deepEqual(ended({ unpushedHead: HEAD_2 }), { runtimeId: "rt_1", sha: HEAD_2 }, "still unpushed, further on");
+  assert.deepEqual(ended({ runtimeId: "rt_2", status: "completed", headSha: HEAD_1 }), held, "another runtime's push does not carry them");
+  assert.deepEqual(ended({ runtimeId: "rt_2", unpushedHead: HEAD_2 }), { runtimeId: "rt_2", sha: HEAD_2 });
+});
+
+/** A second approved runtime that pushes to forges. */
+async function secondRuntime(db: Db) {
+  await db.rows(
+    `insert into runtimes (id, name, status, token, capabilities, public_key) values ('rt_2','Laptop','online','token2',$1::jsonb,$2)`,
+    [JSON.stringify({ adapters: ["scripted"] }), await sealedBoxPublicKey(randomBytes(32).toString("base64url"))],
+  );
+}
+
+const attentionsOf = async (db: Db, workstreamId: string) =>
+  db.rows<Row>(`select title, detail, action from attention_items where workstream_id = $1 order by title`, [workstreamId]);
+
+test("a workstream whose push failed waits for the computer that holds its commits, and says which", async (t) => {
+  const f = await fixture(t);
+  await secondRuntime(f.db);
+  const elsewhere = () => f.source.claimNext("rt_2", ["scripted"], GIT_WORKER);
+  const created = await f.create();
+  const lease = (await f.claim())!;
+  await f.complete(lease, { status: "failed", error: "The work is committed on Studio but was not pushed.", unpushedHead: UNPUSHED });
+
+  const held = await workstream(f.db, created.workstreamId);
+  assert.deepEqual([held.unpushed_runtime_id, held.unpushed_sha, held.head_sha], ["rt_1", UNPUSHED, null]);
+  assert.equal(held.status, "needs_action");
+  const marked = await f.db.one<Row>(`select payload from events where workstream_id = $1 and type = 'workstream.unpushed.held'`, [created.workstreamId]);
+  assert.deepEqual(marked?.payload, { runtimeId: "rt_1", runtimeName: "Studio", sha: UNPUSHED });
+  const offered = (await attentionsOf(f.db, created.workstreamId)).find((item) => item.action === "discard");
+  assert.deepEqual(offered, { title: "Unpushed commits on Studio", detail: unpushedAttentionDetail("Studio", UNPUSHED), action: "discard" });
+  assert.match(offered!.detail, /If it will not come back, discard them/);
+
+  // The pull request cannot open, and the reason is the missing push, not the forge's "Not Found".
+  f.forge.state.comparison = new ForgeRefNotFoundError("Fake forge could not compare main with ws: Not Found");
+  await f.db.rows(`update runs set status = 'completed' where id = $1`, [created.runId]);
+  const open = await f.commands.execute({ type: "workstream.openChange", payload: { workstreamId: created.workstreamId } } as any);
+  assert.equal(open.ok, false);
+  assert.equal(open.error, branchNotOnForgeMessage("Fake forge", "Studio"));
+  assert.equal(
+    open.error,
+    "This workstream's branch is not on Fake forge yet: its last run did not push (its commits are on Studio). Send a message or retry to push it.",
+  );
+  assert.equal(branchNotOnForgeMessage("GitHub", null), "This workstream's branch is not on GitHub yet: its last run did not push. Send a message or retry to push it.");
+  f.forge.state.comparison = COMPARISON;
+
+  await f.queueRun(created.workstreamId, "run_2");
+  assert.equal(await elsewhere(), null, "another computer cannot see those commits");
+  assert.equal((await runRow(f.db, "run_2")).waiting, unpushedWaitReason("Studio", true));
+  await f.db.rows(`update runtimes set status = 'offline' where id = 'rt_1'`);
+  assert.equal(await elsewhere(), null, "an offline holder is waited for, never replaced");
+  assert.equal((await runRow(f.db, "run_2")).waiting, unpushedWaitReason("Studio", false));
+
+  // The holder takes the run and pushes: the marker goes, and any runtime may take the next one.
+  await f.db.rows(`update runtimes set status = 'online' where id = 'rt_1'`);
+  const second = (await f.claim())!;
+  assert.equal(second.runId, "run_2");
+  assert.equal((await runRow(f.db, "run_2")).waiting, null);
+  assert.equal((await attentionsOf(f.db, created.workstreamId)).some((item) => item.action === "discard"), false, "not while the holder works");
+  await f.complete(second, { headSha: UNPUSHED, diffStat: { files: 1, additions: 1, deletions: 0 }, changedPaths: ["a.ts"] });
+  const pushed = await workstream(f.db, created.workstreamId);
+  assert.deepEqual([pushed.unpushed_runtime_id, pushed.unpushed_sha, pushed.head_sha], [null, null, UNPUSHED]);
+  const cleared = await f.db.one<Row>(`select payload from events where workstream_id = $1 and type = 'workstream.unpushed.cleared'`, [created.workstreamId]);
+  assert.deepEqual(cleared?.payload, { reason: "pushed", runtimeName: "Studio", sha: UNPUSHED });
+  assert.equal((await attentionsOf(f.db, created.workstreamId)).some((item) => item.action === "discard"), false);
+  await f.queueRun(created.workstreamId, "run_3");
+  assert.equal((await elsewhere())?.runId, "run_3");
+});
+
+test("discarding unpushed commits is an explicit command, after which any computer continues", async (t) => {
+  const f = await fixture(t);
+  await secondRuntime(f.db);
+  const created = await f.create();
+  const discard = () => f.commands.execute(parseCommand({ type: "workstream.unpushed.discard", payload: { workstreamId: created.workstreamId } }));
+
+  const nothing = await discard();
+  assert.deepEqual([nothing.ok, nothing.error], [false, "No computer holds unpushed commits of this workstream"]);
+
+  await f.complete((await f.claim())!, { status: "failed", error: "not pushed", unpushedHead: UNPUSHED });
+  await f.queueRun(created.workstreamId, "run_2");
+  await f.db.rows(`update runtimes set status = 'offline' where id = 'rt_1'`);
+  assert.equal(await f.source.claimNext("rt_2", ["scripted"], GIT_WORKER), null);
+
+  const discarded = await discard();
+  assert.equal(discarded.ok, true, discarded.error);
+  assert.deepEqual(discarded.result, {
+    workstreamId: created.workstreamId,
+    runtimeName: "Studio",
+    sha: UNPUSHED,
+    message: unpushedDiscardedMessage("Studio", UNPUSHED),
+  });
+  assert.equal(
+    unpushedDiscardedMessage("Studio", UNPUSHED),
+    "Autopilot no longer waits for Studio. Its unpushed commits (9999999) will not be pushed; the next run starts from what the forge has, on any computer. They are not deleted from Studio's checkout.",
+  );
+  const after = await workstream(f.db, created.workstreamId);
+  assert.deepEqual([after.unpushed_runtime_id, after.unpushed_sha], [null, null]);
+  assert.equal((await runRow(f.db, "run_2")).waiting, null);
+  const cleared = await f.db.one<Row>(`select payload from events where workstream_id = $1 and type = 'workstream.unpushed.cleared'`, [created.workstreamId]);
+  assert.deepEqual(cleared?.payload, { reason: "discarded", runtimeName: "Studio", sha: UNPUSHED });
+  assert.equal((await attentionsOf(f.db, created.workstreamId)).some((item) => item.action === "discard"), false);
+  assert.equal((await f.source.claimNext("rt_2", ["scripted"], GIT_WORKER))?.runId, "run_2");
+});
+
+test("a live lease renews the forge credential of its own repository, sealed to its runtime", async (t) => {
+  const f = await fixture(t);
+  await f.db.rows(
+    `insert into repos (id, project_id, name, mirror_path, remote_url, default_branch) values ('repo_2','proj_1','other',$1,'https://forge.example/acme/other.git','main')`,
+    [f.repos.mirrorPath("repo_2")],
+  );
+  const created = await f.create();
+  const lease = (await f.claim())!;
+  assert.equal(lease.git?.forge?.refreshUrl, "/api/agent/tools/forge-access");
+
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+  const stub = {} as any;
+  registerRoutes(app, { db: f.db, store: stub, commands: f.commands, repos: f.repos, updates: stub, changes: stub, terminals: stub, noteCaptures: stub, hub: stub });
+  const renew = (token: string | null, payload: Record<string, unknown> = {}) =>
+    app.inject({ method: "POST", url: FORGE_ACCESS_PATH, payload, headers: token ? { authorization: `Bearer ${token}` } : {} });
+
+  for (const token of [null, "not-a-run-token"]) {
+    const refused = await renew(token);
+    assert.equal(refused.statusCode, 401);
+    assert.equal(refused.json().access, undefined);
+  }
+
+  // The token the forge issues now is not the one the lease was sealed with.
+  f.forge.state.token = "tok-456";
+  f.forge.credentialsFor.length = 0;
+  const renewed = await renew(lease.tools!.token, { repoId: "repo_2", remoteUrl: "https://forge.example/acme/other.git" });
+  assert.equal(renewed.statusCode, 200);
+  assert.doesNotMatch(renewed.body, /tok-456/);
+  assert.deepEqual(await openForgeGitAccess(renewed.json().access, f.secretKey), { env: { FAKE_FORGE_TOKEN: "tok-456" }, config: [] });
+  await assert.rejects(openForgeGitAccess(renewed.json().access, randomBytes(32).toString("base64url")), "only the leased runtime's key opens it");
+  assert.deepEqual(f.forge.credentialsFor, [REMOTE], "a request cannot name another repository");
+
+  f.forge.state.credential = false;
+  const disconnected = await renew(lease.tools!.token);
+  assert.equal(disconnected.statusCode, 409);
+  assert.equal(disconnected.json().error, "The control plane has no Fake forge credential it can hand this computer. Reconnect Fake forge, then retry.");
+  f.forge.state.credential = true;
+
+  await f.complete(lease, { headSha: HEAD_1, diffStat: { files: 1, additions: 1, deletions: 0 } });
+  const finished = await renew(lease.tools!.token);
+  assert.equal(finished.statusCode, 401, "a finished lease's token renews nothing");
+  assert.equal((await runRow(f.db, created.runId)).status, "completed");
 });

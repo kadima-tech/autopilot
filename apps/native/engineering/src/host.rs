@@ -34,6 +34,7 @@ use autopilot_shared::stream::LiveStream;
 use autopilot_shared::surface::{Route, ViewId, ViewState, TEST_INPUT_ENV};
 use autopilot_shared::task_refs::TaskDirectory;
 use autopilot_shared::view_state::EngineeringState;
+use autopilot_shared::window_capture::CaptureFlags;
 use autopilot_ui::harness;
 use autopilot_ui::list::{SelectNext, SelectPrevious};
 use autopilot_ui::markdown::LinkHandler;
@@ -72,7 +73,7 @@ pub struct Options {
     pub workstream: Option<String>,
     /// Read `--control` lines on stdin.
     pub control: bool,
-    pub capture: Option<(PathBuf, Duration, bool)>,
+    pub capture: CaptureFlags,
     /// Development harness: start with the allowance popover open.
     pub open_usage: bool,
     /// Development harness: start with the voice popover open.
@@ -139,7 +140,7 @@ pub struct AppWindow {
     /// The Preferences window, while it is open.
     preferences: Option<gpui::WindowHandle<crate::preferences::PreferencesWindow>>,
     /// Development harness: a screenshot to take of the Preferences window.
-    preferences_capture: Option<(PathBuf, Duration, bool)>,
+    preferences_capture: Option<CaptureFlags>,
     /// What the state file said, for views not opened yet.
     saved: ViewState,
     attention: attention::Tracker,
@@ -199,11 +200,11 @@ impl AppWindow {
         .detach();
 
         let mut preferences_capture = None;
-        match options.capture {
-            Some(capture) if options.open_settings.is_some() => {
-                preferences_capture = Some(capture)
+        match options.capture.request() {
+            Some(_) if options.open_settings.is_some() => {
+                preferences_capture = Some(options.capture.clone())
             }
-            Some((path, delay, exit)) => harness::capture_after(path, delay, exit, window, cx),
+            Some(request) => harness::capture_after(request, window, cx),
             None => {}
         }
 

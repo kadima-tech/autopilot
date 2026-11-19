@@ -17,7 +17,6 @@ use gpui::{
     Focusable, Image, ImageFormat, KeyBinding, ObjectFit, SharedString, Subscription, Window,
 };
 use std::sync::Arc;
-use std::time::Duration;
 
 actions!(bug_report, [CloseBugReport, FileBugReport]);
 
@@ -156,57 +155,64 @@ impl BugReporter {
         self.error = None;
         self.filed = None;
         self.details = false;
-        self.take_shot(window);
         cx.notify();
-        screen::fetch_in(
-            &self.client,
-            window,
-            cx,
-            |client| rules::version(&client),
-            move |this, version, window, cx| {
-                let mut report = report;
-                if let Ok(version) = version {
-                    report.app.commit = version.sha.chars().take(64).collect();
-                    report.app.branch = version.branch.chars().take(300).collect();
-                    report.app.started_at = version.started_at.chars().take(40).collect();
-                }
-                this.report = Some(report);
-                this.phase = Phase::Open;
-                window.focus(&this.title.focus_handle(cx));
-            },
-        );
+        // The dialog stays closed until the shot is taken, so it is not in it.
+        self.take_shot(window, cx, move |this, window, cx| {
+            screen::fetch_in(
+                &this.client,
+                window,
+                cx,
+                |client| rules::version(&client),
+                move |this, version, window, cx| {
+                    let mut report = report;
+                    if let Ok(version) = version {
+                        report.app.commit = version.sha.chars().take(64).collect();
+                        report.app.branch = version.branch.chars().take(300).collect();
+                        report.app.started_at = version.started_at.chars().take(40).collect();
+                    }
+                    this.report = Some(report);
+                    this.phase = Phase::Open;
+                    window.focus(&this.title.focus_handle(cx));
+                },
+            );
+        });
     }
 
-    fn take_shot(&mut self, window: &Window) {
-        match harness::capture_window_png(window, rules::MAX_SCREENSHOT_BYTES * 9 / 10) {
-            Ok(png) => {
-                let image = Arc::new(Image::from_bytes(ImageFormat::Png, png.clone()));
-                self.shot = Some(Shot { png, image });
-                self.include = true;
-                self.shot_error = None;
-            }
-            Err(error) => {
-                self.shot = None;
-                self.shot_error = Some(error);
-            }
-        }
-    }
-
-    /// Hide the dialog for a frame, then capture the window again.
-    fn retake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.phase = Phase::Capturing;
-        cx.notify();
+    /// Capture the window as it is drawn now, then run `then`.
+    fn take_shot(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let shot = harness::capture_png(rules::MAX_SCREENSHOT_BYTES * 9 / 10, window, cx);
         cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(120))
-                .await;
+            let shot = shot.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.take_shot(window);
-                this.phase = Phase::Open;
+                match shot {
+                    Ok(png) => {
+                        let image = Arc::new(Image::from_bytes(ImageFormat::Png, png.clone()));
+                        this.shot = Some(Shot { png, image });
+                        this.include = true;
+                        this.shot_error = None;
+                    }
+                    Err(error) => {
+                        this.shot = None;
+                        this.shot_error = Some(error);
+                    }
+                }
+                then(this, window, cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Hide the dialog, then capture the window again.
+    fn retake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.phase = Phase::Capturing;
+        cx.notify();
+        self.take_shot(window, cx, |this, _, _| this.phase = Phase::Open);
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {

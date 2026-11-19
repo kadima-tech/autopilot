@@ -342,6 +342,7 @@ test("only a runtime that advertises forge workspaces is leased a branch that li
     diffStat: { files: 1, additions: 2, deletions: 0 },
     changedPaths: ["a.txt"],
     mergesCleanly: undefined,
+    unpushedHead: undefined,
   });
 
   // In flight from before: its branch is only in the mirror, and no connected runtime works from there.
@@ -482,7 +483,10 @@ test("an expired lease can no longer push or complete", async (t) => {
   await git(clone, "commit", "-q", "-m", "late");
 
   f.hub.expireLeaseNow("run_x");
-  await until(async () => (await f.db.one<{ status: string }>(`select status from runs where id = 'run_x'`))?.status === "stalled");
+  // The same run is reclaimed on a new epoch; the old push token stops working.
+  await until(async () =>
+    (await f.db.rows(`select 1 from events where run_id = 'run_x' and type = 'run.resumed'`)).length > 0,
+  );
   assert.match(await gitFails(clone, "push", "origin", `HEAD:${mirrorGit(lease).pushRef}`), /401|Authentication|could not read/i);
   assert.equal(await f.repos.hasRef(f.mirror, mirrorGit(lease).pushRef), false);
 
@@ -503,7 +507,7 @@ async function queueRetry(f: Awaited<ReturnType<typeof fixture>>, previous: stri
   f.hub.wake();
 }
 
-test("a retry after an interrupted run keeps the work it left in the shared worktree", async (t) => {
+test("a reclaimed run keeps the work it left in the shared worktree", async (t) => {
   const f = await fixture(t);
   const worker = await f.connect("rt_shared", { workspaces: ["shared"], installId: "api-install" });
   await f.queueRun("run_i");
@@ -513,13 +517,12 @@ test("a retry after an interrupted run keeps the work it left in the shared work
   await writeFile(path.join(home, "half.txt"), "half done\n");
   await writeFile(path.join(home, "a.txt"), "edited\n");
 
-  // The platform loses the worker mid-turn; the run stalls with its edits uncommitted.
+  // The platform loses the worker mid-turn; the same run is reclaimed and its
+  // uncommitted work is committed onto the branch before the reset.
   f.hub.expireLeaseNow(first.runId);
-  await until(async () => (await f.db.one<{ status: string }>(`select status from runs where id = 'run_i'`))?.status === "stalled");
-
-  await queueRetry(f, "run_i", "run_i2");
   const retry = await worker.nextLease();
-  assert.equal(retry.runId, "run_i2");
+  assert.equal(retry.runId, first.runId, "the same run is resumed, not a second attempt");
+  assert.equal(retry.epoch, first.epoch + 1);
   const tip = await f.repos.revParse(f.mirror, "refs/heads/ws/one");
   assert.notEqual(tip, start);
   assert.equal(await git(f.mirror, "rev-parse", `${tip}^`), start);
@@ -527,18 +530,22 @@ test("a retry after an interrupted run keeps the work it left in the shared work
   assert.equal(await git(f.mirror, "show", `${tip}:half.txt`), "half done");
   assert.equal(await git(f.mirror, "show", `${tip}:a.txt`), "edited");
   assert.equal(await git(home, "status", "--porcelain"), "");
+  // One run, one branch and one worktree row: recovery reuses the checkpoint
+  // instead of opening a second checkout for the same ticket.
+  assert.equal((await f.db.rows(`select id from runs where workstream_id = 'ws_run_i'`)).length, 1);
+  assert.equal((await f.db.rows(`select id from worktrees where run_id = $1`, [first.runId])).length, 1);
 
-  // A deliberately cancelled run is still discarded by the next turn.
+  // A deliberate cancellation of the resumed turn still discards its work.
   complete(worker, retry, { status: "cancelled" });
-  await until(() => f.completed.some((entry) => entry.runId === "run_i2"));
+  await until(() => f.completed.some((entry) => entry.runId === first.runId));
   await writeFile(path.join(home, "stray.txt"), "dropped\n");
-  await queueRetry(f, "run_i", "run_i3");
+  await queueRetry(f, "run_i", "run_i2");
   await worker.nextLease();
   assert.equal(await f.repos.revParse(f.mirror, "refs/heads/ws/one"), tip);
   assert.equal(await git(home, "status", "--porcelain"), "");
 });
 
-test("a git lease after an interrupted run tells the worker to keep its leftovers", async (t) => {
+test("a reclaimed git lease tells the worker to keep its leftovers", async (t) => {
   const f = await fixture(t);
   const worker = await f.connect("rt_remote", { workspaces: ["git"], installId: null });
   await f.queueRun("run_k");
@@ -546,9 +553,8 @@ test("a git lease after an interrupted run tells the worker to keep its leftover
   assert.equal(mirrorGit(first).keep, undefined);
 
   f.hub.expireLeaseNow(first.runId);
-  await until(async () => (await f.db.one<{ status: string }>(`select status from runs where id = 'run_k'`))?.status === "stalled");
-  await queueRetry(f, "run_k", "run_k2");
   const retry = await worker.nextLease();
+  assert.equal(retry.runId, first.runId);
   assert.equal(mirrorGit(retry).keep, "Interrupted: Task");
   assert.equal(mirrorGit(retry).headSha, mirrorGit(first).headSha);
 });

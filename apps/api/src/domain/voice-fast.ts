@@ -150,7 +150,7 @@ async function loadVoiceItems(db: Db, projects: VoiceScene["projects"]): Promise
     `select id,project_id,title,external_identifier,status from project_tasks where ignored_at is null order by created_at desc limit $1`, [ITEM_LIMIT]);
   const workstreams = await db.rows<Row>(
     `select w.id,w.project_id,w.title,w.status,
-        exists(select 1 from runs r where r.workstream_id=w.id and r.status in ('queued','leased','running','pending_approval')) as running
+        exists(select 1 from runs r where r.workstream_id=w.id and r.status in ('queued','leased','running','recovering','pending_approval')) as running
        from workstreams w where not w.archived order by w.updated_at desc limit $1`, [ITEM_LIMIT]);
   const item = (kind: VoiceItem["kind"], row: Row): VoiceItem => ({
     kind, id: String(row.id), projectId: String(row.project_id), projectName: name.get(String(row.project_id)) ?? "",

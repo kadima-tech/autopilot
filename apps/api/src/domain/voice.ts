@@ -550,7 +550,7 @@ export class VoiceService implements VoiceTurns {
     const run = await this.db.one<Row>(
       `select r.id,r.workstream_id,w.title,w.project_id,p.name as project_name
          from runs r join workstreams w on w.id=r.workstream_id join projects p on p.id=w.project_id
-        where r.status in ('queued','leased','running','pending_approval') and ($1::text is null or r.id=$1) and ($2::text is null or w.id=$2)
+        where r.status in ('queued','leased','running','recovering','pending_approval') and ($1::text is null or r.id=$1) and ($2::text is null or w.id=$2)
         order by r.created_at desc limit 1`, [input.runId ?? null, input.workstreamId ?? null]);
     if (!run) return { status: "nothing_to_stop", say: "Nothing is running there right now." };
     const waiting = await this.confirm(turn, input, { tool: "stop_work", runId: String(run.id) },

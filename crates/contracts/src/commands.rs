@@ -1057,6 +1057,7 @@ payloads! {
         "workstream.fixConflicts" => WorkstreamFixConflicts(WorkstreamRef),
         "workstream.archive" => WorkstreamArchive(WorkstreamRef),
         "workstream.unarchive" => WorkstreamUnarchive(WorkstreamRef),
+        "workstream.unpushed.discard" => WorkstreamUnpushedDiscard(WorkstreamRef),
         "workstream.openChange" => WorkstreamOpenChange(WorkstreamOpenChange),
         "harness.profile.import" => HarnessProfileImport(HarnessProfileImport),
         "harness.profile.delete" => HarnessProfileDelete(ProfileRef),

@@ -39,7 +39,7 @@ import { createPmNotes } from "./pm-notes";
 import { createConfigurationRequest } from "./configuration";
 import type { MemoryService } from "./memory";
 import { MemoryToolSchema, type MemorySelection } from "@autopilot/contracts";
-import { checkToolAccess, leaseHasPinnedTools, pinLeaseTools, resolveLeaseToolGrants } from "./tools";
+import { checkToolAccess, grantsForSurface, leaseHasPinnedTools, pinLeaseTools, resolveLeaseToolGrants } from "./tools";
 import { attachmentPayloadsForTurn, attachmentRefs, insertAttachments, prepareAttachments } from "./attachments";
 
 type Row = Record<string, any>;
@@ -47,7 +47,12 @@ const object = (v: any) => typeof v === "string" ? JSON.parse(v) : v ?? {};
 const keySchema = z.string().trim().min(1).max(120);
 const CONTEXT_READ_FAILED = "Could not read the project planning context. Retry the read; if it keeps failing, report this to the project owner.";
 /** Keep intentional domain errors; never pass a driver/query message through. */
-const TASK_NOT_IN_PROJECT = "Task does not belong to this project. Use the ticket's id or tracker identifier from the planning context.";
+/**
+ * The tool result for a proposal left for the user. It names where the user
+ * decides, so the agent's reply points there and not at a panel that is gone.
+ */
+const PENDING_APPROVAL_MESSAGE = "Waiting for human approval; no change applied. The user approves or dismisses it on the proposal card in this conversation; tell them to use that card, not a side panel or Decisions tab.";
+const TASK_NOT_IN_PROJECT ="Task does not belong to this project. Use the ticket's id or tracker identifier from the planning context.";
 /** True when two note-id lists cover exactly the same set, in any order. */
 function sameNotes(a: string[], b: string[]): boolean {
   const left = new Set(a);
@@ -112,6 +117,8 @@ const noteRequest = z.object({
   project: z.string().trim().min(1).max(160).optional(),
   reason: z.string().trim().min(1).max(500).optional(),
 });
+/** Read one note in full: the planning context only carries a short excerpt. */
+const noteReadRequest = z.object({ operation: z.literal("read"), noteId: keySchema }).strict();
 /** A draft's identity in the ledger: the same content in the same session is the same draft. */
 function refineRequestKey(action: PlanningActionInput): string {
   return `refine:${createHash("sha256").update(JSON.stringify(action)).digest("hex")}`;
@@ -879,11 +886,7 @@ export class PlanningService {
             "planning.config": tools.planningUrl,
           },
         });
-        const allowed = new Set<string>(CHAT_SPECS[leaseSurface].tools);
-        const resolvedTools = {
-          ...granted,
-          grants: granted.grants.filter((grant) => allowed.has(grant.id)),
-        };
+        const resolvedTools = grantsForSurface(granted, CHAT_SPECS[leaseSurface].tools);
         await pinLeaseTools(this.db, String(t.id), resolvedTools);
         // Same billing rule as a workstream run; a subscription turn carries a
         // mint capability and no key.
@@ -1097,7 +1100,7 @@ export class PlanningService {
     const outcome=automatic?await this.applyAction(actionId):null;
     if(!automatic) await this.event(c,t.id,"panel.focus",{panel:"decision",actionId,reason:input.reason});
     this.changed(t.project_id,c.id);
-    return {ok:true,result:{actionId,status:automatic?(outcome?.ok?"applied":"failed"):"pending",outcome,message:automatic?"Action result is in outcome.":"Waiting for human approval; no change applied."}};
+    return {ok:true,result:{actionId,status:automatic?(outcome?.ok?"applied":"failed"):"pending",outcome,message:automatic?"Action result is in outcome.":PENDING_APPROVAL_MESSAGE}};
   }
   /**
    * Ask for one named configuration value.
@@ -1240,7 +1243,7 @@ export class PlanningService {
       }
       if (!automatic) await this.event(c, t.id, "panel.focus", { panel: "decision", actionId, reason: input.reason });
       this.changed(t.project_id, c.id);
-      return { ok: true, result: { actionId, status: automatic ? (outcome?.ok ? "applied" : "failed") : "pending", outcome, message: automatic ? "Action result is in outcome." : "Waiting for human approval; no change applied." } };
+      return { ok: true, result: { actionId, status: automatic ? (outcome?.ok ? "applied" : "failed") : "pending", outcome, message: automatic ? "Action result is in outcome." : PENDING_APPROVAL_MESSAGE } };
     });
   }
   /**
@@ -1398,7 +1401,7 @@ export class PlanningService {
       outcome: outcome ?? stored,
       message:
         status === "pending"
-          ? "Waiting for human approval; no change applied."
+          ? PENDING_APPROVAL_MESSAGE
           : status === "applied"
             ? "The existing autonomy rules applied this proposal and started eligible work."
             : error ?? "The existing autonomy or eligibility rules refused this proposal.",
@@ -1414,6 +1417,12 @@ export class PlanningService {
    * resolved by the same routing rules as the shipped capture control.
    */
   private async noteTool(t: Row, c: Row, raw: unknown) {
+    if ((raw as { operation?: unknown } | null)?.operation === "read") {
+      const { noteId } = noteReadRequest.parse(raw);
+      const note = await getProjectNoteView(this.db, String(t.project_id), noteId);
+      if (!note) throw new Error("Unknown note in this project. Use an id from the planning context.");
+      return { ok: true, result: { note } };
+    }
     const request = noteRequest.parse(raw ?? {});
     const result = await createPmNotes(this.db, this.store, {
       conversationId: String(c.id),
@@ -2117,7 +2126,7 @@ export class PlanningService {
           throw new Error(ALREADY_STARTED);
         }
         const settings=await this.settings(a.project_id);
-        const active=await this.db.one<Row>(`select count(*)::int as n from runs r join workstreams w on w.id=r.workstream_id where w.project_id=$1 and r.status in ('queued','leased','running','pending_approval')`,[a.project_id]);
+        const active=await this.db.one<Row>(`select count(*)::int as n from runs r join workstreams w on w.id=r.workstream_id where w.project_id=$1 and r.status in ('queued','leased','running','recovering','pending_approval')`,[a.project_id]);
         if(Number(active?.n??0)>=settings.maxWorkers)throw new Error("Project worker limit reached. Wait for running work to finish.");
       }
       const claimed=await this.db.one(`update planning_actions set status='applying' where id=$1 and status='pending' returning id`,[id]);

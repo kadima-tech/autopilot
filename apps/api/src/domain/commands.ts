@@ -41,7 +41,7 @@ import {
   type ReportedRunUsage,
   type RepositoryInput,
 } from "@autopilot/contracts";
-import { PERMISSION_WORKER_EXECUTE, repositoryNameFromRemote, unapprovedPermissions } from "@autopilot/contracts";
+import { PERMISSION_WORKER_EXECUTE, repositoryNameFromRemote, unapprovedPermissions, type SealedBoxEnvelope } from "@autopilot/contracts";
 import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/command-payload";
 import type { Db } from "../db";
 import { toIso } from "../db";
@@ -114,6 +114,7 @@ import {
   supersedePauses,
 } from "./run-pause";
 import { MAX_AUTO_CONTINUES } from "./usage-limit";
+import { readRunCheckpoint, reopenParkedRun } from "./run-checkpoint";
 import {
   chooseModelWithJev,
   loadJevCredential,
@@ -122,7 +123,15 @@ import {
   type JevDeps,
 } from "./jev-routing";
 import { validateModelChoice } from "./model-selection";
-import { forgeReport, type WorkspaceReport } from "./forge-workspace";
+import {
+  branchNotOnForgeMessage,
+  forgeReport,
+  unpushedAfterRun,
+  unpushedDiscardedMessage,
+  type UnpushedWork,
+  type WorkspaceReport,
+} from "./forge-workspace";
+import { ForgeRefNotFoundError } from "./providers/types";
 import { decideIntegration } from "./integration";
 import {
   advanceProjectTaskForDelivery,
@@ -177,7 +186,7 @@ import {
   uninstallPlugin,
   type WorkspaceResult,
 } from "./workspace";
-import { projectPlaybook, verifyCommand } from "./project-playbook";
+import { keepPlaybookRecords, projectPlaybook, recordPlaybookEntry, verifyCommand } from "./project-playbook";
 import { projectSlug, slugify } from "./slug";
 import type { EventStore } from "./store";
 import { listProjectViews, loadProjectView, parseImportedSession, projectStageFrom } from "./views";
@@ -530,6 +539,8 @@ export class CommandService {
           return await this.setArchived(input.payload.workstreamId, true, actorId);
         case "workstream.unarchive":
           return await this.setArchived(input.payload.workstreamId, false, actorId);
+        case "workstream.unpushed.discard":
+          return await this.discardUnpushed(input.payload.workstreamId, actorId);
         case "workstream.openChange":
           return await this.openChange(input.payload, actorId);
         case "project.create":
@@ -967,6 +978,72 @@ export class CommandService {
     }
   }
 
+  /**
+   * The forge git credential of a live run's own repository, as it is now,
+   * sealed to the key of the runtime that holds the lease. The run token is
+   * the authority: it names no repository, so it reaches only its own.
+   */
+  async forgeAccessForRun(rawToken: string | undefined): Promise<{ ok: true; access: SealedBoxEnvelope } | { ok: false; error: string }> {
+    const active = await this.activeRunForToken(rawToken, "This run already finished; its token no longer renews a forge credential");
+    if (!active.ok) return active;
+    const repo = active.ws.repo_id ? await this.db.one<Row>(`select remote_url from repos where id = $1`, [active.ws.repo_id]) : null;
+    const url = typeof repo?.remote_url === "string" ? repo.remote_url.trim() : "";
+    if (!url) return { ok: false, error: "This run's workstream has no repository on a forge" };
+    const runtime = await this.db.one<Row>(`select public_key from runtimes where id = $1`, [active.lease.runtime_id]);
+    const access = await sealedForgeAccess(url, runtime?.public_key ? String(runtime.public_key) : null);
+    if (!access) {
+      const provider = await providerForRemote(url);
+      return { ok: false, error: `The control plane has no ${provider.label} credential it can hand this computer. Reconnect ${provider.label}, then retry.` };
+    }
+    return { ok: true, access };
+  }
+
+  /** Who holds a workstream's unpushed commits, or null. */
+  private unpushedWork(ws: Row): UnpushedWork | null {
+    return ws.unpushed_runtime_id && ws.unpushed_sha ? { runtimeId: String(ws.unpushed_runtime_id), sha: String(ws.unpushed_sha) } : null;
+  }
+
+  private async runtimeName(runtimeId: string): Promise<string> {
+    const runtime = await this.db.one<Row>(`select name from runtimes where id = $1`, [runtimeId]);
+    return String(runtime?.name ?? runtimeId);
+  }
+
+  /** Record who holds the workstream's unpushed commits after a run ended, and say so when that changed. */
+  private async recordUnpushedWork(ws: Row, next: UnpushedWork | null): Promise<void> {
+    const current = this.unpushedWork(ws);
+    if (current?.runtimeId === next?.runtimeId && current?.sha === next?.sha) return;
+    await this.db.rows(`update workstreams set unpushed_runtime_id = $2, unpushed_sha = $3 where id = $1`, [
+      ws.id,
+      next?.runtimeId ?? null,
+      next?.sha ?? null,
+    ]);
+    const event: EventInput = next
+      ? { type: "workstream.unpushed.held", payload: { runtimeId: next.runtimeId, runtimeName: await this.runtimeName(next.runtimeId), sha: next.sha } }
+      : { type: "workstream.unpushed.cleared", payload: { reason: "pushed", runtimeName: await this.runtimeName(current!.runtimeId), sha: current!.sha } };
+    await this.store.append(ws.id, [event], "worker");
+  }
+
+  /**
+   * Give up the commits one computer holds unpushed. Nothing expires them:
+   * only this, or that computer pushing them, lets the workstream run elsewhere.
+   */
+  private async discardUnpushed(workstreamId: string, actorId: string): Promise<CommandResult> {
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+    const held = this.unpushedWork(ws);
+    if (!held) return { ok: false, error: "No computer holds unpushed commits of this workstream" };
+    const runtimeName = await this.runtimeName(held.runtimeId);
+    await this.db.rows(`update workstreams set unpushed_runtime_id = null, unpushed_sha = null where id = $1`, [workstreamId]);
+    await this.db.rows(`update runs set waiting = null where workstream_id = $1 and status = 'queued'`, [workstreamId]);
+    await this.store.append(
+      workstreamId,
+      [{ type: "workstream.unpushed.cleared", payload: { reason: "discarded", runtimeName, sha: held.sha } }],
+      actorId,
+    );
+    this.hub?.wake();
+    return { ok: true, result: { workstreamId, runtimeName, sha: held.sha, message: unpushedDiscardedMessage(runtimeName, held.sha) } };
+  }
+
   /** The active lease, run and workstream a run-scoped tool token belongs to. */
   private async activeRunForToken(
     rawToken: string | undefined,
@@ -1151,6 +1228,40 @@ export class CommandService {
     );
     this.boardChanged();
     return { ok: true, result: { status: recorded.discovery.status, message: recorded.next } };
+  }
+
+  /**
+   * `autopilot playbook set`: an engineering run records how to run, test or
+   * screenshot its project. It writes one command entry of that project's
+   * playbook and nothing else, marked with the run that recorded it.
+   */
+  async recordPlaybookTool(input: { token?: string; input?: unknown }): Promise<CommandResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot record a playbook entry");
+    if (!access.ok) return access;
+    const { lease, run, ws } = access;
+    const denied = await this.verifyRunToolAccess(lease, "playbook.record", String(ws.project_id));
+    if (denied) return denied;
+    const project = await this.db.one<Row>(`select id, configuration from projects where id = $1`, [ws.project_id]);
+    if (!project) return { ok: false, error: "Unknown project" };
+    const body = input.input && typeof input.input === "object" ? (input.input as Record<string, unknown>) : {};
+    const recorded = recordPlaybookEntry(project.configuration, body, {
+      runId: String(run.id),
+      workstreamId: String(ws.id),
+      at: new Date().toISOString(),
+    });
+    if (!recorded.ok) return recorded;
+    await this.db.rows(`update projects set configuration = $2::jsonb, updated_at = now() where id = $1`, [
+      project.id,
+      JSON.stringify(recorded.configuration),
+    ]);
+    this.projectsChanged();
+    return {
+      ok: true,
+      result: {
+        field: recorded.field,
+        message: `${recorded.replaced ? "Replaced" : "Recorded"} the playbook's ${recorded.field} entry. Every later run of this project starts with it, and the user sees that this run recorded it.`,
+      },
+    };
   }
 
   /**
@@ -2177,6 +2288,40 @@ export class CommandService {
     const task = await this.db.one<Row>(`select * from tasks where id = $1`, [run.task_id]);
     if (!task) return { ok: false, error: "Unknown task" };
 
+    // A run parked by bounded recovery keeps its checkpoint: resuming it
+    // leases the same run again on the same branch and worktree instead of
+    // starting a second attempt that would have to redo the work.
+    if (run.status === "stalled") {
+      const checkpoint = await readRunCheckpoint(this.db, runId);
+      if (checkpoint?.parkedReason) {
+        const claimed = await this.db.one<Row>(
+          `update runs set status = 'queued', runtime_id = null, error = null, waiting = null, finished_at = null
+            where id = $1 and status = 'stalled' returning id`,
+          [runId],
+        );
+        if (!claimed) return { ok: false, error: "This run is no longer parked." };
+        await reopenParkedRun(this.db, runId);
+        await this.store.append(
+          run.workstream_id,
+          [
+            { type: "attention.resolved", payload: { dedupeKey: `run-failed:${runId}`, by: actorId } },
+            {
+              type: "run.queued",
+              payload: {
+                runId,
+                taskId: task.id,
+                attempt: Number(run.attempt ?? 1),
+                adapter: run.adapter,
+                model: run.model ?? "",
+              },
+            },
+          ],
+          actorId,
+        );
+        return { ok: true, result: { runId } };
+      }
+    }
+
     // A paused run is continued once: a second resume finds it already continued.
     const paused = run.status === "paused";
     if (paused) {
@@ -3018,6 +3163,10 @@ export class CommandService {
         };
       }
     } catch (err) {
+      if (forgeMode && err instanceof ForgeRefNotFoundError) {
+        const held = this.unpushedWork(ws);
+        return { ok: false, error: branchNotOnForgeMessage(provider.label, held ? await this.runtimeName(held.runtimeId) : null) };
+      }
       const detail = err instanceof Error ? err.message : String(err);
       return { ok: false, error: `Could not verify ${ws.branch} against the latest ${baseBranch}: ${detail}` };
     }
@@ -3306,6 +3455,8 @@ export class CommandService {
       } catch {
         configuration = {};
       }
+    } else {
+      configuration = keepPlaybookRecords(project.configuration, configuration);
     }
 
     try {
@@ -5461,7 +5612,7 @@ export class CommandService {
       return { ok: true, result: { branch: ws.base_branch, action: "already-done" } };
     }
     const active = await this.db.one<Row>(
-      `select count(*)::int as n from runs where workstream_id = $1 and status in ('queued','leased','running')`,
+      `select count(*)::int as n from runs where workstream_id = $1 and status in ('queued','leased','running','recovering')`,
       [workstreamId],
     );
     if (Number(active?.n ?? 0) > 0) {
@@ -5914,7 +6065,7 @@ export class CommandService {
   /** Update the running checkout, but never underneath active work. */
   private async applyAppUpdate(): Promise<CommandResult> {
     const active = await this.db.one<Row>(
-      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running')`,
+      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running','recovering')`,
     );
     const count = Number(active?.n ?? 0);
     if (count > 0) {
@@ -5969,6 +6120,15 @@ export class CommandService {
     // The worker pushed a forge workspace's branch itself and measured it; nothing below reads a repository for one.
     const forge = ws?.workspace_mode === "forge" ? forgeReport(reported) : null;
     if (forge?.headSha) await this.db.rows(`update workstreams set head_sha = $2 where id = $1`, [ws!.id, forge.headSha]);
+    if (ws) {
+      const next = unpushedAfterRun(this.unpushedWork(ws), {
+        runtimeId: run.runtime_id ? String(run.runtime_id) : null,
+        status,
+        headSha: reported?.headSha?.trim() || null,
+        unpushedHead: reported?.unpushedHead?.trim() || null,
+      });
+      await this.recordUnpushedWork(ws, next);
+    }
 
     // Consumption is recorded with the terminal state. Every field is
     // independent: a harness can report tokens but no price, and a harness that

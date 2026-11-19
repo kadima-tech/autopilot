@@ -102,15 +102,33 @@ fn spawn_code(err: &std::io::Error) -> String {
     }
 }
 
+/// A harness CLI that ended with its own failure, as opposed to a platform
+/// step around it (the workspace, the commit, the push). Only this may be
+/// read as the harness refusing its credential.
+#[derive(Debug)]
+pub struct HarnessExit {
+    pub message: String,
+    /// What the harness itself said, without the exit-code preamble.
+    pub detail: String,
+}
+
+impl std::fmt::Display for HarnessExit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for HarnessExit {}
+
 /// The error for a harness that did not exit cleanly. Harness errors are often
 /// dumps where the first lines carry the reason and the tail the payload, so
 /// both ends are kept.
-pub fn fail_message(result: &HarnessRunResult, harness: &str, last_error: &str) -> String {
+pub fn harness_exit(result: &HarnessRunResult, harness: &str, last_error: &str) -> anyhow::Error {
     if result.aborted {
-        return "cancelled by user".into();
+        return anyhow::anyhow!("cancelled by user");
     }
     if let Some(timeout) = result.timeout {
-        return timeout_message(harness, timeout, result.limits);
+        return anyhow::anyhow!(timeout_message(harness, timeout, result.limits));
     }
     let lines: Vec<&str> = result.stderr.split('\n').filter(|line| !line.is_empty()).collect();
     let detail = if !last_error.is_empty() {
@@ -125,7 +143,7 @@ pub fn fail_message(result: &HarnessRunResult, harness: &str, last_error: &str) 
         }
         kept.join("\n")
     };
-    format!("{harness} exited with {}: {detail}", result.code)
+    HarnessExit { message: format!("{harness} exited with {}: {detail}", result.code), detail }.into()
 }
 
 /// The harness child's credential environment: one entry, never merged into

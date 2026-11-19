@@ -119,6 +119,9 @@ async fn run(
     let Ok(png) = tokio::fs::read(out).await else {
         return answer(id, false, "The command finished but wrote no screenshot to {out}.", Some(output), None);
     };
+    if let Some(why) = autopilot_platform::screenshot::refusal(&png) {
+        return answer(id, false, format!("The screenshot was not attached: {why}"), Some(output), None);
+    }
     if png.len() > MAX_SCREENSHOT_BYTES {
         return answer(id, false, "The screenshot is too large to attach.", Some(output), None);
     }
@@ -183,5 +186,20 @@ mod tests {
         let shot = captured.screenshot.unwrap();
         assert_eq!(shot.name, "-settings.png");
         assert_eq!(base64::engine::general_purpose::STANDARD.decode(shot.data).unwrap(), b"png bytes");
+    }
+
+    #[tokio::test]
+    async fn a_blank_capture_is_not_attached() {
+        // A 1x1 PNG: one pixel is one colour, which is what a locked screen gives.
+        const ONE_PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        let root = tempfile::tempdir().unwrap();
+        let transport = GitTransport { data_dir: root.path().into(), control_base: String::new() };
+        let checkout = root.path().join("checkout");
+        std::fs::create_dir_all(&checkout).unwrap();
+        std::fs::write(checkout.join("blank.png"), base64::engine::general_purpose::STANDARD.decode(ONE_PIXEL).unwrap()).unwrap();
+        let captured = exec_in_workspace(&request("cp blank.png {out}", "capture", Some(checkout.display().to_string())), &transport, RUN_LIMIT).await;
+        assert!(!captured.ok);
+        assert!(captured.detail.starts_with("The screenshot was not attached: it is blank ("), "{}", captured.detail);
+        assert!(captured.screenshot.is_none());
     }
 }
