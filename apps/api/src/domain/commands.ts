@@ -130,6 +130,7 @@ import {
   startDesignTicket,
 } from "./design-review";
 import { clearDesignTicket, designWorkStarted, ensureDesignTicket, reenableDesignGate, skipDesignGate } from "./design-tickets";
+import { decideDiscovery, discoveryFromRow, discoveryStartBlock, recordDiscovery } from "./discovery";
 import { trackerDriver, trackerForTask, type TrackerWorkLink } from "./trackers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
 import { getProjectNoteView } from "./project-notes";
@@ -586,6 +587,8 @@ export class CommandService {
           this.projectsChanged();
           return { ok: true, result: { taskId: input.payload.taskId } };
         }
+        case "projectTask.decideDiscovery":
+          return await this.decideProjectTaskDiscovery(input.payload, actorId);
         case "projectTask.assign":
           return await this.assignProjectTask(input.payload);
         case "projectTask.ignore":
@@ -1057,6 +1060,84 @@ export class CommandService {
    * Leases created before the library have no pinned rows; they keep the old
    * token-only behaviour so an in-flight run is not cut off by an upgrade.
    */
+  /**
+   * The engineering agent's discovery record (`autopilot discovery record`).
+   *
+   * It lands on the ticket and in the run's conversation. A split or a block
+   * leaves the ticket waiting on the user; the agent is told to stop, and the
+   * pull-request tool refuses while the decision is open.
+   */
+  async recordDiscoveryTool(input: { token?: string; input?: unknown }): Promise<CommandResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot record discovery");
+    if (!access.ok) return access;
+    const { lease, ws } = access;
+    const denied = await this.verifyRunToolAccess(lease, "discovery.record", String(ws.project_id));
+    if (denied) return denied;
+    const recorded = await recordDiscovery(this.db, ws.project_task_id ?? null, String(ws.id), input.input);
+    if (!recorded.ok) return { ok: false, error: recorded.error };
+    await this.store.append(
+      String(ws.id),
+      [
+        {
+          type: "discovery.recorded",
+          payload: {
+            projectTaskId: String(ws.project_task_id),
+            status: recorded.discovery.status,
+            message: recorded.message,
+          },
+        },
+      ],
+      "worker",
+    );
+    this.boardChanged();
+    return { ok: true, result: { status: recorded.discovery.status, message: recorded.next } };
+  }
+
+  /**
+   * A human decides an open split recommendation: split as suggested, adjust
+   * the split, or accept the risk. Splitting creates ordinary backlog tickets
+   * and starts nothing. Accepting the risk continues into implementation
+   * through the board's own start path, so worker-start approval, the worker
+   * cap and the design gate still apply; it never bypasses them.
+   */
+  private async decideProjectTaskDiscovery(
+    payload: CommandPayload<"projectTask.decideDiscovery">,
+    actorId: string,
+  ): Promise<CommandResult> {
+    const decided = await decideDiscovery(this.db, payload, actorId, async (task, pkg) => {
+      const created = await this.createProjectTask({
+        projectId: String(task.project_id),
+        title: pkg.title,
+        objective: `${pkg.title}\n\nRisk this package removes: ${pkg.risk}\n\nSplit from "${String(task.title)}" (${String(task.id)}) after discovery.`,
+        status: "backlog",
+        kind: "feature",
+        needsDesign: false,
+      } as CommandPayload<"projectTask.create">);
+      return created.ok && typeof created.result?.taskId === "string" ? created.result.taskId : null;
+    });
+    if (!decided.ok) return { ok: false, error: decided.error };
+    if (decided.workstreamId) {
+      await this.store.append(
+        decided.workstreamId,
+        [
+          {
+            type: "discovery.decided",
+            payload: { projectTaskId: payload.taskId, decision: decided.kind, message: decided.message },
+          },
+        ],
+        actorId,
+      );
+    }
+    this.boardChanged();
+    this.projectsChanged();
+    if (decided.kind === "split") return { ok: true, result: { taskId: payload.taskId } };
+    const start = await this.startProjectTask(payload.taskId, actorId, "discovery");
+    return {
+      ok: true,
+      result: { taskId: payload.taskId, ...(start.ok ? start.result : { startError: start.error }) },
+    };
+  }
+
   private async verifyRunToolAccess(
     lease: Row,
     toolKey: string,
@@ -1095,6 +1176,13 @@ export class CommandService {
     const { lease, run, ws } = access;
     const denied = await this.verifyRunToolAccess(lease, "pr.open", String(ws.project_id));
     if (denied) return denied;
+    // Nothing is delivered while discovery is waiting on the user.
+    const openDiscovery = ws.project_task_id
+      ? discoveryFromRow((await this.db.one<Row>(`select * from project_tasks where id = $1`, [ws.project_task_id])) ?? {})
+      : null;
+    if (openDiscovery?.open) {
+      return { ok: false, error: `Discovery is open on this ticket (${openDiscovery.label}). Nothing is implemented or delivered until the user decides.` };
+    }
     if (ws.pr_url) {
       return {
         ok: true,
@@ -4610,6 +4698,13 @@ export class CommandService {
         kind,
         error: projectTaskDesignBlockMessage(block),
       });
+    }
+
+    // Nothing is implemented while a split decision is open, and a split
+    // ticket's work is its packages.
+    const discoveryBlock = discoveryStartBlock(task);
+    if (discoveryBlock) {
+      return this.refuseProjectTaskStart(task, { actorId, trigger, kind, error: discoveryBlock });
     }
 
     const load = await projectWorkerLoad(this.db, projectId);

@@ -11,6 +11,7 @@
 //! autopilot image add …         image.add: publish a screenshot of the change
 //! autopilot image unavailable … image.add: say why a screenshot could not be captured
 //! autopilot memory propose …    memory.propose: surface a candidate learning
+//! autopilot discovery record …  discovery.record: record what discovery found on an engineering ticket
 //! autopilot planning <tool> …   planning.<tool>: PM and breakout project tools
 //! autopilot tool <key> …        a tool a plugin provides
 //! autopilot approval hook       Claude Code's PreToolUse hook
@@ -210,6 +211,7 @@ const USAGE: &str = "usage:
   autopilot image add <file> [--caption \"...\"]
   autopilot image unavailable --reason \"...\"
   autopilot screenshot <file> [--caption \"...\"]
+  autopilot discovery record [--input JSON | --input-file FILE]
   autopilot planning context|focus|action|plan|refine|note|config [--input JSON | --input-file FILE]
   autopilot tool <key> [JSON | --input-file FILE]";
 
@@ -275,6 +277,12 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             }
             ("memory.propose".into(), rest, Verb::Memory)
         }
+        ["discovery", rest @ ..] => {
+            if rest.first() != Some(&"record") {
+                return ToolOutcome::usage("discovery supports record");
+            }
+            ("discovery.record".into(), rest, Verb::Discovery)
+        }
         ["planning", rest @ ..] => {
             let Some(tool) = rest.first().filter(|tool| PLANNING_TOOLS.contains(tool)) else {
                 return ToolOutcome::usage("planning supports context, focus, action, plan, refine, note and config");
@@ -290,6 +298,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
     let Some(url) = config.grants.get(&grant).filter(|url| !url.is_empty()) else {
         let refusal = match verb {
             Verb::Memory => "memory propose is not available on this run".to_owned(),
+            Verb::Discovery => "discovery record is not available on this run".to_owned(),
             Verb::Planning => format!("planning {} is not available on this run", rest[0]),
             Verb::Plugin => format!("the tool {} is not available on this run", rest[0]),
             _ => "this command is not available on this run".to_owned(),
@@ -306,6 +315,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         Verb::Image => publish_image(&rest, url, &auth).await,
         Verb::ImageUnavailable => image_unavailable(&rest, url, &auth).await,
         Verb::Memory => memory_propose(&rest[1..], url, &auth).await,
+        Verb::Discovery => discovery_record(&rest[1..], url, &auth).await,
         Verb::Planning => planning_tool(&rest, url, &auth).await,
         Verb::Plugin => plugin_tool(&rest[1..], url, &auth).await,
     }
@@ -317,6 +327,7 @@ enum Verb {
     Image,
     ImageUnavailable,
     Memory,
+    Discovery,
     Planning,
     Plugin,
 }
@@ -514,6 +525,18 @@ async fn memory_propose(args: &[String], url: &str, auth: &Auth) -> ToolOutcome 
     }
 }
 
+/// `autopilot discovery record`: what discovery found, written to the ticket.
+async fn discovery_record(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
+    let input = match json_input(args) {
+        Ok(input) => input,
+        Err(outcome) => return outcome,
+    };
+    match post(url, auth, &input).await {
+        Err(message) => ToolOutcome::fail(message),
+        Ok(data) => ToolOutcome::print(vec![result_text(&data, "message").unwrap_or_else(|| "Discovery recorded.".to_owned())]),
+    }
+}
+
 async fn planning_tool(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
     let input = match json_input(&args[1..]) {
         Ok(input) => input,
@@ -633,6 +656,18 @@ mod tests {
         assert!(unknown.stderr[0].contains("planning supports"));
         let missing_title = run_tool_command(vec!["pr".into(), "open".into()], Some(dir.path()), &mut std::io::empty()).await;
         assert_eq!(missing_title.stderr[0], "autopilot: a pull request title is required");
+    }
+
+    #[tokio::test]
+    async fn discovery_record_needs_its_grant_and_names_only_record() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), r#"{"grants":{"image.add":"http://127.0.0.1:9/x"},"token":"t"}"#).unwrap();
+        let args = ["discovery", "record", "--input", r#"{"recommendation":"proceed"}"#].map(String::from).to_vec();
+        let refused = run_tool_command(args, Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(refused.code, 2);
+        assert_eq!(refused.stderr[0], "autopilot: discovery record is not available on this run");
+        let other = run_tool_command(vec!["discovery".into(), "split".into()], Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(other.stderr[0], "autopilot: discovery supports record");
     }
 
     #[tokio::test]

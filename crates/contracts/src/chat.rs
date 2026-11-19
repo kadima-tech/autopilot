@@ -923,6 +923,11 @@ fn workstream_line(row: &ChatEventRow) -> String {
         "run.leased" => format!("Leased to {} · epoch {}", s(get("runtimeId")), s(get("epoch"))),
         "run.started" => "Run started".to_string(),
         "attention.resolved" => format!("Attention resolved · {}", s(get("dedupeKey"))),
+        // Discovery's own account of itself: one text, shared with the ticket.
+        "discovery.recorded" | "discovery.decided" => {
+            let message = s(get("message"));
+            if message.is_empty() { row.kind.clone() } else { message }
+        }
         "workstream.integrated" => format!("Merged into {}", s(get("branch"))),
         "workstream.archived" => "Archived · hidden from the lists (branch kept)".to_string(),
         "workstream.unarchived" => "Restored to the lists".to_string(),
@@ -1624,6 +1629,17 @@ mod tests {
             created_at: at.into(),
             turn_id: turn.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn discovery_reaches_the_run_conversation_as_its_own_text() {
+        let rows = vec![
+            row(1, "discovery.recorded", json!({ "projectTaskId": "t1", "status": "split_proposed", "message": "Discovery · Needs you" }), "2026-11-18T10:00:00Z", Some("r1")),
+            row(2, "discovery.decided", json!({ "projectTaskId": "t1", "decision": "accept_risk", "message": "Risk accepted by Ada." }), "2026-11-18T10:05:00Z", None),
+        ];
+        let entries = chat_entries_from_events(&WorkstreamProjection, &rows, false);
+        let texts: Vec<_> = entries.iter().map(|entry| (entry.role, entry.text.as_deref())).collect();
+        assert_eq!(texts, vec![(ChatRole::System, Some("Discovery · Needs you")), (ChatRole::System, Some("Risk accepted by Ada."))]);
     }
 
     #[test]

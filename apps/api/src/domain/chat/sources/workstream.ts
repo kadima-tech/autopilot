@@ -31,6 +31,7 @@ import { captureRunTaskSnapshot } from "../../run-task-snapshot";
 import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
 import { effectiveConfiguration } from "../../app-settings";
 import { playbookPrompt, projectPlaybook } from "../../project-playbook";
+import { prepareDiscoveryRun } from "../../discovery";
 
 type Row = Record<string, any>;
 
@@ -610,6 +611,7 @@ export class WorkstreamTurnSource implements TurnSource {
         "pr.open": tools.openChangeUrl,
         "image.add": tools.imageUrl,
         "memory.propose": tools.memoryUrl,
+        "discovery.record": `${this.apiBaseUrl}/api/agent/tools/discovery`,
       },
     });
     // The prompt is built from the advertised URLs, so a revoked tool must not
@@ -707,6 +709,20 @@ export class WorkstreamTurnSource implements TurnSource {
     // The project's own instructions (toolchains, how to run, test and
     // screenshot it, and its rules) reach every engineering run.
     task.objective += playbookPrompt(projectPlaybook(projectConfiguration));
+    // An engineering ticket starts with discovery: the agent inspects before it
+    // implements and records the result on the ticket. A tool the library
+    // revoked is not offered, and the ticket then gets no discovery step.
+    if (granted.has("discovery.record")) {
+      const discovery = await prepareDiscoveryRun(this.db, run.ws_project_task_id ?? null, String(wsId));
+      task.objective += discovery.prompt;
+      if (discovery.supersededWorkstreamId) {
+        await this.store.append(
+          discovery.supersededWorkstreamId,
+          [{ type: "attention.resolved", payload: { dedupeKey: `discovery:${run.ws_project_task_id}` } }],
+          "system",
+        );
+      }
+    }
     // The memory snapshot is taken once, before the harness starts. A retry
     // reusing this run gets the same starting note, not a later correction.
     if (this.memory && project?.project_id) {

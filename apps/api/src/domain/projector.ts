@@ -126,6 +126,9 @@ export function project(events: StoredEvent[]): Projection {
     }
   };
 
+  // Discovery that stopped the run (blocked, or a split waiting on the user) is
+  // the user's to act on until a decision, or a later discovery, clears it.
+  const discoveries = new Map<string, DerivedAttention>();
   // A tool approval only means something while its harness is waiting on it.
   const toolApprovals = new Set<string>();
   const endRun = (runId: string, status: string) => {
@@ -198,6 +201,26 @@ export function project(events: StoredEvent[]): Projection {
         break;
       case "attention.resolved":
         resolved.add(p.dedupeKey);
+        break;
+      case "discovery.recorded": {
+        const dedupeKey = `discovery:${p.projectTaskId}`;
+        if (p.status === "blocked" || p.status === "split_proposed") {
+          const blocked = p.status === "blocked";
+          discoveries.set(dedupeKey, {
+            dedupeKey,
+            kind: "clarification",
+            severity: "normal",
+            title: blocked ? "Discovery blocked · Missing access" : "Discovery needs a decision",
+            detail: blocked
+              ? "The agent could not inspect what it needs. Supply the access, then start the ticket again."
+              : "Discovery recommends splitting this ticket. Split it, adjust the split or accept the risk from the ticket.",
+            action: "answer",
+          });
+        } else discoveries.delete(dedupeKey);
+        break;
+      }
+      case "discovery.decided":
+        discoveries.delete(`discovery:${p.projectTaskId}`);
         break;
       case "workstream.integrated":
         integrated = true;
@@ -296,6 +319,7 @@ export function project(events: StoredEvent[]): Projection {
   const attentions: DerivedAttention[] = [
     ...[...approvals.values()].filter((a) => !resolved.has(a.dedupeKey)),
     ...failures,
+    ...[...discoveries.values()].filter((a) => !resolved.has(a.dedupeKey)),
   ];
 
   const list = [...runs.values()];

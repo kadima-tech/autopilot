@@ -34,7 +34,7 @@ test("the seeded catalog keeps the tools each role already had", async (t) => {
   t.after(f.close);
 
   const tools = await listToolDefinitions(f.db);
-  assert.equal(tools.length, 10);
+  assert.equal(tools.length, 11);
   const pr = byKey(tools, "pr.open");
   assert.equal(pr.currentVersion, 1);
   assert.equal(pr.executable, true);
@@ -65,6 +65,14 @@ test("the seeded catalog keeps the tools each role already had", async (t) => {
   assert.equal(memory.executable, true);
   assert.deepEqual(
     memory.grants.filter((grant) => !grant.revokedAt).map((grant) => `${grant.scopeKind}:${grant.scopeId}`),
+    ["role:engineering"],
+  );
+
+  // Discovery is the engineering run's own first phase: no other role has it.
+  const discovery = byKey(tools, "discovery.record");
+  assert.equal(discovery.executable, true);
+  assert.deepEqual(
+    discovery.grants.filter((grant) => !grant.revokedAt).map((grant) => `${grant.scopeKind}:${grant.scopeId}`),
     ["role:engineering"],
   );
 });

@@ -36,6 +36,7 @@ impl PlanningScreen {
         self.board.skip_open = false;
         self.board.skip_error = None;
         set_text(&self.board.skip_reason, "", cx);
+        self.reset_discovery();
         cx.notify();
     }
 
@@ -239,7 +240,7 @@ impl PlanningScreen {
                                 div()
                                     .text_color(tone(detail.state.tone()))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(detail.state.label()),
+                                    .child(detail.headline.clone()),
                             ),
                     )
                     .child(Tag::new(detail.kind))
@@ -359,7 +360,9 @@ impl PlanningScreen {
             .children(blockers)
             .children(design_gate)
             .child(
-                section("Now").child(div().text_color(color(base.text)).child(detail.now.clone())),
+                section("Now")
+                    .child(div().text_color(color(base.text)).child(detail.now.clone()))
+                    .children(self.render_discovery(task, cx)),
             )
             .child(evidence)
             .children(checks)

@@ -927,6 +927,12 @@
     "project_task.started": {
       "message": 2000
     },
+    "discovery.recorded": {
+      "message": 16000
+    },
+    "discovery.decided": {
+      "message": 8000
+    },
     "workstream.created": {
       "goal": 1000000
     },

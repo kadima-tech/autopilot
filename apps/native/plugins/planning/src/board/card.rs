@@ -10,6 +10,7 @@ use autopilot_shared::planning::board::{
     assign_payload, assignee_initials, assignee_title, blocked_label, design_skipped_label, ignorable, ignore_payload,
     move_status, move_status_title, step, tracker_label, BoardViewer, DropPosition, TaskMove,
 };
+use autopilot_shared::planning::discovery::card_cue;
 use autopilot_shared::present::workstream_tone;
 use autopilot_ui::images::{self, thumbnail};
 use autopilot_ui::theme::{color, text, theme};
@@ -127,6 +128,8 @@ impl PlanningScreen {
             .map(|(_, _, position)| *position);
         let blocked = blocked_label(task);
         let skipped = design_skipped_label(task);
+        let cue = card_cue(task);
+        let review_id = id.clone();
         let can_ignore = ignorable(task);
         let ignored = can_ignore && task.ignored;
         let owner_open = self
@@ -426,6 +429,37 @@ impl PlanningScreen {
                         .text_color(color(base.amber))
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
                         .child(div().text_color(color(base.dim)).child(detail)),
+                )
+            })
+            .when_some(cue, |el, cue| {
+                el.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(4.))
+                        .text_size(px(10.5))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(color(if cue.needs_you {
+                                    base.amber
+                                } else {
+                                    base.dim
+                                }))
+                                .child(cue.label.clone()),
+                        )
+                        .when(cue.needs_you, |el| {
+                            el.child(
+                                Button::new(
+                                    SharedString::from(format!("board-review-discovery-{review_id}")),
+                                    "Review discovery",
+                                )
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.open_task(review_id.clone(), cx)
+                                })),
+                            )
+                        }),
                 )
             })
             .when_some(skipped, |el, (label, detail)| {

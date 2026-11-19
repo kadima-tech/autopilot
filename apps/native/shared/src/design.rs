@@ -80,6 +80,9 @@ pub struct ProjectTask {
     /// Present while a human has skipped this ticket's design gate.
     #[serde(deserialize_with = "de::opt")]
     pub design_skip: Option<TaskDesignSkip>,
+    /// The engineering agent's discovery result and the decision on it.
+    #[serde(deserialize_with = "de::opt")]
+    pub discovery: Option<TaskDiscovery>,
     /// An imported ticket the viewer has ignored (display state only).
     #[serde(deserialize_with = "de::flag")]
     pub ignored: bool,
@@ -134,6 +137,62 @@ pub struct TaskDesignSkip {
     pub skipped_by: String,
     #[serde(deserialize_with = "de::string")]
     pub skipped_at: String,
+}
+
+/// One proposed work package and the risk it removes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DiscoveryPackage {
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
+    #[serde(deserialize_with = "de::string")]
+    pub risk: String,
+}
+
+/// What the user decided on a discovery: who, when, what was recorded.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DiscoveryDecision {
+    /// `split` or `accept_risk`.
+    #[serde(deserialize_with = "de::string")]
+    pub kind: String,
+    #[serde(deserialize_with = "de::string")]
+    pub decided_by: String,
+    #[serde(deserialize_with = "de::string")]
+    pub decided_at: String,
+    #[serde(deserialize_with = "de::vec")]
+    pub accepted: Vec<String>,
+    #[serde(deserialize_with = "de::vec")]
+    pub packages: Vec<DiscoveryPackage>,
+}
+
+/// Discovery on an engineering ticket. The server owns the wording of its
+/// state (`label`), so the board, the ticket and the conversation agree.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskDiscovery {
+    /// `discovering`, `blocked`, `proceed`, `split_proposed`, `risk_accepted` or `split_recorded`.
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+    #[serde(deserialize_with = "de::vec")]
+    pub inspected: Vec<String>,
+    #[serde(deserialize_with = "de::vec")]
+    pub could_not_inspect: Vec<String>,
+    #[serde(deserialize_with = "de::vec")]
+    pub risks: Vec<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub summary: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub missing_access: Option<String>,
+    #[serde(deserialize_with = "de::vec")]
+    pub packages: Vec<DiscoveryPackage>,
+    #[serde(deserialize_with = "de::opt")]
+    pub decision: Option<DiscoveryDecision>,
+    #[serde(deserialize_with = "de::string")]
+    pub label: String,
+    /// The run waits on the user and nothing may be implemented.
+    #[serde(deserialize_with = "de::flag")]
+    pub open: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
