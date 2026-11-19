@@ -464,6 +464,7 @@ impl EngineeringScreen {
                         this.run_command("archive", Command::archive(&id, !archived), cx)
                     })),
             )
+            .child(self.ci.update(cx, |ci, cx| ci.entry(cx)))
             .child(
                 Button::new("verify-open", "Verify")
                     .when(self.inspector_open, |button| button.accent())

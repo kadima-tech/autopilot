@@ -108,6 +108,15 @@ impl EngineeringScreen {
         }
     }
 
+    /// Provider connections live on the project's page: show it.
+    pub(super) fn open_connections(&self, host: &autopilot_plugin::Host) {
+        let Some(ws) = self.selected_workstream() else { return };
+        host.intent(
+            autopilot_plugin::Intent::new(autopilot_plugin::intents::PROJECT_OPEN)
+                .with("id", ws.project_id.clone()),
+        );
+    }
+
     pub(super) fn selected_workstream(&self) -> Option<&Workstream> {
         let id = self.selected.as_deref()?;
         self.workstreams.iter().find(|ws| ws.id == id)
@@ -142,7 +151,8 @@ impl EngineeringScreen {
         let backend = Arc::new(WorkstreamBackend::new(workstream));
         let source = cx.new(|cx| ApiChatSource::new(client, backend.clone(), cx));
         let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
-        self.detail = Some(Detail::new(id, chat, backend));
+        self.detail = Some(Detail::new(id.clone(), chat, backend));
+        self.ci.update(cx, |ci, cx| ci.show(&id, cx));
         match self.current_tab() {
             Tab::Changes => self.load_diff(cx),
             Tab::Memory => self.load_memory_context(cx),

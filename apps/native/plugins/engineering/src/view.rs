@@ -16,6 +16,7 @@ pub use plugin::EngineeringPlugin;
 use crate::fork::ForkDialog;
 use autopilot_kit::widgets;
 use autopilot_chat::WidgetRegistry;
+use autopilot_kit::ci_panel::{CiEvent, CiPanel};
 use autopilot_kit::verify_inspector::{VerifyInspector, VerifyInspectorEvent};
 use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
@@ -116,6 +117,9 @@ pub struct EngineeringScreen {
     others: OtherTabs,
     /// The Check tab: the playbook's tests, run and screenshot for the selected work.
     verify: Entity<VerifyPanel>,
+    /// The repository's live CI: the header's entry point and its dialog.
+    ci: Entity<CiPanel>,
+    _ci: Subscription,
     /// The command inspector beside Activity, opened by the header's Verify.
     inspector: Entity<VerifyInspector>,
     inspector_open: bool,
@@ -137,6 +141,11 @@ impl EngineeringScreen {
         let mut others = OtherTabs::new(context.clone(), PLUGIN, DETAIL_SLOT);
         others.sync(&app.config);
         let verify = cx.new(|_| VerifyPanel::new(context.client.clone()));
+        let ci = cx.new(|cx| CiPanel::new(context.client.clone(), cx));
+        let host = context.host.clone();
+        let ci_events = cx.subscribe(&ci, move |this, _, event: &CiEvent, _| match event {
+            CiEvent::OpenConnections => this.open_connections(&host),
+        });
         let inspector = cx.new(|_| VerifyInspector::new(context.client.clone()));
         let closed = cx.subscribe(&inspector, |this, _, event: &VerifyInspectorEvent, cx| {
             match event {
@@ -146,6 +155,8 @@ impl EngineeringScreen {
         let mut screen = Self {
             others,
             verify,
+            ci,
+            _ci: ci_events,
             inspector,
             inspector_open: false,
             _inspector: closed,
@@ -223,5 +234,6 @@ impl Render for EngineeringScreen {
             .child(self.render_detail(cx))
             .children(self.fork.as_ref().map(|(dialog, _)| dialog.clone()))
             .children(viewer)
+            .child(self.ci.clone())
     }
 }

@@ -1561,6 +1561,50 @@ impl ApiClient {
         self.get_json(&path)
     }
 
+    /// A GET that skips the read cache and the shared flights: the answer is
+    /// only ever what the server said just now.
+    fn read_fresh<T: DeserializeOwned>(&self, path: &str) -> ApiResult<T> {
+        if self.cache_only {
+            return Err(ApiError::NotCached);
+        }
+        self.read(self.request_on(&self.agent, "GET", path).call())
+    }
+
+    /// The live CI of the repository a workstream works in, as its assigned
+    /// provider reports it now. Never served from the read cache: a stale
+    /// answer must not pass for a live one.
+    pub fn repository_ci(&self, workstream_id: &str) -> ApiResult<crate::ci::CiView> {
+        let path = format!("/api/workstreams/{}/ci", encode(workstream_id));
+        self.read_fresh(&path)
+    }
+
+    /// Save where the repository's CI lives (`None` goes back to the code host's own).
+    pub fn assign_ci_source(
+        &self,
+        workstream_id: &str,
+        source: Option<(&str, &str)>,
+    ) -> ApiResult<crate::ci::CiView> {
+        let body = match source {
+            Some((provider, target)) => serde_json::json!({ "provider": provider, "target": target }),
+            None => serde_json::json!({ "provider": null, "target": null }),
+        };
+        let value = self.send_json(
+            "PUT",
+            &format!("/api/workstreams/{}/ci-source", encode(workstream_id)),
+            body,
+        )?;
+        serde_json::from_value(value).map_err(|error| ApiError::Decode(error.to_string()))
+    }
+
+    /// One CI run's log.
+    pub fn ci_logs(&self, workstream_id: &str, run_id: &str) -> ApiResult<crate::ci::CiLogs> {
+        self.read_fresh(&format!(
+            "/api/workstreams/{}/ci/logs?runId={}",
+            encode(workstream_id),
+            encode(run_id)
+        ))
+    }
+
     pub fn workstream_diff(&self, id: &str) -> ApiResult<Diff> {
         self.get_json(&format!("/api/workstreams/{}/diff", encode(id)))
     }
