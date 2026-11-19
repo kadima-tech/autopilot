@@ -310,10 +310,10 @@ project's Harnesses settings. Conversations are stored independently of code
 workstreams: a PM message creates no code branch, commit or pull request.
 
 The PM can inspect project tasks, propose task creation or edits, delegate a
-focused task to an Engineering workstream, and direct the right-hand panel to a
-specific task, worker, proposal, or board. **Following PM** opens its validated
-focus requests and explains why. Selecting a context tab or hiding the panel
-pauses following; later requests appear as suggestions that you can open.
+focused task to an Engineering workstream, and highlight a specific task, worker,
+proposal, or the board in the conversation. A proposal waiting for you is a card
+in the conversation with **Apply change** and **Dismiss**; the right-hand panel
+lists active work.
 
 Project manager settings support **Review changes**, **Manage board**, and
 **Delegate within limits**, plus the worker limit, harness/model choice, and

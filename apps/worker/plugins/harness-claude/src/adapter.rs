@@ -15,7 +15,7 @@ use autopilot_worker_kit::homes::{isolated_home, link_into, Link};
 use autopilot_worker_kit::json::str_of;
 use autopilot_worker_kit::openshell::openshell_enabled;
 use autopilot_worker_kit::profile::apply_profile;
-use autopilot_worker_kit::run::{cache_home, credential_env, extra_args, fail_message, harness_model, list_setting, run_harness, setting, vault_credential, HarnessRun};
+use autopilot_worker_kit::run::{cache_home, credential_env, extra_args, harness_exit, harness_model, list_setting, run_harness, setting, vault_credential, HarnessRun};
 use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::{AdapterContext, AdapterResult};
 use autopilot_contracts::events::LineRange;
@@ -172,7 +172,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         .await?;
     }
     if result.code != 0 {
-        anyhow::bail!(fail_message(&result, "claude", &stream.last_error));
+        return Err(harness_exit(&result, "claude", &stream.last_error));
     }
     finalize_run(ctx, &stream.last_text, stream.tools.count, "Claude Code finished without file changes.").await
 }

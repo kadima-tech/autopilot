@@ -1,5 +1,6 @@
 import {
   execTool,
+  ForgeRefNotFoundError,
   parseRepoSlug,
   refPath,
   unifiedPatch,
@@ -346,7 +347,8 @@ class GitHubProvider implements RepoProvider {
     });
     const payload = (await res.json().catch(() => ({}))) as GitHubComparison;
     if (!res.ok) {
-      throw new Error(`GitHub could not compare ${base} with ${head}: ${payload.message ?? `HTTP ${res.status}`}`);
+      const message = `GitHub could not compare ${base} with ${head}: ${payload.message ?? `HTTP ${res.status}`}`;
+      throw res.status === 404 ? new ForgeRefNotFoundError(message) : new Error(message);
     }
 
     const files = payload.files ?? [];

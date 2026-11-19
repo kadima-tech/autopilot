@@ -7,6 +7,11 @@
  *
  * Commands are run without a shell, in the project's checkout. `{out}` in
  * `capture` is the PNG to write and `{route}` the screen to show.
+ *
+ * An operator writes it in the app; an agent that works out a missing command
+ * records it with `autopilot playbook set` (`recordPlaybookEntry`). What an
+ * agent recorded is marked as such (`recorded`: which run, when, its note)
+ * until an operator changes that entry, so the user can review it.
  */
 export const PLAYBOOK_KEY = "playbook";
 
@@ -87,10 +92,142 @@ const LABELS: Array<[keyof ProjectPlaybook, string]> = [
   ["rules", "Rules for agents"],
 ];
 
+/** The entries an agent may record: commands, never the rules it is itself bound by. */
+export const PLAYBOOK_COMMAND_FIELDS = ["toolchains", "run", "runFake", "runReal", "build", "test", "capture"] as const;
+export type PlaybookCommandField = (typeof PLAYBOOK_COMMAND_FIELDS)[number];
+
+const RECORDED_KEY = "recorded";
+const MAX_RECORDED_COMMAND = 2_000;
+const MAX_RECORDED_NOTE = 1_000;
+
+/** Who put an entry there, when it was an agent: shown beside the entry until an operator changes it. */
+export interface PlaybookRecord {
+  by: "agent";
+  runId: string;
+  workstreamId: string;
+  at: string;
+  /** Caveats the agent stated, such as what a capture does not show. */
+  note?: string;
+}
+
+function asObject(value: unknown): Record<string, unknown> {
+  let parsed = value;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      return {};
+    }
+  }
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+}
+
+/** The agent-recorded entries of a playbook, by field. */
+export function playbookRecords(configuration: unknown): Partial<Record<PlaybookCommandField, PlaybookRecord>> {
+  const raw = asObject(asObject(asObject(configuration)[PLAYBOOK_KEY])[RECORDED_KEY]);
+  const out: Partial<Record<PlaybookCommandField, PlaybookRecord>> = {};
+  for (const field of PLAYBOOK_COMMAND_FIELDS) {
+    const record = asObject(raw[field]);
+    if (record.by !== "agent" || typeof record.runId !== "string" || typeof record.at !== "string") continue;
+    out[field] = {
+      by: "agent",
+      runId: record.runId,
+      workstreamId: typeof record.workstreamId === "string" ? record.workstreamId : "",
+      at: record.at,
+      ...(typeof record.note === "string" && record.note.trim() ? { note: record.note.trim().slice(0, MAX_RECORDED_NOTE) } : {}),
+    };
+  }
+  return out;
+}
+
+/**
+ * A configuration with one playbook entry an agent worked out, or why the
+ * entry is refused. The rest of the configuration is untouched.
+ */
+export function recordPlaybookEntry(
+  configuration: unknown,
+  input: { field?: unknown; command?: unknown; note?: unknown },
+  source: { runId: string; workstreamId: string; at: string },
+): { ok: true; configuration: Record<string, unknown>; field: PlaybookCommandField; replaced: boolean } | { ok: false; error: string } {
+  const field = String(input.field ?? "").trim() as PlaybookCommandField;
+  if (!PLAYBOOK_COMMAND_FIELDS.includes(field)) {
+    return { ok: false, error: `Unknown playbook entry "${field}". An agent can record: ${PLAYBOOK_COMMAND_FIELDS.join(", ")}.` };
+  }
+  const command = String(input.command ?? "").trim();
+  if (!command) return { ok: false, error: "Give the command to record (--command)." };
+  if (command.length > MAX_RECORDED_COMMAND) return { ok: false, error: `The command is longer than ${MAX_RECORDED_COMMAND} characters.` };
+  if (field === "capture" && !command.includes("{out}")) {
+    return { ok: false, error: "A capture command must contain {out}, the PNG it writes ({route} is the screen to show)." };
+  }
+  const note = String(input.note ?? "").trim().slice(0, MAX_RECORDED_NOTE);
+  const next = { ...asObject(configuration) };
+  const playbook = { ...asObject(next[PLAYBOOK_KEY]) };
+  const replaced = typeof playbook[field] === "string" && String(playbook[field]).trim() !== "";
+  playbook[field] = command;
+  playbook[RECORDED_KEY] = {
+    ...asObject(playbook[RECORDED_KEY]),
+    [field]: { by: "agent", runId: source.runId, workstreamId: source.workstreamId, at: source.at, ...(note ? { note } : {}) },
+  };
+  next[PLAYBOOK_KEY] = playbook;
+  return { ok: true, configuration: next, field, replaced };
+}
+
+/**
+ * An operator's save of a configuration: an entry they changed (or removed)
+ * is theirs now, so its agent mark goes; an entry they left alone keeps it,
+ * whatever the client sent for the marks.
+ */
+export function keepPlaybookRecords(previous: unknown, next: unknown): Record<string, unknown> {
+  const out = { ...asObject(next) };
+  if (!(PLAYBOOK_KEY in out) && !(PLAYBOOK_KEY in asObject(previous))) return out;
+  const before = asObject(asObject(previous)[PLAYBOOK_KEY]);
+  const playbook = { ...asObject(out[PLAYBOOK_KEY]) };
+  const records = playbookRecords(previous);
+  const kept: Record<string, PlaybookRecord> = {};
+  for (const field of PLAYBOOK_COMMAND_FIELDS) {
+    const record = records[field];
+    const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+    if (record && text(playbook[field]) && text(playbook[field]) === text(before[field])) kept[field] = record;
+  }
+  delete playbook[RECORDED_KEY];
+  if (Object.keys(kept).length) playbook[RECORDED_KEY] = kept;
+  out[PLAYBOOK_KEY] = playbook;
+  return out;
+}
+
 /** The playbook as prompt text, or an empty string when the project has none. */
-export function playbookPrompt(playbook: ProjectPlaybook): string {
-  const lines = LABELS.filter(([key]) => playbook[key]).map(([key, label]) => `### ${label}\n${playbook[key]}`);
+export function playbookPrompt(
+  playbook: ProjectPlaybook,
+  records: Partial<Record<PlaybookCommandField, PlaybookRecord>> = {},
+): string {
+  const lines = LABELS.filter(([key]) => playbook[key]).map(([key, label]) => {
+    const note = records[key as PlaybookCommandField]?.note;
+    return `### ${label}\n${playbook[key]}${note ? `\nNote: ${note}` : ""}`;
+  });
   return lines.length ? `\nProject playbook (how to work in this project; follow its rules):\n${lines.join("\n\n")}` : "";
+}
+
+/**
+ * What an engineering run is told about keeping the playbook: it starts every
+ * later run of the project, so a command worked out once is recorded once.
+ * Names the entries the project still lacks.
+ */
+export function playbookRecordPrompt(playbook: ProjectPlaybook): string {
+  const missing = (["run", "test", "capture"] as const).filter((field) => !playbook[field]);
+  const state = missing.length
+    ? `This project's playbook has no ${missing.join(", ")} entry yet. When you work out how to do that here, record it.`
+    : "This project's playbook has run, test and capture entries. If one is wrong, or stops working, record the corrected command.";
+  return `
+
+## Keep the project playbook
+
+The project playbook is what every run of this project starts with: how to run it, test it and take a screenshot. ${state}
+
+    autopilot playbook set capture --command "<command that writes {out}>" --note "caveats, such as what the image does not show"
+    autopilot playbook set test --command "<command>"
+    autopilot playbook set run --command "<command>"
+
+Entries: ${PLAYBOOK_COMMAND_FIELDS.join(", ")}. A command runs without a shell in the project's checkout, so it is one program and its arguments (wrap a pipeline in a script and commit the script). A capture command writes one PNG to {out}, shows the screen named by {route} when it takes one, and must work with the screen locked or asleep. Record a command only after you ran it and it worked, and only once it works from the project's main branch: if it depends on a change in this run, say so in --note. The user sees which run recorded an entry and can change it.`;
 }
 
 /** What a reviewer can run from the playbook, and the playbook field each reads. */

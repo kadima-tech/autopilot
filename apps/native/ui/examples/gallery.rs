@@ -22,9 +22,7 @@ use gpui::{
 use autopilot_shared::design::ProjectTask;
 use autopilot_shared::task_refs::TaskDirectory;
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
 
 const STATUSES: [(&str, &str); 9] = [
     ("running", "Running"),
@@ -458,34 +456,29 @@ fn list_row(ix: usize) -> AnyElement {
 }
 
 fn main() {
-    let mut capture: Option<PathBuf> = None;
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        if arg == "--capture" {
-            capture = args.next().map(PathBuf::from);
-        }
-    }
+    let capture = harness::fixture_flags(|_, _| {});
 
     Application::new().run(move |cx: &mut App| {
         autopilot_ui::init(cx);
         let bounds = Bounds::centered(None, size(px(1100.), px(1000.)), cx);
-        let window = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("autopilot-ui gallery".into()),
-                    ..Default::default()
-                }),
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("autopilot-ui gallery".into()),
                 ..Default::default()
-            },
+            }),
+            ..Default::default()
+        };
+        let window = cx.open_window(
+            harness::window_options(&capture, options),
             |window, cx| {
                 cx.new(|cx| {
                     let gallery = Gallery::new(window, cx);
                     gallery
                         .filled
                         .update(cx, |input, cx| input.set_text("Ship it", cx));
-                    if let Some(path) = capture.clone() {
-                        harness::capture_after(path, Duration::from_secs(2), true, window, cx);
+                    if let Some(request) = capture.request() {
+                        harness::capture_after(request, window, cx);
                     }
                     gallery
                 })
@@ -494,6 +487,8 @@ fn main() {
         if window.is_err() {
             cx.quit();
         }
-        cx.activate(true);
+        if !capture.hide_window() {
+            cx.activate(true);
+        }
     });
 }

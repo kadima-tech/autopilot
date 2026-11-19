@@ -18,7 +18,7 @@ use autopilot_worker_kit::json::{num, str_of, text};
 use autopilot_worker_kit::models::{ok_catalog, parse_provider_models, ModelProbe};
 use autopilot_worker_kit::openshell::openshell_enabled;
 use autopilot_worker_kit::paths::home_dir;
-use autopilot_worker_kit::run::{credential_env, extra_args, fail_message, run_harness, setting, vault_credential, HarnessRun};
+use autopilot_worker_kit::run::{credential_env, extra_args, harness_exit, run_harness, setting, vault_credential, HarnessRun};
 use autopilot_worker_kit::sandbox::unconfined_fallback;
 use autopilot_worker_kit::tool_calls::{ToolCallRef, ToolCallResult, ToolCalls};
 use autopilot_worker_kit::tools::agent_tool_env;
@@ -307,7 +307,7 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     )
     .await?;
     if result.code != 0 {
-        anyhow::bail!(fail_message(&result, "dsh", &stream.last_error));
+        return Err(harness_exit(&result, "dsh", &stream.last_error));
     }
     finalize_run(ctx, &stream.last_text, stream.tools.count, "DeepSeek Harness finished without file changes.").await
 }

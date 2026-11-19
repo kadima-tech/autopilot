@@ -421,6 +421,55 @@ pub struct RunStalled {
 }
 
 #[contract]
+pub struct RunInterrupted {
+    #[contract(id)]
+    pub run_id: String,
+    #[contract(default)]
+    pub reason: String,
+    /// False when the recovery budget is spent and the run is parked instead.
+    #[contract(default = true)]
+    pub recoverable: bool,
+    #[contract(default)]
+    pub recoveries: i64,
+    #[contract(default)]
+    pub max_recoveries: i64,
+    /// The worktree and branch the resumed run must keep using.
+    #[contract(default)]
+    pub branch: String,
+    #[contract(default)]
+    pub worktree: String,
+    /// Where the run can safely continue from, in words.
+    #[contract(default)]
+    pub safe_point: String,
+    #[contract(default)]
+    pub steps_done: i64,
+    #[contract(default)]
+    pub steps_total: i64,
+}
+
+#[contract]
+pub struct RunResumed {
+    #[contract(id)]
+    pub run_id: String,
+    #[contract(default)]
+    pub reason: String,
+    #[contract(default)]
+    pub runtime_id: String,
+    #[contract(default)]
+    pub epoch: i64,
+    #[contract(default)]
+    pub recovery: i64,
+    #[contract(default)]
+    pub max_recoveries: i64,
+    #[contract(default)]
+    pub branch: String,
+    #[contract(default)]
+    pub worktree: String,
+    #[contract(default)]
+    pub safe_point: String,
+}
+
+#[contract]
 pub struct RunPaused {
     #[contract(id)]
     pub run_id: String,
@@ -479,6 +528,30 @@ pub struct WorkstreamIntegrated {
 #[contract]
 pub struct WorkstreamArchiveChange {
     pub reason: Option<String>,
+}
+
+/// Commits that did not reach the remote exist only in this runtime's checkout.
+#[contract]
+pub struct WorkstreamUnpushedHeld {
+    #[contract(id)]
+    pub runtime_id: String,
+    pub runtime_name: String,
+    pub sha: String,
+}
+
+#[contract]
+pub enum UnpushedCleared {
+    Pushed,
+    Discarded,
+}
+
+#[contract]
+pub struct WorkstreamUnpushedCleared {
+    pub reason: UnpushedCleared,
+    #[contract(default)]
+    pub runtime_name: String,
+    #[contract(default)]
+    pub sha: String,
 }
 
 #[contract]
@@ -553,6 +626,8 @@ payloads! {
         "run.completed" => RunCompleted(RunCompleted),
         "run.failed" => RunFailed(RunFailed),
         "run.stalled" => RunStalled(RunStalled),
+        "run.interrupted" => RunInterrupted(RunInterrupted),
+        "run.resumed" => RunResumed(RunResumed),
         "run.paused" => RunPaused(RunPaused),
         "run.continued" => RunContinued(RunContinued),
         "user.message" => UserMessage(UserMessage),
@@ -560,6 +635,8 @@ payloads! {
         "workstream.integrated" => WorkstreamIntegrated(WorkstreamIntegrated),
         "workstream.archived" => WorkstreamArchived(WorkstreamArchiveChange),
         "workstream.unarchived" => WorkstreamUnarchived(WorkstreamArchiveChange),
+        "workstream.unpushed.held" => WorkstreamUnpushedHeld(WorkstreamUnpushedHeld),
+        "workstream.unpushed.cleared" => WorkstreamUnpushedCleared(WorkstreamUnpushedCleared),
         "change.requested" => ChangeRequested(ChangeRequested),
         "change.opened" => ChangeOpened(ChangeOpened),
         "change.ready" => ChangeReady(ChangeReady),
@@ -622,6 +699,8 @@ pub const EVENT_TEXT_LIMITS: &[(&str, &[(&str, usize)])] = &[
     ("run.cancelled", &[("reason", 8_000)]),
     ("run.failed", &[("error", 16_000)]),
     ("run.stalled", &[("reason", 8_000)]),
+    ("run.interrupted", &[("reason", 8_000), ("safePoint", 8_000)]),
+    ("run.resumed", &[("reason", 8_000), ("safePoint", 8_000)]),
     ("run.paused", &[("reason", 8_000)]),
     ("run.continued", &[("reason", 8_000)]),
     ("approval.requested", &[("title", 2_000), ("detail", 16_000)]),

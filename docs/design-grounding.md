@@ -96,4 +96,29 @@ before approving work:
   on the ticket with the run's other screenshots.
 - The native Engineering view has a **Check** tab and the ticket page a
   **Check this work** section; both show only the operations the playbook has a
-  command for, and say so when it has none.
+  command for, and say so when it has none. A capture whose PNG is blank is
+  refused instead of attached (see [screenshots.md](screenshots.md)).
+- The user edits the playbook on the project's Settings → Repositories page.
+- An engineering run can record a command entry itself:
+  `autopilot playbook set <toolchains|run|runFake|runReal|build|test|capture>
+  --command "…" [--note "…"]` (tool `playbook.record`, granted to the
+  engineering role and revocable like any tool; `POST
+  /api/agent/tools/playbook` with the run's token). It writes that one entry
+  of the run's own project and nothing else; `rules` cannot be recorded. The
+  entry is marked in `configuration.playbook.recorded.<entry>` (`by: "agent"`,
+  the run, the workstream, the time, the note). The note is shown to later
+  runs under the entry; the mark is shown to the user beside it. The server
+  owns the marks: an operator's `project.update` keeps the mark of an entry it
+  left unchanged, drops the mark of one it changed or removed, and ignores
+  any mark the client sends.
+- The run prompt tells a run which of `run`, `test` and `capture` the project
+  still lacks and how to record them, when the run has the tool.
+
+The playbook is per project and is the only source: nothing is read from a
+file in the repository, so the two cannot disagree. The cost is that an entry
+takes effect for every run at once, including runs on branches that do not
+have the code it needs yet; the prompt therefore asks an agent to record a
+command only once it works from the main branch and to say so in the note
+when it depends on its own change. Reading entries from a file in the
+checkout instead would need the worker to send them with each lease, since
+the control plane no longer reads repository contents.

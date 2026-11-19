@@ -1,5 +1,6 @@
 import {
   execTool,
+  ForgeRefNotFoundError,
   parseRepoSlug,
   refPath,
   remoteHost,
@@ -221,7 +222,8 @@ class GitLabProvider implements RepoProvider {
     });
     const payload = (await res.json().catch(() => ({}))) as GitLabComparison;
     if (!res.ok) {
-      throw new Error(`GitLab could not compare ${base} with ${head}: ${payload.message ?? payload.error ?? `HTTP ${res.status}`}`);
+      const message = `GitLab could not compare ${base} with ${head}: ${payload.message ?? payload.error ?? `HTTP ${res.status}`}`;
+      throw res.status === 404 ? new ForgeRefNotFoundError(message) : new Error(message);
     }
 
     const diffs = payload.diffs ?? [];

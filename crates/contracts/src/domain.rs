@@ -264,6 +264,8 @@ pub enum RunStatus {
     Cancelled,
     Stalled,
     Paused,
+    /// An interruption was recorded and the same run will be leased again.
+    Recovering,
 }
 
 #[contract]
@@ -280,6 +282,7 @@ pub enum AttentionAction {
     Inspect,
     Retry,
     Merge,
+    Discard,
 }
 
 /// How a message sent while a turn is running is delivered: `queue` waits for

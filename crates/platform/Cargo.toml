@@ -9,3 +9,4 @@ publish.workspace = true
 [dependencies]
 autopilot-contracts = { path = "../contracts" }
 base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

@@ -134,6 +134,13 @@ export interface LeaseGitForge {
    * fetches.
    */
   access: SealedBoxEnvelope | null;
+  /**
+   * Where the worker asks, with its run token, for the credential as it is
+   * now (a forge token can expire while the agent works). The answer is
+   * `{ access }`, sealed like `access`. Absent on a control plane that cannot
+   * renew one; an older worker ignores it and keeps the leased credential.
+   */
+  refreshUrl?: string;
 }
 
 /** Run-scoped tool endpoints as v1 leases carry them (`AgentToolAccess`). */

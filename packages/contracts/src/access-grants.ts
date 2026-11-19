@@ -114,3 +114,26 @@ export function accessEnvironmentKey(environment: string): string {
 
 export const ACCESS_WRITE_NEVER_RETAINED =
   "Future writes each require explicit approval.";
+
+/** One write approved through a grant: an event with its approver and time, never a standing permission. */
+export interface AccessInventoryWrite {
+  operation: string;
+  target: string;
+  approvedBy: string | null;
+  approvedAt: string | null;
+}
+
+/**
+ * One row of Settings › External access: a grant with the project it belongs
+ * to, the request waiting on the user, and the writes approved through it.
+ */
+export interface AccessInventoryEntry extends AccessGrantView {
+  projectName: string;
+  /** The read scope as the agent described it in its identity proposal; falls back to the environment kind. */
+  readScope: string;
+  /** The conversation that asked, as its title. */
+  source: string | null;
+  /** The identity approval waiting on the user, when the grant is awaiting one. */
+  pendingApprovalId: string | null;
+  writes: AccessInventoryWrite[];
+}

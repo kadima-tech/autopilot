@@ -260,6 +260,9 @@ impl PlanningScreen {
     }
 
     pub(super) fn render_notes(&self, cx: &mut Context<Self>) -> AnyElement {
+        if !self.note_open.key.is_empty() {
+            return self.render_note_editor(cx);
+        }
         let refining = self.busy == Some(Busy::Refinement);
         let refinable: Vec<String> = self
             .notes
@@ -309,6 +312,7 @@ impl PlanningScreen {
         })
         .children(open.into_iter().map(|n| {
             let id = n.id.clone();
+            let open_id = n.id.clone();
             card()
                 .flex_none()
                 .child(
@@ -322,6 +326,12 @@ impl PlanningScreen {
                         }))
                         .child(div().flex_1())
                         .child(hint(relative_time(&n.updated_at, now)))
+                        .child(
+                            Button::new(SharedString::from(format!("open-{open_id}")), "Open")
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.open_note(open_id.clone(), cx)
+                                })),
+                        )
                         .child(
                             Button::new(SharedString::from(format!("refine-{id}")), "Refine")
                                 .pending(refining)

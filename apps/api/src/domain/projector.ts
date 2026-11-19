@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { AttentionItem, StoredEvent } from "@autopilot/contracts";
 import { WorkstreamStatus } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { unpushedAttentionDetail } from "./forge-workspace";
 import { loadWorkstreamView } from "./views";
 
 export interface DerivedAttention {
@@ -88,6 +89,7 @@ export function project(events: StoredEvent[]): Projection {
   const approvals = new Map<string, DerivedAttention>();
   const resolved = new Set<string>();
   const stalledReason = new Map<string, string>();
+  const interruptedReason = new Map<string, string>();
   // A usage-limit pause that nothing will continue by itself needs the user.
   const pauses = new Map<string, { reason: string; autoContinue: boolean }>();
   const files = new Map<string, { additions: number; deletions: number }>();
@@ -112,6 +114,8 @@ export function project(events: StoredEvent[]): Projection {
   // Review state is derived, not stored: a rebuilt projection must recover the
   // pull request it knows about, exactly like status and stats.
   let changeRequest: { provider: string; number: number; url: string } | null = null;
+  // Commits that never reached the remote and live in one computer's checkout.
+  let unpushed: { runtimeName: string; sha: string } | null = null;
 
   const touchRun = (runId: string, taskId: string | null, status: string) => {
     const existing = runs.get(runId);
@@ -173,6 +177,15 @@ export function project(events: StoredEvent[]): Projection {
       case "run.stalled":
         endRun(p.runId, "stalled");
         stalledReason.set(p.runId, String(p.reason ?? "lease expired"));
+        break;
+      case "run.interrupted":
+        // The same run waits for another worker: no new attempt, no attention.
+        touchRun(p.runId, null, "recovering");
+        interruptedReason.set(p.runId, String(p.reason ?? "the run was interrupted"));
+        break;
+      case "run.resumed":
+        touchRun(p.runId, null, "leased");
+        interruptedReason.delete(p.runId);
         break;
       case "run.paused":
         endRun(p.runId, "paused");
@@ -242,6 +255,12 @@ export function project(events: StoredEvent[]): Projection {
           importedStats = p.stats as Partial<WorkstreamStats>;
         }
         break;
+      case "workstream.unpushed.held":
+        unpushed = { runtimeName: String(p.runtimeName ?? "another computer"), sha: String(p.sha ?? "") };
+        break;
+      case "workstream.unpushed.cleared":
+        unpushed = null;
+        break;
       case "workstream.archived":
         archived = true;
         archivedChanged = true;
@@ -309,21 +328,41 @@ export function project(events: StoredEvent[]): Projection {
       severity: stalled ? "urgent" : "normal",
       title: stalled ? "Run stalled" : "Run failed",
       detail: stalled
-        ? `${stalledReason.get(lastId) ?? "The worker stopped responding"}. The run cannot be resumed; retry it.`
+        ? (() => {
+            const reason = stalledReason.get(lastId) ?? interruptedReason.get(lastId) ?? "The worker stopped responding";
+            return /Resume this run/i.test(reason) ? reason : `${reason}. Resume this run to continue from its last checkpoint.`;
+          })()
         : (last.error ?? `Task ${taskId} did not complete`),
       action: "retry",
       runId: lastId,
     });
   }
 
+  const list = [...runs.values()];
+  const some = (s: string) => list.some((r) => r.status === s);
+
+  // While a run works, that computer is already bringing the commits along.
+  const heldElsewhere: DerivedAttention[] =
+    unpushed && !some("running") && !some("leased")
+      ? [
+          {
+            dedupeKey: `unpushed:${unpushed.sha}`,
+            kind: "failure",
+            severity: "normal",
+            title: `Unpushed commits on ${unpushed.runtimeName}`,
+            detail: unpushedAttentionDetail(unpushed.runtimeName, unpushed.sha),
+            action: "discard",
+          },
+        ]
+      : [];
+
   const attentions: DerivedAttention[] = [
     ...[...approvals.values()].filter((a) => !resolved.has(a.dedupeKey)),
     ...failures,
+    ...heldElsewhere,
     ...[...discoveries.values()].filter((a) => !resolved.has(a.dedupeKey)),
   ];
 
-  const list = [...runs.values()];
-  const some = (s: string) => list.some((r) => r.status === s);
   // A pause only holds the workstream while nothing ran after it: a later run
   // took the work over, whether or not the log says the pause was superseded.
   const waitingOnPause = list.at(-1)?.status === "paused";
@@ -339,7 +378,7 @@ export function project(events: StoredEvent[]): Projection {
   let status: WorkstreamStatus = imported ? (importedStatus ?? "running") : "queued";
   if (integrated) status = "done";
   else if (attentions.length > 0) status = "needs_action";
-  else if (some("running") || some("leased")) status = "running";
+  else if (some("running") || some("leased") || some("recovering")) status = "running";
   else if (some("queued")) status = "queued";
   else if (waitingOnPause) status = "queued";
   else if (some("completed")) status = "ready_to_merge";

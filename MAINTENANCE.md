@@ -2,6 +2,21 @@
 
 ## Maintenance Log
 
+### 2026-11-19 — Window capture reads the app's own frame; re-verify on any GPUI upgrade
+
+- **Why:** agents run on Macs whose session is locked and whose display is asleep. There the window server's image of a window (`CGWindowListCreateImage`, `screencapture`) is fully transparent, so every screenshot was blank.
+- **Changed:** `autopilot_ui::harness::capture` is now the only capture path. It copies the frame GPUI rendered out of the window's Metal layer, waits for two identical frames, draws web previews in from WebKit's own snapshot, and refuses a blank result. The window-server path is gone.
+- **Depends on GPUI 0.2.2 internals** (`apps/native/ui/src/harness/layer.rs`): the content view's layer is the `CAMetalLayer` GPUI renders into; sending the view `displayLayer:` runs GPUI's frame callback synchronously (`src/platform/mac/window.rs`, `display_layer`), which is what draws a frame while the display link is stopped; the renderer takes `nextDrawable` from that layer, which a subclass set on the one layer records. None of this is public API.
+- **Platform side:** the worker refuses a blank image on `autopilot image add` and on a playbook capture (`autopilot_platform::screenshot`, shared with the native capture). An engineering run can record playbook entries (`autopilot playbook set`, tool `playbook.record`; the tool catalog seed went to version 6, which adds the grant for the engineering role on the next boot). To see what agents recorded: `select id, configuration->'playbook'->'recorded' from projects where configuration->'playbook' ? 'recorded';`.
+- **On any GPUI upgrade:** run `cargo run -p autopilot-ui --example web_preview -- --capture /tmp/a.png --capture-hidden` and the same for `autopilot-chat --example transcript`; both must print `captured` with a non-blank measurement, then repeat on a locked Mac (over SSH is enough). Newer GPUI (Zed `main`, not yet in a crates.io release after 0.2.2) has `Window::render_to_image`, which renders the scene to an offscreen texture; when the pinned version has it, replace `harness/layer.rs` with it and delete the layer subclass.
+
+### 2026-11-19 — A failed push no longer loses work or blames the harness sign-in
+
+- **Why:** on a `forge` workstream a run's push failed with an expired GitHub token. The run was reported as `credential rejected: claude refused CLAUDE_CODE_OAUTH_TOKEN`, the next run reset the branch to the base and dropped the commit, and the follow-up was leased to another computer that could not see it.
+- **Changed:** only the harness CLI's own exit can be read as a rejected harness credential, and the message keeps what the harness said. The worker renews the forge credential from the control plane (`POST /api/agent/tools/forge-access`) before a forge command when the one it holds is older than 30 seconds, and once more when the forge refuses it. Commits that did not reach the remote stay on the branch in the worker's checkout and are pushed by the next run; ones that no longer fit are kept under `refs/autopilot/unpushed/`. The workstream is pinned to the runtime that holds them (`workstreams.unpushed_runtime_id`, `unpushed_sha`) until it pushes or the user discards them.
+- **Watch after deploy:** `credential rejected:` lines in the worker log should now end with what the harness said. A workstream stuck on "Waiting for <computer>" is waiting for a computer that holds unpushed commits; `select id, unpushed_runtime_id, unpushed_sha from workstreams where unpushed_runtime_id is not null;` lists them.
+- **By hand, if a pin must go without the app:** send the `workstream.unpushed.discard` command for that workstream. Backup refs on a worker are listed with `git for-each-ref refs/autopilot/unpushed` in `<worker data dir>/repos/<repoId>.git`.
+
 ### 2026-11-18 — Ported the worker to Rust; removed the TypeScript worker
 
 - **Replaced:** `workers/runtime-agent` (TypeScript) with `apps/worker`, the `autopilot-worker` binary. It covers the same ground: the protocol, the runtime identity, the vault, detection, usage, model catalogs, the git transport, the lease runner, the scripted adapter, the installers, OpenShell, and the `autopilot` tool command, which is now the binary itself instead of a generated Node script. `pnpm dev`, `pnpm native` (via `scripts/worker.mjs`), the worker image and CI all build and run it.

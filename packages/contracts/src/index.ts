@@ -350,11 +350,13 @@ export const RunStatus = z.enum([
   "cancelled",
   "stalled",
   "paused",
+  /** An interruption was recorded and the same run will be leased again. */
+  "recovering",
 ]);
 export type RunStatus = z.infer<typeof RunStatus>;
 
 export const Severity = z.enum(["urgent", "normal", "low"]);
-export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", "merge"]);
+export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", "merge", "discard"]);
 
 /* ------------------------------------------------------------------ */
 /* Attachments                                                         */
@@ -759,6 +761,36 @@ export const EventPayloads = {
   }),
   "run.failed": z.object({ runId: Id, error: z.string() }),
   "run.stalled": z.object({ runId: Id, reason: z.string().default("lease expired") }),
+  /** A restart or a lost lease interrupted this run; it stays durable and can resume. */
+  "run.interrupted": z.object({
+    runId: Id,
+    reason: z.string().default(""),
+    /** False when the recovery budget is spent and the run is parked instead. */
+    recoverable: z.boolean().default(true),
+    /** Automatic recoveries already used, and the most one run may use. */
+    recoveries: z.number().int().default(0),
+    maxRecoveries: z.number().int().default(0),
+    /** The worktree and branch the resumed run must keep using. */
+    branch: z.string().default(""),
+    worktree: z.string().default(""),
+    /** Where the run can safely continue from, in words. */
+    safePoint: z.string().default(""),
+    /** Completed steps and the total the worker advertised, when it advertised them. */
+    stepsDone: z.number().int().default(0),
+    stepsTotal: z.number().int().default(0),
+  }),
+  /** The same run was leased again after an interruption, on its existing branch and worktree. */
+  "run.resumed": z.object({
+    runId: Id,
+    reason: z.string().default(""),
+    runtimeId: z.string().default(""),
+    epoch: z.number().int().default(0),
+    recovery: z.number().int().default(0),
+    maxRecoveries: z.number().int().default(0),
+    branch: z.string().default(""),
+    worktree: z.string().default(""),
+    safePoint: z.string().default(""),
+  }),
   /** The harness account hit a usage limit; the run waits for it to reset instead of failing. */
   "run.paused": z.object({
     runId: Id,
@@ -797,6 +829,21 @@ export const EventPayloads = {
   }),
   "workstream.unarchived": z.object({
     reason: z.string().optional(),
+  }),
+  /**
+   * A run ended with commits that did not reach the remote: they exist only
+   * in the named runtime's checkout, so the workstream's runs go to it alone.
+   */
+  "workstream.unpushed.held": z.object({
+    runtimeId: Id,
+    runtimeName: z.string(),
+    sha: z.string(),
+  }),
+  /** The held commits were pushed, or the user gave them up. */
+  "workstream.unpushed.cleared": z.object({
+    reason: z.enum(["pushed", "discarded"]),
+    runtimeName: z.string().default(""),
+    sha: z.string().default(""),
   }),
   "change.requested": z.object({
     runId: Id,
@@ -889,6 +936,8 @@ export const EVENT_TEXT_LIMITS: Record<string, Record<string, number>> = {
   "run.cancelled": { reason: 8_000 },
   "run.failed": { error: 16_000 },
   "run.stalled": { reason: 8_000 },
+  "run.interrupted": { reason: 8_000, safePoint: 8_000 },
+  "run.resumed": { reason: 8_000, safePoint: 8_000 },
   "run.paused": { reason: 8_000 },
   "run.continued": { reason: 8_000 },
   "approval.requested": { title: 2_000, detail: 16_000 },
@@ -1097,6 +1146,8 @@ export const CommandPayloads = {
   "workstream.fixConflicts": z.object({ workstreamId: Id }),
   "workstream.archive": z.object({ workstreamId: Id }),
   "workstream.unarchive": z.object({ workstreamId: Id }),
+  /** Give up the commits one computer holds unpushed, so the next run may start elsewhere from what the remote has. */
+  "workstream.unpushed.discard": z.object({ workstreamId: Id }),
   "workstream.openChange": z.object({
     workstreamId: Id,
     provider: z.string().optional(),
@@ -1924,7 +1975,7 @@ export interface AttentionItem {
   severity: "urgent" | "normal" | "low";
   title: string;
   detail: string;
-  action: "approve" | "answer" | "inspect" | "retry" | "merge";
+  action: "approve" | "answer" | "inspect" | "retry" | "merge" | "discard";
   approvalId?: string;
   /**
    * The approval's own action (`tool` when a harness asks before a tool call)
@@ -3687,6 +3738,18 @@ export type WorkerHello = {
   publicKey?: string;
   /** Fingerprint derived by `runtimeFingerprint`; the control plane re-derives it. */
   fingerprint?: string;
+  /**
+   * A new id for every worker process. It lets the control plane tell a
+   * reconnecting process that still owns its runs from a restarted one that
+   * cannot have them.
+   */
+  incarnation?: string;
+  /**
+   * Run ids this process is actually executing. A worker that finished a run
+   * while the control plane was down reports none, so its stale lease is
+   * resumed at once instead of waiting for the TTL.
+   */
+  activeRuns?: string[];
   capabilities: {
     adapters: string[];
     models: string[];
@@ -3741,6 +3804,12 @@ export type WorkerLeaseMessageV2 =
       changedPaths?: string[];
       /** Forge workspace, conflict-fix run: whether the latest base merges into the head without a conflict; null when git could not tell. */
       mergesCleanly?: boolean | null;
+      /**
+       * Git transport: the worktree's head when it holds commits that did not
+       * reach the remote (the push failed or was skipped). They exist only on
+       * this runtime, which keeps them for the workstream's next run.
+       */
+      unpushedHead?: string;
       /** What the harness reported it consumed; absent when the protocol predates tracking. */
       usage?: ReportedRunUsage;
     };

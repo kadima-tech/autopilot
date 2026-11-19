@@ -9,7 +9,9 @@
 //! plane's path; `git` uses this worker's data directory, fetching first and
 //! pushing back before `complete`, which then carries the pushed `headSha`.
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -23,18 +25,20 @@ use autopilot_contracts::prompt_parts::{compose_prompt, ComposedPrompt, PluginTo
 use autopilot_contracts::views::ReportedRunUsage;
 use autopilot_contracts::worker::Lease;
 use autopilot_contracts::worker_protocol::{chat_for_lease, lease_message_header, LeaseChat, LeaseGit, LeaseMessageKind, LeaseToolUrls, WorkspaceTransport};
+use autopilot_worker_kit::run::HarnessExit;
 use autopilot_worker_kit::usage_events::{merge_reported_usage, no_usage, reportable_usage};
 use autopilot_worker_kit::{AdapterContext, AdapterResult, RunCredential, RunSink, Task, TaskAttachment};
 use serde_json::{json, Map, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::attachments::prepare_attachments;
+use crate::forge_access::{ForgeAccessRenewal, ForgeCredential};
 use crate::project_files::restore_project_files;
 use crate::state::Shared;
 use crate::vault::{credential_rejected_message, decrypt_lease_credential, looks_like_credential_rejection, Redactor};
 use crate::workspace::{
-    lease_forge, materialise_design, prepare_git_worktree, push_git_worktree, rebase_tool_grants, rebase_tools, scratch_path, GitPushReport,
-    PreparedGitWorktree,
+    control_url, lease_forge, local_only_head, materialise_design, prepare_git_worktree, push_git_worktree, rebase_control_url, rebase_tool_grants,
+    rebase_tools, scratch_path, uncommit_turn, GitPushReport, PreparedGitWorktree,
 };
 
 /// Where one run's events, usage and logs go; every path is redacted.
@@ -144,19 +148,49 @@ async fn run_adapter(adapter: &str, ctx: &AdapterContext) -> anyhow::Result<Adap
     harness.run(ctx).await
 }
 
-/// A `git` transport turn's checkout and the forge credential it opened.
-#[derive(Default)]
-struct GitState {
+type HarnessFuture<'a> = Pin<Box<dyn Future<Output = anyhow::Result<AdapterResult>> + Send + 'a>>;
+
+/// What runs a turn's harness; a test stands in for one.
+trait TurnHarness: Send + Sync {
+    fn run<'a>(&'a self, ctx: &'a AdapterContext) -> HarnessFuture<'a>;
+}
+
+/// The lease's adapter, from the registry.
+struct Registered(String);
+
+impl TurnHarness for Registered {
+    fn run<'a>(&'a self, ctx: &'a AdapterContext) -> HarnessFuture<'a> {
+        Box::pin(run_adapter(&self.0, ctx))
+    }
+}
+
+/// What a turn holds once it has started: a `git` transport turn's checkout
+/// and forge credential, and the harness credential the lease carried.
+struct TurnState {
     prepared: Option<PreparedGitWorktree>,
-    access: Option<ForgeGitAccess>,
+    credential: ForgeCredential,
+    harness_credential: Option<RunCredential>,
+}
+
+/// Where the lease renews its forge credential, when the control plane says it can.
+fn forge_renewal(lease: &Lease, git: &LeaseGit, control_base: &str, secret_key: &str) -> Option<ForgeAccessRenewal> {
+    let path = lease_forge(git)?.refresh_url.as_deref().filter(|url| !url.is_empty())?;
+    let token = lease.tools.as_ref()?.as_ref()?.token.clone();
+    let url = if path.starts_with('/') { control_url(control_base, path) } else { rebase_control_url(control_base, path) };
+    Some(ForgeAccessRenewal { url, token, secret_key: secret_key.to_owned() })
 }
 
 /// Push what the turn left, when it has a git checkout.
-async fn push(lease: &Lease, state: &GitState, keep: Option<&str>) -> anyhow::Result<GitPushReport> {
+async fn push(lease: &Lease, state: &TurnState, keep: Option<&str>) -> anyhow::Result<GitPushReport> {
     match (state.prepared.as_ref(), lease.git.as_ref()) {
-        (Some(prepared), Some(git)) => push_git_worktree(prepared, git, keep, state.access.as_ref(), lease.conflict_fix == Some(true)).await,
+        (Some(prepared), Some(git)) => push_git_worktree(prepared, git, keep, &state.credential, lease.conflict_fix == Some(true)).await,
         _ => Ok(GitPushReport::default()),
     }
+}
+
+/// The head this computer alone holds, when the turn has a git checkout.
+async fn unpushed_head(lease: &Lease, state: &TurnState) -> Option<String> {
+    local_only_head(state.prepared.as_ref()?, lease.git.as_ref()?).await
 }
 
 /// The push report as `complete` fields.
@@ -173,6 +207,9 @@ fn report_fields(fields: &mut Value, report: GitPushReport) {
     if let Some(clean) = report.merges_cleanly {
         fields["mergesCleanly"] = json!(clean);
     }
+    if let Some(head) = report.unpushed_head {
+        fields["unpushedHead"] = json!(head);
+    }
 }
 
 /// The vault key this runtime holds, or why it has none (when it knows).
@@ -181,9 +218,48 @@ fn vault_key(shared: &Shared) -> Result<String, Option<String>> {
     vault.key.clone().ok_or_else(|| vault.error.clone())
 }
 
+/// Where a lease failed, which decides how the failure is worded.
+enum Failure {
+    /// Preparing the turn, the harness, or reading its output; the error's
+    /// own type says when it was the harness CLI that failed.
+    Turn(anyhow::Error),
+    /// The harness finished and what it committed could not be pushed.
+    Push(anyhow::Error),
+}
+
+/// A failed turn in the user's words. Only the harness CLI's own failure can
+/// mean it refused the run's credential; a platform step keeps its own text.
+fn turn_failure_message(err: &anyhow::Error, adapter: &str, credential: Option<&RunCredential>) -> String {
+    match (err.downcast_ref::<HarnessExit>(), credential) {
+        (Some(exit), Some(credential)) if looks_like_credential_rejection(&exit.detail) => credential_rejected_message(adapter, &credential.env_var, &exit.detail),
+        _ => autopilot_worker_kit::error_text(err),
+    }
+}
+
+/// What became of commits that did not reach the remote.
+fn kept_here(computer: &str) -> String {
+    format!("Nothing is lost: the commits stay in this workstream's checkout on {computer}, and its next run there pushes them.")
+}
+
+fn push_failure_message(err: &anyhow::Error, computer: &str) -> String {
+    format!("The work is committed on {computer} but was not pushed. {} {}", autopilot_worker_kit::error_text(err), kept_here(computer))
+}
+
 /// Run one lease to its `complete` message. `keep_work` is set when the
 /// control plane cancelled to steer the turn: its unfinished work is kept.
 pub async fn run_chat_lease(shared: Arc<Shared>, lease: Lease, cancel: CancellationToken, keep_work: Arc<AtomicBool>) {
+    let harness = Registered(lease.adapter.clone());
+    run_lease_with(shared, lease, cancel, keep_work, &harness).await
+}
+
+/// `run_chat_lease` with the harness given, so a test can stand in for one.
+async fn run_lease_with(
+    shared: Arc<Shared>,
+    lease: Lease,
+    cancel: CancellationToken,
+    keep_work: Arc<AtomicBool>,
+    harness: &dyn TurnHarness,
+) {
     let chat = chat_for_lease(lease.chat.as_ref(), lease.purpose, lease.conflict_fix.unwrap_or(false), tool_urls(&lease).as_ref());
     let sink = Arc::new(LeaseSink {
         shared: shared.clone(),
@@ -212,57 +288,62 @@ pub async fn run_chat_lease(shared: Arc<Shared>, lease: Lease, cancel: Cancellat
         })
     };
 
-    let mut git = GitState::default();
-    let mut credential: Option<RunCredential> = None;
-    let outcome = turn(&shared, &lease, &chat, &sink, &cancel, &mut git, &mut credential).await;
+    let mut git = TurnState { prepared: None, credential: ForgeCredential::leased(None), harness_credential: None };
+    let outcome = match turn(&shared, &lease, &chat, &sink, &cancel, &mut git, harness).await {
+        Ok(done) => push(&lease, &git, None).await.map(|report| (done, report)).map_err(Failure::Push),
+        Err(err) => Err(Failure::Turn(err)),
+    };
     let usage = || reportable_usage(&sink.usage.lock().unwrap_or_else(|p| p.into_inner()), started.elapsed().as_millis() as f64);
     let redactor = sink.redactor();
-    let outcome = match outcome {
-        Ok((summary, output)) => match push(&lease, &git, None).await {
-            Ok(report) => {
-                let mut fields = json!({ "status": "completed", "summary": redactor.text(&summary), "usage": usage() });
-                if let Some((key, value)) = output {
-                    fields[key] = redactor.value(value);
-                }
-                report_fields(&mut fields, report);
-                sink.send(LeaseMessageKind::Complete, fields);
-                sink.log(&format!("completed {}", lease.run_id));
-                Ok(())
+    match outcome {
+        Ok(((summary, output), report)) => {
+            let mut fields = json!({ "status": "completed", "summary": redactor.text(&summary), "usage": usage() });
+            if let Some((key, value)) = output {
+                fields[key] = redactor.value(value);
             }
-            Err(err) => Err(err),
-        },
-        Err(err) => Err(err),
-    };
-    if let Err(err) = outcome {
-        let mut message = autopilot_worker_kit::error_text(&err);
-        // A harness that rejects the token gets the one actionable failure; it
-        // is never retried elsewhere, because the run is already failed here.
-        if let Some(credential) = credential.as_ref() {
-            if looks_like_credential_rejection(&message) {
-                message = credential_rejected_message(&lease.adapter, &credential.env_var);
-            }
+            report_fields(&mut fields, report);
+            sink.send(LeaseMessageKind::Complete, fields);
+            sink.log(&format!("completed {}", lease.run_id));
         }
-        let message = redactor.text(&message);
-        let aborted = cancel.is_cancelled();
-        // Whatever the harness committed reaches the branch; the control plane
-        // decides whether to integrate it. A forge push lands on the branch
-        // itself, so a cancelled turn's work is pushed only when the control
-        // plane asked to keep it.
-        let forge = matches!(lease.git, Some(LeaseGit::Forge(_)));
-        let dropped = aborted && forge && !keep_work.load(Ordering::SeqCst);
-        let keep = aborted.then(|| format!("Interrupted: {}", lease.task.title));
-        let report = if dropped {
-            GitPushReport::default()
-        } else {
-            push(&lease, &git, keep.as_deref()).await.unwrap_or_else(|push_error| {
-                sink.log(&format!("could not push {}: {push_error:#}", lease.run_id));
-                GitPushReport::default()
-            })
-        };
-        let mut fields = json!({ "status": if aborted { "cancelled" } else { "failed" }, "error": message, "usage": usage() });
-        report_fields(&mut fields, report);
-        sink.send(LeaseMessageKind::Complete, fields);
-        sink.log(&format!("failed {}: {message}", lease.run_id));
+        Err(failure) => {
+            let aborted = cancel.is_cancelled();
+            // A forge push lands on the branch itself, so a cancelled turn's
+            // work is pushed only when the control plane asked to keep it.
+            let forge = matches!(lease.git, Some(LeaseGit::Forge(_)));
+            let dropped = aborted && forge && !keep_work.load(Ordering::SeqCst);
+            let (mut message, report) = match failure {
+                Failure::Push(err) => (push_failure_message(&err, &shared.name), GitPushReport { unpushed_head: unpushed_head(&lease, &git).await, ..Default::default() }),
+                Failure::Turn(err) => {
+                    let mut message = turn_failure_message(&err, &lease.adapter, git.harness_credential.as_ref());
+                    if dropped {
+                        if let Some(prepared) = git.prepared.as_ref() {
+                            uncommit_turn(prepared).await;
+                        }
+                        (message, GitPushReport { unpushed_head: unpushed_head(&lease, &git).await, ..Default::default() })
+                    } else {
+                        // Whatever the harness committed reaches the branch; the
+                        // control plane decides whether to integrate it.
+                        let keep = aborted.then(|| format!("Interrupted: {}", lease.task.title));
+                        let report = match push(&lease, &git, keep.as_deref()).await {
+                            Ok(report) => report,
+                            Err(push_error) => {
+                                let unpushed_head = unpushed_head(&lease, &git).await;
+                                if unpushed_head.is_some() {
+                                    message = format!("{message}\nWhat this run committed was not pushed either. {} {}", autopilot_worker_kit::error_text(&push_error), kept_here(&shared.name));
+                                }
+                                GitPushReport { unpushed_head, ..Default::default() }
+                            }
+                        };
+                        (message, report)
+                    }
+                }
+            };
+            message = redactor.text(&message);
+            let mut fields = json!({ "status": if aborted { "cancelled" } else { "failed" }, "error": message, "usage": usage() });
+            report_fields(&mut fields, report);
+            sink.send(LeaseMessageKind::Complete, fields);
+            sink.log(&format!("failed {}: {message}", lease.run_id));
+        }
     }
     heartbeat.abort();
 }
@@ -275,8 +356,8 @@ async fn turn(
     chat: &LeaseChat,
     sink: &Arc<LeaseSink>,
     cancel: &CancellationToken,
-    git_state: &mut GitState,
-    credential_slot: &mut Option<RunCredential>,
+    git_state: &mut TurnState,
+    harness: &dyn TurnHarness,
 ) -> anyhow::Result<(String, Option<(&'static str, Value)>)> {
     if lease.adapter != "scripted" && crate::registry::harness(&lease.adapter).is_none() {
         bail!("unsupported adapter: {}", lease.adapter);
@@ -289,7 +370,7 @@ async fn turn(
         })?;
         let credential = decrypt_lease_credential(&key, sealed)?;
         sink.redact(&credential.value);
-        *credential_slot = Some(credential);
+        git_state.harness_credential = Some(credential);
     }
 
     let transport = lease.workspace.transport.unwrap_or(WorkspaceTransport::Shared);
@@ -297,6 +378,7 @@ async fn turn(
     let mut design = lease.task.design.clone();
     let mut tools = lease.tools.clone().flatten();
     let mut grants = chat.tool_grants.clone();
+    let mut unpushed = 0;
     if transport == WorkspaceTransport::Git {
         let config = &shared.git;
         if chat.workspace == ChatWorkspace::Scratch {
@@ -304,9 +386,12 @@ async fn turn(
         } else {
             let git = lease.git.as_ref().ok_or_else(|| anyhow!("control plane did not provide a git workspace"))?;
             let access = open_forge_access(git, &shared.identity.secret_key, sink);
-            for value in access.iter().flat_map(|access| access.env.values()) {
-                sink.redact(value);
-            }
+            let redacting = sink.clone();
+            git_state.credential = ForgeCredential::renewable(
+                access,
+                forge_renewal(lease, git, &config.control_base, &shared.identity.secret_key),
+                Box::new(move |secret| redacting.redact(secret)),
+            );
             let fetching = |message: &str| {
                 sink.emit("run.progress", json!({ "message": message, "step": 1, "total": 3 }).as_object().cloned().unwrap_or_default())
             };
@@ -316,10 +401,10 @@ async fn turn(
             let on_fallback = move |reason: &str| {
                 fallback_sink.log(&format!("could not fetch {forge_url} directly ({reason}); fetching the base from the control plane"))
             };
-            let prepared = prepare_git_worktree(config, &lease.workstream_id, git, &lease.workspace.base_branch, access.as_ref(), &on_fallback, &fetching).await?;
+            let prepared = prepare_git_worktree(config, &lease.workstream_id, git, &lease.workspace.base_branch, &git_state.credential, &on_fallback, &fetching).await?;
             worktree = prepared.path.clone();
+            unpushed = prepared.unpushed;
             git_state.prepared = Some(prepared);
-            git_state.access = access;
             design = materialise_design(&worktree, design).await?;
             let (key, missing) = match vault_key(shared) {
                 Ok(key) => (Some(key), String::new()),
@@ -370,6 +455,9 @@ async fn turn(
         );
         sink.log(&format!("materialised {count} attachment(s) for {}", lease.run_id));
     }
+    if unpushed > 0 {
+        task.objective = format!("{}\n\n{}", unpushed_work_note(unpushed, &lease.workspace.branch), task.objective);
+    }
     if let Some(context) = chat.context_file.as_ref() {
         // The file is the last place before a harness sees the snapshot, so
         // long lines are wrapped here too.
@@ -398,7 +486,7 @@ async fn turn(
         tool_grants: grants,
         resume_session_id: lease.resume_session_id.clone().flatten(),
         profile: lease.profile.clone(),
-        credential: credential_slot.clone(),
+        credential: git_state.harness_credential.clone(),
         billing: lease.billing.clone(),
         broker: lease.broker.clone(),
         control_base: Some(shared.git.control_base.clone()),
@@ -410,7 +498,7 @@ async fn turn(
         sink: sink.clone(),
         cancel: cancel.clone(),
     };
-    let result = run_adapter(&lease.adapter, &ctx).await?;
+    let result = harness.run(&ctx).await?;
 
     let Some(output) = chat.output.as_ref() else { return Ok((result.summary, None)) };
     let path = worktree.join(&output.file);
@@ -434,6 +522,15 @@ async fn turn(
     }
 }
 
+/// What the agent is told when its checkout holds an earlier run's commits
+/// that never reached the remote, so it does not take the work for missing.
+fn unpushed_work_note(count: usize, branch: &str) -> String {
+    format!(
+        "Workspace note: this checkout already holds {} from an earlier run of this workstream that could not be pushed when that run ended. That work is on `{branch}` here, in `git log`: build on it and do not redo it. The platform pushes it together with this run's changes.",
+        crate::workspace::plural(count)
+    )
+}
+
 async fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
     tokio::fs::write(path, contents).await?;
     #[cfg(unix)]
@@ -443,3 +540,157 @@ async fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace::testing::{accept_any_token, forge, forge_head, require_token};
+    use crate::workspace::GitTransport;
+    use autopilot_contracts::harness_credentials::{create_vault_key, encrypt_harness_credential};
+    use autopilot_worker_kit::git::commit_worktree_changes;
+
+    const TOKEN: &str = "sk-ant-oat01-the-claude-token";
+
+    fn credential() -> RunCredential {
+        RunCredential { profile_id: "hp_1".into(), kind: "claude_oauth_token".into(), env_var: "CLAUDE_CODE_OAUTH_TOKEN".into(), value: TOKEN.into() }
+    }
+
+    fn exit(detail: &str) -> anyhow::Error {
+        HarnessExit { message: format!("claude exited with 1: {detail}"), detail: detail.to_owned() }.into()
+    }
+
+    #[test]
+    fn only_the_harness_cli_refusing_its_credential_is_a_rejected_credential() {
+        let credential = credential();
+        let said = "Invalid API key · Please run /login";
+        assert_eq!(
+            turn_failure_message(&exit(said), "claude", Some(&credential)),
+            format!("credential rejected: claude refused CLAUDE_CODE_OAUTH_TOKEN. Rotate it in Settings. (claude said: {said})")
+        );
+        assert_eq!(turn_failure_message(&exit(said), "claude", None), format!("claude exited with 1: {said}"), "a run on the machine's own sign-in has no credential to rotate");
+
+        // What an agent wrote or a tool printed is not the harness refusing its credential.
+        for said in ["The endpoint returns 401 until the sign-in page sets a cookie", "error_during_execution", "HTTP 403: unauthorized, authentication failed"] {
+            assert_eq!(turn_failure_message(&exit(said), "claude", Some(&credential)), format!("claude exited with 1: {said}"));
+        }
+        // A platform step's failure keeps its own text whatever it says.
+        for step in [
+            "Could not fetch main from https://github.com/o/r.git: fatal: Authentication failed for 'https://github.com/o/r.git'",
+            "Invalid API key in the attachment manifest",
+        ] {
+            assert_eq!(turn_failure_message(&anyhow!(step.to_owned()), "claude", Some(&credential)), step);
+        }
+    }
+
+    /// A harness that commits one file per name it is given, and records the objective it was handed.
+    struct Committing {
+        files: Vec<&'static str>,
+        objective: Mutex<String>,
+    }
+
+    impl TurnHarness for Committing {
+        fn run<'a>(&'a self, ctx: &'a AdapterContext) -> HarnessFuture<'a> {
+            Box::pin(async move {
+                *self.objective.lock().unwrap() = ctx.task.objective.clone();
+                for file in &self.files {
+                    tokio::fs::write(ctx.worktree.join(file), "work\n").await?;
+                }
+                commit_worktree_changes(&ctx.worktree, "The work").await?;
+                Ok(AdapterResult { summary: "done".into(), reply: None })
+            })
+        }
+    }
+
+    struct Runtime {
+        shared: Arc<Shared>,
+        outbox: tokio::sync::mpsc::UnboundedReceiver<String>,
+        vault_key: String,
+    }
+
+    fn runtime(root: &Path) -> Runtime {
+        let data_dir = root.join("data");
+        let config = crate::config::Config {
+            control_url: "ws://127.0.0.1:1/api/worker".into(),
+            runtime_id: "rt_test".into(),
+            token: "t".into(),
+            name: None,
+            max_concurrent: 0,
+            data_dir: data_dir.clone(),
+            force_git: true,
+        };
+        let identity = crate::identity::load_or_create_runtime_identity("rt_test", &autopilot_platform::secret_store::MemoryStore::new()).unwrap();
+        let git = GitTransport { data_dir, control_base: "http://127.0.0.1:1".into() };
+        let shared = Arc::new(Shared::new(config, identity, "Mac Studio".into(), None, git));
+        let vault_key = create_vault_key().unwrap();
+        shared.vault.lock().unwrap().key = Some(vault_key.clone());
+        let (sender, outbox) = tokio::sync::mpsc::unbounded_channel();
+        shared.set_outbox(Some(sender));
+        Runtime { shared, outbox, vault_key }
+    }
+
+    fn lease(runtime: &Runtime, run_id: &str, forge_url: &str) -> Lease {
+        let ciphertext = encrypt_harness_credential(&runtime.vault_key, TOKEN, None).unwrap();
+        serde_json::from_value(json!({
+            "leaseId": format!("lease_{run_id}"), "epoch": 1, "runId": run_id, "workstreamId": "ws_1", "adapter": "scripted", "model": "default",
+            "task": { "title": "Add the feature", "objective": "Do it", "risk": "low" },
+            "profile": null,
+            "credential": { "profileId": "hp_1", "kind": "claude_oauth_token", "envVar": "CLAUDE_CODE_OAUTH_TOKEN", "ciphertext": ciphertext },
+            "git": { "mode": "forge", "repoId": "repo_1", "branch": "ws/feature", "baseBranch": "main", "expectedHead": null, "forge": { "url": forge_url, "access": null } },
+            "workspace": { "path": "", "transport": "git", "branch": "ws/feature", "baseRef": "ws/feature", "baseBranch": "main", "repoPath": "" }
+        }))
+        .unwrap()
+    }
+
+    /// Run the lease and return its `complete` message and every progress line.
+    async fn run(runtime: &mut Runtime, lease: Lease, harness: &dyn TurnHarness) -> (Value, Vec<String>) {
+        run_lease_with(runtime.shared.clone(), lease, CancellationToken::new(), Arc::new(AtomicBool::new(false)), harness).await;
+        let mut progress = Vec::new();
+        while let Ok(raw) = runtime.outbox.try_recv() {
+            assert!(!raw.contains(TOKEN), "{raw}");
+            let message: Value = serde_json::from_str(&raw).unwrap();
+            if message.get("status").is_some() {
+                return (message, progress);
+            }
+            if message.pointer("/event/type").and_then(Value::as_str) == Some("run.progress") {
+                progress.push(message.pointer("/event/payload/message").and_then(Value::as_str).unwrap_or_default().to_owned());
+            }
+        }
+        panic!("the lease sent no complete message");
+    }
+
+    #[tokio::test]
+    async fn a_failed_push_is_reported_as_one_and_the_next_run_pushes_the_kept_commits() {
+        let root = tempfile::tempdir().unwrap();
+        let (forge, url) = forge(root.path()).await;
+        let mut runtime = runtime(root.path());
+        require_token(&forge).await;
+
+        let working = Committing { files: vec!["feature.txt"], objective: Mutex::default() };
+        let first = lease(&runtime, "run_1", &url);
+        let (complete, _) = run(&mut runtime, first, &working).await;
+        let error = complete["error"].as_str().unwrap();
+        assert_eq!(complete["status"], "failed");
+        assert!(error.starts_with("The work is committed on Mac Studio but was not pushed. Could not push ws/feature to "), "{error}");
+        assert!(error.contains("Authentication failed for 'the forge'"), "{error}");
+        assert!(error.ends_with("Nothing is lost: the commits stay in this workstream's checkout on Mac Studio, and its next run there pushes them."), "{error}");
+        assert!(!error.contains("credential rejected") && !error.contains("CLAUDE_CODE_OAUTH_TOKEN"), "{error}");
+        let unpushed = complete["unpushedHead"].as_str().unwrap().to_owned();
+        assert!(complete.get("headSha").is_none());
+        assert_eq!(forge_head(&forge).await, None);
+
+        accept_any_token(&forge).await;
+        let idle = Committing { files: Vec::new(), objective: Mutex::default() };
+        let second = lease(&runtime, "run_2", &url);
+        let (complete, progress) = run(&mut runtime, second, &idle).await;
+        assert_eq!(complete["status"], "completed", "{complete}");
+        assert_eq!(complete["headSha"], json!(unpushed), "a run that changed nothing pushes the earlier run's commit");
+        assert!(complete.get("unpushedHead").is_none());
+        assert_eq!(complete["diffStat"]["files"], 1);
+        assert_eq!(forge_head(&forge).await.as_deref(), Some(unpushed.as_str()));
+        assert!(progress.iter().any(|line| line.starts_with("This checkout holds 1 commit from an earlier run that never reached the remote.")), "{progress:?}");
+        let told = idle.objective.lock().unwrap().clone();
+        assert!(told.starts_with("Workspace note: this checkout already holds 1 commit from an earlier run of this workstream"), "{told}");
+        assert!(told.ends_with("Do it"), "{told}");
+    }
+}
+

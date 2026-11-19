@@ -26,6 +26,7 @@ import { approveRuntime, rejectRuntime, removeRuntime, setRuntimeLimit } from ".
 import { getVault } from "./domain/harness-credentials";
 import { completeSetupStep, revokeAccess, storeAccessCredential } from "./domain/access-grants";
 import { listGrants } from "./domain/access-grant-store";
+import { listAccessInventory } from "./domain/access-inventory";
 import { getVaultRotation, getVaultSettings } from "./domain/vault-settings";
 import {
   getBrokerSettings,
@@ -47,7 +48,7 @@ import { registerRoutingRoutes } from "./routing-routes";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
-import { comparisonDiff, forgeTerminalMessage } from "./domain/forge-workspace";
+import { comparisonDiff, FORGE_ACCESS_PATH, forgeTerminalMessage } from "./domain/forge-workspace";
 import { detectProviders, providerForRemote, repositoryOwners } from "./domain/providers";
 import { RepositoryCi } from "./domain/repository-ci";
 import { getProjectVault } from "./domain/project-vault";
@@ -91,7 +92,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
 
   const countActiveRuns = async () => {
     const row = await db.one<Row>(
-      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running')`,
+      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running','recovering')`,
     );
     return Number(row?.n ?? 0);
   };
@@ -430,6 +431,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     if (!projectId) return reply.code(400).send({ ok: false, error: "projectId is required" });
     return { grants: await listGrants(db, projectId) };
   });
+
+  /** Settings › External access: every grant across projects, with pending requests and approved writes. */
+  app.get("/api/access-inventory", async () => ({ grants: await listAccessInventory(db) }));
 
   app.post(
     "/api/access-grants/:id/credential",
@@ -1284,10 +1288,33 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(toolResultStatus(result)).send(result);
   };
 
+  /**
+   * A worker renews the forge git credential of its lease's repository. A
+   * forge token can expire while the agent works, so the one sealed into the
+   * lease may be dead by the time the worker pushes. The answer is sealed to
+   * the leased runtime's key and is never logged.
+   */
+  app.post(FORGE_ACCESS_PATH, async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.forgeAccessForRun(runToken(req.headers as Record<string, unknown>, body));
+    if (!result.ok) return reply.code(/token/i.test(result.error) ? 401 : 409).send(result);
+    return result;
+  });
+
   /** `autopilot discovery record`: the engineering agent's discovery result, written to the ticket. */
   app.post("/api/agent/tools/discovery", async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const result = await commands.recordDiscoveryTool({
+      token: runToken(req.headers as Record<string, unknown>, body),
+      input: body,
+    });
+    return reply.code(toolResultStatus(result)).send(result);
+  });
+
+  /** `autopilot playbook set`: an engineering run records how to run, test or screenshot its project. */
+  app.post("/api/agent/tools/playbook", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.recordPlaybookTool({
       token: runToken(req.headers as Record<string, unknown>, body),
       input: body,
     });
@@ -1426,6 +1453,22 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
           },
         },
       },
+      {
+        name: "record_playbook_entry",
+        description:
+          "Record how to run, build, test or screenshot the project in its playbook, so every later run starts with it. Marked as recorded by this run until the user changes it.",
+        method: "POST",
+        endpoint: "/api/agent/tools/playbook",
+        input: {
+          type: "object",
+          required: ["field", "command"],
+          properties: {
+            field: { type: "string", enum: ["toolchains", "run", "runFake", "runReal", "build", "test", "capture"] },
+            command: { type: "string", description: "Run without a shell in the checkout. A capture command contains {out}." },
+            note: { type: "string", description: "Caveats, such as what a capture does not show." },
+          },
+        },
+      },
     ],
   }));
 
@@ -1512,6 +1555,52 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/debug/leases", async () => {
     const rows = await db.rows<Row>(`select * from leases order by created_at desc limit 50`);
     return rows.map((r) => ({ ...r, expires_at: toIso(r.expires_at), created_at: toIso(r.created_at) }));
+  });
+
+  /**
+   * One run with its recovery checkpoint and event log. This is the evidence a
+   * restart or a lost lease left behind: the interruption and the resume are
+   * rows on the same run, in order, each with its own timestamp.
+   */
+  app.get("/api/debug/runs/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const run = await db.one<Row>(`select * from runs where id = $1`, [req.params.id]);
+    if (!run) return reply.code(404).send({ ok: false, error: "Unknown run" });
+    const checkpoint = await db.one<Row>(`select * from run_checkpoints where run_id = $1`, [req.params.id]);
+    const events = await db.rows<Row>(
+      `select seq, type, payload, actor_id as "actorId", created_at as "createdAt"
+         from events where run_id = $1 order by seq asc`,
+      [req.params.id],
+    );
+    const worktrees = await db.rows<Row>(
+      `select id, path, branch, base_ref, status, created_at as "createdAt" from worktrees where run_id = $1 order by created_at asc`,
+      [req.params.id],
+    );
+    const workstream = await db.one<Row>(
+      `select w.id, w.pr_url, w.pr_number, w.pr_provider,
+              (select count(*)::int from runs x where x.workstream_id = w.id) as run_count,
+              (select count(*)::int from runs x where x.task_id = $2) as task_run_count
+         from workstreams w where w.id = $1`,
+      [run.workstream_id, run.task_id],
+    );
+    return {
+      run: { ...run, started_at: toIso(run.started_at), finished_at: toIso(run.finished_at), created_at: toIso(run.created_at) },
+      worktrees: worktrees.map((row) => ({ ...row, createdAt: toIso(row.createdAt) })),
+      workstream: workstream
+        ? {
+            ...workstream,
+            pr_url: workstream.pr_url ?? null,
+          }
+        : null,
+      checkpoint: checkpoint
+        ? {
+            ...checkpoint,
+            last_interrupted_at: toIso(checkpoint.last_interrupted_at),
+            last_resumed_at: toIso(checkpoint.last_resumed_at),
+            updated_at: toIso(checkpoint.updated_at),
+          }
+        : null,
+      events: events.map((event) => ({ ...event, seq: Number(event.seq), createdAt: toIso(event.createdAt) })),
+    };
   });
 
   /**
