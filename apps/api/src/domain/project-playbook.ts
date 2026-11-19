@@ -19,6 +19,8 @@ export interface ProjectPlaybook {
   runFake?: string;
   /** How to run it with real data. */
   runReal?: string;
+  /** How to build it. */
+  build?: string;
   /** How to run the tests. */
   test?: string;
   /** Command that writes one screenshot of a screen: `{out}` and `{route}`. */
@@ -27,7 +29,7 @@ export interface ProjectPlaybook {
   rules?: string;
 }
 
-const FIELDS = ["toolchains", "run", "runFake", "runReal", "test", "capture", "rules"] as const;
+const FIELDS = ["toolchains", "run", "runFake", "runReal", "build", "test", "capture", "rules"] as const;
 const MAX_FIELD = 20_000;
 
 export function projectPlaybook(configuration: unknown): ProjectPlaybook {
@@ -54,6 +56,7 @@ const LABELS: Array<[keyof ProjectPlaybook, string]> = [
   ["run", "Run the application"],
   ["runFake", "Run with fake data"],
   ["runReal", "Run with real data"],
+  ["build", "Build it"],
   ["test", "Run the tests"],
   ["capture", "Take a screenshot"],
   ["rules", "Rules for agents"],

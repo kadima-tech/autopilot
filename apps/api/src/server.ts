@@ -20,6 +20,8 @@ import { RepoManager } from "./domain/repo-manager";
 import { rebuildAllWorkstreams } from "./domain/projector";
 import { EventStore } from "./domain/store";
 import { TerminalManager } from "./domain/terminals";
+import { StepRunManager } from "./domain/step-runs";
+import { registerVerifyRoutes } from "./verify-routes";
 import { WorkerHub } from "./domain/worker-hub";
 import { registerRoutes } from "./routes";
 import { ensureSeed } from "./seed";
@@ -185,6 +187,7 @@ async function main() {
   // Image attachments are sent inline as base64 with the command; the command
   // layer enforces the per-image and total limits.
   const terminals = new TerminalManager(repos);
+  const stepRuns = new StepRunManager();
   // A client always holds an /api/stream connection open; without forcing
   // it closed, close() never resolves and the database is killed mid-write.
   const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024, forceCloseConnections: true });
@@ -192,6 +195,7 @@ async function main() {
   await app.register(cors, { origin: auth.apiToken ? false : true, exposedHeaders: ["x-idempotency-key"] });
   registerAuth(app, auth);
   registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub, environments });
+  registerVerifyRoutes(app, { db, repos, stepRuns });
   registerMemoryRoutes(app, memory);
   registerPlanningRoutes(app, planning, chat);
   registerSupervisorRoutes(app, supervisor, chat);
@@ -264,6 +268,7 @@ async function main() {
     changes.stop();
     if (trackerSyncTimer) clearInterval(trackerSyncTimer);
     terminals.closeAll();
+    stepRuns.closeAll();
     hub.stop();
     plugins.stop();
     pmReports.stop();

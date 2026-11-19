@@ -24,6 +24,7 @@ pub mod openshell;
 pub mod paths;
 pub mod process;
 pub mod profile;
+pub mod project_files;
 pub mod run;
 pub mod sandbox;
 pub mod testing;

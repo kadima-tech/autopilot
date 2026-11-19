@@ -8,11 +8,10 @@
 use std::path::{Path, PathBuf};
 
 use autopilot_contracts::attachments::AttachmentData;
-use autopilot_worker_kit::git::common_git_dir;
+use autopilot_worker_kit::git::{exclude_from_commits, AUTOPILOT_SCRATCH_PATTERN};
 use base64::Engine;
 
 const ATTACHMENT_DIR: &str = ".autopilot/attachments";
-const IGNORE_PATTERN: &str = ".autopilot/";
 
 pub struct Materialised {
     pub id: String,
@@ -52,20 +51,6 @@ fn safe_filename(name: &str, mime: &str, index: usize) -> String {
     format!("{:02}-{}{suffix}", index + 1, if base.is_empty() { "image" } else { &base })
 }
 
-/// Keep materialised images out of the platform-owned commit, through the
-/// repository's shared exclude file. Not fatal when it cannot be written.
-async fn ignore_attachment_dir(worktree: &Path) {
-    let Ok(common) = common_git_dir(worktree).await else { return };
-    let exclude = common.join("info").join("exclude");
-    let existing = tokio::fs::read_to_string(&exclude).await.unwrap_or_default();
-    if existing.lines().any(|line| line.trim() == IGNORE_PATTERN) {
-        return;
-    }
-    let _ = tokio::fs::create_dir_all(common.join("info")).await;
-    let lead = if !existing.is_empty() && !existing.ends_with('\n') { "\n" } else { "" };
-    let _ = tokio::fs::write(&exclude, format!("{existing}{lead}{IGNORE_PATTERN}\n")).await;
-}
-
 /// Write the attachments and return them with the prompt section naming them.
 pub async fn prepare_attachments(worktree: &Path, attachments: &[AttachmentData]) -> anyhow::Result<(Vec<Materialised>, String)> {
     if attachments.is_empty() {
@@ -73,7 +58,8 @@ pub async fn prepare_attachments(worktree: &Path, attachments: &[AttachmentData]
     }
     let dir = worktree.join(ATTACHMENT_DIR);
     tokio::fs::create_dir_all(&dir).await?;
-    ignore_attachment_dir(worktree).await;
+    // Not fatal when it cannot be written: staging unstages the scratch area too.
+    let _ = exclude_from_commits(worktree, &[AUTOPILOT_SCRATCH_PATTERN.to_owned()]).await;
     let mut files = Vec::new();
     for (index, attachment) in attachments.iter().enumerate() {
         let meta = &attachment.attachment;

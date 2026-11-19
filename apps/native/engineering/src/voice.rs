@@ -15,7 +15,7 @@ use autopilot_shared::voice::models::{self, manifest, Http};
 use autopilot_shared::voice::settings::{Command, Snapshot};
 use autopilot_shared::voice::{
     self as rules, Action, Origin, Remedy, State, SttEngine, Unavailable, Voice, VoiceEvent,
-    VoiceSettings, VoiceTarget,
+    VoiceSettings, VoiceTarget, VoiceView,
 };
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{clamped, hint_text, popover, Banner, Button, ChoiceBuilder, Segmented};
@@ -72,6 +72,8 @@ pub struct VoiceService {
     clock: Instant,
     signals: UnboundedSender<Signal>,
     open: bool,
+    /// What the window is showing, sent with each command; the host keeps it current.
+    view: Option<VoiceView>,
 }
 
 impl VoiceService {
@@ -112,6 +114,7 @@ impl VoiceService {
             clock: Instant::now(),
             signals,
             open: false,
+            view: None,
         };
         if service.settings.enabled {
             let actions = service.machine.restore(service.models_ready());
@@ -187,12 +190,13 @@ impl VoiceService {
             }
             Action::Transcribe { id } => self.transcribe(id, cx),
             Action::Send { text, about } => {
+                let view = self.view.clone();
                 screen::fetch(
                     &self.client,
                     cx,
                     move |client| {
                         let key = autopilot_shared::api::idempotency_key();
-                        client.voice_send(&text, &key, Origin::User, about.as_ref())
+                        client.voice_send(&text, &key, Origin::User, about.as_ref(), view.as_ref())
                     },
                     |this, result, cx| {
                         if let Err(error) = result {
@@ -382,7 +386,7 @@ impl VoiceService {
             return;
         }
         let actions = match VoiceEvent::read(event) {
-            Some(VoiceEvent::Reply(text)) => self.machine.reply(&text, self.now()),
+            Some(VoiceEvent::Reply { text, via }) => self.machine.reply(&text, via, self.now()),
             Some(VoiceEvent::Focus(target)) => self.machine.focus(target),
             Some(VoiceEvent::TurnFailed(why)) => self.machine.turn_failed(why),
             None => return,
@@ -503,6 +507,10 @@ impl VoiceService {
     pub fn prompt(&mut self, question: &str, target: VoiceTarget, cx: &mut Context<Self>) {
         let actions = self.machine.prompt(question, target);
         self.perform(actions, cx);
+    }
+
+    pub fn set_view(&mut self, view: VoiceView) {
+        self.view = Some(view);
     }
 
     pub fn segment(&self) -> VoiceSegment {
@@ -630,6 +638,12 @@ impl VoiceService {
                 self.machine.reply.as_ref(),
                 "Nothing yet.",
             ))
+            .children(
+                self.machine
+                    .answered
+                    .filter(|_| self.machine.reply.is_some())
+                    .map(|via| hint_text(rules::view::answered_label(via))),
+            )
             .child(
                 div().flex().justify_end().child(
                     Button::new("voice-settings", "Voice settings…").on_click(cx.listener(

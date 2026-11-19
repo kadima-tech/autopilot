@@ -264,6 +264,19 @@ impl EngineeringScreen {
         );
     }
 
+    /// Open or close the command inspector. Opening it shows Activity beside it
+    /// and reads the work's steps again, since the run may have changed them.
+    pub(super) fn set_inspector(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.inspector_open = open;
+        if open {
+            self.set_tab(Tab::Activity, cx);
+            if let Some(id) = self.selected.clone() {
+                self.inspector.update(cx, |inspector, cx| inspector.show(&id, true, cx));
+            }
+        }
+        cx.notify();
+    }
+
     pub(super) fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.others.close();
         self.tab = tab;
@@ -449,6 +462,13 @@ impl EngineeringScreen {
                     .disabled(!idle)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.run_command("archive", Command::archive(&id, !archived), cx)
+                    })),
+            )
+            .child(
+                Button::new("verify-open", "Verify")
+                    .when(self.inspector_open, |button| button.accent())
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.set_inspector(!this.inspector_open, cx)
                     })),
             )
             .children(self.render_fork_button(ws, cx))
@@ -959,6 +979,20 @@ impl EngineeringScreen {
                     .child(self.verify.clone())
                     .into_any_element()
             }
+        };
+        let beside = self.inspector_open && self.current_tab() == Tab::Activity && self.others.element().is_none();
+        let body = if beside {
+            self.inspector
+                .update(cx, |inspector, cx| inspector.show(&ws.id, false, cx));
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(div().flex_1().min_w_0().flex().flex_col().child(body))
+                .child(self.inspector.clone())
+                .into_any_element()
+        } else {
+            body
         };
         div()
             .flex_1()

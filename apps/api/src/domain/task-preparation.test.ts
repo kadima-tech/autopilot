@@ -140,7 +140,7 @@ test("a preparation failure fails the run on its workstream, naming the account 
   assert.equal(failed.status, "failed");
   assert.equal(
     failed.error,
-    `Could not prepare repository "web": fatal: repository not found. The control plane cloned https://forge.example/acme/app.git as Fake forge account octo. Check that account can read the repository; an organisation may also need to approve Autopilot's sign-in. Or add a local source path to the repository.`,
+    `Could not prepare repository "web": fatal: repository not found. The control plane cloned https://forge.example/acme/app.git as Fake forge account octo. Check that account can read the repository; an organisation may also need to approve Autopilot's sign-in.`,
   );
   const event = await f.db.one<Row>(
     `select payload from events where workstream_id = $1 and type = 'run.failed'`,
@@ -172,7 +172,7 @@ test("a preparation failure the forge did not cause is reported without account 
   );
 });
 
-test("a repository with nothing to clone from says to add a remote or a source path", async (t) => {
+test("a repository with nothing to clone from says to give it a remote the control plane can reach", async (t) => {
   const f = await fixture(t);
   await f.db.rows(`update repos set source_path = null where id = 'repo_1'`);
   f.repos.failure = new Error("No remote URL or local source path to clone from");
@@ -183,7 +183,7 @@ test("a repository with nothing to clone from says to add a remote or a source p
 
   assert.equal(
     (await runStatus(f.db, created.runId)).error,
-    `Could not prepare repository "web": No remote URL or local source path to clone from. Add a remote or local source path to it and retry.`,
+    `Could not prepare repository "web": No remote URL or local source path to clone from. Give the repository a remote URL the control plane can reach and retry.`,
   );
 });
 

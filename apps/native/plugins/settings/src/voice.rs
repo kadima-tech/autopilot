@@ -3,7 +3,10 @@
 //! the downloaded models. The host's voice service owns the state; this
 //! shows the snapshot it publishes and asks for changes.
 
+use crate::jev::InstallJevPanel;
+use crate::settings::SettingsSection;
 use autopilot_kit::screen::{section_head, ScreenEvent};
+use autopilot_shared::jev_key;
 use autopilot_shared::vault_store;
 use autopilot_shared::voice::models::{installed_size, Installed};
 use autopilot_shared::voice::say::best_voice;
@@ -14,7 +17,7 @@ use autopilot_ui::{
     hint_text, Banner, Button, ChoiceBuilder, DotTone, Field, Panel, Segmented, Select, StatusDot,
     Surface, Tag, TextInput,
 };
-use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, Window};
+use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, Subscription, Window};
 use zeroize::Zeroize;
 
 const MODELS_HINT: &str = "Downloaded from the sherpa-onnx releases on GitHub the first time voice mode is turned on (a speech-to-text model only while the offline engine that runs it is chosen), checked against a pinned size and checksum, and kept in the app's support folder. The download sends nothing about you or your projects.";
@@ -27,12 +30,20 @@ pub struct VoicePanel {
     key_error: Option<String>,
     /// The mode is waiting for a second press to delete the models.
     confirm_remove: bool,
+    jev: Entity<InstallJevPanel>,
+    _jev: Subscription,
 }
 
+/// Show another of the Settings sections.
+#[derive(Debug, Clone, Copy)]
+pub struct OpenSection(pub SettingsSection);
+
 impl EventEmitter<ScreenEvent> for VoicePanel {}
+impl EventEmitter<OpenSection> for VoicePanel {}
 
 impl VoicePanel {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(jev: Entity<InstallJevPanel>, cx: &mut Context<Self>) -> Self {
+        let _jev = cx.observe(&jev, |_, _, cx| cx.notify());
         let command_input = cx.new(|cx| TextInput::new("whisper-cli -m ggml-base.en.bin -nt -f", cx));
         let key_input = cx.new(|cx| TextInput::new("Paste the API key", cx).secret());
         cx.observe(&command_input, |_, _, cx| cx.notify()).detach();
@@ -44,7 +55,26 @@ impl VoicePanel {
             key_saving: false,
             key_error: None,
             confirm_remove: false,
+            jev,
+            _jev,
         }
+    }
+
+    /// One line on fast answers; the key itself is under Harness defaults.
+    fn fast_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let line = jev_key::voice_line(self.jev.read(cx).jev()?);
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_1().min_w_0().child(hint_text(line)))
+                .child(
+                    Button::new("voice-jev-open", format!("{}…", SettingsSection::HarnessDefaults.label()))
+                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(OpenSection(SettingsSection::HarnessDefaults)))),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The host's latest reading. The command field follows the saved
@@ -353,6 +383,7 @@ impl Render for VoicePanel {
             .gap(px(18.))
             .child(self.mode_panel(cx))
             .child(self.engine_panel(cx))
+            .children(self.fast_line(cx))
             .child(self.voice_panel(cx))
             .child(self.models_panel(cx))
     }

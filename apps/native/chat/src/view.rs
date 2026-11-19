@@ -192,6 +192,12 @@ impl<S: ChatSource> ChatView<S> {
         &self.source
     }
 
+    /// The writes this chat has in flight, so a surface beside it can show a
+    /// decision pending.
+    pub fn write(&self) -> &WriteState {
+        &self.write
+    }
+
     pub fn focus_composer(&self, window: &mut Window, cx: &App) {
         window.focus(&self.input.focus_handle(cx));
     }
@@ -828,7 +834,9 @@ impl<S: ChatSource> ChatView<S> {
         self.run(key, task, |this, _| this.pending_edit = None, cx);
     }
 
-    fn decide(&mut self, target: &str, decision: &str, cx: &mut Context<Self>) {
+    /// Decide `target` as the widget buttons do, for a surface that renders
+    /// the decision itself (the refinement session's draft sidebar).
+    pub fn decide(&mut self, target: &str, decision: &str, cx: &mut Context<Self>) {
         if self.write.busy() {
             return;
         }

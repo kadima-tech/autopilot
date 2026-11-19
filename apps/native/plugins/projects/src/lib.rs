@@ -24,6 +24,7 @@ mod routing;
 mod settings;
 mod supervisor;
 mod tools;
+mod vault;
 
 pub use plugin::ProjectsPlugin;
 
@@ -94,13 +95,15 @@ pub struct ProjectsScreen {
     /// The open project's harness editor, by project id.
     harness_editor: Option<(String, Entity<harness_editor::HarnessEditor>)>,
     _harness_events: Option<Subscription>,
-    /// The project's Jev key is write-only; the field starts blank.
-    routing_key: Entity<TextInput>,
-    routing_status: WriteStatus,
+    /// The open project's Jev key field, by project id.
+    routing_key: Option<(String, Entity<autopilot_kit::jev_key::JevKeyField>)>,
+    _routing_key_events: Option<Subscription>,
     reorder: WriteStatus,
     dialog: Option<(Entity<ProjectDialog>, Subscription)>,
     agents: Option<Entity<agents::AgentsPanel>>,
     tools: Option<Entity<tools::ToolsPanel>>,
+    /// The open project's Vault page, by project id.
+    vault: Option<(String, Entity<vault::VaultPage>)>,
     import: Option<(Entity<import::ImportDialog>, Subscription)>,
     /// The connection panels of the trackers in effect, for the project on show.
     trackers: TrackerPanels,
@@ -137,7 +140,6 @@ impl ProjectsScreen {
         .detach();
         let query = cx.new(|cx| TextInput::new("Find a project or repository…", cx));
         let observe = cx.observe(&query, |_, _, cx| cx.notify());
-        let routing_key = cx.new(|cx| TextInput::new("Jev API key", cx).secret());
         let mut screen = Self {
             client,
             pm_group_open: true,
@@ -167,12 +169,13 @@ impl ProjectsScreen {
             others: OtherTabs::default(),
             harness_editor: None,
             _harness_events: None,
-            routing_key,
-            routing_status: WriteStatus::default(),
+            routing_key: None,
+            _routing_key_events: None,
             reorder: WriteStatus::default(),
             dialog: None,
             agents: None,
             tools: None,
+            vault: None,
             import: None,
             trackers: TrackerPanels::default(),
             routing: None,

@@ -18,6 +18,7 @@ mod install;
 mod instances;
 mod lease;
 mod profile_usage;
+mod project_files;
 mod registry;
 mod scripted;
 mod sleep_guard;

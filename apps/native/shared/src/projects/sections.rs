@@ -129,6 +129,7 @@ impl ProjectPage {
         Some(match self {
             ProjectPage::General
             | ProjectPage::Tab(DetailTab::Repositories)
+            | ProjectPage::Tab(DetailTab::Vault)
             | ProjectPage::Tab(DetailTab::Environments) => SettingsGroup::Project,
             ProjectPage::Tab(DetailTab::Harnesses)
             | ProjectPage::Tab(DetailTab::Routing)
@@ -162,6 +163,9 @@ impl ProjectPage {
                 "Name, description, stage and where the project sits in the list."
             }
             ProjectPage::Tab(DetailTab::Repositories) => "The checkouts this project owns.",
+            ProjectPage::Tab(DetailTab::Vault) => {
+                "Local configuration files kept encrypted and restored into every run's checkout."
+            }
             ProjectPage::Tab(DetailTab::Environments) => {
                 "Where the project is deployed, what each environment runs and releases."
             }
@@ -363,7 +367,7 @@ mod tests {
         assert_eq!(
             labels,
             [
-                ("Project", vec!["General", "Environments", "Repositories"]),
+                ("Project", vec!["General", "Environments", "Repositories", "Vault"]),
                 (
                     "Harnesses & agents",
                     vec!["Model routing", "Harnesses", "Agents & tools"]

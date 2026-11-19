@@ -555,6 +555,7 @@ dependencies = [
  "autopilot-ui",
  "gpui",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]

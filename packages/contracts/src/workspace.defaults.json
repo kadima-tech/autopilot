@@ -219,6 +219,12 @@
           "slot": "autopilot.projects/detail"
         },
         {
+          "id": "vault",
+          "kind": "tab",
+          "title": "Vault",
+          "slot": "autopilot.projects/detail"
+        },
+        {
           "id": "harnesses",
           "kind": "tab",
           "title": "Harnesses",
@@ -400,6 +406,7 @@
         "autopilot.projects/design",
         "autopilot.projects/routing",
         "autopilot.projects/repositories",
+        "autopilot.projects/vault",
         "autopilot.projects/harnesses",
         "autopilot.projects/integrations",
         "autopilot.projects/agents",

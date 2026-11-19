@@ -1,21 +1,30 @@
 import { createHash, randomBytes } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import { z } from "zod";
 import {
   VOICE_CHAT_ID, VoiceMessage, VoiceTargetSchema,
-  type LeaseToolGrant, type ProjectTaskSummary, type SupervisorOverview, type VoiceTarget, type WorkstreamView,
+  type LeaseToolGrant, type ProjectTaskSummary, type SupervisorOverview, type VoiceTarget, type VoiceTier, type VoiceVia, type WorkstreamView,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import type { EventStore } from "./store";
 import type { CommandService } from "./commands";
 import type { PlanningService } from "./planning";
 import type { SupervisorService } from "./supervisor";
-import { supervisorRef, type VoiceTurns } from "./supervisor-agent";
-import { ChatError, type ChatEngine } from "./chat/engine";
+import { supervisorBusyMessage, supervisorRef, type VoiceTurns } from "./supervisor-agent";
+import { ChatError, type ChatEngine, type ChatSendInput } from "./chat/engine";
 import { turnForToken } from "./chat/turn-store";
 import { findProjectTaskRow, listProjectTaskViews } from "./project-tasks";
 import { boardStartRequiresApproval, projectRepoChoice } from "./project-task-start";
 import { listWorkstreamViews } from "./views";
-import { describeVoiceTarget, listVoicePending, resolveVoiceTarget, spokenTicket } from "./voice-pending";
+import { clip, describeVoiceTarget, listVoicePending, resolveVoiceTarget, spokenTicket } from "./voice-pending";
+import { newId } from "./ids";
+import {
+  JEV_VOICE_ESCALATE, chooseVoiceIntentWithJev, loadJevCredential, resolveJevVoiceMinConfidence, type JevDeps,
+} from "./jev-routing";
+import {
+  matchVoiceCommand, spokenPending, spokenProjectStatus, spokenShow, voiceCandidates, voiceConfirmationReply, voiceHint, voiceItemTarget,
+  voiceMatchScore, voiceOptions, voiceScene, type VoiceAction, type VoiceScene,
+} from "./voice-fast";
 
 type Row = Record<string, any>;
 const REF = supervisorRef(VOICE_CHAT_ID);
@@ -43,7 +52,13 @@ const VOICE_TOOL_USAGE: Record<VoiceTool, string> = {
 const SYSTEM_NOTICE =
   "This message is a system notice raised by the app, not something the user said. Call voice.show on the item in \"about\", then ask the user one short question about it. Take no other action.";
 
+/** What a voice turn's agent is told before its context, which follows inline as JSON. */
+export const VOICE_OBJECTIVE =
+  "Answer the latest message in the JSON below. It also holds the conversation so far and the state of every project, so read it before reaching for a tool; use your tools for anything it does not show, and before acting on anything that may have changed.";
+
 const CONFIRMATION_TTL_MS = 5 * 60 * 1000;
+/** A queued turn's lease and its status calls reuse the overview read for the message while it is this fresh. */
+const OVERVIEW_REUSE_MS = 30_000;
 
 const Id = z.string().trim().min(1).max(200);
 const Confirmed = { confirmationKey: z.string().min(1).max(200).optional() };
@@ -64,6 +79,8 @@ const INPUTS = {
   }),
 };
 
+type ConfirmedTool = "start_work" | "stop_work" | "decide";
+
 interface Confirmation {
   key: string;
   fingerprint: string;
@@ -71,25 +88,35 @@ interface Confirmation {
   afterSeq: number;
   issuedAt: string;
   used: boolean;
+  /** The call the key was issued for, so a spoken "yes" can run it without the agent. Absent on keys from before that. */
+  tool?: ConfirmedTool;
+  input?: Record<string, unknown>;
 }
 
-const words = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-const compact = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
-
 /**
- * How well a spoken reference names an item, 0 to 1. A tracker identifier
- * said in any form ("COR-4262", "cor 4262") is an exact match; otherwise the
- * share of the reference's words found in the title.
+ * The turn of a fast answer before it is written. Handlers add to it what
+ * they would have appended to the chat, so the whole turn lands in one
+ * transaction once the reply is known.
  */
-export function voiceMatchScore(query: string, item: { identifier?: string | null; title: string }): number {
-  const identifier = compact(item.identifier ?? "");
-  if (identifier && compact(query).includes(identifier)) return 1;
-  const wanted = words(query);
-  const title = words(item.title);
-  if (!wanted.length || !title.length) return 0;
-  const hits = wanted.filter((word) => title.some((candidate) => candidate === word || (word.length > 3 && candidate.startsWith(word)))).length;
-  const share = hits / wanted.length;
-  return compact(item.title).includes(compact(query)) ? Math.max(share, 0.9) : share * 0.8;
+interface DraftTurn {
+  id: string;
+  /** The message's request key: what makes a retried instruction the same instruction. */
+  request: string;
+  draft: { events: { type: string; payload: Record<string, unknown> }[]; confirmations: Confirmation[] };
+}
+
+/** Why the fast tiers handed a message to the agent, as the turn records it. */
+type Escalation = "system_notice" | "no_key" | "jev_failed" | "escalate" | "low_confidence";
+
+interface FastAnswer {
+  tier: Exclude<VoiceTier, 2>;
+  /** The rule matched or the option chosen. */
+  intent: string;
+  say: string;
+  /** The refusal that became the reply, when the action could not be carried out. */
+  error?: string;
+  confidence?: number | null;
+  jev?: Record<string, unknown> & { ms: number };
 }
 
 /**
@@ -107,8 +134,28 @@ export class VoiceService implements VoiceTurns {
     private engine: () => ChatEngine,
     private apiUrl: string,
     private now: () => number = Date.now,
+    /** Transport and env overrides for the Jev client; tests inject a fake fetch. */
+    private jev: JevDeps = {},
   ) {
     supervisor.agent.attachVoice(this);
+  }
+
+  private overviews = new Map<string, { at: number; overview: SupervisorOverview }>();
+
+  queued(turnId: string, overview: SupervisorOverview) {
+    this.overviews.set(turnId, { at: this.now(), overview });
+  }
+
+  ended(turnId: string) {
+    this.overviews.delete(turnId);
+  }
+
+  async overview(turnId: string): Promise<SupervisorOverview> {
+    const held = this.overviews.get(turnId);
+    if (held && this.now() - held.at < OVERVIEW_REUSE_MS) return held.overview;
+    const overview = await this.supervisor.overview();
+    this.queued(turnId, overview);
+    return overview;
   }
 
   grants(): LeaseToolGrant[] {
@@ -118,26 +165,191 @@ export class VoiceService implements VoiceTurns {
   async objective(turn: Row, transcript: Row[], overview: SupervisorOverview) {
     const voice = turn.data?.voice ?? {};
     const latest = transcript.at(-1);
-    return {
+    const likely: unknown[] = turn.data?.hint ?? [];
+    const context = {
       now: new Date(this.now()).toISOString(),
       message: { text: latest?.text ?? "", origin: voice.origin ?? "user" },
       ...(voice.origin === "system" ? { notice: SYSTEM_NOTICE } : {}),
       ...(voice.about ? { about: { target: voice.about, description: await describeVoiceTarget(this.db, voice.about) } } : {}),
+      ...(voice.view ? { screen: voice.view } : {}),
+      ...(likely.length ? { likely: { note: "What the user's words most plausibly name, matched before you were asked. A guess: check it with voice.status before acting on it.", candidates: likely } } : {}),
       transcript: transcript.map((entry) => ({
         role: entry.type === "agent.message" ? "you" : entry.origin === "system" ? "system notice" : "user",
         text: entry.text,
       })),
       portfolio: overview,
     };
+    return `${VOICE_OBJECTIVE}\n\n${JSON.stringify(context)}`;
   }
 
-  /** `POST /api/voice/messages`: a spoken command, or a notice the app raises about an item. */
+  /**
+   * `POST /api/voice/messages`: a spoken command, or a notice the app raises
+   * about an item. The engine checks the request key and that no voice turn is
+   * active, then the tiers are tried in order (`answer`): tier 0 and 1 reply
+   * at once, tier 2 queues the agent's turn.
+   */
   async message(body: unknown) {
     const parsed = VoiceMessage.safeParse(body);
     if (!parsed.success) throw new ChatError(parsed.error.issues[0]?.message ?? "Invalid message");
-    const { text, requestKey, origin, about } = parsed.data;
+    const { text, requestKey, origin, about, view } = parsed.data;
     const target = about ? await resolveVoiceTarget(this.db, about) : undefined;
-    return this.engine().send(REF, { text, requestKey, voice: { origin: origin ?? "user", ...(target ? { about: target } : {}) } });
+    return this.engine().send(REF, { text, requestKey, voice: { origin: origin ?? "user", ...(target ? { about: target } : {}), ...(view ? { view } : {}) } });
+  }
+
+  /**
+   * The fast tiers for one message. Tier 0 answers a pending confirmation and
+   * the exact commands without a model; tier 1 lets Jev choose one offered
+   * action. Either writes the whole turn and returns it. Otherwise the turn
+   * data for the agent's turn (tier 2) says why, and what the message
+   * plausibly names.
+   */
+  async answer(input: ChatSendInput, overview: SupervisorOverview): Promise<{ turnId: string } | { escalated: Record<string, unknown> }> {
+    const started = performance.now();
+    const elapsed = () => Math.round(performance.now() - started);
+    const voice = input.voice ?? { origin: "user" as const };
+    const escalate = (reason: Escalation, more: { jev?: FastAnswer["jev"]; hint?: unknown[] } = {}) => ({
+      escalated: {
+        tier: 2, intent: "agent", escalated: reason, ...(more.jev ? { jev: more.jev } : {}), ...(more.hint?.length ? { hint: more.hint } : {}),
+        timings: { fast: elapsed(), ...(more.jev ? { jev: more.jev.ms } : {}) },
+      },
+    });
+    // A notice is the app speaking; only the user's own words confirm or command.
+    if (voice.origin === "system") return escalate("system_notice");
+
+    const turn: DraftTurn = { id: newId("sturn"), request: input.requestKey ?? "", draft: { events: [], confirmations: [] } };
+    const scene = voiceScene(this.db, input.text, voice.view, overview, () => listVoicePending(this.db));
+    const reply = (answer: Omit<FastAnswer, "say" | "error">, done: { say: string; error?: string }) =>
+      this.record(turn, input, overview, { ...answer, ...done }, elapsed);
+
+    const confirmation = voiceConfirmationReply(input.text);
+    const waiting = confirmation ? await this.waitingConfirmation() : null;
+    if (confirmation && waiting) {
+      return reply({ tier: 0, intent: `confirm:${confirmation}:${waiting.tool}` },
+        confirmation === "yes" ? await this.attempt(() => this.confirmed(turn, waiting, input.text)) : await this.declined(waiting));
+    }
+    const command = await matchVoiceCommand(scene);
+    if (command) return reply({ tier: 0, intent: command.intent }, await this.attempt(() => this.perform(command.action, turn, scene, overview)));
+
+    const env = this.jev.env ?? process.env;
+    const items = await scene.items();
+    const credential = await loadJevCredential(this.db, "", env);
+    if (!credential) return escalate("no_key", { hint: voiceHint(voiceCandidates(input.text, items)) });
+    const offered = voiceOptions(scene, items, await scene.pending(), overview);
+    const hint = voiceHint(offered.candidates);
+    const asked = performance.now();
+    const chosen = await chooseVoiceIntentWithJev({ credential, query: input.text, state: offered.state, options: offered.options }, this.jev);
+    const jev = {
+      ms: Math.round(performance.now() - asked), offered: chosen.offered, trimmed: chosen.trimmed,
+      ...(chosen.ok ? { choice: chosen.choice, confidence: chosen.confidence } : { code: chosen.code }),
+    };
+    if (!chosen.ok) return escalate("jev_failed", { jev, hint });
+    if (chosen.choice === JEV_VOICE_ESCALATE) return escalate("escalate", { jev, hint });
+    const threshold = resolveJevVoiceMinConfidence(env);
+    const action = offered.actions.get(chosen.choice);
+    if (!action || chosen.confidence === null || chosen.confidence < threshold) return escalate("low_confidence", { jev: { ...jev, threshold }, hint });
+    return reply({ tier: 1, intent: chosen.choice, confidence: chosen.confidence, jev }, await this.attempt(() => this.perform(action, turn, scene, overview)));
+  }
+
+  /** A refusal a handler raises is the reply; anything else is a failure of the request. */
+  private async attempt(act: () => Promise<string>): Promise<{ say: string; error?: string }> {
+    try {
+      return { say: await act() };
+    } catch (error) {
+      if (!(error instanceof ChatError)) throw error;
+      return { say: error.message.startsWith(NOT_CONFIRMED) ? "I could not confirm that. Please ask me again." : error.message, error: error.message };
+    }
+  }
+
+  /** Carry out what a fast tier chose and return the sentence to speak. A changing tool gets no key, so it only asks. */
+  private async perform(action: VoiceAction, turn: DraftTurn, scene: VoiceScene, overview: SupervisorOverview): Promise<string> {
+    switch (action.do) {
+      case "show": {
+        const { target } = await this.show(turn, { target: action.target, reason: action.reason });
+        return spokenShow(target, await describeVoiceTarget(this.db, target));
+      }
+      case "pending": {
+        const items = await scene.pending();
+        await this.show(turn, { target: { kind: "needs-you" }, reason: "What needs you" });
+        return spokenPending(items);
+      }
+      case "status": {
+        const { target } = await this.show(turn, { target: voiceItemTarget(action.item), reason: "What you asked about" });
+        const project = action.item.kind === "project" ? overview.projects.find((candidate) => candidate.id === action.item.id) : undefined;
+        return project ? spokenProjectStatus(project) : describeVoiceTarget(this.db, target);
+      }
+      case "instruct_pm": {
+        const sent = await this.instructPm(turn, { projectId: action.projectId, text: scene.text });
+        return `Sent to the project manager of ${sent.projectName}: ${clip(scene.text, 140)}. It is queued, not done yet.`;
+      }
+      case "tool": {
+        const result = await this.run(action.tool, turn, action.input) as { say?: string };
+        if (!result.say) throw new Error(`voice.${action.tool} returned nothing to say`);
+        return result.say;
+      }
+    }
+  }
+
+  /** The confirmation a bare "yes" or "no" answers: one the newest voice turn asked for, still open. Anything said in between withdraws it. */
+  private async waitingConfirmation(): Promise<(Confirmation & { tool: ConfirmedTool; input: Record<string, unknown> }) | null> {
+    const latest = await this.db.one<Row>(
+      `select data from chat_turns where surface='supervisor' and chat_id=$1 order by created_at desc, id desc limit 1`, [VOICE_CHAT_ID]);
+    const open = ((latest?.data?.confirmations ?? []) as Confirmation[]).filter((entry) =>
+      !entry.used && entry.tool && entry.input && this.now() - Date.parse(entry.issuedAt) <= CONFIRMATION_TTL_MS);
+    return (open.at(-1) as (Confirmation & { tool: ConfirmedTool; input: Record<string, unknown> }) | undefined) ?? null;
+  }
+
+  /** The user said yes: run the call the key was issued for, through the same handler and the same gate as the agent's second call. */
+  private async confirmed(turn: DraftTurn, waiting: Confirmation & { tool: ConfirmedTool; input: Record<string, unknown> }, text: string): Promise<string> {
+    const result = await this.run(waiting.tool, turn, {
+      ...waiting.input, confirmationKey: waiting.key, ...(waiting.tool === "decide" ? { confirmation: text.slice(0, 500) } : {}),
+    }) as { status?: string; say?: string; target?: VoiceTarget; approvalId?: unknown; decision?: string };
+    if (result.status !== "done") return result.say ?? "That could not be done.";
+    if (result.target) await this.show(turn, { target: result.target, reason: "What you confirmed" });
+    if (waiting.tool === "stop_work") return "Stopped.";
+    if (waiting.tool === "decide") return result.decision === "approve" ? "Approved." : "Rejected.";
+    return result.approvalId ? "Done. It now waits for approval before a worker starts." : "Started.";
+  }
+
+  private async declined(waiting: Confirmation): Promise<{ say: string }> {
+    await this.db.tx(async (db) => {
+      const issuer = await this.issuer(db, waiting.key);
+      if (issuer) await this.markUsed(db, issuer, waiting.key);
+    });
+    return { say: "Okay, I did not do that." };
+  }
+
+  /** Write a fast answer as one finished turn: the message, what the handlers added, then the reply. */
+  private async record(turn: DraftTurn, input: ChatSendInput, overview: SupervisorOverview, answer: FastAnswer, elapsed: () => number) {
+    const projectIds = overview.projects.map((project) => project.id);
+    const voice = input.voice ?? { origin: "user" as const };
+    const events = await this.db.tx(async (db) => {
+      // Entering as running makes the one-active-turn index refuse this answer while another voice turn holds the chat.
+      const claimed = await db.one(
+        `insert into chat_turns(id,surface,chat_id,request_key,status,adapter,model,started_at)
+         values($1,'supervisor',$2,$3,'running','','',now()) on conflict do nothing returning id`, [turn.id, VOICE_CHAT_ID, input.requestKey ?? null]);
+      if (!claimed) throw new ChatError(supervisorBusyMessage(true), 409);
+      const written = [await this.store.appendChat(REF, turn.id, "user.message", { text: input.text, projectIds, origin: voice.origin }, { db })];
+      for (const event of turn.draft.events) written.push(await this.store.appendChat(REF, turn.id, event.type, event.payload, { db }));
+      const total = elapsed();
+      const via: VoiceVia = { tier: answer.tier, ms: total };
+      const final = await this.store.appendChat(REF, turn.id, "agent.message", { text: answer.say, projectIds, final: true, via }, { db });
+      written.push(final);
+      const { say, jev, ...outcome } = answer;
+      const data = {
+        projectIds, voice, ...outcome, ...(jev ? { jev } : {}), timings: { total, ...(jev ? { jev: jev.ms } : {}) },
+        ...(turn.draft.confirmations.length ? { confirmations: turn.draft.confirmations.map((entry) => ({ ...entry, afterSeq: final.seq })) } : {}),
+      };
+      await db.rows(`update chat_turns set status='completed', summary=$2, data=$3::jsonb, finished_at=now() where id=$1`, [turn.id, say, JSON.stringify(data)]);
+      return written;
+    });
+    this.store.publishChat(events);
+    return { turnId: turn.id };
+  }
+
+  /** A handler's addition to the chat: appended now on the agent's turn, kept for the write on a draft. */
+  private async emit(turn: Row, type: string, payload: Record<string, unknown>) {
+    if (turn.draft) (turn as DraftTurn).draft.events.push({ type, payload });
+    else await this.store.appendChat(REF, String(turn.id), type, payload);
   }
 
   stop() {
@@ -154,12 +366,16 @@ export class VoiceService implements VoiceTurns {
   async tool(token: string, key: string, body: unknown): Promise<{ ok: true; result: unknown }> {
     const turn = await this.authorize(token);
     if (!(VOICE_TOOLS as readonly string[]).includes(key)) throw new ChatError(`Unknown voice tool ${key}`, 404);
-    const tool = key as VoiceTool;
     const raw = z.object({ input: z.unknown().optional() }).parse(body ?? {}).input ?? {};
+    return { ok: true, result: await this.run(key as VoiceTool, turn, raw) };
+  }
+
+  /** One tool call, for the agent's turn or a fast tier's draft: the input is checked, then the handler runs. */
+  private async run(tool: VoiceTool, turn: Row, raw: unknown): Promise<unknown> {
     const parsed = INPUTS[tool].safeParse(raw);
     if (!parsed.success) throw new ChatError(parsed.error.issues[0]?.message ?? "Invalid input");
     const handlers: { [K in VoiceTool]: (turn: Row, input: z.infer<(typeof INPUTS)[K]>) => Promise<unknown> } = {
-      status: (_turn, input) => this.status(input),
+      status: (turn, input) => this.status(turn, input),
       pending: async (_turn, input) => {
         const items = await listVoicePending(this.db, input.projectId);
         return { count: items.length, items };
@@ -170,7 +386,7 @@ export class VoiceService implements VoiceTurns {
       stop_work: (turn, input) => this.stopWork(turn, input),
       decide: (turn, input) => this.decide(turn, input),
     };
-    return { ok: true, result: await (handlers[tool] as (turn: Row, input: unknown) => Promise<unknown>)(turn, parsed.data) };
+    return (handlers[tool] as (turn: Row, input: unknown) => Promise<unknown>)(turn, parsed.data);
   }
 
   private taskView(task: ProjectTaskSummary) {
@@ -189,8 +405,8 @@ export class VoiceService implements VoiceTurns {
     };
   }
 
-  private async status(input: z.infer<typeof INPUTS.status>) {
-    const overview = await this.supervisor.overview();
+  private async status(turn: Row, input: z.infer<typeof INPUTS.status>) {
+    const overview = await this.overview(String(turn.id));
     const projectView = (project: SupervisorOverview["projects"][number]) => ({
       projectId: project.id, name: project.name, stage: project.stage, conditions: project.conditions,
       activeWork: project.activeWork, coverage: project.coverage,
@@ -241,15 +457,15 @@ export class VoiceService implements VoiceTurns {
 
   private async show(turn: Row, input: z.infer<typeof INPUTS.show>) {
     const target = await resolveVoiceTarget(this.db, input.target);
-    await this.store.appendChat(REF, String(turn.id), "ui.focus", { target, reason: input.reason });
+    await this.emit(turn, "ui.focus", { target, reason: input.reason });
     return { shown: true, target };
   }
 
   private async instructPm(turn: Row, input: z.infer<typeof INPUTS.instruct_pm>) {
     // Stable for this turn and instruction, so a repeated call cannot queue a second PM turn.
-    const requestKey = `voice:${turn.id}:${createHash("sha256").update(`${input.projectId}\n${input.text}`).digest("hex").slice(0, 16)}`;
+    const requestKey = `voice:${turn.request || turn.id}:${createHash("sha256").update(`${input.projectId}\n${input.text}`).digest("hex").slice(0, 16)}`;
     const { project, result, payload } = await this.supervisor.delegate({ projectId: input.projectId, text: input.text, requestKey });
-    if (!result.duplicate) await this.store.appendChat(REF, String(turn.id), "supervisor.delegated", payload);
+    if (!result.duplicate) await this.emit(turn, "supervisor.delegated", payload);
     return {
       status: "queued", projectName: project.name, conversationId: payload.conversationId, turnId: payload.turnId,
       note: "Queued for the project manager. That is a receipt, not a completed outcome.",
@@ -273,7 +489,7 @@ export class VoiceService implements VoiceTurns {
     }
     const settings = await this.planning.settings(input.projectId);
     const gated = !design && boardStartRequiresApproval(settings.autonomy);
-    const waiting = await this.confirm(turn, input.confirmationKey,
+    const waiting = await this.confirm(turn, input,
       { tool: "start_work", projectId: input.projectId, taskId: String(task.id), repoId: repo.repoId ?? null, objective: input.objective ?? null },
       `Start ${design ? "the design for" : "work on"} ${spokenTicket(task)} in ${project.name}?${gated ? " This project asks for approval before a worker starts, so it will then wait for that approval." : ""}`);
     if (waiting) return waiting;
@@ -297,7 +513,7 @@ export class VoiceService implements VoiceTurns {
         where r.status in ('queued','leased','running','pending_approval') and ($1::text is null or r.id=$1) and ($2::text is null or w.id=$2)
         order by r.created_at desc limit 1`, [input.runId ?? null, input.workstreamId ?? null]);
     if (!run) return { status: "nothing_to_stop", say: "Nothing is running there right now." };
-    const waiting = await this.confirm(turn, input.confirmationKey, { tool: "stop_work", runId: String(run.id) },
+    const waiting = await this.confirm(turn, input, { tool: "stop_work", runId: String(run.id) },
       `Stop the running work on workstream "${run.title}" in ${run.project_name}?`);
     if (waiting) return waiting;
     const stopped = await this.commands.execute({ type: "run.cancel", payload: { runId: String(run.id) } }, "voice");
@@ -314,7 +530,7 @@ export class VoiceService implements VoiceTurns {
     const id = target.kind === "approval" ? target.approvalId! : target.actionId!;
     const row = await this.db.one<Row>(`select status from ${target.kind === "approval" ? "approvals" : "planning_actions"} where id=$1`, [id]);
     if (row?.status !== "pending") throw new ChatError("This is no longer waiting for a decision.", 409);
-    const waiting = await this.confirm(turn, input.confirmationKey, { tool: "decide", kind: target.kind, id, decision: input.decision },
+    const waiting = await this.confirm(turn, input, { tool: "decide", kind: target.kind, id, decision: input.decision },
       `${await describeVoiceTarget(this.db, target)} ${input.decision === "approve" ? "Approve" : "Reject"} it?`);
     if (waiting) return waiting;
     const approve = input.decision === "approve";
@@ -336,38 +552,54 @@ export class VoiceService implements VoiceTurns {
    * issued for exactly this action in an earlier voice turn, is unused and
    * unexpired, and the user has spoken since; a system notice is not an answer.
    */
-  private async confirm(turn: Row, key: string | undefined, action: Record<string, unknown>, say: string) {
+  private async confirm(turn: Row, input: { confirmationKey?: string }, action: { tool: ConfirmedTool } & Record<string, unknown>, say: string) {
     const fingerprint = createHash("sha256").update(JSON.stringify(Object.entries(action).sort(([a], [b]) => a.localeCompare(b)))).digest("hex");
+    const { confirmationKey: key, ...call } = input;
     if (!key) {
       const newest = await this.db.one<Row>(`select coalesce(max(seq),0) as seq from events where chat_surface='supervisor' and chat_id=$1`, [VOICE_CHAT_ID]);
       const issued: Confirmation = {
         key: randomBytes(16).toString("hex"), fingerprint, afterSeq: Number(newest?.seq ?? 0),
-        issuedAt: new Date(this.now()).toISOString(), used: false,
+        issuedAt: new Date(this.now()).toISOString(), used: false, tool: action.tool, input: call,
       };
-      await this.db.rows(
-        `update chat_turns set data=jsonb_set(data,'{confirmations}',coalesce(data->'confirmations','[]'::jsonb)||$2::jsonb) where id=$1`,
-        [turn.id, JSON.stringify([issued])]);
+      if (turn.draft) (turn as DraftTurn).draft.confirmations.push(issued);
+      else {
+        await this.db.rows(
+          `update chat_turns set data=jsonb_set(data,'{confirmations}',coalesce(data->'confirmations','[]'::jsonb)||$2::jsonb) where id=$1`,
+          [turn.id, JSON.stringify([issued])]);
+      }
       return { status: "confirm", say, confirmationKey: issued.key };
     }
-    const refuse = (why: string) => new ChatError(`Not confirmed: ${why}`, 409);
+    const refuse = (why: string) => new ChatError(`${NOT_CONFIRMED}: ${why}`, 409);
     await this.db.tx(async (db) => {
-      const issuer = await db.one<Row>(
-        `select id,data from chat_turns where surface='supervisor' and chat_id=$1 and data->'confirmations' @> $2::jsonb for update`,
-        [VOICE_CHAT_ID, JSON.stringify([{ key }])]);
-      const confirmations: Confirmation[] = issuer?.data?.confirmations ?? [];
-      const issued = confirmations.find((entry) => entry.key === key);
+      const issuer = await this.issuer(db, key);
+      const issued = issuer?.confirmations.find((entry) => entry.key === key);
       if (!issuer || !issued) throw refuse("unknown confirmation key. Ask the user again.");
       if (issued.fingerprint !== fingerprint) throw refuse("this key was issued for a different action. Call again without a key and ask the user about this one.");
       if (issued.used) throw refuse("this key was already used.");
       if (this.now() - Date.parse(issued.issuedAt) > CONFIRMATION_TTL_MS) throw refuse("the confirmation expired. Call again without a key and ask the user again.");
       if (issuer.id === turn.id) throw refuse("the user has to answer first. Say the question and end your turn.");
-      const answered = await db.one(
+      // A draft is the answer to the user's own message, which is written with it.
+      const answered = turn.draft || await db.one(
         `select seq from events where chat_surface='supervisor' and chat_id=$1 and type='user.message' and seq>$2
            and coalesce(payload->>'origin','user')<>'system' limit 1`, [VOICE_CHAT_ID, issued.afterSeq]);
       if (!answered) throw refuse("the user has not answered yet; a system notice is not an answer.");
-      await db.rows(`update chat_turns set data=jsonb_set(data,'{confirmations}',$2::jsonb) where id=$1`,
-        [issuer.id, JSON.stringify(confirmations.map((entry) => (entry.key === key ? { ...entry, used: true } : entry)))]);
+      await this.markUsed(db, issuer, key);
     });
     return null;
   }
+
+  /** The turn that issued a key, locked, with every confirmation it holds. */
+  private async issuer(db: Db, key: string): Promise<{ id: string; confirmations: Confirmation[] } | null> {
+    const row = await db.one<Row>(
+      `select id,data from chat_turns where surface='supervisor' and chat_id=$1 and data->'confirmations' @> $2::jsonb for update`,
+      [VOICE_CHAT_ID, JSON.stringify([{ key }])]);
+    return row ? { id: String(row.id), confirmations: row.data?.confirmations ?? [] } : null;
+  }
+
+  private async markUsed(db: Db, issuer: { id: string; confirmations: Confirmation[] }, key: string) {
+    await db.rows(`update chat_turns set data=jsonb_set(data,'{confirmations}',$2::jsonb) where id=$1`,
+      [issuer.id, JSON.stringify(issuer.confirmations.map((entry) => (entry.key === key ? { ...entry, used: true } : entry)))]);
+  }
 }
+
+const NOT_CONFIRMED = "Not confirmed";

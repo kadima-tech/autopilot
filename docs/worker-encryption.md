@@ -45,6 +45,10 @@ old volume, creates one for the new key, and re-clones on the next lease.
 Commits that were not yet pushed from that machine are lost. Re-approve the new
 key in Settings so the worker receives leases and the vault key again.
 
+Project vault files restored into a worktree (`docs/project-vault.md`) are
+plaintext there like the rest of the checkout, so they are covered by this
+volume and by nothing else.
+
 Out of scope: the control-plane database and its own data directory, network
 transport, and third-party backups. A running, unlocked worker is readable by
 its own user; this protects a stolen, returned or decommissioned machine.

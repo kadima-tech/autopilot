@@ -42,6 +42,8 @@ export interface Projection {
   changeRequest: { provider: string; number: number; url: string } | null;
 }
 
+type ChangeTotals = { files: number; additions: number; deletions: number };
+
 const emptyStats = (): WorkstreamStats => ({
   filesChanged: 0,
   additions: 0,
@@ -90,6 +92,12 @@ export function project(events: StoredEvent[]): Projection {
   const pauses = new Map<string, { reason: string; autoContinue: boolean }>();
   const files = new Map<string, { additions: number; deletions: number }>();
   const commits = new Set<string>();
+  // The branch measured against its base when a run finished. Per-file events
+  // are per commit, so they cannot say what the whole branch changed.
+  let branchChange: ChangeTotals | null = null;
+  // Logs from before `branchDiffstat`: a forge run's `diffstat` already was the
+  // whole branch, and such a run was leased without a platform worktree.
+  const forgeRuns = new Set<string>();
   const stats = emptyStats();
   let integrated = false;
   let archived = false;
@@ -138,12 +146,23 @@ export function project(events: StoredEvent[]): Projection {
         break;
       case "run.leased":
         touchRun(p.runId, null, "leased");
+        if (p.worktree === "") forgeRuns.add(p.runId);
         break;
       case "run.started":
         touchRun(p.runId, null, "running");
         break;
       case "run.completed":
         endRun(p.runId, "completed");
+        {
+          const measured = p.branchDiffstat ?? (forgeRuns.has(p.runId) ? p.diffstat : undefined);
+          if (typeof measured?.files === "number") {
+            branchChange = {
+              files: measured.files,
+              additions: Number(measured.additions ?? 0),
+              deletions: Number(measured.deletions ?? 0),
+            };
+          }
+        }
         break;
       case "run.failed":
         endRun(p.runId, "failed");
@@ -305,6 +324,9 @@ export function project(events: StoredEvent[]): Projection {
 
   const list = [...runs.values()];
   const some = (s: string) => list.some((r) => r.status === s);
+  // A pause only holds the workstream while nothing ran after it: a later run
+  // took the work over, whether or not the log says the pause was superseded.
+  const waitingOnPause = list.at(-1)?.status === "paused";
 
   // Running wins over everything except a still-open attention. A queued
   // follow-up also wins over an earlier completed turn: the branch may already
@@ -319,21 +341,26 @@ export function project(events: StoredEvent[]): Projection {
   else if (attentions.length > 0) status = "needs_action";
   else if (some("running") || some("leased")) status = "running";
   else if (some("queued")) status = "queued";
-  else if (some("paused")) status = "queued";
+  else if (waitingOnPause) status = "queued";
   else if (some("completed")) status = "ready_to_merge";
   else if (some("cancelled") && !some("completed")) status = "cancelled";
 
-  const totals = [...files.values()].reduce(
-    (acc, f) => ({ additions: acc.additions + f.additions, deletions: acc.deletions + f.deletions }),
-    { additions: 0, deletions: 0 },
+  const summed = [...files.values()].reduce<ChangeTotals>(
+    (acc, f) => ({ ...acc, additions: acc.additions + f.additions, deletions: acc.deletions + f.deletions }),
+    { files: files.size, additions: 0, deletions: 0 },
   );
 
   // Imported branches have no file events until Autopilot runs on them. The
   // change summary read from the source checkout is the baseline; live events
   // replace it the moment they exist.
-  const importedFiles = Number(importedStats?.filesChanged ?? 0);
-  const importedAdditions = Number(importedStats?.additions ?? 0);
-  const importedDeletions = Number(importedStats?.deletions ?? 0);
+  const change = branchChange ??
+    (summed.files > 0
+      ? summed
+      : {
+          files: Number(importedStats?.filesChanged ?? 0),
+          additions: Number(importedStats?.additions ?? 0),
+          deletions: Number(importedStats?.deletions ?? 0),
+        });
 
   return {
     status,
@@ -343,9 +370,9 @@ export function project(events: StoredEvent[]): Projection {
     changeRequest,
     stats: {
       ...stats,
-      filesChanged: files.size > 0 ? files.size : importedFiles,
-      additions: files.size > 0 ? totals.additions : importedAdditions,
-      deletions: files.size > 0 ? totals.deletions : importedDeletions,
+      filesChanged: change.files,
+      additions: change.additions,
+      deletions: change.deletions,
       commits: commits.size,
     },
   };

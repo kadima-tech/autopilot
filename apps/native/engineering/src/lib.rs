@@ -39,7 +39,7 @@ gpui::actions!(app, [Quit, CloseWindow, OpenPreferences]);
 
 const USAGE: &str = "usage: autopilot-engineering [--api URL] [--web URL] \
 [--screen VIEW] [--workstream ID] [--tab activity|changes] \
-[--state PATH] [--control] [--open-usage] [--open-voice] [--open-voice-settings] \
+[--state PATH] [--control] [--open-usage] [--open-voice] [--open-settings SECTION] \
 [--window-size WxH] \
 [--capture PATH [--capture-delay-ms N] [--exit-after-capture]]";
 
@@ -52,7 +52,8 @@ fn parse_args() -> Result<Options, String> {
     let mut delay = Duration::from_secs(5);
     let mut exit_after_capture = false;
     let mut open_usage = false;
-    let mut open_voice = None;
+    let mut open_voice = false;
+    let mut open_settings = None;
     let mut show_changes = None;
     let mut state = None;
     let mut screen = None;
@@ -77,10 +78,10 @@ fn parse_args() -> Result<Options, String> {
             // Development harness: open the allowance popover for a screenshot
             // without requiring a synthetic click on the status bar.
             "--open-usage" => open_usage = true,
-            // Development harness: the voice popover, or Settings on Voice
+            // Development harness: the voice popover, or Settings on a section
             // (which `--capture` then captures instead of the main window).
-            "--open-voice" => open_voice = Some(host::VoiceShot::Popover),
-            "--open-voice-settings" => open_voice = Some(host::VoiceShot::Settings),
+            "--open-voice" => open_voice = true,
+            "--open-settings" => open_settings = Some(value("--open-settings")?),
             // Development harness: the minimum supported width and height.
             "--window-size" => {
                 let size = value("--window-size")?;
@@ -116,6 +117,7 @@ fn parse_args() -> Result<Options, String> {
         capture: capture.map(|path| (path, delay, exit_after_capture)),
         open_usage,
         open_voice,
+        open_settings,
         show_changes,
         state: state.or_else(default_state),
         screen,
@@ -158,6 +160,7 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
     let control = options.control;
     let open_usage = options.open_usage;
     let open_voice = options.open_voice;
+    let open_settings = options.open_settings.clone();
     Application::new()
         .with_assets(Assets)
         .run(move |cx: &mut App| {
@@ -221,8 +224,11 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
             if open_usage {
                 let _ = window.update(cx, |view, window, cx| view.open_usage(window, cx));
             }
-            if let Some(shot) = open_voice {
-                let _ = window.update(cx, |view, window, cx| view.open_voice(shot, window, cx));
+            if open_voice {
+                let _ = window.update(cx, |view, _, cx| view.toggle_voice(cx));
+            }
+            if let Some(section) = open_settings {
+                let _ = window.update(cx, |view, window, cx| view.open_settings_section(&section, window, cx));
             }
 
             let (events, mut received) = futures::channel::mpsc::unbounded();

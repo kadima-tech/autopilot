@@ -3,6 +3,7 @@ import {
   agentsPerComputer,
   HARNESS_CATALOG,
   PROJECT_STAGES,
+  billingModeLabel,
   effectiveProjectConfiguration,
   emptyHarnessModelCatalog,
   harnessDefinition,
@@ -21,6 +22,7 @@ import { accountStates } from "./accounts";
 import { listProfiles, settingFields } from "./harness-profiles";
 import { safeModelCatalog } from "./model-selection";
 import { providerForRemote } from "./providers";
+import { localSourcesByRepo } from "./project-vault";
 import { runtimeApprovalFields } from "./runtime-identity";
 import type {
   AttentionItem,
@@ -152,9 +154,7 @@ export function mapRun(row: Row): RunView {
             label:
               typeof row.billing_label === "string" && row.billing_label
                 ? row.billing_label
-                : row.billing_mode === "subscription"
-                  ? "Subscription usage"
-                  : "API credits",
+                : billingModeLabel(row.billing_mode),
             source:
               row.billing_source === "profile" || row.billing_source === "project"
                 ? row.billing_source
@@ -446,6 +446,10 @@ export async function listProjectViews(db: Db, projectIds: string[] = []): Promi
     db.rows<Row>(`select project_id, count(*)::int as task_count from project_tasks group by project_id`),
   ]);
 
+  const localSources = await localSourcesByRepo(
+    db,
+    repoRows.map((row) => String(row.id)),
+  );
   const reposByProject = new Map<string, Row[]>();
   for (const row of repoRows) {
     const list = reposByProject.get(String(row.project_id)) ?? [];
@@ -471,6 +475,7 @@ export async function listProjectViews(db: Db, projectIds: string[] = []): Promi
             sortOrder: Number(repo.sort_order ?? 0),
             workstreamCount: Number(repo.workstream_count ?? 0),
             activeWorkstreams: Number(repo.repo_active_workstreams ?? 0),
+            localSources: localSources.get(String(repo.id)) ?? [],
           };
         }),
       );

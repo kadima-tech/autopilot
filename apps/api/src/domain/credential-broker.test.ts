@@ -11,6 +11,7 @@ import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
 import {
   billChatTurn,
+  billedToApiCredits,
   brokerUsageProfiles,
   exchangeRefreshToken,
   getBrokerSettings,
@@ -404,6 +405,43 @@ test("a design or planning turn on subscription gets a capability the broker hon
     projectConfiguration: { billingMode: "subscription" },
   });
   assert.equal(refused.ok, false);
+});
+
+test("a harness on its own sign-in is labelled as that, and as API credits only when that is known", async (t) => {
+  const f = await fixture(t);
+  await f.db.exec(`
+    insert into harness_profiles (id, harness_id, name) values
+      ('prof_ambient','claude','Ambient'), ('prof_oauth','claude','Token'), ('prof_claude_key','claude','Key');
+  `);
+  const sealed = JSON.stringify(await encryptHarnessCredential(f.vaultKey, "secret"));
+  await f.db.rows(
+    `insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext) values
+       ('cred_oauth','prof_oauth','claude','claude_code_oauth_token','vault_install', $1::jsonb),
+       ('cred_claude_key','prof_claude_key','claude','openai_api_key','vault_install', $1::jsonb)`,
+    [sealed],
+  );
+  const cases: Array<[string, Parameters<typeof resolveBilling>[1], string, string]> = [
+    ["no profile", { adapter: "claude" }, "Harness sign-in", "default"],
+    ["no stored credential", { adapter: "claude", profileId: "prof_ambient" }, "Harness sign-in", "default"],
+    ["a subscription token", { adapter: "claude", profileId: "prof_oauth" }, "Harness sign-in", "default"],
+    ["an API key", { adapter: "claude", profileId: "prof_claude_key" }, "API credits", "profile"],
+    ["profile says credits", { adapter: "claude", profileId: "prof_oauth", profileSettings: { billingMode: "credits" } }, "API credits", "profile"],
+    ["project says credits", { adapter: "claude", profileId: "prof_oauth", projectConfiguration: { billingMode: "credits" } }, "API credits", "project"],
+    ["project says subscription", { adapter: "claude", profileId: "prof_oauth", projectConfiguration: { billingMode: "subscription" } }, "Harness sign-in", "project"],
+    ["an API-key-only harness, nothing stored", { adapter: "opencode" }, "Harness sign-in", "default"],
+    ["a broker harness by default", { adapter: "codex" }, "API credits", "default"],
+    ["another broker harness by default", { adapter: "grok" }, "API credits", "default"],
+  ];
+  for (const [name, input, label, source] of cases) {
+    const resolved = await resolveBilling(f.db, input);
+    assert.equal(resolved.ok, true, name);
+    if (!resolved.ok) continue;
+    assert.equal(resolved.billing.mode, "credits", name);
+    assert.equal(resolved.billing.label, label, name);
+    assert.equal(resolved.billing.source, source, name);
+    assert.equal(resolved.account, null, name);
+    assert.equal(billedToApiCredits({ billing_mode: resolved.billing.mode, billing_label: resolved.billing.label }), label === "API credits", name);
+  }
 });
 
 test("each account bills itself: a run uses its profile's subscription, an API-key account pays credits", async (t) => {

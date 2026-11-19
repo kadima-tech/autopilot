@@ -818,7 +818,7 @@ pub fn outcome_title(event_type: &str, payload: &Value) -> String {
     }
 }
 
-fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+pub(crate) fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value
         .get(key)
         .and_then(Value::as_array)
