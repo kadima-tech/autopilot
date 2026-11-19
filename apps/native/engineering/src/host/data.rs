@@ -275,7 +275,9 @@ impl AppWindow {
                 }
             }
             Inbound::Control(ControlInput::Message(Control::Capture { path })) => {
-                harness::report_capture(window, std::path::Path::new(&path));
+                if let Err(error) = harness::report_capture(window, std::path::Path::new(&path)) {
+                    eprintln!("[native] capture failed: {error}");
+                }
             }
             Inbound::Control(ControlInput::Message(Control::Quit))
             | Inbound::Control(ControlInput::Gone) => {

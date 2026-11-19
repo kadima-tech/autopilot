@@ -95,13 +95,13 @@ export const IMAGE_TOOL_PROMPT = `## Show the visual change
 
 If the task changes a user interface, capture a screenshot and publish it so the user can see the result without opening the app:
 
-    autopilot image add /absolute/path/to/screenshot.png --caption "What this shows"
+    autopilot image add /absolute/path/to/screenshot.png --caption "Workstream activity after the change · 900x1200"
 
-Publish one image per state worth reviewing (before/after, desktop/mobile). It appears in the run activity and on the completed task.
+The caption must state the surface the image shows and the viewport it was captured at. Capture at the viewport you review, and at least 900px wide where the surface is responsive. Publish one image per state worth reviewing (before/after, desktop/mobile). It appears in the run activity and on the completed task.
 
-A change to anything the user can see (UI, layout, rendering, styles, the desktop or native surface) is expected to end with at least one screenshot captured from the running app after your change. Needing a server, seed data, a signed-in session or a window is work to do, not a reason to skip: follow the repository's own instructions for running and capturing the app, start what the screen depends on, create the data it shows, capture, and stop what you started. When the real screen is out of reach, render the changed view from a fixture or component example and say that is what the image shows. Report a screenshot as unavailable only after an attempt actually failed, and give the error it failed with; do not attach a placeholder, an old image or an unrelated one:
+A change to anything the user can see (UI, layout, rendering, styles, the desktop or native surface) is expected to end with at least one screenshot captured from the running app after your change. Needing a server, seed data, a signed-in session or a window is work to do, not a reason to skip: follow the repository's own instructions for running and capturing the app, start what the screen depends on, create the data it shows, capture, and stop what you started. When the real window cannot repaint (a headless worker, or a Mac whose screen is locked or asleep), use the repository's documented fixture or component render path and say in the caption that the image is that fixture. Never attach a white, blank, placeholder or fabricated image as evidence. Report a screenshot as unavailable only after an attempt actually failed, and give the real error plus the fallback you tried:
 
-    autopilot image unavailable --reason "Why no screenshot could be captured"
+    autopilot image unavailable --reason "The real error, and the fixture/render fallback that also failed"
 
 The completion report then states that the visual evidence is missing. Documentation, tests and backend-only changes need no screenshot. A screenshot is evidence of the result, not a substitute for tests.`;
 

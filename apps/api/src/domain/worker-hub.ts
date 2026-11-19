@@ -410,15 +410,19 @@ export class WorkerHub {
     command: string;
     workspace?: string;
     route?: string;
+    /** Bound one capture to the run step that asked for it. */
+    timeoutMs?: number;
   }): Promise<RuntimeRequestResult> {
     const target = input.runtimeId ? this.sockets.get(input.runtimeId) : undefined;
     const shared = target ? target.mode !== "git" : true;
+    const timeoutMs = input.timeoutMs ?? WORKSPACE_EXEC_TIMEOUT_MS;
+    const minutes = Math.max(1, Math.round(timeoutMs / 60_000));
     return this.requestRuntime({
       runtimeId: target && target.ws.readyState === WebSocket.OPEN ? input.runtimeId! : undefined,
       doing: `running the ${input.action} command`,
       nobody: "No runtime is online, so there is no checkout to run this in.",
-      timeoutMs: WORKSPACE_EXEC_TIMEOUT_MS,
-      timeoutDetail: "The runtime did not finish the command within 15 minutes.",
+      timeoutMs,
+      timeoutDetail: `The runtime did not finish the command within ${minutes} minute${minutes === 1 ? "" : "s"}.`,
       message: (requestId) => ({
         type: "workspace.exec",
         requestId,

@@ -183,9 +183,13 @@ with `AUTOPILOT_API_URL`.
    renders as an inline thumbnail (or its filename when the image is unavailable)
    instead of raw marker text.
 7. **See what an agent changed.** A run can publish its own screenshots with
-   `autopilot image add shot.png --caption "after"`. Each image appears inline in
-   Activity and the run's screenshots are collected onto the completed-task card, so
-   the visual result is reviewable without opening the app the run was working on.
+   `autopilot image add shot.png --caption "after" --surface "Workstream activity" --viewport "900x1200"`.
+   When a run changes a user-visible surface and publishes none, the platform runs the
+   project's playbook `capture` command (then its `captureFallback` fixture/render) before
+   writing the completion report. A blank or flat capture is refused with its real error.
+   Each image appears inline in Activity and the run's screenshots are collected onto the
+   completed-task card, so the visual result is reviewable without opening the app the run
+   was working on.
 8. **Run commands in your own terminal.** The removed workbench had a Terminal tab;
    the native app does not. Find a workstream's checkout with
    `git -C .data/repos/<repo>.git worktree list` and run the commands, checks or

@@ -9,7 +9,7 @@ import { availableVerifyActions, projectPlaybook, verifyCommand } from "./projec
 import { EventStore } from "./store";
 import { openMemoryDb } from "../db/testing";
 
-const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAG0lEQVR4nGP49evXfxGNqP8wmgGZA6IZCKoAAM6nLBHwI9C+AAAAAElFTkSuQmCC";
 
 test("the playbook says which operations a reviewer can run", () => {
   const playbook = projectPlaybook({ playbook: { test: "pnpm test", capture: "shot {out}" } });

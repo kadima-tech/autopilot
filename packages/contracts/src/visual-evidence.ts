@@ -82,6 +82,13 @@ const VISUAL_EXTENSIONS = new Set([
 /** Directories whose code draws the interface, whatever its language. */
 const VISUAL_SEGMENTS = new Set([
   "ui",
+  "board",
+  "chat",
+  "present",
+  "editor",
+  "canvas",
+  "sidebar",
+  "dialog",
   "components",
   "component",
   "views",
@@ -117,6 +124,9 @@ export function isVisualPath(path: string): boolean {
   if (excluded(normalized, segments.slice(0, -1), file)) return false;
   const extension = file.includes(".") ? file.slice(file.lastIndexOf(".") + 1).toLowerCase() : "";
   if (VISUAL_EXTENSIONS.has(extension)) return true;
+  // The native app's crates draw the product. `shared` stays out: it is the
+  // pure rules and payload layer, not a surface.
+  if (normalized.startsWith("apps/native/") && !normalized.startsWith("apps/native/shared/")) return true;
   return segments.slice(0, -1).some((segment) => VISUAL_SEGMENTS.has(segment.toLowerCase()));
 }
 
@@ -187,4 +197,23 @@ export function visualEvidenceFor(input: {
 export function parseVisualEvidence(value: unknown): VisualEvidence | null {
   const parsed = VisualEvidence.safeParse(value);
   return parsed.success ? parsed.data : null;
+}
+
+/** Longest caption the image tool and the run capture keep. */
+export const MAX_IMAGE_CAPTION = 300;
+
+/**
+ * The caption that makes a run screenshot inspectable: what surface it shows,
+ * at which viewport, and how it was captured. The caption is the only place a
+ * viewer sees that context, so the same wording is used by the agent tool and
+ * the end-of-run capture.
+ */
+export function screenshotCaption(input: {
+  surface?: string;
+  viewport?: string;
+  path?: string;
+  caption?: string;
+}): string {
+  const parts = [input.caption, input.surface, input.viewport, input.path].map((part) => (part ?? "").trim()).filter(Boolean);
+  return parts.join(" · ").slice(0, MAX_IMAGE_CAPTION);
 }

@@ -25,11 +25,33 @@ export interface ProjectPlaybook {
   test?: string;
   /** Command that writes one screenshot of a screen: `{out}` and `{route}`. */
   capture?: string;
+  /**
+   * Fixture or component render command the end-of-run capture tries when the
+   * real window cannot repaint (a headless worker, a locked or asleep screen).
+   * Same placeholders as `capture`.
+   */
+  captureFallback?: string;
+  /** Surface label the automatic screenshot caption states, like "Workstream activity". */
+  captureSurface?: string;
+  /** Screen name or route passed to `capture`/`captureFallback` as `{route}`. */
+  captureRoute?: string;
   /** Rules agents follow in this project, like an AGENTS.md managed here. */
   rules?: string;
 }
 
-const FIELDS = ["toolchains", "run", "runFake", "runReal", "build", "test", "capture", "rules"] as const;
+const FIELDS = [
+  "toolchains",
+  "run",
+  "runFake",
+  "runReal",
+  "build",
+  "test",
+  "capture",
+  "captureFallback",
+  "captureSurface",
+  "captureRoute",
+  "rules",
+] as const;
 const MAX_FIELD = 20_000;
 
 export function projectPlaybook(configuration: unknown): ProjectPlaybook {
@@ -59,6 +81,9 @@ const LABELS: Array<[keyof ProjectPlaybook, string]> = [
   ["build", "Build it"],
   ["test", "Run the tests"],
   ["capture", "Take a screenshot"],
+  ["captureFallback", "Take a screenshot without a repainting window"],
+  ["captureSurface", "The surface a screenshot shows"],
+  ["captureRoute", "The screen or route a screenshot shows"],
   ["rules", "Rules for agents"],
 ];
 

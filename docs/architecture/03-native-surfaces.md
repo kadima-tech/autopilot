@@ -836,7 +836,12 @@ closing an overlay or the window removes it.
   relays it with `postMessage`), so the viewer closes from either side;
   when a preview disappears with focus inside, focus returns to GPUI.
 - **Capture.** The control channel's `capture` uses `CGWindowListCreateImage`
-  on the window, which includes the WebKit views.
+  on the window, which includes the WebKit views. When the window server
+  returns a blank or transparent frame (a locked or asleep screen), it asks
+  AppKit to render the view into a bitmap as the own-window fallback. A render
+  that is still blank is refused with both real reasons and no file is written,
+  so a run records missing visual evidence instead of attaching white pixels.
+  `--capture` exits non-zero on that failure.
 - **Off macOS** `web_preview::SUPPORTED` is false: cards show the well, and
   Full screen and Open gallery hand off to the web.
 

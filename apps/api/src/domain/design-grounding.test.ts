@@ -572,5 +572,21 @@ test("a project's playbook says how to screenshot it, with no product URL or glo
   assert.ok(!grounding.missing.some((entry) => entry.kind === "runtime"), JSON.stringify(grounding.missing));
   assert.ok(grounding.screens.some((screen) => screen.captured), JSON.stringify(grounding.screens));
   assert.match(playbookPrompt(projectPlaybook({ playbook: { rules: "Never edit generated files." } })), /Never edit generated files/);
+  assert.deepEqual(
+    projectPlaybook({
+      playbook: {
+        capture: "shot {out}",
+        captureFallback: "fixture {out}",
+        captureSurface: "Workstream activity",
+        captureRoute: "workstream",
+      },
+    }),
+    {
+      capture: "shot {out}",
+      captureFallback: "fixture {out}",
+      captureSurface: "Workstream activity",
+      captureRoute: "workstream",
+    },
+  );
   assert.deepEqual(projectPlaybook({}), {});
 });
