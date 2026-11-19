@@ -22,7 +22,7 @@ import {
   JEV_VOICE_ESCALATE, chooseVoiceIntentWithJev, loadJevCredential, resolveJevVoiceMinConfidence, type JevDeps,
 } from "./jev-routing";
 import {
-  isVoiceAcknowledgement, matchVoiceCommand, spokenPending, spokenProjectStatus, spokenScreen, spokenShow, voiceCandidates, voiceConfirmationReply,
+ spokenPending, spokenProjectStatus, spokenScreen, spokenShow, voiceCandidates, voiceConfirmationReply,
   voiceHint, voiceItemTarget, voiceMatchScore, voiceOptions, voiceRoute, voiceScene, type VoiceAction, type VoicePortfolio, type VoiceScene,
 } from "./voice-fast";
 
@@ -199,11 +199,11 @@ export class VoiceService implements VoiceTurns {
   }
 
   /**
-   * The fast tiers for one message. Tier 0 answers a pending confirmation and
-   * the exact commands without a model; tier 1 lets Jev choose one offered
-   * action. Either writes the whole turn and returns it. Otherwise the turn
-   * data for the agent's turn (tier 2) says why, and what the message
-   * plausibly names.
+   * The fast tiers for one message. The app answers the exact commands itself
+   * and never sends them. Tier 0 here answers a pending confirmation without a
+   * model; tier 1 lets Jev choose one offered action. Either writes the whole
+   * turn and returns it. Otherwise the turn data for the agent's turn (tier 2)
+   * says why, and what the message plausibly names.
    */
   async answer(input: ChatSendInput, portfolio: VoicePortfolio): Promise<{ turnId: string } | { escalated: Record<string, unknown> }> {
     const started = performance.now();
@@ -230,10 +230,6 @@ export class VoiceService implements VoiceTurns {
       return reply({ tier: 0, intent: `confirm:${confirmation}:${waiting.tool}` },
         confirmation === "yes" ? await this.attempt(() => this.confirmed(turn, waiting, input.text)) : await this.declined(waiting));
     }
-    // "Yeah, gotcha" after a statement ends the exchange; after a question it is an answer, which the agent reads.
-    if (isVoiceAcknowledgement(input.text) && !(await this.lastReplyAsked())) return reply({ tier: 0, intent: "acknowledge" }, { say: "" });
-    const command = await matchVoiceCommand(scene);
-    if (command) return reply({ tier: 0, intent: command.intent }, await this.attempt(() => this.perform(command.action, turn, scene)));
 
     const env = this.jev.env ?? process.env;
     const items = await scene.items();
@@ -302,14 +298,6 @@ export class VoiceService implements VoiceTurns {
     const open = ((latest?.data?.confirmations ?? []) as Confirmation[]).filter((entry) =>
       !entry.used && entry.tool && entry.input && this.now() - Date.parse(entry.issuedAt) <= CONFIRMATION_TTL_MS);
     return (open.at(-1) as (Confirmation & { tool: ConfirmedTool; input: Record<string, unknown> }) | undefined) ?? null;
-  }
-
-  /** Whether the newest voice reply was a question, so a bare "yeah" answers it. */
-  private async lastReplyAsked(): Promise<boolean> {
-    const last = await this.db.one<Row>(
-      `select payload->>'text' as text from events where chat_surface='supervisor' and chat_id=$1 and type='agent.message'
-          and coalesce(payload->>'final','true')<>'false' order by seq desc limit 1`, [VOICE_CHAT_ID]);
-    return /\?\s*$/.test(String(last?.text ?? ""));
   }
 
   /**

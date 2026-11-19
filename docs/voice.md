@@ -1,11 +1,17 @@
 # Voice mode: server contract
 
-Voice mode lets the user talk to Autopilot. The client hears the wake word,
-transcribes the command locally and sends the **text** here. The server
-answers it from the fastest of three tiers (see "Tiers"): without a model,
-through one Jev decision, or through a voice agent (an LLM a worker runs
-through a harness, like the Head of Product) that decides what to do with
-tools. The client speaks the reply. No audio reaches the server.
+Voice mode lets the user talk to Autopilot. The client hears the wake word
+and transcribes the command locally. It then **answers the command itself
+whenever it can** from what it already holds: the exact commands that open
+something, name a ticket or ask what is waiting (see "What the client answers
+itself"). Nothing is sent for those, and the server keeps no record of them.
+
+Only what the client cannot answer is sent here, as **text**. The server
+answers it from the fastest of three tiers (see "Tiers"): without a model
+(a yes or no to a confirmation), through one Jev decision, or through a voice
+agent (an LLM a worker runs through a harness, like the Head of Product) that
+decides what to do with tools. The client speaks the reply. No audio reaches
+the server.
 
 This page is for client authors. The design is in
 `docs/architecture/04-chat-module.md` ("Voice chat").
@@ -92,32 +98,30 @@ The agent's tool endpoint; a client never calls it. It is outside operator
 authentication and authorised only by the bearer token of a running,
 unexpired voice turn.
 
-## Tiers
+## What the client answers itself
 
-A user message is tried against each tier in order. A system notice always
-goes to tier 2.
+The native app tries every command it hears against its own table first
+(`apps/native/shared/src/voice/command.rs`), using the projects, tickets,
+layout and workstream attention it already holds. A match is carried out at
+once: the app navigates, speaks, and sends nothing. Only when the table does
+not name exactly one thing does the text go to the server. A system notice,
+and the user's answer to one, always go to the server.
 
-| Tier | Answers | Model | Typical cost |
-|---|---|---|---|
-| 0 | A bare "yes" or "no" to the confirmation the last voice turn asked for; an acknowledgement; the exact commands below | none | a few database reads |
-| 1 | One of the actions offered for this message: show an item or a screen, say what is waiting, say an item's status, send the words to a project's PM, or ask to start, stop, approve or reject | one Jev decision, bounded at 2.5 s | one HTTP call |
-| 2 | Everything else: open questions, longer answers, anything tier 1 is unsure of | the voice agent on a worker | seconds to a minute |
-
-**Tier 0 commands.** Matched against the text lower-cased, without
-punctuation or filler (`please`, `okay`, `hey autopilot`, `thanks`), as the
-whole utterance. "Go" is any of open, open up, show, show me, go to,
-navigate to, take me to, jump to, bring up, pull up, switch to, display,
-optionally after "can you" or "could you".
+The text is matched lower-cased, without punctuation or filler (`please`,
+`okay`, `hey autopilot`, `thanks`; `VOICE_FILLER`), as the whole utterance.
+"Go" is any of open, open up, show, show me, go to, navigate to, take me to,
+jump to, bring up, pull up, switch to, display, optionally after "can you" or
+"could you".
 
 | Said | Does |
 |---|---|
-| what needs me · what needs my attention · what's waiting (for me, on me) · what do I need to do | Says how many things wait and the newest three; focuses `needs-you` |
-| *Go* the board | The board of the project in `view`, else of the only project |
+| what needs me · what needs my attention · what's waiting (for me, on me) · what do I need to do | Says how many things wait and the newest three; shows `needs-you` |
+| *Go* the board | The board of the project on screen, else of the only project |
 | *Go* the board of/for/in *project* · *Go* the *project* board | That project's board |
 | *Go* settings · *Go* preferences | `settings` |
 | *Go* voice settings | `settings-section` `voice` |
 | *Go* the head of product | `head-of-product` |
-| *Go* my notes | The notes of the project in `view`, else of the only project |
+| *Go* my notes | The notes of the project on screen, else of the only project |
 | *Go* project *name* · *Go* the *name* project | That project, when the name is exactly one project's |
 | *Go* (the) *view* (page, panel, view, tab, screen, section, window) | That view: `view` `{ screen }`. Settings opens as `settings` |
 | *Go* (the) *tab* (tab) · *Go* *view* *tab* · *Go* (the) *tab* in/on/of (the) *view* | That tab: `view` `{ screen, tab }`. A Settings section opens as `settings-section` |
@@ -127,33 +131,53 @@ The rows are tried in this order, so "the board" and "my notes" still mean
 the project's when there is a current project, and the Planning view's tab
 otherwise.
 
-**Views and tabs** are named as the layout in effect names them (what
-`GET /api/workspace` serves: a view's title, and the titles of the tabs in
-its plugin's slots), so a renamed or removed view changes what can be said.
-A view also answers to a few spoken names: Engineering to "work" and
-"workstreams"; Planning to "plan", "PM" and "project manager"; Design to
-"designs"; Projects to "project list" and "portfolio"
-(`VOICE_VIEW_SYNONYMS`). A view outranks a tab of the same name ("design" is
-the Design view, not a project's Design tab). A tab title that several views
-have ("memory", "conversation", "activity") means the tab of the view on
-screen; from any other view it is not guessed. An "&" in a title is said as
-"and" or left out. The reply is short: "Opening Engineering.", "Opening
-Board in Planning."
+**What is waiting** is the attention on the workstreams the app holds:
+blocked, failed and undecided work, and the approvals a workstream waits for.
+The app does not hold the PM's proposed decisions, note refinements or
+requested settings, so those are not counted here; the server's
+`voice.pending` tool and Jev's "say what is waiting" option still list them.
+Before the first snapshot has arrived the app does not answer and the command
+is sent.
 
-Anything that does not resolve to exactly one thing is not guessed: it goes
-on to tier 1.
+**Views and tabs** are named as the layout in effect names them (a view's
+title, and the titles of the tabs in its plugin's slots), so a renamed or
+removed view changes what can be said. A view also answers to a few spoken
+names: Engineering to "work" and "workstreams"; Planning to "plan", "PM" and
+"project manager"; Design to "designs"; Projects to "project list" and
+"portfolio" (`VOICE_VIEW_SYNONYMS`). A view outranks a tab of the same name
+("design" is the Design view, not a project's Design tab). A tab title that
+several views have ("memory", "conversation", "activity") means the tab of
+the view on screen; from any other view it is not guessed. An "&" in a title
+is said as "and" or left out.
 
 **Acknowledgements.** An utterance that is only acknowledgement or filler
 ends the exchange and starts nothing: any of yeah, yep, yup, yes, gotcha, got
 it, cool, right, alright, all right, sure, fine, good, great, nice, perfect,
 understood, I see, makes sense, sounds good, no problem, mhm, mm, hmm, never
-mind (`VOICE_ACKNOWLEDGEMENTS`), alone or strung together ("Yeah, gotcha"),
-or nothing but filler ("Okay, thanks"). Anything more is a command ("yeah,
-open the board"). The turn is tier 0 with intent `acknowledge`, and its
-final message has **empty text**: speak nothing and end the exchange. Two
-things come first: a pending confirmation is answered by its yes and no
-words, and when the newest reply ended in a question mark the words are an
-answer, so they go on to the agent.
+mind, alone or strung together ("Yeah, gotcha"), or nothing but filler
+("Okay, thanks"). Anything more is a command ("yeah, open the board"). The
+app says nothing and returns to the wake phrase. When the last reply asked
+something (it contains a question mark) the same words are an answer, and are
+sent.
+
+What the app says is worded from `VOICE_SENTENCES` in the contracts, which
+the server's own replies use too ("Showing the board of Atlas.", "Opening
+Board in Planning.", "5 things are waiting on you. … And 2 more.").
+
+## Tiers
+
+A user message that reaches the server is tried against each tier in order. A
+system notice always goes to tier 2.
+
+| Tier | Answers | Model | Typical cost |
+|---|---|---|---|
+| 0 | A bare "yes" or "no" to the confirmation the last voice turn asked for | none | a few database reads |
+| 1 | One of the actions offered for this message: show an item or a screen, say what is waiting, say an item's status, send the words to a project's PM, or ask to start, stop, approve or reject | one Jev decision, bounded at 2.5 s | one HTTP call |
+| 2 | Everything else: open questions, longer answers, anything tier 1 is unsure of | the voice agent on a worker | seconds to a minute |
+
+A command from the client's own table that is sent anyway (an older client,
+or one the app could not resolve) is a message like any other: Jev's options
+include every view, the board, the notes and what is waiting.
 
 **Yes and no.** `yes`, `yeah`, `yep`, `do it`, `go ahead`, `confirm`,
 `approve`, `sure` confirm; `no`, `nope`, `don't`, `do not`, `cancel that`,
@@ -221,14 +245,15 @@ message with the sentence to speak ("I could not reach the agent: the Claude
 sign-in was refused. Rotate it in Settings.") and then `turn.status`
 `failed`. Without a final message, say nothing, or the `error`.
 
-A final message with empty `text` answers an acknowledgement: speak nothing
-and end the exchange (the native app returns to the wake phrase without
-opening a follow-up window, and leaves "Last reply" as it was).
+A final message with empty `text` has nothing to say: speak nothing and end
+the exchange (the native app returns to the wake phrase without opening a
+follow-up window, and leaves "Last reply" as it was).
 
 A final message of the voice chat carries `via: { tier: 0 | 1 | 2, ms }`: the
 tier that answered and the time from the message arriving to the reply. The
-native popover shows it as "Answered in 0.4 s · instant" (tier 0), "· Jev"
-(tier 1) or "· agent" (tier 2). The status fallback has no `via`.
+native popover shows it as "Answered in 0.4 s · instant" (tier 0, and every
+command the app answered itself), "· Jev" (tier 1) or "· agent" (tier 2). The
+status fallback has no `via`.
 
 **Why the agent.** A tier 2 turn says why the fast tiers passed, twice: in
 the `voice.route` event written with the message, so the app can show it

@@ -99,6 +99,47 @@ export interface VoiceVia extends Partial<VoiceRoute> {
   ms: number;
 }
 
+/** Words that carry no meaning in a command ("Okay, open the board please" is "open the board"). */
+export const VOICE_FILLER = ["please", "okay", "ok", "um", "uh", "well", "hey", "autopilot", "thanks"] as const;
+
+/** What people call a view when its title is not the word they use, by the view's layout id. */
+export const VOICE_VIEW_SYNONYMS: Record<string, readonly string[]> = {
+  engineering: ["work", "workstreams"],
+  planning: ["plan", "pm", "project manager"],
+  design: ["designs"],
+  projects: ["project list", "portfolio"],
+};
+
+/**
+ * What voice says in the same words whether the app or the server answers, with `{…}` for what the speaker fills
+ * in. A target's sentence names it; "Showing …" is that sentence with its first letter lowered. `view` and `tab`
+ * are said as they are.
+ */
+export const VOICE_SENTENCES = {
+  project: "The project {project}.",
+  board: "The board of {project}.",
+  notes: "The notes of {project}.",
+  "head-of-product": "The Head of Product.",
+  settings: "The settings.",
+  "settings-section": "The {section} settings.",
+  task: "The ticket {ticket} in {project}, status {status}.",
+  view: "Opening {screen}.",
+  tab: "Opening {tab} in {screen}.",
+  attention: 'Workstream "{workstream}" in {project} needs you ({kind}): {detail}',
+  "pending-none": "Nothing is waiting on you.",
+  "pending-one": "One thing is waiting on you.",
+  "pending-many": "{count} things are waiting on you.",
+  "pending-more": "And {count} more.",
+} as const;
+
+/** How many waiting items are said one by one before "and N more". */
+export const VOICE_PENDING_SPOKEN = 3;
+
+/** `VOICE_SENTENCES[kind]` with its `{…}` filled in. */
+export function voiceSentence(kind: keyof typeof VOICE_SENTENCES, values: Record<string, string> = {}): string {
+  return VOICE_SENTENCES[kind].replace(/\{(\w+)\}/g, (_, name: string) => values[name] ?? "");
+}
+
 /** One of the app's views as voice can open it, with the tabs the layout gives it. */
 export interface VoiceScreen {
   id: string;

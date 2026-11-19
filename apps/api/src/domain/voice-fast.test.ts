@@ -7,14 +7,12 @@ import {
   chooseVoiceIntentWithJev, jevVoiceRequest, loadJevCredential, resolveJevVoiceMinConfidence, type JevDeps,
 } from "./jev-routing";
 import {
-  VOICE_ACKNOWLEDGEMENTS, VOICE_COMMANDS, VOICE_NO, VOICE_VIEW_SYNONYMS, VOICE_YES, isVoiceAcknowledgement, matchVoiceCommand, spokenPending,
+  VOICE_NO, VOICE_YES, spokenPending,
   spokenTurnFailure, voiceCandidates, voiceConfirmationReply, voiceOptions, voicePortfolio, voiceRoute, voiceScene, voiceUtterance, type VoiceItem,
 } from "./voice-fast";
 import { listVoicePending, loadVoiceScreens } from "./voice-pending";
 import { configuredAccounts, rejectedAccounts, usableAccount, withoutRejected } from "./accounts";
-import { saveLayout } from "./workspace";
 import { configureAccount, seededAccount } from "../db/testing";
-import { DEFAULT_LAYOUT } from "@autopilot/contracts";
 import Fastify from "fastify";
 import { registerVoiceRoutes } from "../voice-routes";
 import { voiceContext, voiceFixture } from "./voice.fixture";
@@ -71,143 +69,34 @@ test("only the listed words, said alone, answer a confirmation", () => {
   assert.equal(voiceUtterance("  Okay — open the BOARD, please!  "), "open the board");
 });
 
-test("tier 0 answers the exact commands and leaves anything ambiguous alone", async (t) => {
+test("a yes or no to a confirmation is answered without reading the overview, which a message for the agent still gets", async (t) => {
   const f = await fixture(t);
-  const overview = await f.supervisor.overview();
-  const match = (text: string, view?: Record<string, string>) =>
-    matchVoiceCommand(voiceScene(f.db, text, view as never, voicePortfolio(overview), load(f)));
-  const shown = async (text: string, view?: Record<string, string>) => {
-    const found = await match(text, view);
-    return found?.action.do === "show" ? [found.intent, found.action.target] : found ? [found.intent, found.action.do] : null;
-  };
-  const atlas = { screen: "planning", projectId: "atlas" };
-
-  for (const text of ["What needs me?", "what needs my attention", "What's waiting?", "what is waiting for me", "Show me what needs me", "what do I need to do"]) {
-    assert.deepEqual(await shown(text), ["answer:pending", "pending"], text);
-  }
-  for (const text of ["Open the board", "show me the board", "Go to my board", "take me to the board please", "Can you bring up the board?"]) {
-    assert.deepEqual(await shown(text, atlas), ["show:board", { kind: "board", projectId: "atlas" }], text);
-  }
-  const boardTab = ["show:view", { kind: "view", screen: "planning", tab: "board" }];
-  assert.deepEqual(await shown("open the board"), boardTab, "two projects and nothing on screen: the Board tab, of no project in particular");
-  assert.deepEqual(await shown("open the board", { screen: "planning", projectId: "gone" }), boardTab);
-  assert.deepEqual(await shown("open the board for Beacon"), ["show:board", { kind: "board", projectId: "beacon" }]);
-  assert.deepEqual(await shown("show the beacon board", atlas), ["show:board", { kind: "board", projectId: "beacon" }]);
-  assert.equal(await shown("open the board for Zebra"), null);
-  assert.deepEqual(await shown("Open settings"), ["show:settings", { kind: "settings" }]);
-  assert.deepEqual(await shown("go to the preferences"), ["show:settings", { kind: "settings" }]);
-  assert.deepEqual(await shown("open voice settings"), ["show:settings-section", { kind: "settings-section", section: "voice" }]);
-  assert.deepEqual(await shown("show me the head of product"), ["show:head-of-product", { kind: "head-of-product" }]);
-  assert.deepEqual(await shown("open my notes", atlas), ["show:notes", { kind: "notes", projectId: "atlas" }]);
-  assert.deepEqual(await shown("open my notes"), ["show:view", { kind: "view", screen: "planning", tab: "notes" }]);
-  assert.deepEqual(await shown("open project Atlas"), ["show:project", { kind: "project", projectId: "atlas" }]);
-  assert.deepEqual(await shown("switch to the beacon project"), ["show:project", { kind: "project", projectId: "beacon" }]);
-  assert.equal(await shown("open project At"), null, "a project is named whole");
-
-  for (const text of ["Show me COR 4262", "open COR-4262", "what's the status of cor4262", "status of ticket COR 4262", "how is BEA-7"]) {
-    const found = await match(text);
-    assert.equal(found?.intent, "answer:status", text);
-    assert.equal(found?.action.do === "status" && found.action.item.identifier?.replace("-", ""), text.includes("7") && !text.includes("4262") ? "BEA7" : "COR4262", text);
-  }
-  for (const text of ["show me the login ticket", "open invoices", "show me COR 42", "show me cor 42620", "open the stuck one", "tell atlas to open the board", "board", "what needs me and why"]) {
-    assert.equal(await match(text), null, text);
-  }
-  assert.ok(VOICE_COMMANDS.length <= 12, "the table stays small");
-
-  // An identifier that is the start of another is never taken for it, and two exact matches are a question for the next tier.
-  await f.db.rows(`insert into project_tasks(id,project_id,title,status,external_identifier) values('ptask_short','beacon','Short one','planned','COR-42')`);
-  assert.equal((await match("show me COR 42"))?.action.do, "status");
-  await f.db.rows(`insert into project_tasks(id,project_id,title,status,external_identifier) values('ptask_twin','beacon','Twin','planned','COR-4262')`);
-  assert.equal(await match("show me COR 4262"), null);
-});
-
-test("a tier 0 answer is one finished turn: the message, the focus, then the reply, with no agent involved", async (t) => {
-  const f = await fixture(t, { supervisorChat: true });
-  const stream: any[] = [];
-  f.store.bus.on("message", (message: any) => { if (message.kind === "chat" && message.event) stream.push(message.event.type); });
-
-  const board = await say(f, "Open the board", { view: { screen: "planning", projectId: "atlas", tab: "board" } });
-  assert.ok(board.sent.turnId);
-  assert.deepEqual(Object.keys(board.sent), ["turnId"], "the result has the shape a queued turn returns");
-  assert.deepEqual(board.written.map((event) => [event.type, event.turn_id]), [
-    ["user.message", board.sent.turnId], ["ui.focus", board.sent.turnId], ["agent.message", board.sent.turnId]]);
-  assert.deepEqual(stream, ["user.message", "ui.focus", "agent.message"], "published after the turn is written");
-  assert.deepEqual(board.written[0].payload, { text: "Open the board", projectIds: ["atlas", "beacon"], origin: "user" });
-  assert.deepEqual(board.written[1].payload, { target: { kind: "board", projectId: "atlas" }, reason: "The board you asked for" });
-  assert.equal(board.reply.text, "Showing the board of Atlas.");
-  assert.equal(board.reply.final, true);
-  assert.equal(board.reply.via.tier, 0);
-  assert.equal(Number.isInteger(board.reply.via.ms) && board.reply.via.ms >= 0, true);
-
-  assert.equal(board.turn.status, "completed");
-  assert.equal(board.turn.summary, "Showing the board of Atlas.");
-  assert.ok(board.turn.finished_at);
-  assert.equal(board.turn.runtime_id, null);
-  assert.deepEqual(board.turn.data, {
-    projectIds: ["atlas", "beacon"], voice: { origin: "user", view: { screen: "planning", projectId: "atlas", tab: "board" } },
-    tier: 0, intent: "show:board", timings: { total: board.reply.via.ms },
-  });
-  assert.equal(await f.supervisor.agent.claimNext("runtime", ["codex"]), null, "nothing was queued for a worker");
-
-  const again = await f.voice.message({ text: "Open the board", requestKey: `fast-${key}` });
-  assert.deepEqual(again, { turnId: board.sent.turnId, duplicate: true });
-  assert.equal((await events(f)).length, 3);
-
-  const waiting = await say(f, "What needs me?");
-  assert.deepEqual(waiting.focus, [{ kind: "needs-you" }]);
-  assert.match(waiting.reply.text, /^5 things are waiting on you\. .*And 2 more\.$/);
-  assert.doesNotMatch(waiting.reply.text, /ptask_|ws_|pact_|apv_|sk_/);
-  assert.equal(waiting.turn.data.intent, "answer:pending");
-  assert.equal(spokenPending([]), "Nothing is waiting on you.");
-  assert.match(spokenPending((await listVoicePending(f.db)).slice(0, 1)), /^One thing is waiting on you\. \S/);
-
-  const ticket = await say(f, "Show me COR 4262");
-  assert.deepEqual(ticket.focus, [{ kind: "task", projectId: "atlas", taskId: "ptask_login" }]);
-  assert.equal(ticket.reply.text, 'The ticket COR-4262, "Fix login redirect loop" in Atlas, status planned.');
-
-  for (const [text, target, spoken] of [
-    ["Open voice settings", { kind: "settings-section", section: "voice" }, "Showing the voice settings."],
-    ["Open the head of product", { kind: "head-of-product" }, "Showing the Head of Product."],
-    ["Open my notes", { kind: "notes", projectId: "beacon" }, "Showing the notes of Beacon."],
-    ["Open project Beacon", { kind: "project", projectId: "beacon" }, "Showing the project Beacon."],
-  ] as const) {
-    const done = await say(f, text, { view: { screen: "projects", projectId: "beacon" } });
-    assert.deepEqual(done.focus, [target], text);
-    assert.equal(done.reply.text, spoken);
-  }
-
-  const view = await f.engine.view({ surface: "supervisor", id: VOICE_CHAT_ID });
-  assert.equal(view.turn?.status, "completed");
-  assert.deepEqual(view.entries.filter((entry) => entry.kind === "text").slice(0, 2).map((entry) => [entry.role, entry.text]), [
-    ["user", "Open the board"], ["agent", "Showing the board of Atlas."]]);
-});
-
-test("an exact command is answered without reading the overview, which a message for the agent still gets", async (t) => {
-  const f = await fixture(t, { supervisorChat: true });
+  const first = await f.turn("Stop the settings work");
+  const asked = await first.call("stop_work", { workstreamId: "ws_run" });
+  await first.end(asked.say);
   let reads = 0;
   const overview = f.supervisor.overview.bind(f.supervisor);
   f.supervisor.overview = async (): Promise<SupervisorOverview> => { reads += 1; return overview(); };
 
-  for (const text of ["Open the board", "Show me engineering", "What needs me?", "Show me COR 4262", "Open project Beacon"]) {
-    const done = await say(f, text, { view: { screen: "planning", projectId: "atlas" } });
-    assert.equal(done.reply.via.tier, 0, text);
-    assert.deepEqual(done.written[0].payload.projectIds, ["atlas", "beacon"], text);
-  }
+  const no = await say(f, "No.");
+  assert.deepEqual([no.reply.via.tier, no.turn.data.intent], [0, "confirm:no:stop_work"]);
+  assert.deepEqual(no.written[0].payload.projectIds, ["atlas", "beacon"]);
   assert.equal(reads, 0);
 
   await f.voice.message({ text: "Why is the invoices migration stuck?", requestKey: "to-the-agent" });
-  assert.equal(reads, 1, "a message for the agent still reads it");
+  assert.equal(reads, 1);
 });
 
-test("a fast answer is refused while a voice turn is active, and a body without a view still parses", async (t) => {
+test("what the app answers itself is a message like any other if it is sent, a second one waits its turn, and a view names its screen", async (t) => {
   const f = await fixture(t);
-  const queued = await f.voice.message({ text: "Why is the migration stuck?", requestKey: "busy-1" });
-  assert.ok(queued.turnId);
-  await assert.rejects(f.voice.message({ text: "Open settings", requestKey: "busy-2" }), (error: any) => error.status === 409);
-  assert.equal((await f.db.rows(`select id from chat_turns where surface='supervisor'`)).length, 1);
-  await f.voice.stop();
-  assert.ok((await f.voice.message({ text: "Open settings", requestKey: "busy-2" })).turnId);
-  await assert.rejects(f.voice.message({ text: "Open settings", requestKey: "busy-3", view: { projectId: "atlas" } }), /expected string|Invalid input|required/i);
+  for (const [n, text] of ["Open the board", "What needs me?", "Yeah, gotcha.", "Show me COR 4262"].entries()) {
+    const sent = await f.voice.message({ text, requestKey: `sent-${n}`, view: { screen: "planning", projectId: "atlas" } });
+    const turn = await turnRow(f, sent.turnId);
+    assert.deepEqual([turn.status, turn.data.tier, turn.data.escalated], ["queued", 2, "no_key"], text);
+    await assert.rejects(f.voice.message({ text: "Open settings", requestKey: `busy-${n}` }), (error: any) => error.status === 409);
+    await f.voice.stop();
+  }
+  await assert.rejects(f.voice.message({ text: "Open settings", requestKey: "no-screen", view: { projectId: "atlas" } }), /expected string|Invalid input|required/i);
 });
 
 test("a spoken yes runs the confirmed action without the agent, under every existing check", async (t) => {
@@ -250,101 +139,13 @@ test("a spoken yes runs the confirmed action without the agent, under every exis
   assert.equal(yes.turn.data.intent, "confirm:yes:stop_work");
   assert.equal((await turnRow(f, third.lease.runId)).data.confirmations[0].used, true);
 
-  const repeat = await say(f, "Yes");
-  assert.deepEqual([repeat.turn.status, repeat.turn.data.intent, repeat.reply.text], ["completed", "acknowledge", ""], "a used key answers nothing, and a yes to nothing is not a command");
+  const repeat = await f.voice.message({ text: "Yes", requestKey: "repeat" });
+  assert.equal((await turnRow(f, repeat.turnId)).status, "queued", "a used key answers nothing, so the words go on like any other message");
   assert.equal(await runStatus(f), "cancelled");
 });
 
-test("every view and tab can be opened by name at tier 0, and an ambiguous name is not guessed", async (t) => {
+test("a bare yeah with no confirmation open is an answer for the agent to read", async (t) => {
   const f = await fixture(t);
-  const overview = await f.supervisor.overview();
-  const screens = await loadVoiceScreens(f.db);
-  const target = async (text: string, view?: Record<string, string>) => {
-    const found = await matchVoiceCommand(voiceScene(f.db, text, view as never, voicePortfolio(overview), load(f)));
-    return found?.action.do === "show" ? found.action.target : null;
-  };
-  const view = (screen: string, tab?: string) => ({ kind: "view", screen, ...(tab ? { tab } : {}) });
-
-  assert.deepEqual(await target("Show me the engineering panel."), view("engineering"));
-  assert.deepEqual(await target("Navigate to the planning page."), view("planning"));
-
-  const main = screens.filter((screen) => screen.placement === "main");
-  assert.deepEqual(main.map((screen) => screen.id), ["engineering", "design", "planning", "projects"]);
-  for (const screen of main) {
-    for (const name of [screen.title, ...VOICE_VIEW_SYNONYMS[screen.id]!]) {
-      for (const noun of ["", " page", " panel", " view", " tab", " screen", " section"]) {
-        for (const go of ["open", "show me the", "go to the", "navigate to", "can you open up the", "switch to", "jump to the"]) {
-          assert.deepEqual(await target(`${go} ${name}${noun}`), view(screen.id), `${go} ${name}${noun}`);
-        }
-      }
-    }
-  }
-  assert.deepEqual(await target("open the PM"), view("planning"));
-  assert.deepEqual(await target("Take me to the workstreams, please"), view("engineering"));
-  assert.deepEqual(await target("open the settings page"), { kind: "settings" }, "Settings has its own window and its own target");
-  assert.deepEqual(await target("open the accounts section"), { kind: "settings-section", section: "accounts" });
-  assert.deepEqual(await target("show me the harness defaults"), { kind: "settings-section", section: "harness-defaults" });
-
-  // A tab's title, when only one view has it or the view on screen does.
-  const titles = new Map<string, string[]>();
-  for (const screen of main) for (const tab of screen.tabs) titles.set(tab.title, [...(titles.get(tab.title) ?? []), screen.id]);
-  for (const screen of main) {
-    for (const tab of screen.tabs) {
-      if (main.some((other) => other.title === tab.title)) continue;
-      const expected = view(screen.id, tab.id);
-      assert.deepEqual(await target(`open the ${tab.title} tab`, { screen: screen.id }), expected, `${tab.title} on ${screen.id}`);
-      assert.deepEqual(await target(`open ${screen.title} ${tab.title}`), expected, `${screen.title} ${tab.title}`);
-      assert.deepEqual(await target(`show me the ${tab.title} tab in the ${screen.title} view`), expected);
-      const shared = titles.get(tab.title)!.length > 1 || screens.some((other) => other.placement !== "main" && other.tabs.some((section) => section.title === tab.title));
-      if (!shared) assert.deepEqual(await target(`show me the ${tab.title}`), expected, tab.title);
-      else assert.equal(await target(`show me the ${tab.title}`), null, `${tab.title} is in several views`);
-    }
-  }
-  assert.deepEqual(await target("show me the breakouts"), view("planning", "breakouts"));
-  assert.deepEqual(await target("open agents and tools"), view("projects", "agents"), "an ampersand in a title is said as and");
-  assert.equal(await target("open memory"), null, "Engineering and Planning both have one");
-  assert.deepEqual(await target("open memory", { screen: "planning" }), view("planning", "memory"));
-  assert.deepEqual(await target("open memory", { screen: "engineering" }), view("engineering", "memory"));
-  assert.equal(await target("open memory", { screen: "design" }), null);
-  assert.deepEqual(await target("open the design"), view("design"), "a view outranks the Projects tab of the same name");
-  assert.deepEqual(await target("open the work memory"), view("engineering", "memory"));
-  assert.deepEqual(await target("open the board in planning"), view("planning", "board"));
-
-  for (const text of ["show me the sign", "engineering", "the planning page", "open the engineering page and the board", "open planning for atlas", "open the calendar", "open the work on login", "open the plan b tab"]) {
-    assert.equal(await target(text), null, text);
-  }
-
-  // The names come from the layout in effect, not from a list here.
-  const renamed = { ...DEFAULT_LAYOUT, views: DEFAULT_LAYOUT.views.filter((entry) => entry.id !== "design").map((entry) => (entry.id === "engineering" ? { ...entry, title: "Cockpit" } : entry)) };
-  assert.equal((await saveLayout(f.db, renamed)).ok, true);
-  assert.deepEqual(await target("open the cockpit"), view("engineering"));
-  assert.equal(await target("open the designs"), null, "a view the layout dropped is not offered");
-
-  const said = await say(f, "Show me the engineering panel.");
-  assert.deepEqual([said.turn.data.tier, said.turn.data.intent, said.reply.text], [0, "show:view", "Opening Cockpit."]);
-  assert.deepEqual(said.focus, [view("engineering")]);
-  assert.equal((await say(f, "open the planning board")).reply.text, "Opening Board in Planning.");
-});
-
-test("an acknowledgement ends the exchange quietly instead of starting an agent turn", async (t) => {
-  for (const ack of [...VOICE_ACKNOWLEDGEMENTS, "Yeah, gotcha.", "Okay.", "Thanks!", "Cool, thanks", "Right, got it", "Okay, thank you", "Mhm", "All right, sounds good", "Yeah yeah"]) {
-    assert.equal(isVoiceAcknowledgement(ack), true, ack);
-  }
-  for (const more of ["yeah open the board", "gotcha, and the login fix?", "okay so what next", "thanks, now stop it", "no", "nope", "right click", "cool down the build", "yes please open the board", "stop"]) {
-    assert.equal(isVoiceAcknowledgement(more), false, more);
-  }
-
-  const jev = fakeJev(() => assert.fail("an acknowledgement asks no model"));
-  const f = await fixture(t, undefined, jev.deps);
-  const quiet = await say(f, "Yeah, gotcha.");
-  assert.deepEqual(quiet.written.map((event) => event.type), ["user.message", "agent.message"]);
-  assert.deepEqual([quiet.reply.text, quiet.reply.final, quiet.reply.via.tier], ["", true, 0]);
-  assert.deepEqual([quiet.turn.status, quiet.turn.data.tier, quiet.turn.data.intent], ["completed", 0, "acknowledge"]);
-  assert.equal(await f.supervisor.agent.claimNext("runtime", ["codex"]), null);
-  const shown = await f.engine.view({ surface: "supervisor", id: VOICE_CHAT_ID });
-  assert.deepEqual(shown.entries.filter((entry) => entry.kind === "text").map((entry) => entry.text), ["Yeah, gotcha."], "the empty reply is not a transcript entry");
-
-  // After a question the same words are an answer, which only the agent can read.
   const asking = await f.voice.message({ text: "tidy up atlas somehow", requestKey: "ask" });
   const lease = (await f.supervisor.agent.claimNext("runtime", ["codex"]))!;
   await f.supervisor.agent.onComplete("runtime", { runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch, status: "completed", summary: "Do you mean the board or the notes?" });
@@ -353,7 +154,7 @@ test("an acknowledgement ends the exchange quietly instead of starting an agent 
   assert.equal((await turnRow(f, answer.turnId)).status, "queued");
   const next = (await f.supervisor.agent.claimNext("runtime", ["codex"]))!;
   assert.deepEqual(voiceContext(next.task.objective).transcript.map((entry: any) => entry.text),
-    ["Yeah, gotcha.", "tidy up atlas somehow", "Do you mean the board or the notes?", "Yeah"], "the agent never sees the empty reply");
+    ["tidy up atlas somehow", "Do you mean the board or the notes?", "Yeah"]);
 });
 
 test("Jev maps a loose or mis-heard phrase to a view, which is always among the options", async (t) => {
@@ -436,7 +237,6 @@ test("GET /api/voice/turns lists how the recent messages were routed, behind the
   let confidence = 0.42;
   const jev = fakeJev(() => ({ choice: "tool:stop_work:ws_run", confidence }));
   const f = await fixture(t, undefined, jev.deps);
-  await say(f, "Open the planning page");
   await say(f, "kill the settings work");
   await f.voice.stop();
   confidence = 0.9;
@@ -463,8 +263,8 @@ test("GET /api/voice/turns lists how the recent messages were routed, behind the
   for (const forbidden of [secret, KEY, "confirmations", "token"]) assert.equal(response.body.includes(forbidden), false, forbidden);
 
   const all = (await app.inject({ method: "GET", url: "/api/voice/turns" })).json().turns;
-  assert.deepEqual(all.map((turn: any) => [turn.tier, turn.intent]), [[1, "tool:stop_work:ws_run"], [2, "agent"], [0, "show:view"]]);
-  assert.equal((await app.inject({ method: "GET", url: "/api/voice/turns?limit=nonsense" })).json().turns.length, 3);
+  assert.deepEqual(all.map((turn: any) => [turn.tier, turn.intent]), [[1, "tool:stop_work:ws_run"], [2, "agent"]]);
+  assert.equal((await app.inject({ method: "GET", url: "/api/voice/turns?limit=nonsense" })).json().turns.length, 2);
 });
 
 test("a voice turn runs on an account that works: the default, then one whose credential was not refused, then another harness", async (t) => {

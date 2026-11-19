@@ -4,6 +4,8 @@
 //!
 //! The machine decides; this only carries out its actions and reports back
 //! what the microphone, the models, the control plane and the speaker did.
+//! A command is answered here, from what the app already holds, whenever
+//! `autopilot_shared::voice::command` can; only the rest is sent.
 
 use crate::shell::status_bar::VoiceSegment;
 use autopilot_kit::screen;
@@ -13,9 +15,10 @@ use autopilot_shared::present::short;
 use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::voice::models::{self, manifest, Http};
 use autopilot_shared::voice::settings::{Command, Snapshot};
+use autopilot_shared::voice::command::{self, Local, Scene};
 use autopilot_shared::voice::{
     self as rules, Action, Origin, Remedy, State, SttEngine, Unavailable, Voice, VoiceEvent,
-    VoiceSettings, VoiceTarget, VoiceView,
+    VoiceSettings, VoiceTarget, VoiceVia,
 };
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{clamped, hint_text, popover, Banner, Button, ChoiceBuilder, Segmented};
@@ -72,8 +75,10 @@ pub struct VoiceService {
     clock: Instant,
     signals: UnboundedSender<Signal>,
     open: bool,
-    /// What the window is showing, sent with each command; the host keeps it current.
-    view: Option<VoiceView>,
+    /// What the app holds that a command can be answered from; the host keeps it current.
+    scene: Scene,
+    /// A command answered here, and how long that took, until the machine's other actions for it are done.
+    answered: Option<(Local, u64)>,
 }
 
 impl VoiceService {
@@ -114,7 +119,8 @@ impl VoiceService {
             clock: Instant::now(),
             signals,
             open: false,
-            view: None,
+            scene: Scene::default(),
+            answered: None,
         };
         if service.settings.enabled {
             let actions = service.machine.restore(service.models_ready());
@@ -161,6 +167,15 @@ impl VoiceService {
         for action in actions {
             self.act(action, cx);
         }
+        // After the loop: the reply stops the capture the machine started alongside the command.
+        if let Some((local, ms)) = self.answered.take() {
+            if let Some(target) = local.target {
+                cx.emit(ServiceEvent::Navigate(Box::new(target)));
+            }
+            let via = VoiceVia { tier: 0, ms, ..VoiceVia::default() };
+            let actions = self.machine.reply(&local.say, Some(via), self.now());
+            return self.perform(actions, cx);
+        }
         let before = (self.snapshot.state.clone(), self.snapshot.settings.clone());
         self.refresh_snapshot();
         if before != (self.snapshot.state.clone(), self.snapshot.settings.clone()) {
@@ -190,7 +205,16 @@ impl VoiceService {
             }
             Action::Transcribe { id } => self.transcribe(id, cx),
             Action::Send { text, about } => {
-                let view = self.view.clone();
+                // A system question's answer is about something only the server can act on.
+                if about.is_none() {
+                    let started = Instant::now();
+                    self.scene.last_reply_asked = self.machine.reply.as_deref().is_some_and(|reply| reply.contains('?'));
+                    if let Some(local) = command::answer(&self.scene, &text) {
+                        self.answered = Some((local, started.elapsed().as_millis() as u64));
+                        return;
+                    }
+                }
+                let view = self.scene.view.clone();
                 screen::fetch(
                     &self.client,
                     cx,
@@ -513,8 +537,8 @@ impl VoiceService {
         self.perform(actions, cx);
     }
 
-    pub fn set_view(&mut self, view: VoiceView) {
-        self.view = Some(view);
+    pub fn set_scene(&mut self, scene: Scene) {
+        self.scene = scene;
     }
 
     pub fn segment(&self) -> VoiceSegment {

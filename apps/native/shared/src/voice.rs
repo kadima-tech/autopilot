@@ -12,6 +12,7 @@
 //!                     └── 15 s quiet ───┘  └──── 15 s follow-up ──┴──── spoken ──────┘
 //! ```
 
+pub mod command;
 pub mod models;
 pub mod say;
 pub mod settings;

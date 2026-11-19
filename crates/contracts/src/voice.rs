@@ -228,6 +228,56 @@ pub struct VoiceVia {
     pub threshold: Option<f64>,
 }
 
+/// Words that carry no meaning in a command ("Okay, open the board please" is "open the board").
+pub const VOICE_FILLER: &[&str] = &["please", "okay", "ok", "um", "uh", "well", "hey", "autopilot", "thanks"];
+
+/// What people call a view when its title is not the word they use, by the view's layout id.
+pub const VOICE_VIEW_SYNONYMS: &[(&str, &[&str])] = &[
+    ("engineering", &["work", "workstreams"]),
+    ("planning", &["plan", "pm", "project manager"]),
+    ("design", &["designs"]),
+    ("projects", &["project list", "portfolio"]),
+];
+
+/// What voice says in the same words whether the app or the server answers, with `{…}` for what the speaker fills
+/// in. A target's sentence names it; "Showing …" is that sentence with its first letter lowered. `view` and `tab`
+/// are said as they are.
+pub const VOICE_SENTENCES: &[(&str, &str)] = &[
+    ("project", "The project {project}."),
+    ("board", "The board of {project}."),
+    ("notes", "The notes of {project}."),
+    ("head-of-product", "The Head of Product."),
+    ("settings", "The settings."),
+    ("settings-section", "The {section} settings."),
+    ("task", "The ticket {ticket} in {project}, status {status}."),
+    ("view", "Opening {screen}."),
+    ("tab", "Opening {tab} in {screen}."),
+    ("attention", "Workstream \"{workstream}\" in {project} needs you ({kind}): {detail}"),
+    ("pending-none", "Nothing is waiting on you."),
+    ("pending-one", "One thing is waiting on you."),
+    ("pending-many", "{count} things are waiting on you."),
+    ("pending-more", "And {count} more."),
+];
+
+/// How many waiting items are said one by one before "and N more".
+pub const VOICE_PENDING_SPOKEN: usize = 3;
+
+/// `VOICE_SENTENCES[kind]` with its `{…}` filled in; a name without a value is dropped.
+pub fn voice_sentence(kind: &str, values: &[(&str, &str)]) -> String {
+    let template = VOICE_SENTENCES.iter().find(|(known, _)| *known == kind).map_or("", |(_, sentence)| sentence);
+    let mut said = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        said.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find('}') else { break };
+        let name = &rest[open + 1..open + close];
+        said.push_str(values.iter().find(|(known, _)| *known == name).map_or("", |(_, value)| value));
+        rest = &rest[open + close + 1..];
+    }
+    said.push_str(rest);
+    said
+}
+
 impl VoiceVia {
     /// Why the message reached the agent, when the server said.
     pub fn route(&self) -> Option<VoiceRoute> {
@@ -298,6 +348,15 @@ mod tests {
         }
         let via: VoiceVia = serde_json::from_value(json!({ "tier": 1, "ms": 412 })).unwrap();
         assert_eq!((via.tier, via.ms, via.route()), (1, 412, None));
+    }
+
+    #[test]
+    fn a_target_sentence_is_filled_in_by_name() {
+        assert_eq!(voice_sentence("board", &[("project", "Atlas")]), "The board of Atlas.");
+        assert_eq!(voice_sentence("tab", &[("tab", "Board"), ("screen", "Planning")]), "Opening Board in Planning.");
+        assert_eq!(voice_sentence("settings", &[]), "The settings.");
+        assert_eq!(voice_sentence("pending-many", &[("count", "5")]), "5 things are waiting on you.");
+        assert_eq!(voice_sentence("calendar", &[]), "");
     }
 
     #[test]

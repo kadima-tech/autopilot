@@ -347,8 +347,12 @@ constants! {
     "TOOL_SCOPE_KINDS" => tools::TOOL_SCOPE_KINDS,
     "VAULT_KEY_BYTES" => harness_credentials::VAULT_KEY_BYTES,
     "VOICE_CHAT_ID" => voice::VOICE_CHAT_ID,
+    "VOICE_FILLER" => voice::VOICE_FILLER,
     "VOICE_ROUTE_REASONS" => voice::VOICE_ROUTE_REASONS,
     "VOICE_RULES" => prompt_parts::voice_rules(),
+    "VOICE_PENDING_SPOKEN" => voice::VOICE_PENDING_SPOKEN,
+    "VOICE_SENTENCES" => voice::VOICE_SENTENCES.iter().copied().collect::<indexmap::IndexMap<_, _>>(),
+    "VOICE_VIEW_SYNONYMS" => voice::VOICE_VIEW_SYNONYMS.iter().copied().collect::<indexmap::IndexMap<_, _>>(),
     "VOICE_TARGET_REQUIRED" => voice::VoiceTargetKind::ALL
         .iter()
         .map(|kind| (kind.as_str(), kind.required()))

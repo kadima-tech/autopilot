@@ -395,8 +395,7 @@ client contract is `docs/voice.md`.
   fields, for debugging.
 - **Tiers** (`VoiceService.answer`, called from `SupervisorService.enqueue`
   once the engine has checked the request key and the one-active-turn rule).
-  Tier 0 (`voice-fast.ts`: `voiceConfirmationReply`, `isVoiceAcknowledgement`,
-  `VOICE_COMMANDS`) and
+  Tier 0 (`voice-fast.ts`: `voiceConfirmationReply`) and
   tier 1 (`voiceOptions`, then `chooseVoiceIntentWithJev` in
   `jev-routing.ts`) choose a `VoiceAction`; `VoiceService.perform` carries it
   out through the tool handlers below on a draft turn, and `record` writes
@@ -410,11 +409,21 @@ client contract is `docs/voice.md`.
   agent's turn (`tier: 2`, `escalated`, `jev`, `hint`, `timings.fast`) and
   `SupervisorAgent.enqueue` queues it, writing `voice.route` (`voiceRoute`
   of that data: why the fast tiers passed) between `user.message` and
-  `turn.status`. An acknowledgement (`VOICE_ACKNOWLEDGEMENTS`) is a tier 0
-  turn whose final message is empty, unless the newest reply was a question.
-  Views and tabs are opened by name through `voiceScreenNamed`, over
-  `voiceScreens` (contracts): the layout in effect, so nothing lists the
-  views a second time; `VOICE_VIEW_SYNONYMS` adds the few spoken names.
+  `turn.status`.
+- **The app answers first.** The exact commands never reach the server: the
+  native app matches what it heard against its own table
+  (`apps/native/shared/src/voice/command.rs`: an acknowledgement, what is
+  waiting, a view, tab, board, notes, project or setting by name, a ticket by
+  its tracker identifier) over a `Scene` the host keeps current
+  (`AppWindow::voice_scene`: the view on show, the projects, the tickets, the
+  layout's views through `voiceScreens`, and the workstream attention). On a
+  match `VoiceService` navigates, feeds the machine a tier 0 reply and sends
+  nothing; nothing of it is recorded. Only an unmatched command, a system
+  notice and the answer to one are posted. The server therefore keeps no
+  command table: its tier 0 is the yes or no to a confirmation, which needs
+  the key it issued. `VOICE_SENTENCES`, `VOICE_VIEW_SYNONYMS` and
+  `VOICE_FILLER` (contracts, mirrored in Rust) hold the wording and word
+  lists both sides use, so the app and Jev's answers say the same sentence.
   Client contract and the phrase table: `docs/voice.md`.
 - **Jev** (`jev-routing.ts`). `askJev` is the one transport: the request, the
   time budget, the envelope and the failure codes. `chooseModelWithJev` and
