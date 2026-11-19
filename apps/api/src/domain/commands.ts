@@ -41,7 +41,7 @@ import {
   type ReportedRunUsage,
   type RepositoryInput,
 } from "@autopilot/contracts";
-import { PERMISSION_WORKER_EXECUTE, repositoryNameFromRemote, unapprovedPermissions } from "@autopilot/contracts";
+import { PERMISSION_WORKER_EXECUTE, repositoryNameFromRemote, unapprovedPermissions, type SealedBoxEnvelope } from "@autopilot/contracts";
 import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/command-payload";
 import type { Db } from "../db";
 import { toIso } from "../db";
@@ -122,7 +122,15 @@ import {
   type JevDeps,
 } from "./jev-routing";
 import { validateModelChoice } from "./model-selection";
-import { forgeReport, type WorkspaceReport } from "./forge-workspace";
+import {
+  branchNotOnForgeMessage,
+  forgeReport,
+  unpushedAfterRun,
+  unpushedDiscardedMessage,
+  type UnpushedWork,
+  type WorkspaceReport,
+} from "./forge-workspace";
+import { ForgeRefNotFoundError } from "./providers/types";
 import { decideIntegration } from "./integration";
 import {
   advanceProjectTaskForDelivery,
@@ -529,6 +537,8 @@ export class CommandService {
           return await this.setArchived(input.payload.workstreamId, true, actorId);
         case "workstream.unarchive":
           return await this.setArchived(input.payload.workstreamId, false, actorId);
+        case "workstream.unpushed.discard":
+          return await this.discardUnpushed(input.payload.workstreamId, actorId);
         case "workstream.openChange":
           return await this.openChange(input.payload, actorId);
         case "project.create":
@@ -964,6 +974,72 @@ export class CommandService {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
+  }
+
+  /**
+   * The forge git credential of a live run's own repository, as it is now,
+   * sealed to the key of the runtime that holds the lease. The run token is
+   * the authority: it names no repository, so it reaches only its own.
+   */
+  async forgeAccessForRun(rawToken: string | undefined): Promise<{ ok: true; access: SealedBoxEnvelope } | { ok: false; error: string }> {
+    const active = await this.activeRunForToken(rawToken, "This run already finished; its token no longer renews a forge credential");
+    if (!active.ok) return active;
+    const repo = active.ws.repo_id ? await this.db.one<Row>(`select remote_url from repos where id = $1`, [active.ws.repo_id]) : null;
+    const url = typeof repo?.remote_url === "string" ? repo.remote_url.trim() : "";
+    if (!url) return { ok: false, error: "This run's workstream has no repository on a forge" };
+    const runtime = await this.db.one<Row>(`select public_key from runtimes where id = $1`, [active.lease.runtime_id]);
+    const access = await sealedForgeAccess(url, runtime?.public_key ? String(runtime.public_key) : null);
+    if (!access) {
+      const provider = await providerForRemote(url);
+      return { ok: false, error: `The control plane has no ${provider.label} credential it can hand this computer. Reconnect ${provider.label}, then retry.` };
+    }
+    return { ok: true, access };
+  }
+
+  /** Who holds a workstream's unpushed commits, or null. */
+  private unpushedWork(ws: Row): UnpushedWork | null {
+    return ws.unpushed_runtime_id && ws.unpushed_sha ? { runtimeId: String(ws.unpushed_runtime_id), sha: String(ws.unpushed_sha) } : null;
+  }
+
+  private async runtimeName(runtimeId: string): Promise<string> {
+    const runtime = await this.db.one<Row>(`select name from runtimes where id = $1`, [runtimeId]);
+    return String(runtime?.name ?? runtimeId);
+  }
+
+  /** Record who holds the workstream's unpushed commits after a run ended, and say so when that changed. */
+  private async recordUnpushedWork(ws: Row, next: UnpushedWork | null): Promise<void> {
+    const current = this.unpushedWork(ws);
+    if (current?.runtimeId === next?.runtimeId && current?.sha === next?.sha) return;
+    await this.db.rows(`update workstreams set unpushed_runtime_id = $2, unpushed_sha = $3 where id = $1`, [
+      ws.id,
+      next?.runtimeId ?? null,
+      next?.sha ?? null,
+    ]);
+    const event: EventInput = next
+      ? { type: "workstream.unpushed.held", payload: { runtimeId: next.runtimeId, runtimeName: await this.runtimeName(next.runtimeId), sha: next.sha } }
+      : { type: "workstream.unpushed.cleared", payload: { reason: "pushed", runtimeName: await this.runtimeName(current!.runtimeId), sha: current!.sha } };
+    await this.store.append(ws.id, [event], "worker");
+  }
+
+  /**
+   * Give up the commits one computer holds unpushed. Nothing expires them:
+   * only this, or that computer pushing them, lets the workstream run elsewhere.
+   */
+  private async discardUnpushed(workstreamId: string, actorId: string): Promise<CommandResult> {
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+    const held = this.unpushedWork(ws);
+    if (!held) return { ok: false, error: "No computer holds unpushed commits of this workstream" };
+    const runtimeName = await this.runtimeName(held.runtimeId);
+    await this.db.rows(`update workstreams set unpushed_runtime_id = null, unpushed_sha = null where id = $1`, [workstreamId]);
+    await this.db.rows(`update runs set waiting = null where workstream_id = $1 and status = 'queued'`, [workstreamId]);
+    await this.store.append(
+      workstreamId,
+      [{ type: "workstream.unpushed.cleared", payload: { reason: "discarded", runtimeName, sha: held.sha } }],
+      actorId,
+    );
+    this.hub?.wake();
+    return { ok: true, result: { workstreamId, runtimeName, sha: held.sha, message: unpushedDiscardedMessage(runtimeName, held.sha) } };
   }
 
   /** The active lease, run and workstream a run-scoped tool token belongs to. */
@@ -3017,6 +3093,10 @@ export class CommandService {
         };
       }
     } catch (err) {
+      if (forgeMode && err instanceof ForgeRefNotFoundError) {
+        const held = this.unpushedWork(ws);
+        return { ok: false, error: branchNotOnForgeMessage(provider.label, held ? await this.runtimeName(held.runtimeId) : null) };
+      }
       const detail = err instanceof Error ? err.message : String(err);
       return { ok: false, error: `Could not verify ${ws.branch} against the latest ${baseBranch}: ${detail}` };
     }
@@ -5955,6 +6035,15 @@ export class CommandService {
     // The worker pushed a forge workspace's branch itself and measured it; nothing below reads a repository for one.
     const forge = ws?.workspace_mode === "forge" ? forgeReport(reported) : null;
     if (forge?.headSha) await this.db.rows(`update workstreams set head_sha = $2 where id = $1`, [ws!.id, forge.headSha]);
+    if (ws) {
+      const next = unpushedAfterRun(this.unpushedWork(ws), {
+        runtimeId: run.runtime_id ? String(run.runtime_id) : null,
+        status,
+        headSha: reported?.headSha?.trim() || null,
+        unpushedHead: reported?.unpushedHead?.trim() || null,
+      });
+      await this.recordUnpushedWork(ws, next);
+    }
 
     // Consumption is recorded with the terminal state. Every field is
     // independent: a harness can report tokens but no price, and a harness that

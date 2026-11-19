@@ -149,6 +149,9 @@ pub struct LeaseComplete {
     /// Forge workspace, conflict-fix run: whether the base merges cleanly; null when git could not tell.
     #[contract(optional)]
     pub merges_cleanly: Option<Option<bool>>,
+    /// Git transport: the worktree's head when it holds commits that did not reach the remote.
+    #[contract(optional)]
+    pub unpushed_head: Option<String>,
     #[contract(optional)]
     pub usage: Option<ReportedRunUsage>,
 }

@@ -80,41 +80,45 @@ impl Redactor {
     }
 }
 
-/// Whether a harness failure looks like it refused the credential. Narrow on
-/// purpose: a generic "permission denied" is usually the sandbox.
-pub fn looks_like_credential_rejection(message: &str) -> bool {
-    const NEEDLES: [&str; 23] = [
-        "401",
-        "403",
-        "unauthorized",
+/// Whether a harness CLI's own failure says it refused its credential.
+///
+/// Each phrase is one a harness or its vendor's API prints for a bad key or
+/// sign-in. Bare status codes and words like "sign-in" are left out: they
+/// also appear in tool output and in what an agent writes.
+pub fn looks_like_credential_rejection(detail: &str) -> bool {
+    const SAID: [&str; 21] = [
         "invalid api key",
         "incorrect api key",
         "invalid_api_key",
-        "authentication failed",
-        "authentication error",
-        "authentication_error",
-        "auth failed",
-        "not logged in",
-        "login required",
-        "sign in to",
-        "sign-in",
-        "token expired",
-        "expired token",
-        "oauth token",
         "invalid x-api-key",
-        "no api key",
-        "missing api key",
         "api key is invalid",
+        "missing api key",
+        "no api key",
+        "authentication_error",
+        "invalid bearer token",
+        "oauth token has expired",
+        "oauth token has been revoked",
+        "oauth token is invalid",
+        "please run /login",
+        "not logged in",
+        "api error: 401",
+        "401 unauthorized",
+        "token_expired",
+        "token has expired",
+        "refresh token was already used",
         "invalid_grant",
         "credit balance is too low",
     ];
-    let text = message.to_lowercase();
-    NEEDLES.iter().any(|needle| text.contains(needle))
+    let text = detail.to_lowercase();
+    SAID.iter().any(|said| text.contains(said))
 }
 
-/// The one actionable failure for a refused credential.
-pub fn credential_rejected_message(harness: &str, env_var: &str) -> String {
-    format!("credential rejected: {harness} refused {env_var}. Rotate it in Settings.")
+/// The one actionable failure for a refused credential, with the harness's
+/// own first line so the reason is never a guess.
+pub fn credential_rejected_message(harness: &str, env_var: &str, detail: &str) -> String {
+    let said = detail.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("nothing");
+    let said = autopilot_contracts::js::truncate(said, 240);
+    format!("credential rejected: {harness} refused {env_var}. Rotate it in Settings. ({harness} said: {said})")
 }
 
 #[cfg(test)]
@@ -154,8 +158,32 @@ mod tests {
     }
 
     #[test]
-    fn only_auth_wording_reads_as_a_rejected_credential() {
-        assert!(looks_like_credential_rejection("HTTP 401 Unauthorized"));
-        assert!(!looks_like_credential_rejection("permission denied: /tmp"));
+    fn only_a_harness_auth_failure_reads_as_a_rejected_credential() {
+        for said in [
+            "Invalid API key · Please run /login",
+            r#"API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#,
+            "OAuth token has expired. Please run /login",
+            "unexpected status 401 Unauthorized: Incorrect API key provided",
+            "Credit balance is too low",
+        ] {
+            assert!(looks_like_credential_rejection(said), "{said}");
+        }
+        for said in [
+            "permission denied: /tmp",
+            "remote: Invalid username or token. Password authentication is not supported for Git operations. fatal: Authentication failed for 'https://github.com/o/r.git'",
+            "The endpoint answers 401 until the sign-in page sets a cookie",
+            "HTTP 403 from the registry; sign in to npm",
+            "error_max_turns",
+        ] {
+            assert!(!looks_like_credential_rejection(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_rejected_credential_keeps_what_the_harness_said() {
+        assert_eq!(
+            credential_rejected_message("claude", "CLAUDE_CODE_OAUTH_TOKEN", "\nInvalid API key · Please run /login\nmore"),
+            "credential rejected: claude refused CLAUDE_CODE_OAUTH_TOKEN. Rotate it in Settings. (claude said: Invalid API key · Please run /login)"
+        );
     }
 }

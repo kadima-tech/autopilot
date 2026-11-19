@@ -47,7 +47,7 @@ import { registerRoutingRoutes } from "./routing-routes";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
-import { comparisonDiff, forgeTerminalMessage } from "./domain/forge-workspace";
+import { comparisonDiff, FORGE_ACCESS_PATH, forgeTerminalMessage } from "./domain/forge-workspace";
 import { detectProviders, providerForRemote, repositoryOwners } from "./domain/providers";
 import { RepositoryCi } from "./domain/repository-ci";
 import { getProjectVault } from "./domain/project-vault";
@@ -1283,6 +1283,19 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     });
     return reply.code(toolResultStatus(result)).send(result);
   };
+
+  /**
+   * A worker renews the forge git credential of its lease's repository. A
+   * forge token can expire while the agent works, so the one sealed into the
+   * lease may be dead by the time the worker pushes. The answer is sealed to
+   * the leased runtime's key and is never logged.
+   */
+  app.post(FORGE_ACCESS_PATH, async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.forgeAccessForRun(runToken(req.headers as Record<string, unknown>, body));
+    if (!result.ok) return reply.code(/token/i.test(result.error) ? 401 : 409).send(result);
+    return result;
+  });
 
   /** `autopilot discovery record`: the engineering agent's discovery result, written to the ticket. */
   app.post("/api/agent/tools/discovery", async (req, reply) => {

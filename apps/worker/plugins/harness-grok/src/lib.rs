@@ -19,7 +19,7 @@ use autopilot_worker_kit::models::{
 };
 use autopilot_worker_kit::paths::home_dir;
 use autopilot_worker_kit::profile::apply_profile;
-use autopilot_worker_kit::run::{cache_home, credential_env, extra_args, fail_message, harness_model, list_setting, run_harness, subscription_billing, vault_credential, HarnessRun};
+use autopilot_worker_kit::run::{cache_home, credential_env, extra_args, harness_exit, harness_model, list_setting, run_harness, subscription_billing, vault_credential, HarnessRun};
 use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::{AdapterContext, AdapterResult, WorkerHarness, WorkerPlugin};
 use serde_json::{json, Value};
@@ -181,7 +181,7 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     )
     .await?;
     if result.code != 0 {
-        anyhow::bail!(fail_message(&result, "grok", &stream.last_error));
+        return Err(harness_exit(&result, "grok", &stream.last_error));
     }
     finalize_run(ctx, &stream.last_text, stream.tools.count, "Grok finished without file changes.").await
 }

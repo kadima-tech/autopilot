@@ -314,6 +314,7 @@ test("only a runtime that advertises forge workspaces is leased a branch that li
     diffStat: { files: 1, additions: 2, deletions: 0 },
     changedPaths: ["a.txt"],
     mergesCleanly: undefined,
+    unpushedHead: undefined,
   });
 
   // In flight from before: its branch is only in the mirror, and no connected runtime works from there.

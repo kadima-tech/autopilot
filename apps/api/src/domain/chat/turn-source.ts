@@ -32,6 +32,8 @@ export interface LeaseCompleteMessage extends LeaseFence {
   diffStat?: WorkspaceDiffStat;
   changedPaths?: string[];
   mergesCleanly?: boolean | null;
+  /** The worker's local head when it holds commits that did not reach the remote. */
+  unpushedHead?: string;
   /** What the harness reported it consumed. */
   usage?: ReportedRunUsage;
 }

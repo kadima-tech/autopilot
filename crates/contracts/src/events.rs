@@ -481,6 +481,30 @@ pub struct WorkstreamArchiveChange {
     pub reason: Option<String>,
 }
 
+/// Commits that did not reach the remote exist only in this runtime's checkout.
+#[contract]
+pub struct WorkstreamUnpushedHeld {
+    #[contract(id)]
+    pub runtime_id: String,
+    pub runtime_name: String,
+    pub sha: String,
+}
+
+#[contract]
+pub enum UnpushedCleared {
+    Pushed,
+    Discarded,
+}
+
+#[contract]
+pub struct WorkstreamUnpushedCleared {
+    pub reason: UnpushedCleared,
+    #[contract(default)]
+    pub runtime_name: String,
+    #[contract(default)]
+    pub sha: String,
+}
+
 #[contract]
 pub struct ChangeRequested {
     #[contract(id)]
@@ -560,6 +584,8 @@ payloads! {
         "workstream.integrated" => WorkstreamIntegrated(WorkstreamIntegrated),
         "workstream.archived" => WorkstreamArchived(WorkstreamArchiveChange),
         "workstream.unarchived" => WorkstreamUnarchived(WorkstreamArchiveChange),
+        "workstream.unpushed.held" => WorkstreamUnpushedHeld(WorkstreamUnpushedHeld),
+        "workstream.unpushed.cleared" => WorkstreamUnpushedCleared(WorkstreamUnpushedCleared),
         "change.requested" => ChangeRequested(ChangeRequested),
         "change.opened" => ChangeOpened(ChangeOpened),
         "change.ready" => ChangeReady(ChangeReady),

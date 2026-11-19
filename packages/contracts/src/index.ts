@@ -354,7 +354,7 @@ export const RunStatus = z.enum([
 export type RunStatus = z.infer<typeof RunStatus>;
 
 export const Severity = z.enum(["urgent", "normal", "low"]);
-export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", "merge"]);
+export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", "merge", "discard"]);
 
 /* ------------------------------------------------------------------ */
 /* Attachments                                                         */
@@ -798,6 +798,21 @@ export const EventPayloads = {
   "workstream.unarchived": z.object({
     reason: z.string().optional(),
   }),
+  /**
+   * A run ended with commits that did not reach the remote: they exist only
+   * in the named runtime's checkout, so the workstream's runs go to it alone.
+   */
+  "workstream.unpushed.held": z.object({
+    runtimeId: Id,
+    runtimeName: z.string(),
+    sha: z.string(),
+  }),
+  /** The held commits were pushed, or the user gave them up. */
+  "workstream.unpushed.cleared": z.object({
+    reason: z.enum(["pushed", "discarded"]),
+    runtimeName: z.string().default(""),
+    sha: z.string().default(""),
+  }),
   "change.requested": z.object({
     runId: Id,
     title: z.string(),
@@ -1097,6 +1112,8 @@ export const CommandPayloads = {
   "workstream.fixConflicts": z.object({ workstreamId: Id }),
   "workstream.archive": z.object({ workstreamId: Id }),
   "workstream.unarchive": z.object({ workstreamId: Id }),
+  /** Give up the commits one computer holds unpushed, so the next run may start elsewhere from what the remote has. */
+  "workstream.unpushed.discard": z.object({ workstreamId: Id }),
   "workstream.openChange": z.object({
     workstreamId: Id,
     provider: z.string().optional(),
@@ -1924,7 +1941,7 @@ export interface AttentionItem {
   severity: "urgent" | "normal" | "low";
   title: string;
   detail: string;
-  action: "approve" | "answer" | "inspect" | "retry" | "merge";
+  action: "approve" | "answer" | "inspect" | "retry" | "merge" | "discard";
   approvalId?: string;
   /**
    * The approval's own action (`tool` when a harness asks before a tool call)
@@ -3741,6 +3758,12 @@ export type WorkerLeaseMessageV2 =
       changedPaths?: string[];
       /** Forge workspace, conflict-fix run: whether the latest base merges into the head without a conflict; null when git could not tell. */
       mergesCleanly?: boolean | null;
+      /**
+       * Git transport: the worktree's head when it holds commits that did not
+       * reach the remote (the push failed or was skipped). They exist only on
+       * this runtime, which keeps them for the workstream's next run.
+       */
+      unpushedHead?: string;
       /** What the harness reported it consumed; absent when the protocol predates tracking. */
       usage?: ReportedRunUsage;
     };

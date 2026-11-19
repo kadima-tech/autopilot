@@ -47,6 +47,61 @@ export function decideWorkspaceClaim(input: WorkspaceClaimInput): { mode: Worksp
   return eligible ? { skip: "mirror" } : { mode: "mirror" };
 }
 
+/** Where a worker asks, with its lease's run token, for its repository's forge credential as it is now. */
+export const FORGE_ACCESS_PATH = "/api/agent/tools/forge-access";
+
+/** Commits of a workstream that did not reach the remote: they exist only in one runtime's checkout. */
+export interface UnpushedWork {
+  runtimeId: string;
+  sha: string;
+}
+
+/**
+ * Whether a runtime may take a run of a workstream. While one runtime holds
+ * the workstream's unpushed commits, only that runtime may: any other would
+ * start from what the remote has and work without them.
+ */
+export function decideUnpushedClaim(holder: string | null, runtimeId: string): "take" | "wait" {
+  return holder === null || holder === runtimeId ? "take" : "wait";
+}
+
+/** Why a queued run waits for the one computer that holds its workstream's unpushed commits. */
+export function unpushedWaitReason(computer: string, online: boolean): string {
+  return online
+    ? `Waiting for ${computer}: it holds this workstream's unpushed commits`
+    : `Waiting for ${computer}, which is offline: it holds this workstream's unpushed commits. Bring it back online, or discard those commits to continue on another computer from what the forge has.`;
+}
+
+/**
+ * Who holds unpushed commits after a run ended. A run that reports a local
+ * head it could not push holds them. They are let go only by the runtime that
+ * held them, once it reports a pushed head or completes with nothing left over.
+ */
+export function unpushedAfterRun(
+  current: UnpushedWork | null,
+  run: { runtimeId: string | null; status: "completed" | "failed" | "cancelled"; headSha: string | null; unpushedHead: string | null },
+): UnpushedWork | null {
+  if (run.unpushedHead && run.runtimeId) return { runtimeId: run.runtimeId, sha: run.unpushedHead };
+  if (!current || run.runtimeId !== current.runtimeId) return current;
+  return run.headSha || run.status === "completed" ? null : current;
+}
+
+/** What the user is told about commits one computer holds unpushed, with the way out when it will not come back. */
+export function unpushedAttentionDetail(computer: string, sha: string): string {
+  return `${computer} holds commits of this workstream that never reached the forge (${sha.slice(0, 7)}). The next run waits for that computer and pushes them. If it will not come back, discard them: the next run then starts on another computer from what the forge has, without that work.`;
+}
+
+/** What discarding did, said back to whoever asked for it. */
+export function unpushedDiscardedMessage(computer: string, sha: string): string {
+  return `Autopilot no longer waits for ${computer}. Its unpushed commits (${sha.slice(0, 7)}) will not be pushed; the next run starts from what the forge has, on any computer. They are not deleted from ${computer}'s checkout.`;
+}
+
+/** Why a change request cannot be opened for a forge workspace whose branch the forge does not have. */
+export function branchNotOnForgeMessage(forgeLabel: string, holder: string | null): string {
+  const where = holder ? ` (its commits are on ${holder})` : "";
+  return `This workstream's branch is not on ${forgeLabel} yet: its last run did not push${where}. Send a message or retry to push it.`;
+}
+
 /** Why a queued run stays queued when no connected runtime can take its workstream's mode. */
 export function workspaceWaitReason(mode: WorkspaceMode): string {
   return mode === "mirror"
@@ -89,6 +144,8 @@ export interface WorkspaceReport {
   diffStat?: WorkspaceDiffStat;
   changedPaths?: string[];
   mergesCleanly?: boolean | null;
+  /** The worker's local head when it holds commits that did not reach the remote. */
+  unpushedHead?: string;
 }
 
 /** A forge workspace's report, with nothing about its shape taken on trust. */

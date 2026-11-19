@@ -14,7 +14,7 @@ use autopilot_worker_kit::homes::session_home;
 use autopilot_worker_kit::json::str_of;
 use autopilot_worker_kit::models::{clean_lines, cli_model_catalog, dedupe, from_id, strip_bullet, ModelProbe};
 use autopilot_worker_kit::profile::apply_profile;
-use autopilot_worker_kit::run::{credential_env, fail_message, run_harness, HarnessRun};
+use autopilot_worker_kit::run::{credential_env, harness_exit, run_harness, HarnessExit, HarnessRun};
 use autopilot_worker_kit::tool_calls::{edit_from_diff, worktree_path, ToolCallRef, ToolCallResult, ToolCalls};
 use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::{AdapterContext, AdapterResult, WorkerHarness, WorkerPlugin};
@@ -125,14 +125,14 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         anyhow::bail!("cancelled by user");
     }
     if result.timeout.is_some() {
-        anyhow::bail!(fail_message(&result, "opencode", ""));
+        return Err(harness_exit(&result, "opencode", ""));
     }
     if result.code != 0 {
         // The CLI reports actionable failures on stdout as error events.
         let lines: Vec<&str> = result.stderr.split('\n').filter(|l| !l.is_empty()).collect();
         let tail = lines[lines.len().saturating_sub(6)..].join("\n");
         let detail = [stream.error.as_str(), tail.as_str(), "no output"].into_iter().find(|text| !text.is_empty()).unwrap_or_default();
-        anyhow::bail!("opencode exited with {}: {detail}", result.code);
+        return Err(HarnessExit { message: format!("opencode exited with {}: {detail}", result.code), detail: detail.to_owned() }.into());
     }
     finalize_run(ctx, &stream.last_text, stream.tools.count, "OpenCode finished without file changes.").await
 }

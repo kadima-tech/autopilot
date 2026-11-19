@@ -396,6 +396,15 @@ impl Command {
         )
     }
 
+    /// Give up the commits one computer holds unpushed, so the next run may start elsewhere.
+    pub fn discard_unpushed(workstream_id: &str) -> Self {
+        Self::new(
+            "workstream.unpushed.discard",
+            json!({ "workstreamId": workstream_id }),
+            "Could not discard the unpushed commits.",
+        )
+    }
+
     pub fn archive(workstream_id: &str, archived: bool) -> Self {
         Self::new(
             if archived {
@@ -719,6 +728,7 @@ mod tests {
             })
         );
         assert_eq!(Command::archive("ws_1", false).kind, "workstream.unarchive");
+        assert_eq!(Command::discard_unpushed("ws_1").kind, "workstream.unpushed.discard");
     }
 
     #[test]

@@ -931,6 +931,14 @@ fn workstream_line(row: &ChatEventRow) -> String {
         "workstream.integrated" => format!("Merged into {}", s(get("branch"))),
         "workstream.archived" => "Archived · hidden from the lists (branch kept)".to_string(),
         "workstream.unarchived" => "Restored to the lists".to_string(),
+        "workstream.unpushed.held" => format!("Unpushed commits are held on {}", s(get("runtimeName"))),
+        "workstream.unpushed.cleared" => {
+            if s(get("reason")) == "discarded" {
+                format!("Unpushed commits on {} were discarded", s(get("runtimeName")))
+            } else {
+                "Unpushed commits were pushed".to_string()
+            }
+        }
         other => other.to_string(),
     }
 }

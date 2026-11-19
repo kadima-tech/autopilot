@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { AttentionItem, StoredEvent } from "@autopilot/contracts";
 import { WorkstreamStatus } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { unpushedAttentionDetail } from "./forge-workspace";
 import { loadWorkstreamView } from "./views";
 
 export interface DerivedAttention {
@@ -112,6 +113,8 @@ export function project(events: StoredEvent[]): Projection {
   // Review state is derived, not stored: a rebuilt projection must recover the
   // pull request it knows about, exactly like status and stats.
   let changeRequest: { provider: string; number: number; url: string } | null = null;
+  // Commits that never reached the remote and live in one computer's checkout.
+  let unpushed: { runtimeName: string; sha: string } | null = null;
 
   const touchRun = (runId: string, taskId: string | null, status: string) => {
     const existing = runs.get(runId);
@@ -242,6 +245,12 @@ export function project(events: StoredEvent[]): Projection {
           importedStats = p.stats as Partial<WorkstreamStats>;
         }
         break;
+      case "workstream.unpushed.held":
+        unpushed = { runtimeName: String(p.runtimeName ?? "another computer"), sha: String(p.sha ?? "") };
+        break;
+      case "workstream.unpushed.cleared":
+        unpushed = null;
+        break;
       case "workstream.archived":
         archived = true;
         archivedChanged = true;
@@ -316,14 +325,31 @@ export function project(events: StoredEvent[]): Projection {
     });
   }
 
+  const list = [...runs.values()];
+  const some = (s: string) => list.some((r) => r.status === s);
+
+  // While a run works, that computer is already bringing the commits along.
+  const heldElsewhere: DerivedAttention[] =
+    unpushed && !some("running") && !some("leased")
+      ? [
+          {
+            dedupeKey: `unpushed:${unpushed.sha}`,
+            kind: "failure",
+            severity: "normal",
+            title: `Unpushed commits on ${unpushed.runtimeName}`,
+            detail: unpushedAttentionDetail(unpushed.runtimeName, unpushed.sha),
+            action: "discard",
+          },
+        ]
+      : [];
+
   const attentions: DerivedAttention[] = [
     ...[...approvals.values()].filter((a) => !resolved.has(a.dedupeKey)),
     ...failures,
+    ...heldElsewhere,
     ...[...discoveries.values()].filter((a) => !resolved.has(a.dedupeKey)),
   ];
 
-  const list = [...runs.values()];
-  const some = (s: string) => list.some((r) => r.status === s);
   // A pause only holds the workstream while nothing ran after it: a later run
   // took the work over, whether or not the log says the pause was superseded.
   const waitingOnPause = list.at(-1)?.status === "paused";

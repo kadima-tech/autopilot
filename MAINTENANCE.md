@@ -2,6 +2,13 @@
 
 ## Maintenance Log
 
+### 2026-11-19 — A failed push no longer loses work or blames the harness sign-in
+
+- **Why:** on a `forge` workstream a run's push failed with an expired GitHub token. The run was reported as `credential rejected: claude refused CLAUDE_CODE_OAUTH_TOKEN`, the next run reset the branch to the base and dropped the commit, and the follow-up was leased to another computer that could not see it.
+- **Changed:** only the harness CLI's own exit can be read as a rejected harness credential, and the message keeps what the harness said. The worker renews the forge credential from the control plane (`POST /api/agent/tools/forge-access`) before a forge command when the one it holds is older than 30 seconds, and once more when the forge refuses it. Commits that did not reach the remote stay on the branch in the worker's checkout and are pushed by the next run; ones that no longer fit are kept under `refs/autopilot/unpushed/`. The workstream is pinned to the runtime that holds them (`workstreams.unpushed_runtime_id`, `unpushed_sha`) until it pushes or the user discards them.
+- **Watch after deploy:** `credential rejected:` lines in the worker log should now end with what the harness said. A workstream stuck on "Waiting for <computer>" is waiting for a computer that holds unpushed commits; `select id, unpushed_runtime_id, unpushed_sha from workstreams where unpushed_runtime_id is not null;` lists them.
+- **By hand, if a pin must go without the app:** send the `workstream.unpushed.discard` command for that workstream. Backup refs on a worker are listed with `git for-each-ref refs/autopilot/unpushed` in `<worker data dir>/repos/<repoId>.git`.
+
 ### 2026-11-18 — Ported the worker to Rust; removed the TypeScript worker
 
 - **Replaced:** `workers/runtime-agent` (TypeScript) with `apps/worker`, the `autopilot-worker` binary. It covers the same ground: the protocol, the runtime identity, the vault, detection, usage, model catalogs, the git transport, the lease runner, the scripted adapter, the installers, OpenShell, and the `autopilot` tool command, which is now the binary itself instead of a generated Node script. `pnpm dev`, `pnpm native` (via `scripts/worker.mjs`), the worker image and CI all build and run it.

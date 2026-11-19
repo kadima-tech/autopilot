@@ -711,6 +711,10 @@ function workstreamLine(row: ChatEventRow): string {
       return "Archived · hidden from the lists (branch kept)";
     case "workstream.unarchived":
       return "Restored to the lists";
+    case "workstream.unpushed.held":
+      return `Unpushed commits are held on ${str(p.runtimeName)}`;
+    case "workstream.unpushed.cleared":
+      return p.reason === "discarded" ? `Unpushed commits on ${str(p.runtimeName)} were discarded` : "Unpushed commits were pushed";
     default:
       return row.type;
   }

@@ -280,6 +280,7 @@ pub enum AttentionAction {
     Inspect,
     Retry,
     Merge,
+    Discard,
 }
 
 /// How a message sent while a turn is running is delivered: `queue` waits for

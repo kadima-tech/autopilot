@@ -17,7 +17,15 @@ import { leaseProjectFiles, localSeedFor } from "../../project-vault";
 import { issueBrokerCapability, resolveBilling } from "../../credential-broker";
 import { newId } from "../../ids";
 import { StaleLeaseError } from "../../lease-fence";
-import { decideWorkspaceClaim, fixedWorkspaceMode, workspaceWaitReason, type WorkspaceMode } from "../../forge-workspace";
+import {
+  decideUnpushedClaim,
+  decideWorkspaceClaim,
+  fixedWorkspaceMode,
+  FORGE_ACCESS_PATH,
+  unpushedWaitReason,
+  workspaceWaitReason,
+  type WorkspaceMode,
+} from "../../forge-workspace";
 import { providerForRemote, remoteHost, sealedForgeAccess } from "../../providers";
 import { pinLeaseTools, resolveLeaseToolGrants } from "../../tools";
 import type { GitGrant } from "../../git-http";
@@ -206,6 +214,7 @@ export class WorkstreamTurnSource implements TurnSource {
       diffStat: msg.diffStat,
       changedPaths: msg.changedPaths,
       mergesCleanly: msg.mergesCleanly,
+      unpushedHead: msg.unpushedHead,
     });
     this.store.bus.emit("message", { kind: "runtime" });
     return { surface: "workstream", id: lease.workstreamId };
@@ -298,7 +307,7 @@ export class WorkstreamTurnSource implements TurnSource {
     // a tree the other is still writing.
     const candidates = await this.db.rows<Row>(
       `select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
-              w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode,
+              w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id,
               w.project_task_id as ws_project_task_id, t.title as task_title,
               t.objective as task_objective, t.risk as task_risk, t.routing as task_routing
          from runs r
@@ -326,6 +335,12 @@ export class WorkstreamTurnSource implements TurnSource {
         // A profile credential only travels to an approved runtime whose vault
         // wrap matches its key. When this runtime cannot open it, leave the run
         // queued for another runtime instead of failing it here.
+        const holder = run.unpushed_runtime_id ? String(run.unpushed_runtime_id) : null;
+        if (decideUnpushedClaim(holder, runtimeId) === "wait") {
+          const computer = await this.db.one<Row>(`select name, status from runtimes where id = $1`, [holder]);
+          await this.noteWaiting(run, unpushedWaitReason(String(computer?.name ?? holder), computer?.status === "online"));
+          continue;
+        }
         const profileId = run.profile_id ? String(run.profile_id) : null;
         const resolved = await leaseCredentialFor(this.db, runtimeId, profileId);
         if (!resolved.ok) continue;
@@ -523,7 +538,7 @@ export class WorkstreamTurnSource implements TurnSource {
     const url = typeof remoteUrl === "string" ? remoteUrl.trim() : "";
     if (!url || !remoteHost(url)) return null;
     const runtime = await this.db.one<Row>(`select public_key from runtimes where id = $1`, [runtimeId]);
-    return { url, access: await sealedForgeAccess(url, runtime?.public_key ? String(runtime.public_key) : null) };
+    return { url, access: await sealedForgeAccess(url, runtime?.public_key ? String(runtime.public_key) : null), refreshUrl: FORGE_ACCESS_PATH };
   }
 
   private async grant(
