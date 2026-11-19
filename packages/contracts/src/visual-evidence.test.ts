@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isVisualPath, parseVisualEvidence, visualEvidenceFor } from "./visual-evidence";
+import { isVisualPath, parseVisualEvidence, screenshotCaption, visualEvidenceFor } from "./visual-evidence";
 
 test("paths that render or style the interface are visual", () => {
   for (const path of [
@@ -10,6 +10,7 @@ test("paths that render or style the interface are visual", () => {
     "public/logo.svg",
     "apps/native/ui/src/theme.rs",
     "apps/native/chat/src/widgets/images.rs",
+    "apps/native/plugins/planning/src/board/card.rs",
     "src/pages/index.astro",
     "templates/email.html",
   ]) {
@@ -74,8 +75,16 @@ test("a non-visual change expects nothing and says so", () => {
   });
 });
 
+test("every native surface path the heuristic can name is visual", () => {
+  assert.equal(isVisualPath("apps/native/plugins/planning/src/board/card.rs"), true);
+  assert.equal(isVisualPath("apps/native/chat/src/widgets/images.rs"), true);
+  assert.equal(isVisualPath("apps/native/engineering/src/host/data.rs"), true);
+  assert.equal(isVisualPath("apps/native/plugins/linear/src/backend.rs"), true);
+  assert.equal(isVisualPath("apps/native/shared/src/pm_report.rs"), false);
+});
+
 test("a screenshot the agent attached counts as visual even when the paths look backend-only", () => {
-  const evidence = visualEvidenceFor({ changedPaths: ["apps/native/plugins/planning/src/board/card.rs"], images: 1 });
+  const evidence = visualEvidenceFor({ changedPaths: ["apps/api/src/domain/commands.ts"], images: 1 });
   assert.equal(evidence.status, "attached");
   assert.deepEqual(evidence.visualPaths, []);
 });
@@ -91,4 +100,16 @@ test("a recorded decision parses back, and junk is rejected", () => {
   assert.deepEqual(parseVisualEvidence(JSON.parse(JSON.stringify(evidence))), evidence);
   assert.equal(parseVisualEvidence({ status: "maybe" }), null);
   assert.equal(parseVisualEvidence(undefined), null);
+});
+
+test("a screenshot caption states its surface, viewport and capture path", () => {
+  assert.equal(
+    screenshotCaption({ surface: "Workstream activity", viewport: "900×1200", path: "own-window capture" }),
+    "Workstream activity · 900×1200 · own-window capture",
+  );
+  assert.equal(
+    screenshotCaption({ caption: "After", surface: " Checkout ", viewport: "", path: "fixture" }),
+    "After · Checkout · fixture",
+  );
+  assert.equal(screenshotCaption({}), "");
 });

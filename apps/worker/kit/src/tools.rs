@@ -442,7 +442,7 @@ async fn publish_image(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
     let Some(file) = args.first().filter(|file| !file.starts_with("--")) else {
         return ToolOutcome::usage("image add needs a file path");
     };
-    let mut caption = String::new();
+    let (mut caption, mut surface, mut viewport) = (String::new(), String::new(), String::new());
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -453,11 +453,26 @@ async fn publish_image(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
                 };
                 i += 1;
             }
+            flag @ ("--surface" | "-s") => {
+                surface = match take_value(args, i, flag) {
+                    Ok(value) => value,
+                    Err(outcome) => return outcome,
+                };
+                i += 1;
+            }
+            flag @ ("--viewport" | "-v") => {
+                viewport = match take_value(args, i, flag) {
+                    Ok(value) => value,
+                    Err(outcome) => return outcome,
+                };
+                i += 1;
+            }
             "--help" | "-h" => return ToolOutcome::usage(""),
             other => return ToolOutcome::usage(&format!("unknown option {other}")),
         }
         i += 1;
     }
+    let caption = autopilot_contracts::visual_evidence::screenshot_caption(&[&caption, &surface, &viewport]);
     let data = match std::fs::read(file) {
         Ok(data) => data,
         Err(err) => return ToolOutcome::fail(format!("could not read {file}: {err}")),

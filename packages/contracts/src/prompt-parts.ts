@@ -97,7 +97,7 @@ If the task changes a user interface, capture a screenshot and publish it so the
 
     autopilot image add /absolute/path/to/screenshot.png --caption "What this shows"
 
-Publish one image per state worth reviewing (before/after, desktop/mobile). It appears in the run activity and on the completed task.
+The caption must state the surface the image shows and the viewport it was captured at. Capture at the viewport you review, and at least 900px wide where the surface is responsive. Publish one image per state worth reviewing (before/after, desktop/mobile). It appears in the run activity and on the completed task.
 
 A change to anything the user can see (UI, layout, rendering, styles, the desktop or native surface) is expected to end with at least one screenshot captured from the running app after your change. Needing a server, seed data, a signed-in session or a window is work to do, not a reason to skip: start what the screen depends on, create the data it shows, capture, and stop what you started. When the real screen is out of reach, render the changed view from a fixture or component example and say that is what the image shows.
 

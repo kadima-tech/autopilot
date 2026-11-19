@@ -13,6 +13,7 @@ import {
   MAX_PROJECT_NOTE_TITLE,
   MAX_RUN_IMAGES,
   MAX_CAPTURE_NOTE,
+  isVisualPath,
   visualEvidenceFor,
   type VisualEvidence,
   AUTO_APPROVE_TOOLS_KEY,
@@ -186,6 +187,8 @@ import {
   type WorkspaceResult,
 } from "./workspace";
 import { keepPlaybookRecords, projectPlaybook, recordPlaybookEntry, verifyCommand } from "./project-playbook";
+import { blankPngReason, pngInfo, pngProblem } from "./png-evidence";
+import { AUTO_CAPTURE_TIMEOUT_MS, automaticCaption, captureFailureNote, capturePlan } from "./run-capture";
 import { projectSlug, slugify } from "./slug";
 import type { EventStore } from "./store";
 import { listProjectViews, loadProjectView, parseImportedSession, projectStageFrom } from "./views";
@@ -284,6 +287,8 @@ interface RuntimeSink {
     command: string;
     workspace?: string;
     route?: string;
+    /** Override the runtime's command timeout, for a bounded run step. */
+    timeoutMs?: number;
   }): Promise<{ ok: boolean; detail: string; output?: string; screenshot?: { name: string; mimeType: string; data: string } }>;
   /** Push a fresh sealed vault copy and credential probes to approved connections. */
   pushVault(): Promise<void>;
@@ -1473,11 +1478,21 @@ export class CommandService {
     let imageUrl: string | null = null;
     let imageError: string | null = null;
     if (result.screenshot && run) {
+      const info = pngInfo(Buffer.from(result.screenshot.data, "base64"));
       const published = await this.publishRunImage(run, {
         name: result.screenshot.name,
         mimeType: result.screenshot.mimeType,
         data: result.screenshot.data,
-        caption: payload.route ? `Screenshot of ${payload.route}` : "Screenshot",
+        caption: info
+          ? automaticCaption({
+              surface: payload.route ? payload.route : "the workstream surface",
+              width: info.width,
+              height: info.height,
+              path: "reviewer capture",
+            })
+          : payload.route
+            ? `Screenshot of ${payload.route}`
+            : "Screenshot",
         source: "verify",
       });
       if (published.ok) imageUrl = String((published.result as Record<string, unknown> | undefined)?.url ?? "") || null;
@@ -1527,6 +1542,12 @@ export class CommandService {
     }
     const attachment = prepared[0];
     if (!attachment) return { ok: false, error: "No image data was provided" };
+
+    // A blank PNG is not evidence. A locked or asleep screen, a window that
+    // never repainted and a placeholder renderer all produce one, so it is
+    // refused with the reason instead of attached and shown as the result.
+    const blank = blankPngReason(Buffer.from(attachment.data, "base64"));
+    if (blank) return { ok: false, error: `The image was not attached: ${blank}` };
 
     // The same bytes published twice in one run are one screenshot: return the
     // first copy rather than attaching a duplicate to the report and task.
@@ -6252,6 +6273,31 @@ export class CommandService {
       ],
     );
 
+    // Capture is a step of the run, not a hope in the prompt: when the change
+    // is visual and the agent did not publish a screenshot, the platform tries
+    // the project's documented capture (and its fixture/render fallback) now,
+    // before the completion event is written. It never blocks the completion
+    // itself: a failed capture is recorded as missing evidence.
+    if (finalStatus === "completed") {
+      try {
+        await this.captureRunScreenshot(run, changedPaths);
+      } catch (err) {
+        const reason = `The capture step failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, MAX_CAPTURE_NOTE);
+        try {
+          await this.store.append(
+            String(run.workstream_id),
+            [
+              { type: "agent.image.missing", payload: { runId: String(run.id), reason } },
+              { type: "run.progress", payload: { runId: String(run.id), message: `No screenshot attached: ${reason}` } },
+            ],
+            "system",
+          );
+        } catch {
+          /* the completion event still has to be written */
+        }
+      }
+    }
+
     // Screenshots published during the turn are the visual output of the task,
     // so the completion event carries them. The bytes already live in the
     // attachments table; this is only the ordered list of references.
@@ -6323,6 +6369,125 @@ export class CommandService {
     // Messages sent while the agent was working become the next turn, so a
     // steering comment is never silently dropped.
     await this.applyQueuedMessages(run);
+  }
+
+  /**
+   * Capture the result of a visual run before its completion event is written.
+   *
+   * The agent may have published its own screenshot. When it did not, the
+   * project's own capture command runs in the run's checkout, then its named
+   * fixture/render fallback if the real window could not repaint. Only an
+   * image with real pixels is attached; every failure names the attempted
+   * path and the real error, and records the missing evidence instead of a
+   * placeholder.
+   */
+  private async captureRunScreenshot(run: Row, changedPaths: string[] | null): Promise<void> {
+    if (!changedPaths || changedPaths.length === 0) return;
+    const visualPaths = changedPaths.filter(isVisualPath);
+    if (visualPaths.length === 0) return;
+
+    const published = await this.db.one<Row>(
+      `select count(*)::int as n from events where run_id = $1 and type = 'agent.image'`,
+      [run.id],
+    );
+    if (Number(published?.n ?? 0) > 0) return;
+
+    const project = await this.db.one<Row>(
+      `select p.configuration from workstreams w join projects p on p.id = w.project_id where w.id = $1`,
+      [run.workstream_id],
+    );
+    const playbook = projectPlaybook(await effectiveConfiguration(this.db, project?.configuration));
+    const plan = capturePlan(playbook, visualPaths);
+    const failures: string[] = [];
+    const workspace = String(run.worktree_path ?? "") || this.repos.homePath(String(run.workstream_id));
+    const progress = (message: string) =>
+      this.store.append(String(run.workstream_id), [{ type: "run.progress", payload: { runId: String(run.id), message } }], "system");
+
+    if (plan.attempts.length > 0) await progress("Capturing the visual result");
+
+    for (const attempt of plan.attempts) {
+      if (!this.hub?.execInWorkspace) {
+        failures.push(`${attempt.label}: no runtime is connected to run it`);
+        continue;
+      }
+      let result: Awaited<ReturnType<NonNullable<RuntimeSink["execInWorkspace"]>>>;
+      try {
+        result = await this.hub.execInWorkspace({
+          runtimeId: run.runtime_id == null ? null : String(run.runtime_id),
+          workstreamId: String(run.workstream_id),
+          action: "capture",
+          command: attempt.command,
+          workspace,
+          ...(plan.route ? { route: plan.route } : {}),
+          timeoutMs: AUTO_CAPTURE_TIMEOUT_MS,
+        });
+      } catch (err) {
+        failures.push(`${attempt.label}: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+      if (!result.ok) {
+        const output = String(result.output ?? "").trim().split("\n").filter(Boolean).slice(-3).join(" ");
+        failures.push(`${attempt.label}: ${[result.detail, output].filter(Boolean).join(" ")}`);
+        continue;
+      }
+      const shot = result.screenshot;
+      if (!shot?.data) {
+        failures.push(`${attempt.label}: finished without writing a PNG`);
+        continue;
+      }
+      const bytes = Buffer.from(shot.data, "base64");
+      const problem = pngProblem(bytes);
+      if (problem) {
+        failures.push(`${attempt.label}: ${problem}`);
+        continue;
+      }
+      const blank = blankPngReason(bytes);
+      if (blank) {
+        failures.push(`${attempt.label}: ${blank}`);
+        continue;
+      }
+      const info = pngInfo(bytes)!;
+      const attached = await this.publishRunImage(run, {
+        name: shot.name || "screenshot.png",
+        mimeType: shot.mimeType || "image/png",
+        data: shot.data,
+        caption: automaticCaption({
+          surface: plan.surface,
+          width: info.width,
+          height: info.height,
+          path: attempt.label,
+        }),
+        source: "run",
+      });
+      if (!attached.ok) {
+        failures.push(`${attempt.label}: could not publish (${attached.error ?? "unknown error"})`);
+        continue;
+      }
+      await progress(`Captured ${plan.surface} at ${info.width}×${info.height} (${attempt.label})`);
+      return;
+    }
+
+    // The agent's own explanation is more specific than the platform's when it
+    // already said why it could not capture. Keep it; never overwrite it with
+    // a generic note.
+    const reported = await this.db.one<Row>(
+      `select payload from events where run_id = $1 and type = 'agent.image.missing' order by seq desc limit 1`,
+      [run.id],
+    );
+    if (reported) return;
+
+    const note = captureFailureNote(
+      failures.map((failure) => failure.replace(/\s+/g, " ").trim().slice(0, 150)),
+      Boolean(playbook.captureFallback),
+    );
+    await this.store.append(
+      String(run.workstream_id),
+      [
+        { type: "agent.image.missing", payload: { runId: String(run.id), reason: note } },
+        { type: "run.progress", payload: { runId: String(run.id), message: `No screenshot attached: ${note}` } },
+      ],
+      "system",
+    );
   }
 
   /**
