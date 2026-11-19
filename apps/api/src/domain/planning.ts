@@ -47,7 +47,12 @@ const object = (v: any) => typeof v === "string" ? JSON.parse(v) : v ?? {};
 const keySchema = z.string().trim().min(1).max(120);
 const CONTEXT_READ_FAILED = "Could not read the project planning context. Retry the read; if it keeps failing, report this to the project owner.";
 /** Keep intentional domain errors; never pass a driver/query message through. */
-const TASK_NOT_IN_PROJECT = "Task does not belong to this project. Use the ticket's id or tracker identifier from the planning context.";
+/**
+ * The tool result for a proposal left for the user. It names where the user
+ * decides, so the agent's reply points there and not at a panel that is gone.
+ */
+const PENDING_APPROVAL_MESSAGE = "Waiting for human approval; no change applied. The user approves or dismisses it on the proposal card in this conversation; tell them to use that card, not a side panel or Decisions tab.";
+const TASK_NOT_IN_PROJECT ="Task does not belong to this project. Use the ticket's id or tracker identifier from the planning context.";
 /** True when two note-id lists cover exactly the same set, in any order. */
 function sameNotes(a: string[], b: string[]): boolean {
   const left = new Set(a);
@@ -1097,7 +1102,7 @@ export class PlanningService {
     const outcome=automatic?await this.applyAction(actionId):null;
     if(!automatic) await this.event(c,t.id,"panel.focus",{panel:"decision",actionId,reason:input.reason});
     this.changed(t.project_id,c.id);
-    return {ok:true,result:{actionId,status:automatic?(outcome?.ok?"applied":"failed"):"pending",outcome,message:automatic?"Action result is in outcome.":"Waiting for human approval; no change applied."}};
+    return {ok:true,result:{actionId,status:automatic?(outcome?.ok?"applied":"failed"):"pending",outcome,message:automatic?"Action result is in outcome.":PENDING_APPROVAL_MESSAGE}};
   }
   /**
    * Ask for one named configuration value.
@@ -1240,7 +1245,7 @@ export class PlanningService {
       }
       if (!automatic) await this.event(c, t.id, "panel.focus", { panel: "decision", actionId, reason: input.reason });
       this.changed(t.project_id, c.id);
-      return { ok: true, result: { actionId, status: automatic ? (outcome?.ok ? "applied" : "failed") : "pending", outcome, message: automatic ? "Action result is in outcome." : "Waiting for human approval; no change applied." } };
+      return { ok: true, result: { actionId, status: automatic ? (outcome?.ok ? "applied" : "failed") : "pending", outcome, message: automatic ? "Action result is in outcome." : PENDING_APPROVAL_MESSAGE } };
     });
   }
   /**
@@ -1398,7 +1403,7 @@ export class PlanningService {
       outcome: outcome ?? stored,
       message:
         status === "pending"
-          ? "Waiting for human approval; no change applied."
+          ? PENDING_APPROVAL_MESSAGE
           : status === "applied"
             ? "The existing autonomy rules applied this proposal and started eligible work."
             : error ?? "The existing autonomy or eligibility rules refused this proposal.",
