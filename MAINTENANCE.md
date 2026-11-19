@@ -2,6 +2,13 @@
 
 ## Maintenance Log
 
+### 2026-11-19 — Image builds on the home runner use a cache registry beside it
+
+- **Why:** with `CI_RUNNER` pointed at the home runners, the smoke job's worker build took 44 minutes. The compile was 1m 19s; the rest was fetching cached layers from GitHub's cache at about 0.3 MB/s (a 507 MB layer took 27 minutes), although the machine's own link measured 10 MB/s.
+- **Changed:** the Images workflow reads the repository variable `BUILD_CACHE_REGISTRY` (`host:port`, plain HTTP). Set, the layer cache is read from and written to that registry; unset, it is GitHub's cache as before. The home runner stack runs a `registry:2` service bound to the Docker bridge only (`172.17.0.1:5000`).
+- **Switching runners:** set the variable together with `CI_RUNNER` when moving to the home runners and delete it when moving back; a runner that cannot reach the registry only loses the cache, the build still runs.
+- **Upkeep:** each publish replaces the cache under the same name, so old layers pile up in the registry's volume until its garbage collection runs.
+
 ### 2026-11-19 — Window capture reads the app's own frame; re-verify on any GPUI upgrade
 
 - **Why:** agents run on Macs whose session is locked and whose display is asleep. There the window server's image of a window (`CGWindowListCreateImage`, `screencapture`) is fully transparent, so every screenshot was blank.
