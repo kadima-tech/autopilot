@@ -801,6 +801,33 @@ create table if not exists leases (
 );
 create index if not exists leases_run_idx on leases (run_id);
 
+-- A durable recovery point for one run. It survives an API restart and a lost
+-- worker, and names the branch and worktree a resumed attempt must keep using.
+-- steps_done/safe_point are updated from the events the worker reports, so
+-- a resumed run continues instead of repeating work.
+create table if not exists run_checkpoints (
+  run_id             text primary key references runs(id) on delete cascade,
+  workstream_id      text not null,
+  branch             text,
+  worktree_path      text,
+  base_sha           text,
+  head_sha           text,
+  steps_done         integer not null default 0,
+  steps_total        integer not null default 0,
+  -- The last event sequence that is known to be durable for this run.
+  safe_event_seq     bigint,
+  -- A short, human-readable description of where the run can continue from.
+  safe_point         text not null default '',
+  resume_session_id  text,
+  interruptions      integer not null default 0,
+  recoveries         integer not null default 0,
+  last_interrupted_at timestamptz,
+  last_resumed_at    timestamptz,
+  -- Set when recovery is exhausted: the run waits for one explicit resume.
+  parked_reason      text,
+  updated_at         timestamptz not null default now()
+);
+
 create table if not exists worktrees (
   id             text primary key,
   workstream_id  text not null,
@@ -1515,6 +1542,14 @@ export const MIGRATIONS: string[] = [
   // is stranded outside every status filter.
   `update workstreams set status = 'running' where status = 'in_progress'`,
   `alter table leases add column if not exists tool_token text`,
+  // A lease belongs to one worker process, not to a runtime id that a restart
+  // preserves. The incarnation lets a reconnecting process adopt only work it
+  // is still running; a new process revokes the previous one's leases.
+  `alter table leases add column if not exists runtime_incarnation text`,
+  // A git-transport lease can be reconstructed after an API restart: the token
+  // and the ref the worker pushes to must survive the process, or its next
+  // fetch/push and the completion integration would fail.
+  `alter table leases add column if not exists git jsonb`,
   // Last provider reading for a linked change request. Mergeability is external
   // state, so it is cached rather than derived from the event log.
   `alter table workstreams add column if not exists pr_status jsonb`,

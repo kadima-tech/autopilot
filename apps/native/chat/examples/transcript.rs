@@ -8,8 +8,8 @@
 //! picker, the autonomy policy and the tool-approval choice.
 //!
 //! `--state` is one of working, silent, queued, waiting, access, completed,
-//! failed, interrupted, unavailable, restoring, empty, loading, error. `access`
-//! pins an environment write approval.
+//! failed, interrupted, recovering, resumed, unavailable, restoring, empty,
+//! loading, error. `access` pins an environment write approval.
 
 use autopilot_chat::ChatView;
 use autopilot_chat::{
@@ -304,6 +304,8 @@ fn model(state: &str) -> ChatViewModel {
         "completed" => ("completed", 0),
         "failed" => ("failed", 0),
         "interrupted" => ("cancelled", 0),
+        "recovering" => ("recovering", 0),
+        "resumed" => ("leased", 0),
         _ => ("running", 12),
     };
     let live = status == "running";
@@ -323,7 +325,7 @@ fn model(state: &str) -> ChatViewModel {
         })),
         ..Default::default()
     };
-    let entries = vec![
+    let mut entries = vec![
         text(
             "u1",
             ChatRole::User,
@@ -338,6 +340,30 @@ fn model(state: &str) -> ChatViewModel {
         ),
         burst,
     ];
+    // The recovery states show the interruption and the resume in the same
+    // transcript, which is the evidence the control plane records.
+    if matches!(state, "recovering" | "resumed") {
+        entries.push(ChatEntry {
+            key: "run-recovery".into(),
+            turn_id: Some(TURN.into()),
+            created_at: ago(1),
+            role: ChatRole::System,
+            kind: ChatEntryKind::Widget,
+            widget: Some(ChatWidgetData {
+                kind: WidgetKind::RunStatus,
+                data: json!({
+                    "status": state,
+                    "reason": if state == "recovering" {
+                        "control plane restarted while this run was in flight"
+                    } else {
+                        "Resumed on the same worker after an interruption; continuing from commit 1a2b3c4d5e6f."
+                    },
+                    "safePoint": "commit 1a2b3c4d5e6f",
+                }),
+            }),
+            ..Default::default()
+        });
+    }
     let turn = ChatTurnState {
         id: TURN.into(),
         status: status.into(),

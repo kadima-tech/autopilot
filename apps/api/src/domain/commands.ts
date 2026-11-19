@@ -114,6 +114,7 @@ import {
   supersedePauses,
 } from "./run-pause";
 import { MAX_AUTO_CONTINUES } from "./usage-limit";
+import { readRunCheckpoint, reopenParkedRun } from "./run-checkpoint";
 import {
   chooseModelWithJev,
   loadJevCredential,
@@ -2175,6 +2176,40 @@ export class CommandService {
     if (!run) return { ok: false, error: "Unknown run" };
     const task = await this.db.one<Row>(`select * from tasks where id = $1`, [run.task_id]);
     if (!task) return { ok: false, error: "Unknown task" };
+
+    // A run parked by bounded recovery keeps its checkpoint: resuming it
+    // leases the same run again on the same branch and worktree instead of
+    // starting a second attempt that would have to redo the work.
+    if (run.status === "stalled") {
+      const checkpoint = await readRunCheckpoint(this.db, runId);
+      if (checkpoint?.parkedReason) {
+        const claimed = await this.db.one<Row>(
+          `update runs set status = 'queued', runtime_id = null, error = null, waiting = null, finished_at = null
+            where id = $1 and status = 'stalled' returning id`,
+          [runId],
+        );
+        if (!claimed) return { ok: false, error: "This run is no longer parked." };
+        await reopenParkedRun(this.db, runId);
+        await this.store.append(
+          run.workstream_id,
+          [
+            { type: "attention.resolved", payload: { dedupeKey: `run-failed:${runId}`, by: actorId } },
+            {
+              type: "run.queued",
+              payload: {
+                runId,
+                taskId: task.id,
+                attempt: Number(run.attempt ?? 1),
+                adapter: run.adapter,
+                model: run.model ?? "",
+              },
+            },
+          ],
+          actorId,
+        );
+        return { ok: true, result: { runId } };
+      }
+    }
 
     // A paused run is continued once: a second resume finds it already continued.
     const paused = run.status === "paused";
@@ -5460,7 +5495,7 @@ export class CommandService {
       return { ok: true, result: { branch: ws.base_branch, action: "already-done" } };
     }
     const active = await this.db.one<Row>(
-      `select count(*)::int as n from runs where workstream_id = $1 and status in ('queued','leased','running')`,
+      `select count(*)::int as n from runs where workstream_id = $1 and status in ('queued','leased','running','recovering')`,
       [workstreamId],
     );
     if (Number(active?.n ?? 0) > 0) {
@@ -5913,7 +5948,7 @@ export class CommandService {
   /** Update the running checkout, but never underneath active work. */
   private async applyAppUpdate(): Promise<CommandResult> {
     const active = await this.db.one<Row>(
-      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running')`,
+      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running','recovering')`,
     );
     const count = Number(active?.n ?? 0);
     if (count > 0) {

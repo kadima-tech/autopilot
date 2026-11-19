@@ -2117,7 +2117,7 @@ export class PlanningService {
           throw new Error(ALREADY_STARTED);
         }
         const settings=await this.settings(a.project_id);
-        const active=await this.db.one<Row>(`select count(*)::int as n from runs r join workstreams w on w.id=r.workstream_id where w.project_id=$1 and r.status in ('queued','leased','running','pending_approval')`,[a.project_id]);
+        const active=await this.db.one<Row>(`select count(*)::int as n from runs r join workstreams w on w.id=r.workstream_id where w.project_id=$1 and r.status in ('queued','leased','running','recovering','pending_approval')`,[a.project_id]);
         if(Number(active?.n??0)>=settings.maxWorkers)throw new Error("Project worker limit reached. Wait for running work to finish.");
       }
       const claimed=await this.db.one(`update planning_actions set status='applying' where id=$1 and status='pending' returning id`,[id]);

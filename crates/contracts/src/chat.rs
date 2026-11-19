@@ -936,9 +936,15 @@ fn workstream_line(row: &ChatEventRow) -> String {
 }
 
 fn run_status(row: &ChatEventRow, status: &str, extra: (&str, Value)) -> ChatEntry {
+    run_status_many(row, status, &[extra])
+}
+
+fn run_status_many(row: &ChatEventRow, status: &str, extras: &[(&str, Value)]) -> ChatEntry {
     let mut data = Map::new();
     data.insert("status".into(), json!(status));
-    data.insert(extra.0.into(), extra.1);
+    for (key, value) in extras {
+        data.insert((*key).into(), value.clone());
+    }
     data.insert("payload".into(), payload_value(row));
     widget_entry(row, ChatRole::System, WidgetKind::RunStatus, Value::Object(data), None)
 }
@@ -975,6 +981,23 @@ fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEn
         }
         "run.failed" => run_status(row, "failed", ("error", json!(s(p.get("error"))))),
         "run.stalled" => run_status(row, "stalled", ("reason", json!(s(p.get("reason"))))),
+        "run.interrupted" => run_status_many(
+            row,
+            "recovering",
+            &[
+                ("reason", json!(s(p.get("reason")))),
+                ("safePoint", json!(s(p.get("safePoint")))),
+                ("recoverable", json!(p.get("recoverable").and_then(Value::as_bool).unwrap_or(true))),
+            ],
+        ),
+        "run.resumed" => run_status_many(
+            row,
+            "resumed",
+            &[
+                ("reason", json!(s(p.get("reason")))),
+                ("safePoint", json!(s(p.get("safePoint")))),
+            ],
+        ),
         "run.paused" => run_status(row, "paused", ("reason", json!(s(p.get("reason"))))),
         "run.continued" => run_status(row, "continued", ("reason", json!(s(p.get("reason"))))),
         "run.cancelled" => run_status(row, "cancelled", ("reason", json!(s(p.get("reason"))))),

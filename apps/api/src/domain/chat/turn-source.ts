@@ -39,6 +39,8 @@ export interface LeaseCompleteMessage extends LeaseFence {
 /** How the claiming runtime reaches the workspace; the hub decides it per runtime. */
 export interface ClaimOptions {
   transport: WorkspaceTransport;
+  /** The connecting worker process; a recovered lease records it as its owner. */
+  incarnation?: string;
   /** The runtime advertised `capabilities.forgeWorkspace`. */
   forgeWorkspace?: boolean;
   /** The workspace modes some connected runtime takes; a run skipped for its mode says why it waits only when none does. */
@@ -79,8 +81,8 @@ export interface TurnSource {
   cancel(turnId: string): Promise<{ runtimeId: string | null; released: boolean } | null>;
   readonly activeCount: number;
   activeForRuntime(runtimeId: string): number;
-  /** Take back turns a reconnecting runtime is still running. */
-  adopt?(runtimeId: string): Promise<number>;
+  /** Take back turns a reconnecting worker process is still running. */
+  adopt?(runtimeId: string, incarnation?: string | null, activeRuns?: string[] | null): Promise<number>;
 }
 
 /**
