@@ -24,6 +24,38 @@ use gpui::{
 
 pub const SUPPORTED: bool = cfg!(target_os = "macos");
 
+/// A preview the last frame showed, for a window capture: a native view is
+/// not in the frame GPUI renders, so the capture asks WebKit for the
+/// preview's own image and draws it over [`ShownPreview::bounds`], cut to
+/// [`ShownPreview::clip`] (both window points from the top left).
+pub struct ShownPreview {
+    pub bounds: Bounds<Pixels>,
+    pub clip: Bounds<Pixels>,
+    view: std::rc::Rc<native::View>,
+}
+
+/// WebKit's answer to [`ShownPreview::snapshot`], once it comes: a PNG, or
+/// why there is none.
+pub type Snapshot = std::rc::Rc<std::cell::RefCell<Option<Result<Vec<u8>, String>>>>;
+
+impl ShownPreview {
+    /// Whether the document is still loading.
+    pub fn loading(&self) -> bool {
+        self.view.loading()
+    }
+
+    /// Ask WebKit for the preview's image; the answer arrives on a later
+    /// turn of the main thread.
+    pub fn snapshot(&self) -> Snapshot {
+        self.view.snapshot()
+    }
+}
+
+/// The previews showing in the last painted frame.
+pub fn shown() -> Vec<ShownPreview> {
+    frame::shown()
+}
+
 /// A sandboxed HTML document (`html` is loaded as is: put the content
 /// policy in it) that fills its layout bounds.
 pub struct WebPreview {
@@ -249,6 +281,31 @@ mod frame {
         });
     }
 
+    pub fn shown() -> Vec<super::ShownPreview> {
+        LOG.with_borrow(|log| {
+            let covers = log.iter().filter(|m| matches!(m, Mark::Cover)).count();
+            let mut seen = 0;
+            let mut shown = Vec::new();
+            for mark in log {
+                match mark {
+                    Mark::Cover => seen += 1,
+                    Mark::Preview { view, bounds, clip } => {
+                        if let Some(view) = view.upgrade() {
+                            if seen == covers && !clip.is_empty() {
+                                shown.push(super::ShownPreview {
+                                    bounds: *bounds,
+                                    clip: *clip,
+                                    view,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            shown
+        })
+    }
+
     /// The element state: one native view for as long as the element paints.
     pub struct Slot {
         view: Rc<native::View>,
@@ -294,17 +351,25 @@ mod native {
         pub fn load(&self, _: &str) {}
 
         pub fn place(&self, _: Bounds<Pixels>, _: Bounds<Pixels>, _: bool) {}
+
+        pub fn loading(&self) -> bool {
+            false
+        }
+
+        pub fn snapshot(&self) -> super::Snapshot {
+            Default::default()
+        }
     }
 }
 
 #[cfg(target_os = "macos")]
 mod native {
     use autopilot_shared::design::preview::{preview_navigation, PreviewNavigation};
-    use block2::DynBlock;
+    use block2::{DynBlock, RcBlock};
     use gpui::{Bounds, Pixels, Window};
     use objc2::rc::Retained;
-    use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
-    use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
+    use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{class, define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{NSEvent, NSResponder, NSView, NSWindowOrderingMode, NSWorkspace};
     use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL};
     use objc2_web_kit::{
@@ -494,6 +559,26 @@ mod native {
             }
         }
 
+        pub fn loading(&self) -> bool {
+            unsafe { self.web.isLoading() }
+        }
+
+        pub fn snapshot(&self) -> super::Snapshot {
+            let snapshot = super::Snapshot::default();
+            let sink = snapshot.clone();
+            let answer = RcBlock::new(move |image: *mut AnyObject, error: *mut AnyObject| {
+                *sink.borrow_mut() = Some(unsafe { png_of(image, error) });
+            });
+            let _: () = unsafe {
+                msg_send![
+                    &*self.web,
+                    takeSnapshotWithConfiguration: std::ptr::null::<AnyObject>(),
+                    completionHandler: &*answer
+                ]
+            };
+            snapshot
+        }
+
         fn hide(&self) {
             if self.shown.replace(false) {
                 self.release_focus();
@@ -519,6 +604,41 @@ mod native {
                 window.makeFirstResponder(Some(&self.host));
             }
         }
+    }
+
+    /// The PNG of the `NSImage` WebKit answered a snapshot with.
+    unsafe fn png_of(image: *mut AnyObject, error: *mut AnyObject) -> Result<Vec<u8>, String> {
+        const PNG_FILE_TYPE: usize = 4;
+        if image.is_null() {
+            let Some(error) = error.as_ref() else {
+                return Err("WebKit returned no snapshot".to_owned());
+            };
+            let description: Option<Retained<NSString>> = msg_send![error, localizedDescription];
+            return Err(description
+                .map(|text| text.to_string())
+                .unwrap_or_else(|| "WebKit returned no snapshot".to_owned()));
+        }
+        let unreadable = || "WebKit's snapshot could not be read".to_owned();
+        let tiff: *mut AnyObject = msg_send![image, TIFFRepresentation];
+        if tiff.is_null() {
+            return Err(unreadable());
+        }
+        let bitmap: *mut AnyObject = msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff];
+        if bitmap.is_null() {
+            return Err(unreadable());
+        }
+        let properties: *mut AnyObject = msg_send![class!(NSDictionary), dictionary];
+        let png: *mut AnyObject =
+            msg_send![bitmap, representationUsingType: PNG_FILE_TYPE, properties: properties];
+        if png.is_null() {
+            return Err(unreadable());
+        }
+        let bytes: *const std::ffi::c_void = msg_send![png, bytes];
+        let length: usize = msg_send![png, length];
+        if bytes.is_null() || length == 0 {
+            return Err(unreadable());
+        }
+        Ok(std::slice::from_raw_parts(bytes.cast::<u8>(), length).to_vec())
     }
 
     impl Drop for View {

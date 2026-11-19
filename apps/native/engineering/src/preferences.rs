@@ -5,10 +5,9 @@
 //! the existing one forward. It hosts the view the layout places in
 //! Preferences, which the main window keeps up to date.
 
+use autopilot_shared::window_capture::CaptureFlags;
 use autopilot_ui::harness;
 use autopilot_ui::theme::{color, theme};
-use std::path::PathBuf;
-use std::time::Duration;
 use gpui::{
     div, point, prelude::*, px, size, AnyView, App, Bounds, Context, Render, TitlebarOptions, Window,
     WindowBounds, WindowHandle, WindowOptions,
@@ -38,7 +37,7 @@ impl Render for PreferencesWindow {
 pub fn open(
     existing: Option<WindowHandle<PreferencesWindow>>,
     screen: AnyView,
-    capture: Option<(PathBuf, Duration, bool)>,
+    capture: Option<CaptureFlags>,
     cx: &mut App,
 ) -> Option<WindowHandle<PreferencesWindow>> {
     if let Some(handle) = existing {
@@ -47,22 +46,27 @@ pub fn open(
         }
     }
     let bounds = Bounds::centered(None, size(px(980.), px(720.)), cx);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Settings".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(14.), px(14.))),
+        }),
+        window_min_size: Some(size(px(760.), px(520.))),
+        app_id: Some("tech.kadima.autopilot.native".to_owned()),
+        ..Default::default()
+    };
+    let options = match &capture {
+        Some(flags) => harness::window_options(flags, options),
+        None => options,
+    };
     cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Settings".into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(px(14.), px(14.))),
-            }),
-            window_min_size: Some(size(px(760.), px(520.))),
-            app_id: Some("tech.kadima.autopilot.native".to_owned()),
-            ..Default::default()
-        },
+        options,
         |window, cx| {
             cx.new(|cx| {
-                if let Some((path, delay, exit)) = capture {
-                    harness::capture_after(path, delay, exit, window, cx);
+                if let Some(request) = capture.and_then(|flags| flags.request()) {
+                    harness::capture_after(request, window, cx);
                 }
                 PreferencesWindow { screen }
             })

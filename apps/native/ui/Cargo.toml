@@ -19,6 +19,7 @@ gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 core-graphics = { version = "0.24", features = ["highsierra"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 objc = "0.2"
+metal = "0.29"
 raw-window-handle = "0.6"
 # Design previews host the system WebKit (WKWebView), not Tauri or wry.
 block2 = "0.6"

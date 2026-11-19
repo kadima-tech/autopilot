@@ -2,6 +2,13 @@
 
 ## Maintenance Log
 
+### 2026-11-19 — Window capture reads the app's own frame; re-verify on any GPUI upgrade
+
+- **Why:** agents run on Macs whose session is locked and whose display is asleep. There the window server's image of a window (`CGWindowListCreateImage`, `screencapture`) is fully transparent, so every screenshot was blank.
+- **Changed:** `autopilot_ui::harness::capture` is now the only capture path. It copies the frame GPUI rendered out of the window's Metal layer, waits for two identical frames, draws web previews in from WebKit's own snapshot, and refuses a blank result. The window-server path is gone.
+- **Depends on GPUI 0.2.2 internals** (`apps/native/ui/src/harness/layer.rs`): the content view's layer is the `CAMetalLayer` GPUI renders into; sending the view `displayLayer:` runs GPUI's frame callback synchronously (`src/platform/mac/window.rs`, `display_layer`), which is what draws a frame while the display link is stopped; the renderer takes `nextDrawable` from that layer, which a subclass set on the one layer records. None of this is public API.
+- **On any GPUI upgrade:** run `cargo run -p autopilot-ui --example web_preview -- --capture /tmp/a.png --capture-hidden` and the same for `autopilot-chat --example transcript`; both must print `captured` with a non-blank measurement, then repeat on a locked Mac (over SSH is enough). Newer GPUI (Zed `main`, not yet in a crates.io release after 0.2.2) has `Window::render_to_image`, which renders the scene to an offscreen texture; when the pinned version has it, replace `harness/layer.rs` with it and delete the layer subclass.
+
 ### 2026-11-19 — A failed push no longer loses work or blames the harness sign-in
 
 - **Why:** on a `forge` workstream a run's push failed with an expired GitHub token. The run was reported as `credential rejected: claude refused CLAUDE_CODE_OAUTH_TOKEN`, the next run reset the branch to the base and dropped the commit, and the follow-up was leased to another computer that could not see it.

@@ -97,5 +97,6 @@ pub mod verify;
 pub mod view_state;
 pub mod visual_evidence;
 pub mod voice;
+pub mod window_capture;
 
 pub mod supervisor;
