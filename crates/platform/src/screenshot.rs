@@ -40,8 +40,7 @@ impl Stats {
         let (mut pixels, mut opaque) = (0, 0);
         let mut first = [0; 4];
         let (mut low, mut high) = ([u8::MAX; 4], [u8::MIN; 4]);
-        for pixel in rgba.chunks_exact(4) {
-            let pixel = [pixel[0], pixel[1], pixel[2], pixel[3]];
+        for &pixel in rgba.as_chunks::<4>().0 {
             if pixels == 0 {
                 first = pixel;
             }
