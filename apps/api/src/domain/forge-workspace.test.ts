@@ -34,6 +34,7 @@ const REMOTE = "https://forge.example/acme/app.git";
 const GIT_WORKER: ClaimOptions = { transport: "git", forgeWorkspace: true };
 const HEAD_1 = "1".repeat(40);
 const HEAD_2 = "2".repeat(40);
+const BASE = "b".repeat(40);
 
 test("the first claim fixes the mode: forge only for a git runtime that can push to the repository's forge", () => {
   const claim = (input: Partial<WorkspaceClaimInput>) =>
@@ -109,6 +110,7 @@ const COMPARISON: BranchComparison = {
 
 function fakeForge() {
   const calls: string[] = [];
+  const refusals: Array<{ projectId: string; remoteUrl: string }> = [];
   const state = {
     comparison: COMPARISON as BranchComparison | Error,
     credential: true,
@@ -159,8 +161,12 @@ function fakeForge() {
       calls.push(`merge ${input.sha}`);
       return { merged: true, sha: "c".repeat(40), message: "merged" };
     },
+    gitAuthFailure: async (input: { projectId: string; remoteUrl: string }) => {
+      refusals.push({ projectId: input.projectId, remoteUrl: input.remoteUrl });
+      return 'Fake forge refused the git credential as octo. Reconnect and grant the "repo" scope.';
+    },
   } satisfies RepoProvider;
-  return { provider, calls, state };
+  return { provider, calls, state, refusals };
 }
 
 async function fixture(t: { after(fn: () => Promise<void>): void }) {
@@ -216,6 +222,14 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
       summary: "done",
       ...fields,
     } as Parameters<WorkstreamTurnSource["onComplete"]>[1]);
+  /** The worker's at-start report of the base it actually fetched. */
+  const started = (lease: Lease, baseSha = BASE) =>
+    source.onEvent("rt_1", {
+      runId: lease.runId,
+      leaseId: lease.leaseId,
+      epoch: lease.epoch,
+      event: { type: "run.started", payload: { runId: lease.runId, adapter: "scripted", model: "", baseSha, baseRef: "refs/remotes/origin/main" } },
+    } as Parameters<WorkstreamTurnSource["onEvent"]>[1]);
   return {
     root,
     db,
@@ -228,6 +242,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
     create,
     queueRun,
     complete,
+    started,
     claim: (options: ClaimOptions = GIT_WORKER) => source.claimNext("rt_1", ["scripted"], options),
   };
 }
@@ -266,7 +281,9 @@ test("a forge workspace runs, opens its pull request and merges without the cont
   await f.queueRun(created.workstreamId, "run_2");
   const second = (await f.claim())!;
   assert.equal(second.git?.mode === "forge" && second.git.expectedHead, HEAD_1);
-  assert.equal((await runRow(f.db, "run_2")).base_sha, HEAD_1);
+  assert.equal((await runRow(f.db, "run_2")).base_sha, null, "the expected branch head is not the base commit");
+  await f.started(second);
+  assert.equal((await runRow(f.db, "run_2")).base_sha, BASE, "the worker's fetched base is recorded before it finishes");
   await f.complete(second, { headSha: HEAD_2, diffStat: { files: 3, additions: 12, deletions: 1 }, changedPaths: ["src/b.ts"] });
   assert.equal((await workstream(f.db, created.workstreamId)).head_sha, HEAD_2);
   assert.equal(f.forge.calls.length, 2, "an open pull request is not pushed to or reopened");
@@ -401,12 +418,27 @@ test("a forge workspace whose credential is gone fails the lease instead of fall
   assert.deepEqual(f.used, []);
 });
 
+test("a refused forge credential stops the run in the reconnect state and opens no change", async (t) => {
+  const f = await fixture(t);
+  const created = await f.create();
+  const lease = (await f.claim())!;
+  f.forge.calls.length = 0;
+  await f.complete(lease, { status: "failed", error: "fatal: Authentication failed for https://forge.example/acme/app.git" });
+
+  const failed = await runRow(f.db, created.runId);
+  assert.equal(failed.status, "failed");
+  assert.match(failed.error, /Fake forge refused the git credential as octo.*repo.*scope/);
+  assert.deepEqual(f.forge.refusals, [{ projectId: "proj_1", remoteUrl: REMOTE }]);
+  assert.deepEqual(f.forge.calls, [], "a refused credential never compares or opens a change");
+});
+
 test("the diff routes answer a forge workspace from the forge's comparison, and say when it is partial", async (t) => {
   const f = await fixture(t);
   const created = await f.create();
   await f.complete((await f.claim())!, { headSha: HEAD_1, diffStat: { files: 2, additions: 10, deletions: 1 } });
   await f.queueRun(created.workstreamId, "run_2");
-  await f.claim();
+  const second = (await f.claim())!;
+  await f.started(second);
 
   const app = Fastify({ logger: false });
   t.after(() => app.close());
@@ -440,8 +472,8 @@ test("the diff routes answer a forge workspace from the forge's comparison, and 
     compareUrl: COMPARISON.url,
   });
   const ofRun = await get(`/api/runs/run_2/diff`);
-  assert.equal(ofRun.base, HEAD_1);
-  assert.deepEqual(f.forge.calls, [`compare main...${created.branch}`, `compare ${HEAD_1}...${created.branch}`]);
+  assert.equal(ofRun.base, BASE);
+  assert.deepEqual(f.forge.calls, [`compare main...${created.branch}`, `compare ${BASE}...${created.branch}`]);
 
   f.forge.state.comparison = { ...COMPARISON, truncated: true };
   const partial = await get(`/api/workstreams/${created.workstreamId}/diff`);

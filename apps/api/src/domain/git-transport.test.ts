@@ -237,6 +237,34 @@ test("a runtime that shares the data directory keeps the shared transport", asyn
   assert.equal(lease.workspace.path, f.repos.homePath("ws_run_s"));
 });
 
+test("a shared checkout gets the forge credential for the run's own fetch", async (t) => {
+  const f = await fixture(t);
+  setForges([
+    {
+      id: "fake-forge",
+      label: "Fake forge",
+      matchesRemote: (host: string) => host === "forge.example",
+      gitEnv: async () => ({ FAKE_FORGE_TOKEN: "tok-123" }),
+    } as unknown as RepoProvider,
+  ]);
+  t.after(() => setForges([]));
+  await f.db.rows(`update repos set remote_url = 'https://forge.example/acme/app.git' where id = 'repo_1'`);
+  // The test forge is not reachable; the grant's fresh-base fetch is stubbed
+  // so the lease's credential delivery is what this test checks.
+  f.repos.fetchBase = (async () => ({ sha: "1".repeat(40), ref: "refs/remotes/origin/main" })) as typeof f.repos.fetchBase;
+  const worker = await f.connect("rt_shared_forge", { workspaces: ["shared", "git"], installId: "api-install" });
+  await f.queueRun("run_shared_forge");
+  const lease = await worker.nextLease();
+  assert.equal(lease.workspace.transport, undefined);
+  assert.equal(lease.workspace.forge?.url, "https://forge.example/acme/app.git");
+  assert.ok(lease.workspace.forge?.access, "the forge credential is sealed to the runtime");
+  assert.doesNotMatch(JSON.stringify(lease), /tok-123/);
+  assert.deepEqual(await openForgeGitAccess(lease.workspace.forge!.access!, worker.secretKey), {
+    env: { FAKE_FORGE_TOKEN: "tok-123" },
+    config: [],
+  });
+});
+
 test("a runtime on another disk that supports git gets git leases", async (t) => {
   const f = await fixture(t);
   const worker = await f.connect("rt_remote", { workspaces: ["shared", "git"], installId: null });

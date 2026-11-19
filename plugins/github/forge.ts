@@ -13,10 +13,15 @@ import {
   type RepoProvider,
   type RepositoryCatalog,
 } from "../../apps/api/src/domain/providers/types";
+import type { Db } from "../../apps/api/src/db";
+import { parseJson } from "../../apps/api/src/domain/project-integrations";
 import { githubCi } from "./ci";
 import { githubGitEnv, isGithubRemote } from "./forge-git-auth";
+import { markGithubNeedsReauthorization, redactGithubSecrets } from "./github";
 
 const API = "https://api.github.com";
+
+type Row = Record<string, any>;
 
 interface GitHubIdentity {
   token: string;
@@ -146,6 +151,50 @@ class GitHubProvider implements RepoProvider {
     if (!isGithubRemote(remoteUrl)) return {};
     const token = await this.token();
     return token ? githubGitEnv(token) : {};
+  }
+
+  /**
+   * A run's own git command was refused. Keep the same per-project reconnect
+   * marker the Issues sync uses, and name the account and the scope that can
+   * restore git access. The run itself still fails; this is the fix, not a
+   * retry.
+   */
+  async gitAuthFailure(input: {
+    db: Db;
+    projectId: string;
+    remoteUrl: string;
+    error: string;
+  }): Promise<string | null> {
+    const rows = await input.db.rows<Row>(
+      `select id, config from project_integrations where project_id = $1 and provider = 'github'`,
+      [input.projectId],
+    );
+    const configs = rows.map((row) => parseJson(row.config) as Record<string, unknown>);
+    const login = configs
+      .map((config) => (typeof config.oauthLogin === "string" ? config.oauthLogin.trim() : ""))
+      .find(Boolean);
+    const scopes = configs.flatMap((config) =>
+      Array.isArray(config.oauthScopes)
+        ? config.oauthScopes.filter((scope): scope is string => typeof scope === "string")
+        : [],
+    );
+    const account = login ? `GitHub account ${login}` : "the connected GitHub account";
+    const scope = scopes.includes("repo") ? "a valid repo-scoped credential" : 'the "repo" scope';
+    const remote = (() => {
+      try {
+        const url = new URL(input.remoteUrl);
+        url.username = "";
+        url.password = "";
+        return url.toString();
+      } catch {
+        return input.remoteUrl;
+      }
+    })();
+    const message = redactGithubSecrets(
+      `GitHub refused the git credential for ${remote} as ${account}. Reconnect GitHub and grant ${scope} so runs can fetch and push this repository.`,
+    ).slice(0, 400);
+    for (const row of rows) await markGithubNeedsReauthorization(input.db, String(row.id), message);
+    return message;
   }
 
   async push(repoPath: string, branch: string, remoteUrl: string, targetBranch = branch): Promise<void> {

@@ -258,6 +258,12 @@ pub struct RunStarted {
     pub run_id: String,
     pub adapter: String,
     pub model: String,
+    /// The exact base commit fetched before the harness started.
+    #[contract(nullable, default)]
+    pub base_sha: Option<String>,
+    /// The ref that commit was read from (`refs/remotes/origin/<base>`).
+    #[contract(default)]
+    pub base_ref: String,
 }
 
 #[contract]

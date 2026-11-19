@@ -63,6 +63,7 @@ function recordingRepos(dataDir: string, benign = false) {
       return async () => {
         used.push(String(property));
         if (!benign) throw new Error(`the control plane ran git (${String(property)})`);
+        if (property === "fetchBase") return { sha: "1".repeat(40), ref: "refs/remotes/origin/main" };
         return "1".repeat(40);
       };
     },

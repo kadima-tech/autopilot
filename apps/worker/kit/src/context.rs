@@ -82,6 +82,13 @@ pub struct AdapterContext {
     /// put `env_var=value` in the harness child's environment and must not
     /// link an ambient login when it is present.
     pub credential: Option<RunCredential>,
+    /// Git environment for this run's checkout: the forge credential delivered
+    /// in the lease, or the control plane's lease token. Applied to every
+    /// harness child by `run_harness`, never written to a git config file.
+    pub git_env: Vec<(String, String)>,
+    /// Per-command git config entries that go with `git_env`, through
+    /// `GIT_CONFIG_*` variables alone.
+    pub git_config: Vec<(String, String)>,
     /// How this run pays; absent on an older control plane.
     pub billing: Option<LeaseBilling>,
     /// A lease-bound capability to mint a short-lived subscription token.

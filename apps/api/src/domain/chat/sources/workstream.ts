@@ -17,6 +17,7 @@ import { leaseProjectFiles, localSeedFor } from "../../project-vault";
 import { issueBrokerCapability, resolveBilling } from "../../credential-broker";
 import { newId } from "../../ids";
 import { StaleLeaseError } from "../../lease-fence";
+import { noteForgeAuthFailure } from "../../forge-auth";
 import { decideWorkspaceClaim, fixedWorkspaceMode, workspaceWaitReason, type WorkspaceMode } from "../../forge-workspace";
 import { providerForRemote, remoteHost, sealedForgeAccess } from "../../providers";
 import { pinLeaseTools, resolveLeaseToolGrants } from "../../tools";
@@ -124,6 +125,15 @@ export class WorkstreamTurnSource implements TurnSource {
     const reported = msg.event;
     const payload = { runId: msg.runId, ...(reported.payload as Record<string, unknown>) };
     const event = parseEvent({ type: reported.type, payload });
+    if (reported.type === "run.started") {
+      // The exact base the worker fetched, not the head it expected to start
+      // from. A failed fetch sends no started event, so the run keeps null.
+      const raw = reported.payload as Record<string, unknown>;
+      const baseSha = typeof raw.baseSha === "string" ? raw.baseSha.trim() : "";
+      if (/^[0-9a-f]{40,64}$/i.test(baseSha)) {
+        await this.db.rows(`update runs set base_sha = $2 where id = $1 and status in ('leased','running')`, [msg.runId, baseSha]);
+      }
+    }
     await this.store.append(lease.workstreamId, [event as EventInput], "worker");
     if (reported.type === "session.started") {
       const session = reported.payload as { sessionId?: string; resumable?: boolean };
@@ -544,6 +554,7 @@ export class WorkstreamTurnSource implements TurnSource {
 
     let worktreePath: string | null = null;
     let baseSha: string | null = null;
+    let expectedHead: string | null = null;
     let repoRow: Row | null = null;
     let keep: string | undefined;
     const project = await this.db.one<Row>(`select * from workstreams where id = $1`, [wsId]);
@@ -559,10 +570,33 @@ export class WorkstreamTurnSource implements TurnSource {
         const interrupted = await this.interruptedAttempt(wsId, String(run.id));
         keep = interrupted ? `Interrupted: ${interrupted}`.slice(0, 120) : undefined;
         if (mode === "forge") {
-          baseSha = project.head_sha ? String(project.head_sha) : null;
+          // The worker reports the base commit it actually fetched; the head
+          // this workstream last recorded is only the expected branch tip.
+          expectedHead = project.head_sha ? String(project.head_sha) : null;
         } else {
           const repoPath = repo.mirror_path;
-          baseSha = await this.repos.revParse(repoPath, run.ws_branch);
+          // A run starts from a fresh origin/<base>, never from whatever the
+          // mirror's tracking ref held when the workstream was created.
+          const baseBranch = String(run.ws_base ?? "main");
+          if (repo.remote_url) {
+            try {
+              baseSha = (await this.repos.fetchBase(repoPath, String(repo.remote_url), baseBranch)).sha;
+            } catch (err) {
+              const detail = err instanceof Error ? err.message.split("\n").slice(-3).join(" ") : String(err);
+              // A git-transport worker fetches the base itself and reports the
+              // commit it actually got. A shared checkout has no other fresh
+              // source, so it must not start from a stale ref.
+              if (options.transport !== "git") {
+                throw new Error(
+                  `Could not fetch the latest ${baseBranch} for ${repo.name}: ${detail}. The run did not start from a stale base.`,
+                );
+              }
+              const tracking = baseRefFor(String(repo.remote_url), baseBranch);
+              baseSha = await this.repos.revParse(repoPath, (await this.repos.hasRef(repoPath, tracking)) ? tracking : run.ws_branch);
+            }
+          } else {
+            baseSha = await this.repos.revParse(repoPath, baseRefFor(null, baseBranch));
+          }
           worktreePath = this.repos.homePath(wsId);
           await this.repos.resetTo(repoPath, worktreePath, run.ws_branch, keep);
           await this.db.rows(`insert into worktrees (id, workstream_id, run_id, path, branch, base_ref) values ($1,$2,$3,$4,$5,$6)`, [
@@ -578,8 +612,14 @@ export class WorkstreamTurnSource implements TurnSource {
     }
 
     let gitLease: LeaseGit | undefined;
-    if (mode === "forge" && repoRow) gitLease = await this.forgeLease(runtimeId, run, repoRow, branch, baseSha, keep);
+    if (mode === "forge" && repoRow) gitLease = await this.forgeLease(runtimeId, run, repoRow, branch, expectedHead, keep);
     else if (options.transport === "git" && repoRow && worktreePath) gitLease = await this.gitLease(runtimeId, run, repoRow, branch, keep);
+    // A shared checkout still needs the forge credential for the run's own
+    // `git fetch`/`git ls-remote`; a git lease already carries it in `git`.
+    const sharedForge =
+      !gitLease && mode !== "forge" && repoRow?.remote_url
+        ? await this.forgeRemote(runtimeId, repoRow.remote_url)
+        : null;
     // Only a worker with its own checkout restores them and guards its push; `claimNext` checked it can open the vault.
     const projectFiles = gitLease && repoRow ? await leaseProjectFiles(this.db, String(repoRow.id)) : [];
 
@@ -845,6 +885,7 @@ export class WorkstreamTurnSource implements TurnSource {
       workspace: {
         path: worktreePath ?? "",
         ...(options.transport === "git" ? { transport: "git" as const } : {}),
+        ...(sharedForge ? { forge: sharedForge } : {}),
         branch,
         baseRef: run.ws_branch,
         baseBranch: run.ws_base ?? "main",

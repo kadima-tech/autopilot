@@ -50,6 +50,8 @@ pub fn context_with(worktree: &Path, sink: Arc<dyn RunSink>) -> AdapterContext {
         resume_session_id: None,
         profile: None,
         credential: None,
+        git_env: Vec::new(),
+        git_config: Vec::new(),
         billing: None,
         broker: None,
         control_base: None,

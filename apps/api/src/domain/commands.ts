@@ -167,6 +167,7 @@ import { getProvider, parseRepoSlug, providerForRemote, sealedForgeAccess, type 
 import { isLocalPath, localPathRefusal, removeVaultFile, saveLocalSource, saveVaultFile } from "./project-vault";
 import { checkToolAccess, leaseHasPinnedTools } from "./tools";
 import { baseRefFor, forgeRefused, GitTimeoutError, type RepoManager } from "./repo-manager";
+import { noteForgeAuthFailure } from "./forge-auth";
 import { failUnleasedRun } from "./chat/sources/workstream";
 import {
   installPlugin,
@@ -5952,6 +5953,19 @@ export class CommandService {
     const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
     if (!run) return;
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [run.workstream_id]);
+    // A refused forge credential is not a retryable git error: put the project
+    // in its existing reconnect state and fail the run with the account and
+    // scope to fix. Nothing below reaches a pull request for this run.
+    if (status === "failed" && error && ws?.repo_id) {
+      const repo = await this.db.one<Row>(`select remote_url from repos where id = $1`, [ws.repo_id]);
+      const reconnect = await noteForgeAuthFailure({
+        db: this.db,
+        projectId: String(ws.project_id ?? ""),
+        remoteUrl: typeof repo?.remote_url === "string" ? repo.remote_url : null,
+        error,
+      });
+      if (reconnect) error = reconnect;
+    }
     // The worker pushed a forge workspace's branch itself and measured it; nothing below reads a repository for one.
     const forge = ws?.workspace_mode === "forge" ? forgeReport(reported) : null;
     if (forge?.headSha) await this.db.rows(`update workstreams set head_sha = $2 where id = $1`, [ws!.id, forge.headSha]);
@@ -5989,7 +6003,9 @@ export class CommandService {
     // work is still worth keeping: commit it and fast-forward it into the
     // workstream branch before the follow-up turn starts from that branch.
     const wasInterrupted = this.interrupted.delete(runId);
-    let preservedPartial = Boolean(wasInterrupted && forge?.headSha && forge.headSha !== run.base_sha);
+    // `base_sha` is the run's fetched base now, not the branch tip it expected;
+    // compare a forge push with the workstream head recorded before this run.
+    let preservedPartial = Boolean(wasInterrupted && forge?.headSha && forge.headSha !== ws?.head_sha);
     if (wasInterrupted && !forge && ws?.repo_id && run.worktree_path && run.branch) {
       try {
         const committed = await this.repos.commitAll(run.worktree_path, `Interrupted: ${ws.title}`.slice(0, 120));

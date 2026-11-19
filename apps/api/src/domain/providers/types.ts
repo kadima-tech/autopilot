@@ -11,6 +11,7 @@
  * provider rather than a special case.
  */
 import type { ChangeRequestStatus, ProviderCapabilities, ProviderStatus } from "@autopilot/contracts";
+import type { Db } from "../../db";
 import type { CiSource } from "./ci";
 
 export type { ChangeRequestStatus, ProviderCapabilities, ProviderStatus };
@@ -168,6 +169,17 @@ export interface RepoProvider {
   mergedState?: "merged" | "closed";
   /** Environment that lets git reach `remoteUrl` with this forge's credential; empty when it has none. */
   gitEnv?(remoteUrl: string | null): Promise<NodeJS.ProcessEnv>;
+  /**
+   * A run's git command was refused. Persist the same reconnect state the
+   * forge's REST path uses and return the message naming the account and scope
+   * to fix, or null when this provider cannot name it.
+   */
+  gitAuthFailure?(input: {
+    db: Db;
+    projectId: string;
+    remoteUrl: string;
+    error: string;
+  }): Promise<string | null>;
   /** A token for this forge's API, when one is available. */
   token?(): Promise<string | null>;
   id: string;
