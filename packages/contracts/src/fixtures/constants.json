@@ -1,5 +1,23 @@
 {
+  "ACCESS_APPROVAL_ACTIONS": [
+    "access_identity",
+    "access_write",
+    "access_followup"
+  ],
+  "ACCESS_GRANT_STATE_LABELS": {
+    "awaiting_identity": "Awaiting identity approval",
+    "setup_pending": "Identity approved · Setup pending",
+    "ready": "Read access retained",
+    "declined": "Identity declined",
+    "revoked": "Revoked"
+  },
+  "ACCESS_SETUP_MODES": [
+    "pull_request",
+    "manual",
+    "both"
+  ],
   "ACCESS_TOKEN_SAFETY_MARGIN_MS": 60000,
+  "ACCESS_WRITE_NEVER_RETAINED": "Future writes each require explicit approval.",
   "AEAD_NONCE_BYTES": 24,
   "APPROVED_PERMISSIONS": [
     "worker:execute"

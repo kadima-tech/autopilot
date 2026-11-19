@@ -24,6 +24,8 @@ import type { NoteCaptureService } from "./domain/note-capture";
 import type { WorkerHub } from "./domain/worker-hub";
 import { approveRuntime, rejectRuntime, removeRuntime, setRuntimeLimit } from "./domain/runtime-identity";
 import { getVault } from "./domain/harness-credentials";
+import { completeSetupStep, revokeAccess, storeAccessCredential } from "./domain/access-grants";
+import { listGrants } from "./domain/access-grant-store";
 import { getVaultRotation, getVaultSettings } from "./domain/vault-settings";
 import {
   getBrokerSettings,
@@ -416,6 +418,46 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
    * sees a key or a plaintext value on this path.
    */
   app.get("/api/vault/rotation", async () => getVaultRotation(db));
+
+  /**
+   * Environment access grants. The app reads them, stores an issued credential
+   * (ciphertext only), marks a setup step the user performed, and revokes.
+   * Identity and write decisions are approvals, decided where every approval
+   * is; they are not routes.
+   */
+  app.get("/api/access-grants", async (req, reply) => {
+    const projectId = String((req.query as Record<string, unknown>)?.projectId ?? "").trim();
+    if (!projectId) return reply.code(400).send({ ok: false, error: "projectId is required" });
+    return { grants: await listGrants(db, projectId) };
+  });
+
+  app.post(
+    "/api/access-grants/:id/credential",
+    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const result = await storeAccessCredential({ db, store }, req.params.id, body.ciphertext);
+      if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
+      return { ok: true, grant: result.grant };
+    },
+  );
+
+  app.post(
+    "/api/access-grants/:id/steps/:stepId/complete",
+    async (req: FastifyRequest<{ Params: { id: string; stepId: string } }>, reply) => {
+      const result = await completeSetupStep({ db, store }, req.params.id, req.params.stepId);
+      if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
+      return { ok: true, grant: result.grant };
+    },
+  );
+
+  app.post(
+    "/api/access-grants/:id/revoke",
+    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      const result = await revokeAccess({ db, store }, req.params.id);
+      if (!result.ok) return reply.code(404).send({ ok: false, error: result.error });
+      return { ok: true, grant: result.grant };
+    },
+  );
 
   /**
    * The credential broker's Settings read: accounts, harness readiness and the
@@ -1307,6 +1349,60 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
         },
       },
       {
+        name: "propose_environment_access",
+        description:
+          "Work out how an external environment's access is managed today, then propose an identity of your own for it. The user approves the exact environment and identity once; read access is then retained for later runs. Never use the user's own login.",
+        method: "POST",
+        endpoint: "/api/agent/tools/access/propose",
+        input: {
+          type: "object",
+          required: ["environment", "kind", "identity", "setupMode"],
+          properties: {
+            environment: { type: "string", description: "The environment's name, e.g. 'Org / project / Production'." },
+            kind: { type: "string", description: "What it is, in your words (a cloud project, a database, an API)." },
+            identity: { type: "string", description: "The agent identity to create in that environment." },
+            setupMode: { type: "string", enum: ["pull_request", "manual", "both"], description: "How setup happens: a PR you open, exact steps the user performs, or both." },
+            steps: {
+              type: "array",
+              description: "Exact steps the user still owes. The credential's vault step is added for you.",
+              items: { type: "object", properties: { owner: { type: "string" }, text: { type: "string" } } },
+            },
+            discovery: { type: "string", description: "What you found about how access is managed today." },
+          },
+        },
+      },
+      {
+        name: "read_environment_access",
+        description:
+          "Read through a retained, approved grant. The credential is delivered only to this run. If setup is not finished you stop and the user is told the exact remaining step; do not fall back to any other credential.",
+        method: "POST",
+        endpoint: "/api/agent/tools/access/read",
+        input: {
+          type: "object",
+          properties: {
+            grantId: { type: "string" },
+            environment: { type: "string", description: "The environment name, when you have no grant id." },
+          },
+        },
+      },
+      {
+        name: "request_environment_write",
+        description:
+          "Ask the user to approve one write to an environment. Poll /api/agent/tools/access/write/:id/status until it is approved or declined; call /authorize once immediately before performing the write and /complete afterwards. A declined write is not performed. Every write needs its own approval.",
+        method: "POST",
+        endpoint: "/api/agent/tools/access/write",
+        input: {
+          type: "object",
+          required: ["target", "operation"],
+          properties: {
+            grantId: { type: "string" },
+            environment: { type: "string" },
+            target: { type: "string", description: "What will be changed." },
+            operation: { type: "string", description: "Exactly what the write does." },
+          },
+        },
+      },
+      {
         name: "record_discovery",
         description:
           "Record what discovery found on an engineering ticket before implementing: what was inspected and what could not be, the risks, and a recommendation (proceed, split or blocked on missing access). The agent never splits a ticket itself.",
@@ -1332,6 +1428,21 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       },
     ],
   }));
+
+  // Environment access: propose an identity, read through a retained grant, ask
+  // for one write. Same run token as every other agent tool.
+  const accessTool = (op: string) => async (req: FastifyRequest<{ Params: { id?: string } }>, reply: FastifyReply) => {
+    const body = { ...((req.body ?? {}) as Record<string, unknown>) };
+    if (req.params?.id) body.approvalId = req.params.id;
+    const result = await commands.accessTool({ token: runToken(req.headers as Record<string, unknown>, body), op, body });
+    return reply.code(toolResultStatus(result)).send(result);
+  };
+  app.post("/api/agent/tools/access/propose", accessTool("propose"));
+  app.post("/api/agent/tools/access/read", accessTool("read"));
+  app.post("/api/agent/tools/access/write", accessTool("write"));
+  app.post("/api/agent/tools/access/write/:id/status", accessTool("write-status"));
+  app.post("/api/agent/tools/access/write/:id/authorize", accessTool("write-authorize"));
+  app.post("/api/agent/tools/access/write/:id/complete", accessTool("write-complete"));
 
   app.post("/api/agent/tools/approval", async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;

@@ -34,6 +34,7 @@ import { toIso } from "../db";
 import { newId } from "./ids";
 import { recordAudit } from "./settings-audit";
 import { applyBrokerRotation, listBrokerRotationSecrets } from "./credential-broker";
+import { applyAccessGrantRotation, listAccessGrantRotationSecrets } from "./access-grant-store";
 import { INSTALL_VAULT_ID } from "./vault-constants";
 
 export { INSTALL_VAULT_ID } from "./vault-constants";
@@ -456,6 +457,7 @@ export async function rotateVault(
     credentials: unknown;
     brokerAccounts?: unknown;
     projectFiles?: unknown;
+    accessGrants?: unknown;
   },
 ): Promise<CredentialResult<{ vault: VaultView }>> {
   if (!isRecoveryWrap(input.recoveryWrap)) {
@@ -505,6 +507,33 @@ export async function rotateVault(
   );
   if (!files.ok) return files;
 
+  // Environment access credentials live under the same vault key. Like the
+  // broker's, the replacement set must cover every stored one exactly.
+  const grantSecrets = await listAccessGrantRotationSecrets(db);
+  const grantExpected = new Set(grantSecrets.map((secret) => secret.id));
+  if (!Array.isArray(input.accessGrants) && grantExpected.size > 0) {
+    return { ok: false, error: "the vault rotation is missing the environment access credentials" };
+  }
+  const grantReplacements = new Map<string, RotatedCredential>();
+  for (const candidate of Array.isArray(input.accessGrants) ? input.accessGrants : []) {
+    const row = (candidate && typeof candidate === "object" ? candidate : {}) as Partial<RotatedCredential>;
+    const id = typeof row.id === "string" ? row.id.trim() : "";
+    if (!id) return { ok: false, error: "a rotated environment access credential has no id" };
+    if (grantReplacements.has(id)) return { ok: false, error: `duplicate rotated environment access credential ${id}` };
+    if (!grantExpected.has(id)) return { ok: false, error: `unknown environment access credential ${id}` };
+    if (!isCredentialCiphertext(row.ciphertext)) {
+      return { ok: false, error: `rotated environment access credential ${id} is not a valid ciphertext envelope` };
+    }
+    grantReplacements.set(id, { id, ciphertext: row.ciphertext });
+  }
+  const missingGrants = [...grantExpected].filter((id) => !grantReplacements.has(id));
+  if (missingGrants.length > 0) {
+    return {
+      ok: false,
+      error: `the vault rotation is missing environment access credential${missingGrants.length === 1 ? "" : "s"} ${missingGrants.join(", ")}`,
+    };
+  }
+
   await db.tx(async (inner) => {
     await inner.rows(
       `insert into credential_vaults (id, recovery_wrap)
@@ -520,6 +549,7 @@ export async function rotateVault(
       );
     }
     await applyBrokerRotation(inner, [...brokerReplacements.values()]);
+    await applyAccessGrantRotation(inner, [...grantReplacements.values()]);
     for (const replacement of files.replacements.values()) {
       await inner.rows(
         `update project_vault_files set ciphertext = $2::jsonb, updated_at = now() where id = $1`,
@@ -536,6 +566,7 @@ export async function rotateVault(
         recipients: checked.recipients.length,
         brokerAccounts: brokerReplacements.size,
         projectFiles: files.replacements.size,
+        accessGrants: grantReplacements.size,
       },
     });
   });

@@ -278,6 +278,9 @@ pub struct HarnessVaultRotate {
     /// Required when a project vault file exists.
     #[contract(max = 5000)]
     pub project_files: Option<Vec<RotatedCiphertext>>,
+    /// Required when an environment access credential is stored.
+    #[contract(max = 200)]
+    pub access_grants: Option<Vec<RotatedCiphertext>>,
 }
 
 /// Store one local configuration file in the project vault; ciphertext only.

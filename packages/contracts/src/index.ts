@@ -22,6 +22,7 @@ import {
 } from "./environments";
 export * from "./routing";
 export * from "./tool-approval";
+export * from "./access-grants";
 import { VisualEvidence } from "./visual-evidence";
 import { DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
@@ -1199,6 +1200,17 @@ export const CommandPayloads = {
         }),
       )
       .max(5000)
+      .optional(),
+    // Environment access credentials. Required when one is stored, so a vault
+    // rotation cannot silently strand an agent's access.
+    accessGrants: z
+      .array(
+        z.object({
+          id: Id,
+          ciphertext: CredentialCiphertextSchema,
+        }),
+      )
+      .max(200)
       .optional(),
   }),
   /**

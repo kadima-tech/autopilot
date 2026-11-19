@@ -548,6 +548,8 @@ impl SettingsScreen {
                     .iter()
                     .map(|account| CredentialToRotate::credential(&account.id, &account.ciphertext))
                     .collect();
+                let access_credentials: Vec<CredentialToRotate> =
+                    rotation.access_grants.iter().map(|g| CredentialToRotate::credential(&g.id, &g.ciphertext)).collect();
                 let project_files: Vec<CredentialToRotate> =
                     rotation.project_files.iter().map(CredentialToRotate::project_file).collect();
                 let prepared = prepare_vault_rotation(
@@ -556,6 +558,7 @@ impl SettingsScreen {
                     &credentials,
                     &broker_credentials,
                     &project_files,
+                    &access_credentials,
                     &targets,
                 )
                 .map_err(ApiError::Local)?;
@@ -565,6 +568,7 @@ impl SettingsScreen {
                     &prepared.credentials,
                     &prepared.broker_accounts,
                     &prepared.project_files,
+                    &prepared.access_grants,
                 )?;
                 // Rotation clears the broker's sealed copy. Re-seal the new key
                 // so existing accounts keep minting; if there are no accounts,

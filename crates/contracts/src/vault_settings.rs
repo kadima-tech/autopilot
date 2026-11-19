@@ -116,6 +116,13 @@ pub struct VaultRotationBrokerAccount {
     pub ciphertext: CredentialCiphertext,
 }
 
+/// An environment access credential the same rotation must re-encrypt.
+#[view(derive(Eq))]
+pub struct VaultRotationAccessGrant {
+    pub id: String,
+    pub ciphertext: CredentialCiphertext,
+}
+
 #[view(derive(Eq))]
 pub struct VaultRotationRecipientRef {
     pub kind: VaultRecipientKind,
@@ -133,6 +140,8 @@ pub struct VaultRotationView {
     /// Project vault files, each re-encrypted under its own AAD.
     #[contract(default)]
     pub project_files: Vec<VaultRotationProjectFile>,
+    #[contract(default)]
+    pub access_grants: Vec<VaultRotationAccessGrant>,
     #[contract(default)]
     pub recipients: Vec<VaultRotationRecipientRef>,
 }
@@ -162,5 +171,6 @@ pub struct VaultRotationInput {
     #[contract(optional)]
     pub broker_accounts: Option<Vec<RotatedCredential>>,
     #[contract(optional)]
+    pub access_grants: Option<Vec<RotatedCredential>>,
     pub project_files: Option<Vec<RotatedCredential>>,
 }

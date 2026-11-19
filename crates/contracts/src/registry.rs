@@ -182,6 +182,10 @@ macro_rules! constants {
 use crate::*;
 
 constants! {
+    "ACCESS_APPROVAL_ACTIONS" => access_grants::ACCESS_APPROVAL_ACTIONS,
+    "ACCESS_GRANT_STATE_LABELS" => access_grants::access_grant_state_labels(),
+    "ACCESS_SETUP_MODES" => access_grants::ACCESS_SETUP_MODES,
+    "ACCESS_WRITE_NEVER_RETAINED" => access_grants::ACCESS_WRITE_NEVER_RETAINED,
     "ACCESS_TOKEN_SAFETY_MARGIN_MS" => credential_broker::ACCESS_TOKEN_SAFETY_MARGIN_MS,
     "APPROVED_PERMISSIONS" => workspace::APPROVED_PERMISSIONS,
     "BROKER_REFRESH_BUDGET_MS" => credential_broker::BROKER_REFRESH_BUDGET_MS,

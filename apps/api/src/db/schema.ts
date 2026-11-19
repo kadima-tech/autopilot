@@ -108,6 +108,30 @@ create table if not exists harness_credentials (
   unique (profile_id, kind)
 );
 
+-- Retained access an agent holds to one external environment. The credential is
+-- the native app's ciphertext under the install vault key, like every other
+-- vault entry; a read never returns it. Several environments of one kind are
+-- several rows, each with its own identity.
+create table if not exists access_grants (
+  id              text primary key,
+  project_id      text not null,
+  environment     text not null,
+  environment_key text not null,
+  kind            text not null,
+  identity        text not null,
+  state           text not null default 'awaiting_identity',
+  setup_mode      text not null default 'manual',
+  setup           jsonb not null default '[]'::jsonb,
+  vault_id        text references credential_vaults(id) on delete set null,
+  ciphertext      jsonb,
+  approved_by     text,
+  approved_at     timestamptz,
+  last_used_at    timestamptz,
+  revoked_at      timestamptz,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now()
+);
+create index if not exists access_grants_project_idx on access_grants (project_id, environment_key);
 -- Where a repository is checked out on someone's computer. The path is that
 -- computer's; the control plane records it and never opens it.
 create table if not exists repo_local_sources (

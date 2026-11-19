@@ -62,10 +62,17 @@ impl ChatWidget for Approval {
                 .when(waiting, |el| el.child(detail("waiting for your decision")))
                 .into_any_element();
         }
+        let labels = data.approval_labels();
+        let detail_text = match (data.text("detail"), data.always_asks()) {
+            (text, true) if !text.is_empty() => {
+                format!("{text}\n\nAlways asks · auto-approve does not apply")
+            }
+            (text, _) => text,
+        };
         let card = AttentionCard::new("approval", title(&data))
-            .detail(data.text("detail"))
+            .detail(detail_text)
             .urgent(data.text("severity") == "urgent")
-            .action(Self::button(ctx, &approval, APPROVE, "Approve").primary());
+            .action(Self::button(ctx, &approval, APPROVE, labels.approve).primary());
         let card = match data.always_allow_label() {
             Some(rule) => card.action(Self::button(
                 ctx,
@@ -85,8 +92,11 @@ impl ChatWidget for Approval {
         } else {
             card
         };
-        card.action(Self::button(ctx, &approval, DENY, "Deny").danger())
-            .into_any_element()
+        match labels.decline {
+            Some(decline) => card.action(Self::button(ctx, &approval, DENY, decline).danger()),
+            None => card,
+        }
+        .into_any_element()
     }
 }
 

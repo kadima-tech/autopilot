@@ -67,6 +67,8 @@ insert into credential_vault_recipients (vault_id, recipient_kind, recipient_id,
   ('vault_install', 'runtime', 'rt_local', 'rtfp-0000-0000-0000-0000-0000', '{"v": 1, "alg": "x"}');
 insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext) values
   ('cred_1', 'hp_1', 'claude', 'claude_code_oauth_token', 'vault_install', '{"v": 1, "alg": "x"}');
+insert into access_grants (id, project_id, environment, environment_key, kind, identity, state, vault_id, ciphertext)
+  values ('gnt_1', 'proj_1', 'Org / app / Production', 'org-app-production', 'cloud project', 'agent-app-production', 'ready', 'vault_install', '{"v": 1, "alg": "x"}'::jsonb);
 insert into repo_local_sources (repo_id, machine_id, path) values ('repo_1', 'mach_1', '/Users/me/src/autopilot');
 insert into project_vault_files (id, project_id, repo_id, rel_path, vault_id, ciphertext, size, sha256, mode, source_machine) values
   ('pvf_1', 'proj_1', 'repo_1', '.env', 'vault_install', '{"v": 1, "alg": "x"}', 12, 'aa', 384, 'mach_1');
