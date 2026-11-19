@@ -184,7 +184,7 @@ import {
   uninstallPlugin,
   type WorkspaceResult,
 } from "./workspace";
-import { projectPlaybook, verifyCommand } from "./project-playbook";
+import { keepPlaybookRecords, projectPlaybook, recordPlaybookEntry, verifyCommand } from "./project-playbook";
 import { projectSlug, slugify } from "./slug";
 import type { EventStore } from "./store";
 import { listProjectViews, loadProjectView, parseImportedSession, projectStageFrom } from "./views";
@@ -1226,6 +1226,40 @@ export class CommandService {
     );
     this.boardChanged();
     return { ok: true, result: { status: recorded.discovery.status, message: recorded.next } };
+  }
+
+  /**
+   * `autopilot playbook set`: an engineering run records how to run, test or
+   * screenshot its project. It writes one command entry of that project's
+   * playbook and nothing else, marked with the run that recorded it.
+   */
+  async recordPlaybookTool(input: { token?: string; input?: unknown }): Promise<CommandResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot record a playbook entry");
+    if (!access.ok) return access;
+    const { lease, run, ws } = access;
+    const denied = await this.verifyRunToolAccess(lease, "playbook.record", String(ws.project_id));
+    if (denied) return denied;
+    const project = await this.db.one<Row>(`select id, configuration from projects where id = $1`, [ws.project_id]);
+    if (!project) return { ok: false, error: "Unknown project" };
+    const body = input.input && typeof input.input === "object" ? (input.input as Record<string, unknown>) : {};
+    const recorded = recordPlaybookEntry(project.configuration, body, {
+      runId: String(run.id),
+      workstreamId: String(ws.id),
+      at: new Date().toISOString(),
+    });
+    if (!recorded.ok) return recorded;
+    await this.db.rows(`update projects set configuration = $2::jsonb, updated_at = now() where id = $1`, [
+      project.id,
+      JSON.stringify(recorded.configuration),
+    ]);
+    this.projectsChanged();
+    return {
+      ok: true,
+      result: {
+        field: recorded.field,
+        message: `${recorded.replaced ? "Replaced" : "Recorded"} the playbook's ${recorded.field} entry. Every later run of this project starts with it, and the user sees that this run recorded it.`,
+      },
+    };
   }
 
   /**
@@ -3385,6 +3419,8 @@ export class CommandService {
       } catch {
         configuration = {};
       }
+    } else {
+      configuration = keepPlaybookRecords(project.configuration, configuration);
     }
 
     try {

@@ -663,7 +663,13 @@ screen loads `/api/project-tasks` itself.
     workstreams. Rows open the Planning or Engineering screen on the project
     (a workstream row selects it).
   - Repositories: name, remote and base branch, provider and workstream
-    counts; Manage repositories opens the dialog.
+    counts; Manage repositories opens the dialog. Below it, the project's
+    **Playbook** (`playbook.rs`, rules in `shared::projects::playbook`): one
+    field per entry (run, run with fake or real data, build, tests,
+    screenshot, toolchains, rules), saved together with `project.update`.
+    An entry an agent recorded with `autopilot playbook set` shows which run
+    recorded it, when, and its note, until the user changes that entry. The
+    commands are run from a workstream's Check tab, not from here.
   - Harnesses: the instance cards, Enable all / Clear, default harness, a
     harness picker per assigned harness (its accounts and its model: the
     live list, "Harness default", "Not set", and an unsupported saved model

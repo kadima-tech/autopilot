@@ -43,6 +43,7 @@ const CORE_TOOL_HANDLERS = new Set([
   "planning.config",
   "memory.propose",
   "discovery.record",
+  "playbook.record",
 ]);
 
 /** A plugin's tool as the library and the lease need it. */
@@ -237,6 +238,19 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     ],
     roles: ["engineering"],
   },
+  {
+    key: "playbook.record",
+    name: "Record a playbook entry",
+    description:
+      "Record how to run, build, test or screenshot the project in its playbook, so every later run starts with it. The entry is marked as recorded by this run until the user changes it. The project's rules cannot be recorded this way.",
+    permission: "project:playbook",
+    parameters: [
+      param("field", "string", "toolchains, run, runFake, runReal, build, test or capture.", true),
+      param("command", "string", "The command, run without a shell in the checkout. A capture command contains {out}.", true),
+      param("note", "string", "Caveats, such as what a capture does not show."),
+    ],
+    roles: ["engineering"],
+  },
 ];
 
 /**
@@ -246,7 +260,7 @@ const BUILTIN_TOOLS: BuildinTool[] = [
  * at all. A revoked grant keeps its row, so an upgrade never resurrects it; a
  * grant that was never seeded has no row, so an upgrade can add it.
  */
-const SEED_VERSION = 5;
+const SEED_VERSION = 6;
 const SEED_KEY = "toolCatalogSeedVersion";
 
 function asRecord(value: unknown): Record<string, unknown> {

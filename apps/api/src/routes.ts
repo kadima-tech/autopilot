@@ -1307,6 +1307,16 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(toolResultStatus(result)).send(result);
   });
 
+  /** `autopilot playbook set`: an engineering run records how to run, test or screenshot its project. */
+  app.post("/api/agent/tools/playbook", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.recordPlaybookTool({
+      token: runToken(req.headers as Record<string, unknown>, body),
+      input: body,
+    });
+    return reply.code(toolResultStatus(result)).send(result);
+  });
+
   app.get("/api/agent/tools", async () => ({
     tools: [
       {
@@ -1436,6 +1446,22 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
               description: "For split: at least two work packages and the risk each removes.",
               items: { type: "object", properties: { title: { type: "string" }, risk: { type: "string" } } },
             },
+          },
+        },
+      },
+      {
+        name: "record_playbook_entry",
+        description:
+          "Record how to run, build, test or screenshot the project in its playbook, so every later run starts with it. Marked as recorded by this run until the user changes it.",
+        method: "POST",
+        endpoint: "/api/agent/tools/playbook",
+        input: {
+          type: "object",
+          required: ["field", "command"],
+          properties: {
+            field: { type: "string", enum: ["toolchains", "run", "runFake", "runReal", "build", "test", "capture"] },
+            command: { type: "string", description: "Run without a shell in the checkout. A capture command contains {out}." },
+            note: { type: "string", description: "Caveats, such as what a capture does not show." },
           },
         },
       },

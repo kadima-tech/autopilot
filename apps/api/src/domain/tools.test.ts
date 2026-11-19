@@ -34,7 +34,7 @@ test("the seeded catalog keeps the tools each role already had", async (t) => {
   t.after(f.close);
 
   const tools = await listToolDefinitions(f.db);
-  assert.equal(tools.length, 11);
+  assert.equal(tools.length, 12);
   const pr = byKey(tools, "pr.open");
   assert.equal(pr.currentVersion, 1);
   assert.equal(pr.executable, true);

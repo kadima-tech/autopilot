@@ -38,7 +38,7 @@ import { HARNESS_SPECS } from "../specs";
 import { captureRunTaskSnapshot } from "../../run-task-snapshot";
 import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
 import { effectiveConfiguration } from "../../app-settings";
-import { playbookPrompt, projectPlaybook } from "../../project-playbook";
+import { playbookPrompt, playbookRecordPrompt, playbookRecords, projectPlaybook } from "../../project-playbook";
 import { prepareDiscoveryRun } from "../../discovery";
 
 type Row = Record<string, any>;
@@ -627,6 +627,7 @@ export class WorkstreamTurnSource implements TurnSource {
         "image.add": tools.imageUrl,
         "memory.propose": tools.memoryUrl,
         "discovery.record": `${this.apiBaseUrl}/api/agent/tools/discovery`,
+        "playbook.record": `${this.apiBaseUrl}/api/agent/tools/playbook`,
       },
     });
     // The prompt is built from the advertised URLs, so a revoked tool must not
@@ -723,7 +724,10 @@ export class WorkstreamTurnSource implements TurnSource {
     });
     // The project's own instructions (toolchains, how to run, test and
     // screenshot it, and its rules) reach every engineering run.
-    task.objective += playbookPrompt(projectPlaybook(projectConfiguration));
+    const playbook = projectPlaybook(projectConfiguration);
+    task.objective += playbookPrompt(playbook, playbookRecords(projectConfiguration));
+    // Recording is offered only to a run that can do it.
+    if (granted.has("playbook.record")) task.objective += playbookRecordPrompt(playbook);
     // An engineering ticket starts with discovery: the agent inspects before it
     // implements and records the result on the ticket. A tool the library
     // revoked is not offered, and the ticket then gets no discovery step.

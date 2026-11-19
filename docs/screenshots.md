@@ -19,8 +19,16 @@ Each project gives its own way to do it in its playbook
 with `{out}` for the file and `{route}` for the screen to show. The playbook is
 in every engineering run's prompt, and a reviewer runs the same command from
 the app's Check tab. A project without one is not exempt: the agent that first
-needs a screenshot there finds or builds the capture for that stack, and
-commits whatever it had to add to the repository.
+needs a screenshot there finds or builds the capture for that stack, commits
+whatever it had to add to the repository, and records the command so no later
+run has to work it out again:
+
+    autopilot playbook set capture --command "<command that writes {out}>" --note "caveats"
+
+The same goes for `run` and `test`. The entry shows in the project's Settings
+→ Repositories page as recorded by that run until the user changes it. A
+command runs without a shell, so a pipeline goes in a script that is committed
+with the change.
 
 ## What to use, by stack
 
