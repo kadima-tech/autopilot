@@ -39,7 +39,7 @@ import { createPmNotes } from "./pm-notes";
 import { createConfigurationRequest } from "./configuration";
 import type { MemoryService } from "./memory";
 import { MemoryToolSchema, type MemorySelection } from "@autopilot/contracts";
-import { checkToolAccess, leaseHasPinnedTools, pinLeaseTools, resolveLeaseToolGrants } from "./tools";
+import { checkToolAccess, grantsForSurface, leaseHasPinnedTools, pinLeaseTools, resolveLeaseToolGrants } from "./tools";
 import { attachmentPayloadsForTurn, attachmentRefs, insertAttachments, prepareAttachments } from "./attachments";
 
 type Row = Record<string, any>;
@@ -879,11 +879,7 @@ export class PlanningService {
             "planning.config": tools.planningUrl,
           },
         });
-        const allowed = new Set<string>(CHAT_SPECS[leaseSurface].tools);
-        const resolvedTools = {
-          ...granted,
-          grants: granted.grants.filter((grant) => allowed.has(grant.id)),
-        };
+        const resolvedTools = grantsForSurface(granted, CHAT_SPECS[leaseSurface].tools);
         await pinLeaseTools(this.db, String(t.id), resolvedTools);
         // Same billing rule as a workstream run; a subscription turn carries a
         // mint capability and no key.
