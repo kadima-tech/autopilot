@@ -89,9 +89,12 @@ test("a tool call needs the token of a running voice turn", async t => {
   for (const headers of [{}, { authorization: `Bearer ${live.token}` }]) {
     assert.equal((await app.inject({ method: "POST", url: "/api/voice/messages", headers, payload: { text: "Hi", requestKey: "x" } })).statusCode, 401);
     assert.equal((await app.inject({ method: "POST", url: "/api/voice/stop", headers })).statusCode, 401);
+    assert.equal((await app.inject({ method: "GET", url: "/api/voice/turns", headers })).statusCode, 401);
     assert.equal((await app.inject({ method: "GET", url: `/api/chat/supervisor/${VOICE_CHAT_ID}`, headers })).statusCode, 401);
   }
   const operator = { authorization: `Bearer ${OPERATOR}` };
+  const listed = await app.inject({ method: "GET", url: "/api/voice/turns", headers: operator });
+  assert.deepEqual([listed.statusCode, listed.json().turns[0].text], [200, "What is going on today?"]);
   assert.equal((await app.inject({ method: "GET", url: `/api/chat/supervisor/${VOICE_CHAT_ID}`, headers: operator })).statusCode, 200);
   assert.equal((await app.inject({ method: "POST", url: "/api/voice/messages", headers: operator, payload: { text: " ", requestKey: "x" } })).statusCode, 400);
   const sent = await app.inject({ method: "POST", url: "/api/voice/messages", headers: operator, payload: { text: "Hello", requestKey: "route" } });
@@ -245,7 +248,7 @@ test("a confirmation key is single-use and expires after five minutes", async t 
   const first = await f.turn("Reject the retries ticket");
   const asked = await first.call("decide", { target, decision: "reject" });
   assert.match(asked.say, /create the ticket "Add checkout retries".*Reject it\?/);
-  await first.end();
+  await first.end(asked.say);
   f.clock.now += 5 * 60 * 1000 + 1;
   const late = await f.turn("Yes");
   await assert.rejects(late.call("decide", { target, decision: "reject", confirmationKey: asked.confirmationKey }), /expired/);
@@ -344,7 +347,7 @@ test("a voice draft is forwarded while the agent streams; the final message is w
     ["user", "What is going on today?"], ["agent", "Two things need you: an approval on Atlas and a blocked migration on Beacon."]]);
 
   // The next turn reads the conversation without the drafts.
-  const next = await f.turn("Thanks");
+  const next = await f.turn("Thanks, and Beacon?");
   assert.deepEqual(voiceContext(next.lease.task.objective).transcript.map((entry: any) => entry.role), ["user", "you", "user"]);
 
   // The Head of Product still withholds its draft until completion.

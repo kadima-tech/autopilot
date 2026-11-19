@@ -1,6 +1,6 @@
 //! The Engineering view as the host sees it.
 
-use super::{EngineeringScreen, PLUGIN};
+use super::{EngineeringScreen, Tab, PLUGIN};
 use autopilot_plugin::{intents, HostRequest, Intent, Plugin, Registrar, View};
 use autopilot_shared::bug_report::Shown;
 use autopilot_shared::present::ProjectScope;
@@ -65,10 +65,7 @@ impl View for EngineeringView {
                 true
             }
             intents::TAB_SHOW => {
-                let tab = intent
-                    .index("index")
-                    .and_then(|ix| screen.tabs().get(ix).copied());
-                if let Some(tab) = tab {
+                if let Some(tab) = intent.tab(&screen.tabs(), Tab::key) {
                     screen.set_tab(tab, cx);
                 }
                 true

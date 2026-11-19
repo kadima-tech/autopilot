@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { composePrompt } from "./prompt-parts";
-import { VOICE_TARGET_REQUIRED, VoiceMessage, VoiceTargetKind, VoiceTargetSchema } from "./voice";
+import { VOICE_TARGET_REQUIRED, VoiceMessage, VoiceTargetKind, VoiceTargetSchema, voiceScreenProblem, voiceScreens } from "./voice";
 import { leaseChat } from "./worker-protocol";
+import { BUILTIN_PLUGINS, DEFAULT_LAYOUT, resolveLayout, type InstalledPlugin } from "./workspace";
 
-const IDS = { projectId: "proj_1", taskId: "ptask_1", workstreamId: "ws_1", conversationId: "pconv_1", actionId: "pact_1", approvalId: "apv_1", section: "voice" };
+const IDS = { projectId: "proj_1", taskId: "ptask_1", workstreamId: "ws_1", conversationId: "pconv_1", actionId: "pact_1", approvalId: "apv_1", section: "voice", screen: "planning" };
 
 test("every target kind needs exactly its own ids", () => {
   for (const kind of VoiceTargetKind.options) {
@@ -27,6 +28,31 @@ test("every target kind needs exactly its own ids", () => {
   assert.equal(VoiceTargetSchema.safeParse({ kind: "settings-section", section: "" }).success, false);
   assert.equal(VoiceTargetSchema.safeParse({ kind: "inbox" }).success, false);
   assert.equal(VoiceTargetSchema.safeParse({ kind: "project", projectId: "" }).success, false);
+});
+
+test("a view target names a screen the layout has, and a tab of it", () => {
+  const target = { kind: "view", screen: "planning", tab: "board", projectId: "proj_1" };
+  assert.deepEqual(VoiceTargetSchema.parse(target), target);
+  assert.equal(VoiceTargetSchema.safeParse({ kind: "view", tab: "board" }).error!.issues[0]!.message, "A view target requires screen");
+  assert.deepEqual(VoiceTargetSchema.parse({ kind: "board", projectId: "proj_1" }), { kind: "board", projectId: "proj_1" }, "a target from before `view` still parses");
+
+  const plugins: InstalledPlugin[] = BUILTIN_PLUGINS.map((manifest) => ({ manifest, enabled: true, builtin: true }));
+  const screens = voiceScreens({ plugins, resolved: resolveLayout(DEFAULT_LAYOUT, plugins) });
+  assert.deepEqual(screens.map((screen) => screen.id), ["engineering", "design", "planning", "projects", "settings"]);
+  const planning = screens[2]!;
+  assert.deepEqual([planning.title, planning.placement, planning.description], ["Planning", "main", "The PM, the board, notes and memory."]);
+  assert.deepEqual(planning.tabs.map((tab) => tab.id), ["conversation", "breakouts", "board", "notes", "memory"]);
+  assert.equal(screens[4]!.tabs.at(-1)!.title, "Plugins", "a tab another plugin adds to the view's slot counts");
+
+  assert.equal(voiceScreenProblem(screens, { screen: "planning", tab: "board" }), null);
+  assert.equal(voiceScreenProblem(screens, { screen: "design" }), null);
+  assert.equal(voiceScreenProblem(screens, { screen: "calendar" }), 'There is no view "calendar"');
+  assert.equal(voiceScreenProblem(screens, { screen: "design", tab: "board" }), 'The Design view has no tab "board"');
+  assert.equal(voiceScreenProblem(screens, {}), 'There is no view ""');
+
+  const withoutPlanning = plugins.map((plugin) => (plugin.manifest.id === "autopilot.planning" ? { ...plugin, enabled: false } : plugin));
+  const fewer = voiceScreens({ plugins: withoutPlanning, resolved: resolveLayout(DEFAULT_LAYOUT, withoutPlanning) });
+  assert.equal(voiceScreenProblem(fewer, { screen: "planning" }), 'There is no view "planning"', "a view whose plugin is off cannot be opened");
 });
 
 test("a voice message is text with a request key, optionally raised by the system about an item", () => {

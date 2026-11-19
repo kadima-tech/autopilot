@@ -59,7 +59,7 @@ import {
   type AccessRun,
 } from "./access-grants";
 import { effectiveConfiguration, loadHarnessFallbackOrder, saveAppSettings } from "./app-settings";
-import { configuredAccounts } from "./accounts";
+import { configuredAccounts, noteCredentialOutcome } from "./accounts";
 import {
   revokeConfigurationValue,
   saveConfigurationValue,
@@ -6069,6 +6069,7 @@ export class CommandService {
     // A usage limit is the one failure that waits instead of failing: the run
     // pauses and is continued after the reset, or by the user.
     const pause = finalStatus === "failed" && !wasInterrupted ? await decideRunPause(this.db, run, ws ?? null, error) : null;
+    await noteCredentialOutcome(this.db, run.profile_id, finalStatus, error);
 
     await this.db.rows(
       `update runs set status = $2, summary = $3, error = $4, finished_at = now(),

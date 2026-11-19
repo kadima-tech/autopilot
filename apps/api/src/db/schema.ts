@@ -2200,6 +2200,8 @@ export const MIGRATIONS: string[] = [
   `update runtimes set approval_state = 'approved' where legacy_unclaimed = true and approval_state = 'pending'`,
   // Settings shows when a stored credential was last carried by a lease.
   `alter table harness_credentials add column if not exists last_used_at timestamptz`,
+  // Set when a harness refuses the account's credential, so a turn that may choose its account passes it over.
+  `alter table harness_profiles add column if not exists credential_rejected_at timestamptz`,
   // Billing is recorded on the run before the harness spends, and a
   // subscription run names the broker account it draws on.
   `alter table runs add column if not exists billing_mode text`,

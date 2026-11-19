@@ -1,6 +1,7 @@
 import type { ChatSurface } from "@autopilot/contracts";
 import type { Db } from "../../db";
 import { StaleLeaseError } from "../lease-fence";
+import { noteCredentialOutcome } from "../accounts";
 
 type Row = Record<string, any>;
 
@@ -82,19 +83,21 @@ export async function fenceTurn(
   return turn;
 }
 
-/** End a queued or running turn. Returns the row only when this call ended it. */
-export function finishTurn(
+/** End a queued or running turn, and remember how its account fared. Returns the row only when this call ended it. */
+export async function finishTurn(
   db: Db,
   turnId: string,
   status: "completed" | "failed" | "cancelled",
   fields: { error?: string | null; summary?: string | null; progress?: string } = {},
 ): Promise<Row | null> {
-  return db.one<Row>(
+  const turn = await db.one<Row>(
     `update chat_turns set status = $2, error = $3, summary = coalesce($4, summary), progress = coalesce($5, progress),
             token = null, expires_at = null, finished_at = now()
       where id = $1 and status in ('queued','running') returning *`,
     [turnId, status, fields.error ?? null, fields.summary ?? null, fields.progress ?? null],
   );
+  if (turn) await noteCredentialOutcome(db, turn.profile_id, status, fields.error);
+  return turn;
 }
 
 /** The running, unexpired turn a tool token was minted for. Every tool endpoint authorises through this. */

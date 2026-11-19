@@ -311,6 +311,7 @@ export async function saveCredential(
          set ciphertext = excluded.ciphertext, vault_id = excluded.vault_id, updated_at = now()`,
       [id, profileId, spec.harnessId, spec.kind, INSTALL_VAULT_ID, JSON.stringify(input.ciphertext)],
     );
+    await inner.rows(`update harness_profiles set credential_rejected_at = null where id = $1`, [profileId]);
     await recordAudit(inner, {
       action,
       subjectKind: "credential",

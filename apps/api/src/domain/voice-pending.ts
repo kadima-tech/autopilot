@@ -1,7 +1,8 @@
-import { VoiceTargetSchema, type VoiceTarget } from "@autopilot/contracts";
+import { VoiceTargetSchema, voiceScreenProblem, voiceScreens, type VoiceScreen, type VoiceTarget } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { ChatError } from "./chat/engine";
+import { loadWorkspace } from "./workspace";
 
 type Row = Record<string, any>;
 
@@ -111,6 +112,11 @@ export async function listVoicePending(db: Db, projectId?: string): Promise<Voic
   return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+/** The views voice can open: those of the layout `GET /api/workspace` serves. */
+export async function loadVoiceScreens(db: Db): Promise<VoiceScreen[]> {
+  return voiceScreens(await loadWorkspace(db));
+}
+
 /**
  * Check that a target's ids exist and belong together, and fill in the parent
  * project a client may leave out. Throws ChatError (400 or 404) otherwise.
@@ -129,6 +135,12 @@ export async function resolveVoiceTarget(db: Db, input: unknown): Promise<VoiceT
       return { kind: target.kind };
     case "settings-section":
       return { kind: target.kind, section: target.section };
+    case "view": {
+      const problem = voiceScreenProblem(await loadVoiceScreens(db), target);
+      if (problem) throw new ChatError(problem, 404);
+      if (target.projectId) await project(target.projectId);
+      return { kind: target.kind, screen: target.screen, ...(target.tab ? { tab: target.tab } : {}), ...(target.projectId ? { projectId: target.projectId } : {}) };
+    }
     case "settings":
     case "project":
     case "board":
@@ -195,6 +207,8 @@ export async function describeVoiceTarget(db: Db, target: VoiceTarget): Promise<
       return "The Head of Product.";
     case "settings-section":
       return `The ${clip(target.section, 40)} settings.`;
+    case "view":
+      return target.tab ? `The ${clip(target.tab, 40)} tab of the ${clip(target.screen, 40)} view.` : `The ${clip(target.screen, 40)} view.`;
     case "settings":
       return target.projectId ? `The settings of ${await projectName()}.` : "The settings.";
     case "needs-you":

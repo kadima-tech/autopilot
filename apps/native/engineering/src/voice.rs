@@ -36,7 +36,7 @@ const LINE_LIMIT: usize = 180;
 
 pub enum ServiceEvent {
     /// The agent (or a system question) points at something: show it.
-    Navigate(VoiceTarget),
+    Navigate(Box<VoiceTarget>),
     /// The settings or the state changed: save them and tell the views.
     Changed,
     /// Open Settings on the Voice section.
@@ -220,7 +220,7 @@ impl VoiceService {
                 }
             }
             Action::StopSpeaking => self.speaking = None,
-            Action::Navigate(target) => cx.emit(ServiceEvent::Navigate(target)),
+            Action::Navigate(target) => cx.emit(ServiceEvent::Navigate(Box::new(target))),
         }
     }
 
@@ -389,6 +389,10 @@ impl VoiceService {
             Some(VoiceEvent::Reply { text, via }) => self.machine.reply(&text, via, self.now()),
             Some(VoiceEvent::Focus(target)) => self.machine.focus(target),
             Some(VoiceEvent::TurnFailed(why)) => self.machine.turn_failed(why),
+            Some(VoiceEvent::Route(route)) => {
+                self.machine.routed(route);
+                Vec::new()
+            }
             None => return,
         };
         self.perform(actions, cx);
@@ -622,6 +626,7 @@ impl VoiceService {
                             "Off. Turn it on, then say “{}” and what you want.",
                             rules::WAKE_PHRASE
                         ),
+                        State::Thinking(_) => rules::view::thinking_label(self.machine.route.as_ref()),
                         other => other.label(),
                     }),
             )
@@ -641,6 +646,7 @@ impl VoiceService {
             .children(
                 self.machine
                     .answered
+                    .as_ref()
                     .filter(|_| self.machine.reply.is_some())
                     .map(|via| hint_text(rules::view::answered_label(via))),
             )

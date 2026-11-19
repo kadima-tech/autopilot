@@ -346,6 +346,7 @@ constants! {
     "TOOL_SCOPE_KINDS" => tools::TOOL_SCOPE_KINDS,
     "VAULT_KEY_BYTES" => harness_credentials::VAULT_KEY_BYTES,
     "VOICE_CHAT_ID" => voice::VOICE_CHAT_ID,
+    "VOICE_ROUTE_REASONS" => voice::VOICE_ROUTE_REASONS,
     "VOICE_RULES" => prompt_parts::voice_rules(),
     "VOICE_TARGET_REQUIRED" => voice::VoiceTargetKind::ALL
         .iter()

@@ -126,6 +126,12 @@ impl View for ProjectsView {
                 (intents::PROJECT_OPEN | intents::PROJECT_SETTINGS_OPEN, None) => {}
                 (intents::PROJECT_CLOSE, _) => screen.close_project(cx),
                 (intents::PROJECT_IMPORT, _) => screen.show_import(cx),
+                // The tabs are a project's pages, so there is one to show only while a project is open.
+                (intents::TAB_SHOW, _) => {
+                    if let (Some(tab), true) = (intent.tab(&screen.tabs, DetailTab::key), screen.open.is_some()) {
+                        screen.set_tab(tab.into(), cx);
+                    }
+                }
                 _ => return false,
             }
             true

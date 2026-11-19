@@ -2,6 +2,7 @@
 //! can point at, and the message the app posts.
 
 use crate::schema::{Issue, PathSegment};
+use crate::workspace::{enabled_contributions, InstalledPlugin, Layout, ViewPlacement};
 use crate::{contract, view};
 use serde_json::Value;
 
@@ -24,6 +25,7 @@ pub enum VoiceTargetKind {
     HeadOfProduct,
     #[contract(rename = "settings-section")]
     SettingsSection,
+    View,
 }
 
 impl VoiceTargetKind {
@@ -37,6 +39,7 @@ impl VoiceTargetKind {
             VoiceTargetKind::Approval => &["workstreamId", "approvalId"],
             VoiceTargetKind::Settings | VoiceTargetKind::NeedsYou | VoiceTargetKind::HeadOfProduct => &[],
             VoiceTargetKind::SettingsSection => &["section"],
+            VoiceTargetKind::View => &["screen"],
         }
     }
 }
@@ -71,12 +74,97 @@ pub struct VoiceTarget {
     /// A section of the app's Settings, by its layout id (`voice`, `accounts`).
     #[contract(min = 1, max = 80)]
     pub section: Option<String>,
+    /// One of the app's views, by its layout id (`engineering`, `planning`).
+    #[contract(min = 1, max = 80)]
+    pub screen: Option<String>,
+    /// A tab of `screen`, by its contribution id (`board`, `notes`).
+    #[contract(min = 1, max = 80)]
+    pub tab: Option<String>,
 }
 
 impl VoiceTarget {
     /// A target of `kind` naming nothing yet.
     pub fn of(kind: VoiceTargetKind) -> Self {
-        Self { kind, project_id: None, task_id: None, workstream_id: None, conversation_id: None, action_id: None, approval_id: None, section: None }
+        Self {
+            kind,
+            project_id: None,
+            task_id: None,
+            workstream_id: None,
+            conversation_id: None,
+            action_id: None,
+            approval_id: None,
+            section: None,
+            screen: None,
+            tab: None,
+        }
+    }
+}
+
+/// A tab of a view, as voice can open it.
+#[view(derive(Eq))]
+pub struct VoiceScreenTab {
+    pub id: String,
+    pub title: String,
+}
+
+/// One of the app's views as voice can open it, with the tabs the layout gives it.
+#[view(derive(Eq))]
+pub struct VoiceScreen {
+    pub id: String,
+    pub title: String,
+    /// What the view is for, from its plugin.
+    pub description: String,
+    pub placement: ViewPlacement,
+    pub tabs: Vec<VoiceScreenTab>,
+}
+
+/// The views a `view` target may name: the effective layout's views, each with the tabs in its plugin's slots.
+pub fn voice_screens(plugins: &[InstalledPlugin], resolved: &Layout) -> Vec<VoiceScreen> {
+    let available = enabled_contributions(plugins);
+    let owner_of = |reference: &str| reference.split('/').next().unwrap_or_default().to_owned();
+    resolved
+        .views
+        .iter()
+        .map(|view| {
+            let owner = owner_of(&view.contribution);
+            let mut tabs: Vec<VoiceScreenTab> = Vec::new();
+            for (slot, entries) in &resolved.slots {
+                if owner_of(slot) != owner {
+                    continue;
+                }
+                for tab in entries.iter().filter_map(|entry| available.get(entry)).filter(|tab| tab.kind == "tab") {
+                    if !tabs.iter().any(|known| known.id == tab.id) {
+                        tabs.push(VoiceScreenTab { id: tab.id.clone(), title: tab.title.clone() });
+                    }
+                }
+            }
+            VoiceScreen {
+                id: view.id.clone(),
+                title: view
+                    .title
+                    .clone()
+                    .or_else(|| available.get(&view.contribution).map(|contribution| contribution.title.clone()))
+                    .unwrap_or_else(|| view.id.clone()),
+                description: plugins
+                    .iter()
+                    .find(|plugin| plugin.manifest.id == owner)
+                    .map(|plugin| plugin.manifest.description.clone())
+                    .unwrap_or_default(),
+                placement: view.placement,
+                tabs,
+            }
+        })
+        .collect()
+}
+
+/// Why a `view` target cannot be shown, or `None` when the layout has its screen and tab.
+pub fn voice_screen_problem(screens: &[VoiceScreen], screen: Option<&str>, tab: Option<&str>) -> Option<String> {
+    let Some(found) = screens.iter().find(|candidate| Some(candidate.id.as_str()) == screen) else {
+        return Some(format!("There is no view \"{}\"", screen.unwrap_or_default()));
+    };
+    match tab {
+        Some(tab) if !found.tabs.iter().any(|known| known.id == tab) => Some(format!("The {} view has no tab \"{tab}\"", found.title)),
+        _ => None,
     }
 }
 
@@ -116,11 +204,35 @@ pub struct VoiceMessage {
     pub view: Option<VoiceView>,
 }
 
-/// On a voice chat's final `agent.message`: the tier that answered (0 no model, 1 Jev, 2 the agent) and how long it took.
-#[view(derive(Eq, Copy))]
+/// Why a voice message went to the harness agent instead of a fast tier. `jev_failed` is followed by `:<code>`.
+pub const VOICE_ROUTE_REASONS: &[&str] = &["no_key", "jev_failed", "jev_escalated", "low_confidence", "system_notice", "no_fast_match"];
+
+/// The `voice.route` chat event: why a message went to the harness agent (tier 2).
+#[view(derive(Default))]
+pub struct VoiceRoute {
+    /// One of `VOICE_ROUTE_REASONS`.
+    pub reason: String,
+    /// With `low_confidence`: how sure Jev was, and what it needed to be.
+    pub confidence: Option<f64>,
+    pub threshold: Option<f64>,
+}
+
+/// On a voice chat's final `agent.message`: the tier that answered (0 no model, 1 Jev, 2 the agent), how long it
+/// took and, for tier 2, the `VoiceRoute` facts.
+#[view(derive(Default))]
 pub struct VoiceVia {
     pub tier: u8,
     pub ms: u64,
+    pub reason: Option<String>,
+    pub confidence: Option<f64>,
+    pub threshold: Option<f64>,
+}
+
+impl VoiceVia {
+    /// Why the message reached the agent, when the server said.
+    pub fn route(&self) -> Option<VoiceRoute> {
+        self.reason.clone().map(|reason| VoiceRoute { reason, confidence: self.confidence, threshold: self.threshold })
+    }
 }
 
 /// The `ui.focus` chat event: the app navigates to `target` and highlights it.
@@ -185,6 +297,45 @@ mod tests {
             assert_eq!(serde_json::to_value(&parsed).unwrap(), target);
         }
         let via: VoiceVia = serde_json::from_value(json!({ "tier": 1, "ms": 412 })).unwrap();
-        assert_eq!((via.tier, via.ms), (1, 412));
+        assert_eq!((via.tier, via.ms, via.route()), (1, 412, None));
+    }
+
+    #[test]
+    fn a_tier_two_reply_says_why_it_reached_the_agent() {
+        let via: VoiceVia =
+            serde_json::from_value(json!({ "tier": 2, "ms": 9000, "reason": "low_confidence", "confidence": 0.42, "threshold": 0.6, "later": true })).unwrap();
+        let route = via.route().unwrap();
+        assert_eq!((route.reason.as_str(), route.confidence, route.threshold), ("low_confidence", Some(0.42), Some(0.6)));
+        let early: VoiceRoute = serde_json::from_value(json!({ "tier": 2, "reason": "jev_failed:timeout", "projectIds": [] })).unwrap();
+        assert_eq!((early.reason.as_str(), early.confidence), ("jev_failed:timeout", None));
+    }
+
+    #[test]
+    fn a_view_target_names_a_screen_the_layout_has_and_a_tab_of_it() {
+        let target = json!({ "kind": "view", "screen": "planning", "tab": "board", "projectId": "proj_1" });
+        let parsed = crate::parse::<VoiceTarget>(&target).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), target);
+        let err = crate::parse::<VoiceTarget>(&json!({ "kind": "view", "tab": "board" })).unwrap_err();
+        assert_eq!(err.message(), "A view target requires screen");
+
+        let plugins: Vec<InstalledPlugin> = crate::workspace::builtin_plugins()
+            .iter()
+            .map(|manifest| InstalledPlugin { manifest: manifest.clone(), enabled: true, builtin: true, server: None, provides: None })
+            .collect();
+        let screens = voice_screens(&plugins, crate::workspace::default_layout());
+        let ids: Vec<&str> = screens.iter().map(|screen| screen.id.as_str()).collect();
+        assert_eq!(ids, ["engineering", "design", "planning", "projects", "settings"]);
+        let planning = &screens[2];
+        assert_eq!((planning.title.as_str(), planning.placement), ("Planning", ViewPlacement::Main));
+        assert_eq!(planning.description, "The PM, the board, notes and memory.");
+        let tabs: Vec<&str> = planning.tabs.iter().map(|tab| tab.id.as_str()).collect();
+        assert_eq!(tabs, ["conversation", "breakouts", "board", "notes", "memory"]);
+        assert_eq!(screens[4].tabs.iter().map(|tab| tab.title.as_str()).last(), Some("Plugins"), "a tab another plugin adds to the view's slot counts");
+
+        assert_eq!(voice_screen_problem(&screens, Some("planning"), Some("board")), None);
+        assert_eq!(voice_screen_problem(&screens, Some("design"), None), None);
+        assert_eq!(voice_screen_problem(&screens, Some("calendar"), None).as_deref(), Some("There is no view \"calendar\""));
+        assert_eq!(voice_screen_problem(&screens, Some("design"), Some("board")).as_deref(), Some("The Design view has no tab \"board\""));
+        assert_eq!(voice_screen_problem(&screens, None, None).as_deref(), Some("There is no view \"\""));
     }
 }

@@ -20,7 +20,7 @@ pub mod view;
 
 pub use autopilot_contracts::views::{InstallJevView, JevKeySource};
 pub use autopilot_contracts::voice::{
-    VoiceOrigin as Origin, VoiceTarget, VoiceTargetKind as TargetKind, VoiceVia, VoiceView,
+    VoiceOrigin as Origin, VoiceRoute, VoiceTarget, VoiceTargetKind as TargetKind, VoiceVia, VoiceView,
 };
 pub use settings::{SttEngine, SttProvider, VoiceSettings};
 pub use target::VoiceEvent;
@@ -283,7 +283,7 @@ struct Prompt {
     target: VoiceTarget,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Voice {
     state: State,
     /// System questions waiting for the current exchange to end.
@@ -297,6 +297,8 @@ pub struct Voice {
     pub reply: Option<String>,
     /// Which tier gave the last reply and how long it took, when the server said.
     pub answered: Option<VoiceVia>,
+    /// Why the command being answered went to the agent, once the server says.
+    pub route: Option<VoiceRoute>,
     /// Why the last exchange ended without a reply.
     pub problem: Option<String>,
     /// What the popover offers to do about `problem`.
@@ -478,6 +480,7 @@ impl Voice {
                     return self.idle();
                 }
                 self.heard = Some(text.clone());
+                self.route = None;
                 self.dismiss_problem();
                 self.state = State::Thinking(Thinking::Sent {
                     since: now,
@@ -566,9 +569,16 @@ impl Voice {
         if !expected {
             return Vec::new();
         }
+        self.route = None;
+        self.dismiss_problem();
+        // The server's answer to "yeah, gotcha": nothing to say, and no follow-up to wait for.
+        if text.trim().is_empty() {
+            let mut actions = vec![Action::StopCapture];
+            actions.extend(self.idle());
+            return actions;
+        }
         self.reply = Some(text.to_owned());
         self.answered = via;
-        self.dismiss_problem();
         match speakable(text) {
             Some(spoken) => {
                 let mut actions = vec![Action::StopCapture];
@@ -604,6 +614,14 @@ impl Voice {
         let mut actions = vec![Action::StopCapture];
         actions.extend(self.speak(FAILED_LINE.to_owned()));
         actions
+    }
+
+    /// The server said the command went to the agent, and why. Kept only
+    /// while that command is being answered.
+    pub fn routed(&mut self, route: VoiceRoute) {
+        if matches!(self.state, State::Thinking(Thinking::Sent { .. })) {
+            self.route = Some(route);
+        }
     }
 
     /// The agent pointed at something. Followed only during an exchange, so
@@ -1473,9 +1491,53 @@ https://example.com/x?token=abc. Key sk-live12345678901234 and `ws_e70a80fb6e`.\
             panic!("expected a transcription");
         };
         voice.transcribed(id, "open the board", 1_000);
-        let via = VoiceVia { tier: 0, ms: 380 };
-        voice.reply("Showing the board of Atlas.", Some(via), 1_400);
-        assert_eq!(voice.answered, Some(via));
-        assert_eq!(view::answered_label(via), "Answered in 0.4 s · instant");
+        let via = VoiceVia {
+            tier: 0,
+            ms: 380,
+            ..VoiceVia::default()
+        };
+        voice.reply("Showing the board of Atlas.", Some(via.clone()), 1_400);
+        assert_eq!(voice.answered, Some(via.clone()));
+        assert_eq!(view::answered_label(&via), "Answered in 0.4 s · instant");
+    }
+
+    #[test]
+    fn why_a_command_went_to_the_agent_is_kept_while_it_is_answered() {
+        let route = VoiceRoute {
+            reason: "low_confidence".into(),
+            confidence: Some(0.42),
+            threshold: Some(0.6),
+        };
+        let mut idle = waiting();
+        idle.routed(route.clone());
+        assert_eq!(idle.route, None, "a replayed event outside an exchange is ignored");
+
+        let mut voice = sent(0);
+        voice.routed(route.clone());
+        assert_eq!(view::thinking_label(voice.route.as_ref()), "Thinking… (Jev was not confident: 0.42)");
+        let via = VoiceVia {
+            tier: 2,
+            ms: 9_000,
+            reason: Some(route.reason.clone()),
+            confidence: route.confidence,
+            threshold: route.threshold,
+        };
+        voice.reply("It needs database credentials.", Some(via.clone()), 9_000);
+        assert_eq!(voice.route, None);
+        assert_eq!(
+            view::answered_label(voice.answered.as_ref().unwrap()),
+            "Answered in 9.0 s · agent (Jev was not confident: 0.42)"
+        );
+    }
+
+    #[test]
+    fn an_empty_reply_ends_the_exchange_without_a_word() {
+        let mut voice = sent(0);
+        voice.reply = Some("Showing the board.".into());
+        assert_eq!(voice.reply("", None, 1_000), [Action::StopCapture]);
+        assert_eq!(voice.state(), &State::Waiting, "no follow-up window opens");
+        assert_eq!(voice.reply.as_deref(), Some("Showing the board."), "the last real reply stays on show");
+        let mut blank = sent(0);
+        assert_eq!(blank.reply("  \n", None, 1_000), [Action::StopCapture]);
     }
 }

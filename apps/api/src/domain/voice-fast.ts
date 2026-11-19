@@ -1,5 +1,6 @@
-import type { SupervisorOverview, VoiceTarget, VoiceView } from "@autopilot/contracts";
+import { harnessShortName, type SupervisorOverview, type VoiceRoute, type VoiceScreen, type VoiceTarget, type VoiceView } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { isCredentialRejection } from "./accounts";
 import type { JevVoiceOption } from "./jev-routing";
 import { spokenTicket, type VoicePendingItem } from "./voice-pending";
 
@@ -74,6 +75,25 @@ export function voiceConfirmationReply(text: string): "yes" | "no" | null {
   return null;
 }
 
+/** Words that only acknowledge what was said. Alone or strung together they are not a command. */
+export const VOICE_ACKNOWLEDGEMENTS = [
+  "yeah", "yep", "yup", "yes", "gotcha", "got it", "cool", "right", "alright", "all right", "sure", "fine", "good", "great", "nice", "perfect",
+  "understood", "i see", "makes sense", "sounds good", "no problem", "mhm", "mm", "hmm", "never mind", "nevermind",
+] as const;
+
+const LONGEST_FIRST = [...VOICE_ACKNOWLEDGEMENTS].sort((a, b) => b.length - a.length);
+
+/** Whether the whole utterance is acknowledgement or filler ("Yeah, gotcha.", "Okay, thanks"), with nothing asked. */
+export function isVoiceAcknowledgement(text: string): boolean {
+  let rest = voiceUtterance(text);
+  while (rest) {
+    const said = LONGEST_FIRST.find((phrase) => rest === phrase || rest.startsWith(`${phrase} `));
+    if (!said) return false;
+    rest = rest.slice(said.length).trimStart();
+  }
+  return true;
+}
+
 /** A project, ticket or workstream the user may be talking about. */
 export interface VoiceItem {
   kind: "project" | "task" | "workstream";
@@ -107,15 +127,19 @@ export interface VoiceScene {
   projects: { id: string; name: string }[];
   items(): Promise<VoiceItem[]>;
   pending(): Promise<VoicePendingItem[]>;
+  screens(): Promise<VoiceScreen[]>;
 }
 
-export function voiceScene(db: Db, text: string, view: VoiceView | undefined, overview: SupervisorOverview, pending: () => Promise<VoicePendingItem[]>): VoiceScene {
+export function voiceScene(
+  db: Db, text: string, view: VoiceView | undefined, overview: SupervisorOverview,
+  load: { pending: () => Promise<VoicePendingItem[]>; screens: () => Promise<VoiceScreen[]> },
+): VoiceScene {
   const projects = overview.projects.map((project) => ({ id: project.id, name: project.name }));
   const once = <T>(load: () => Promise<T>) => {
     let loaded: Promise<T> | undefined;
     return () => (loaded ??= load());
   };
-  return { text, view, projects, pending: once(pending), items: once(() => loadVoiceItems(db, projects)) };
+  return { text, view, projects, pending: once(load.pending), screens: once(load.screens), items: once(() => loadVoiceItems(db, projects)) };
 }
 
 const ITEM_LIMIT = 5000;
@@ -177,8 +201,67 @@ function projectNamed(scene: VoiceScene, name: string): string | null {
   return wanted && named.length === 1 ? named[0]!.id : null;
 }
 
-const GO = "(?:(?:can|could) you )?(?:open|show|show me|go to|take me to|bring up|pull up|switch to|display)";
+// Longer verbs first: a pattern that captures the rest must not read "open up planning" as open "up planning".
+const GO = "(?:(?:can|could) you )?(?:open up|open|show me|show|go to|navigate to|take me to|jump to|bring up|pull up|switch to|display)";
 const show = (target: VoiceTarget, reason: string): VoiceAction => ({ do: "show", target, reason });
+
+/** What people call a view when its title is not the word they use, by the view's layout id. */
+export const VOICE_VIEW_SYNONYMS: Record<string, readonly string[]> = {
+  engineering: ["work", "workstreams"],
+  planning: ["plan", "pm", "project manager"],
+  design: ["designs"],
+  projects: ["project list", "portfolio"],
+};
+
+const VIEW_NOUN = "(?: (?:page|panel|view|tab|screen|section|window))?";
+/** A title as it may be said: "Agents & tools" is "agents and tools", or without the "and". */
+const phrases = (label: string) => [words(label.replace(/&/g, " and ")).join(" "), words(label).join(" ")];
+const screenNames = (screen: VoiceScreen) => [...new Set([...phrases(screen.title), ...phrases(screen.id), ...(VOICE_VIEW_SYNONYMS[screen.id] ?? [])])];
+
+export interface VoiceScreenRef {
+  screen: VoiceScreen;
+  tab?: VoiceScreen["tabs"][number];
+}
+
+/**
+ * The view or tab `said` names: a view by its title or synonym, a tab by its
+ * title ("the breakouts"), or both ("planning board", "the board in planning").
+ * A tab title several views share means the one on screen (`current`). Null
+ * unless exactly one fits.
+ */
+export function voiceScreenNamed(screens: readonly VoiceScreen[], said: string, current?: string): VoiceScreenRef | null {
+  const only = <T>(found: T[]) => (found.length === 1 ? found[0]! : null);
+  const viewsNamed = (name: string) => screens.filter((screen) => screenNames(screen).includes(name));
+  const tabsNamed = (name: string, within: readonly VoiceScreen[]) =>
+    within.flatMap((screen) => screen.tabs.filter((tab) => [...phrases(tab.title), ...phrases(tab.id)].includes(name)).map((tab) => ({ screen, tab })));
+
+  const views = viewsNamed(said);
+  if (views.length) return views.length === 1 ? { screen: views[0]! } : null;
+  const tabs = tabsNamed(said, screens);
+  if (tabs.length) return tabs.find((found) => found.screen.id === current) ?? only(tabs);
+
+  const within = /^(.+?)(?: tab)? (?:in|on|of|for|under) (?:the )?(.+)$/.exec(said);
+  const scoped: VoiceScreenRef[] = within ? viewsNamed(within[2]!.replace(new RegExp(`${VIEW_NOUN}$`), "")).flatMap((screen) => tabsNamed(within[1]!, [screen])) : [];
+  for (const screen of screens) {
+    for (const name of screenNames(screen)) {
+      if (said.startsWith(`${name} `)) scoped.push(...tabsNamed(said.slice(name.length + 1), [screen]));
+    }
+  }
+  // Two names of one view ("plan board", "planning board") reach the same tab.
+  return only(scoped.filter((found, index) => scoped.findIndex((other) => other.screen === found.screen && other.tab === found.tab) === index));
+}
+
+/** Where a view or tab is shown. Settings lives in its own window, which the older target kinds already open. */
+export function voiceScreenTarget({ screen, tab }: VoiceScreenRef): VoiceTarget {
+  if (screen.placement === "preferences") return tab ? { kind: "settings-section", section: tab.id } : { kind: "settings" };
+  return { kind: "view", screen: screen.id, ...(tab ? { tab: tab.id } : {}) };
+}
+
+export function spokenScreen(screens: readonly VoiceScreen[], target: VoiceTarget): string {
+  const screen = screens.find((candidate) => candidate.id === target.screen);
+  const tab = screen?.tabs.find((candidate) => candidate.id === target.tab);
+  return tab ? `Opening ${tab.title} in ${screen!.title}.` : `Opening ${screen?.title ?? "that view"}.`;
+}
 const inProject = (projectId: string | null, kind: "board" | "notes" | "project", reason: string): VoiceAction | null =>
   projectId ? show({ kind, projectId }, reason) : null;
 
@@ -234,6 +317,14 @@ export const VOICE_COMMANDS: readonly VoiceCommand[] = [
     resolve: (scene, said) => inProject(projectNamed(scene, said), "project", "The project you asked for"),
   },
   {
+    intent: "show:view",
+    patterns: [new RegExp(`^${GO} (?:the |my )?(.+?)${VIEW_NOUN}$`)],
+    resolve: async (scene, said) => {
+      const named = voiceScreenNamed(await scene.screens(), said, scene.view?.screen);
+      return named ? show(voiceScreenTarget(named), named.tab ? `The ${named.tab.title} tab` : `The ${named.screen.title} view`) : null;
+    },
+  },
+  {
     intent: "answer:status",
     patterns: [new RegExp(`^(?:${GO}|(?:what(?:s| is) )?(?:the )?status of|how is) (?:the )?(?:ticket |task |issue |workstream )?(.+)$`)],
     resolve: async (scene, said) => {
@@ -262,7 +353,8 @@ const PENDING_LIMIT = 8;
 const PROJECT_LIMIT = 6;
 
 const targetKey = (target: VoiceTarget) =>
-  [target.kind, target.projectId, target.taskId, target.workstreamId, target.conversationId, target.actionId, target.approvalId, target.section].filter(Boolean).join(":");
+  [target.kind, target.projectId, target.taskId, target.workstreamId, target.conversationId, target.actionId, target.approvalId, target.section, target.screen, target.tab]
+    .filter(Boolean).join(":");
 
 /** One sentence without its closing full stop, so it reads inside another. */
 const bare = (sentence: string) => sentence.replace(/[.\s]+$/, "");
@@ -273,7 +365,7 @@ const bare = (sentence: string) => sentence.replace(/[.\s]+$/, "");
  * chosen key is turned into an action, so Jev cannot name something that was
  * not offered.
  */
-export function voiceOptions(scene: VoiceScene, items: VoiceItem[], pending: VoicePendingItem[], overview: SupervisorOverview): {
+export function voiceOptions(scene: VoiceScene, items: VoiceItem[], pending: VoicePendingItem[], overview: SupervisorOverview, screens: readonly VoiceScreen[] = []): {
   options: JevVoiceOption[];
   actions: Map<string, VoiceAction>;
   state: Record<string, unknown>;
@@ -298,8 +390,24 @@ export function voiceOptions(scene: VoiceScene, items: VoiceItem[], pending: Voi
     `Send what the user said to the project manager of ${project.name}, as an instruction to plan, prioritise, create or change tickets.`,
     { do: "instruct_pm", projectId: project.id });
 
+  const offerTabs = (screen: VoiceScreen, where: string) => {
+    for (const tab of screen.tabs) {
+      offerShow({ kind: "view", screen: screen.id, tab: tab.id }, `Open the ${tab.title} tab of the ${screen.title} view${where}.`, `The ${tab.title} tab`);
+    }
+  };
+
   const candidates = voiceCandidates(scene.text, items);
   const current = scene.projects.find((project) => project.id === currentProject(scene));
+  const views = screens.filter((screen) => screen.placement === "main");
+  const shown = views.find((screen) => screen.id === scene.view?.screen);
+
+  // First, so the cut to Jev's option limit never drops a view.
+  for (const screen of views) {
+    const also = VOICE_VIEW_SYNONYMS[screen.id]?.length ? ` (also called ${VOICE_VIEW_SYNONYMS[screen.id]!.join(", ")})` : "";
+    const about = bare(screen.description);
+    offerShow({ kind: "view", screen: screen.id },
+      `Open the ${screen.title} view${also}${about ? `: ${about.charAt(0).toLowerCase()}${about.slice(1)}` : ""}.`, `The ${screen.title} view`);
+  }
   const viewed = items.find((item) =>
     (item.kind === "workstream" && item.id === scene.view?.workstreamId) || (item.kind === "task" && item.id === scene.view?.taskId));
 
@@ -311,6 +419,7 @@ export function voiceOptions(scene: VoiceScene, items: VoiceItem[], pending: Voi
     offerShow({ kind: "notes", projectId: current.id }, `Open the notes of ${current.name}.`, "The notes you asked for");
     offerPm(current);
   }
+  if (shown) offerTabs(shown, ", which is on screen");
   for (const candidate of candidates) offerItem(candidate.item);
   for (const item of pending.slice(0, PENDING_LIMIT)) {
     const about = bare(item.description);
@@ -331,6 +440,7 @@ export function voiceOptions(scene: VoiceScene, items: VoiceItem[], pending: Voi
   offerShow({ kind: "settings" }, "Open the app's settings.", "The settings");
   offerShow({ kind: "settings-section", section: "voice" }, "Open the voice settings.", "The voice settings");
   offerShow({ kind: "head-of-product" }, "Open the Head of Product, who reports across every project.", "The Head of Product");
+  for (const screen of views) if (screen !== shown) offerTabs(screen, "");
 
   const state = {
     screen: scene.view
@@ -359,6 +469,28 @@ export function spokenPending(items: VoicePendingItem[]): string {
   const count = items.length === 1 ? "One thing is" : `${items.length} things are`;
   const rest = items.length - SPOKEN_PENDING;
   return [`${count} waiting on you.`, ...items.slice(0, SPOKEN_PENDING).map((item) => item.description), ...(rest > 0 ? [`And ${rest} more.`] : [])].join(" ");
+}
+
+/** Why a tier 2 turn reached the agent, from what the fast tiers recorded on it (`escalated`, `jev`). */
+export function voiceRoute(data: Record<string, any> | null | undefined): VoiceRoute {
+  switch (data?.escalated) {
+    case "system_notice":
+    case "no_key":
+      return { reason: data.escalated };
+    case "jev_failed":
+      return { reason: `jev_failed:${String(data.jev?.code ?? "unknown")}` };
+    case "escalate":
+      return { reason: "jev_escalated" };
+    case "low_confidence":
+      return { reason: "low_confidence", confidence: data.jev?.confidence ?? null, ...(typeof data.jev?.threshold === "number" ? { threshold: data.jev.threshold } : {}) };
+    default:
+      return { reason: "no_fast_match" };
+  }
+}
+
+/** What a failed agent turn says when the user can act on the cause; null leaves it to the app's own line. */
+export function spokenTurnFailure(adapter: string, error: string | null | undefined): string | null {
+  return isCredentialRejection(error) ? `I could not reach the agent: the ${harnessShortName(adapter)} sign-in was refused. Rotate it in Settings.` : null;
 }
 
 /** What is said when the app is pointed at `target`, from the sentence that names it. */

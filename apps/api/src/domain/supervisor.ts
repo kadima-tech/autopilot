@@ -190,6 +190,7 @@ export class SupervisorService implements ChatHandler {
       `select e.seq,e.turn_id,e.type,e.payload,e.created_at from events e
        where e.chat_surface='supervisor' and e.chat_id=$1 and ($2::bigint is null or e.seq<$2)
          and e.type = any($4::text[]) and coalesce(e.payload->>'final','true')<>'false'
+         and (e.type<>'agent.message' or coalesce(e.payload->>'text','')<>'')
          and not exists (select 1 from jsonb_array_elements_text(e.payload->'projectIds') as scoped(project_id)
            where not exists(select 1 from projects p where p.id=scoped.project_id))
        order by e.seq desc limit $3`, [ref.id, page.before ?? null, page.limit+1, ["user.message","agent.message",...INTENT_ACTIVITY_TYPES]]);

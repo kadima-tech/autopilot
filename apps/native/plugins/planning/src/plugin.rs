@@ -118,6 +118,11 @@ impl View for PlanningView {
                     screen.show_pm(intent.text("conversation").map(str::to_owned), cx)
                 }
                 intents::BOARD_OPEN => screen.show_board(cx),
+                intents::TAB_SHOW => {
+                    if let Some(tab) = intent.tab(&screen.tabs, PlanningTab::key) {
+                        screen.set_tab(tab, cx);
+                    }
+                }
                 // ⌘N on the board is its own task dialog, not the host's.
                 intents::NEW_ITEM => {
                     if screen.tab() == PlanningTab::Board {
