@@ -10,6 +10,7 @@ import type { EventStore } from "./store";
 import type { PlanningService } from "./planning";
 import { ensurePmConversation } from "./pm-reports";
 import { SUPERVISOR_CHAT_IDS, SupervisorAgent } from "./supervisor-agent";
+import { once } from "./voice-fast";
 import { ChatError, type ChatHandler, type ChatSendInput, type ChatEngine } from "./chat/engine";
 
 type Row = Record<string, any>;
@@ -52,8 +53,12 @@ export class SupervisorService implements ChatHandler {
     return row?.payload.result ?? null;
   }
 
+  private projects() {
+    return this.db.rows<Row>(`select id,name,stage from projects order by sort_order,name,id`);
+  }
+
   async overview(): Promise<SupervisorOverview> {
-    const projects = await this.db.rows<Row>(`select id,name,stage from projects order by sort_order,name,id`);
+    const projects = await this.projects();
     const result: SupervisorProject[] = [];
     for (const project of projects) {
       const conversation = await this.db.one<Row>(
@@ -148,12 +153,15 @@ export class SupervisorService implements ChatHandler {
   }
 
   async enqueue(ref: ChatRef, input: ChatSendInput) {
-    const overview = await this.overview();
+    const read = once(() => this.overview());
+    const voice = !input.supervisorTarget && ref.id === VOICE_CHAT_ID ? this.agent.voiceTurns : null;
+    const fast = voice ? await voice.answer(input, {
+      projects: (await this.projects()).map(p => ({ id: String(p.id), name: String(p.name) })), overview: read,
+    }) : null;
+    if (fast && "turnId" in fast) return fast;
+    const overview = await read();
     const projectIds = overview.projects.map(p => p.id);
     if (!input.supervisorTarget) {
-      const voice = ref.id === VOICE_CHAT_ID ? this.agent.voiceTurns : null;
-      const fast = voice ? await voice.answer(input, overview) : null;
-      if (fast && "turnId" in fast) return fast;
       const queued = await this.agent.enqueue(ref,input,overview,fast?.escalated);
       if (queued) return queued;
     }

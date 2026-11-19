@@ -8,7 +8,7 @@ import {
 } from "./jev-routing";
 import {
   VOICE_ACKNOWLEDGEMENTS, VOICE_COMMANDS, VOICE_NO, VOICE_VIEW_SYNONYMS, VOICE_YES, isVoiceAcknowledgement, matchVoiceCommand, spokenPending,
-  spokenTurnFailure, voiceCandidates, voiceConfirmationReply, voiceOptions, voiceRoute, voiceScene, voiceUtterance, type VoiceItem,
+  spokenTurnFailure, voiceCandidates, voiceConfirmationReply, voiceOptions, voicePortfolio, voiceRoute, voiceScene, voiceUtterance, type VoiceItem,
 } from "./voice-fast";
 import { listVoicePending, loadVoiceScreens } from "./voice-pending";
 import { configuredAccounts, rejectedAccounts, usableAccount, withoutRejected } from "./accounts";
@@ -75,7 +75,7 @@ test("tier 0 answers the exact commands and leaves anything ambiguous alone", as
   const f = await fixture(t);
   const overview = await f.supervisor.overview();
   const match = (text: string, view?: Record<string, string>) =>
-    matchVoiceCommand(voiceScene(f.db, text, view as never, overview, load(f)));
+    matchVoiceCommand(voiceScene(f.db, text, view as never, voicePortfolio(overview), load(f)));
   const shown = async (text: string, view?: Record<string, string>) => {
     const found = await match(text, view);
     return found?.action.do === "show" ? [found.intent, found.action.target] : found ? [found.intent, found.action.do] : null;
@@ -182,6 +182,23 @@ test("a tier 0 answer is one finished turn: the message, the focus, then the rep
     ["user", "Open the board"], ["agent", "Showing the board of Atlas."]]);
 });
 
+test("an exact command is answered without reading the overview, which a message for the agent still gets", async (t) => {
+  const f = await fixture(t, { supervisorChat: true });
+  let reads = 0;
+  const overview = f.supervisor.overview.bind(f.supervisor);
+  f.supervisor.overview = async (): Promise<SupervisorOverview> => { reads += 1; return overview(); };
+
+  for (const text of ["Open the board", "Show me engineering", "What needs me?", "Show me COR 4262", "Open project Beacon"]) {
+    const done = await say(f, text, { view: { screen: "planning", projectId: "atlas" } });
+    assert.equal(done.reply.via.tier, 0, text);
+    assert.deepEqual(done.written[0].payload.projectIds, ["atlas", "beacon"], text);
+  }
+  assert.equal(reads, 0);
+
+  await f.voice.message({ text: "Why is the invoices migration stuck?", requestKey: "to-the-agent" });
+  assert.equal(reads, 1, "a message for the agent still reads it");
+});
+
 test("a fast answer is refused while a voice turn is active, and a body without a view still parses", async (t) => {
   const f = await fixture(t);
   const queued = await f.voice.message({ text: "Why is the migration stuck?", requestKey: "busy-1" });
@@ -243,7 +260,7 @@ test("every view and tab can be opened by name at tier 0, and an ambiguous name 
   const overview = await f.supervisor.overview();
   const screens = await loadVoiceScreens(f.db);
   const target = async (text: string, view?: Record<string, string>) => {
-    const found = await matchVoiceCommand(voiceScene(f.db, text, view as never, overview, load(f)));
+    const found = await matchVoiceCommand(voiceScene(f.db, text, view as never, voicePortfolio(overview), load(f)));
     return found?.action.do === "show" ? found.action.target : null;
   };
   const view = (screen: string, tab?: string) => ({ kind: "view", screen, ...(tab ? { tab } : {}) });
@@ -358,7 +375,7 @@ test("Jev maps a loose or mis-heard phrase to a view, which is always among the 
 
   // However many tickets a phrase matches, the cut to Jev's limit keeps every view.
   const overview = await f.supervisor.overview();
-  const scene = voiceScene(f.db, "open the fix", { screen: "planning", projectId: "atlas" }, overview, load(f));
+  const scene = voiceScene(f.db, "open the fix", { screen: "planning", projectId: "atlas" }, voicePortfolio(overview), load(f));
   for (let n = 0; n < 80; n += 1) {
     await f.db.rows(`insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason) values($1,$2,'pturn_x',$1,$3::jsonb,'fix')`,
       [`pact_many_${n}`, f.conversation, JSON.stringify({ kind: "create_task", title: `Fix ${n}`, objective: "", status: "backlog" })]);
@@ -560,7 +577,7 @@ test("a spoken no uses the key up and says nothing was done; an expired key is n
 test("the option set names every action by its ids, in rank order, and is cut to Jev's limits from the tail", async (t) => {
   const f = await fixture(t);
   const overview = await f.supervisor.overview();
-  const scene = voiceScene(f.db, "stop the work on the settings screen", { screen: "engineering", projectId: "atlas", workstreamId: "ws_run" }, overview, load(f));
+  const scene = voiceScene(f.db, "stop the work on the settings screen", { screen: "engineering", projectId: "atlas", workstreamId: "ws_run" }, voicePortfolio(overview), load(f));
   const built = voiceOptions(scene, await scene.items(), await scene.pending(), overview);
   const keys = built.options.map((option) => option.key);
   const approval = `approval:atlas:ws_run:${f.approvalId}`;
@@ -587,7 +604,7 @@ test("the option set names every action by its ids, in rank order, and is cut to
 
   const named = voiceCandidates("start the login redirect fix", await scene.items());
   assert.equal(named[0]!.item.id, "ptask_login");
-  const login = voiceOptions(voiceScene(f.db, "start the login redirect fix", undefined, overview, load(f)), await scene.items(), [], overview);
+  const login = voiceOptions(voiceScene(f.db, "start the login redirect fix", undefined, voicePortfolio(overview), load(f)), await scene.items(), [], overview);
   assert.deepEqual(login.actions.get("tool:start_work:ptask_login"), { do: "tool", tool: "start_work", input: { projectId: "atlas", taskId: "ptask_login" } });
 
   const request = jevVoiceRequest({ query: "stop it", state: built.state, options: built.options });

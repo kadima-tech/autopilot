@@ -124,22 +124,33 @@ export type VoiceAction =
 export interface VoiceScene {
   text: string;
   view?: VoiceView;
-  projects: { id: string; name: string }[];
+  projects: VoicePortfolio["projects"];
+  overview(): Promise<SupervisorOverview>;
   items(): Promise<VoiceItem[]>;
   pending(): Promise<VoicePendingItem[]>;
   screens(): Promise<VoiceScreen[]>;
 }
 
+/** The projects a message can name, and the overview of their state. Reading the overview takes seconds on a large install, so only an answer that reports on it asks. */
+export interface VoicePortfolio {
+  projects: { id: string; name: string }[];
+  overview(): Promise<SupervisorOverview>;
+}
+
+export const once = <T>(load: () => Promise<T>) => {
+  let loaded: Promise<T> | undefined;
+  return () => (loaded ??= load());
+};
+
+export const voicePortfolio = (overview: SupervisorOverview): VoicePortfolio =>
+  ({ projects: overview.projects.map((project) => ({ id: project.id, name: project.name })), overview: async () => overview });
+
 export function voiceScene(
-  db: Db, text: string, view: VoiceView | undefined, overview: SupervisorOverview,
+  db: Db, text: string, view: VoiceView | undefined, portfolio: VoicePortfolio,
   load: { pending: () => Promise<VoicePendingItem[]>; screens: () => Promise<VoiceScreen[]> },
 ): VoiceScene {
-  const projects = overview.projects.map((project) => ({ id: project.id, name: project.name }));
-  const once = <T>(load: () => Promise<T>) => {
-    let loaded: Promise<T> | undefined;
-    return () => (loaded ??= load());
-  };
-  return { text, view, projects, pending: once(load.pending), screens: once(load.screens), items: once(() => loadVoiceItems(db, projects)) };
+  const { projects } = portfolio;
+  return { text, view, projects, overview: once(portfolio.overview), pending: once(load.pending), screens: once(load.screens), items: once(() => loadVoiceItems(db, projects)) };
 }
 
 const ITEM_LIMIT = 5000;

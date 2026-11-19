@@ -10,7 +10,7 @@ import type { EventStore } from "./store";
 import { loadHarnessFallbackOrder } from "./app-settings";
 import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/harness-resolver";
 import { configuredAccounts, rejectedAccounts, usableAccount, withoutRejected, type HarnessAccounts } from "./accounts";
-import { spokenTurnFailure, voiceRoute } from "./voice-fast";
+import { spokenTurnFailure, voiceRoute, type VoicePortfolio } from "./voice-fast";
 import { profilePayload } from "./harness-profiles";
 import { credentialUnavailableReason, leaseCredentialFor } from "./harness-credentials";
 import { billChatTurn } from "./credential-broker";
@@ -37,7 +37,7 @@ export interface VoiceTurns {
   /** What a voice turn's agent is given: the instruction, then the message, what it is about and the conversation. */
   objective(turn: Row, transcript: Row[], overview: SupervisorOverview): Promise<string>;
   /** Answer a message without the agent when a fast tier can; otherwise the turn data for the agent's turn. */
-  answer(input: ChatSendInput, overview: SupervisorOverview): Promise<{ turnId: string } | { escalated: Record<string, unknown> }>;
+  answer(input: ChatSendInput, portfolio: VoicePortfolio): Promise<{ turnId: string } | { escalated: Record<string, unknown> }>;
   /** The overview read for a turn's message, kept for its lease and tool calls. */
   queued(turnId: string, overview: SupervisorOverview): void;
   overview(turnId: string): Promise<SupervisorOverview>;

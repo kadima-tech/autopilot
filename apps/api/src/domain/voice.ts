@@ -23,7 +23,7 @@ import {
 } from "./jev-routing";
 import {
   isVoiceAcknowledgement, matchVoiceCommand, spokenPending, spokenProjectStatus, spokenScreen, spokenShow, voiceCandidates, voiceConfirmationReply,
-  voiceHint, voiceItemTarget, voiceMatchScore, voiceOptions, voiceRoute, voiceScene, type VoiceAction, type VoiceScene,
+  voiceHint, voiceItemTarget, voiceMatchScore, voiceOptions, voiceRoute, voiceScene, type VoiceAction, type VoicePortfolio, type VoiceScene,
 } from "./voice-fast";
 
 type Row = Record<string, any>;
@@ -205,7 +205,7 @@ export class VoiceService implements VoiceTurns {
    * data for the agent's turn (tier 2) says why, and what the message
    * plausibly names.
    */
-  async answer(input: ChatSendInput, overview: SupervisorOverview): Promise<{ turnId: string } | { escalated: Record<string, unknown> }> {
+  async answer(input: ChatSendInput, portfolio: VoicePortfolio): Promise<{ turnId: string } | { escalated: Record<string, unknown> }> {
     const started = performance.now();
     const elapsed = () => Math.round(performance.now() - started);
     const voice = input.voice ?? { origin: "user" as const };
@@ -219,10 +219,10 @@ export class VoiceService implements VoiceTurns {
     if (voice.origin === "system") return escalate("system_notice");
 
     const turn: DraftTurn = { id: newId("sturn"), request: input.requestKey ?? "", draft: { events: [], confirmations: [] } };
-    const scene = voiceScene(this.db, input.text, voice.view, overview,
+    const scene = voiceScene(this.db, input.text, voice.view, portfolio,
       { pending: () => listVoicePending(this.db), screens: () => loadVoiceScreens(this.db) });
     const reply = (answer: Omit<FastAnswer, "say" | "error">, done: { say: string; error?: string }) =>
-      this.record(turn, input, overview, { ...answer, ...done }, elapsed);
+      this.record(turn, input, scene.projects, { ...answer, ...done }, elapsed);
 
     const confirmation = voiceConfirmationReply(input.text);
     const waiting = confirmation ? await this.waitingConfirmation() : null;
@@ -233,13 +233,13 @@ export class VoiceService implements VoiceTurns {
     // "Yeah, gotcha" after a statement ends the exchange; after a question it is an answer, which the agent reads.
     if (isVoiceAcknowledgement(input.text) && !(await this.lastReplyAsked())) return reply({ tier: 0, intent: "acknowledge" }, { say: "" });
     const command = await matchVoiceCommand(scene);
-    if (command) return reply({ tier: 0, intent: command.intent }, await this.attempt(() => this.perform(command.action, turn, scene, overview)));
+    if (command) return reply({ tier: 0, intent: command.intent }, await this.attempt(() => this.perform(command.action, turn, scene)));
 
     const env = this.jev.env ?? process.env;
     const items = await scene.items();
     const credential = await loadJevCredential(this.db, "", env);
     if (!credential) return escalate("no_key", { hint: voiceHint(voiceCandidates(input.text, items)) });
-    const offered = voiceOptions(scene, items, await scene.pending(), overview, await scene.screens());
+    const offered = voiceOptions(scene, items, await scene.pending(), await scene.overview(), await scene.screens());
     const hint = voiceHint(offered.candidates);
     const asked = performance.now();
     const chosen = await chooseVoiceIntentWithJev({ credential, query: input.text, state: offered.state, options: offered.options }, this.jev);
@@ -252,7 +252,7 @@ export class VoiceService implements VoiceTurns {
     const threshold = resolveJevVoiceMinConfidence(env);
     const action = offered.actions.get(chosen.choice);
     if (!action || chosen.confidence === null || chosen.confidence < threshold) return escalate("low_confidence", { jev: { ...jev, threshold }, hint });
-    return reply({ tier: 1, intent: chosen.choice, confidence: chosen.confidence, jev }, await this.attempt(() => this.perform(action, turn, scene, overview)));
+    return reply({ tier: 1, intent: chosen.choice, confidence: chosen.confidence, jev }, await this.attempt(() => this.perform(action, turn, scene)));
   }
 
   /** A refusal a handler raises is the reply; anything else is a failure of the request. */
@@ -266,7 +266,7 @@ export class VoiceService implements VoiceTurns {
   }
 
   /** Carry out what a fast tier chose and return the sentence to speak. A changing tool gets no key, so it only asks. */
-  private async perform(action: VoiceAction, turn: DraftTurn, scene: VoiceScene, overview: SupervisorOverview): Promise<string> {
+  private async perform(action: VoiceAction, turn: DraftTurn, scene: VoiceScene): Promise<string> {
     switch (action.do) {
       case "show": {
         const { target } = await this.show(turn, { target: action.target, reason: action.reason });
@@ -280,7 +280,7 @@ export class VoiceService implements VoiceTurns {
       }
       case "status": {
         const { target } = await this.show(turn, { target: voiceItemTarget(action.item), reason: "What you asked about" });
-        const project = action.item.kind === "project" ? overview.projects.find((candidate) => candidate.id === action.item.id) : undefined;
+        const project = action.item.kind === "project" ? (await scene.overview()).projects.find((candidate) => candidate.id === action.item.id) : undefined;
         return project ? spokenProjectStatus(project) : describeVoiceTarget(this.db, target);
       }
       case "instruct_pm": {
@@ -359,8 +359,8 @@ export class VoiceService implements VoiceTurns {
   }
 
   /** Write a fast answer as one finished turn: the message, what the handlers added, then the reply. */
-  private async record(turn: DraftTurn, input: ChatSendInput, overview: SupervisorOverview, answer: FastAnswer, elapsed: () => number) {
-    const projectIds = overview.projects.map((project) => project.id);
+  private async record(turn: DraftTurn, input: ChatSendInput, projects: VoiceScene["projects"], answer: FastAnswer, elapsed: () => number) {
+    const projectIds = projects.map((project) => project.id);
     const voice = input.voice ?? { origin: "user" as const };
     const events = await this.db.tx(async (db) => {
       // Entering as running makes the one-active-turn index refuse this answer while another voice turn holds the chat.
