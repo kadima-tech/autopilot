@@ -37,6 +37,18 @@ pub struct SnapshotAttachment {
     pub mime_type: String,
     #[serde(deserialize_with = "de::number")]
     pub size: i64,
+    /// False when the bytes could not be read at run start. Absent on older captures.
+    pub readable: Option<bool>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub reason: Option<String>,
+}
+
+impl SnapshotAttachment {
+    /// A ticket snapshot only recorded an attachment once its bytes were read;
+    /// a run-context snapshot records the verdict. Absent means readable.
+    pub fn is_readable(&self) -> bool {
+        self.readable.unwrap_or(true)
+    }
 }
 
 /// `RunTaskSnapshot`.
@@ -70,10 +82,302 @@ pub struct TaskSnapshot {
     pub captured_at: String,
 }
 
+/// `RunContextPrompt`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextPrompt {
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
+    #[serde(deserialize_with = "de::string")]
+    pub risk: String,
+    #[serde(deserialize_with = "de::string")]
+    pub objective: String,
+    #[serde(deserialize_with = "de::vec")]
+    pub parts: Vec<String>,
+    #[serde(deserialize_with = "de::vec")]
+    pub plugin_instructions: Vec<String>,
+    #[serde(deserialize_with = "de::vec")]
+    pub plugin_tools: Vec<RunContextPluginTool>,
+}
+
+/// One plugin tool the prompt advertised.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextPluginTool {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub usage: String,
+}
+
+/// One project instruction as it reached the run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextPlaybookEntry {
+    #[serde(deserialize_with = "de::string")]
+    pub key: String,
+    #[serde(deserialize_with = "de::string")]
+    pub label: String,
+    #[serde(deserialize_with = "de::string")]
+    pub value: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub note: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub recorded_by: Option<String>,
+}
+
+/// `RunContextSnapshot.projectInstructions`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextInstructions {
+    #[serde(deserialize_with = "de::vec")]
+    pub entries: Vec<RunContextPlaybookEntry>,
+    #[serde(deserialize_with = "de::flag")]
+    pub record_offered: bool,
+    #[serde(deserialize_with = "de::vec")]
+    pub missing: Vec<String>,
+}
+
+/// `RunContextSnapshot.harness`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextHarness {
+    #[serde(deserialize_with = "de::string")]
+    pub adapter: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub model: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub profile_id: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub profile_name: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub runtime_id: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub runtime_name: Option<String>,
+    #[serde(deserialize_with = "de::flag")]
+    pub resume_session: bool,
+    #[serde(deserialize_with = "de::flag")]
+    pub conflict_fix: bool,
+}
+
+/// One tool the lease advertised.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextToolGrant {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
+    #[serde(deserialize_with = "de::string")]
+    pub permission: String,
+    #[serde(deserialize_with = "de::number")]
+    pub version: i64,
+    /// `role` or `project`.
+    #[serde(deserialize_with = "de::string")]
+    pub scope: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub usage: Option<String>,
+}
+
+/// A tool the run did not get, and why.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextWithheldTool {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
+    #[serde(deserialize_with = "de::string")]
+    pub reason: String,
+}
+
+/// `RunContextSnapshot.tools`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextTools {
+    #[serde(deserialize_with = "de::vec")]
+    pub granted: Vec<RunContextToolGrant>,
+    #[serde(deserialize_with = "de::vec")]
+    pub withheld: Vec<RunContextWithheldTool>,
+}
+
+/// How the run was billed; no account token or key is part of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextBilling {
+    #[serde(deserialize_with = "de::string")]
+    pub mode: String,
+    #[serde(deserialize_with = "de::string")]
+    pub label: String,
+    #[serde(deserialize_with = "de::string")]
+    pub source: String,
+}
+
+/// The vault credential the lease carried, by presence and scope only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextHarnessCredential {
+    #[serde(deserialize_with = "de::flag")]
+    pub present: bool,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub kind: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub env_var: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub profile_id: Option<String>,
+}
+
+/// A subscription broker capability, by presence only; never its token.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextBroker {
+    #[serde(deserialize_with = "de::flag")]
+    pub present: bool,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub account_id: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub harness_id: Option<String>,
+}
+
+/// One retained environment grant as it stood when the run started.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextAccessGrant {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub environment: String,
+    #[serde(deserialize_with = "de::string")]
+    pub identity: String,
+    #[serde(deserialize_with = "de::string")]
+    pub kind: String,
+    #[serde(deserialize_with = "de::string")]
+    pub scope: String,
+    #[serde(deserialize_with = "de::string")]
+    pub state: String,
+    #[serde(deserialize_with = "de::string")]
+    pub state_label: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub revoked_at: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub last_used_at: Option<String>,
+}
+
+/// `RunContextSnapshot.credentials`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextCredentials {
+    #[serde(deserialize_with = "de::opt")]
+    pub billing: Option<RunContextBilling>,
+    #[serde(deserialize_with = "de::opt")]
+    pub harness: Option<RunContextHarnessCredential>,
+    #[serde(deserialize_with = "de::opt")]
+    pub broker: Option<RunContextBroker>,
+    #[serde(deserialize_with = "de::vec")]
+    pub access: Vec<RunContextAccessGrant>,
+}
+
+/// `RunContextSnapshot.repository`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextRepository {
+    #[serde(deserialize_with = "de::opt_string")]
+    pub id: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub name: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub remote: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub provider: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub provider_label: Option<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub branch: String,
+    #[serde(deserialize_with = "de::string")]
+    pub base_branch: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub base_sha: Option<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub mode: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub push_branch: Option<String>,
+    #[serde(deserialize_with = "de::flag")]
+    pub read: bool,
+    #[serde(deserialize_with = "de::flag")]
+    pub push: bool,
+    #[serde(deserialize_with = "de::flag")]
+    pub open_change_request: bool,
+    #[serde(deserialize_with = "de::flag")]
+    pub forge_credential: bool,
+}
+
+/// One materialised design file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextDesignAsset {
+    #[serde(deserialize_with = "de::string")]
+    pub path: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub body: Option<String>,
+}
+
+/// The approved, pinned design the run received, captured as it was.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextDesign {
+    #[serde(deserialize_with = "de::string")]
+    pub review_id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub version_id: String,
+    #[serde(deserialize_with = "de::number")]
+    pub version: i64,
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
+    #[serde(deserialize_with = "de::string")]
+    pub mode: String,
+    #[serde(deserialize_with = "de::string")]
+    pub format: String,
+    #[serde(deserialize_with = "de::string")]
+    pub path: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub relative_path: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub body: Option<String>,
+    #[serde(deserialize_with = "de::opt")]
+    pub asset: Option<RunContextDesignAsset>,
+}
+
+/// `RunContextSnapshot`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextSnapshot {
+    #[serde(deserialize_with = "de::string")]
+    pub captured_at: String,
+    pub prompt: RunContextPrompt,
+    pub project_instructions: RunContextInstructions,
+    pub harness: RunContextHarness,
+    pub tools: RunContextTools,
+    pub credentials: RunContextCredentials,
+    pub repository: RunContextRepository,
+    #[serde(deserialize_with = "de::opt")]
+    pub design: Option<RunContextDesign>,
+    #[serde(deserialize_with = "de::vec")]
+    pub attachments: Vec<SnapshotAttachment>,
+}
+
+/// One explicit absence in the run's material.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WithheldItem {
+    pub item: String,
+    pub reason: String,
+}
+
 /// `WorkstreamTaskSnapshot`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WorkstreamTaskSnapshot {
+    #[serde(deserialize_with = "de::opt_string")]
+    pub run_id: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub run_status: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -84,6 +388,12 @@ pub struct WorkstreamTaskSnapshot {
     pub current: Option<SnapshotLink>,
     #[serde(deserialize_with = "de::flag")]
     pub changed: bool,
+    /// What the run was given; absent for a run that predates context capture.
+    #[serde(deserialize_with = "de::opt")]
+    pub context: Option<RunContextSnapshot>,
+    /// `captured`, `pending`, `missing` or `none`, from the server.
+    #[serde(deserialize_with = "de::string")]
+    pub context_state: String,
 }
 
 /// What the tab says when there is no ticket to show.
@@ -111,6 +421,31 @@ impl Absent {
     }
 }
 
+/// What the inspector says when the run context is not there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextAbsent {
+    /// No run exists for this workstream.
+    NoRun,
+    /// The run has not been leased yet, so nothing has been captured.
+    Pending,
+    /// The run started before context snapshots were recorded.
+    Missing,
+}
+
+impl ContextAbsent {
+    pub fn message(self) -> &'static str {
+        match self {
+            ContextAbsent::NoRun => "No run has started for this workstream.",
+            ContextAbsent::Pending => {
+                "The run has not started yet. Its context is captured when it does."
+            }
+            ContextAbsent::Missing => {
+                "No run-context snapshot for this run. It started before run-context snapshots were recorded, so the material it received cannot be shown."
+            }
+        }
+    }
+}
+
 /// A run that has not been leased yet has no snapshot by design.
 fn not_started(status: Option<&str>) -> bool {
     matches!(status, Some("queued" | "pending_approval"))
@@ -124,6 +459,22 @@ impl WorkstreamTaskSnapshot {
             None if self.task_id.is_none() => Err(Absent::NoTicket),
             None if not_started(self.run_status.as_deref()) => Err(Absent::NotStarted),
             None => Err(Absent::Missing),
+        }
+    }
+
+    /// What the run was given, or why it cannot be shown. Never the live
+    /// project, ticket or settings.
+    pub fn context_shown(&self) -> Result<&RunContextSnapshot, ContextAbsent> {
+        if let Some(context) = &self.context {
+            return Ok(context);
+        }
+        match self.context_state.as_str() {
+            "pending" => Err(ContextAbsent::Pending),
+            "missing" => Err(ContextAbsent::Missing),
+            "none" => Err(ContextAbsent::NoRun),
+            _ if self.run_status.is_none() => Err(ContextAbsent::NoRun),
+            _ if not_started(self.run_status.as_deref()) => Err(ContextAbsent::Pending),
+            _ => Err(ContextAbsent::Missing),
         }
     }
 
@@ -228,6 +579,7 @@ impl TaskSnapshot {
     pub fn images(&self) -> Vec<AttachmentRef> {
         self.attachments
             .iter()
+            .filter(|a| a.is_readable())
             .map(|a| AttachmentRef {
                 id: a.id.clone(),
                 name: a.name.clone(),
@@ -236,6 +588,122 @@ impl TaskSnapshot {
                 caption: String::new(),
             })
             .collect()
+    }
+}
+
+impl RunContextSnapshot {
+    /// Images the run actually received; an unreadable reference is listed
+    /// separately instead of opening a broken viewer.
+    pub fn images(&self) -> Vec<AttachmentRef> {
+        self.attachments
+            .iter()
+            .filter(|a| a.is_readable() && a.mime_type.starts_with("image/"))
+            .map(|a| AttachmentRef {
+                id: a.id.clone(),
+                name: a.name.clone(),
+                mime_type: a.mime_type.clone(),
+                size: u64::try_from(a.size).unwrap_or(0),
+                caption: String::new(),
+            })
+            .collect()
+    }
+
+    /// Everything material this run did not get, with the reason. Sections
+    /// show the same facts in place; this is the one explicit list a reader
+    /// can scan, so nothing is silently absent.
+    pub fn withheld(&self) -> Vec<WithheldItem> {
+        let mut out = Vec::new();
+        match &self.design {
+            None => out.push(WithheldItem {
+                item: "Pinned design".to_owned(),
+                reason: "No approved design was pinned to this ticket.".to_owned(),
+            }),
+            Some(design) if design.body.is_none() => out.push(WithheldItem {
+                item: "Pinned design body".to_owned(),
+                reason: format!(
+                    "The artifact body could not be read when this snapshot was taken; the run received {}.",
+                    design.path
+                ),
+            }),
+            Some(_) => {}
+        }
+        if let Some(asset) = self.design.as_ref().and_then(|design| design.asset.as_ref()) {
+            if asset.body.is_none() {
+                out.push(WithheldItem {
+                    item: "Pinned design visual".to_owned(),
+                    reason: format!(
+                        "The chosen visual could not be read when this snapshot was taken; the run received {}.",
+                        asset.path
+                    ),
+                });
+            }
+        }
+        for attachment in self.attachments.iter().filter(|a| !a.is_readable()) {
+            out.push(WithheldItem {
+                item: format!("Attachment · {}", attachment.name),
+                reason: attachment
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| "The stored bytes could not be read at run start.".to_owned()),
+            });
+        }
+        for tool in &self.tools.withheld {
+            out.push(WithheldItem {
+                item: format!("Tool · {}", tool.name),
+                reason: tool.reason.clone(),
+            });
+        }
+        if self.project_instructions.record_offered && !self.project_instructions.missing.is_empty() {
+            out.push(WithheldItem {
+                item: "Project instructions".to_owned(),
+                reason: format!(
+                    "Not recorded for this project: {}. The run was told to work them out.",
+                    self.project_instructions.missing.join(", ")
+                ),
+            });
+        }
+        if self.repository.id.is_none() {
+            out.push(WithheldItem {
+                item: "Repository".to_owned(),
+                reason: "No repository was linked to this workstream; the run had no repository or forge access.".to_owned(),
+            });
+        } else if self.repository.remote.is_some() && !self.repository.forge_credential {
+            out.push(WithheldItem {
+                item: "Forge credential".to_owned(),
+                reason: "No forge credential was available to this run; a public fetch could still work, but a push to the forge could not.".to_owned(),
+            });
+        }
+        if self.credentials.access.is_empty() {
+            out.push(WithheldItem {
+                item: "External access".to_owned(),
+                reason: "No environment access grant was retained for this project.".to_owned(),
+            });
+        }
+        for grant in self.credentials.access.iter().filter(|grant| {
+            grant.state == "revoked" || grant.state == "declined"
+        }) {
+            out.push(WithheldItem {
+                item: format!("External access · {}", grant.environment),
+                reason: match &grant.revoked_at {
+                    Some(at) => format!("{} · {}", grant.state_label, at.chars().take(10).collect::<String>()),
+                    None => grant.state_label.clone(),
+                },
+            });
+        }
+        let broker_present = self
+            .credentials
+            .broker
+            .as_ref()
+            .is_some_and(|broker| broker.present);
+        if let Some(harness) = &self.credentials.harness {
+            if !harness.present && harness.profile_id.is_some() && !broker_present {
+                out.push(WithheldItem {
+                    item: "Harness credential".to_owned(),
+                    reason: "No control-plane credential is attached to this harness profile; the harness used its own sign-in.".to_owned(),
+                });
+            }
+        }
+        out
     }
 }
 
@@ -302,6 +770,90 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(snapshot.visible_description(), "Build it.\n\nMore.");
+    }
+
+    #[test]
+    fn a_run_context_is_shown_only_where_it_was_captured() {
+        let missing = read(json!({
+            "runStatus": "completed", "contextState": "missing",
+            "current": { "id": "t1", "title": "Live title" }
+        }));
+        assert_eq!(missing.context_shown().unwrap_err(), ContextAbsent::Missing);
+        assert!(missing.context_shown().unwrap_err().message().contains("No run-context snapshot"));
+        assert!(missing.context.is_none());
+
+        let pending = read(json!({ "runStatus": "queued", "contextState": "pending" }));
+        assert_eq!(pending.context_shown().unwrap_err(), ContextAbsent::Pending);
+        // An older control plane has no contextState; the run status still
+        // distinguishes a run that has not captured yet from one that predates capture.
+        let legacy = read(json!({ "runStatus": "queued" }));
+        assert_eq!(legacy.context_shown().unwrap_err(), ContextAbsent::Pending);
+        let none = read(json!({ "contextState": "none" }));
+        assert_eq!(none.context_shown().unwrap_err(), ContextAbsent::NoRun);
+    }
+
+    #[test]
+    fn withheld_lists_every_absence_instead_of_dropping_it() {
+        let snapshot = read(json!({
+            "runStatus": "completed", "contextState": "captured",
+            "context": {
+                "capturedAt": "2026-01-01T00:00:00.000Z",
+                "prompt": { "title": "Fix", "objective": "do it", "parts": ["rules.worktree"], "pluginInstructions": ["rule"] },
+                "projectInstructions": {
+                    "entries": [{ "key": "run", "label": "Run the application", "value": "pnpm dev" }],
+                    "recordOffered": true, "missing": ["Take a screenshot"]
+                },
+                "harness": { "adapter": "claude", "model": "opus", "resumeSession": true },
+                "tools": {
+                    "granted": [{ "id": "image.add", "name": "Publish image", "permission": "run:write", "version": 1, "scope": "role" }],
+                    "withheld": [{ "id": "pr.open", "name": "Open pull request", "reason": "Access was revoked before this run started." }]
+                },
+                "credentials": {
+                    "billing": { "mode": "credits", "label": "API credits", "source": "profile" },
+                    "harness": { "present": false, "profileId": "prof_1" },
+                    "access": [{ "id": "ag_1", "environment": "Production", "identity": "agent-prod", "kind": "cloud project", "scope": "read", "state": "revoked", "stateLabel": "Revoked", "revokedAt": "2026-01-01T00:00:00.000Z" }]
+                },
+                "repository": { "branch": "agent/fix", "baseBranch": "main" },
+                "design": null,
+                "attachments": [
+                    { "id": "a1", "name": "ok.png", "mimeType": "image/png", "size": 1, "readable": true },
+                    { "id": "a2", "name": "lost.png", "mimeType": "image/png", "size": 1, "readable": false, "reason": "The stored bytes could not be read when this run started." }
+                ]
+            }
+        }));
+        let context = snapshot.context_shown().unwrap();
+        let images: Vec<_> = context.images().into_iter().map(|image| image.id).collect();
+        assert_eq!(images, ["a1"]);
+        let withheld = context.withheld();
+        let items: Vec<_> = withheld.iter().map(|row| row.item.as_str()).collect();
+        assert_eq!(
+            items,
+            [
+                "Pinned design",
+                "Attachment · lost.png",
+                "Tool · Open pull request",
+                "Project instructions",
+                "Repository",
+                "External access · Production",
+                "Harness credential",
+            ]
+        );
+        assert!(withheld[1].reason.contains("stored bytes"));
+        assert!(withheld[5].reason.contains("Revoked"));
+    }
+
+    #[test]
+    fn an_older_ticket_capture_keeps_readable_images_only() {
+        let snapshot: TaskSnapshot = serde_json::from_value(json!({
+            "attachments": [
+                { "id": "old", "name": "old.png", "mimeType": "image/png", "size": 1 },
+                { "id": "gone", "name": "gone.png", "mimeType": "image/png", "size": 1, "readable": false }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(snapshot.images().len(), 1);
+        assert_eq!(snapshot.images()[0].id, "old");
+        assert!(snapshot.attachments[0].is_readable());
     }
 
     #[test]

@@ -8,7 +8,7 @@ import {
   projectHarnessPolicy,
 } from "@autopilot/contracts";
 import type { Db } from "../../../db";
-import { attachmentPayloads, runInputAttachmentIds } from "../../attachments";
+import { attachmentMetadata, attachmentPayloads, runInputAttachmentIds } from "../../attachments";
 import type { CommandService } from "../../commands";
 import { buildWorkerKickoffTask } from "../../design-handoff";
 import { profilePayload } from "../../harness-profiles";
@@ -36,6 +36,7 @@ import { configuredAccounts } from "../../accounts";
 import { checkHarnessAccess, queuedWithoutAccount, OPENSHELL_UNAVAILABLE, openShellAvailable } from "../harness-resolver";
 import { HARNESS_SPECS } from "../specs";
 import { captureRunTaskSnapshot } from "../../run-task-snapshot";
+import { captureRunContextSnapshot } from "../../run-context-snapshot";
 import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
 import { effectiveConfiguration } from "../../app-settings";
 import { playbookPrompt, playbookRecordPrompt, playbookRecords, projectPlaybook } from "../../project-playbook";
@@ -936,13 +937,32 @@ export class WorkstreamTurnSource implements TurnSource {
     // Attachments are part of the work, not UI decoration: the worker needs the
     // bytes to materialise them for the harness.
     // A follow-up keeps the images the work started from, not only its own.
-    const attachments = (await attachmentPayloads(this.db, await runInputAttachmentIds(this.db, String(run.task_id)))).map((attachment) => ({
+    const attachmentIds = await runInputAttachmentIds(this.db, String(run.task_id));
+    const attachmentPayloadList = await attachmentPayloads(this.db, attachmentIds);
+    const attachments = attachmentPayloadList.map((attachment) => ({
       id: attachment.id,
       name: attachment.name,
       mimeType: attachment.mimeType,
       size: Number(attachment.size),
       data: attachment.data,
     }));
+    // A reference whose bytes cannot be read is still part of what the run was
+    // withheld: record it explicitly instead of dropping it from the snapshot.
+    const attachmentMeta = await attachmentMetadata(this.db, attachmentIds);
+    const metaById = new Map(attachmentMeta.map((attachment) => [attachment.id, attachment]));
+    const payloadIds = new Set(attachmentPayloadList.map((attachment) => attachment.id));
+    const attachmentSnapshot = attachmentIds.map((id) => {
+      const meta = metaById.get(id);
+      const readable = payloadIds.has(id);
+      return {
+        id,
+        name: meta?.name ?? `attachment ${id}`,
+        mimeType: meta?.mimeType ?? "application/octet-stream",
+        size: meta?.size ?? 0,
+        readable,
+        reason: readable ? null : "The stored bytes could not be read when this run started.",
+      };
+    });
 
     // A ticket with an approved design carries a reference to the one pinned
     // artifact, materialised in the worktree the harness already reads. A
@@ -963,7 +983,7 @@ export class WorkstreamTurnSource implements TurnSource {
     await captureRunTaskSnapshot(this.db, {
       runId: String(run.id),
       projectTaskId: run.ws_project_task_id ?? null,
-      attachments,
+      attachments: attachmentSnapshot,
     });
     // The project's own instructions (toolchains, how to run, test and
     // screenshot it, and its rules) reach every engineering run.
@@ -1000,6 +1020,13 @@ export class WorkstreamTurnSource implements TurnSource {
       });
       task.objective = [task.objective, "", snapshot.note].filter(Boolean).join("\n");
     }
+
+    const chat = leaseChat("workstream", {
+      conflictFix: run.mode === "conflict_fix",
+      tools: agentTools,
+      toolGrants: resolvedTools.grants,
+      instructions: resolvedTools.instructions,
+    });
 
     const epochRow = await this.db.one<Row>(`select coalesce(max(epoch),0)::int as e from leases where run_id = $1`, [run.id]);
     const epoch = Number(epochRow?.e ?? 0) + 1;
@@ -1039,6 +1066,45 @@ export class WorkstreamTurnSource implements TurnSource {
     // Pin the definition versions this lease was issued with. A later library
     // edit changes the library, not this run.
     await pinLeaseTools(this.db, leaseId, resolvedTools);
+    // Record what this run was given, once, before the worker can start. The
+    // same resolved material the lease carries is stored here; losing the
+    // record fails the lease rather than running unaccounted for.
+    const repoProvider = repoRow
+      ? await providerForRemote(repoRow.remote_url ?? null, repoRow.provider ?? null)
+      : null;
+    await captureRunContextSnapshot(this.db, {
+      runId: String(run.id),
+      projectId: String(project?.project_id ?? ""),
+      configuration: projectConfiguration,
+      task,
+      promptParts: chat.promptParts,
+      tools: resolvedTools,
+      attachments: attachmentSnapshot,
+      design: task.design ?? null,
+      adapter: String(run.adapter),
+      model: run.model == null ? null : String(run.model),
+      profileId: run.profile_id == null ? null : String(run.profile_id),
+      runtimeId,
+      resumeSession: Boolean(resumeSessionId),
+      conflictFix: run.mode === "conflict_fix",
+      billing,
+      credential,
+      broker: brokerCapability,
+      repository: {
+        repo: repoRow,
+        providerId: repoProvider?.id ?? null,
+        providerLabel: repoProvider?.label ?? null,
+        branch,
+        baseBranch: String(run.ws_base ?? "main"),
+        baseSha: runBaseSha ?? (mode === "forge" ? null : baseSha),
+        mode: mode === "forge" ? "forge" : options.transport === "git" ? "git" : "shared",
+        // A push grant exists only when the worker holds a git lease (mirror or
+        // forge). A shared checkout is committed and pushed by the platform.
+        push: Boolean(repoRow) && Boolean(gitLease),
+        openChangeRequest: granted.has("pr.open"),
+        forgeCredential: Boolean(gitLease?.forge?.access ?? sharedForge?.access ?? null),
+      },
+    });
     await this.db.rows(
       `update runs set status = 'leased', runtime_id = $2, branch = $3, worktree_path = $4, base_sha = $5,
               billing_mode = $6, billing_label = $7, billing_source = $8, broker_account_id = $9,
@@ -1101,12 +1167,7 @@ export class WorkstreamTurnSource implements TurnSource {
       task,
       tools: agentTools,
       resumeSessionId,
-      chat: leaseChat("workstream", {
-        conflictFix: run.mode === "conflict_fix",
-        tools: agentTools,
-        toolGrants: resolvedTools.grants,
-        instructions: resolvedTools.instructions,
-      }),
+      chat,
       // Conflict-resolution runs get one narrow Git exception in their prompt.
       conflictFix: run.mode === "conflict_fix",
       // Config travels with the lease, not the run row: the worker materialises

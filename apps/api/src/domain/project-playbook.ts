@@ -122,6 +122,40 @@ function asObject(value: unknown): Record<string, unknown> {
   return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
 }
 
+/** One instruction as it reached a run, with the agent record that put it there. */
+export interface ProjectPlaybookEntry {
+  key: keyof ProjectPlaybook;
+  label: string;
+  value: string;
+  note: string | null;
+  recordedBy: string | null;
+}
+
+/** The entries a playbook holds, in prompt order. */
+export function playbookEntries(
+  playbook: ProjectPlaybook,
+  records: Partial<Record<PlaybookCommandField, PlaybookRecord>> = {},
+): ProjectPlaybookEntry[] {
+  return LABELS.filter(([key]) => playbook[key]).map(([key, label]) => {
+    const record = records[key as PlaybookCommandField];
+    return {
+      key,
+      label,
+      value: String(playbook[key]),
+      note: record?.note ?? null,
+      recordedBy: record?.runId ?? null,
+    };
+  });
+}
+
+/** The command entries the run was told it still lacks, by their prompt labels. */
+export function playbookMissingLabels(playbook: ProjectPlaybook): string[] {
+  const labels = new Map(LABELS);
+  return (["run", "test", "capture"] as const)
+    .filter((field) => !playbook[field])
+    .map((field) => labels.get(field) ?? field);
+}
+
 /** The agent-recorded entries of a playbook, by field. */
 export function playbookRecords(configuration: unknown): Partial<Record<PlaybookCommandField, PlaybookRecord>> {
   const raw = asObject(asObject(asObject(configuration)[PLAYBOOK_KEY])[RECORDED_KEY]);

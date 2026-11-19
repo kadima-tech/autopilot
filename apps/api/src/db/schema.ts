@@ -1481,6 +1481,9 @@ export const MIGRATIONS: string[] = [
   // that predates snapshots or has no linked ticket; never backfilled, since
   // the live ticket is not what that run was given.
   `alter table runs add column if not exists task_snapshot jsonb`,
+  // What the run was given and could reach when it was leased (`RunContextSnapshot`).
+  // Null for a run that predates capture; never backfilled from live state.
+  `alter table runs add column if not exists context_snapshot jsonb`,
   // Distinguish a conflict-resolution turn from ordinary work. Old rows are
   // ordinary work, which is the safe default.
   `alter table runs add column if not exists mode text not null default 'work'`,
