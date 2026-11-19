@@ -48,8 +48,9 @@ const VISUAL_EXTENSIONS: &[&str] = &[
 ];
 
 const VISUAL_SEGMENTS: &[&str] = &[
-    "ui", "components", "component", "views", "view", "pages", "screens", "screen", "widgets", "layouts", "layout",
-    "templates", "styles", "theme", "themes", "assets", "public",
+    "ui", "board", "chat", "present", "editor", "canvas", "sidebar", "dialog", "components", "component", "views", "view",
+    "pages", "screens", "screen", "widgets", "layouts", "layout", "templates", "styles", "theme", "themes", "assets",
+    "public",
 ];
 
 fn patterns() -> &'static [Regex; 4] {
@@ -89,6 +90,11 @@ pub fn is_visual_path(path: &str) -> bool {
     }
     let extension = file.rsplit_once('.').map(|(_, ext)| ext.to_lowercase()).unwrap_or_default();
     if VISUAL_EXTENSIONS.contains(&extension.as_str()) {
+        return true;
+    }
+    // The native app's crates draw the product. `shared` is the pure rules and
+    // payload layer, not a surface.
+    if normalized.starts_with("apps/native/") && !normalized.starts_with("apps/native/shared/") {
         return true;
     }
     dirs.iter().any(|segment| VISUAL_SEGMENTS.contains(&segment.to_lowercase().as_str()))
@@ -162,6 +168,16 @@ pub fn parse_visual_evidence(value: &Value) -> Option<VisualEvidence> {
     crate::parse_opt(value)
 }
 
+/// Longest caption the image tool and the run capture keep.
+pub const MAX_IMAGE_CAPTION: usize = 300;
+
+/// The caption that makes a run screenshot inspectable: what surface it shows,
+/// at which viewport, and how it was captured (`screenshotCaption`).
+pub fn screenshot_caption(input: &[&str]) -> String {
+    let parts: Vec<&str> = input.iter().map(|part| part.trim()).filter(|part| !part.is_empty()).collect();
+    crate::js::truncate(&parts.join(" · "), MAX_IMAGE_CAPTION)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,6 +185,9 @@ mod tests {
     #[test]
     fn visual_paths_follow_the_heuristic() {
         assert!(is_visual_path("src/components/Button.ts"));
+        assert!(is_visual_path("apps/native/plugins/planning/src/board/card.rs"));
+        assert!(is_visual_path("apps/native/engineering/src/host/data.rs"));
+        assert!(!is_visual_path("apps/native/shared/src/pm_report.rs"));
         assert!(is_visual_path("app/styles.css"));
         assert!(!is_visual_path("src/components/Button.test.tsx"));
         assert!(!is_visual_path("docs/ui/readme.md"));
@@ -183,5 +202,15 @@ mod tests {
         assert!(evidence.text.ends_with("no screenshot was captured (headless runner)."));
         assert_eq!(visual_evidence_for(&[], 3.0, None).status, VisualEvidenceStatus::NoChanges);
         assert_eq!(visual_evidence_for(&["a.rs".into()], 2.0, None).text, "Visual change: 2 screenshots of the result attached.");
+    }
+
+    #[test]
+    fn screenshot_captions_state_the_surface_viewport_and_path() {
+        assert_eq!(
+            screenshot_caption(&["Workstream activity", "900×1200", "own-window capture"]),
+            "Workstream activity · 900×1200 · own-window capture"
+        );
+        assert_eq!(screenshot_caption(&["", " Checkout ", "", "fixture"]), "Checkout · fixture");
+        assert_eq!(screenshot_caption(&[]), "");
     }
 }

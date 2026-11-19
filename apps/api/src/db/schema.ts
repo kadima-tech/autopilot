@@ -108,6 +108,30 @@ create table if not exists harness_credentials (
   unique (profile_id, kind)
 );
 
+-- Retained access an agent holds to one external environment. The credential is
+-- the native app's ciphertext under the install vault key, like every other
+-- vault entry; a read never returns it. Several environments of one kind are
+-- several rows, each with its own identity.
+create table if not exists access_grants (
+  id              text primary key,
+  project_id      text not null,
+  environment     text not null,
+  environment_key text not null,
+  kind            text not null,
+  identity        text not null,
+  state           text not null default 'awaiting_identity',
+  setup_mode      text not null default 'manual',
+  setup           jsonb not null default '[]'::jsonb,
+  vault_id        text references credential_vaults(id) on delete set null,
+  ciphertext      jsonb,
+  approved_by     text,
+  approved_at     timestamptz,
+  last_used_at    timestamptz,
+  revoked_at      timestamptz,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now()
+);
+create index if not exists access_grants_project_idx on access_grants (project_id, environment_key);
 -- Where a repository is checked out on someone's computer. The path is that
 -- computer's; the control plane records it and never opens it.
 create table if not exists repo_local_sources (
@@ -279,6 +303,10 @@ create table if not exists project_tasks (
   design_skipped_at timestamptz,
   design_skipped_by text,
   design_skip_reason text,
+  -- Discovery, the first phase of an engineering run: what the agent inspected,
+  -- what it could not, the risks, its recommendation, and the human decision on
+  -- a split. One JSON record so the board, the ticket and the run read one state.
+  discovery         jsonb,
   -- A design ticket points at the feature/implementation ticket it serves.
   design_for_task_id text references project_tasks(id) on delete set null,
   design_intent     text,
@@ -772,6 +800,33 @@ create table if not exists leases (
   created_at  timestamptz not null default now()
 );
 create index if not exists leases_run_idx on leases (run_id);
+
+-- A durable recovery point for one run. It survives an API restart and a lost
+-- worker, and names the branch and worktree a resumed attempt must keep using.
+-- steps_done/safe_point are updated from the events the worker reports, so
+-- a resumed run continues instead of repeating work.
+create table if not exists run_checkpoints (
+  run_id             text primary key references runs(id) on delete cascade,
+  workstream_id      text not null,
+  branch             text,
+  worktree_path      text,
+  base_sha           text,
+  head_sha           text,
+  steps_done         integer not null default 0,
+  steps_total        integer not null default 0,
+  -- The last event sequence that is known to be durable for this run.
+  safe_event_seq     bigint,
+  -- A short, human-readable description of where the run can continue from.
+  safe_point         text not null default '',
+  resume_session_id  text,
+  interruptions      integer not null default 0,
+  recoveries         integer not null default 0,
+  last_interrupted_at timestamptz,
+  last_resumed_at    timestamptz,
+  -- Set when recovery is exhausted: the run waits for one explicit resume.
+  parked_reason      text,
+  updated_at         timestamptz not null default now()
+);
 
 create table if not exists worktrees (
   id             text primary key,
@@ -1426,6 +1481,9 @@ export const MIGRATIONS: string[] = [
   // that predates snapshots or has no linked ticket; never backfilled, since
   // the live ticket is not what that run was given.
   `alter table runs add column if not exists task_snapshot jsonb`,
+  // What the run was given and could reach when it was leased (`RunContextSnapshot`).
+  // Null for a run that predates capture; never backfilled from live state.
+  `alter table runs add column if not exists context_snapshot jsonb`,
   // Distinguish a conflict-resolution turn from ordinary work. Old rows are
   // ordinary work, which is the safe default.
   `alter table runs add column if not exists mode text not null default 'work'`,
@@ -1439,6 +1497,8 @@ export const MIGRATIONS: string[] = [
   `alter table workstreams add column if not exists pr_number integer`,
   `alter table workstreams add column if not exists pr_provider text`,
   `alter table repos add column if not exists provider text`,
+  `alter table repos add column if not exists ci_provider text`,
+  `alter table repos add column if not exists ci_target text`,
   `alter table runs add column if not exists profile_id text`,
   // Consumption is additive so an existing install keeps its runs; null is
   // "not measured" and is labelled in the UI rather than rendered as zero.
@@ -1485,6 +1545,14 @@ export const MIGRATIONS: string[] = [
   // is stranded outside every status filter.
   `update workstreams set status = 'running' where status = 'in_progress'`,
   `alter table leases add column if not exists tool_token text`,
+  // A lease belongs to one worker process, not to a runtime id that a restart
+  // preserves. The incarnation lets a reconnecting process adopt only work it
+  // is still running; a new process revokes the previous one's leases.
+  `alter table leases add column if not exists runtime_incarnation text`,
+  // A git-transport lease can be reconstructed after an API restart: the token
+  // and the ref the worker pushes to must survive the process, or its next
+  // fetch/push and the completion integration would fail.
+  `alter table leases add column if not exists git jsonb`,
   // Last provider reading for a linked change request. Mergeability is external
   // state, so it is cached rather than derived from the event log.
   `alter table workstreams add column if not exists pr_status jsonb`,
@@ -1503,6 +1571,10 @@ export const MIGRATIONS: string[] = [
   // plane keeps only head_sha) or 'mirror'. Null until a runtime first claims it.
   `alter table workstreams add column if not exists workspace_mode text`,
   `alter table workstreams add column if not exists head_sha text`,
+  // The runtime whose checkout alone holds commits of this workstream that
+  // did not reach the remote, and their head. Its runs go only to that runtime.
+  `alter table workstreams add column if not exists unpushed_runtime_id text`,
+  `alter table workstreams add column if not exists unpushed_sha text`,
   // A workstream can execute one planning task. The FK is nullable because
   // imported/standalone workstreams were never planned on the board.
   `alter table workstreams add column if not exists project_task_id text references project_tasks(id) on delete set null`,
@@ -1646,6 +1718,7 @@ export const MIGRATIONS: string[] = [
   `alter table project_tasks add column if not exists design_skipped_at timestamptz`,
   `alter table project_tasks add column if not exists design_skipped_by text`,
   `alter table project_tasks add column if not exists design_skip_reason text`,
+  `alter table project_tasks add column if not exists discovery jsonb`,
   `alter table project_tasks add column if not exists design_for_task_id text references project_tasks(id) on delete set null`,
   `alter table project_tasks add column if not exists design_intent text`,
   `alter table project_tasks add column if not exists design_mode text`,
@@ -2169,6 +2242,8 @@ export const MIGRATIONS: string[] = [
   `update runtimes set approval_state = 'approved' where legacy_unclaimed = true and approval_state = 'pending'`,
   // Settings shows when a stored credential was last carried by a lease.
   `alter table harness_credentials add column if not exists last_used_at timestamptz`,
+  // Set when a harness refuses the account's credential, so a turn that may choose its account passes it over.
+  `alter table harness_profiles add column if not exists credential_rejected_at timestamptz`,
   // Billing is recorded on the run before the harness spends, and a
   // subscription run names the broker account it draws on.
   `alter table runs add column if not exists billing_mode text`,

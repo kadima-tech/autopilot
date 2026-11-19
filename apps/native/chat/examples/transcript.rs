@@ -4,11 +4,14 @@
 //!
 //!   cargo run -p autopilot-chat --example transcript [-- --state working] [--pm] [--capture out.png]
 //!
+//! `--capture-hidden` captures without ever showing the window.
+//!
 //! `--pm` gives the composer a project manager's bottom row: the harness
 //! picker, the autonomy policy and the tool-approval choice.
 //!
-//! `--state` is one of working, silent, queued, waiting, completed, failed,
-//! interrupted, unavailable, restoring, empty, loading, error.
+//! `--state` is one of working, silent, queued, waiting, access, completed,
+//! failed, interrupted, recovering, resumed, unavailable, restoring, empty,
+//! loading, error. `access` pins an environment write approval.
 
 use autopilot_chat::ChatView;
 use autopilot_chat::{
@@ -34,9 +37,7 @@ use gpui::{
     Window, WindowBounds, WindowOptions,
 };
 use serde_json::{json, Value};
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
 
 const TURN: &str = "t1";
 const BURST: &str = "activity:t1:3";
@@ -261,6 +262,33 @@ fn calls(newest: i64, extra: bool) -> Vec<ChatEntry> {
     calls
 }
 
+/// One write an agent asks to make to an environment: its own two actions, and
+/// the line that says no auto-approve setting decides it.
+fn write_approval() -> ChatEntry {
+    ChatEntry {
+        key: "apv_write".into(),
+        turn_id: Some(TURN.into()),
+        created_at: ago(5),
+        role: ChatRole::System,
+        kind: ChatEntryKind::Widget,
+        widget: Some(ChatWidgetData {
+            kind: WidgetKind::Approval,
+            data: json!({
+                "approvalId": "apv_write",
+                "action": "access_write",
+                "title": "Approve one write",
+                "detail": "Environment: Kadima Tech / canvas-ai / Production\nAgent identity: autopilot-canvas-ai-production-readiness\nGrant: gnt_042 · Read access retained\n\nTarget: readiness/access-proof\nOperation: Set the proof marker to verified once.",
+                "scope": {
+                    "approveLabel": "Approve one write",
+                    "declineLabel": "Decline write",
+                    "alwaysAsk": true
+                }
+            }),
+        }),
+        ..Default::default()
+    }
+}
+
 fn model(state: &str) -> ChatViewModel {
     if matches!(state, "empty" | "loading" | "error") {
         return ChatViewModel {
@@ -272,10 +300,12 @@ fn model(state: &str) -> ChatViewModel {
     let (status, newest) = match state {
         "silent" => ("running", 132),
         "queued" => ("queued", 12),
-        "waiting" => ("pending_approval", 12),
+        "waiting" | "access" => ("pending_approval", 12),
         "completed" => ("completed", 0),
         "failed" => ("failed", 0),
         "interrupted" => ("cancelled", 0),
+        "recovering" => ("recovering", 0),
+        "resumed" => ("leased", 0),
         _ => ("running", 12),
     };
     let live = status == "running";
@@ -295,7 +325,7 @@ fn model(state: &str) -> ChatViewModel {
         })),
         ..Default::default()
     };
-    let entries = vec![
+    let mut entries = vec![
         text(
             "u1",
             ChatRole::User,
@@ -310,14 +340,45 @@ fn model(state: &str) -> ChatViewModel {
         ),
         burst,
     ];
+    // The recovery states show the interruption and the resume in the same
+    // transcript, which is the evidence the control plane records.
+    if matches!(state, "recovering" | "resumed") {
+        entries.push(ChatEntry {
+            key: "run-recovery".into(),
+            turn_id: Some(TURN.into()),
+            created_at: ago(1),
+            role: ChatRole::System,
+            kind: ChatEntryKind::Widget,
+            widget: Some(ChatWidgetData {
+                kind: WidgetKind::RunStatus,
+                data: json!({
+                    "status": state,
+                    "reason": if state == "recovering" {
+                        "control plane restarted while this run was in flight"
+                    } else {
+                        "Resumed on the same worker after an interruption; continuing from commit 1a2b3c4d5e6f."
+                    },
+                    "safePoint": "commit 1a2b3c4d5e6f",
+                }),
+            }),
+            ..Default::default()
+        });
+    }
     let turn = ChatTurnState {
         id: TURN.into(),
         status: status.into(),
         adapter: "claude".into(),
         ..Default::default()
     };
+    let (pinned, open_decisions) = if state == "access" {
+        (vec![write_approval()], ["apv_write".to_owned()].into_iter().collect())
+    } else {
+        Default::default()
+    };
     ChatViewModel {
         turn_status: turn_status(&turn, &entries, false),
+        pinned,
+        open_decisions,
         entries,
         turn: Some(turn),
         refreshing: state == "restoring",
@@ -327,32 +388,28 @@ fn model(state: &str) -> ChatViewModel {
 }
 
 fn main() {
-    let mut capture: Option<PathBuf> = None;
     let mut state = "working".to_owned();
     let mut collapsed = false;
     let mut pm = false;
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--capture" => capture = args.next().map(PathBuf::from),
-            "--state" => state = args.next().unwrap_or_default(),
-            "--collapsed" => collapsed = true,
-            "--pm" => pm = true,
-            _ => {}
-        }
-    }
+    let capture = harness::fixture_flags(|arg, value| match arg {
+        "--state" => state = value().unwrap_or_default(),
+        "--collapsed" => collapsed = true,
+        "--pm" => pm = true,
+        _ => {}
+    });
     Application::new().run(move |cx: &mut App| {
         autopilot_ui::init(cx);
         let bounds = Bounds::centered(None, size(px(900.), px(1180.)), cx);
-        let window = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Nested activity tree".into()),
-                    ..Default::default()
-                }),
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Nested activity tree".into()),
                 ..Default::default()
-            },
+            }),
+            ..Default::default()
+        };
+        let window = cx.open_window(
+            harness::window_options(&capture, options),
             |window, cx| {
                 let source = cx.new(|_| Fixed {
                     view: model(&state),
@@ -381,8 +438,8 @@ fn main() {
                     });
                 }
                 cx.new(|cx| {
-                    if let Some(path) = capture.clone() {
-                        harness::capture_after(path, Duration::from_secs(2), true, window, cx);
+                    if let Some(request) = capture.request() {
+                        harness::capture_after(request, window, cx);
                     }
                     Root(chat)
                 })
@@ -391,6 +448,8 @@ fn main() {
         if window.is_err() {
             cx.quit();
         }
-        cx.activate(true);
+        if !capture.hide_window() {
+            cx.activate(true);
+        }
     });
 }

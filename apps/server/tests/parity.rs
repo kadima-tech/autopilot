@@ -187,6 +187,7 @@ async fn routing_routes_answer_as_the_typescript_api_does() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
+    autopilot_server::pglite_runtime::repair();
     let engine = pglite::PGlite::open_multi_process(dir.path().join("pg"), pglite::MultiProcessOptions {
         extra_connections: 30,
         ..Default::default()

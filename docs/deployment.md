@@ -115,6 +115,42 @@ In `forge` mode:
   a branch that was rewritten or deleted fails the run rather than being built
   on. A push the forge refuses because the branch moved during the run fails
   the run too, and nothing is overwritten.
+- **The credential is renewed when it is needed.** The one in the lease is
+  as fresh as the moment the lease was granted, and a forge token can expire
+  while the agent works (a GitHub App user token lasts eight hours, and the
+  API renews it only in its last minute, so a lease can be handed a token with
+  under a minute left). The lease therefore names `forge.refreshUrl`
+  (`POST /api/agent/tools/forge-access`, authorised by the lease's run token).
+  Before a forge command the worker asks there for the credential as it is
+  now whenever the one it holds is more than 30 seconds old, and when the
+  forge refuses a credential it asks once more and repeats the command once.
+  The answer is sealed to the leased runtime's key, covers only the lease's
+  own repository, and is refused once the run has finished. No token is
+  logged. A control plane without the route, or a worker that does not know
+  it, keeps using the leased credential as before.
+- **A push that fails does not lose the work.** The run fails with a message
+  that says the work is committed on that computer and was not pushed, the
+  forge's own words for why, and that the next run there pushes it. The
+  commits stay on the branch in that computer's checkout: the next run starts
+  from them (it says how many it found, and the agent is told), and pushes
+  them when it ends, even if it changed nothing itself. Commits that no longer
+  continue the forge's branch are not dropped either: they are kept under
+  `refs/autopilot/unpushed/<workstream>/<time>-<sha>` in the worker's
+  repository cache, and the run says so.
+- **Unpushed commits pin the workstream to the computer that holds them.**
+  `complete` carries `unpushedHead` when the worktree holds commits the remote
+  did not take. The API records the runtime and the commit on the workstream
+  and leases that workstream's runs only to that runtime; a queued run says
+  "Waiting for <computer>: it holds this workstream's unpushed commits", and
+  says so when that computer is offline. The pin goes when that runtime
+  reports a pushed head. Nothing expires it: when the computer will not come
+  back, discard the commits from the workstream's attention item (the
+  `workstream.unpushed.discard` command), and the next run starts on any
+  computer from what the forge has. Discarding stops the waiting; it deletes
+  nothing from that computer's checkout.
+- A pull request cannot be opened for a branch the forge does not have. The
+  request then says "This workstream's branch is not on <forge> yet: its last
+  run did not push. Send a message or retry to push it."
 - `complete` carries the head, the diffstat and changed paths of the branch
   against its base, and for a conflict-fix run whether the base now merges. The
   API opens the pull request for a branch the forge reports ahead of its base,
@@ -153,8 +189,12 @@ all of the repository, straight from the forge (GitHub via the app's GitHub
 connection, `GITHUB_TOKEN` or `gh`), so the API serves only the workstream's
 own commits. If the forge cannot be reached, the worker logs why and fetches
 the base from the API instead. The credential is opened in the worker's memory
-and passed to that one `git fetch`; it is never written to a git config file or
-given to the harness. The worker keeps one bare cache per
+and passed to the worker's own `git fetch`/`git ls-remote` and to the harness
+child's `GIT_CONFIG_*` environment, so the run can fetch and inspect the
+repository itself. It is never written to a git config file, a remote URL or a
+log. The run records the exact base commit it fetched (`run.started`) and a
+refused credential fails before the harness and marks the forge's existing
+reconnect state. The worker keeps one bare cache per
 repository and one worktree per workstream under `AUTOPILOT_WORKER_DATA_DIR`
 (default `DATA_DIR/runtimes/<id>` when `DATA_DIR` is set, else
 `~/.autopilot/runtimes/<id>`), checks out the lease's head, runs the harness and
@@ -238,6 +278,13 @@ Nothing is baked into the image. The worker image installs the CLIs
    `autopilot_claude` (`/home/node/.claude`, also `CLAUDE_CONFIG_DIR`),
    `autopilot_codex` (`~/.codex`), `autopilot_opencode_config` and
    `autopilot_opencode_data` (OpenCode's config and `auth.json`).
+
+A run fails with `credential rejected: <harness> refused <VARIABLE>. Rotate it
+in Settings. (<harness> said: …)` only when the harness CLI itself exited
+saying its key or sign-in was refused; the harness's own first line is kept in
+the message. A failure of any step around the harness (fetching the
+repository, restoring attachments or project files, the commit, the push) is
+reported in that step's own words and never as a rejected harness credential.
 
 The control plane never sees harness credentials. Forge access lives on the API,
 which opens pull requests, clones and pushes `mirror` workstreams, and hands

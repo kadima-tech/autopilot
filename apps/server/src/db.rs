@@ -99,6 +99,7 @@ async fn run_tool(config: &Config, file: &str, args: &[&str]) -> Result<()> {
 /// Start the engine on the native files; the caller holds the lock.
 async fn start_engine(dir: &Path) -> Result<(PGlite, String)> {
     stop_orphan_postmaster(dir).await;
+    crate::pglite_runtime::repair();
     let mut options = MultiProcessOptions {
         // Its own pool serves only the crate's direct API, which nothing here uses.
         max_connections: 1,

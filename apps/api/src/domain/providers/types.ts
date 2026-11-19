@@ -11,6 +11,8 @@
  * provider rather than a special case.
  */
 import type { ChangeRequestStatus, ProviderCapabilities, ProviderStatus } from "@autopilot/contracts";
+import type { Db } from "../../db";
+import type { CiSource } from "./ci";
 
 export type { ChangeRequestStatus, ProviderCapabilities, ProviderStatus };
 
@@ -125,6 +127,9 @@ export interface RepositoryChoice {
 /** Why a forge's repository catalog could not answer. */
 export type RepositoryCatalogState = "no_connection" | "needs_reauthorization" | "refused";
 
+/** The forge has no such branch (or repository) to compare: nothing was pushed there under that name. */
+export class ForgeRefNotFoundError extends Error {}
+
 export class RepositoryCatalogError extends Error {
   constructor(
     readonly state: RepositoryCatalogState,
@@ -153,6 +158,10 @@ export interface RepositoryCatalog {
 }
 
 export interface RepoProvider {
+  /** Live CI state for a repository, when this provider runs or reports CI. */
+  ci?: CiSource;
+  /** What its CI is called ("GitHub Actions", "GitLab CI"); `label` when absent. */
+  ciLabel?: string;
   /** Repository discovery and creation on this forge, when it offers them. */
   repositories?: RepositoryCatalog;
   /** Whether a remote on `host` (lowercased) is this forge's. The first registered forge that says yes owns it. */
@@ -163,6 +172,17 @@ export interface RepoProvider {
   mergedState?: "merged" | "closed";
   /** Environment that lets git reach `remoteUrl` with this forge's credential; empty when it has none. */
   gitEnv?(remoteUrl: string | null): Promise<NodeJS.ProcessEnv>;
+  /**
+   * A run's git command was refused. Persist the same reconnect state the
+   * forge's REST path uses and return the message naming the account and scope
+   * to fix, or null when this provider cannot name it.
+   */
+  gitAuthFailure?(input: {
+    db: Db;
+    projectId: string;
+    remoteUrl: string;
+    error: string;
+  }): Promise<string | null>;
   /** A token for this forge's API, when one is available. */
   token?(): Promise<string | null>;
   id: string;

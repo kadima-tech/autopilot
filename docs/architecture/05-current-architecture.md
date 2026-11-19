@@ -602,10 +602,10 @@ credential).
 | Harness requested but broken | `chooseRouting` rejects at `task.create` with the detection reason | No rows are created | No run, no queue entry | `commands.ts:1054-1085`; `harness-resolver` |
 | Harness disappears after queue | `claimNext` filters by runtime adapters; if no online runtime advertises it, the run stays `queued` | Queue row | No failure, no attention, no timeout; it can wait indefinitely | `sources/workstream.ts:276`; no queue-age scan found |
 | Worker socket blips | Hub keeps leases for the 60s TTL; on `hello` it calls `adopt()` and reconstructs the in-memory lease | Running harness process, event history | `[inference]` `adopt()` reconstructs no `git` block or push ref, so a git-transport completion after a blip is not integrated; the run can report `completed` with the pushed work missing | `worker-hub.ts:564-592`; `sources/workstream.ts:173-197, 155-171` |
-| Worker process dies / is killed | Socket closes; leases remain until TTL; then `expire()` marks the run `stalled` and appends `run.stalled` | Worktree/clone, event log, task/run rows | In-flight harness state; `[inference]` a bare-metal orphan child can keep writing after the worker dies | `worker-hub.ts:564-592`; `sources/workstream.ts:228-243` |
+| Worker process dies / is killed | Socket closes; leases remain until TTL. A replacement process reports a new incarnation and empty `activeRuns`, so `adopt()` records `run.interrupted`, expires the old lease and requeues the same run at once. Without a replacement, `expire()` does the same after the TTL. The resume reuses the run's branch/worktree and appends `run.resumed`; after three automatic recoveries it parks with one explicit resume action (`run.stalled` + attention) | Worktree/clone, checkpoint, event log, task/run rows | In-flight harness state; `[inference]` a bare-metal orphan child can keep writing after the worker dies | `worker-hub.ts`; `sources/workstream.ts` (`adopt`, `expire`, `grant`); `run-checkpoint.ts` |
 | Worker graceful `SIGINT`/`SIGTERM` | Cancels all runs, deletes its OpenShell sandboxes, exits immediately (`apps/worker/src/main.rs`) | Committed worktree changes; DB events already sent | `[inference]` The async `complete(cancelled)` send usually does not flush before `process.exit`; the API treats it as a dead worker and stalls after TTL | `apps/worker/src/main.rs`; `lease.rs` |
 | Repository preparation fails or is interrupted | `task.create` only records the workstream (`repo_ready = false`, no mode). The first claim by a runtime that needs the mirror fixes `workspace_mode = 'mirror'` and starts `prepareWorkstream` (mirror, base fetch, branch); the run stays queued until `repo_ready`. A failure fails the queued run (`run.failed`) and clears the mode; a restart resumes preparing `mirror` workstreams with a queued run (`preparePending`) and a later claim starts it again. A `forge` workstream is never prepared | Workstream, task and run rows; events | Nothing: the mirror steps are idempotent | `commands.ts` `prepareWorkstream`; `sources/workstream.ts` `claimNext` |
-| API restart | All in-memory leases are gone; boot `recover()` marks every `leased`/`running` run `stalled` and appends `run.stalled` | DB, event log, worktrees, attachments; git-mode worker clones | The in-flight harnesses are fenced when they next write; non-workstream turns are failed with a message | `server.ts:113-118`; `sources/workstream.ts:206-226`; `planning.ts:809-815`; `design-agent.ts:176` |
+| API restart | All in-memory leases are gone. Boot `recover()` appends `run.interrupted` and rebuilds the leases (including the git push ref) from the checkpoint, so a reconnecting worker with the same incarnation and the run in `activeRuns` resumes it (`run.resumed`). A worker that no longer runs it is requeued at once; a missing worker requeues after the TTL. Non-workstream turns are still failed with a message | DB, event log, worktrees, attachments; git-mode worker clones; the run checkpoint | The live socket and worker registration | `server.ts`; `sources/workstream.ts` (`recover`, `adopt`, `grant`); `run-checkpoint.ts`; `planning.ts`; `design-agent.ts` |
 | `completeRun` throws | `[inference]` Depending on the point of failure: run row terminal but no terminal event; or run row `leased` with the lease already deleted; no expiry path covers the latter | DB rows/events already written | Workstream can be stuck `running` or blocked by a phantom `leased` run until a restart/reconciler | `sources/workstream.ts:155-171`; `commands.ts:5261-5312` |
 | Forge/provider failure | `change.failed`/`recordChangeFailure`; the run remains completed | Completed run and branch | No PR; user must retry or open manually | `commands.ts:2418-2482, 5317-5340` |
 | User cancel | `cancelRun` updates the row and appends `run.cancelled`; worker abort sends `complete(cancelled)`, which appends another `run.cancelled` | Event history, cancelled status | Duplicate terminal events; no `run.started` counterpart | `commands.ts:1664-1677, 5299-5309` |
@@ -631,14 +631,16 @@ credential).
 ### What does not recover
 
 1. **No durable queue/lease ownership outside the API process.** API restart
-   stalls all active work; `[inference]` a second API replica would double-dispatch
-   workstream runs because there is no DB lock/unique constraint on active `runs`.
+   now rehydrates leases and checkpoints, but the lease owner is still in one API
+   process; `[inference]` a second API replica would double-dispatch workstream
+   runs because there is no DB lock/unique constraint on active `runs`.
 2. **No transactional completion.** The row/event dual write described above
    leaves permanent divergence for some crash points.
-3. **No run resume across worker process restart.** `adopt()` is for a socket
-   reconnect in the same process; a restarted worker has no active children, but
-   the hub can still attach DB leases to it, so those runs wait for the TTL and
-   then stall. There is no worker incarnation id.
+3. **Run resume needs the worker to report it.** `adopt()` trusts a reconnecting
+   process only when its incarnation matches and, when the worker sends
+   `activeRuns`, when the run is in that list. Older workers send neither, so
+   their leases fall back to the TTL. A worker that keeps a run in `activeRuns`
+   but has already lost the harness child is still indistinguishable.
 4. **No hard timeout kill.** A harness that ignores `SIGTERM` can hold a lease
    indefinitely because heartbeats keep renewing it.
 5. **No orphan-process cleanup on bare metal.** Docker/tini kills the cgroup on
@@ -665,7 +667,7 @@ instances, project isolation and safe credential scoping.**
 | **Project isolation** | Projects own repos, tasks and workstreams; commands check repo ownership and project policy; worktrees are per workstream, not per project; filesystem is global under `DATA_DIR`; no row-level auth. | **Partial.** Logical isolation is decent; OS/credential isolation is absent. |
 | **Safe credential scoping** | Forge tokens stay on API; run tokens and git tokens are lease-scoped; profile import excludes secrets. But all runs share the worker environment and OS user; profile source paths are host-specific; missing profiles can fall back to ambient login; worker auth is a shared secret. | **Partial within one trusted operator; not safe between users.** |
 | **Concurrency/isolation** | One run per workstream, many workstreams per runtime, max 4 by default, fair across surfaces. One worker process, one environment, optional OpenShell. | **Fits a trusted single-user install; not a multi-tenant runner.** |
-| **Failure/recovery** | Good event history, boot rebuild, fencing, retry-with-partial-work. Weak at transactional completion, process supervision, worker incarnation and queue stalls. | **Good enough for a local app; short of a durable multi-user service.** |
+| **Failure/recovery** | Good event history, boot rebuild, fencing, durable run checkpoints, worker-incarnation recovery and retry-with-partial-work. Weak at transactional completion, process supervision and queue stalls. | **Good enough for a local app; short of a durable multi-user service.** |
 
 ### What fits today
 

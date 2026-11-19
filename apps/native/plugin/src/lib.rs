@@ -79,7 +79,7 @@ pub mod intents {
     pub const NEW_ITEM: &str = "new.item";
     pub const SELECT_NEXT: &str = "select.next";
     pub const SELECT_PREVIOUS: &str = "select.previous";
-    /// Show the view's nth tab: `{ "index" }`.
+    /// Show one of the view's tabs: `{ "index" }` for the nth, or `{ "tab" }` by its layout id.
     pub const TAB_SHOW: &str = "tab.show";
 }
 
@@ -126,6 +126,15 @@ impl Intent {
 
     pub fn index(&self, key: &str) -> Option<usize> {
         usize::try_from(self.args.get(key)?.as_u64()?).ok()
+    }
+
+    /// The member of `tabs` a `tab.show` intent names: by its layout id
+    /// (`tab`), else by its place in the row (`index`).
+    pub fn tab<T: Copy>(&self, tabs: &[T], key: impl Fn(T) -> &'static str) -> Option<T> {
+        match self.text("tab") {
+            Some(id) => tabs.iter().copied().find(|tab| key(*tab) == id),
+            None => tabs.get(self.index("index")?).copied(),
+        }
     }
 }
 
@@ -575,5 +584,18 @@ mod tests {
         assert_eq!(intent.text("missing"), None);
         assert_eq!(intent.scope, Some(ProjectScope::Project("proj_1".into())));
         assert_eq!(Intent::new(intents::BOARD_OPEN).in_all_work().scope, Some(ProjectScope::All));
+    }
+
+    #[test]
+    fn a_tab_is_named_by_its_layout_id_or_its_place_in_the_row() {
+        let tabs = ["conversation", "board", "notes"];
+        let show = || Intent::new(intents::TAB_SHOW);
+        let named = |intent: Intent| intent.tab(&tabs, |tab| tab);
+        assert_eq!(named(show().with("tab", "board")), Some("board"));
+        assert_eq!(named(show().with("tab", "calendar")), None, "a tab the view does not have");
+        assert_eq!(named(show().with("index", 2)), Some("notes"));
+        assert_eq!(named(show().with("index", 9)), None);
+        assert_eq!(named(show().with("tab", "notes").with("index", 0)), Some("notes"), "the id wins");
+        assert_eq!(named(show()), None);
     }
 }

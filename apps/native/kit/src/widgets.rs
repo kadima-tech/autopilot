@@ -10,6 +10,8 @@ use gpui::{prelude::*, AnyElement, App, ClickEvent, SharedString, Window};
 
 /// The decision a failed run's retry button sends.
 pub const RETRY: &str = "retry";
+/// The decision that gives up the commits one computer holds unpushed.
+pub const DISCARD_UNPUSHED: &str = "discard";
 /// The engineering widget for a pinned attention item that is not an approval.
 pub const ATTENTION: &str = "attention";
 
@@ -81,6 +83,7 @@ impl ChatWidget for Attention {
             data.text("title"),
         );
         let run = data.text("runId");
+        let workstream = data.text("workstreamId");
         let card = AttentionCard::new(kind.clone(), title.clone())
             .detail(data.text("detail"))
             .urgent(data.text("severity") == "urgent");
@@ -92,6 +95,15 @@ impl ChatWidget for Attention {
                     .pending(ctx.write.is_pending(&key))
                     .disabled(ctx.write.busy())
                     .on_click(move |_: &ClickEvent, window, cx| decide(&run, RETRY, window, cx)),
+            )
+        } else if action == DISCARD_UNPUSHED && ctx.is_open(&workstream) {
+            let key = decide_key(&workstream, DISCARD_UNPUSHED);
+            let decide = ctx.actions.decide.clone();
+            card.action(
+                Button::new(SharedString::from(format!("discard:{id}")), "Discard the unpushed commits")
+                    .pending(ctx.write.is_pending(&key))
+                    .disabled(ctx.write.busy())
+                    .on_click(move |_: &ClickEvent, window, cx| decide(&workstream, DISCARD_UNPUSHED, window, cx)),
             )
         } else if action == "answer" || kind == "clarification" {
             let answer = ctx.actions.answer.clone();

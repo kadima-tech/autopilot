@@ -22,6 +22,14 @@ concurrency:
   group: images-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Docker's layer cache. A runner far from GitHub's cache (ours at home) fetches
+# it at a crawl, so BUILD_CACHE_REGISTRY names a registry beside that runner to
+# use instead (host:port, plain HTTP). Unset means GitHub's cache.
+env:
+  CACHE_API: ${{ vars.BUILD_CACHE_REGISTRY && format('type=registry,ref={0}/autopilot-api', vars.BUILD_CACHE_REGISTRY) || 'type=gha,scope=autopilot-api' }}
+  CACHE_WORKER: ${{ vars.BUILD_CACHE_REGISTRY && format('type=registry,ref={0}/autopilot-worker', vars.BUILD_CACHE_REGISTRY) || 'type=gha,scope=autopilot-worker' }}
+  BUILDKIT_CONFIG: ${{ vars.BUILD_CACHE_REGISTRY && format('registry."{0}".http = true', vars.BUILD_CACHE_REGISTRY) || '' }}
+
 # Every job runs on the repository variable CI_RUNNER (the Blacksmith runner,
 # e.g. blacksmith-2vcpu-ubuntu-2404), as in our other repositories. Unset falls
 # back to GitHub's ubuntu-latest, so deleting the variable is the way back.
@@ -122,6 +130,8 @@ jobs:
         with:
           node-version: 22
       - uses: docker/setup-buildx-action@v3
+        with:
+          buildkitd-config-inline: ${{ env.BUILDKIT_CONFIG }}
       # The same daily value as publish, so both reuse the harness-CLI layer.
       - id: day
         run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
@@ -135,7 +145,7 @@ jobs:
           load: true
           tags: autopilot-api:smoke
           build-args: AUTOPILOT_COMMIT=${{ github.sha }}
-          cache-from: type=gha,scope=autopilot-api
+          cache-from: ${{ env.CACHE_API }}
       - name: Build worker (amd64)
         uses: docker/build-push-action@v6
         with:
@@ -148,7 +158,7 @@ jobs:
           build-args: |
             AUTOPILOT_COMMIT=${{ github.sha }}
             HARNESS_CLI_REFRESH=${{ steps.day.outputs.date }}
-          cache-from: type=gha,scope=autopilot-worker
+          cache-from: ${{ env.CACHE_WORKER }}
       - run: deploy/docker/smoke-test.sh autopilot-api:smoke autopilot-worker:smoke
 
   publish:
@@ -178,6 +188,8 @@ jobs:
       - run: gcloud auth configure-docker ${{ vars.GCP_REGION }}-docker.pkg.dev --quiet
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
+        with:
+          buildkitd-config-inline: ${{ env.BUILDKIT_CONFIG }}
       - id: day
         run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - id: meta
@@ -200,5 +212,5 @@ jobs:
           build-args: |
             AUTOPILOT_COMMIT=${{ github.sha }}
             HARNESS_CLI_REFRESH=${{ steps.day.outputs.date }}
-          cache-from: type=gha,scope=autopilot-${{ matrix.target }}
-          cache-to: type=gha,mode=max,scope=autopilot-${{ matrix.target }}
+          cache-from: ${{ matrix.target == 'api' && env.CACHE_API || env.CACHE_WORKER }}
+          cache-to: ${{ matrix.target == 'api' && env.CACHE_API || env.CACHE_WORKER }},mode=max

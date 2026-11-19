@@ -15,6 +15,7 @@ import {
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
+import { listAccounts, noteCredentialOutcome, rejectedAccounts } from "./accounts";
 import {
   credentialProbesForRuntime,
   credentialSummaries,
@@ -165,6 +166,28 @@ test("a credential is attached as an AEAD envelope and never appears in a row or
 
   const summaries = await credentialSummaries(db);
   assert.equal(summaries.get("prof_test")?.length, 1);
+
+  // A refusal is shown on the account, which stays usable, and rotating the credential clears it.
+  const account = async () => (await listAccounts(db)).find((entry) => entry.profileId === "prof_test")!;
+  assert.deepEqual([(await account()).status, (await account()).detail], ["ready", null]);
+  await noteCredentialOutcome(db, "prof_test", "failed", "Error: credential rejected: claude refused CLAUDE_CODE_OAUTH_TOKEN. Rotate it in Settings.");
+  assert.deepEqual([...(await rejectedAccounts(db))], ["prof_test"]);
+  assert.equal((await account()).status, "ready");
+  assert.match((await account()).detail!, /refused this credential\. Rotate it/);
+  await noteCredentialOutcome(db, "prof_test", "failed", "The harness crashed");
+  await noteCredentialOutcome(db, "prof_test", "cancelled", null);
+  assert.equal((await rejectedAccounts(db)).size, 1, "only a turn that completes, or a rotation, clears the mark");
+  assert.equal((await saveCredential(db, { profileId: "prof_test", kind: "claude_code_oauth_token", ciphertext: await encryptHarnessCredential(vaultKey, "sk-ant-oat01-rotated") })).ok, true);
+  assert.equal((await rejectedAccounts(db)).size, 0);
+  assert.equal((await account()).detail, null);
+  // A push the forge refused is not the harness refusing its account.
+  await noteCredentialOutcome(
+    db,
+    "prof_test",
+    "failed",
+    "The work is committed on Studio but was not pushed. Could not push ws to https://github.com/o/r.git: remote: Invalid username or token. fatal: Authentication failed for 'https://github.com/o/r.git'.",
+  );
+  assert.equal((await rejectedAccounts(db)).size, 0);
   await db.close();
 });
 

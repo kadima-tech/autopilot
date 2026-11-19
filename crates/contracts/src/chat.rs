@@ -923,17 +923,36 @@ fn workstream_line(row: &ChatEventRow) -> String {
         "run.leased" => format!("Leased to {} · epoch {}", s(get("runtimeId")), s(get("epoch"))),
         "run.started" => "Run started".to_string(),
         "attention.resolved" => format!("Attention resolved · {}", s(get("dedupeKey"))),
+        // Discovery's own account of itself: one text, shared with the ticket.
+        "discovery.recorded" | "discovery.decided" => {
+            let message = s(get("message"));
+            if message.is_empty() { row.kind.clone() } else { message }
+        }
         "workstream.integrated" => format!("Merged into {}", s(get("branch"))),
         "workstream.archived" => "Archived · hidden from the lists (branch kept)".to_string(),
         "workstream.unarchived" => "Restored to the lists".to_string(),
+        "workstream.unpushed.held" => format!("Unpushed commits are held on {}", s(get("runtimeName"))),
+        "workstream.unpushed.cleared" => {
+            if s(get("reason")) == "discarded" {
+                format!("Unpushed commits on {} were discarded", s(get("runtimeName")))
+            } else {
+                "Unpushed commits were pushed".to_string()
+            }
+        }
         other => other.to_string(),
     }
 }
 
 fn run_status(row: &ChatEventRow, status: &str, extra: (&str, Value)) -> ChatEntry {
+    run_status_many(row, status, &[extra])
+}
+
+fn run_status_many(row: &ChatEventRow, status: &str, extras: &[(&str, Value)]) -> ChatEntry {
     let mut data = Map::new();
     data.insert("status".into(), json!(status));
-    data.insert(extra.0.into(), extra.1);
+    for (key, value) in extras {
+        data.insert((*key).into(), value.clone());
+    }
     data.insert("payload".into(), payload_value(row));
     widget_entry(row, ChatRole::System, WidgetKind::RunStatus, Value::Object(data), None)
 }
@@ -970,6 +989,23 @@ fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEn
         }
         "run.failed" => run_status(row, "failed", ("error", json!(s(p.get("error"))))),
         "run.stalled" => run_status(row, "stalled", ("reason", json!(s(p.get("reason"))))),
+        "run.interrupted" => run_status_many(
+            row,
+            "recovering",
+            &[
+                ("reason", json!(s(p.get("reason")))),
+                ("safePoint", json!(s(p.get("safePoint")))),
+                ("recoverable", json!(p.get("recoverable").and_then(Value::as_bool).unwrap_or(true))),
+            ],
+        ),
+        "run.resumed" => run_status_many(
+            row,
+            "resumed",
+            &[
+                ("reason", json!(s(p.get("reason")))),
+                ("safePoint", json!(s(p.get("safePoint")))),
+            ],
+        ),
         "run.paused" => run_status(row, "paused", ("reason", json!(s(p.get("reason"))))),
         "run.continued" => run_status(row, "continued", ("reason", json!(s(p.get("reason"))))),
         "run.cancelled" => run_status(row, "cancelled", ("reason", json!(s(p.get("reason"))))),
@@ -1624,6 +1660,17 @@ mod tests {
             created_at: at.into(),
             turn_id: turn.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn discovery_reaches_the_run_conversation_as_its_own_text() {
+        let rows = vec![
+            row(1, "discovery.recorded", json!({ "projectTaskId": "t1", "status": "split_proposed", "message": "Discovery · Needs you" }), "2026-11-18T10:00:00Z", Some("r1")),
+            row(2, "discovery.decided", json!({ "projectTaskId": "t1", "decision": "accept_risk", "message": "Risk accepted by Ada." }), "2026-11-18T10:05:00Z", None),
+        ];
+        let entries = chat_entries_from_events(&WorkstreamProjection, &rows, false);
+        let texts: Vec<_> = entries.iter().map(|entry| (entry.role, entry.text.as_deref())).collect();
+        assert_eq!(texts, vec![(ChatRole::System, Some("Discovery · Needs you")), (ChatRole::System, Some("Risk accepted by Ada."))]);
     }
 
     #[test]

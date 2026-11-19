@@ -24,6 +24,9 @@ import type { NoteCaptureService } from "./domain/note-capture";
 import type { WorkerHub } from "./domain/worker-hub";
 import { approveRuntime, rejectRuntime, removeRuntime, setRuntimeLimit } from "./domain/runtime-identity";
 import { getVault } from "./domain/harness-credentials";
+import { completeSetupStep, revokeAccess, storeAccessCredential } from "./domain/access-grants";
+import { listGrants } from "./domain/access-grant-store";
+import { listAccessInventory } from "./domain/access-inventory";
 import { getVaultRotation, getVaultSettings } from "./domain/vault-settings";
 import {
   getBrokerSettings,
@@ -45,8 +48,9 @@ import { registerRoutingRoutes } from "./routing-routes";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
-import { comparisonDiff, forgeTerminalMessage } from "./domain/forge-workspace";
+import { comparisonDiff, FORGE_ACCESS_PATH, forgeTerminalMessage } from "./domain/forge-workspace";
 import { detectProviders, providerForRemote, repositoryOwners } from "./domain/providers";
+import { RepositoryCi } from "./domain/repository-ci";
 import { getProjectVault } from "./domain/project-vault";
 import {
   listHarnessViews,
@@ -88,7 +92,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
 
   const countActiveRuns = async () => {
     const row = await db.one<Row>(
-      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running')`,
+      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running','recovering')`,
     );
     return Number(row?.n ?? 0);
   };
@@ -417,6 +421,49 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/vault/rotation", async () => getVaultRotation(db));
 
   /**
+   * Environment access grants. The app reads them, stores an issued credential
+   * (ciphertext only), marks a setup step the user performed, and revokes.
+   * Identity and write decisions are approvals, decided where every approval
+   * is; they are not routes.
+   */
+  app.get("/api/access-grants", async (req, reply) => {
+    const projectId = String((req.query as Record<string, unknown>)?.projectId ?? "").trim();
+    if (!projectId) return reply.code(400).send({ ok: false, error: "projectId is required" });
+    return { grants: await listGrants(db, projectId) };
+  });
+
+  /** Settings › External access: every grant across projects, with pending requests and approved writes. */
+  app.get("/api/access-inventory", async () => ({ grants: await listAccessInventory(db) }));
+
+  app.post(
+    "/api/access-grants/:id/credential",
+    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const result = await storeAccessCredential({ db, store }, req.params.id, body.ciphertext);
+      if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
+      return { ok: true, grant: result.grant };
+    },
+  );
+
+  app.post(
+    "/api/access-grants/:id/steps/:stepId/complete",
+    async (req: FastifyRequest<{ Params: { id: string; stepId: string } }>, reply) => {
+      const result = await completeSetupStep({ db, store }, req.params.id, req.params.stepId);
+      if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
+      return { ok: true, grant: result.grant };
+    },
+  );
+
+  app.post(
+    "/api/access-grants/:id/revoke",
+    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      const result = await revokeAccess({ db, store }, req.params.id);
+      if (!result.ok) return reply.code(404).send({ ok: false, error: result.error });
+      return { ok: true, grant: result.grant };
+    },
+  );
+
+  /**
    * The credential broker's Settings read: accounts, harness readiness and the
    * broker's public key. Metadata only; a refresh or access token never appears.
    */
@@ -691,8 +738,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   /**
-   * The ticket the workstream's latest run started from, read-only, with
-   * whether the live ticket has changed since.
+   * The ticket and starting context of the workstream's latest run,
+   * read-only, with whether the live ticket has changed since. A run that
+   * predates capture reports a missing context instead of live settings.
    */
   app.get("/api/workstreams/:id/task-snapshot", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
     if (!(await db.one(`select 1 from workstreams where id = $1`, [req.params.id]))) {
@@ -866,6 +914,42 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     if (!result.ok) return reply.code(400).send(result);
     return result;
   };
+
+  /**
+   * Live CI for the repository a workstream works in, read through whichever
+   * provider the repository's CI is assigned to. Read-only: nothing here
+   * re-runs, cancels or merges.
+   */
+  const repositoryCi = new RepositoryCi(db);
+  const ciError = (err: unknown, reply: FastifyReply) => {
+    const message = err instanceof Error ? err.message : String(err);
+    const failure = (err as { failure?: string }).failure;
+    // Distinct from 401, which a client reads as "your token is gone".
+    const status = failure === "denied" || failure === "logs_denied" ? 403 : failure === "no_connection" ? 409 : failure ? 502 : message.startsWith("unknown") ? 404 : 400;
+    return reply.code(status).send({ error: message, ...(failure ? { failure } : {}) });
+  };
+  app.get("/api/workstreams/:id/ci", async (req: FastifyRequest<{ Params: { id: string } }>, reply) =>
+    repositoryCi.view(req.params.id).catch((err) => ciError(err, reply)),
+  );
+  app.put(
+    "/api/workstreams/:id/ci-source",
+    async (req: FastifyRequest<{ Params: { id: string }; Body: { provider?: string | null; target?: string | null } }>, reply) => {
+      try {
+        await repositoryCi.assign(req.params.id, req.body?.provider ?? null, req.body?.target ?? null);
+        return await repositoryCi.view(req.params.id);
+      } catch (err) {
+        return ciError(err, reply);
+      }
+    },
+  );
+  app.get(
+    "/api/workstreams/:id/ci/logs",
+    async (req: FastifyRequest<{ Params: { id: string }; Querystring: { runId?: string } }>, reply) => {
+      const runId = String(req.query.runId ?? "").trim();
+      if (!runId) return reply.code(400).send({ error: "runId is required" });
+      return repositoryCi.logs(req.params.id, runId).catch((err) => ciError(err, reply));
+    },
+  );
 
   app.post("/api/workstreams/:id/archive", async (req: FastifyRequest<{ Params: { id: string } }>, reply) =>
     setArchived(req.params.id, true, reply),
@@ -1205,6 +1289,39 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(toolResultStatus(result)).send(result);
   };
 
+  /**
+   * A worker renews the forge git credential of its lease's repository. A
+   * forge token can expire while the agent works, so the one sealed into the
+   * lease may be dead by the time the worker pushes. The answer is sealed to
+   * the leased runtime's key and is never logged.
+   */
+  app.post(FORGE_ACCESS_PATH, async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.forgeAccessForRun(runToken(req.headers as Record<string, unknown>, body));
+    if (!result.ok) return reply.code(/token/i.test(result.error) ? 401 : 409).send(result);
+    return result;
+  });
+
+  /** `autopilot discovery record`: the engineering agent's discovery result, written to the ticket. */
+  app.post("/api/agent/tools/discovery", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.recordDiscoveryTool({
+      token: runToken(req.headers as Record<string, unknown>, body),
+      input: body,
+    });
+    return reply.code(toolResultStatus(result)).send(result);
+  });
+
+  /** `autopilot playbook set`: an engineering run records how to run, test or screenshot its project. */
+  app.post("/api/agent/tools/playbook", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.recordPlaybookTool({
+      token: runToken(req.headers as Record<string, unknown>, body),
+      input: body,
+    });
+    return reply.code(toolResultStatus(result)).send(result);
+  });
+
   app.get("/api/agent/tools", async () => ({
     tools: [
       {
@@ -1259,8 +1376,117 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
           },
         },
       },
+      {
+        name: "propose_environment_access",
+        description:
+          "Work out how an external environment's access is managed today, then propose an identity of your own for it. The user approves the exact environment and identity once; read access is then retained for later runs. Never use the user's own login.",
+        method: "POST",
+        endpoint: "/api/agent/tools/access/propose",
+        input: {
+          type: "object",
+          required: ["environment", "kind", "identity", "setupMode"],
+          properties: {
+            environment: { type: "string", description: "The environment's name, e.g. 'Org / project / Production'." },
+            kind: { type: "string", description: "What it is, in your words (a cloud project, a database, an API)." },
+            identity: { type: "string", description: "The agent identity to create in that environment." },
+            setupMode: { type: "string", enum: ["pull_request", "manual", "both"], description: "How setup happens: a PR you open, exact steps the user performs, or both." },
+            steps: {
+              type: "array",
+              description: "Exact steps the user still owes. The credential's vault step is added for you.",
+              items: { type: "object", properties: { owner: { type: "string" }, text: { type: "string" } } },
+            },
+            discovery: { type: "string", description: "What you found about how access is managed today." },
+          },
+        },
+      },
+      {
+        name: "read_environment_access",
+        description:
+          "Read through a retained, approved grant. The credential is delivered only to this run. If setup is not finished you stop and the user is told the exact remaining step; do not fall back to any other credential.",
+        method: "POST",
+        endpoint: "/api/agent/tools/access/read",
+        input: {
+          type: "object",
+          properties: {
+            grantId: { type: "string" },
+            environment: { type: "string", description: "The environment name, when you have no grant id." },
+          },
+        },
+      },
+      {
+        name: "request_environment_write",
+        description:
+          "Ask the user to approve one write to an environment. Poll /api/agent/tools/access/write/:id/status until it is approved or declined; call /authorize once immediately before performing the write and /complete afterwards. A declined write is not performed. Every write needs its own approval.",
+        method: "POST",
+        endpoint: "/api/agent/tools/access/write",
+        input: {
+          type: "object",
+          required: ["target", "operation"],
+          properties: {
+            grantId: { type: "string" },
+            environment: { type: "string" },
+            target: { type: "string", description: "What will be changed." },
+            operation: { type: "string", description: "Exactly what the write does." },
+          },
+        },
+      },
+      {
+        name: "record_discovery",
+        description:
+          "Record what discovery found on an engineering ticket before implementing: what was inspected and what could not be, the risks, and a recommendation (proceed, split or blocked on missing access). The agent never splits a ticket itself.",
+        method: "POST",
+        endpoint: "/api/agent/tools/discovery",
+        input: {
+          type: "object",
+          required: ["recommendation"],
+          properties: {
+            recommendation: { type: "string", enum: ["proceed", "split", "blocked"] },
+            summary: { type: "string", description: "What was found." },
+            inspected: { type: "array", items: { type: "string" }, description: "What was inspected." },
+            couldNotInspect: { type: "array", items: { type: "string" }, description: "What could not be inspected." },
+            risks: { type: "array", items: { type: "string" }, description: "The risks found." },
+            missingAccess: { type: "string", description: "For blocked: exactly what access is missing." },
+            packages: {
+              type: "array",
+              description: "For split: at least two work packages and the risk each removes.",
+              items: { type: "object", properties: { title: { type: "string" }, risk: { type: "string" } } },
+            },
+          },
+        },
+      },
+      {
+        name: "record_playbook_entry",
+        description:
+          "Record how to run, build, test or screenshot the project in its playbook, so every later run starts with it. Marked as recorded by this run until the user changes it.",
+        method: "POST",
+        endpoint: "/api/agent/tools/playbook",
+        input: {
+          type: "object",
+          required: ["field", "command"],
+          properties: {
+            field: { type: "string", enum: ["toolchains", "run", "runFake", "runReal", "build", "test", "capture"] },
+            command: { type: "string", description: "Run without a shell in the checkout. A capture command contains {out}." },
+            note: { type: "string", description: "Caveats, such as what a capture does not show." },
+          },
+        },
+      },
     ],
   }));
+
+  // Environment access: propose an identity, read through a retained grant, ask
+  // for one write. Same run token as every other agent tool.
+  const accessTool = (op: string) => async (req: FastifyRequest<{ Params: { id?: string } }>, reply: FastifyReply) => {
+    const body = { ...((req.body ?? {}) as Record<string, unknown>) };
+    if (req.params?.id) body.approvalId = req.params.id;
+    const result = await commands.accessTool({ token: runToken(req.headers as Record<string, unknown>, body), op, body });
+    return reply.code(toolResultStatus(result)).send(result);
+  };
+  app.post("/api/agent/tools/access/propose", accessTool("propose"));
+  app.post("/api/agent/tools/access/read", accessTool("read"));
+  app.post("/api/agent/tools/access/write", accessTool("write"));
+  app.post("/api/agent/tools/access/write/:id/status", accessTool("write-status"));
+  app.post("/api/agent/tools/access/write/:id/authorize", accessTool("write-authorize"));
+  app.post("/api/agent/tools/access/write/:id/complete", accessTool("write-complete"));
 
   app.post("/api/agent/tools/approval", async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -1330,6 +1556,52 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/debug/leases", async () => {
     const rows = await db.rows<Row>(`select * from leases order by created_at desc limit 50`);
     return rows.map((r) => ({ ...r, expires_at: toIso(r.expires_at), created_at: toIso(r.created_at) }));
+  });
+
+  /**
+   * One run with its recovery checkpoint and event log. This is the evidence a
+   * restart or a lost lease left behind: the interruption and the resume are
+   * rows on the same run, in order, each with its own timestamp.
+   */
+  app.get("/api/debug/runs/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const run = await db.one<Row>(`select * from runs where id = $1`, [req.params.id]);
+    if (!run) return reply.code(404).send({ ok: false, error: "Unknown run" });
+    const checkpoint = await db.one<Row>(`select * from run_checkpoints where run_id = $1`, [req.params.id]);
+    const events = await db.rows<Row>(
+      `select seq, type, payload, actor_id as "actorId", created_at as "createdAt"
+         from events where run_id = $1 order by seq asc`,
+      [req.params.id],
+    );
+    const worktrees = await db.rows<Row>(
+      `select id, path, branch, base_ref, status, created_at as "createdAt" from worktrees where run_id = $1 order by created_at asc`,
+      [req.params.id],
+    );
+    const workstream = await db.one<Row>(
+      `select w.id, w.pr_url, w.pr_number, w.pr_provider,
+              (select count(*)::int from runs x where x.workstream_id = w.id) as run_count,
+              (select count(*)::int from runs x where x.task_id = $2) as task_run_count
+         from workstreams w where w.id = $1`,
+      [run.workstream_id, run.task_id],
+    );
+    return {
+      run: { ...run, started_at: toIso(run.started_at), finished_at: toIso(run.finished_at), created_at: toIso(run.created_at) },
+      worktrees: worktrees.map((row) => ({ ...row, createdAt: toIso(row.createdAt) })),
+      workstream: workstream
+        ? {
+            ...workstream,
+            pr_url: workstream.pr_url ?? null,
+          }
+        : null,
+      checkpoint: checkpoint
+        ? {
+            ...checkpoint,
+            last_interrupted_at: toIso(checkpoint.last_interrupted_at),
+            last_resumed_at: toIso(checkpoint.last_resumed_at),
+            updated_at: toIso(checkpoint.updated_at),
+          }
+        : null,
+      events: events.map((event) => ({ ...event, seq: Number(event.seq), createdAt: toIso(event.createdAt) })),
+    };
   });
 
   /**

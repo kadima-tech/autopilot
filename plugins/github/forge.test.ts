@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { openMemoryDb } from "../../apps/api/src/db/testing";
 import { github } from "./forge";
 
 const REMOTE = "git@github.com:acme/app.git";
@@ -100,4 +101,28 @@ test("a GitHub file too large to carry its patch makes the comparison partial", 
 test("a branch GitHub does not have is an error that names both refs", async (t) => {
   fakeGitHub(t, { status: 404, body: { message: "Not Found" } });
   await assert.rejects(github.compare(REMOTE, "main", "ws/missing"), /GitHub could not compare main with ws\/missing: Not Found/);
+});
+
+test("a refused git credential writes the project's reconnect state and names the account and scope", async (t) => {
+  const db = await openMemoryDb();
+  t.after(() => db.close());
+  await db.rows(`insert into projects (id, name, slug) values ('p1', 'P', 'p')`);
+  await db.rows(
+    `insert into project_integrations (id, project_id, provider, name, config, status)
+     values ('int_1', 'p1', 'github', 'web', $1::jsonb, '{}'::jsonb)`,
+    [JSON.stringify({ owner: "acme", repo: "app", oauthLogin: "octo", oauthScopes: ["read:user"] })],
+  );
+
+  const message = await github.gitAuthFailure({
+    db,
+    projectId: "p1",
+    remoteUrl: "https://user:ghp_secret@github.com/acme/app.git",
+    error: "fatal: Authentication failed",
+  });
+  assert.match(message ?? "", /GitHub account octo/);
+  assert.match(message ?? "", /"repo" scope/);
+  assert.doesNotMatch(message ?? "", /ghp_|user:/);
+  const row = await db.one<Record<string, any>>(`select status from project_integrations where id = 'int_1'`);
+  assert.equal(row?.status.auth, "needs_reauth");
+  assert.equal(row?.status.authMessage, message);
 });

@@ -1,0 +1,223 @@
+//! The project playbook as the Projects screen edits it: how to run, build,
+//! test and screenshot the project, plus its rules. It is
+//! `configuration.playbook`, saved with `project.update`; every engineering
+//! run starts with it and the Check tab runs its commands
+//! ([`crate::verify`]). An entry an agent recorded with
+//! `autopilot playbook set` carries a mark (`playbook.recorded`) until the
+//! user changes it; the server keeps and clears those marks.
+
+use serde_json::{json, Map, Value};
+
+/// One editable entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entry {
+    /// The key under `configuration.playbook`.
+    pub field: &'static str,
+    pub label: &'static str,
+    pub hint: &'static str,
+    /// Free text over several lines, not one command.
+    pub prose: bool,
+}
+
+pub const ENTRIES: [Entry; 8] = [
+    Entry { field: "run", label: "Run the application", hint: "One command, run without a shell in the checkout.", prose: false },
+    Entry { field: "runFake", label: "Run with fake data", hint: "The same, started on seeded data.", prose: false },
+    Entry { field: "runReal", label: "Run with real data", hint: "The same, against real data.", prose: false },
+    Entry { field: "build", label: "Build it", hint: "How to build the project.", prose: false },
+    Entry { field: "test", label: "Run the tests", hint: "One command that exits non-zero when a test fails.", prose: false },
+    Entry {
+        field: "capture",
+        label: "Take a screenshot",
+        hint: "Writes one PNG to {out}; {route} is the screen to show. It must work with the screen locked or asleep.",
+        prose: false,
+    },
+    Entry { field: "toolchains", label: "Toolchains", hint: "Compilers, package managers and system tools the project needs.", prose: true },
+    Entry { field: "rules", label: "Rules for agents", hint: "What every agent working in this project follows.", prose: true },
+];
+
+pub const TITLE: &str = "Playbook";
+pub const INTRO: &str = "How to run, test and screenshot this project. Every agent starts a run with it, and the Check tab runs these commands in a workstream's checkout. An agent that works out a missing command records it here; an entry it recorded says so until you change it.";
+pub const UNSET: &str = "Not set";
+pub const SAVE: &str = "Save playbook";
+pub const SAVED: &str = "Playbook saved. Runs started from now on begin with it.";
+pub const SAVE_FAILED: &str = "Could not save the playbook.";
+
+/// An entry an agent recorded: which run, when, and the caveats it stated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded {
+    pub run_id: String,
+    pub at: String,
+    pub note: Option<String>,
+}
+
+fn playbook(configuration: &Map<String, Value>) -> Option<&Map<String, Value>> {
+    configuration.get("playbook").and_then(Value::as_object)
+}
+
+/// The stored text of an entry, trimmed; empty when it has none.
+pub fn text(configuration: &Map<String, Value>, field: &str) -> String {
+    playbook(configuration)
+        .and_then(|playbook| playbook.get(field))
+        .and_then(Value::as_str)
+        .map(|text| text.trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// The agent's mark on an entry, if an agent recorded it.
+pub fn recorded(configuration: &Map<String, Value>, field: &str) -> Option<Recorded> {
+    let mark = playbook(configuration)?
+        .get("recorded")?
+        .get(field)?
+        .as_object()?;
+    if mark.get("by").and_then(Value::as_str) != Some("agent") {
+        return None;
+    }
+    Some(Recorded {
+        run_id: mark.get("runId")?.as_str()?.to_owned(),
+        at: mark.get("at")?.as_str()?.to_owned(),
+        note: mark
+            .get("note")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|note| !note.is_empty())
+            .map(str::to_owned),
+    })
+}
+
+/// The line under an entry an agent recorded. `when` is the time as the
+/// screen words it.
+pub fn recorded_line(recorded: &Recorded, when: &str) -> String {
+    let base = format!("Recorded by an agent ({}) {when}.", recorded.run_id);
+    match &recorded.note {
+        Some(note) => format!("{base} Its note: {note}"),
+        None => base,
+    }
+}
+
+/// Whether the drafts differ from what is stored. `drafts` pairs with
+/// [`ENTRIES`].
+pub fn dirty(configuration: &Map<String, Value>, drafts: &[String]) -> bool {
+    ENTRIES
+        .iter()
+        .zip(drafts)
+        .any(|(entry, draft)| draft.trim() != text(configuration, entry.field))
+}
+
+/// What is wrong with the drafts, if anything.
+pub fn problem(drafts: &[String]) -> Option<&'static str> {
+    let capture = ENTRIES
+        .iter()
+        .zip(drafts)
+        .find(|(entry, _)| entry.field == "capture")
+        .map(|(_, draft)| draft.trim())?;
+    (!capture.is_empty() && !capture.contains("{out}"))
+        .then_some("The screenshot command must contain {out}, the PNG it writes.")
+}
+
+/// The `project.update` payload that stores the drafts: the project's
+/// configuration with its playbook's entries replaced. The agent marks are
+/// sent back as they are; the server decides which survive.
+pub fn save_payload(project_id: &str, configuration: &Map<String, Value>, drafts: &[String]) -> Value {
+    let mut configuration = configuration.clone();
+    let mut playbook = playbook(&configuration).cloned().unwrap_or_default();
+    for (entry, draft) in ENTRIES.iter().zip(drafts) {
+        let draft = draft.trim();
+        if draft.is_empty() {
+            playbook.remove(entry.field);
+        } else {
+            playbook.insert(entry.field.to_owned(), Value::String(draft.to_owned()));
+        }
+    }
+    configuration.insert("playbook".to_owned(), Value::Object(playbook));
+    json!({ "projectId": project_id, "configuration": configuration })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(value: Value) -> Map<String, Value> {
+        value.as_object().cloned().unwrap()
+    }
+
+    fn drafts(configuration: &Map<String, Value>) -> Vec<String> {
+        ENTRIES.iter().map(|entry| text(configuration, entry.field)).collect()
+    }
+
+    fn set(drafts: &mut [String], field: &str, value: &str) {
+        let index = ENTRIES.iter().position(|entry| entry.field == field).unwrap();
+        drafts[index] = value.to_owned();
+    }
+
+    #[test]
+    fn entries_read_from_the_configuration() {
+        let configuration = config(json!({ "playbook": { "test": " pnpm test ", "runFake": 3 } }));
+        assert_eq!(text(&configuration, "test"), "pnpm test");
+        assert_eq!(text(&configuration, "runFake"), "");
+        assert_eq!(text(&config(json!({})), "test"), "");
+    }
+
+    #[test]
+    fn an_agents_mark_is_read_and_worded() {
+        let configuration = config(json!({ "playbook": {
+            "capture": "app --capture {out}",
+            "recorded": {
+                "capture": { "by": "agent", "runId": "run_7", "workstreamId": "ws_1", "at": "2026-11-19T10:00:00Z", "note": " No title bar. " },
+                "test": { "by": "operator", "runId": "x", "at": "y" }
+            }
+        } }));
+        let mark = recorded(&configuration, "capture").unwrap();
+        assert_eq!(mark.run_id, "run_7");
+        assert_eq!(
+            recorded_line(&mark, "2 hours ago"),
+            "Recorded by an agent (run_7) 2 hours ago. Its note: No title bar."
+        );
+        assert_eq!(recorded(&configuration, "test"), None);
+        assert_eq!(recorded(&configuration, "run"), None);
+        let bare = Recorded { run_id: "run_1".into(), at: String::new(), note: None };
+        assert_eq!(recorded_line(&bare, "just now"), "Recorded by an agent (run_1) just now.");
+    }
+
+    #[test]
+    fn unchanged_drafts_are_clean_and_an_edit_is_dirty() {
+        let configuration = config(json!({ "playbook": { "test": "pnpm test" } }));
+        let mut edited = drafts(&configuration);
+        assert!(!dirty(&configuration, &edited));
+        set(&mut edited, "test", "pnpm test ");
+        assert!(!dirty(&configuration, &edited), "whitespace is not a change");
+        set(&mut edited, "run", "pnpm dev");
+        assert!(dirty(&configuration, &edited));
+    }
+
+    #[test]
+    fn a_capture_without_its_output_is_a_problem() {
+        let mut edited = drafts(&config(json!({})));
+        assert_eq!(problem(&edited), None);
+        set(&mut edited, "capture", "screencapture shot.png");
+        assert!(problem(&edited).unwrap().contains("{out}"));
+        set(&mut edited, "capture", "app --capture {out}");
+        assert_eq!(problem(&edited), None);
+    }
+
+    #[test]
+    fn saving_replaces_the_entries_and_keeps_everything_else() {
+        let configuration = config(json!({
+            "harness": { "id": "claude" },
+            "playbook": { "test": "pnpm test", "build": "pnpm build", "recorded": { "test": { "by": "agent", "runId": "r", "at": "t" } } }
+        }));
+        let mut edited = drafts(&configuration);
+        set(&mut edited, "build", "");
+        set(&mut edited, "capture", " app --capture {out} ");
+        assert_eq!(
+            save_payload("proj_1", &configuration, &edited),
+            json!({ "projectId": "proj_1", "configuration": {
+                "harness": { "id": "claude" },
+                "playbook": {
+                    "test": "pnpm test",
+                    "recorded": { "test": { "by": "agent", "runId": "r", "at": "t" } },
+                    "capture": "app --capture {out}"
+                }
+            } })
+        );
+    }
+}

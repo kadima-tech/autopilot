@@ -244,6 +244,9 @@ pub struct Run {
     pub adapter: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub model: Option<String>,
+    /// The exact base commit this run fetched before the harness started.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub base_sha: Option<String>,
     /// `None` when the server does not send it; `Some(None)` is the ambient config.
     #[serde(deserialize_with = "de::present_opt_string")]
     pub profile_id: Option<Option<String>>,
@@ -297,6 +300,15 @@ pub struct RunUsage {
 }
 
 impl Run {
+    /// The base commit as the review header shows it; the full sha stays in the
+    /// Changes tab so the exact commit is always available.
+    pub fn base_label(&self) -> Option<String> {
+        self.base_sha
+            .as_deref()
+            .filter(|sha| !sha.is_empty())
+            .map(|sha| format!("base {}", sha.chars().take(12).collect::<String>()))
+    }
+
     /// The label a run card shows; a legacy run says billing was not recorded.
     pub fn billing_label(&self) -> String {
         match self.billing.as_ref() {
@@ -1561,6 +1573,50 @@ impl ApiClient {
         self.get_json(&path)
     }
 
+    /// A GET that skips the read cache and the shared flights: the answer is
+    /// only ever what the server said just now.
+    fn read_fresh<T: DeserializeOwned>(&self, path: &str) -> ApiResult<T> {
+        if self.cache_only {
+            return Err(ApiError::NotCached);
+        }
+        self.read(self.request_on(&self.agent, "GET", path).call())
+    }
+
+    /// The live CI of the repository a workstream works in, as its assigned
+    /// provider reports it now. Never served from the read cache: a stale
+    /// answer must not pass for a live one.
+    pub fn repository_ci(&self, workstream_id: &str) -> ApiResult<crate::ci::CiView> {
+        let path = format!("/api/workstreams/{}/ci", encode(workstream_id));
+        self.read_fresh(&path)
+    }
+
+    /// Save where the repository's CI lives (`None` goes back to the code host's own).
+    pub fn assign_ci_source(
+        &self,
+        workstream_id: &str,
+        source: Option<(&str, &str)>,
+    ) -> ApiResult<crate::ci::CiView> {
+        let body = match source {
+            Some((provider, target)) => serde_json::json!({ "provider": provider, "target": target }),
+            None => serde_json::json!({ "provider": null, "target": null }),
+        };
+        let value = self.send_json(
+            "PUT",
+            &format!("/api/workstreams/{}/ci-source", encode(workstream_id)),
+            body,
+        )?;
+        serde_json::from_value(value).map_err(|error| ApiError::Decode(error.to_string()))
+    }
+
+    /// One CI run's log.
+    pub fn ci_logs(&self, workstream_id: &str, run_id: &str) -> ApiResult<crate::ci::CiLogs> {
+        self.read_fresh(&format!(
+            "/api/workstreams/{}/ci/logs?runId={}",
+            encode(workstream_id),
+            encode(run_id)
+        ))
+    }
+
     pub fn workstream_diff(&self, id: &str) -> ApiResult<Diff> {
         self.get_json(&format!("/api/workstreams/{}/diff", encode(id)))
     }
@@ -1857,6 +1913,7 @@ impl ApiClient {
         credentials: &[RotatedCredential],
         broker_accounts: &[RotatedCredential],
         project_files: &[RotatedCredential],
+        access_grants: &[RotatedCredential],
     ) -> ApiResult<VaultView> {
         #[derive(Deserialize)]
         struct Body {
@@ -1870,6 +1927,7 @@ impl ApiClient {
                 "credentials": credentials,
                 "brokerAccounts": broker_accounts,
                 "projectFiles": project_files,
+                "accessGrants": access_grants,
             }),
         )
         .map(|body| body.vault)
@@ -2276,6 +2334,18 @@ pub(crate) fn encode(segment: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_run_names_the_base_commit_it_started_from() {
+        let run: Run = serde_json::from_value(json!({
+            "id": "run_1", "adapter": "scripted", "baseSha": "a".repeat(40)
+        }))
+        .expect("run");
+        assert_eq!(run.base_label().as_deref(), Some("base aaaaaaaaaaaa"));
+
+        let legacy: Run = serde_json::from_value(json!({ "id": "run_2", "adapter": "scripted" })).expect("run");
+        assert_eq!(legacy.base_label(), None, "a legacy run invents no base");
+    }
 
     #[test]
     fn a_diff_says_when_the_forge_returned_only_part_of_it() {

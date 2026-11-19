@@ -83,6 +83,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
         }
     }
     let config = &shared.config;
+    let active_runs = Some(shared.active.lock().unwrap_or_else(|p| p.into_inner()).keys().cloned().collect());
     WorkerToControl::Hello(Box::new(WorkerHello {
         runtime_id: config.runtime_id.clone(),
         token: config.token.clone(),
@@ -93,6 +94,8 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
         machine_id: shared.machine_id.clone(),
         public_key: Some(shared.identity.public_key.clone()),
         fingerprint: Some(shared.identity.fingerprint.clone()),
+        incarnation: Some(shared.incarnation.clone()),
+        active_runs,
         capabilities: WorkerCapabilities {
             adapters,
             models: vec![

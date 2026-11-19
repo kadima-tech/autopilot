@@ -10,6 +10,7 @@ import type { EventStore } from "./store";
 import type { PlanningService } from "./planning";
 import { ensurePmConversation } from "./pm-reports";
 import { SUPERVISOR_CHAT_IDS, SupervisorAgent } from "./supervisor-agent";
+import { once } from "./voice-fast";
 import { ChatError, type ChatHandler, type ChatSendInput, type ChatEngine } from "./chat/engine";
 
 type Row = Record<string, any>;
@@ -52,8 +53,12 @@ export class SupervisorService implements ChatHandler {
     return row?.payload.result ?? null;
   }
 
+  private projects() {
+    return this.db.rows<Row>(`select id,name,stage from projects order by sort_order,name,id`);
+  }
+
   async overview(): Promise<SupervisorOverview> {
-    const projects = await this.db.rows<Row>(`select id,name,stage from projects order by sort_order,name,id`);
+    const projects = await this.projects();
     const result: SupervisorProject[] = [];
     for (const project of projects) {
       const conversation = await this.db.one<Row>(
@@ -61,13 +66,18 @@ export class SupervisorService implements ChatHandler {
       // Reports are source events, not a second reporting store. Retain the latest
       // report per workstream and decision, so a newer unrelated success cannot
       // conceal an outstanding escalation.
+      // The report events are read once and matched to pm_reports by its key. Joined the other
+      // way, each report scanned every event of the PM conversation: seconds on a busy project.
       const rows = await this.db.rows<Row>(
-        `select distinct on (r.workstream_id, case when r.kind='needs_decision' then r.dedupe_key else '' end)
+        `with reported as materialized (
+           select e.seq,e.chat_id,e.payload,e.payload->>'dedupeKey' as dedupe_key from events e
+            where e.chat_surface='planning' and e.type='pm.report'
+              and e.chat_id in (select id from planning_conversations where project_id=$1))
+         select distinct on (r.workstream_id, case when r.kind='needs_decision' then r.dedupe_key else '' end)
            e.seq,e.chat_id,e.payload,w.status,
            exists(select 1 from attention_items a where a.workstream_id=w.id and a.dedupe_key=e.payload->>'attentionKey') as unresolved
-         from pm_reports r join workstreams w on w.id=r.workstream_id
-         join events e on e.chat_surface='planning' and e.chat_id=r.conversation_id
-           and e.type='pm.report' and e.payload->>'dedupeKey'=r.dedupe_key
+         from reported e join pm_reports r on r.dedupe_key=e.dedupe_key and r.conversation_id=e.chat_id
+         join workstreams w on w.id=r.workstream_id
          where r.project_id=$1 and w.project_id=$1 and not w.archived
          order by r.workstream_id, case when r.kind='needs_decision' then r.dedupe_key else '' end, e.seq desc`, [project.id]);
       const reports: SupervisorReport[] = rows.flatMap(row => {
@@ -148,12 +158,15 @@ export class SupervisorService implements ChatHandler {
   }
 
   async enqueue(ref: ChatRef, input: ChatSendInput) {
-    const overview = await this.overview();
+    const read = once(() => this.overview());
+    const voice = !input.supervisorTarget && ref.id === VOICE_CHAT_ID ? this.agent.voiceTurns : null;
+    const fast = voice ? await voice.answer(input, {
+      projects: (await this.projects()).map(p => ({ id: String(p.id), name: String(p.name) })), overview: read,
+    }) : null;
+    if (fast && "turnId" in fast) return fast;
+    const overview = await read();
     const projectIds = overview.projects.map(p => p.id);
     if (!input.supervisorTarget) {
-      const voice = ref.id === VOICE_CHAT_ID ? this.agent.voiceTurns : null;
-      const fast = voice ? await voice.answer(input, overview) : null;
-      if (fast && "turnId" in fast) return fast;
       const queued = await this.agent.enqueue(ref,input,overview,fast?.escalated);
       if (queued) return queued;
     }
@@ -190,6 +203,7 @@ export class SupervisorService implements ChatHandler {
       `select e.seq,e.turn_id,e.type,e.payload,e.created_at from events e
        where e.chat_surface='supervisor' and e.chat_id=$1 and ($2::bigint is null or e.seq<$2)
          and e.type = any($4::text[]) and coalesce(e.payload->>'final','true')<>'false'
+         and (e.type<>'agent.message' or coalesce(e.payload->>'text','')<>'')
          and not exists (select 1 from jsonb_array_elements_text(e.payload->'projectIds') as scoped(project_id)
            where not exists(select 1 from projects p where p.id=scoped.project_id))
        order by e.seq desc limit $3`, [ref.id, page.before ?? null, page.limit+1, ["user.message","agent.message",...INTENT_ACTIVITY_TYPES]]);

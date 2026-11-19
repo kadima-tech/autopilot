@@ -11,7 +11,9 @@ use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
 use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, Workstream};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::memory::WorkerMemoryContext;
-use autopilot_shared::task_snapshot::{Target, WorkstreamTaskSnapshot};
+use autopilot_shared::task_snapshot::{
+    ContextAbsent, RunContextSnapshot, SnapshotAttachment, Target, TaskSnapshot, WorkstreamTaskSnapshot,
+};
 use autopilot_plugin::{intents, Intent};
 use autopilot_ui::images::{self, thumbnail};
 use autopilot_ui::markdown;
@@ -19,7 +21,8 @@ use autopilot_shared::present::{self, parse_patch, ParsedDiff};
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, theme};
 use autopilot_ui::{
-    diff_row, mono, Banner, Button, ButtonVariant, EmptyNote, ImageViewer, Pill, Tabs,
+    code_block, diff_row, mono, Banner, Button, ButtonVariant, EmptyNote, ImageViewer, Pill, Tag,
+    Tabs,
 };
 use gpui::{
     div, prelude::*, px, uniform_list, AnyElement, App, ClickEvent, Context, Entity, FontWeight,
@@ -39,11 +42,13 @@ pub(super) enum DiffState {
     Failed(String),
 }
 
-/// The run-start ticket the Task tab shows.
+/// The run-start ticket and context the Run tab shows.
 pub(super) enum TaskState {
     Idle,
     Loading,
-    Loaded(WorkstreamTaskSnapshot),
+    // The snapshot carries the whole run context; boxing keeps the idle and
+    // failed states small.
+    Loaded(Box<WorkstreamTaskSnapshot>),
     Failed(String),
 }
 
@@ -327,7 +332,11 @@ impl EngineeringScreen {
             .when(ws.archived, |el| {
                 el.child(Pill::new("archived", "Archived"))
             })
-            .child(mono(ws.branch.clone()));
+            .child(mono(ws.branch.clone()))
+            .when_some(
+                ws.latest_run.as_ref().and_then(|run| run.base_label()),
+                |el, label| el.child(mono(label)),
+            );
         if let Some(session) = present::session_label(ws) {
             sub = sub.child(session);
         }
@@ -378,11 +387,10 @@ impl EngineeringScreen {
             .child(
                 div()
                     .flex()
-                    .items_start()
-                    .gap(px(12.))
+                    .flex_col()
+                    .gap(px(8.))
                     .child(
                         div()
-                            .flex_1()
                             .min_w_0()
                             .flex()
                             .flex_col()
@@ -453,7 +461,9 @@ impl EngineeringScreen {
         let id = ws.id.clone();
         div()
             .flex()
-            .flex_none()
+            .flex_wrap()
+            .w_full()
+            .justify_end()
             .gap(px(6.))
             .children(primary)
             .child(
@@ -464,6 +474,7 @@ impl EngineeringScreen {
                         this.run_command("archive", Command::archive(&id, !archived), cx)
                     })),
             )
+            .child(self.ci.update(cx, |ci, cx| ci.entry(cx)))
             .child(
                 Button::new("verify-open", "Verify")
                     .when(self.inspector_open, |button| button.accent())
@@ -604,14 +615,14 @@ impl EngineeringScreen {
                     return;
                 };
                 detail.task = match result {
-                    Ok(snapshot) => TaskState::Loaded(snapshot),
+                    Ok(snapshot) => TaskState::Loaded(Box::new(snapshot)),
                     Err(error) => TaskState::Failed(error.to_string()),
                 };
             },
         );
     }
 
-    /// Show the owning surface for a ticket; the Task tab never edits one.
+    /// Show the owning surface for a ticket; the Run tab never edits one.
     fn open_ticket(&self, id: &str, design: bool, project_id: &str) {
         let name = if design {
             intents::DESIGN_TASK_OPEN
@@ -631,38 +642,301 @@ impl EngineeringScreen {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let base = theme().base;
-        let body = screen::tab_body("workstream-task");
+        let mut body = screen::tab_body("workstream-task");
         let snapshot = match &detail.task {
             TaskState::Idle | TaskState::Loading => {
                 return body
-                    .child(EmptyNote::new("Loading the run's ticket…"))
+                    .child(EmptyNote::new("Loading what this run was given…"))
                     .into_any_element()
             }
             TaskState::Failed(error) => {
                 return body
                     .child(Banner::error(format!(
-                        "Could not load the run's ticket: {error}"
+                        "Could not load what this run was given: {error}"
                     )))
                     .into_any_element()
             }
-            TaskState::Loaded(snapshot) => snapshot,
-        };
-        let ticket = match snapshot.shown() {
-            Ok(ticket) => ticket,
-            Err(absent) => {
-                return body
-                    .child(EmptyNote::new(absent.message()))
-                    .into_any_element()
-            }
+            TaskState::Loaded(snapshot) => snapshot.as_ref(),
         };
         let project_id = ws.project_id.clone();
+        let context = snapshot.context_shown();
+        let ticket = snapshot.shown();
 
-        let notice = snapshot.outdated_notice().map(|message| {
+        let run = snapshot
+            .run_id
+            .clone()
+            .map(|id| format!("Run {id}"))
+            .unwrap_or_else(|| "Run".to_owned());
+        let run_line = match (&snapshot.run_status, context.as_ref().ok()) {
+            (Some(status), Some(context)) => format!(
+                "{run} · {status} · captured {}",
+                context.captured_at.chars().take(16).collect::<String>()
+            ),
+            (Some(status), None) => format!("{run} · {status}"),
+            (None, Some(context)) => format!(
+                "{run} · captured {}",
+                context.captured_at.chars().take(16).collect::<String>()
+            ),
+            (None, None) => run,
+        };
+        body = body.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(
+                    div()
+                        .text_size(px(16.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Run context"),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(color(base.faint))
+                        .child(run_line),
+                )
+                .child(hint(
+                    "What this run was given and what it could reach, recorded when it started. Read-only: the ticket, design, tools, credentials and access keep their own surfaces.",
+                )),
+        );
+
+        body = match context {
+            Ok(context) => {
+                let mut body = body;
+                body = body.children(self.render_context_prompt(context));
+                body = body.children(self.render_context_instructions(context, &project_id, cx));
+                body = body.child(self.render_ticket(snapshot, false, ticket, &project_id, cx));
+                body = body.child(self.render_context_design(context, ticket, &project_id, cx));
+                body = body.child(self.render_context_attachments(context, cx));
+                body = body.children(self.render_context_harness(context));
+                body = body.children(self.render_context_tools(context, &project_id, cx));
+                body = body.children(self.render_context_credentials(context, cx));
+                body = body.children(self.render_context_repository(context, &project_id, cx));
+                body = body.child(self.render_context_withheld(context));
+                body
+            }
+            Err(absent) => {
+                let banner = match absent {
+                    ContextAbsent::Missing => Banner::warning(absent.message()),
+                    ContextAbsent::NoRun | ContextAbsent::Pending => Banner::neutral(absent.message()),
+                };
+                body.child(banner).child(self.render_ticket(snapshot, true, ticket, &project_id, cx))
+            }
+        };
+
+        body.into_any_element()
+    }
+
+    /// The resolved task prompt and the parts the lease granted.
+    fn render_context_prompt(&self, context: &RunContextSnapshot) -> Vec<AnyElement> {
+        let base = theme().base;
+        let mut out = vec![section_head(
+            "Resolved prompt",
+            Some("The task objective the control plane handed the worker"),
+        )
+        .into_any_element()];
+        out.push(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(mono(format!("Risk · {}", context.prompt.risk)))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(color(base.faint))
+                        .child(format!("{} prompt parts", context.prompt.parts.len())),
+                )
+                .into_any_element(),
+        );
+        if context.prompt.objective.trim().is_empty() {
+            out.push(EmptyNote::new("This run had no prompt objective.").into_any_element());
+        } else {
+            out.push(code_well(
+                "run-context-prompt",
+                context.prompt.objective.clone(),
+                320.,
+            ));
+            out.push(
+                div()
+                    .text_size(px(11.))
+                    .text_color(color(theme().base.faint))
+                    .child(format!(
+                        "{} characters · scroll the prompt well for the full text",
+                        context.prompt.objective.chars().count()
+                    ))
+                    .into_any_element(),
+            );
+        }
+        if !context.prompt.parts.is_empty() {
+            out.push(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .children(context.prompt.parts.iter().map(|part| Tag::new(part.clone())))
+                    .into_any_element(),
+            );
+        }
+        if !context.prompt.plugin_instructions.is_empty() {
+            out.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(section_head("Agent instructions", None))
+                    .children(context.prompt.plugin_instructions.iter().map(|instruction| {
+                        div()
+                            .text_size(px(12.))
+                            .text_color(color(base.dim))
+                            .child(instruction.clone())
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if !context.prompt.plugin_tools.is_empty() {
+            out.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(section_head("Plugin tools", None))
+                    .children(context.prompt.plugin_tools.iter().map(|tool| {
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(6.))
+                            .child(mono(tool.id.clone()))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(color(base.dim))
+                                    .child(tool.usage.clone()),
+                            )
+                    }))
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+
+    fn render_context_instructions(
+        &self,
+        context: &RunContextSnapshot,
+        project_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let base = theme().base;
+        let mut out = vec![section_head(
+            "Project instructions",
+            Some("The project playbook this run received"),
+        )
+        .into_any_element()];
+        if context.project_instructions.entries.is_empty() {
+            out.push(
+                EmptyNote::new("No project instructions were recorded for this project.")
+                    .into_any_element(),
+            );
+        } else {
+            out.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .children(context.project_instructions.entries.iter().map(|entry| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.))
+                            .px(px(12.))
+                            .py(px(9.))
+                            .rounded(theme().radius())
+                            .bg(color(base.panel))
+                            .border_1()
+                            .border_color(color(base.line))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(entry.label.clone()),
+                            )
+                            .child(code_block(entry.value.clone()))
+                            .children(entry.note.clone().map(|note| {
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(color(base.amber))
+                                    .child(format!("Note: {note}"))
+                            }))
+                            .children(entry.recorded_by.clone().map(|run| {
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(color(base.faint))
+                                    .child(format!("Recorded by run {run}."))
+                            }))
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if context.project_instructions.record_offered {
+            out.push(
+                div()
+                    .text_size(px(12.))
+                    .text_color(color(base.dim))
+                    .child(if context.project_instructions.missing.is_empty() {
+                        "This run could correct a playbook entry that no longer works.".to_owned()
+                    } else {
+                        format!(
+                            "This run was told to record: {}.",
+                            context.project_instructions.missing.join(", ")
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
+        let project = project_id.to_owned();
+        out.push(
+            Button::new("run-project-instructions", "Edit in project settings").on_click(
+                cx.listener(move |this, _: &ClickEvent, _, _| {
+                    this.host.intent(
+                        Intent::new(intents::PROJECT_SETTINGS_OPEN).with("id", project.clone()),
+                    );
+                }),
+            )
+            .into_any_element(),
+        );
+        out
+    }
+
+    fn render_ticket(
+        &self,
+        snapshot: &WorkstreamTaskSnapshot,
+        show_attachments: bool,
+        ticket: Result<&TaskSnapshot, autopilot_shared::task_snapshot::Absent>,
+        project_id: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let base = theme().base;
+        let mut out = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(section_head("Ticket snapshot", Some("The ticket content this run received")));
+        let ticket = match ticket {
+            Ok(ticket) => ticket,
+            Err(absent) => {
+                return out.child(EmptyNote::new(absent.message())).into_any_element();
+            }
+        };
+        if let Some(message) = snapshot.outdated_notice() {
             let banner = Banner::warning(message);
-            match &snapshot.current {
+            out = out.child(match &snapshot.current {
                 Some(current) => {
-                    let (id, design, project) =
-                        (current.id.clone(), ticket.is_design(), project_id.clone());
+                    let (id, design, project) = (
+                        current.id.clone(),
+                        ticket.is_design(),
+                        project_id.to_owned(),
+                    );
                     banner.action(
                         Button::new("task-open-current", "Open current ticket").on_click(
                             cx.listener(move |this, _: &ClickEvent, _, _| {
@@ -672,42 +946,128 @@ impl EngineeringScreen {
                     )
                 }
                 None => banner,
-            }
-        });
-
+            });
+        }
+        out = out
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(ticket.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(color(base.faint))
+                            .child(format!(
+                                "As the run started · {}",
+                                ticket.captured_at.chars().take(16).collect::<String>()
+                            )),
+                    ),
+            )
+            .child(section_head("Description", None));
         let description = ticket.visible_description();
-        let description = if description.is_empty() {
-            div()
-                .child(EmptyNote::new("This ticket had no description."))
-                .into_any_element()
+        out = if description.is_empty() {
+            out.child(EmptyNote::new("This ticket had no description."))
         } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .children(markdown::render(&description, "task-description", &self.links))
-                .into_any_element()
+            out.child(div().flex().flex_col().gap(px(6.)).children(markdown::render(
+                &description,
+                "task-description",
+                &self.links,
+            )))
         };
-
         let relations = ticket.relations();
-        let relations = (!relations.is_empty()).then(|| {
-            let rows = relations.into_iter().enumerate().map(|(ix, relation)| {
-                let value = match relation.target {
-                    Some(target) => {
-                        let project = project_id.clone();
-                        Button::new(
-                            SharedString::from(format!("task-relation-{ix}")),
-                            relation.value,
+        if !relations.is_empty() {
+            out = out.child(section_head("Relations", None)).children(
+                relations
+                    .into_iter()
+                    .enumerate()
+                    .map(|(ix, relation)| {
+                        let value = match relation.target {
+                            Some(target) => {
+                                let project = project_id.to_owned();
+                                Button::new(
+                                    SharedString::from(format!("task-relation-{ix}")),
+                                    relation.value,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _, cx| match &target {
+                                        Target::Url(url) if url.starts_with("http") => cx.open_url(url),
+                                        Target::Url(_) => {}
+                                        Target::Task { id, design } => {
+                                            this.open_ticket(id, *design, &project)
+                                        }
+                                    },
+                                ))
+                                .into_any_element()
+                            }
+                            None => div().child(relation.value).into_any_element(),
+                        };
+                        fact(relation.label, value)
+                    }),
+            );
+        }
+        if show_attachments {
+            let images = ticket.images();
+            if !images.is_empty() {
+                let mut thumbs = Vec::with_capacity(images.len());
+                for (ix, image) in images.iter().enumerate() {
+                    let picture = images::attachment(&image.id, cx);
+                    let (all, weak) = (images.clone(), cx.entity().downgrade());
+                    thumbs.push(
+                        thumbnail(
+                            SharedString::from(format!("task-image-{ix}")),
+                            &picture,
+                            200.,
+                            140.,
+                            move |_: &ClickEvent, _, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.open_viewer(all.clone(), ix, cx)
+                                });
+                            },
                         )
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| match &target {
-                            Target::Url(url) if url.starts_with("http") => cx.open_url(url),
-                            Target::Url(_) => {}
-                            Target::Task { id, design } => this.open_ticket(id, *design, &project),
-                        }))
-                        .into_any_element()
-                    }
-                    None => div().child(relation.value).into_any_element(),
-                };
+                        .into_any_element(),
+                    );
+                }
+                out = out
+                    .child(section_head("Attachments", None))
+                    .child(div().flex().flex_wrap().gap(px(8.)).children(thumbs));
+            }
+        }
+        out.into_any_element()
+    }
+
+    fn render_context_design(
+        &self,
+        context: &RunContextSnapshot,
+        ticket: Result<&TaskSnapshot, autopilot_shared::task_snapshot::Absent>,
+        project_id: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut out = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(section_head("Pinned design", Some("The approved artifact this run received")));
+        let Some(design) = &context.design else {
+            return out
+                .child(EmptyNote::new("No approved design was pinned to this ticket."))
+                .into_any_element();
+        };
+        let link = ticket.ok().and_then(|ticket| {
+            ticket
+                .design_ticket
+                .as_ref()
+                .map(|link| link.id.clone())
+                .or_else(|| ticket.is_design().then(|| ticket.task_id.clone()))
+        });
+        out = out
+            .child(
                 div()
                     .flex()
                     .flex_wrap()
@@ -715,24 +1075,80 @@ impl EngineeringScreen {
                     .gap(px(8.))
                     .child(
                         div()
-                            .w(px(110.))
-                            .flex_none()
-                            .text_size(px(12.))
-                            .text_color(color(base.faint))
-                            .child(relation.label),
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(design.title.clone()),
                     )
-                    .child(value)
-            });
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(section_head("Relations", None))
-                .children(rows)
-        });
+                    .child(Tag::new(format!("v{}", design.version)))
+                    .child(Tag::new(design.format.clone()))
+                    .child(Tag::new(design.mode.clone())),
+            )
+            .child(fact("Artifact", mono(design.path.clone())))
+            .children(design.relative_path.clone().map(|relative| {
+                fact("In the worktree", mono(relative))
+            }));
+        if let Some(link_id) = link {
+            let project = project_id.to_owned();
+            out = out.child(
+                Button::new("run-open-design", "Open design")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                        this.open_ticket(&link_id, true, &project)
+                    })),
+            );
+        }
+        out = match &design.body {
+            None => out.child(Banner::warning(format!(
+                "The pinned artifact body could not be read when this snapshot was taken. The run received {}.",
+                design.path
+            ))),
+            Some(body) if design.format == "markdown" => out.child(
+                div()
+                    .id("run-context-design")
+                    .max_h(px(360.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .children(markdown::render(body, "run-design-body", &self.links)),
+            ),
+            Some(body) => out.child(code_well("run-context-design", body.clone(), 360.)),
+        };
+        if let Some(asset) = &design.asset {
+            out = out
+                .child(section_head("Chosen visual", None))
+                .child(fact("Asset", mono(asset.path.clone())));
+            out = match &asset.body {
+                Some(body) => out.child(code_well("run-context-design-asset", body.clone(), 220.)),
+                None => out.child(Banner::warning(format!(
+                    "The chosen visual could not be read when this snapshot was taken. The run received {}.",
+                    asset.path
+                ))),
+            };
+        }
+        out.into_any_element()
+    }
 
-        let images = ticket.images();
-        let attachments = (!images.is_empty()).then(|| {
+    fn render_context_attachments(
+        &self,
+        context: &RunContextSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let base = theme().base;
+        let mut out = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(section_head(
+                "Attachments",
+                Some("The images and files this run received"),
+            ));
+        if context.attachments.is_empty() {
+            return out
+                .child(EmptyNote::new("No attachments were given to this run."))
+                .into_any_element();
+        }
+        let images = context.images();
+        if !images.is_empty() {
             let mut thumbs = Vec::with_capacity(images.len());
             for (ix, image) in images.iter().enumerate() {
                 let picture = images::attachment(&image.id, cx);
@@ -750,41 +1166,494 @@ impl EngineeringScreen {
                     .into_any_element(),
                 );
             }
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(section_head("Attachments", None))
-                .child(div().flex().flex_wrap().gap(px(8.)).children(thumbs))
-        });
+            out = out.child(div().flex().flex_wrap().gap(px(8.)).children(thumbs));
+        }
+        out = out.children(context.attachments.iter().map(|attachment| {
+            if !attachment.is_readable() {
+                div()
+                    .text_size(px(12.))
+                    .text_color(color(base.amber))
+                    .child(format!(
+                        "{} · not readable · {}",
+                        attachment.name,
+                        attachment
+                            .reason
+                            .clone()
+                            .unwrap_or_else(|| "the stored bytes could not be read".to_owned())
+                    ))
+                    .into_any_element()
+            } else if attachment.mime_type.starts_with("image/") {
+                div().into_any_element()
+            } else {
+                non_image_row(attachment)
+            }
+        }));
+        out.into_any_element()
+    }
 
-        body.children(notice)
-            .child(
+    fn render_context_harness(&self, context: &RunContextSnapshot) -> Vec<AnyElement> {
+        let harness = &context.harness;
+        vec![
+            section_head("Harness and model", None).into_any_element(),
+            fact(
+                "Harness",
+                div()
+                    .child(format!(
+                        "{} · {}",
+                        harness.adapter,
+                        harness.model.clone().unwrap_or_else(|| "harness default".to_owned())
+                    ))
+                    .into_any_element(),
+            ),
+            fact(
+                "Profile",
+                div()
+                    .child(
+                        harness
+                            .profile_name
+                            .clone()
+                            .or_else(|| harness.profile_id.clone())
+                            .unwrap_or_else(|| "Ambient sign-in".to_owned()),
+                    )
+                    .into_any_element(),
+            ),
+            fact(
+                "Computer",
+                div()
+                    .child(
+                        harness
+                            .runtime_name
+                            .clone()
+                            .or_else(|| harness.runtime_id.clone())
+                            .unwrap_or_else(|| "not recorded".to_owned()),
+                    )
+                    .into_any_element(),
+            ),
+            fact(
+                "Session",
+                div()
+                    .child(if harness.resume_session {
+                        "Resumed from the previous run"
+                    } else {
+                        "Started a new session"
+                    })
+                    .into_any_element(),
+            ),
+            fact(
+                "Merge-conflict run",
+                div()
+                    .child(if harness.conflict_fix { "Yes" } else { "No" })
+                    .into_any_element(),
+            ),
+        ]
+    }
+
+    fn render_context_tools(
+        &self,
+        context: &RunContextSnapshot,
+        project_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let base = theme().base;
+        let mut out = vec![section_head(
+            "Tool grants",
+            Some(&format!(
+                "{} granted · {} withheld",
+                context.tools.granted.len(),
+                context.tools.withheld.len()
+            )),
+        )
+        .into_any_element()];
+        if context.tools.granted.is_empty() {
+            out.push(EmptyNote::new("No tools were advertised to this run.").into_any_element());
+        } else {
+            out.push(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
-                    .child(
+                    .gap(px(5.))
+                    .children(context.tools.granted.iter().map(|tool| {
+                        let mut row = fact(
+                            tool.name.clone(),
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(mono(tool.id.clone()))
+                                .child(Tag::new(tool.permission.clone()))
+                                .child(Tag::new(format!("v{}", tool.version)))
+                                .child(Tag::new(tool.scope.clone()))
+                                .into_any_element(),
+                        );
+                        if let Some(usage) = &tool.usage {
+                            row = div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(row)
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .text_color(color(base.faint))
+                                        .child(usage.clone()),
+                                )
+                                .into_any_element();
+                        }
+                        row
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if !context.tools.withheld.is_empty() {
+            out.push(section_head("Not granted", None).into_any_element());
+            out.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .children(context.tools.withheld.iter().map(|tool| {
                         div()
-                            .text_size(px(16.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(ticket.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(color(base.faint))
-                            .child(format!(
-                                "As the run started · {}",
-                                ticket.captured_at.chars().take(16).collect::<String>()
-                            )),
-                    ),
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .text_color(color(base.text))
+                                            .child(tool.name.clone()),
+                                    )
+                                    .child(mono(tool.id.clone())),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(color(base.amber))
+                                    .child(tool.reason.clone()),
+                            )
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let project = project_id.to_owned();
+        out.push(
+            Button::new("run-project-tools", "Manage tools in project settings").on_click(
+                cx.listener(move |this, _: &ClickEvent, _, _| {
+                    this.host.intent(
+                        Intent::new(intents::PROJECT_SETTINGS_OPEN).with("id", project.clone()),
+                    );
+                }),
             )
-            .child(section_head("Description", None))
-            .child(description)
-            .children(relations)
-            .children(attachments)
-            .into_any_element()
+            .into_any_element(),
+        );
+        out
+    }
+
+    fn render_context_credentials(
+        &self,
+        context: &RunContextSnapshot,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let base = theme().base;
+        let credentials = &context.credentials;
+        let mut out = vec![
+            section_head("Credentials and access", None).into_any_element(),
+            hint("Presence, scope and revocation only. No credential value is ever stored or shown.")
+                .into_any_element(),
+        ];
+        if let Some(billing) = &credentials.billing {
+            out.push(fact(
+                "Billing",
+                div()
+                    .child(format!("{} · {} ({})", billing.label, billing.mode, billing.source))
+                    .into_any_element(),
+            ));
+        } else {
+            out.push(fact(
+                "Billing",
+                div().child("No billing mode was recorded.").into_any_element(),
+            ));
+        }
+        out.push(match &credentials.harness {
+            Some(harness) if harness.present => fact(
+                "Harness credential",
+                div()
+                    .child(format!(
+                        "Present · {} · {}",
+                        harness.kind.clone().unwrap_or_else(|| "unknown kind".to_owned()),
+                        harness.env_var.clone().unwrap_or_else(|| "no environment variable".to_owned())
+                    ))
+                    .into_any_element(),
+            ),
+            Some(harness) => fact(
+                "Harness credential",
+                div()
+                    .child(format!(
+                        "None attached to profile {}",
+                        harness.profile_id.clone().unwrap_or_default()
+                    ))
+                    .into_any_element(),
+            ),
+            None => fact(
+                "Harness credential",
+                div().child("No control-plane credential was needed.").into_any_element(),
+            ),
+        });
+        out.push(match &credentials.broker {
+            Some(broker) if broker.present => fact(
+                "Broker",
+                div()
+                    .child(format!(
+                        "Subscription capability present · account {}",
+                        broker.account_id.clone().unwrap_or_else(|| "unknown".to_owned())
+                    ))
+                    .into_any_element(),
+            ),
+            _ => fact(
+                "Broker",
+                div().child("No broker capability was issued.").into_any_element(),
+            ),
+        });
+        if credentials.access.is_empty() {
+            out.push(
+                EmptyNote::new("No environment access grant was retained for this project.")
+                    .into_any_element(),
+            );
+        } else {
+            out.push(section_head("External access", None).into_any_element());
+            out.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .children(credentials.access.iter().map(|grant| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(grant.environment.clone()),
+                                    )
+                                    .child(Tag::new(grant.state_label.clone())),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(color(base.dim))
+                                    .child(format!(
+                                        "{} · identity {} · scope {}",
+                                        grant.kind, grant.identity, grant.scope
+                                    )),
+                            )
+                            .children(grant.revoked_at.clone().map(|at| {
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(color(base.amber))
+                                    .child(format!("Revoked {}", at.chars().take(10).collect::<String>()))
+                            }))
+                            .children(grant.last_used_at.clone().map(|at| {
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(color(base.faint))
+                                    .child(format!("Last used {}", at.chars().take(16).collect::<String>()))
+                            }))
+                    }))
+                    .into_any_element(),
+            );
+        }
+        out.push(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .child(
+                    Button::new("run-external-access", "Open external access").on_click(
+                        cx.listener(|this, _: &ClickEvent, _, _| {
+                            this.host.intent(
+                                Intent::new(intents::SETTINGS_SECTION_OPEN)
+                                    .with("section", "external-access"),
+                            );
+                        }),
+                    ),
+                )
+                .child(
+                    Button::new("run-open-accounts", "Open accounts").on_click(
+                        cx.listener(|this, _: &ClickEvent, _, _| {
+                            this.host.intent(
+                                Intent::new(intents::SETTINGS_SECTION_OPEN).with("section", "accounts"),
+                            );
+                        }),
+                    ),
+                )
+                .into_any_element(),
+        );
+        out
+    }
+
+    fn render_context_repository(
+        &self,
+        context: &RunContextSnapshot,
+        project_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let base = theme().base;
+        let repository = &context.repository;
+        let mut out = vec![section_head(
+            "Repository and forge",
+            Some("What this run could read, write and open"),
+        )
+        .into_any_element()];
+        if repository.id.is_none() {
+            out.push(
+                EmptyNote::new("No repository was linked to this workstream; the run had no repository or forge access.")
+                    .into_any_element(),
+            );
+        } else {
+            out.push(fact(
+                "Repository",
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(format!(
+                        "{} · {}",
+                        repository.name.clone().unwrap_or_else(|| "unnamed".to_owned()),
+                        repository.provider_label.clone().unwrap_or_else(|| "local".to_owned())
+                    ))
+                    .children(repository.remote.clone().map(mono))
+                    .into_any_element(),
+            ));
+            out.push(fact(
+                "Branch",
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .child(mono(repository.branch.clone()))
+                    .child(mono(format!("from {}", repository.base_branch)))
+                    .into_any_element(),
+            ));
+            out.push(fact(
+                "Base commit",
+                div()
+                    .child(
+                        repository
+                            .base_sha
+                            .clone()
+                            .unwrap_or_else(|| "not recorded".to_owned()),
+                    )
+                    .into_any_element(),
+            ));
+            out.push(fact(
+                "Workspace",
+                div().child(repository.mode.clone()).into_any_element(),
+            ));
+            out.push(fact(
+                "Push",
+                div()
+                    .child(match (
+                        repository.mode.as_str(),
+                        repository.push_branch.as_deref(),
+                        repository.push,
+                    ) {
+                        ("shared", Some(branch), _) => format!(
+                            "Shared worktree; the platform commits and pushes {branch}"
+                        ),
+                        (_, Some(branch), true) => format!("Can push {branch}"),
+                        _ => "No push access".to_owned(),
+                    })
+                    .into_any_element(),
+            ));
+            out.push(fact(
+                "Change request",
+                div()
+                    .child(if repository.open_change_request {
+                        "The run could open one"
+                    } else {
+                        "Not granted to this run"
+                    })
+                    .into_any_element(),
+            ));
+            out.push(fact(
+                "Forge credential",
+                div()
+                    .text_color(color(if repository.forge_credential {
+                        base.dim
+                    } else {
+                        base.amber
+                    }))
+                    .child(if repository.forge_credential {
+                        "Present"
+                    } else {
+                        "None available"
+                    })
+                    .into_any_element(),
+            ));
+        }
+        let project = project_id.to_owned();
+        out.push(
+            Button::new("run-project-settings", "Open project settings").on_click(cx.listener(
+                move |this, _: &ClickEvent, _, _| {
+                    this.host.intent(
+                        Intent::new(intents::PROJECT_SETTINGS_OPEN).with("id", project.clone()),
+                    );
+                },
+            ))
+            .into_any_element(),
+        );
+        out
+    }
+
+    fn render_context_withheld(&self, context: &RunContextSnapshot) -> AnyElement {
+        let base = theme().base;
+        let withheld = context.withheld();
+        let mut out = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(section_head(
+                "What was withheld",
+                Some("Every absence and its reason; nothing is silently omitted"),
+            ));
+        if withheld.is_empty() {
+            return out
+                .child(EmptyNote::new("Nothing was withheld for this run."))
+                .into_any_element();
+        }
+        out = out.children(withheld.iter().map(|row| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(color(base.text))
+                        .child(row.item.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(color(base.amber))
+                        .child(row.reason.clone()),
+                )
+        }));
+        out.into_any_element()
     }
 
     pub(super) fn open_viewer(
@@ -1004,4 +1873,61 @@ impl EngineeringScreen {
             .child(body)
             .into_any_element()
     }
+
+}
+
+/// One label/value fact row in the shipped detail layout.
+fn fact(label: impl Into<SharedString>, value: impl IntoElement) -> AnyElement {
+    let base = theme().base;
+    div()
+        .flex()
+        .flex_wrap()
+        .items_start()
+        .gap(px(8.))
+        .child(
+            div()
+                .w(px(140.))
+                .flex_none()
+                .text_size(px(12.))
+                .text_color(color(base.faint))
+                .child(label.into()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(12.5))
+                .text_color(color(base.text))
+                .child(value),
+        )
+        .into_any_element()
+}
+
+/// A bounded, scrollable well of exact text (a prompt, an artifact).
+fn code_well(id: &'static str, text: String, max_h: f32) -> AnyElement {
+    div()
+        .id(id)
+        .flex_none()
+        .max_h(px(max_h))
+        .overflow_y_scroll()
+        .child(code_block(text))
+        .into_any_element()
+}
+
+/// A non-image attachment's name and size, so it is not silently omitted.
+fn non_image_row(attachment: &SnapshotAttachment) -> AnyElement {
+    let base = theme().base;
+    let size = if attachment.size >= 1024 {
+        format!("{:.1} KB", attachment.size as f64 / 1024.0)
+    } else {
+        format!("{} B", attachment.size)
+    };
+    div()
+        .text_size(px(12.))
+        .text_color(color(base.dim))
+        .child(format!(
+            "{} · {} · {}",
+            attachment.name, attachment.mime_type, size
+        ))
+        .into_any_element()
 }

@@ -9,7 +9,8 @@ import { newId } from "./ids";
 import type { EventStore } from "./store";
 import { loadHarnessFallbackOrder } from "./app-settings";
 import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/harness-resolver";
-import { configuredAccounts } from "./accounts";
+import { configuredAccounts, rejectedAccounts, usableAccount, withoutRejected, type HarnessAccounts } from "./accounts";
+import { spokenTurnFailure, voiceRoute, type VoicePortfolio } from "./voice-fast";
 import { profilePayload } from "./harness-profiles";
 import { credentialUnavailableReason, leaseCredentialFor } from "./harness-credentials";
 import { billChatTurn } from "./credential-broker";
@@ -36,7 +37,7 @@ export interface VoiceTurns {
   /** What a voice turn's agent is given: the instruction, then the message, what it is about and the conversation. */
   objective(turn: Row, transcript: Row[], overview: SupervisorOverview): Promise<string>;
   /** Answer a message without the agent when a fast tier can; otherwise the turn data for the agent's turn. */
-  answer(input: ChatSendInput, overview: SupervisorOverview): Promise<{ turnId: string } | { escalated: Record<string, unknown> }>;
+  answer(input: ChatSendInput, portfolio: VoicePortfolio): Promise<{ turnId: string } | { escalated: Record<string, unknown> }>;
   /** The overview read for a turn's message, kept for its lease and tool calls. */
   queued(turnId: string, overview: SupervisorOverview): void;
   overview(turnId: string): Promise<SupervisorOverview>;
@@ -63,19 +64,27 @@ export class SupervisorAgent implements TurnSource {
     if (voice && !this.voice) return null;
     const runtimes = await this.db.rows<Row>(`select name,capabilities from runtimes where status='online' and capabilities->>'supervisorChat'='true'
       and (not $1::boolean or capabilities->>'voiceChat'='true') order by last_seen desc`,[voice]);
-    const resolved = resolveHarness(withFallbackOrder(HARNESS_SPECS.planning, await loadHarnessFallbackOrder(this.db)),
-      projectHarnessPolicy(await effectiveConfiguration(this.db, {})), {}, harnessAvailability(runtimes, await configuredAccounts(this.db)));
+    const spec = withFallbackOrder(HARNESS_SPECS.planning, await loadHarnessFallbackOrder(this.db));
+    const policy = projectHarnessPolicy(await effectiveConfiguration(this.db, {}));
+    const accounts = await configuredAccounts(this.db);
+    const resolve = (usable: HarnessAccounts) => resolveHarness(spec, policy, {}, harnessAvailability(runtimes, usable));
+    // A harness whose every account was refused is passed over while another harness can take the turn.
+    let resolved = resolve(withoutRejected(accounts, await rejectedAccounts(this.db)));
+    if ("error" in resolved) resolved = resolve(accounts);
     // Still offer sourced reporting without an online agent. Never pretend the
     // fallback is an AI response, and never send a role to a worker that predates it.
     if ("error" in resolved) return null;
     const turnId = newId("sturn");
     const projectIds = overview.projects.map(p=>p.id);
+    const { adapter, model } = resolved;
     const events = await this.db.tx(async db => {
       const inserted = await db.one(`insert into chat_turns(id,surface,chat_id,request_key,adapter,model,data)
         values($1,'supervisor',$2,$3,$4,$5,$6::jsonb) on conflict do nothing returning id`,
-        [turnId,ref.id,input.requestKey,resolved.adapter,resolved.model??"",JSON.stringify({projectIds,...(input.voice?{voice:input.voice}:{}),...turnData})]);
+        [turnId,ref.id,input.requestKey,adapter,model??"",JSON.stringify({projectIds,...(input.voice?{voice:input.voice}:{}),...turnData})]);
       if (!inserted) throw new ChatError(supervisorBusyMessage(voice),409);
       return [await this.store.appendChat(ref,turnId,"user.message",{text:input.text,projectIds,...(input.voice?{origin:input.voice.origin}:{})},{db}),
+        // Sent before the agent starts, so the app can say why this message is taking the slow path.
+        ...(voice ? [await this.store.appendChat(ref,turnId,"voice.route",{tier:2,...voiceRoute(turnData),projectIds},{db})] : []),
         await this.store.appendChat(ref,turnId,"turn.status",{status:"queued",projectIds},{db})];
     });
     this.store.publishChat(events);
@@ -93,9 +102,10 @@ export class SupervisorAgent implements TurnSource {
       // is leased so it follows the accounts as they are now.
       const projectConfiguration = await effectiveConfiguration(this.db, {});
       const policy = projectHarnessPolicy(projectConfiguration);
+      const accounts = await configuredAccounts(this.db);
       const account = await checkHarnessAccess(HARNESS_SPECS.planning, policy,
-        { adapter: turn.adapter, profileId: projectHarnessAccount(policy, turn.adapter) },
-        id => profilePayload(this.db, id), await configuredAccounts(this.db));
+        { adapter: turn.adapter, profileId: usableAccount(projectHarnessAccount(policy, turn.adapter), accounts.get(turn.adapter) ?? [], await rejectedAccounts(this.db)) },
+        id => profilePayload(this.db, id), accounts);
       if ("error" in account) { await this.finish(turn.id,"failed","",account.error); continue; }
       const { profile, profileId } = account;
       // A runtime that cannot open the credential leaves the turn for one that can.
@@ -112,6 +122,7 @@ export class SupervisorAgent implements TurnSource {
       if (!claimed) continue;
       this.active.set(turn.id,runtimeId);
       try {
+        await this.db.rows(`update chat_turns set profile_id=$2 where id=$1`,[turn.id,profileId]);
         const billed = await billChatTurn(this.db, { turnId: turn.id, leaseId, adapter: turn.adapter, profileId,
           profileSettings: profile?.settings, projectConfiguration });
         if (!billed.ok) throw new Error(billed.error);
@@ -175,13 +186,15 @@ export class SupervisorAgent implements TurnSource {
     this.voice?.ended(id);
     if (!turn) return;
     let via: VoiceVia | null = null;
-    if (turn.chat_id === VOICE_CHAT_ID && status === "completed") {
+    if (turn.chat_id === VOICE_CHAT_ID && status !== "cancelled") {
       const agent = Date.parse(toIso(turn.finished_at)!) - Date.parse(toIso(turn.created_at)!);
-      via = { tier: 2, ms: Math.max(0, Math.round(Number(turn.data?.timings?.fast ?? 0) + agent)) };
+      via = { tier: 2, ms: Math.max(0, Math.round(Number(turn.data?.timings?.fast ?? 0) + agent)), ...voiceRoute(turn.data) };
       await this.db.rows(`update chat_turns set data=jsonb_set(data,'{timings}',coalesce(data->'timings','{}'::jsonb)||$2::jsonb) where id=$1`,
         [id, JSON.stringify({ agent, total: via.ms })]);
     }
-    if (summary && status === "completed") await this.event(id,"agent.message",{text:summary,final:true,...(via?{via}:{})});
+    // A failed voice turn whose cause the user can act on says so itself, in place of the app's generic line.
+    const said = status === "completed" ? summary : status === "failed" && via ? spokenTurnFailure(String(turn.adapter), error) : null;
+    if (said) await this.event(id,"agent.message",{text:said,final:true,...(via?{via}:{})});
     await this.event(id,"turn.status",{status,error:error??null});
   }
   async cancel(id: string) {

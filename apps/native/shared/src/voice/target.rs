@@ -2,7 +2,7 @@
 //! (`VoiceMessage` in the server contract) and the chat's events as they
 //! arrive on the stream.
 
-use autopilot_contracts::voice::{VoiceMessage, VoiceOrigin, VoiceTarget, VoiceVia, VoiceView};
+use autopilot_contracts::voice::{VoiceMessage, VoiceOrigin, VoiceRoute, VoiceTarget, VoiceVia, VoiceView};
 use serde_json::Value;
 
 /// The body of `POST /api/voice/messages`. `view` is what the app is showing,
@@ -25,7 +25,7 @@ pub fn message_body(
 }
 
 /// One event of the voice chat, as far as voice mode acts on it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum VoiceEvent {
     /// `agent.message` with `final: true`: the text to speak, and which tier
     /// answered when the server says.
@@ -35,6 +35,9 @@ pub enum VoiceEvent {
     Focus(VoiceTarget),
     /// `turn.status` saying the turn ended badly.
     TurnFailed(String),
+    /// `voice.route`: the command went to the agent, and why. It arrives
+    /// before the agent starts.
+    Route(VoiceRoute),
 }
 
 impl VoiceEvent {
@@ -57,6 +60,7 @@ impl VoiceEvent {
             "ui.focus" => serde_json::from_value(payload.get("target")?.clone())
                 .ok()
                 .map(Self::Focus),
+            "voice.route" => serde_json::from_value(payload.clone()).ok().map(Self::Route),
             "turn.status" => {
                 let status = payload.get("status")?.as_str()?;
                 matches!(status, "failed" | "error" | "stopped" | "cancelled" | "canceled").then(|| {
@@ -161,9 +165,19 @@ mod tests {
             VoiceEvent::read(&fast),
             Some(VoiceEvent::Reply {
                 text: "Done.".into(),
-                via: Some(VoiceVia { tier: 1, ms: 412 })
+                via: Some(VoiceVia {
+                    tier: 1,
+                    ms: 412,
+                    ..VoiceVia::default()
+                })
             })
         );
+        let slow = json!({ "type": "agent.message", "payload": { "text": "Done.", "final": true,
+            "via": { "tier": 2, "ms": 9000, "reason": "low_confidence", "confidence": 0.42, "threshold": 0.6 } } });
+        let Some(VoiceEvent::Reply { via: Some(via), .. }) = VoiceEvent::read(&slow) else {
+            panic!("expected a reply with its route");
+        };
+        assert_eq!(via.route().map(|route| (route.reason, route.confidence)), Some(("low_confidence".into(), Some(0.42))));
         let odd = json!({ "type": "agent.message", "payload": { "text": "Done.", "final": true, "via": "soon" } });
         assert!(matches!(VoiceEvent::read(&odd), Some(VoiceEvent::Reply { via: None, .. })));
     }
@@ -186,7 +200,25 @@ mod tests {
                 "The agent stopped without a reply: no harness".into()
             ))
         );
+        let route = json!({ "type": "voice.route", "payload": { "tier": 2, "reason": "jev_failed:timeout", "projectIds": ["proj_1"] } });
+        assert_eq!(
+            VoiceEvent::read(&route),
+            Some(VoiceEvent::Route(VoiceRoute {
+                reason: "jev_failed:timeout".into(),
+                ..VoiceRoute::default()
+            }))
+        );
+        let view = json!({ "type": "ui.focus", "payload": { "target": { "kind": "view", "screen": "planning", "tab": "board" }, "reason": "x" } });
+        let Some(VoiceEvent::Focus(target)) = VoiceEvent::read(&view) else {
+            panic!("expected a focus");
+        };
+        assert_eq!(
+            (target.kind, target.screen.as_deref(), target.tab.as_deref()),
+            (VoiceTargetKind::View, Some("planning"), Some("board"))
+        );
+
         for quiet in [
+            json!({ "type": "voice.route", "payload": { "tier": 2 } }),
             json!({ "type": "turn.status", "payload": { "status": "running" } }),
             json!({ "type": "user.message", "payload": { "text": "hi" } }),
             json!({ "type": "ui.focus", "payload": {} }),

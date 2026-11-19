@@ -11,6 +11,7 @@ mod board;
 mod conversations;
 mod header;
 mod memory;
+mod note;
 mod plugin;
 mod refinement;
 mod tabs;
@@ -33,7 +34,7 @@ use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::memory::{MemoryDetail, MemorySearchResponse, WorkerMemoryContext};
 use autopilot_shared::planning::{
     open_decisions, PlanningConversation, PlanningDetail, PlanningOverview, PlanningTab,
-    ProjectNote, AUTONOMY, AUTONOMY_HINT,
+    ProjectNote, ProjectNoteBody, AUTONOMY, AUTONOMY_HINT,
 };
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::markdown::LinkHandler;
@@ -108,6 +109,12 @@ pub struct PlanningScreen {
     history: Loaded<PlanningDetail>,
     history_before: Option<i64>,
     notes: Loaded<Vec<ProjectNote>>,
+    /// The note opened in full, keyed by its id, and its editable fields.
+    note_open: Loaded<ProjectNoteBody>,
+    note_title: Entity<TextInput>,
+    note_body: Entity<TextInput>,
+    note_busy: bool,
+    note_error: Option<String>,
     memory: Loaded<MemorySearchResponse>,
     memory_query: Entity<TextInput>,
     memory_status: usize,
@@ -166,6 +173,8 @@ impl PlanningScreen {
             })
             .detach();
         }
+        let note_title = cx.new(|cx| TextInput::new("Title", cx));
+        let note_body = cx.new(|cx| TextInput::new("Write the note…", cx).multiline(30));
         let memory_query = cx.new(|cx| TextInput::new("Search project memory…", cx));
         let memory_correction =
             cx.new(|cx| TextInput::new("Correct the statement…", cx).multiline(4));
@@ -210,6 +219,11 @@ impl PlanningScreen {
             history: Loaded::default(),
             history_before: None,
             notes: Loaded::default(),
+            note_open: Loaded::default(),
+            note_title,
+            note_body,
+            note_busy: false,
+            note_error: None,
             memory: Loaded::default(),
             memory_query,
             memory_status: 0,
@@ -295,6 +309,7 @@ impl PlanningScreen {
             self.write_error = None;
             self.history = Loaded::default();
             self.notes = Loaded::default();
+            self.note_open = Loaded::default();
             self.memory = Loaded::default();
             self.memory_detail = Loaded::default();
             self.memory_contexts.clear();

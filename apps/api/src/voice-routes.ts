@@ -10,6 +10,7 @@ import { sendDeliveryFailure } from "./supervisor-routes";
  */
 export function registerVoiceRoutes(app: FastifyInstance, voice: VoiceService) {
   app.post("/api/voice/stop", () => voice.stop());
+  app.get<{ Querystring: { limit?: string } }>("/api/voice/turns", (req) => voice.turns(req.query.limit));
   app.post("/api/voice/messages", async (req, reply) => {
     try {
       return await voice.message(req.body);

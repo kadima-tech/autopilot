@@ -24,6 +24,7 @@ import type { Db } from "../db";
 import { attachmentPayloads } from "./attachments";
 import { newId } from "./ids";
 import { projectPlaybook } from "./project-playbook";
+import { pngProblem } from "./png-evidence";
 
 type Row = Record<string, any>;
 
@@ -290,9 +291,7 @@ function screenUrl(runtimeUrl: string, route: string): string {
 }
 
 function pngSizeError(buffer: Buffer): string | null {
-  if (buffer.length < 24) return "the screenshot was empty";
-  if (buffer.toString("ascii", 1, 4) !== "PNG") return "the capture was not a PNG";
-  return null;
+  return pngProblem(buffer);
 }
 
 async function insertGroundingAttachment(

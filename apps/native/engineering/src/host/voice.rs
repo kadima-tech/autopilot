@@ -5,6 +5,8 @@ use super::AppWindow;
 use crate::voice::{ServiceEvent, VoiceService};
 use autopilot_plugin::{intents, Intent};
 use autopilot_shared::present::ProjectScope;
+use autopilot_shared::attention;
+use autopilot_shared::voice::command::{self, Scene, SceneProject, SceneTicket, SceneWaiting};
 use autopilot_shared::voice::{view, TargetKind, VoiceTarget, VoiceView};
 use gpui::{Context, Entity, Window};
 use serde_json::Value;
@@ -24,6 +26,12 @@ pub(super) enum Step {
     Preferences,
     /// Settings on one section, by its layout id.
     SettingsSection(String),
+    /// One of the layout's views by its id, on one of its tabs when named.
+    View {
+        screen: String,
+        tab: Option<String>,
+        project: Option<String>,
+    },
 }
 
 /// Where a target goes. Every intent carries the whole target as its
@@ -81,6 +89,11 @@ pub(super) fn step(target: &VoiceTarget) -> Option<Step> {
         }
         TargetKind::HeadOfProduct => Step::Intent(intent(intents::SUPERVISOR_OPEN)),
         TargetKind::SettingsSection => Step::SettingsSection(target.section.clone()?),
+        TargetKind::View => Step::View {
+            screen: target.screen.clone()?,
+            tab: target.tab.clone(),
+            project: target.project_id.clone(),
+        },
     })
 }
 
@@ -109,7 +122,38 @@ impl AppWindow {
             }
             Some(Step::Preferences) => self.open_preferences(window, cx),
             Some(Step::SettingsSection(section)) => self.open_settings_section(&section, window, cx),
+            Some(Step::View {
+                screen,
+                tab,
+                project,
+            }) => {
+                if let Some(project) = project {
+                    self.set_scope(ProjectScope::Project(project), cx);
+                }
+                self.show_screen(&screen, tab.as_deref(), window, cx);
+            }
             None => {}
+        }
+    }
+
+    /// Show a view by its layout id and, when one is named, the tab of it
+    /// with that id. Settings' tabs are its sections.
+    fn show_screen(&mut self, screen: &str, tab: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let preferences = self
+            .app(cx)
+            .config
+            .resolved
+            .preferences_view()
+            .is_some_and(|view| view.id == screen);
+        match tab {
+            Some(section) if preferences => self.open_settings_section(section, window, cx),
+            _ => {
+                self.show_view(screen, window, cx);
+                if let (Some(tab), Some(open)) = (tab, self.views.get(screen)) {
+                    open.view
+                        .handle(&Intent::new(intents::TAB_SHOW).with("tab", tab), window, cx);
+                }
+            }
         }
     }
 
@@ -118,9 +162,9 @@ impl AppWindow {
     pub(super) fn sync_voice(&mut self, cx: &mut Context<Self>) {
         let snapshot = self.voice.read(cx).snapshot().clone();
         let settings_changed = snapshot.settings != self.saved.voice;
-        // Every command is preceded by a change of state (the wake phrase, or a reply ending), so this is current when one is sent.
-        let view = self.voice_view(cx);
-        self.voice.update(cx, |voice, _| voice.set_view(view));
+        // Every command is preceded by a change of state (the wake phrase, or a reply ending), so this is current when one is heard.
+        let scene = self.voice_scene(cx);
+        self.voice.update(cx, |voice, _| voice.set_scene(scene));
         self.workspace.update(cx, |app, cx| {
             if app.voice != snapshot {
                 app.voice = snapshot;
@@ -135,6 +179,54 @@ impl AppWindow {
 
     pub(crate) fn toggle_voice(&mut self, cx: &mut Context<Self>) {
         self.voice.update(cx, |voice, cx| voice.toggle(cx));
+    }
+
+    /// What a spoken command is answered from without asking the control plane.
+    fn voice_scene(&self, cx: &Context<Self>) -> Scene {
+        let app = self.app(cx);
+        let project_name = |id: &str| app.project(id).map(|project| project.name.clone()).unwrap_or_default();
+        let tasks = self.tasks.borrow();
+        Scene {
+            view: Some(self.voice_view(cx)),
+            projects: app
+                .projects
+                .iter()
+                .map(|project| SceneProject { id: project.id.clone(), name: project.name.clone() })
+                .collect(),
+            screens: command::screens(&app.config),
+            tickets: tasks
+                .all()
+                .filter(|task| !task.ignored)
+                .filter_map(|task| {
+                    let identifier = task.identifier.as_deref().map(str::trim).filter(|identifier| !identifier.is_empty())?;
+                    Some(SceneTicket {
+                        id: task.id.clone(),
+                        project_id: task.project_id.clone(),
+                        identifier: identifier.to_owned(),
+                        title: task.title.clone(),
+                        status: task.status.clone(),
+                    })
+                })
+                .collect(),
+            waiting: app.loaded.then(|| {
+                attention::collect(&app.workstreams)
+                    .into_iter()
+                    .map(|record| SceneWaiting {
+                        project_name: app
+                            .workstreams
+                            .iter()
+                            .find(|workstream| workstream.id == record.workstream_id)
+                            .map(|workstream| project_name(&workstream.project_id))
+                            .unwrap_or_default(),
+                        workstream_title: record.workstream_title,
+                        kind: record.kind,
+                        detail: if record.detail.is_empty() { record.title } else { record.detail },
+                        created_at: record.created_at,
+                    })
+                    .collect()
+            }),
+            last_reply_asked: false,
+        }
     }
 
     /// What the window shows now, as each voice command reports it.
@@ -179,6 +271,8 @@ mod tests {
             action_id: Some("act_1".into()),
             approval_id: Some("apr_1".into()),
             section: Some("voice".into()),
+            screen: Some("planning".into()),
+            tab: Some("board".into()),
         }
     }
 
@@ -223,9 +317,45 @@ mod tests {
             );
         }
         assert_eq!(
-            count + 2,
+            count + 3,
             TargetKind::ALL.len(),
-            "a task and a settings section are the kinds that are not an intent"
+            "a task, a settings section and a view are the kinds that are not an intent"
+        );
+    }
+
+    #[test]
+    fn a_view_is_shown_by_its_layout_id_on_the_tab_named() {
+        assert_eq!(
+            step(&target(TargetKind::View)),
+            Some(Step::View {
+                screen: "planning".into(),
+                tab: Some("board".into()),
+                project: Some("proj_1".into()),
+            })
+        );
+        let bare = VoiceTarget {
+            screen: Some("engineering".into()),
+            ..VoiceTarget::of(TargetKind::View)
+        };
+        assert_eq!(
+            step(&bare),
+            Some(Step::View {
+                screen: "engineering".into(),
+                tab: None,
+                project: None,
+            })
+        );
+        let wire = json!({ "type": "ui.focus", "payload": { "target": { "kind": "view", "screen": "design" }, "reason": "The Design view" } });
+        let Some(autopilot_shared::voice::VoiceEvent::Focus(read)) = autopilot_shared::voice::VoiceEvent::read(&wire) else {
+            panic!("expected a focus");
+        };
+        assert_eq!(
+            step(&read),
+            Some(Step::View {
+                screen: "design".into(),
+                tab: None,
+                project: None,
+            })
         );
     }
 
@@ -284,6 +414,7 @@ mod tests {
             TargetKind::Design,
             TargetKind::Notes,
             TargetKind::SettingsSection,
+            TargetKind::View,
         ] {
             assert_eq!(step(&VoiceTarget::of(kind)), None, "{kind:?}");
         }

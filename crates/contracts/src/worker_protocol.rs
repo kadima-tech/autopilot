@@ -138,6 +138,10 @@ pub struct LeaseGitForge {
     pub url: String,
     /// The forge credential sealed to the runtime's public key; null without one.
     pub access: Option<SealedBoxEnvelope>,
+    /// Where the worker asks, with its run token, for the credential as it is
+    /// now; absent on a control plane that cannot renew one.
+    #[contract(optional)]
+    pub refresh_url: Option<String>,
 }
 
 /// Run-scoped tool endpoints as v1 leases carry them.

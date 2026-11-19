@@ -107,6 +107,34 @@ pub struct ProjectTaskStarted {
     pub message: String,
 }
 
+/// The engineering agent recorded the result of discovery on the ticket.
+/// `message` is the conversation's account of it.
+#[contract]
+pub struct DiscoveryRecorded {
+    #[contract(id)]
+    pub project_task_id: String,
+    pub status: String,
+    #[contract(default)]
+    pub message: String,
+}
+
+/// What a human decided on an open discovery.
+#[contract]
+pub enum DiscoveryDecisionKind {
+    Split,
+    AcceptRisk,
+}
+
+/// A human decided an open discovery: split it or accept the risk.
+#[contract]
+pub struct DiscoveryDecided {
+    #[contract(id)]
+    pub project_task_id: String,
+    pub decision: DiscoveryDecisionKind,
+    #[contract(default)]
+    pub message: String,
+}
+
 #[contract]
 pub enum RoutingMode {
     Explicit,
@@ -230,6 +258,12 @@ pub struct RunStarted {
     pub run_id: String,
     pub adapter: String,
     pub model: String,
+    /// The exact base commit fetched before the harness started.
+    #[contract(nullable, default)]
+    pub base_sha: Option<String>,
+    /// The ref that commit was read from (`refs/remotes/origin/<base>`).
+    #[contract(default)]
+    pub base_ref: String,
 }
 
 #[contract]
@@ -393,6 +427,55 @@ pub struct RunStalled {
 }
 
 #[contract]
+pub struct RunInterrupted {
+    #[contract(id)]
+    pub run_id: String,
+    #[contract(default)]
+    pub reason: String,
+    /// False when the recovery budget is spent and the run is parked instead.
+    #[contract(default = true)]
+    pub recoverable: bool,
+    #[contract(default)]
+    pub recoveries: i64,
+    #[contract(default)]
+    pub max_recoveries: i64,
+    /// The worktree and branch the resumed run must keep using.
+    #[contract(default)]
+    pub branch: String,
+    #[contract(default)]
+    pub worktree: String,
+    /// Where the run can safely continue from, in words.
+    #[contract(default)]
+    pub safe_point: String,
+    #[contract(default)]
+    pub steps_done: i64,
+    #[contract(default)]
+    pub steps_total: i64,
+}
+
+#[contract]
+pub struct RunResumed {
+    #[contract(id)]
+    pub run_id: String,
+    #[contract(default)]
+    pub reason: String,
+    #[contract(default)]
+    pub runtime_id: String,
+    #[contract(default)]
+    pub epoch: i64,
+    #[contract(default)]
+    pub recovery: i64,
+    #[contract(default)]
+    pub max_recoveries: i64,
+    #[contract(default)]
+    pub branch: String,
+    #[contract(default)]
+    pub worktree: String,
+    #[contract(default)]
+    pub safe_point: String,
+}
+
+#[contract]
 pub struct RunPaused {
     #[contract(id)]
     pub run_id: String,
@@ -453,6 +536,30 @@ pub struct WorkstreamArchiveChange {
     pub reason: Option<String>,
 }
 
+/// Commits that did not reach the remote exist only in this runtime's checkout.
+#[contract]
+pub struct WorkstreamUnpushedHeld {
+    #[contract(id)]
+    pub runtime_id: String,
+    pub runtime_name: String,
+    pub sha: String,
+}
+
+#[contract]
+pub enum UnpushedCleared {
+    Pushed,
+    Discarded,
+}
+
+#[contract]
+pub struct WorkstreamUnpushedCleared {
+    pub reason: UnpushedCleared,
+    #[contract(default)]
+    pub runtime_name: String,
+    #[contract(default)]
+    pub sha: String,
+}
+
 #[contract]
 pub struct ChangeRequested {
     #[contract(id)]
@@ -504,6 +611,8 @@ payloads! {
         "workstream.imported" => WorkstreamImported(WorkstreamImported),
         "task.created" => TaskCreated(TaskCreated),
         "project_task.started" => ProjectTaskStarted(ProjectTaskStarted),
+        "discovery.recorded" => DiscoveryRecorded(DiscoveryRecorded),
+        "discovery.decided" => DiscoveryDecided(DiscoveryDecided),
         "routing.decided" => RoutingDecided(RoutingDecided),
         "approval.requested" => ApprovalRequested(ApprovalRequested),
         "approval.resolved" => ApprovalResolved(ApprovalResolved),
@@ -523,6 +632,8 @@ payloads! {
         "run.completed" => RunCompleted(RunCompleted),
         "run.failed" => RunFailed(RunFailed),
         "run.stalled" => RunStalled(RunStalled),
+        "run.interrupted" => RunInterrupted(RunInterrupted),
+        "run.resumed" => RunResumed(RunResumed),
         "run.paused" => RunPaused(RunPaused),
         "run.continued" => RunContinued(RunContinued),
         "user.message" => UserMessage(UserMessage),
@@ -530,6 +641,8 @@ payloads! {
         "workstream.integrated" => WorkstreamIntegrated(WorkstreamIntegrated),
         "workstream.archived" => WorkstreamArchived(WorkstreamArchiveChange),
         "workstream.unarchived" => WorkstreamUnarchived(WorkstreamArchiveChange),
+        "workstream.unpushed.held" => WorkstreamUnpushedHeld(WorkstreamUnpushedHeld),
+        "workstream.unpushed.cleared" => WorkstreamUnpushedCleared(WorkstreamUnpushedCleared),
         "change.requested" => ChangeRequested(ChangeRequested),
         "change.opened" => ChangeOpened(ChangeOpened),
         "change.ready" => ChangeReady(ChangeReady),
@@ -580,6 +693,8 @@ pub struct StoredEvent {
 pub const EVENT_TEXT_LIMITS: &[(&str, &[(&str, usize)])] = &[
     ("task.created", &[("objective", 1_000_000)]),
     ("project_task.started", &[("message", 2_000)]),
+    ("discovery.recorded", &[("message", 16_000)]),
+    ("discovery.decided", &[("message", 8_000)]),
     ("workstream.created", &[("goal", 1_000_000)]),
     ("user.message", &[("text", 1_000_000)]),
     ("agent.message", &[("text", 256_000)]),
@@ -590,6 +705,8 @@ pub const EVENT_TEXT_LIMITS: &[(&str, &[(&str, usize)])] = &[
     ("run.cancelled", &[("reason", 8_000)]),
     ("run.failed", &[("error", 16_000)]),
     ("run.stalled", &[("reason", 8_000)]),
+    ("run.interrupted", &[("reason", 8_000), ("safePoint", 8_000)]),
+    ("run.resumed", &[("reason", 8_000), ("safePoint", 8_000)]),
     ("run.paused", &[("reason", 8_000)]),
     ("run.continued", &[("reason", 8_000)]),
     ("approval.requested", &[("title", 2_000), ("detail", 16_000)]),

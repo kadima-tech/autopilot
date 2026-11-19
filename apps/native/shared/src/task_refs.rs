@@ -50,6 +50,10 @@ pub struct TaskSummary {
     pub kind: String,
     pub title: String,
     pub status: String,
+    /// The tracker's identifier ("COR-4262"), which is how a ticket is named aloud.
+    pub identifier: Option<String>,
+    /// An imported ticket the viewer has ignored.
+    pub ignored: bool,
 }
 
 impl TaskSummary {
@@ -60,6 +64,8 @@ impl TaskSummary {
             kind: task.kind.clone(),
             title: task.title.clone(),
             status: task.status.clone(),
+            identifier: task.external_identifier.clone(),
+            ignored: task.ignored,
         }
     }
 
@@ -136,6 +142,10 @@ impl TaskDirectory {
 
     pub fn get(&self, id: &str) -> Option<&TaskSummary> {
         self.tasks.get(id)
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = &TaskSummary> {
+        self.tasks.values()
     }
 
     pub fn resolve(&self, id: &str) -> Resolved<'_> {

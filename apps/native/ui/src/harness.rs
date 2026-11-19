@@ -1,42 +1,42 @@
 //! Development harness for native windows: PNG capture and synthetic input.
 //!
-//! Capture is the counterpart of the shell's WKWebView snapshot: macOS lets a
-//! process read its own windows without the Screen Recording permission, so
-//! runs can publish a screenshot of a native view (`--capture <path>`).
+//! [`capture`] is the one way a native window becomes an image (`--capture
+//! <path>`, the control channel's `capture`, the bug reporter): it reads the
+//! frame the app itself rendered, so it needs no Screen Recording permission
+//! and works with the screen locked or asleep.
 //! [`dispatch`] replays the shell's `test-input` messages through the same
 //! hit-testing, focus and IME paths a user's input takes.
 
 use autopilot_shared::surface::TestInput;
+use autopilot_shared::window_capture::{CaptureFlags, CAPTURE_USAGE};
 use gpui::{App, Context, Window};
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Capture the window to `path` after `delay`, then quit if `exit`.
-pub fn capture_after<V: 'static>(
-    path: PathBuf,
-    delay: Duration,
-    exit: bool,
-    window: &mut Window,
-    cx: &mut Context<V>,
-) {
-    cx.spawn_in(window, async move |_, cx| {
-        cx.background_executor().timer(delay).await;
-        let _ = cx.update(|window, cx| {
-            report_capture(window, &path);
-            if exit {
-                cx.quit();
-            }
-        });
-    })
-    .detach();
-}
+mod capture;
+#[cfg(target_os = "macos")]
+mod layer;
 
-/// Capture now and log the outcome on stderr.
-pub fn report_capture(window: &Window, path: &Path) {
-    match capture_window(window, path) {
-        Ok(()) => eprintln!("[native] captured {}", path.display()),
-        Err(error) => eprintln!("[native] capture failed: {error}"),
+pub use capture::{capture, capture_after, capture_png, capture_to, window_options, Capture};
+
+/// A fixture example's command line: the capture flags, with every other
+/// argument handed to `other` (which reads a flag's value from its second
+/// parameter). A bad capture flag ends the run with status 2.
+pub fn fixture_flags(
+    mut other: impl FnMut(&str, &mut dyn FnMut() -> Option<String>),
+) -> CaptureFlags {
+    let mut flags = CaptureFlags::fixture();
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match flags.accept(&arg, || args.next()) {
+            Ok(true) => {}
+            Ok(false) => other(&arg, &mut || args.next()),
+            Err(error) => {
+                eprintln!("{error}\nusage: {CAPTURE_USAGE}");
+                std::process::exit(2);
+            }
+        }
     }
+    flags
 }
 
 /// Replay one `test-input` message. Keystrokes go through GPUI's dispatch
@@ -132,121 +132,6 @@ fn type_keys(input: TestInput, window: &mut Window, cx: &mut App) {
         }
         TestInput::Click { .. } | TestInput::Scroll { .. } | TestInput::Drag { .. } => {}
     }
-}
-
-#[cfg(target_os = "macos")]
-pub fn capture_window(window: &gpui::Window, path: &Path) -> Result<(), String> {
-    let image = window_image(window)?;
-    image
-        .save(path)
-        .map_err(|error| format!("could not write {}: {error}", path.display()))
-}
-
-/// The window as PNG bytes, scaled down until it fits in `max_bytes` (a
-/// Retina window can exceed an upload limit).
-#[cfg(target_os = "macos")]
-pub fn capture_window_png(window: &gpui::Window, max_bytes: usize) -> Result<Vec<u8>, String> {
-    let mut image = window_image(window)?;
-    let mut png = encode_png(&image)?;
-    for _ in 0..4 {
-        if png.len() <= max_bytes {
-            break;
-        }
-        let (width, height) = image.dimensions();
-        image = image::imageops::resize(
-            &image,
-            ((width as f32 * 0.7) as u32).max(1),
-            ((height as f32 * 0.7) as u32).max(1),
-            image::imageops::FilterType::Triangle,
-        );
-        png = encode_png(&image)?;
-    }
-    if png.len() > max_bytes {
-        return Err("the screenshot is too large to attach".to_owned());
-    }
-    Ok(png)
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn capture_window_png(_window: &gpui::Window, _max_bytes: usize) -> Result<Vec<u8>, String> {
-    Err("window capture is only implemented on macOS".to_owned())
-}
-
-#[cfg(target_os = "macos")]
-fn encode_png(image: &image::RgbaImage) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
-    image
-        .write_to(
-            &mut std::io::Cursor::new(&mut bytes),
-            image::ImageFormat::Png,
-        )
-        .map_err(|error| format!("could not encode the screenshot: {error}"))?;
-    Ok(bytes)
-}
-
-#[cfg(target_os = "macos")]
-fn window_image(window: &gpui::Window) -> Result<image::RgbaImage, String> {
-    use core_graphics::geometry::{CGPoint, CGRect, CGSize};
-    use core_graphics::window::{
-        create_image, kCGWindowImageBestResolution, kCGWindowImageBoundsIgnoreFraming,
-        kCGWindowListOptionIncludingWindow,
-    };
-    use objc::runtime::Object;
-    use objc::{msg_send, sel, sel_impl};
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-    let handle = HasWindowHandle::window_handle(window)
-        .map_err(|error| format!("no window handle: {error}"))?;
-    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-        return Err("not an AppKit window".to_owned());
-    };
-    let view = appkit.ns_view.as_ptr() as *mut Object;
-    let window_number: isize = unsafe {
-        let ns_window: *mut Object = msg_send![view, window];
-        if ns_window.is_null() {
-            return Err("the view has no window".to_owned());
-        }
-        msg_send![ns_window, windowNumber]
-    };
-
-    // CGRectNull: capture exactly the window's bounds.
-    let null_rect = CGRect::new(
-        &CGPoint::new(f64::INFINITY, f64::INFINITY),
-        &CGSize::new(0.0, 0.0),
-    );
-    let image = create_image(
-        null_rect,
-        kCGWindowListOptionIncludingWindow,
-        window_number as u32,
-        kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution,
-    )
-    .ok_or_else(|| "CGWindowListCreateImage returned nothing".to_owned())?;
-
-    let (width, height) = (image.width(), image.height());
-    if image.bits_per_pixel() != 32 || width == 0 || height == 0 {
-        return Err(format!(
-            "unexpected image format: {width}x{height} @ {} bpp",
-            image.bits_per_pixel()
-        ));
-    }
-    let stride = image.bytes_per_row();
-    let data = image.data();
-    let bytes = data.bytes();
-    // Window images are BGRA (premultiplied, little-endian 32-bit).
-    let mut rgba = Vec::with_capacity(width * height * 4);
-    for row in 0..height {
-        let start = row * stride;
-        for pixel in bytes[start..start + width * 4].chunks_exact(4) {
-            rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
-        }
-    }
-    image::RgbaImage::from_raw(width as u32, height as u32, rgba)
-        .ok_or_else(|| "the window image had the wrong size".to_owned())
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn capture_window(_window: &gpui::Window, _path: &Path) -> Result<(), String> {
-    Err("window capture is only implemented on macOS".to_owned())
 }
 
 /// The window's NSView, as an address that can cross into a later main-thread

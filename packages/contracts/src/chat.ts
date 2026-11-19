@@ -701,12 +701,20 @@ function workstreamLine(row: ChatEventRow): string {
       return "Run started";
     case "attention.resolved":
       return `Attention resolved · ${str(p.dedupeKey)}`;
+    // Discovery's own account of itself: one text, shared with the ticket.
+    case "discovery.recorded":
+    case "discovery.decided":
+      return str(p.message) || row.type;
     case "workstream.integrated":
       return `Merged into ${str(p.branch)}`;
     case "workstream.archived":
       return "Archived · hidden from the lists (branch kept)";
     case "workstream.unarchived":
       return "Restored to the lists";
+    case "workstream.unpushed.held":
+      return `Unpushed commits are held on ${str(p.runtimeName)}`;
+    case "workstream.unpushed.cleared":
+      return p.reason === "discarded" ? `Unpushed commits on ${str(p.runtimeName)} were discarded` : "Unpushed commits were pushed";
     default:
       return row.type;
   }
@@ -745,6 +753,21 @@ function workstreamEntries(row: ChatEventRow, state: WorkstreamState): ChatEntry
       return [widgetEntry(row, "system", "run.status", { status: "failed", error: str(p.error), payload: p })];
     case "run.stalled":
       return [widgetEntry(row, "system", "run.status", { status: "stalled", reason: str(p.reason), payload: p })];
+    case "run.interrupted":
+      return [widgetEntry(row, "system", "run.status", {
+        status: "recovering",
+        reason: str(p.reason),
+        safePoint: str(p.safePoint),
+        recoverable: p.recoverable !== false,
+        payload: p,
+      })];
+    case "run.resumed":
+      return [widgetEntry(row, "system", "run.status", {
+        status: "resumed",
+        reason: str(p.reason),
+        safePoint: str(p.safePoint),
+        payload: p,
+      })];
     case "run.paused":
       return [widgetEntry(row, "system", "run.status", { status: "paused", reason: str(p.reason), payload: p })];
     case "run.continued":

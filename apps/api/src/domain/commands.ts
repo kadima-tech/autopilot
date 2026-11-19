@@ -13,6 +13,7 @@ import {
   MAX_PROJECT_NOTE_TITLE,
   MAX_RUN_IMAGES,
   MAX_CAPTURE_NOTE,
+  isVisualPath,
   visualEvidenceFor,
   type VisualEvidence,
   AUTO_APPROVE_TOOLS_KEY,
@@ -41,13 +42,25 @@ import {
   type ReportedRunUsage,
   type RepositoryInput,
 } from "@autopilot/contracts";
-import { PERMISSION_WORKER_EXECUTE, repositoryNameFromRemote, unapprovedPermissions } from "@autopilot/contracts";
+import { PERMISSION_WORKER_EXECUTE, repositoryNameFromRemote, unapprovedPermissions, type SealedBoxEnvelope } from "@autopilot/contracts";
 import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/command-payload";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { AppUpdater } from "./app-update";
+import { isAccessApprovalAction } from "@autopilot/contracts";
+import {
+  authorizeWrite,
+  completeWrite,
+  precheckAccessApproval,
+  proposeAccess,
+  readAccess,
+  requestWrite,
+  resolveAccessApproval,
+  writeStatus,
+  type AccessRun,
+} from "./access-grants";
 import { effectiveConfiguration, loadHarnessFallbackOrder, saveAppSettings } from "./app-settings";
-import { configuredAccounts } from "./accounts";
+import { configuredAccounts, noteCredentialOutcome } from "./accounts";
 import {
   revokeConfigurationValue,
   saveConfigurationValue,
@@ -102,6 +115,7 @@ import {
   supersedePauses,
 } from "./run-pause";
 import { MAX_AUTO_CONTINUES } from "./usage-limit";
+import { readRunCheckpoint, reopenParkedRun } from "./run-checkpoint";
 import {
   chooseModelWithJev,
   loadJevCredential,
@@ -110,7 +124,15 @@ import {
   type JevDeps,
 } from "./jev-routing";
 import { validateModelChoice } from "./model-selection";
-import { forgeReport, type WorkspaceReport } from "./forge-workspace";
+import {
+  branchNotOnForgeMessage,
+  forgeReport,
+  unpushedAfterRun,
+  unpushedDiscardedMessage,
+  type UnpushedWork,
+  type WorkspaceReport,
+} from "./forge-workspace";
+import { ForgeRefNotFoundError } from "./providers/types";
 import { decideIntegration } from "./integration";
 import {
   advanceProjectTaskForDelivery,
@@ -130,6 +152,7 @@ import {
   startDesignTicket,
 } from "./design-review";
 import { clearDesignTicket, designWorkStarted, ensureDesignTicket, reenableDesignGate, skipDesignGate } from "./design-tickets";
+import { decideDiscovery, discoveryFromRow, discoveryStartBlock, recordDiscovery } from "./discovery";
 import { trackerDriver, trackerForTask, type TrackerWorkLink } from "./trackers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
 import { getProjectNoteView } from "./project-notes";
@@ -154,6 +177,7 @@ import { getProvider, parseRepoSlug, providerForRemote, sealedForgeAccess, type 
 import { isLocalPath, localPathRefusal, removeVaultFile, saveLocalSource, saveVaultFile } from "./project-vault";
 import { checkToolAccess, leaseHasPinnedTools } from "./tools";
 import { baseRefFor, forgeRefused, GitTimeoutError, type RepoManager } from "./repo-manager";
+import { noteForgeAuthFailure } from "./forge-auth";
 import { failUnleasedRun } from "./chat/sources/workstream";
 import {
   installPlugin,
@@ -163,12 +187,19 @@ import {
   uninstallPlugin,
   type WorkspaceResult,
 } from "./workspace";
-import { projectPlaybook, verifyCommand } from "./project-playbook";
+import { keepPlaybookRecords, projectPlaybook, recordPlaybookEntry, verifyCommand } from "./project-playbook";
+import { blankPngReason, pngInfo, pngProblem } from "./png-evidence";
+import { AUTO_CAPTURE_TIMEOUT_MS, automaticCaption, captureFailureNote, capturePlan } from "./run-capture";
 import { projectSlug, slugify } from "./slug";
 import type { EventStore } from "./store";
 import { listProjectViews, loadProjectView, parseImportedSession, projectStageFrom } from "./views";
 import type { EnvironmentService } from "./environments";
 import type { PluginRuntime } from "../plugins/runtime";
+
+/** An access tool's result: a failure also names the exact step the user owes, when it stopped for them. */
+export interface AccessToolResult extends CommandResult {
+  needsYou?: string;
+}
 
 export interface CommandResult {
   ok: boolean;
@@ -257,6 +288,8 @@ interface RuntimeSink {
     command: string;
     workspace?: string;
     route?: string;
+    /** Override the runtime's command timeout, for a bounded run step. */
+    timeoutMs?: number;
   }): Promise<{ ok: boolean; detail: string; output?: string; screenshot?: { name: string; mimeType: string; data: string } }>;
   /** Push a fresh sealed vault copy and credential probes to approved connections. */
   pushVault(): Promise<void>;
@@ -511,6 +544,8 @@ export class CommandService {
           return await this.setArchived(input.payload.workstreamId, true, actorId);
         case "workstream.unarchive":
           return await this.setArchived(input.payload.workstreamId, false, actorId);
+        case "workstream.unpushed.discard":
+          return await this.discardUnpushed(input.payload.workstreamId, actorId);
         case "workstream.openChange":
           return await this.openChange(input.payload, actorId);
         case "project.create":
@@ -586,6 +621,8 @@ export class CommandService {
           this.projectsChanged();
           return { ok: true, result: { taskId: input.payload.taskId } };
         }
+        case "projectTask.decideDiscovery":
+          return await this.decideProjectTaskDiscovery(input.payload, actorId);
         case "projectTask.assign":
           return await this.assignProjectTask(input.payload);
         case "projectTask.ignore":
@@ -904,6 +941,7 @@ export class CommandService {
             recipients: input.payload.recipients,
             credentials: input.payload.credentials,
             brokerAccounts: input.payload.brokerAccounts,
+            accessGrants: input.payload.accessGrants,
             projectFiles: input.payload.projectFiles,
           });
           if (rotated.ok) void this.hub?.pushVault().catch(() => undefined);
@@ -943,6 +981,72 @@ export class CommandService {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
+  }
+
+  /**
+   * The forge git credential of a live run's own repository, as it is now,
+   * sealed to the key of the runtime that holds the lease. The run token is
+   * the authority: it names no repository, so it reaches only its own.
+   */
+  async forgeAccessForRun(rawToken: string | undefined): Promise<{ ok: true; access: SealedBoxEnvelope } | { ok: false; error: string }> {
+    const active = await this.activeRunForToken(rawToken, "This run already finished; its token no longer renews a forge credential");
+    if (!active.ok) return active;
+    const repo = active.ws.repo_id ? await this.db.one<Row>(`select remote_url from repos where id = $1`, [active.ws.repo_id]) : null;
+    const url = typeof repo?.remote_url === "string" ? repo.remote_url.trim() : "";
+    if (!url) return { ok: false, error: "This run's workstream has no repository on a forge" };
+    const runtime = await this.db.one<Row>(`select public_key from runtimes where id = $1`, [active.lease.runtime_id]);
+    const access = await sealedForgeAccess(url, runtime?.public_key ? String(runtime.public_key) : null);
+    if (!access) {
+      const provider = await providerForRemote(url);
+      return { ok: false, error: `The control plane has no ${provider.label} credential it can hand this computer. Reconnect ${provider.label}, then retry.` };
+    }
+    return { ok: true, access };
+  }
+
+  /** Who holds a workstream's unpushed commits, or null. */
+  private unpushedWork(ws: Row): UnpushedWork | null {
+    return ws.unpushed_runtime_id && ws.unpushed_sha ? { runtimeId: String(ws.unpushed_runtime_id), sha: String(ws.unpushed_sha) } : null;
+  }
+
+  private async runtimeName(runtimeId: string): Promise<string> {
+    const runtime = await this.db.one<Row>(`select name from runtimes where id = $1`, [runtimeId]);
+    return String(runtime?.name ?? runtimeId);
+  }
+
+  /** Record who holds the workstream's unpushed commits after a run ended, and say so when that changed. */
+  private async recordUnpushedWork(ws: Row, next: UnpushedWork | null): Promise<void> {
+    const current = this.unpushedWork(ws);
+    if (current?.runtimeId === next?.runtimeId && current?.sha === next?.sha) return;
+    await this.db.rows(`update workstreams set unpushed_runtime_id = $2, unpushed_sha = $3 where id = $1`, [
+      ws.id,
+      next?.runtimeId ?? null,
+      next?.sha ?? null,
+    ]);
+    const event: EventInput = next
+      ? { type: "workstream.unpushed.held", payload: { runtimeId: next.runtimeId, runtimeName: await this.runtimeName(next.runtimeId), sha: next.sha } }
+      : { type: "workstream.unpushed.cleared", payload: { reason: "pushed", runtimeName: await this.runtimeName(current!.runtimeId), sha: current!.sha } };
+    await this.store.append(ws.id, [event], "worker");
+  }
+
+  /**
+   * Give up the commits one computer holds unpushed. Nothing expires them:
+   * only this, or that computer pushing them, lets the workstream run elsewhere.
+   */
+  private async discardUnpushed(workstreamId: string, actorId: string): Promise<CommandResult> {
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+    const held = this.unpushedWork(ws);
+    if (!held) return { ok: false, error: "No computer holds unpushed commits of this workstream" };
+    const runtimeName = await this.runtimeName(held.runtimeId);
+    await this.db.rows(`update workstreams set unpushed_runtime_id = null, unpushed_sha = null where id = $1`, [workstreamId]);
+    await this.db.rows(`update runs set waiting = null where workstream_id = $1 and status = 'queued'`, [workstreamId]);
+    await this.store.append(
+      workstreamId,
+      [{ type: "workstream.unpushed.cleared", payload: { reason: "discarded", runtimeName, sha: held.sha } }],
+      actorId,
+    );
+    this.hub?.wake();
+    return { ok: true, result: { workstreamId, runtimeName, sha: held.sha, message: unpushedDiscardedMessage(runtimeName, held.sha) } };
   }
 
   /** The active lease, run and workstream a run-scoped tool token belongs to. */
@@ -1035,6 +1139,47 @@ export class CommandService {
     return { ok: true, result: { decision: "pending" satisfies ToolApprovalDecision, approvalId } };
   }
 
+  /**
+   * The agent's tools for an external environment: propose an identity, read
+   * through a retained grant, and ask to write. The credential is delivered
+   * only by `read`, and only to the runtime holding this run's lease.
+   */
+  async accessTool(input: { token?: string; op: string; body: Record<string, unknown> }): Promise<AccessToolResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished");
+    if (!access.ok) return access;
+    const { lease, run, ws } = access;
+    const accessRun: AccessRun = {
+      workstreamId: String(ws.id),
+      runId: String(run.id),
+      taskId: run.task_id ? String(run.task_id) : null,
+      projectId: String(ws.project_id),
+      runtimeId: lease.runtime_id ? String(lease.runtime_id) : null,
+    };
+    const ctx = { db: this.db, store: this.store };
+    const { body } = input;
+    const wrap = (result: { ok: boolean; error?: string; needsYou?: string } & Record<string, unknown>): AccessToolResult => {
+      if (!result.ok) return { ok: false, error: result.error, needsYou: result.needsYou };
+      const { ok: _ok, ...rest } = result;
+      return { ok: true, result: rest };
+    };
+    switch (input.op) {
+      case "propose":
+        return wrap(await proposeAccess(ctx, accessRun, body as never));
+      case "read":
+        return wrap(await readAccess(ctx, accessRun, body));
+      case "write":
+        return wrap(await requestWrite(ctx, accessRun, body));
+      case "write-status":
+        return wrap(await writeStatus(ctx, accessRun, String(body.approvalId ?? "")));
+      case "write-authorize":
+        return wrap(await authorizeWrite(ctx, accessRun, String(body.approvalId ?? "")));
+      case "write-complete":
+        return wrap(await completeWrite(ctx, accessRun, String(body.approvalId ?? ""), body.result));
+      default:
+        return { ok: false, error: `Unknown access operation: ${input.op}` };
+    }
+  }
+
   /** The decision on a tool approval, for the harness hook that is waiting on it. */
   async toolApprovalStatus(input: { token?: string; approvalId?: string }): Promise<CommandResult> {
     const access = await this.activeRunForToken(input.token, "The run has already finished");
@@ -1057,6 +1202,118 @@ export class CommandService {
    * Leases created before the library have no pinned rows; they keep the old
    * token-only behaviour so an in-flight run is not cut off by an upgrade.
    */
+  /**
+   * The engineering agent's discovery record (`autopilot discovery record`).
+   *
+   * It lands on the ticket and in the run's conversation. A split or a block
+   * leaves the ticket waiting on the user; the agent is told to stop, and the
+   * pull-request tool refuses while the decision is open.
+   */
+  async recordDiscoveryTool(input: { token?: string; input?: unknown }): Promise<CommandResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot record discovery");
+    if (!access.ok) return access;
+    const { lease, ws } = access;
+    const denied = await this.verifyRunToolAccess(lease, "discovery.record", String(ws.project_id));
+    if (denied) return denied;
+    const recorded = await recordDiscovery(this.db, ws.project_task_id ?? null, String(ws.id), input.input);
+    if (!recorded.ok) return { ok: false, error: recorded.error };
+    await this.store.append(
+      String(ws.id),
+      [
+        {
+          type: "discovery.recorded",
+          payload: {
+            projectTaskId: String(ws.project_task_id),
+            status: recorded.discovery.status,
+            message: recorded.message,
+          },
+        },
+      ],
+      "worker",
+    );
+    this.boardChanged();
+    return { ok: true, result: { status: recorded.discovery.status, message: recorded.next } };
+  }
+
+  /**
+   * `autopilot playbook set`: an engineering run records how to run, test or
+   * screenshot its project. It writes one command entry of that project's
+   * playbook and nothing else, marked with the run that recorded it.
+   */
+  async recordPlaybookTool(input: { token?: string; input?: unknown }): Promise<CommandResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot record a playbook entry");
+    if (!access.ok) return access;
+    const { lease, run, ws } = access;
+    const denied = await this.verifyRunToolAccess(lease, "playbook.record", String(ws.project_id));
+    if (denied) return denied;
+    const project = await this.db.one<Row>(`select id, configuration from projects where id = $1`, [ws.project_id]);
+    if (!project) return { ok: false, error: "Unknown project" };
+    const body = input.input && typeof input.input === "object" ? (input.input as Record<string, unknown>) : {};
+    const recorded = recordPlaybookEntry(project.configuration, body, {
+      runId: String(run.id),
+      workstreamId: String(ws.id),
+      at: new Date().toISOString(),
+    });
+    if (!recorded.ok) return recorded;
+    await this.db.rows(`update projects set configuration = $2::jsonb, updated_at = now() where id = $1`, [
+      project.id,
+      JSON.stringify(recorded.configuration),
+    ]);
+    this.projectsChanged();
+    return {
+      ok: true,
+      result: {
+        field: recorded.field,
+        message: `${recorded.replaced ? "Replaced" : "Recorded"} the playbook's ${recorded.field} entry. Every later run of this project starts with it, and the user sees that this run recorded it.`,
+      },
+    };
+  }
+
+  /**
+   * A human decides an open split recommendation: split as suggested, adjust
+   * the split, or accept the risk. Splitting creates ordinary backlog tickets
+   * and starts nothing. Accepting the risk continues into implementation
+   * through the board's own start path, so worker-start approval, the worker
+   * cap and the design gate still apply; it never bypasses them.
+   */
+  private async decideProjectTaskDiscovery(
+    payload: CommandPayload<"projectTask.decideDiscovery">,
+    actorId: string,
+  ): Promise<CommandResult> {
+    const decided = await decideDiscovery(this.db, payload, actorId, async (task, pkg) => {
+      const created = await this.createProjectTask({
+        projectId: String(task.project_id),
+        title: pkg.title,
+        objective: `${pkg.title}\n\nRisk this package removes: ${pkg.risk}\n\nSplit from "${String(task.title)}" (${String(task.id)}) after discovery.`,
+        status: "backlog",
+        kind: "feature",
+        needsDesign: false,
+      } as CommandPayload<"projectTask.create">);
+      return created.ok && typeof created.result?.taskId === "string" ? created.result.taskId : null;
+    });
+    if (!decided.ok) return { ok: false, error: decided.error };
+    if (decided.workstreamId) {
+      await this.store.append(
+        decided.workstreamId,
+        [
+          {
+            type: "discovery.decided",
+            payload: { projectTaskId: payload.taskId, decision: decided.kind, message: decided.message },
+          },
+        ],
+        actorId,
+      );
+    }
+    this.boardChanged();
+    this.projectsChanged();
+    if (decided.kind === "split") return { ok: true, result: { taskId: payload.taskId } };
+    const start = await this.startProjectTask(payload.taskId, actorId, "discovery");
+    return {
+      ok: true,
+      result: { taskId: payload.taskId, ...(start.ok ? start.result : { startError: start.error }) },
+    };
+  }
+
   private async verifyRunToolAccess(
     lease: Row,
     toolKey: string,
@@ -1095,6 +1352,13 @@ export class CommandService {
     const { lease, run, ws } = access;
     const denied = await this.verifyRunToolAccess(lease, "pr.open", String(ws.project_id));
     if (denied) return denied;
+    // Nothing is delivered while discovery is waiting on the user.
+    const openDiscovery = ws.project_task_id
+      ? discoveryFromRow((await this.db.one<Row>(`select * from project_tasks where id = $1`, [ws.project_task_id])) ?? {})
+      : null;
+    if (openDiscovery?.open) {
+      return { ok: false, error: `Discovery is open on this ticket (${openDiscovery.label}). Nothing is implemented or delivered until the user decides.` };
+    }
     if (ws.pr_url) {
       return {
         ok: true,
@@ -1215,11 +1479,21 @@ export class CommandService {
     let imageUrl: string | null = null;
     let imageError: string | null = null;
     if (result.screenshot && run) {
+      const info = pngInfo(Buffer.from(result.screenshot.data, "base64"));
       const published = await this.publishRunImage(run, {
         name: result.screenshot.name,
         mimeType: result.screenshot.mimeType,
         data: result.screenshot.data,
-        caption: payload.route ? `Screenshot of ${payload.route}` : "Screenshot",
+        caption: info
+          ? automaticCaption({
+              surface: payload.route ? payload.route : "the workstream surface",
+              width: info.width,
+              height: info.height,
+              path: "reviewer capture",
+            })
+          : payload.route
+            ? `Screenshot of ${payload.route}`
+            : "Screenshot",
         source: "verify",
       });
       if (published.ok) imageUrl = String((published.result as Record<string, unknown> | undefined)?.url ?? "") || null;
@@ -1269,6 +1543,12 @@ export class CommandService {
     }
     const attachment = prepared[0];
     if (!attachment) return { ok: false, error: "No image data was provided" };
+
+    // A blank PNG is not evidence. A locked or asleep screen, a window that
+    // never repainted and a placeholder renderer all produce one, so it is
+    // refused with the reason instead of attached and shown as the result.
+    const blank = blankPngReason(Buffer.from(attachment.data, "base64"));
+    if (blank) return { ok: false, error: `The image was not attached: ${blank}` };
 
     // The same bytes published twice in one run are one screenshot: return the
     // first copy rather than attaching a duplicate to the report and task.
@@ -2029,6 +2309,40 @@ export class CommandService {
     const task = await this.db.one<Row>(`select * from tasks where id = $1`, [run.task_id]);
     if (!task) return { ok: false, error: "Unknown task" };
 
+    // A run parked by bounded recovery keeps its checkpoint: resuming it
+    // leases the same run again on the same branch and worktree instead of
+    // starting a second attempt that would have to redo the work.
+    if (run.status === "stalled") {
+      const checkpoint = await readRunCheckpoint(this.db, runId);
+      if (checkpoint?.parkedReason) {
+        const claimed = await this.db.one<Row>(
+          `update runs set status = 'queued', runtime_id = null, error = null, waiting = null, finished_at = null
+            where id = $1 and status = 'stalled' returning id`,
+          [runId],
+        );
+        if (!claimed) return { ok: false, error: "This run is no longer parked." };
+        await reopenParkedRun(this.db, runId);
+        await this.store.append(
+          run.workstream_id,
+          [
+            { type: "attention.resolved", payload: { dedupeKey: `run-failed:${runId}`, by: actorId } },
+            {
+              type: "run.queued",
+              payload: {
+                runId,
+                taskId: task.id,
+                attempt: Number(run.attempt ?? 1),
+                adapter: run.adapter,
+                model: run.model ?? "",
+              },
+            },
+          ],
+          actorId,
+        );
+        return { ok: true, result: { runId } };
+      }
+    }
+
     // A paused run is continued once: a second resume finds it already continued.
     const paused = run.status === "paused";
     if (paused) {
@@ -2615,6 +2929,15 @@ export class CommandService {
       );
     }
 
+    // Identity and write approvals (and their follow-ups) belong to the access
+    // module. They are never released by auto-approve or a remembered rule.
+    const accessCtx = { db: this.db, store: this.store };
+    const accessAction = isAccessApprovalAction(approval.action);
+    if (accessAction) {
+      const checked = await precheckAccessApproval(accessCtx, approval, decision);
+      if (!checked.ok) return { ok: false, error: checked.error };
+    }
+
     // Only execution approvals own a run. Other approval scopes record their
     // decision here without queueing or cancelling unrelated work.
     const gatesRun = approvalGatesRun(approval.action);
@@ -2659,6 +2982,7 @@ export class CommandService {
     }
 
     await this.store.append(approval.workstream_id, events, actorId);
+    if (accessAction) await resolveAccessApproval(accessCtx, approval, decision, actorId);
     return { ok: true };
   }
 
@@ -2860,6 +3184,10 @@ export class CommandService {
         };
       }
     } catch (err) {
+      if (forgeMode && err instanceof ForgeRefNotFoundError) {
+        const held = this.unpushedWork(ws);
+        return { ok: false, error: branchNotOnForgeMessage(provider.label, held ? await this.runtimeName(held.runtimeId) : null) };
+      }
       const detail = err instanceof Error ? err.message : String(err);
       return { ok: false, error: `Could not verify ${ws.branch} against the latest ${baseBranch}: ${detail}` };
     }
@@ -3148,6 +3476,8 @@ export class CommandService {
       } catch {
         configuration = {};
       }
+    } else {
+      configuration = keepPlaybookRecords(project.configuration, configuration);
     }
 
     try {
@@ -4612,6 +4942,13 @@ export class CommandService {
       });
     }
 
+    // Nothing is implemented while a split decision is open, and a split
+    // ticket's work is its packages.
+    const discoveryBlock = discoveryStartBlock(task);
+    if (discoveryBlock) {
+      return this.refuseProjectTaskStart(task, { actorId, trigger, kind, error: discoveryBlock });
+    }
+
     const load = await projectWorkerLoad(this.db, projectId);
     if (load.total >= settings.maxWorkers) {
       return this.refuseProjectTaskStart(task, {
@@ -5296,7 +5633,7 @@ export class CommandService {
       return { ok: true, result: { branch: ws.base_branch, action: "already-done" } };
     }
     const active = await this.db.one<Row>(
-      `select count(*)::int as n from runs where workstream_id = $1 and status in ('queued','leased','running')`,
+      `select count(*)::int as n from runs where workstream_id = $1 and status in ('queued','leased','running','recovering')`,
       [workstreamId],
     );
     if (Number(active?.n ?? 0) > 0) {
@@ -5749,7 +6086,7 @@ export class CommandService {
   /** Update the running checkout, but never underneath active work. */
   private async applyAppUpdate(): Promise<CommandResult> {
     const active = await this.db.one<Row>(
-      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running')`,
+      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running','recovering')`,
     );
     const count = Number(active?.n ?? 0);
     if (count > 0) {
@@ -5788,9 +6125,31 @@ export class CommandService {
     const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
     if (!run) return;
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [run.workstream_id]);
+    // A refused forge credential is not a retryable git error: put the project
+    // in its existing reconnect state and fail the run with the account and
+    // scope to fix. Nothing below reaches a pull request for this run.
+    if (status === "failed" && error && ws?.repo_id) {
+      const repo = await this.db.one<Row>(`select remote_url from repos where id = $1`, [ws.repo_id]);
+      const reconnect = await noteForgeAuthFailure({
+        db: this.db,
+        projectId: String(ws.project_id ?? ""),
+        remoteUrl: typeof repo?.remote_url === "string" ? repo.remote_url : null,
+        error,
+      });
+      if (reconnect) error = reconnect;
+    }
     // The worker pushed a forge workspace's branch itself and measured it; nothing below reads a repository for one.
     const forge = ws?.workspace_mode === "forge" ? forgeReport(reported) : null;
     if (forge?.headSha) await this.db.rows(`update workstreams set head_sha = $2 where id = $1`, [ws!.id, forge.headSha]);
+    if (ws) {
+      const next = unpushedAfterRun(this.unpushedWork(ws), {
+        runtimeId: run.runtime_id ? String(run.runtime_id) : null,
+        status,
+        headSha: reported?.headSha?.trim() || null,
+        unpushedHead: reported?.unpushedHead?.trim() || null,
+      });
+      await this.recordUnpushedWork(ws, next);
+    }
 
     // Consumption is recorded with the terminal state. Every field is
     // independent: a harness can report tokens but no price, and a harness that
@@ -5825,7 +6184,9 @@ export class CommandService {
     // work is still worth keeping: commit it and fast-forward it into the
     // workstream branch before the follow-up turn starts from that branch.
     const wasInterrupted = this.interrupted.delete(runId);
-    let preservedPartial = Boolean(wasInterrupted && forge?.headSha && forge.headSha !== run.base_sha);
+    // `base_sha` is the run's fetched base now, not the branch tip it expected;
+    // compare a forge push with the workstream head recorded before this run.
+    let preservedPartial = Boolean(wasInterrupted && forge?.headSha && forge.headSha !== ws?.head_sha);
     if (wasInterrupted && !forge && ws?.repo_id && run.worktree_path && run.branch) {
       try {
         const committed = await this.repos.commitAll(run.worktree_path, `Interrupted: ${ws.title}`.slice(0, 120));
@@ -5905,6 +6266,7 @@ export class CommandService {
     // A usage limit is the one failure that waits instead of failing: the run
     // pauses and is continued after the reset, or by the user.
     const pause = finalStatus === "failed" && !wasInterrupted ? await decideRunPause(this.db, run, ws ?? null, error) : null;
+    await noteCredentialOutcome(this.db, run.profile_id, finalStatus, error);
 
     await this.db.rows(
       `update runs set status = $2, summary = $3, error = $4, finished_at = now(),
@@ -5926,6 +6288,31 @@ export class CommandService {
         pause?.pausedUntil ?? null,
       ],
     );
+
+    // Capture is a step of the run, not a hope in the prompt: when the change
+    // is visual and the agent did not publish a screenshot, the platform tries
+    // the project's documented capture (and its fixture/render fallback) now,
+    // before the completion event is written. It never blocks the completion
+    // itself: a failed capture is recorded as missing evidence.
+    if (finalStatus === "completed") {
+      try {
+        await this.captureRunScreenshot(run, changedPaths);
+      } catch (err) {
+        const reason = `The capture step failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, MAX_CAPTURE_NOTE);
+        try {
+          await this.store.append(
+            String(run.workstream_id),
+            [
+              { type: "agent.image.missing", payload: { runId: String(run.id), reason } },
+              { type: "run.progress", payload: { runId: String(run.id), message: `No screenshot attached: ${reason}` } },
+            ],
+            "system",
+          );
+        } catch {
+          /* the completion event still has to be written */
+        }
+      }
+    }
 
     // Screenshots published during the turn are the visual output of the task,
     // so the completion event carries them. The bytes already live in the
@@ -5998,6 +6385,125 @@ export class CommandService {
     // Messages sent while the agent was working become the next turn, so a
     // steering comment is never silently dropped.
     await this.applyQueuedMessages(run);
+  }
+
+  /**
+   * Capture the result of a visual run before its completion event is written.
+   *
+   * The agent may have published its own screenshot. When it did not, the
+   * project's own capture command runs in the run's checkout, then its named
+   * fixture/render fallback if the real window could not repaint. Only an
+   * image with real pixels is attached; every failure names the attempted
+   * path and the real error, and records the missing evidence instead of a
+   * placeholder.
+   */
+  private async captureRunScreenshot(run: Row, changedPaths: string[] | null): Promise<void> {
+    if (!changedPaths || changedPaths.length === 0) return;
+    const visualPaths = changedPaths.filter(isVisualPath);
+    if (visualPaths.length === 0) return;
+
+    const published = await this.db.one<Row>(
+      `select count(*)::int as n from events where run_id = $1 and type = 'agent.image'`,
+      [run.id],
+    );
+    if (Number(published?.n ?? 0) > 0) return;
+
+    const project = await this.db.one<Row>(
+      `select p.configuration from workstreams w join projects p on p.id = w.project_id where w.id = $1`,
+      [run.workstream_id],
+    );
+    const playbook = projectPlaybook(await effectiveConfiguration(this.db, project?.configuration));
+    const plan = capturePlan(playbook, visualPaths);
+    const failures: string[] = [];
+    const workspace = String(run.worktree_path ?? "") || this.repos.homePath(String(run.workstream_id));
+    const progress = (message: string) =>
+      this.store.append(String(run.workstream_id), [{ type: "run.progress", payload: { runId: String(run.id), message } }], "system");
+
+    if (plan.attempts.length > 0) await progress("Capturing the visual result");
+
+    for (const attempt of plan.attempts) {
+      if (!this.hub?.execInWorkspace) {
+        failures.push(`${attempt.label}: no runtime is connected to run it`);
+        continue;
+      }
+      let result: Awaited<ReturnType<NonNullable<RuntimeSink["execInWorkspace"]>>>;
+      try {
+        result = await this.hub.execInWorkspace({
+          runtimeId: run.runtime_id == null ? null : String(run.runtime_id),
+          workstreamId: String(run.workstream_id),
+          action: "capture",
+          command: attempt.command,
+          workspace,
+          ...(plan.route ? { route: plan.route } : {}),
+          timeoutMs: AUTO_CAPTURE_TIMEOUT_MS,
+        });
+      } catch (err) {
+        failures.push(`${attempt.label}: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+      if (!result.ok) {
+        const output = String(result.output ?? "").trim().split("\n").filter(Boolean).slice(-3).join(" ");
+        failures.push(`${attempt.label}: ${[result.detail, output].filter(Boolean).join(" ")}`);
+        continue;
+      }
+      const shot = result.screenshot;
+      if (!shot?.data) {
+        failures.push(`${attempt.label}: finished without writing a PNG`);
+        continue;
+      }
+      const bytes = Buffer.from(shot.data, "base64");
+      const problem = pngProblem(bytes);
+      if (problem) {
+        failures.push(`${attempt.label}: ${problem}`);
+        continue;
+      }
+      const blank = blankPngReason(bytes);
+      if (blank) {
+        failures.push(`${attempt.label}: ${blank}`);
+        continue;
+      }
+      const info = pngInfo(bytes)!;
+      const attached = await this.publishRunImage(run, {
+        name: shot.name || "screenshot.png",
+        mimeType: shot.mimeType || "image/png",
+        data: shot.data,
+        caption: automaticCaption({
+          surface: plan.surface,
+          width: info.width,
+          height: info.height,
+          path: attempt.label,
+        }),
+        source: "run",
+      });
+      if (!attached.ok) {
+        failures.push(`${attempt.label}: could not publish (${attached.error ?? "unknown error"})`);
+        continue;
+      }
+      await progress(`Captured ${plan.surface} at ${info.width}×${info.height} (${attempt.label})`);
+      return;
+    }
+
+    // The agent's own explanation is more specific than the platform's when it
+    // already said why it could not capture. Keep it; never overwrite it with
+    // a generic note.
+    const reported = await this.db.one<Row>(
+      `select payload from events where run_id = $1 and type = 'agent.image.missing' order by seq desc limit 1`,
+      [run.id],
+    );
+    if (reported) return;
+
+    const note = captureFailureNote(
+      failures.map((failure) => failure.replace(/\s+/g, " ").trim().slice(0, 150)),
+      Boolean(playbook.captureFallback),
+    );
+    await this.store.append(
+      String(run.workstream_id),
+      [
+        { type: "agent.image.missing", payload: { runId: String(run.id), reason: note } },
+        { type: "run.progress", payload: { runId: String(run.id), message: `No screenshot attached: ${note}` } },
+      ],
+      "system",
+    );
   }
 
   /**

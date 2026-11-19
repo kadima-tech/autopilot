@@ -1,52 +1,16 @@
-//! `autopilot-server`: the Autopilot control plane.
-//!
-//! It owns the public port and the database. Routes that have been ported
-//! answer here; every other request is forwarded to the TypeScript API, which
-//! this process starts on a private port against the same database and keeps
-//! running (see `legacy`). Moving a route is adding it to `routes` and
-//! deleting it from `apps/api`; see `docs/server.md`.
-
-mod auth;
-mod config;
-mod db;
-mod domain;
-mod env;
-mod http;
-mod legacy;
-mod lock;
-mod plugins;
-mod proxy;
-mod routes;
-mod state;
+//! `autopilot-server`: the Autopilot control plane. The library is the
+//! server; this binary reads the configuration and runs it.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use axum::extract::DefaultBodyLimit;
-use axum::middleware::from_fn_with_state;
-use axum::Router;
 
-use crate::config::Config;
-use crate::db::Database;
-use crate::legacy::Legacy;
-use crate::state::AppState;
-
-/// The whole HTTP surface: this server's routes, then the TypeScript API for
-/// everything else, including a method a ported path has no handler for.
-pub fn app(state: AppState) -> Router {
-    Router::new()
-        .merge(auth::routes())
-        .merge(routes::router())
-        .route_layer(from_fn_with_state(state.clone(), auth::require_operator))
-        // Outside auth, so a refusal carries the CORS headers too.
-        .route_layer(from_fn_with_state(state.clone(), proxy::cors))
-        .fallback(proxy::forward)
-        .method_not_allowed_fallback(proxy::forward)
-        .layer(from_fn_with_state(state.clone(), proxy::parity))
-        .layer(DefaultBodyLimit::max(http::BODY_LIMIT))
-        .with_state(state)
-}
+use autopilot_server::config::{self, Config};
+use autopilot_server::db::Database;
+use autopilot_server::legacy::Legacy;
+use autopilot_server::state::AppState;
+use autopilot_server::{app, auth, env};
 
 async fn shutdown_signal() {
     let mut terminate =

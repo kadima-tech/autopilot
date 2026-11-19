@@ -4,7 +4,7 @@
 
 use autopilot_chat::widgets::{ALWAYS_ALLOW, APPROVE, AUTO_APPROVE, DENY};
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
-use autopilot_kit::widgets::{ATTENTION, RETRY};
+use autopilot_kit::widgets::{ATTENTION, DISCARD_UNPUSHED, RETRY};
 use autopilot_shared::actions::{self, Command};
 use autopilot_shared::api::{ApiClient, ApiResult, Attention, Workstream};
 use autopilot_shared::chat::{
@@ -105,6 +105,7 @@ impl ChatBackend for WorkstreamBackend {
             AUTO_APPROVE => Command::auto_approve(target),
             DENY => Command::resolve_approval(target, false),
             RETRY => Command::retry(target),
+            DISCARD_UNPUSHED => Command::discard_unpushed(target),
             other => return Err(format!("Unknown decision {other}.")),
         };
         command.run(client).map(|_| None)
@@ -138,13 +139,19 @@ fn extras(ws: &Workstream) -> Extras {
                     .filter(|item| item.action == RETRY)
                     .filter_map(|_| run.clone()),
             )
+            .chain(
+                ws.attentions
+                    .iter()
+                    .filter(|item| item.action == DISCARD_UNPUSHED)
+                    .map(|_| ws.id.clone()),
+            )
             .collect(),
         pinned: if ws.archived {
             Vec::new()
         } else {
             ws.attentions
                 .iter()
-                .map(|item| pinned(item, run.as_deref()))
+                .map(|item| pinned(item, run.as_deref(), &ws.id))
                 .collect()
         },
         ..Default::default()
@@ -153,7 +160,7 @@ fn extras(ws: &Workstream) -> Extras {
 
 /// An open attention item as a pinned entry: the approval widget for an
 /// approval, the engineering attention widget otherwise.
-fn pinned(item: &Attention, run: Option<&str>) -> ChatEntry {
+fn pinned(item: &Attention, run: Option<&str>, workstream: &str) -> ChatEntry {
     let (kind, data) = match &item.approval_id {
         Some(approval) if item.kind == "approval" => (
             WidgetKind::Approval,
@@ -168,6 +175,7 @@ fn pinned(item: &Attention, run: Option<&str>) -> ChatEntry {
             json!({
                 "id": item.id, "kind": item.kind, "title": item.title, "detail": item.detail,
                 "severity": item.severity, "action": item.action, "runId": run,
+                "workstreamId": workstream,
             }),
         ),
     };

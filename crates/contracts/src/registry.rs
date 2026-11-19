@@ -182,6 +182,10 @@ macro_rules! constants {
 use crate::*;
 
 constants! {
+    "ACCESS_APPROVAL_ACTIONS" => access_grants::ACCESS_APPROVAL_ACTIONS,
+    "ACCESS_GRANT_STATE_LABELS" => access_grants::access_grant_state_labels(),
+    "ACCESS_SETUP_MODES" => access_grants::ACCESS_SETUP_MODES,
+    "ACCESS_WRITE_NEVER_RETAINED" => access_grants::ACCESS_WRITE_NEVER_RETAINED,
     "ACCESS_TOKEN_SAFETY_MARGIN_MS" => credential_broker::ACCESS_TOKEN_SAFETY_MARGIN_MS,
     "APPROVED_PERMISSIONS" => workspace::APPROVED_PERMISSIONS,
     "BROKER_REFRESH_BUDGET_MS" => credential_broker::BROKER_REFRESH_BUDGET_MS,
@@ -270,6 +274,7 @@ constants! {
     "MAX_ATTACHMENT_TOTAL_BYTES" => attachments::MAX_ATTACHMENT_TOTAL_BYTES,
     "MAX_CAPTURE_NOTE" => visual_evidence::MAX_CAPTURE_NOTE,
     "MAX_CONFIGURATION_VALUE" => configuration::MAX_CONFIGURATION_VALUE,
+    "MAX_IMAGE_CAPTION" => visual_evidence::MAX_IMAGE_CAPTION,
     "MAX_PROJECT_NOTE_BODY" => domain::MAX_PROJECT_NOTE_BODY,
     "MAX_PROJECT_NOTE_TITLE" => domain::MAX_PROJECT_NOTE_TITLE,
     "MAX_REPORTED_CHANGED_PATHS" => worker_protocol::MAX_REPORTED_CHANGED_PATHS,
@@ -342,7 +347,12 @@ constants! {
     "TOOL_SCOPE_KINDS" => tools::TOOL_SCOPE_KINDS,
     "VAULT_KEY_BYTES" => harness_credentials::VAULT_KEY_BYTES,
     "VOICE_CHAT_ID" => voice::VOICE_CHAT_ID,
+    "VOICE_FILLER" => voice::VOICE_FILLER,
+    "VOICE_ROUTE_REASONS" => voice::VOICE_ROUTE_REASONS,
     "VOICE_RULES" => prompt_parts::voice_rules(),
+    "VOICE_PENDING_SPOKEN" => voice::VOICE_PENDING_SPOKEN,
+    "VOICE_SENTENCES" => voice::VOICE_SENTENCES.iter().copied().collect::<indexmap::IndexMap<_, _>>(),
+    "VOICE_VIEW_SYNONYMS" => voice::VOICE_VIEW_SYNONYMS.iter().copied().collect::<indexmap::IndexMap<_, _>>(),
     "VOICE_TARGET_REQUIRED" => voice::VoiceTargetKind::ALL
         .iter()
         .map(|kind| (kind.as_str(), kind.required()))

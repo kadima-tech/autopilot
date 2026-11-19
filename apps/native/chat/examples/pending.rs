@@ -19,9 +19,7 @@ use gpui::{
     div, prelude::*, px, size, App, Application, Bounds, Context, Entity, Task, TitlebarOptions,
     Window, WindowBounds, WindowOptions,
 };
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
 
 struct Fixed {
     view: ChatViewModel,
@@ -202,28 +200,25 @@ fn held_model() -> ChatViewModel {
 }
 
 fn main() {
-    let mut capture: Option<PathBuf> = None;
     let mut held = false;
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--capture" => capture = args.next().map(PathBuf::from),
-            "--held" => held = true,
-            _ => {}
+    let capture = harness::fixture_flags(|arg, _| {
+        if arg == "--held" {
+            held = true;
         }
-    }
+    });
     Application::new().run(move |cx: &mut App| {
         autopilot_ui::init(cx);
         let bounds = Bounds::centered(None, size(px(900.), px(860.)), cx);
-        let window = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Pending messages".into()),
-                    ..Default::default()
-                }),
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Pending messages".into()),
                 ..Default::default()
-            },
+            }),
+            ..Default::default()
+        };
+        let window = cx.open_window(
+            harness::window_options(&capture, options),
             |window, cx| {
                 let view = if held { held_model() } else { model() };
                 let source = cx.new(|_| Fixed {
@@ -237,8 +232,8 @@ fn main() {
                     cx,
                 );
                 cx.new(|cx| {
-                    if let Some(path) = capture.clone() {
-                        harness::capture_after(path, Duration::from_secs(2), true, window, cx);
+                    if let Some(request) = capture.request() {
+                        harness::capture_after(request, window, cx);
                     }
                     Root(chat)
                 })
@@ -247,6 +242,8 @@ fn main() {
         if window.is_err() {
             cx.quit();
         }
-        cx.activate(true);
+        if !capture.hide_window() {
+            cx.activate(true);
+        }
     });
 }

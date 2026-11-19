@@ -1,7 +1,8 @@
-import { VoiceTargetSchema, type VoiceTarget } from "@autopilot/contracts";
+import { VoiceTargetSchema, voiceScreenProblem, voiceScreens, voiceSentence, type VoiceScreen, type VoiceTarget } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { ChatError } from "./chat/engine";
+import { loadWorkspace } from "./workspace";
 
 type Row = Record<string, any>;
 
@@ -102,13 +103,19 @@ export async function listVoicePending(db: Db, projectId?: string): Promise<Voic
     })),
     ...attention.map((row): VoicePendingItem => ({
       kind: "attention",
-      description: `Workstream "${clip(row.workstream_title, 100)}" in ${row.project_name} ${
-        row.report?.kind ? `is ${String(row.report.kind).replaceAll("_", " ")}` : `needs you (${row.kind})`}: ${clip(row.report?.text ?? (row.detail || row.title))}`,
+      description: row.report?.kind
+        ? `Workstream "${clip(row.workstream_title, 100)}" in ${row.project_name} is ${String(row.report.kind).replaceAll("_", " ")}: ${clip(row.report.text ?? (row.detail || row.title))}`
+        : voiceSentence("attention", { workstream: clip(row.workstream_title, 100), project: String(row.project_name), kind: String(row.kind), detail: clip(row.detail || row.title) }),
       target: { kind: "workstream", projectId: String(row.project_id), workstreamId: String(row.workstream_id) },
       projectId: String(row.project_id), projectName: String(row.project_name), createdAt: toIso(row.created_at)!,
     })),
   ];
   return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** The views voice can open: those of the layout `GET /api/workspace` serves. */
+export async function loadVoiceScreens(db: Db): Promise<VoiceScreen[]> {
+  return voiceScreens(await loadWorkspace(db));
 }
 
 /**
@@ -129,6 +136,12 @@ export async function resolveVoiceTarget(db: Db, input: unknown): Promise<VoiceT
       return { kind: target.kind };
     case "settings-section":
       return { kind: target.kind, section: target.section };
+    case "view": {
+      const problem = voiceScreenProblem(await loadVoiceScreens(db), target);
+      if (problem) throw new ChatError(problem, 404);
+      if (target.projectId) await project(target.projectId);
+      return { kind: target.kind, screen: target.screen, ...(target.tab ? { tab: target.tab } : {}), ...(target.projectId ? { projectId: target.projectId } : {}) };
+    }
     case "settings":
     case "project":
     case "board":
@@ -179,24 +192,25 @@ export async function describeVoiceTarget(db: Db, target: VoiceTarget): Promise<
     case "task":
     case "design": {
       const task = await db.one<Row>(`select title,external_identifier,status from project_tasks where id=$1`, [target.taskId]);
-      return `The ${target.kind === "design" ? "design for " : ""}ticket ${spokenTicket(task ?? {})} in ${await projectName()}, status ${String(task?.status ?? "unknown").replaceAll("_", " ")}.`;
+      const said = voiceSentence("task", { ticket: spokenTicket(task ?? {}), project: await projectName(), status: String(task?.status ?? "unknown").replaceAll("_", " ") });
+      return target.kind === "design" ? said.replace("The ticket", "The design for ticket") : said;
     }
     case "workstream": {
       const workstream = await db.one<Row>(`select title,status from workstreams where id=$1`, [target.workstreamId]);
       return `Workstream "${clip(workstream?.title, 100)}" in ${await projectName()}, status ${String(workstream?.status ?? "unknown").replaceAll("_", " ")}.`;
     }
     case "project":
-      return `The project ${await projectName()}.`;
     case "board":
-      return `The board of ${await projectName()}.`;
     case "notes":
-      return `The notes of ${await projectName()}.`;
+      return voiceSentence(target.kind, { project: await projectName() });
     case "head-of-product":
-      return "The Head of Product.";
+      return voiceSentence(target.kind);
     case "settings-section":
-      return `The ${clip(target.section, 40)} settings.`;
+      return voiceSentence(target.kind, { section: clip(target.section, 40) });
+    case "view":
+      return target.tab ? `The ${clip(target.tab, 40)} tab of the ${clip(target.screen, 40)} view.` : `The ${clip(target.screen, 40)} view.`;
     case "settings":
-      return target.projectId ? `The settings of ${await projectName()}.` : "The settings.";
+      return target.projectId ? `The settings of ${await projectName()}.` : voiceSentence("settings");
     case "needs-you":
       return "The list of everything waiting on the user.";
   }

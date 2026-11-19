@@ -182,6 +182,8 @@ pub struct PreparedRotation {
     pub broker_accounts: Vec<RotatedCredential>,
     /// Project vault files, re-encrypted under the same new key.
     pub project_files: Vec<RotatedCredential>,
+    /// Environment access credentials, re-encrypted under the same new key.
+    pub access_grants: Vec<RotatedCredential>,
 }
 
 /// Re-encrypt every credential under a fresh vault key and re-wrap it for every
@@ -192,6 +194,7 @@ pub fn prepare_vault_rotation(
     credentials: &[CredentialToRotate],
     broker_accounts: &[CredentialToRotate],
     project_files: &[CredentialToRotate],
+    access_grants: &[CredentialToRotate],
     recipients: &[RotationRecipient],
 ) -> Result<PreparedRotation, String> {
     let new_vault_key = create_vault_key()?;
@@ -209,6 +212,7 @@ pub fn prepare_vault_rotation(
     let rotated = reencrypt(old_vault_key, &new_vault_key, credentials)?;
     let rotated_broker = reencrypt(old_vault_key, &new_vault_key, broker_accounts)?;
     let rotated_files = reencrypt(old_vault_key, &new_vault_key, project_files)?;
+    let rotated_grants = reencrypt(old_vault_key, &new_vault_key, access_grants)?;
     Ok(PreparedRotation {
         vault_key: new_vault_key,
         recovery_wrap,
@@ -216,6 +220,7 @@ pub fn prepare_vault_rotation(
         credentials: rotated,
         broker_accounts: rotated_broker,
         project_files: rotated_files,
+        access_grants: rotated_grants,
     })
 }
 
@@ -346,6 +351,7 @@ mod tests {
             &[CredentialToRotate::credential("cred_1", &v.credential.envelope)],
             &[CredentialToRotate::credential("br_1", &v.credential.envelope)],
             &[CredentialToRotate::project_file(&stored)],
+            &[CredentialToRotate::credential("gnt_1", &v.credential.envelope)],
             &[RotationRecipient {
                 kind: VaultRecipientKind::Runtime,
                 id: "rt_a".into(),
@@ -358,6 +364,8 @@ mod tests {
         assert_ne!(prepared.vault_key, v.vault_key);
         assert_eq!(prepared.credentials.len(), 1);
         assert_eq!(prepared.broker_accounts.len(), 1);
+        assert_eq!(prepared.access_grants.len(), 1);
+        assert_eq!(prepared.access_grants.len(), 1);
         assert_eq!(prepared.recipients.len(), 1);
 
         // The remaining device opens the new key and reads the new ciphertext.
@@ -371,6 +379,10 @@ mod tests {
         );
         assert_eq!(
             decrypt_harness_credential(&opened, &prepared.broker_accounts[0].ciphertext).unwrap(),
+            v.credential.plaintext
+        );
+        assert_eq!(
+            decrypt_harness_credential(&opened, &prepared.access_grants[0].ciphertext).unwrap(),
             v.credential.plaintext
         );
 
@@ -407,6 +419,7 @@ mod tests {
             &v.vault_key,
             &v.recovery.key,
             &[CredentialToRotate::credential("cred_1", &broken)],
+            &[],
             &[],
             &[],
             &[],

@@ -22,7 +22,9 @@ import {
 } from "./environments";
 export * from "./routing";
 export * from "./tool-approval";
+export * from "./access-grants";
 import { VisualEvidence } from "./visual-evidence";
+import { DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
 import type { AccountState } from "./accounts";
 import { AttachmentRef, Id, ImageOutput, MAX_ATTACHMENTS, type AttachmentData } from "./attachments";
@@ -39,7 +41,7 @@ import { DESIGN_DECISION_MAX_REASON, DesignDecisionSchema } from "./planning";
 import { ConfigurationScope, MAX_CONFIGURATION_VALUE } from "./configuration";
 import type { ChatSurface } from "./chat";
 import type { LeasePurpose } from "./worker-protocol";
-import type { LeaseChat, LeaseGit, WorkspaceDiffStat, WorkspaceTransport } from "./worker-protocol";
+import type { LeaseChat, LeaseGit, LeaseGitForge, WorkspaceDiffStat, WorkspaceTransport } from "./worker-protocol";
 import type { RuntimeApprovalState } from "./runtime-identity";
 import {
   LocalCheckoutInput,
@@ -348,11 +350,13 @@ export const RunStatus = z.enum([
   "cancelled",
   "stalled",
   "paused",
+  /** An interruption was recorded and the same run will be leased again. */
+  "recovering",
 ]);
 export type RunStatus = z.infer<typeof RunStatus>;
 
 export const Severity = z.enum(["urgent", "normal", "low"]);
-export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", "merge"]);
+export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", "merge", "discard"]);
 
 /* ------------------------------------------------------------------ */
 /* Attachments                                                         */
@@ -589,6 +593,22 @@ export const EventPayloads = {
     approvalId: Id.optional(),
     message: z.string().default(""),
   }),
+  /**
+   * The engineering agent recorded the result of discovery on the ticket.
+   * `message` is the conversation's account of it, so the run and the ticket
+   * say the same thing; the ticket's `discovery` holds the structured result.
+   */
+  "discovery.recorded": z.object({
+    projectTaskId: Id,
+    status: z.string(),
+    message: z.string().default(""),
+  }),
+  /** A human decided an open discovery: split it or accept the risk. */
+  "discovery.decided": z.object({
+    projectTaskId: Id,
+    decision: z.enum(["split", "accept_risk"]),
+    message: z.string().default(""),
+  }),
   "routing.decided": z.object({
     taskId: Id,
     /**
@@ -657,7 +677,15 @@ export const EventPayloads = {
     branch: z.string(),
     worktree: z.string(),
   }),
-  "run.started": z.object({ runId: Id, adapter: z.string(), model: z.string() }),
+  "run.started": z.object({
+    runId: Id,
+    adapter: z.string(),
+    model: z.string(),
+    /** The exact base commit the run fetched before the harness started. */
+    baseSha: z.string().nullable().default(null),
+    /** The ref that commit was read from (`refs/remotes/origin/<base>`). */
+    baseRef: z.string().default(""),
+  }),
   "run.progress": z.object({
     runId: Id,
     message: z.string(),
@@ -741,6 +769,36 @@ export const EventPayloads = {
   }),
   "run.failed": z.object({ runId: Id, error: z.string() }),
   "run.stalled": z.object({ runId: Id, reason: z.string().default("lease expired") }),
+  /** A restart or a lost lease interrupted this run; it stays durable and can resume. */
+  "run.interrupted": z.object({
+    runId: Id,
+    reason: z.string().default(""),
+    /** False when the recovery budget is spent and the run is parked instead. */
+    recoverable: z.boolean().default(true),
+    /** Automatic recoveries already used, and the most one run may use. */
+    recoveries: z.number().int().default(0),
+    maxRecoveries: z.number().int().default(0),
+    /** The worktree and branch the resumed run must keep using. */
+    branch: z.string().default(""),
+    worktree: z.string().default(""),
+    /** Where the run can safely continue from, in words. */
+    safePoint: z.string().default(""),
+    /** Completed steps and the total the worker advertised, when it advertised them. */
+    stepsDone: z.number().int().default(0),
+    stepsTotal: z.number().int().default(0),
+  }),
+  /** The same run was leased again after an interruption, on its existing branch and worktree. */
+  "run.resumed": z.object({
+    runId: Id,
+    reason: z.string().default(""),
+    runtimeId: z.string().default(""),
+    epoch: z.number().int().default(0),
+    recovery: z.number().int().default(0),
+    maxRecoveries: z.number().int().default(0),
+    branch: z.string().default(""),
+    worktree: z.string().default(""),
+    safePoint: z.string().default(""),
+  }),
   /** The harness account hit a usage limit; the run waits for it to reset instead of failing. */
   "run.paused": z.object({
     runId: Id,
@@ -779,6 +837,21 @@ export const EventPayloads = {
   }),
   "workstream.unarchived": z.object({
     reason: z.string().optional(),
+  }),
+  /**
+   * A run ended with commits that did not reach the remote: they exist only
+   * in the named runtime's checkout, so the workstream's runs go to it alone.
+   */
+  "workstream.unpushed.held": z.object({
+    runtimeId: Id,
+    runtimeName: z.string(),
+    sha: z.string(),
+  }),
+  /** The held commits were pushed, or the user gave them up. */
+  "workstream.unpushed.cleared": z.object({
+    reason: z.enum(["pushed", "discarded"]),
+    runtimeName: z.string().default(""),
+    sha: z.string().default(""),
   }),
   "change.requested": z.object({
     runId: Id,
@@ -859,6 +932,8 @@ export function parseEvent(input: { type: string; payload: unknown }): EventInpu
 export const EVENT_TEXT_LIMITS: Record<string, Record<string, number>> = {
   "task.created": { objective: 1_000_000 },
   "project_task.started": { message: 2_000 },
+  "discovery.recorded": { message: 16_000 },
+  "discovery.decided": { message: 8_000 },
   "workstream.created": { goal: 1_000_000 },
   "user.message": { text: 1_000_000 },
   "agent.message": { text: 256_000 },
@@ -869,6 +944,8 @@ export const EVENT_TEXT_LIMITS: Record<string, Record<string, number>> = {
   "run.cancelled": { reason: 8_000 },
   "run.failed": { error: 16_000 },
   "run.stalled": { reason: 8_000 },
+  "run.interrupted": { reason: 8_000, safePoint: 8_000 },
+  "run.resumed": { reason: 8_000, safePoint: 8_000 },
   "run.paused": { reason: 8_000 },
   "run.continued": { reason: 8_000 },
   "approval.requested": { title: 2_000, detail: 16_000 },
@@ -1077,6 +1154,8 @@ export const CommandPayloads = {
   "workstream.fixConflicts": z.object({ workstreamId: Id }),
   "workstream.archive": z.object({ workstreamId: Id }),
   "workstream.unarchive": z.object({ workstreamId: Id }),
+  /** Give up the commits one computer holds unpushed, so the next run may start elsewhere from what the remote has. */
+  "workstream.unpushed.discard": z.object({ workstreamId: Id }),
   "workstream.openChange": z.object({
     workstreamId: Id,
     provider: z.string().optional(),
@@ -1180,6 +1259,17 @@ export const CommandPayloads = {
         }),
       )
       .max(5000)
+      .optional(),
+    // Environment access credentials. Required when one is stored, so a vault
+    // rotation cannot silently strand an agent's access.
+    accessGrants: z
+      .array(
+        z.object({
+          id: Id,
+          ciphertext: CredentialCiphertextSchema,
+        }),
+      )
+      .max(200)
       .optional(),
   }),
   /**
@@ -1420,6 +1510,11 @@ export const CommandPayloads = {
   }),
   /** Re-enable the design pass of a skipped ticket: the block returns. */
   "projectTask.reenableDesign": z.object({ taskId: Id }),
+  /**
+   * A human decides an open discovery: split the ticket (as suggested or
+   * adjusted) or accept the risk and continue. The agent never decides this.
+   */
+  "projectTask.decideDiscovery": DiscoveryDecisionSchema,
   /**
    * Rough notes are project-scoped scratch material above the planning board.
    *
@@ -1888,7 +1983,7 @@ export interface AttentionItem {
   severity: "urgent" | "normal" | "low";
   title: string;
   detail: string;
-  action: "approve" | "answer" | "inspect" | "retry" | "merge";
+  action: "approve" | "answer" | "inspect" | "retry" | "merge" | "discard";
   approvalId?: string;
   /**
    * The approval's own action (`tool` when a harness asks before a tool call)
@@ -2022,6 +2117,13 @@ export interface RunView {
   profileId: string | null;
   runtimeId: string | null;
   branch: string | null;
+  /**
+   * The exact base commit this run started from:
+   * `refs/remotes/origin/<baseBranch>` as it was fetched before the harness
+   * ran. Null for a run that never reached its checkout, or one recorded
+   * before the base was captured.
+   */
+  baseSha: string | null;
   worktreePath: string | null;
   summary: string | null;
   error: string | null;
@@ -2342,6 +2444,12 @@ export interface ProjectTaskView {
    */
   designSkip: ProjectTaskDesignSkip | null;
   /**
+   * What the engineering agent found before it started implementing, and what
+   * the user decided about it. Null on tickets that have had no discovery,
+   * including every non-engineering ticket.
+   */
+  discovery: ProjectTaskDiscovery | null;
+  /**
    * Display state: an imported ticket the viewer has ignored.
    *
    * Ignoring never changes the workflow status or the external issue. The board
@@ -2430,11 +2538,166 @@ export interface RunTaskSnapshot {
   /** The design ticket this ticket serves, when it is one. */
   designFor: { id: string; title: string } | null;
   /** References to the images the run was given. */
-  attachments: Array<{ id: string; name: string; mimeType: string; size: number }>;
+  attachments: Array<{
+    id: string;
+    name: string;
+    mimeType: string;
+    size: number;
+    /** False when the bytes could not be read at run start. Absent on older captures. */
+    readable?: boolean;
+    /** Why an unreadable attachment was missing from the lease. */
+    reason?: string | null;
+  }>;
   /** Hash of the content fields; compared with the live ticket for the notice. */
   fingerprint: string;
   capturedAt: string;
 }
+
+/** One project instruction entry as the run received it. */
+export interface RunContextPlaybookEntry {
+  key: string;
+  label: string;
+  value: string;
+  /** The agent-recorded caveat shown with this entry, when there is one. */
+  note: string | null;
+  /** The run that recorded this entry, when an agent did. */
+  recordedBy: string | null;
+}
+
+/** One tool the lease advertised. */
+export interface RunContextToolGrant {
+  id: string;
+  name: string;
+  permission: string;
+  version: number;
+  scope: "role" | "project";
+  /** What a plugin tool tells the agent, verbatim; absent for the built-in tools. */
+  usage: string | null;
+}
+
+/** A tool the run did not get, and why. */
+export interface RunContextWithheldTool {
+  id: string;
+  name: string;
+  reason: string;
+}
+
+/** One pinned design file materialised for the run. */
+export interface RunContextDesignAsset {
+  path: string;
+  /** The chosen visual's HTML, when the pinned spec is written text. */
+  body: string | null;
+}
+
+/** The approved, pinned design this run received. */
+export interface RunContextDesign {
+  reviewId: string;
+  versionId: string;
+  version: number;
+  title: string;
+  mode: string;
+  format: string;
+  path: string;
+  relativePath: string | null;
+  /** The artifact itself, captured so a later design edit cannot rewrite it. */
+  body: string | null;
+  asset: RunContextDesignAsset | null;
+}
+
+/**
+ * One environment grant as it stood when the run started. Presence, scope and
+ * revocation only: the credential's ciphertext never leaves the vault.
+ */
+export interface RunContextAccessGrant {
+  id: string;
+  environment: string;
+  identity: string;
+  kind: string;
+  scope: string;
+  state: string;
+  stateLabel: string;
+  revokedAt: string | null;
+  lastUsedAt: string | null;
+}
+
+/**
+ * What a run was given and what it could reach at the moment it was leased.
+ *
+ * Captured once on the run; a later playbook, tool, credential, repository or
+ * design change never rewrites it. The ticket itself stays in `RunTaskSnapshot`.
+ */
+export interface RunContextSnapshot {
+  capturedAt: string;
+  prompt: {
+    title: string;
+    risk: string;
+    /** The exact objective handed to the worker, after instructions, discovery and memory. */
+    objective: string;
+    /** The prompt parts the lease granted, in order. */
+    parts: string[];
+    /** What plugins added to this role's instructions, verbatim. */
+    pluginInstructions: string[];
+    /** Plugin tools advertised to the run, with what the agent was told about each. */
+    pluginTools: Array<{ id: string; usage: string }>;
+  };
+  projectInstructions: {
+    entries: RunContextPlaybookEntry[];
+    /** The entries the run was told to record, when recording was granted. */
+    recordOffered: boolean;
+    missing: string[];
+  };
+  harness: {
+    adapter: string;
+    model: string | null;
+    profileId: string | null;
+    profileName: string | null;
+    runtimeId: string | null;
+    runtimeName: string | null;
+    resumeSession: boolean;
+    conflictFix: boolean;
+  };
+  tools: {
+    granted: RunContextToolGrant[];
+    withheld: RunContextWithheldTool[];
+  };
+  credentials: {
+    billing: { mode: string; label: string; source: string } | null;
+    /** The vault credential the lease carried; never its ciphertext. */
+    harness: { present: boolean; kind: string | null; envVar: string | null; profileId: string | null } | null;
+    /** A subscription broker capability; never its token. */
+    broker: { present: boolean; accountId: string | null; harnessId: string | null } | null;
+    access: RunContextAccessGrant[];
+  };
+  repository: {
+    id: string | null;
+    name: string | null;
+    remote: string | null;
+    provider: string | null;
+    providerLabel: string | null;
+    branch: string;
+    baseBranch: string;
+    baseSha: string | null;
+    mode: string;
+    /** The branch this run may push, when it has a repository. */
+    pushBranch: string | null;
+    read: boolean;
+    push: boolean;
+    openChangeRequest: boolean;
+    forgeCredential: boolean;
+  };
+  design: RunContextDesign | null;
+  attachments: Array<{
+    id: string;
+    name: string;
+    mimeType: string;
+    size: number;
+    readable: boolean;
+    reason: string | null;
+  }>;
+}
+
+/** Whether a run's context snapshot exists, is still pending, or predates capture. */
+export type RunContextState = "captured" | "pending" | "missing" | "none";
 
 /** `GET /api/workstreams/:id/task-snapshot`. */
 export interface WorkstreamTaskSnapshot {
@@ -2448,6 +2711,10 @@ export interface WorkstreamTaskSnapshot {
   current: { id: string; projectId: string; title: string } | null;
   /** The ticket's content differs from the snapshot (or it is gone). */
   changed: boolean;
+  /** What the run was given; null when it predates capture. */
+  context: RunContextSnapshot | null;
+  /** `captured`, `pending` (not leased yet), `missing` (predates capture) or `none`. */
+  contextState: RunContextState;
 }
 
 /**
@@ -3645,6 +3912,18 @@ export type WorkerHello = {
   publicKey?: string;
   /** Fingerprint derived by `runtimeFingerprint`; the control plane re-derives it. */
   fingerprint?: string;
+  /**
+   * A new id for every worker process. It lets the control plane tell a
+   * reconnecting process that still owns its runs from a restarted one that
+   * cannot have them.
+   */
+  incarnation?: string;
+  /**
+   * Run ids this process is actually executing. A worker that finished a run
+   * while the control plane was down reports none, so its stale lease is
+   * resumed at once instead of waiting for the TTL.
+   */
+  activeRuns?: string[];
   capabilities: {
     adapters: string[];
     models: string[];
@@ -3699,6 +3978,12 @@ export type WorkerLeaseMessageV2 =
       changedPaths?: string[];
       /** Forge workspace, conflict-fix run: whether the latest base merges into the head without a conflict; null when git could not tell. */
       mergesCleanly?: boolean | null;
+      /**
+       * Git transport: the worktree's head when it holds commits that did not
+       * reach the remote (the push failed or was skipped). They exist only on
+       * this runtime, which keeps them for the workstream's next run.
+       */
+      unpushedHead?: string;
       /** What the harness reported it consumed; absent when the protocol predates tracking. */
       usage?: ReportedRunUsage;
     };
@@ -3985,6 +4270,13 @@ export type ControlToWorker =
         path: string;
         /** Absent means `shared`. */
         transport?: WorkspaceTransport;
+        /**
+         * The forge remote and its credential sealed to this runtime, for a
+         * worktree the worker shares with the control plane. A `git` lease
+         * carries the same access inside `git`; this makes the run's own
+         * `git fetch`/`ls-remote` work in either transport.
+         */
+        forge?: LeaseGitForge;
         /** The run branch this worktree is on. */
         branch: string;
         /** The workstream branch this run branch was forked from. */

@@ -390,9 +390,12 @@ client contract is `docs/voice.md`.
   `POST /api/voice/stop` call the engine on the voice chat, so idempotency
   and the one-active-turn refusal (409) are the engine's. A system notice
   is refused while a voice turn is active by that same rule.
+  `GET /api/voice/turns` (`VoiceService.turns`) lists how the newest
+  messages were routed, from `chat_turns.data` through a fixed set of
+  fields, for debugging.
 - **Tiers** (`VoiceService.answer`, called from `SupervisorService.enqueue`
   once the engine has checked the request key and the one-active-turn rule).
-  Tier 0 (`voice-fast.ts`: `voiceConfirmationReply`, `VOICE_COMMANDS`) and
+  Tier 0 (`voice-fast.ts`: `voiceConfirmationReply`) and
   tier 1 (`voiceOptions`, then `chooseVoiceIntentWithJev` in
   `jev-routing.ts`) choose a `VoiceAction`; `VoiceService.perform` carries it
   out through the tool handlers below on a draft turn, and `record` writes
@@ -404,8 +407,24 @@ client contract is `docs/voice.md`.
   confirmation; tier 0 redeems it through `confirm` like the agent's second
   call. When neither tier answers, `answer` returns the turn data for the
   agent's turn (`tier: 2`, `escalated`, `jev`, `hint`, `timings.fast`) and
-  `SupervisorAgent.enqueue` queues it. Client contract and the phrase table:
-  `docs/voice.md`.
+  `SupervisorAgent.enqueue` queues it, writing `voice.route` (`voiceRoute`
+  of that data: why the fast tiers passed) between `user.message` and
+  `turn.status`.
+- **The app answers first.** The exact commands never reach the server: the
+  native app matches what it heard against its own table
+  (`apps/native/shared/src/voice/command.rs`: an acknowledgement, what is
+  waiting, a view, tab, board, notes, project or setting by name, a ticket by
+  its tracker identifier) over a `Scene` the host keeps current
+  (`AppWindow::voice_scene`: the view on show, the projects, the tickets, the
+  layout's views through `voiceScreens`, and the workstream attention). On a
+  match `VoiceService` navigates, feeds the machine a tier 0 reply and sends
+  nothing; nothing of it is recorded. Only an unmatched command, a system
+  notice and the answer to one are posted. The server therefore keeps no
+  command table: its tier 0 is the yes or no to a confirmation, which needs
+  the key it issued. `VOICE_SENTENCES`, `VOICE_VIEW_SYNONYMS` and
+  `VOICE_FILLER` (contracts, mirrored in Rust) hold the wording and word
+  lists both sides use, so the app and Jev's answers say the same sentence.
+  Client contract and the phrase table: `docs/voice.md`.
 - **Jev** (`jev-routing.ts`). `askJev` is the one transport: the request, the
   time budget, the envelope and the failure codes. `chooseModelWithJev` and
   `chooseVoiceIntentWithJev` are its two callers. `jevVoiceRequest` cuts the
@@ -422,8 +441,9 @@ client contract is `docs/voice.md`.
   `autopilot tool voice.<name> '<json>'`. The objective is `VOICE_OBJECTIVE`
   followed by the context inline as JSON, so the model does not spend a
   call reading a file:
-  `{ now, message: { text, origin }, notice?, about?: { target, description }, screen?, likely?: { note, candidates }, transcript, portfolio }`.
-  `screen` is the message's `view`; `likely` is what the fast tiers matched.
+  `{ now, message: { text, origin }, notice?, about?: { target, description }, screen?, views, likely?: { note, candidates }, transcript, portfolio }`.
+  `screen` is the message's `view`; `views` is each view's id, title and tab
+  ids, for a `view` target; `likely` is what the fast tiers matched.
   The worker needs no change: it writes a context file only when the lease
   names one.
 - **Overview.** `SupervisorService.overview` is read once per voice message,
@@ -438,7 +458,10 @@ client contract is `docs/voice.md`.
   `agent.message { text, final, via? }` and `ui.focus { target, reason }`.
   `via { tier, ms }` is on every final voice message; for tier 2 it is added
   when the turn finishes, from the time the fast tiers took plus the turn's
-  own. Unlike
+  own, with the `voice.route` facts (`reason`, `confidence?`, `threshold?`).
+  A voice turn that failed because its account was refused writes a final
+  message with the sentence to speak (`spokenTurnFailure`) before
+  `turn.status failed`. Unlike
   the Head of Product, a voice turn forwards each streamed `agent.message` at
   once as `final: false`, carrying the full text of the message in progress
   (the planning chat's rule: every update is kept, the latest stands), so
@@ -448,7 +471,23 @@ client contract is `docs/voice.md`.
 - **`VoiceTarget`** (`packages/contracts/src/voice.ts`, mirrored in
   `crates/contracts/src/voice.rs`): a kind and the ids it needs
   (`VOICE_TARGET_REQUIRED`). `resolveVoiceTarget` (`voice-pending.ts`) checks
-  the ids exist and belong together and fills in the parent project.
+  the ids exist and belong together and fills in the parent project. A
+  `view` target names a view of the layout and optionally a tab of it; both
+  are checked with `voiceScreenProblem` against `voiceScreens(loadWorkspace)`.
+  The native host shows it with `show_view` and `tab.show { tab }`
+  (`apps/native/engineering/src/host/voice.rs`).
+- **Account.** A supervisor-surface turn has no project, so
+  `SupervisorAgent` resolves its harness and account from the install's
+  harness defaults. A refused credential (`credential rejected:` from the
+  worker) marks the account in `finishTurn` and at run completion
+  (`noteCredentialOutcome`, `harness_profiles.credential_rejected_at`);
+  `configuredAccounts` then lists it last for every surface, and
+  `SupervisorAgent` also passes over a marked default account
+  (`usableAccount`) and a harness with only marked accounts
+  (`withoutRejected`). Rotating the credential or completing a turn on the
+  account clears the mark. `claimNext` records the account on the turn
+  (`chat_turns.profile_id`), which it did not before. See "The agent's
+  account" in `docs/voice.md`.
 - **Tools** (`VoiceService`, `POST /api/voice/tools/:key`, public in
   `auth.ts`, authorised by `turnForToken`, the lookup the planning tools
   use, plus "this is a voice turn"). Each reuses the service the app calls:

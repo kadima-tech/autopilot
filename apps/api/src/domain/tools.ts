@@ -42,6 +42,8 @@ const CORE_TOOL_HANDLERS = new Set([
   "planning.note",
   "planning.config",
   "memory.propose",
+  "discovery.record",
+  "playbook.record",
 ]);
 
 /** A plugin's tool as the library and the lease need it. */
@@ -183,10 +185,13 @@ const BUILTIN_TOOLS: BuildinTool[] = [
   },
   {
     key: "planning.note",
-    name: "Capture project note",
-    description: "Capture a rough note in the project without creating a ticket.",
+    name: "Capture or read project note",
+    description:
+      "Capture a rough note in the project without creating a ticket, or read one note in full with operation \"read\" and its noteId (the planning context carries only an excerpt).",
     permission: "note:write",
-    parameters: [param("title", "string", "Short note title."), param("body", "string", "Note body.", true)],
+    parameters: [
+      param("operation", "string", "create (default) or read."),
+      param("noteId", "string", "The note to read in full when operation is read."),param("title", "string", "Short note title."), param("body", "string", "Note body.", true)],
     roles: ["pm", "breakout"],
   },
   {
@@ -219,6 +224,36 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     ],
     roles: ["engineering"],
   },
+  {
+    key: "discovery.record",
+    name: "Record discovery",
+    description:
+      "Record what discovery found on the ticket: what was inspected and what could not be, the risks and the recommendation (proceed, split or blocked on missing access). The agent never splits a ticket or decides a split itself.",
+    permission: "ticket:discover",
+    parameters: [
+      param("recommendation", "string", "proceed, split or blocked.", true),
+      param("summary", "string", "What was found."),
+      param("inspected", "array", "What was inspected."),
+      param("couldNotInspect", "array", "What could not be inspected."),
+      param("risks", "array", "The risks found."),
+      param("missingAccess", "string", "For blocked: exactly what access is missing."),
+      param("packages", "array", "For split: at least two {title, risk} work packages."),
+    ],
+    roles: ["engineering"],
+  },
+  {
+    key: "playbook.record",
+    name: "Record a playbook entry",
+    description:
+      "Record how to run, build, test or screenshot the project in its playbook, so every later run starts with it. The entry is marked as recorded by this run until the user changes it. The project's rules cannot be recorded this way.",
+    permission: "project:playbook",
+    parameters: [
+      param("field", "string", "toolchains, run, runFake, runReal, build, test or capture.", true),
+      param("command", "string", "The command, run without a shell in the checkout. A capture command contains {out}.", true),
+      param("note", "string", "Caveats, such as what a capture does not show."),
+    ],
+    roles: ["engineering"],
+  },
 ];
 
 /**
@@ -228,7 +263,7 @@ const BUILTIN_TOOLS: BuildinTool[] = [
  * at all. A revoked grant keeps its row, so an upgrade never resurrects it; a
  * grant that was never seeded has no row, so an upgrade can add it.
  */
-const SEED_VERSION = 4;
+const SEED_VERSION = 6;
 const SEED_KEY = "toolCatalogSeedVersion";
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -706,6 +741,20 @@ export async function resolveLeaseToolGrants(
     grants.push({ id: grant.key, url, version: grant.version });
   }
   return { grants, effective, instructions: agentInstructions(input.role) };
+}
+
+/**
+ * Keep the grants a chat surface may carry. The surface's spec lists the
+ * control plane's own endpoints it allows; a plugin tool is not on that list
+ * by name (plugins are added at runtime), so it rides along whenever its grant
+ * for the role resolved to the plugin endpoint.
+ */
+export function grantsForSurface(resolved: ResolvedToolGrants, surfaceTools: readonly string[]): ResolvedToolGrants {
+  const allowed = new Set(surfaceTools);
+  return {
+    ...resolved,
+    grants: resolved.grants.filter((grant) => allowed.has(grant.id) || pluginTools.has(grant.id)),
+  };
 }
 
 /** The route every plugin tool is called through, followed by the tool's key. */

@@ -39,6 +39,33 @@ impl std::ops::Deref for HarnessRunResult {
     }
 }
 
+/// Give a harness child the run's git access without a config file.
+///
+/// The credential travels in the lease, is opened in the worker's memory, and
+/// reaches one child's environment. `GIT_TERMINAL_PROMPT=0` and SSH batch mode
+/// make a refused credential a fast error rather than an interactive login;
+/// the per-command `GIT_CONFIG_*` entries let a token-bearing header or a
+/// credential helper work while leaving the repository's own config untouched.
+pub fn with_git_access(ctx: &AdapterContext, mut env: Env) -> Env {
+    for (name, value) in &ctx.git_env {
+        env.insert(name.clone(), value.clone());
+    }
+    env.insert("GIT_TERMINAL_PROMPT".into(), "0".into());
+    if !env.contains_key("GIT_SSH_COMMAND") {
+        env.insert("GIT_SSH_COMMAND".into(), "ssh -o BatchMode=yes".into());
+    }
+    if !ctx.git_config.is_empty() {
+        let entries = autopilot_contracts::git_access::git_config_env(
+            &ctx.git_config,
+            env.iter().map(|(name, value)| (name.as_str(), value.as_str())),
+        );
+        for (name, value) in entries {
+            env.insert(name, value);
+        }
+    }
+    env
+}
+
 /// Spawn a harness and stream its stdout line by line.
 ///
 /// Every harness reports consumption inside the stream the adapter already
@@ -47,6 +74,7 @@ impl std::ops::Deref for HarnessRunResult {
 /// with an identical contract.
 pub async fn run_harness(ctx: &AdapterContext, run: HarnessRun<'_>) -> anyhow::Result<HarnessRunResult> {
     let HarnessRun { binary, args, cwd, env, idle, max, on_line, on_stderr } = run;
+    let env = with_git_access(ctx, env);
     let limits = harness_limits(idle, max);
     let sink = ctx.sink.clone();
     let mut sniff = |line: &str| {
@@ -74,15 +102,33 @@ fn spawn_code(err: &std::io::Error) -> String {
     }
 }
 
+/// A harness CLI that ended with its own failure, as opposed to a platform
+/// step around it (the workspace, the commit, the push). Only this may be
+/// read as the harness refusing its credential.
+#[derive(Debug)]
+pub struct HarnessExit {
+    pub message: String,
+    /// What the harness itself said, without the exit-code preamble.
+    pub detail: String,
+}
+
+impl std::fmt::Display for HarnessExit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for HarnessExit {}
+
 /// The error for a harness that did not exit cleanly. Harness errors are often
 /// dumps where the first lines carry the reason and the tail the payload, so
 /// both ends are kept.
-pub fn fail_message(result: &HarnessRunResult, harness: &str, last_error: &str) -> String {
+pub fn harness_exit(result: &HarnessRunResult, harness: &str, last_error: &str) -> anyhow::Error {
     if result.aborted {
-        return "cancelled by user".into();
+        return anyhow::anyhow!("cancelled by user");
     }
     if let Some(timeout) = result.timeout {
-        return timeout_message(harness, timeout, result.limits);
+        return anyhow::anyhow!(timeout_message(harness, timeout, result.limits));
     }
     let lines: Vec<&str> = result.stderr.split('\n').filter(|line| !line.is_empty()).collect();
     let detail = if !last_error.is_empty() {
@@ -97,7 +143,7 @@ pub fn fail_message(result: &HarnessRunResult, harness: &str, last_error: &str) 
         }
         kept.join("\n")
     };
-    format!("{harness} exited with {}: {detail}", result.code)
+    HarnessExit { message: format!("{harness} exited with {}: {detail}", result.code), detail }.into()
 }
 
 /// The harness child's credential environment: one entry, never merged into
@@ -177,4 +223,36 @@ pub fn subscription_billing(ctx: &AdapterContext) -> anyhow::Result<bool> {
         );
     }
     Ok(subscription)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn git_access_reaches_the_child_environment_without_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = crate::testing::context(dir.path());
+        ctx.git_env = vec![("AUTOPILOT_GITHUB_TOKEN".into(), "tok-123".into())];
+        ctx.git_config = vec![("credential.helper".into(), "!f() { echo password=$AUTOPILOT_GITHUB_TOKEN; }; f".into())];
+        let env = with_git_access(&ctx, Env::new());
+        assert_eq!(env.get("AUTOPILOT_GITHUB_TOKEN").map(String::as_str), Some("tok-123"));
+        assert_eq!(env.get("GIT_TERMINAL_PROMPT").map(String::as_str), Some("0"));
+        assert_eq!(env.get("GIT_CONFIG_COUNT").map(String::as_str), Some("1"));
+        assert_eq!(env.get("GIT_CONFIG_KEY_0").map(String::as_str), Some("credential.helper"));
+        assert_eq!(
+            env.get("GIT_CONFIG_VALUE_0").map(String::as_str),
+            Some("!f() { echo password=$AUTOPILOT_GITHUB_TOKEN; }; f")
+        );
+    }
+
+    #[test]
+    fn an_existing_git_config_count_is_kept_and_extended() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = crate::testing::context(dir.path());
+        ctx.git_config = vec![("http.https://ctl.example/.extraHeader".into(), "Authorization: Bearer t".into())];
+        let env = with_git_access(&ctx, Env::from([("GIT_CONFIG_COUNT".into(), "2".into())]));
+        assert_eq!(env.get("GIT_CONFIG_COUNT").map(String::as_str), Some("3"));
+        assert_eq!(env.get("GIT_CONFIG_KEY_2").map(String::as_str), Some("http.https://ctl.example/.extraHeader"));
+    }
 }

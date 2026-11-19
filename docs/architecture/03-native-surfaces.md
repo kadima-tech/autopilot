@@ -95,7 +95,7 @@ migration step.
 | `autopilot-voice` | `voice/` | no | Voice mode's engines, the only crate that links `sherpa-onnx` and `cpal`: the microphone (`audio.rs`), what every chunk of audio goes through behind the `WakeDetector` and `SpeechGate` traits (`pipeline.rs`), those traits on the downloaded models (`sherpa.rs`), the listening thread (`listener.rs`), `SpeechToText` and its engines (`stt.rs`) and `TextToSpeech` through `say` (`tts.rs`). Only the host crate depends on it |
 | `autopilot-plugin` | `plugin/` | yes | The seam between the host and its plugins: `Plugin`, `Registry`, the `View` trait, `Intent`, the `Host` handle and the shared `Workspace` data. See [06-plugin-architecture.md](06-plugin-architecture.md) |
 | `autopilot-kit` | `kit/` | yes | What the built-in views share, so no view depends on another: `screen.rs` (the layout pieces, `fetch` / `fetch_in`, the one way a view runs a request off the UI thread, and the events a built-in screen sends the host), `cards.rs`, `panel.rs`, the workstream sidebar (`sidebar.rs`, `nav.rs`), the workstream chat's own widgets (`widgets.rs`: pull request and attention), and the dialogs more than one view opens (`new_task.rs`, `harness_editor.rs`) |
-| `autopilot-plugin-engineering` | `plugins/engineering/` | yes | The Engineering view (`view.rs`: the `EngineeringScreen` struct, constructor and `Render`; its sidebar in `view/chrome.rs`; the workstream detail, its header actions, Changes and Memory tabs and their writes in `view/detail.rs`; its workstream list, selection and what the stream says about them in `view/data.rs`), its chat backend (`backend.rs`) and the "Continue in a new workstream" dialog (`fork.rs`) |
+| `autopilot-plugin-engineering` | `plugins/engineering/` | yes | The Engineering view (`view.rs`: the `EngineeringScreen` struct, constructor and `Render`; its sidebar in `view/chrome.rs`; the workstream detail, its header actions, the read-only Run context inspector and the Changes and Memory tabs with their writes in `view/detail.rs`; its workstream list, selection and what the stream says about them in `view/data.rs`), its chat backend (`backend.rs`) and the "Continue in a new workstream" dialog (`fork.rs`) |
 | `autopilot-plugin-planning` | `plugins/planning/` | yes | The Planning view: the screen's state, loads and `Render` in `lib.rs`, the chat backend in `backend.rs`, conversation picking, breakouts and autonomy in `conversations.rs`, the header in `header.rs`, the Memory tab in `memory.rs`, the other tabs in `tabs.rs`, and the Board in `board.rs` with `board/{toolbar,column,card,drag}.rs` |
 | `autopilot-plugin-design` | `plugins/design/` | yes | The Design view: the canvas tabs in `canvas.rs`, the live previews, gallery and full-screen viewer in `preview.rs`, and the inline answer form for a turn's questions in `questions.rs` (its wording and reply in `shared/src/design/questions.rs`) |
 | `autopilot-plugin-projects` | `plugins/projects/` | yes | The Projects view: the Head of Product in `supervisor/`, the portfolio in `overview.rs`, a project's page (header, area strip, Overview) in `detail.rs` and its grouped Settings in `settings.rs`, laid out by `shared/src/projects/sections.rs`; the shared tools' editor and grant dialogs in `tools/{editor,grant}.rs`. Its Integrations tab shows the panels the tracker plugins contribute |
@@ -209,14 +209,14 @@ take every colour from `theme`. No colour literal lives outside `theme.rs`.
 | `images` | `init(client)` installs one store for the app that reads `/api/attachments/:id` off the UI thread and keeps up to 120 finished images by id, so a re-render never fetches again; `attachment(id)` returns `Picture::{Loading, Ready, Failed}`; `decode(bytes)` turns bytes read elsewhere (the design viewer's images) into the same `Picture`; `picture_element` and `thumbnail` draw it scaled down, with a placeholder while loading or on failure |
 | `image_viewer` | `ImageViewer`: the web's `ImagePreview` over the window (deferred, calls `web_preview::cover()`), ← / → wrap, Escape / ✕ / backdrop close; the owner keeps the index and a focus handle and restores focus on close |
 | `dialog` | `Dialog`: a modal over the window (title and close, scrolling body, footer; `.wide()` or `.width(px)`). Not deferred, because GPUI cannot nest deferred draws and a `Select` inside defers its menu; render it last in the screen |
-| `harness` | Window capture to PNG and replay of `test-input` messages, for any native window |
+| `harness` | `capture`, the one way a native window becomes an image (see "How a window is captured"), with `capture_after` / `capture_to` / `capture_png` over it and `fixture_flags` for an example's command line; replay of `test-input` messages, for any native window |
 | `harness_picker` | `HarnessCatalog` and `HarnessPicker` (see "Harness and model choice") |
 
 `autopilot_ui::init(cx)` registers the field and list key bindings. A screen
 whose root keeps focus binds `list::bindings("<its context>")` and moves the
 selection with `list::step`, as the engineering view does. `cargo run -p
 autopilot-ui --example gallery [-- --capture out.png]` shows every component
-in its states.
+in its states, and `--example web_preview` a web preview inside a GPUI frame.
 
 ### The chat module (`apps/native/chat`, crate `autopilot-chat`)
 
@@ -413,7 +413,7 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     so). Percentage rows pair a labelled bar with the percentage; a
     credit-metered harness shows how much money is left. The project's
     recorded usage follows. The window is captured before the dialog opens
-    (`harness::capture_window_png`, scaled down until it fits the API's 8 MB
+    (`harness::capture_png`, scaled down until it fits the API's 8 MB
     limit), the dialog shows the screenshot and the context, and "File bug"
     posts `/api/bug-reports` with the PNG as a data URL. The context is the
     web's (`bugReportContextSchema`) with `app.shell: "native"`; its route
@@ -426,7 +426,7 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     file with the workstream and tab. Opening and closing tabs is navigation
     only: no project, sync, permission or worker state changes.
 - Detail: title, status, branch, harness/model, diffstat, tests, PR number,
-  objective, attention items, and two tabs:
+  objective, attention items, and tabs:
   - **Activity**: the workstream's chat (see the chat module above): the
     transcript (first `task.created` as the prompt, runs of tool calls,
     thinking and progress folded into one expandable activity row), pinned
@@ -446,6 +446,18 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     Times are local (`localtime_r`'s offset at each instant, so
     DST is right), like the web. The header shows the objective flattened
     to one plain line.
+  - **Run**: the read-only run-context inspector from
+    `GET /api/workstreams/:id/task-snapshot`: the resolved prompt and project
+    instructions, the ticket snapshot, the pinned design and its asset, the
+    attachments (including references whose bytes could not be read), the
+    harness/model/profile/computer, the advertised and withheld tool grants,
+    credential and broker presence (never a value), the retained external
+    access grants with their scope and revocation, and repository/forge reach.
+    Every absence is listed with its reason. The snapshot is captured once, on
+    the run at lease time (`runs.context_snapshot`); a run that predates capture
+    says so and never shows live settings or a live ticket as the snapshot.
+    Links go to the owning ticket, design, project settings and Settings ›
+    External access; the tab is read-only and adds no permission of its own.
   - **Changes**: summary plus a virtualised unified diff (`uniform_list`)
     with line numbers per file. It reloads when a live `file.changed`,
     `git.commit` or `run.completed` arrives for the selected workstream.
@@ -663,7 +675,13 @@ screen loads `/api/project-tasks` itself.
     workstreams. Rows open the Planning or Engineering screen on the project
     (a workstream row selects it).
   - Repositories: name, remote and base branch, provider and workstream
-    counts; Manage repositories opens the dialog.
+    counts; Manage repositories opens the dialog. Below it, the project's
+    **Playbook** (`playbook.rs`, rules in `shared::projects::playbook`): one
+    field per entry (run, run with fake or real data, build, tests,
+    screenshot, toolchains, rules), saved together with `project.update`.
+    An entry an agent recorded with `autopilot playbook set` shows which run
+    recorded it, when, and its note, until the user changes that entry. The
+    commands are run from a workstream's Check tab, not from here.
   - Harnesses: the instance cards, Enable all / Clear, default harness, a
     harness picker per assigned harness (its accounts and its model: the
     live list, "Harness default", "Not set", and an unsupported saved model
@@ -836,7 +854,12 @@ closing an overlay or the window removes it.
   relays it with `postMessage`), so the viewer closes from either side;
   when a preview disappears with focus inside, focus returns to GPUI.
 - **Capture.** The control channel's `capture` uses `CGWindowListCreateImage`
-  on the window, which includes the WebKit views.
+  on the window, which includes the WebKit views. When the window server
+  returns a blank or transparent frame (a locked or asleep screen), it asks
+  AppKit to render the view into a bitmap as the own-window fallback. A render
+  that is still blank is refused with both real reasons and no file is written,
+  so a run records missing visual evidence instead of attaching white pixels.
+  `--capture` exits non-zero on that failure.
 - **Off macOS** `web_preview::SUPPORTED` is false: cards show the well, and
   Full screen and Open gallery hand off to the web.
 
@@ -859,11 +882,54 @@ pnpm native:run -- --api http://127.0.0.1:3001 [--screen planning|design] [--wor
 AUTOPILOT_API_URL=https://autopilot.example AUTOPILOT_API_TOKEN=… pnpm native
 ```
 
-`--capture <png> [--capture-delay-ms N] [--exit-after-capture]` writes a
-screenshot of the window. To drive a session end to end, start the binary
-with `--control` and `AUTOPILOT_NATIVE_TEST_INPUT=1`, wait for its `ready`
-line, and write `test-input` and `capture` lines to its stdin. macOS lets a
-process read its own windows without the Screen Recording permission.
+`--capture <png> [--capture-delay-ms N] [--exit-after-capture]
+[--capture-hidden]` writes a screenshot of the window. To drive a session end
+to end, start the binary with `--control` and `AUTOPILOT_NATIVE_TEST_INPUT=1`,
+wait for its `ready` line, and write `test-input` and `capture` lines to its
+stdin.
+
+### How a window is captured
+
+Every screenshot of a native window is one function,
+`autopilot_ui::harness::capture`: the app's `--capture`, the control channel's
+`capture`, the bug reporter and each fixture example (`transcript`, `pending`,
+`gallery`, `web_preview`) call it, and they parse the same flags
+(`autopilot_shared::window_capture::CaptureFlags`).
+
+- **It reads the app's own frame, not the screen.** The image is the frame
+  GPUI rendered, copied back from the window's Metal layer
+  (`harness/layer.rs`). The window server is never asked, because its picture
+  of a window is empty whenever macOS is not compositing it: a locked
+  session, a sleeping display, a window that was never shown. So a capture
+  works on an unattended worker exactly as on a developer's screen, needs no
+  Screen Recording permission, and `--capture-hidden` takes it without the
+  window ever appearing. Measured on a Mac with a locked session and a
+  sleeping display, from its GUI session and from an SSH shell: the app
+  against a control plane, the fixtures and a web preview all captured; the
+  window server's image of the same windows was fully transparent.
+- **It shows the window's content, without the title bar.** A hidden window
+  is not fitted to the display, so it has exactly the size it was opened at.
+- **It waits for the window to settle.** Frames are drawn 100 ms apart until
+  two in a row are pixel-identical, so glyphs, images and loads that land
+  after the first paint are in the result. After 20 frames (2 s) without a
+  repeat (a spinner, a clock) it takes the last frame and prints a
+  `capture note:` saying so; that is a capture, not a failure.
+  `--capture-delay-ms` is still the time the view gets to load its data
+  before any of this starts.
+- **It never writes a blank image.** The result is measured
+  (`autopilot_platform::screenshot`, the same test the worker applies to
+  every image an agent publishes): fully transparent, one flat colour or
+  nearly one is an error with the measurement in it, no file is written, and
+  with `--exit-after-capture` the process exits 1.
+- **Web previews are drawn in.** A design preview is a `WKWebView`, a
+  separate native view that is not in GPUI's frame. The capture asks WebKit
+  for each showing preview's own snapshot (`WKWebView.takeSnapshot`, which
+  also works with the session locked) and draws it over the preview's place,
+  cut to its clip. If WebKit gives none within 4 s, or a blank one, the
+  capture is still written and a `capture note:` names the region that is
+  NOT in the image; it is never left as a silent hole.
+
+It depends on GPUI 0.2.2 internals; see MAINTENANCE.md before upgrading GPUI.
 
 `--state <file>` is where the app keeps its last screen, workstream and tab,
 the project tab, the open project page and the sidebar sections the user

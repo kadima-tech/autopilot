@@ -1,5 +1,6 @@
 import {
   execTool,
+  ForgeRefNotFoundError,
   parseRepoSlug,
   refPath,
   remoteHost,
@@ -13,6 +14,7 @@ import {
   type ProviderStatus,
   type RepoProvider,
 } from "../../apps/api/src/domain/providers/types";
+import { gitlabCi } from "./ci";
 
 /**
  * GitLab.
@@ -26,6 +28,11 @@ class GitLabProvider implements RepoProvider {
   label = "GitLab";
   changeNoun = "merge request";
   mergedState = "merged" as const;
+  ciLabel = "GitLab CI";
+  ci = gitlabCi(
+    () => this.baseUrl,
+    () => this.token(),
+  );
 
   matchesRemote(host: string): boolean {
     return host.includes("gitlab");
@@ -215,7 +222,8 @@ class GitLabProvider implements RepoProvider {
     });
     const payload = (await res.json().catch(() => ({}))) as GitLabComparison;
     if (!res.ok) {
-      throw new Error(`GitLab could not compare ${base} with ${head}: ${payload.message ?? payload.error ?? `HTTP ${res.status}`}`);
+      const message = `GitLab could not compare ${base} with ${head}: ${payload.message ?? payload.error ?? `HTTP ${res.status}`}`;
+      throw res.status === 404 ? new ForgeRefNotFoundError(message) : new Error(message);
     }
 
     const diffs = payload.diffs ?? [];

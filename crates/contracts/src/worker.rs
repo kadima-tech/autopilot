@@ -14,7 +14,7 @@ use crate::harness_credentials::{HarnessCredentialProbe, LeaseCredential, Sealed
 use crate::project_vault::LeaseProjectFile;
 use crate::runtime_identity::RuntimeApprovalState;
 use crate::views::ReportedRunUsage;
-use crate::worker_protocol::{LeaseChat, LeaseGit, LeasePurpose, WorkspaceDiffStat, WorkspaceTransport};
+use crate::worker_protocol::{LeaseChat, LeaseGit, LeaseGitForge, LeasePurpose, WorkspaceDiffStat, WorkspaceTransport};
 use crate::view;
 
 /// A run-scoped capability the worker hands to the harness; the token
@@ -83,6 +83,13 @@ pub struct WorkerHello {
     pub public_key: Option<String>,
     #[contract(optional)]
     pub fingerprint: Option<String>,
+    /// A new id for every worker process, so a restarted process is not
+    /// mistaken for the one that still owns its runs.
+    #[contract(optional)]
+    pub incarnation: Option<String>,
+    /// Run ids this process is actually executing.
+    #[contract(optional)]
+    pub active_runs: Option<Vec<String>>,
     pub capabilities: WorkerCapabilities,
 }
 
@@ -149,6 +156,9 @@ pub struct LeaseComplete {
     /// Forge workspace, conflict-fix run: whether the base merges cleanly; null when git could not tell.
     #[contract(optional)]
     pub merges_cleanly: Option<Option<bool>>,
+    /// Git transport: the worktree's head when it holds commits that did not reach the remote.
+    #[contract(optional)]
+    pub unpushed_head: Option<String>,
     #[contract(optional)]
     pub usage: Option<ReportedRunUsage>,
 }
@@ -380,6 +390,9 @@ pub struct LeaseWorkspace {
     pub path: String,
     #[contract(optional)]
     pub transport: Option<WorkspaceTransport>,
+    /// The forge remote and its sealed credential, for a shared checkout.
+    #[contract(optional)]
+    pub forge: Option<LeaseGitForge>,
     /// The run branch this worktree is on.
     pub branch: String,
     /// The workstream branch this run branch was forked from.

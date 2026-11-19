@@ -55,6 +55,11 @@ and 17 cannot open them. So the first start over such an install copies it:
 attachments) stay where they are. If the copy fails, the half-made
 `pgdata-native` is removed so the next start tries again.
 
+The engine's PostgreSQL runtime is unpacked once into the system temp
+directory. macOS's temp cleaner can later remove its files, so a runtime
+missing its core files is removed at start and unpacked again
+(`src/pglite_runtime.rs`).
+
 `AUTOPILOT_API=typescript pnpm dev` still runs the TypeScript API alone, over
 `pgdata`. After the copy that database no longer sees new work, so use it only
 to compare behaviour.

@@ -5,6 +5,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { forgeGitEnv } from "./providers";
 
+export { forgeRefused } from "./git-errors";
+
 const run = promisify(execFile);
 
 /** Generous: the control plane may be a small machine cloning a large repository. */
@@ -12,11 +14,6 @@ export const GIT_NETWORK_TIMEOUT_MS = 30 * 60 * 1000;
 
 /** A clone or fetch that was stopped at the network timeout. */
 export class GitTimeoutError extends Error {}
-
-/** Whether git's error says the forge refused the request or could not authenticate it. */
-export function forgeRefused(gitError: string): boolean {
-  return /repository not found|authentication failed|could not read (username|password)|permission denied \(|access denied|error: 40[13]\b/i.test(gitError);
-}
 
 /** `timeoutMs` bounds a network operation (clone, fetch); 0 means no limit. */
 async function git(args: string[], cwd?: string, extraEnv: NodeJS.ProcessEnv = {}, timeoutMs = 0): Promise<string> {

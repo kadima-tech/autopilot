@@ -6,7 +6,7 @@
 //! projected by the server; nothing here projects events.
 
 use crate::api::Workstream;
-use crate::api::{encode, ApiClient, ApiResult};
+use crate::api::{encode, ApiClient, ApiError, ApiResult};
 use crate::chat::{
     ChatEntry, ChatSurface, ComposerPlaceholder, ComposerSpec, DeliveryMode, WidgetKind,
 };
@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 
 pub mod board;
+pub mod discovery;
 pub mod task_detail;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -462,6 +463,40 @@ pub struct ProjectNote {
     pub produced_tickets: Vec<NoteTicket>,
     #[serde(deserialize_with = "de::string")]
     pub updated_at: String,
+}
+
+/// One note with its whole body (`ProjectNoteView`), as the note editor opens it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectNoteBody {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
+    #[serde(deserialize_with = "de::string")]
+    pub body: String,
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+    /// The optimistic-concurrency token an edit sends back.
+    pub revision: i64,
+}
+
+/// The `projectNote.update` payload: the edited title and body, guarded by the
+/// revision the editor opened.
+pub fn note_update_payload(
+    project_id: &str,
+    note_id: &str,
+    title: &str,
+    body: &str,
+    revision: i64,
+) -> serde_json::Value {
+    serde_json::json!({
+        "projectId": project_id,
+        "noteId": note_id,
+        "title": title,
+        "body": body,
+        "expectedRevision": revision,
+    })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -978,6 +1013,42 @@ impl ApiClient {
         .map(|body| body.notes)
     }
 
+    /// One note with its whole body.
+    pub fn project_note(&self, project_id: &str, note_id: &str) -> ApiResult<ProjectNoteBody> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            note: ProjectNoteBody,
+        }
+        self.get_json::<Body>(&format!(
+            "/api/projects/{}/notes/{}",
+            encode(project_id),
+            encode(note_id)
+        ))
+        .map(|body| body.note)
+    }
+
+    /// Save an edited note (`projectNote.update`); a stale revision is a
+    /// refusal with the server's wording, not a silent overwrite.
+    pub fn update_project_note(
+        &self,
+        project_id: &str,
+        note_id: &str,
+        title: &str,
+        body: &str,
+        revision: i64,
+    ) -> ApiResult<()> {
+        crate::api::command_outcome(
+            self.command(
+                "projectNote.update",
+                note_update_payload(project_id, note_id, title, body, revision),
+            ),
+            "the note could not be saved",
+        )
+        .map(|_| ())
+        .map_err(|message| ApiError::Status { status: 200, message })
+    }
+
     pub fn planning(&self, project_id: &str) -> ApiResult<PlanningOverview> {
         self.get_json(&format!("/api/projects/{}/planning", encode(project_id)))
     }
@@ -1071,6 +1142,18 @@ mod tests {
             widget: Some(ChatWidgetData { kind, data }),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_note_edit_carries_the_revision_it_opened() {
+        let payload = note_update_payload("p1", "n1", "T", "Body", 3);
+        assert_eq!(payload["expectedRevision"], 3);
+        assert_eq!(payload["body"], "Body");
+        let note: ProjectNoteBody = serde_json::from_value(
+            json!({ "id": "n1", "title": "T", "body": "Whole body", "status": "raw", "revision": 2 }),
+        )
+        .unwrap();
+        assert_eq!((note.body.as_str(), note.revision), ("Whole body", 2));
     }
 
     #[test]

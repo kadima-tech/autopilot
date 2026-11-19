@@ -99,6 +99,11 @@ impl View for DesignView {
                     }
                 }
                 intents::NEW_ITEM => screen.show_new_design(window, cx),
+                intents::TAB_SHOW => {
+                    if let Some(tab) = intent.tab(&screen.tabs, DesignTab::key) {
+                        screen.set_tab(tab, cx);
+                    }
+                }
                 _ => return false,
             }
             true

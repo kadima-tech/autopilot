@@ -5,6 +5,7 @@
 //! than one view opens.
 
 pub mod cards;
+pub mod ci_panel;
 pub mod harness_editor;
 pub mod jev_key;
 pub mod nav;

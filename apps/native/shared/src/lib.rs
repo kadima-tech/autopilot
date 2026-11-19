@@ -52,11 +52,13 @@
 //!   parsing, sidebar groups, project filtering) so native views stay thin
 //!   and testable without a window.
 
+pub mod access_inventory;
 pub mod actions;
 pub mod api;
 pub mod attachments;
 pub mod attention;
 pub mod broker;
+pub mod ci;
 pub mod bug_report;
 pub mod capture;
 pub mod chat;
@@ -96,5 +98,6 @@ pub mod verify;
 pub mod view_state;
 pub mod visual_evidence;
 pub mod voice;
+pub mod window_capture;
 
 pub mod supervisor;
