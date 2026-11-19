@@ -95,7 +95,7 @@ migration step.
 | `autopilot-voice` | `voice/` | no | Voice mode's engines, the only crate that links `sherpa-onnx` and `cpal`: the microphone (`audio.rs`), what every chunk of audio goes through behind the `WakeDetector` and `SpeechGate` traits (`pipeline.rs`), those traits on the downloaded models (`sherpa.rs`), the listening thread (`listener.rs`), `SpeechToText` and its engines (`stt.rs`) and `TextToSpeech` through `say` (`tts.rs`). Only the host crate depends on it |
 | `autopilot-plugin` | `plugin/` | yes | The seam between the host and its plugins: `Plugin`, `Registry`, the `View` trait, `Intent`, the `Host` handle and the shared `Workspace` data. See [06-plugin-architecture.md](06-plugin-architecture.md) |
 | `autopilot-kit` | `kit/` | yes | What the built-in views share, so no view depends on another: `screen.rs` (the layout pieces, `fetch` / `fetch_in`, the one way a view runs a request off the UI thread, and the events a built-in screen sends the host), `cards.rs`, `panel.rs`, the workstream sidebar (`sidebar.rs`, `nav.rs`), the workstream chat's own widgets (`widgets.rs`: pull request and attention), and the dialogs more than one view opens (`new_task.rs`, `harness_editor.rs`) |
-| `autopilot-plugin-engineering` | `plugins/engineering/` | yes | The Engineering view (`view.rs`: the `EngineeringScreen` struct, constructor and `Render`; its sidebar in `view/chrome.rs`; the workstream detail, its header actions, Changes and Memory tabs and their writes in `view/detail.rs`; its workstream list, selection and what the stream says about them in `view/data.rs`), its chat backend (`backend.rs`) and the "Continue in a new workstream" dialog (`fork.rs`) |
+| `autopilot-plugin-engineering` | `plugins/engineering/` | yes | The Engineering view (`view.rs`: the `EngineeringScreen` struct, constructor and `Render`; its sidebar in `view/chrome.rs`; the workstream detail, its header actions, the read-only Run context inspector and the Changes and Memory tabs with their writes in `view/detail.rs`; its workstream list, selection and what the stream says about them in `view/data.rs`), its chat backend (`backend.rs`) and the "Continue in a new workstream" dialog (`fork.rs`) |
 | `autopilot-plugin-planning` | `plugins/planning/` | yes | The Planning view: the screen's state, loads and `Render` in `lib.rs`, the chat backend in `backend.rs`, conversation picking, breakouts and autonomy in `conversations.rs`, the header in `header.rs`, the Memory tab in `memory.rs`, the other tabs in `tabs.rs`, and the Board in `board.rs` with `board/{toolbar,column,card,drag}.rs` |
 | `autopilot-plugin-design` | `plugins/design/` | yes | The Design view: the canvas tabs in `canvas.rs`, the live previews, gallery and full-screen viewer in `preview.rs`, and the inline answer form for a turn's questions in `questions.rs` (its wording and reply in `shared/src/design/questions.rs`) |
 | `autopilot-plugin-projects` | `plugins/projects/` | yes | The Projects view: the Head of Product in `supervisor/`, the portfolio in `overview.rs`, a project's page (header, area strip, Overview) in `detail.rs` and its grouped Settings in `settings.rs`, laid out by `shared/src/projects/sections.rs`; the shared tools' editor and grant dialogs in `tools/{editor,grant}.rs`. Its Integrations tab shows the panels the tracker plugins contribute |
@@ -426,7 +426,7 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     file with the workstream and tab. Opening and closing tabs is navigation
     only: no project, sync, permission or worker state changes.
 - Detail: title, status, branch, harness/model, diffstat, tests, PR number,
-  objective, attention items, and two tabs:
+  objective, attention items, and tabs:
   - **Activity**: the workstream's chat (see the chat module above): the
     transcript (first `task.created` as the prompt, runs of tool calls,
     thinking and progress folded into one expandable activity row), pinned
@@ -446,6 +446,18 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     Times are local (`localtime_r`'s offset at each instant, so
     DST is right), like the web. The header shows the objective flattened
     to one plain line.
+  - **Run**: the read-only run-context inspector from
+    `GET /api/workstreams/:id/task-snapshot`: the resolved prompt and project
+    instructions, the ticket snapshot, the pinned design and its asset, the
+    attachments (including references whose bytes could not be read), the
+    harness/model/profile/computer, the advertised and withheld tool grants,
+    credential and broker presence (never a value), the retained external
+    access grants with their scope and revocation, and repository/forge reach.
+    Every absence is listed with its reason. The snapshot is captured once, on
+    the run at lease time (`runs.context_snapshot`); a run that predates capture
+    says so and never shows live settings or a live ticket as the snapshot.
+    Links go to the owning ticket, design, project settings and Settings ›
+    External access; the tab is read-only and adds no permission of its own.
   - **Changes**: summary plus a virtualised unified diff (`uniform_list`)
     with line numbers per file. It reloads when a live `file.changed`,
     `git.commit` or `run.completed` arrives for the selected workstream.

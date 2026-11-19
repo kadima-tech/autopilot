@@ -81,7 +81,7 @@
         {
           "id": "task",
           "kind": "tab",
-          "title": "Task",
+          "title": "Run",
           "slot": "autopilot.engineering/detail",
           "handles": []
         },

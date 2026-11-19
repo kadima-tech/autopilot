@@ -23,7 +23,7 @@ async function fixture(t: test.TestContext) {
   return db;
 }
 
-const image = { id: "att_1", name: "shot.png", mimeType: "image/png", size: 12 };
+const image = { id: "att_1", name: "shot.png", mimeType: "image/png", size: 12, readable: true, reason: null };
 
 test("a run records the ticket as it started, untruncated, and the notice appears only after a content change", async (t) => {
   const db = await fixture(t);

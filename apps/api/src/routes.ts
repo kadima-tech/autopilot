@@ -738,8 +738,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   /**
-   * The ticket the workstream's latest run started from, read-only, with
-   * whether the live ticket has changed since.
+   * The ticket and starting context of the workstream's latest run,
+   * read-only, with whether the live ticket has changed since. A run that
+   * predates capture reports a missing context instead of live settings.
    */
   app.get("/api/workstreams/:id/task-snapshot", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
     if (!(await db.one(`select 1 from workstreams where id = $1`, [req.params.id]))) {

@@ -135,6 +135,24 @@ export function attachmentRefs(prepared: PreparedAttachment[]): AttachmentRef[] 
   return prepared.map(({ data: _data, ...ref }) => ref);
 }
 
+/** The stored metadata for attachment ids, including bytes that can no longer be read. */
+export async function attachmentMetadata(
+  db: Db,
+  ids: string[],
+): Promise<Array<{ id: string; name: string; mimeType: string; size: number }>> {
+  if (ids.length === 0) return [];
+  const rows = await db.rows<Record<string, any>>(
+    `select id, name, mime_type, size from attachments where id = any($1)`,
+    [ids],
+  );
+  return rows.map((row) => ({
+    id: String(row.id),
+    name: String(row.name),
+    mimeType: String(row.mime_type),
+    size: Number(row.size) || 0,
+  }));
+}
+
 export async function insertAttachments(
   db: Db,
   prepared: PreparedAttachment[],

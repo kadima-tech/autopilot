@@ -72,7 +72,7 @@ impl Tab {
     fn label(self) -> &'static str {
         match self {
             Tab::Activity => "Activity",
-            Tab::Task => "Task",
+            Tab::Task => "Run",
             Tab::Changes => "Changes",
             Tab::Memory => "Memory",
             Tab::Verify => "Check",
@@ -107,7 +107,7 @@ pub struct EngineeringScreen {
     /// The window's focus, taken back after a row click or a closed dialog.
     focus: FocusHandle,
     diff_scroll: UniformListScrollHandle,
-    /// The Task tab's images open here, over the whole view.
+    /// The Run tab's images open here, over the whole view.
     viewer: Option<(Vec<AttachmentRef>, usize)>,
     viewer_focus: FocusHandle,
     focus_viewer: bool,

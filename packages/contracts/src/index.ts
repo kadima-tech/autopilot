@@ -2538,11 +2538,166 @@ export interface RunTaskSnapshot {
   /** The design ticket this ticket serves, when it is one. */
   designFor: { id: string; title: string } | null;
   /** References to the images the run was given. */
-  attachments: Array<{ id: string; name: string; mimeType: string; size: number }>;
+  attachments: Array<{
+    id: string;
+    name: string;
+    mimeType: string;
+    size: number;
+    /** False when the bytes could not be read at run start. Absent on older captures. */
+    readable?: boolean;
+    /** Why an unreadable attachment was missing from the lease. */
+    reason?: string | null;
+  }>;
   /** Hash of the content fields; compared with the live ticket for the notice. */
   fingerprint: string;
   capturedAt: string;
 }
+
+/** One project instruction entry as the run received it. */
+export interface RunContextPlaybookEntry {
+  key: string;
+  label: string;
+  value: string;
+  /** The agent-recorded caveat shown with this entry, when there is one. */
+  note: string | null;
+  /** The run that recorded this entry, when an agent did. */
+  recordedBy: string | null;
+}
+
+/** One tool the lease advertised. */
+export interface RunContextToolGrant {
+  id: string;
+  name: string;
+  permission: string;
+  version: number;
+  scope: "role" | "project";
+  /** What a plugin tool tells the agent, verbatim; absent for the built-in tools. */
+  usage: string | null;
+}
+
+/** A tool the run did not get, and why. */
+export interface RunContextWithheldTool {
+  id: string;
+  name: string;
+  reason: string;
+}
+
+/** One pinned design file materialised for the run. */
+export interface RunContextDesignAsset {
+  path: string;
+  /** The chosen visual's HTML, when the pinned spec is written text. */
+  body: string | null;
+}
+
+/** The approved, pinned design this run received. */
+export interface RunContextDesign {
+  reviewId: string;
+  versionId: string;
+  version: number;
+  title: string;
+  mode: string;
+  format: string;
+  path: string;
+  relativePath: string | null;
+  /** The artifact itself, captured so a later design edit cannot rewrite it. */
+  body: string | null;
+  asset: RunContextDesignAsset | null;
+}
+
+/**
+ * One environment grant as it stood when the run started. Presence, scope and
+ * revocation only: the credential's ciphertext never leaves the vault.
+ */
+export interface RunContextAccessGrant {
+  id: string;
+  environment: string;
+  identity: string;
+  kind: string;
+  scope: string;
+  state: string;
+  stateLabel: string;
+  revokedAt: string | null;
+  lastUsedAt: string | null;
+}
+
+/**
+ * What a run was given and what it could reach at the moment it was leased.
+ *
+ * Captured once on the run; a later playbook, tool, credential, repository or
+ * design change never rewrites it. The ticket itself stays in `RunTaskSnapshot`.
+ */
+export interface RunContextSnapshot {
+  capturedAt: string;
+  prompt: {
+    title: string;
+    risk: string;
+    /** The exact objective handed to the worker, after instructions, discovery and memory. */
+    objective: string;
+    /** The prompt parts the lease granted, in order. */
+    parts: string[];
+    /** What plugins added to this role's instructions, verbatim. */
+    pluginInstructions: string[];
+    /** Plugin tools advertised to the run, with what the agent was told about each. */
+    pluginTools: Array<{ id: string; usage: string }>;
+  };
+  projectInstructions: {
+    entries: RunContextPlaybookEntry[];
+    /** The entries the run was told to record, when recording was granted. */
+    recordOffered: boolean;
+    missing: string[];
+  };
+  harness: {
+    adapter: string;
+    model: string | null;
+    profileId: string | null;
+    profileName: string | null;
+    runtimeId: string | null;
+    runtimeName: string | null;
+    resumeSession: boolean;
+    conflictFix: boolean;
+  };
+  tools: {
+    granted: RunContextToolGrant[];
+    withheld: RunContextWithheldTool[];
+  };
+  credentials: {
+    billing: { mode: string; label: string; source: string } | null;
+    /** The vault credential the lease carried; never its ciphertext. */
+    harness: { present: boolean; kind: string | null; envVar: string | null; profileId: string | null } | null;
+    /** A subscription broker capability; never its token. */
+    broker: { present: boolean; accountId: string | null; harnessId: string | null } | null;
+    access: RunContextAccessGrant[];
+  };
+  repository: {
+    id: string | null;
+    name: string | null;
+    remote: string | null;
+    provider: string | null;
+    providerLabel: string | null;
+    branch: string;
+    baseBranch: string;
+    baseSha: string | null;
+    mode: string;
+    /** The branch this run may push, when it has a repository. */
+    pushBranch: string | null;
+    read: boolean;
+    push: boolean;
+    openChangeRequest: boolean;
+    forgeCredential: boolean;
+  };
+  design: RunContextDesign | null;
+  attachments: Array<{
+    id: string;
+    name: string;
+    mimeType: string;
+    size: number;
+    readable: boolean;
+    reason: string | null;
+  }>;
+}
+
+/** Whether a run's context snapshot exists, is still pending, or predates capture. */
+export type RunContextState = "captured" | "pending" | "missing" | "none";
 
 /** `GET /api/workstreams/:id/task-snapshot`. */
 export interface WorkstreamTaskSnapshot {
@@ -2556,6 +2711,10 @@ export interface WorkstreamTaskSnapshot {
   current: { id: string; projectId: string; title: string } | null;
   /** The ticket's content differs from the snapshot (or it is gone). */
   changed: boolean;
+  /** What the run was given; null when it predates capture. */
+  context: RunContextSnapshot | null;
+  /** `captured`, `pending` (not leased yet), `missing` (predates capture) or `none`. */
+  contextState: RunContextState;
 }
 
 /**

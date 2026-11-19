@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { RunTaskSnapshot, WorkstreamTaskSnapshot } from "@autopilot/contracts";
+import type { RunContextSnapshot, RunContextState, RunTaskSnapshot, WorkstreamTaskSnapshot } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { getProjectTaskView } from "./project-tasks";
 
@@ -27,7 +27,14 @@ export async function captureRunTaskSnapshot(
   input: {
     runId: string;
     projectTaskId: string | null | undefined;
-    attachments: Array<{ id: string; name: string; mimeType: string; size: number }>;
+    attachments: Array<{
+      id: string;
+      name: string;
+      mimeType: string;
+      size: number;
+      readable?: boolean;
+      reason?: string | null;
+    }>;
   },
 ): Promise<void> {
   if (!input.projectTaskId) return;
@@ -53,7 +60,14 @@ export async function captureRunTaskSnapshot(
     designFor: ticket.designForTaskId
       ? { id: ticket.designForTaskId, title: ticket.designForTaskTitle ?? "" }
       : null,
-    attachments: input.attachments.map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size })),
+    attachments: input.attachments.map(({ id, name, mimeType, size, readable, reason }) => ({
+      id,
+      name,
+      mimeType,
+      size,
+      readable: readable ?? true,
+      reason: reason ?? null,
+    })),
     fingerprint: fingerprint(ticket),
     capturedAt: new Date().toISOString(),
   };
@@ -64,33 +78,55 @@ export async function captureRunTaskSnapshot(
 }
 
 /**
- * The ticket the workstream's latest run started from, set against the ticket
- * as it is now. Never substitutes the live ticket for a missing snapshot.
+ * The ticket and context the workstream's latest run started from, set
+ * against the ticket as it is now. Never substitutes live state for a missing
+ * snapshot.
  */
 export async function workstreamTaskSnapshot(db: Db, workstreamId: string): Promise<WorkstreamTaskSnapshot> {
   const run = await db.one<Row>(
-    `select r.id, r.status, r.task_snapshot, w.project_task_id
+    `select r.id, r.status, r.task_snapshot, r.context_snapshot, w.project_task_id
        from workstreams w
        left join runs r on r.workstream_id = w.id
       where w.id = $1
       order by r.created_at desc, r.attempt desc limit 1`,
     [workstreamId],
   );
-  const stored = run?.task_snapshot;
-  const snapshot: RunTaskSnapshot | null = stored
-    ? typeof stored === "string"
-      ? JSON.parse(stored)
-      : (stored as RunTaskSnapshot)
-    : null;
+  const snapshot = parseJson<RunTaskSnapshot>(run?.task_snapshot);
+  const context = parseJson<RunContextSnapshot>(run?.context_snapshot);
   // A deleted ticket clears the workstream's link; the snapshot still names it.
   const taskId = run?.project_task_id == null ? (snapshot?.taskId ?? null) : String(run.project_task_id);
   const current = taskId ? await getProjectTaskView(db, taskId) : null;
+  const status = run?.status == null ? null : String(run.status);
   return {
     runId: run?.id == null ? null : String(run.id),
-    runStatus: run?.status == null ? null : String(run.status),
+    runStatus: status,
     taskId,
     snapshot,
     current: current ? { id: current.id, projectId: current.projectId, title: current.title } : null,
     changed: Boolean(snapshot && (!current || snapshot.fingerprint !== fingerprint(current))),
+    context,
+    // A run that was never leased has simply not captured anything yet; one
+    // that ran without a context snapshot predates capture. Never fall back to
+    // live project state.
+    contextState: context
+      ? "captured"
+      : run?.id == null
+        ? "none"
+        : status === "queued" || status === "pending_approval"
+          ? "pending"
+          : "missing",
   };
+}
+
+/** A jsonb column as its read model; malformed or absent values are absent, never guessed. */
+function parseJson<T>(value: unknown): T | null {
+  if (value == null) return null;
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value) as T;
+    } catch {
+      return null;
+    }
+  }
+  return typeof value === "object" ? (value as T) : null;
 }

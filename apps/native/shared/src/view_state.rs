@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 #[serde(rename_all = "camelCase", default)]
 pub struct EngineeringState {
     pub workstream_id: Option<String>,
-    /// The detail tab, by key (`activity`, `changes`, `memory`).
+    /// The detail tab, by key (`activity`, `task`, `changes`, `memory`, `verify`).
     pub tab: Option<String>,
     /// Sidebar groups the user opened or closed, by key (`ready`,
     /// `archived`…). Missing keys use the default.
