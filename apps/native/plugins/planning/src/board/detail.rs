@@ -408,7 +408,7 @@ impl PlanningScreen {
                 div()
                     .text_size(text::small())
                     .text_color(color(base.faint))
-                    .child("Starting work, merging and approving happen through the project manager and the Decisions tab, never from here."),
+                    .child("Starting work, merging and approving happen through the project manager and its approval cards in the conversation, never from here."),
             )
     }
 }

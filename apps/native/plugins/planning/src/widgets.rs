@@ -448,7 +448,7 @@ impl ChatWidget for Memory {
     }
 }
 
-/// `planning.focus`: the PM pointed at context the web shows beside the chat.
+/// `planning.focus`: the PM pointed at an item, with its reason and where it is.
 struct Focus;
 
 impl ChatWidget for Focus {
@@ -468,15 +468,40 @@ impl ChatWidget for Focus {
                     reason
                 }
             ))
-            .child(detail(
-                match text_at(&data.data["focus"], "panel").as_str() {
-                    "plan" => "Plan tab",
-                    "board" => "Board tab",
-                    "workers" => "active work panel",
-                    "decision" => "Decisions tab",
-                    _ => "task detail in web",
-                },
-            ))
+            .child(detail(focus_place(&text_at(&data.data["focus"], "panel"))))
             .into_any_element()
+    }
+}
+
+/// Where a focused item lives in this app. A pending decision is the
+/// proposal card in the conversation; there is no Decisions or Plan tab.
+fn focus_place(panel: &str) -> &'static str {
+    match panel {
+        "decision" => "approval card in this conversation",
+        "board" => "Board tab",
+        "task" => "ticket on the Board tab",
+        "workers" => "Active work panel",
+        _ => "project plan",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::focus_place;
+
+    #[test]
+    fn focus_links_name_places_the_app_has() {
+        assert_eq!(
+            focus_place("decision"),
+            "approval card in this conversation"
+        );
+        assert_eq!(focus_place("task"), "ticket on the Board tab");
+        for panel in ["plan", "board", "workers", "task", "decision"] {
+            let place = focus_place(panel);
+            assert!(
+                !place.contains("Decisions tab") && !place.contains("web"),
+                "{panel}: {place}"
+            );
+        }
     }
 }
