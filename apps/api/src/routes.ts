@@ -26,6 +26,7 @@ import { approveRuntime, rejectRuntime, removeRuntime, setRuntimeLimit } from ".
 import { getVault } from "./domain/harness-credentials";
 import { completeSetupStep, revokeAccess, storeAccessCredential } from "./domain/access-grants";
 import { listGrants } from "./domain/access-grant-store";
+import { listAccessInventory } from "./domain/access-inventory";
 import { getVaultRotation, getVaultSettings } from "./domain/vault-settings";
 import {
   getBrokerSettings,
@@ -430,6 +431,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     if (!projectId) return reply.code(400).send({ ok: false, error: "projectId is required" });
     return { grants: await listGrants(db, projectId) };
   });
+
+  /** Settings › External access: every grant across projects, with pending requests and approved writes. */
+  app.get("/api/access-inventory", async () => ({ grants: await listAccessInventory(db) }));
 
   app.post(
     "/api/access-grants/:id/credential",
