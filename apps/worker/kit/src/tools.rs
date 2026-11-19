@@ -451,6 +451,9 @@ async fn publish_image(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
         Ok(data) => data,
         Err(err) => return ToolOutcome::fail(format!("could not read {file}: {err}")),
     };
+    if let Some(refusal) = blank_image_refusal(file, &data) {
+        return ToolOutcome::fail(refusal);
+    }
     let name = Path::new(file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let payload = json!({
         "name": name,
@@ -470,6 +473,13 @@ async fn publish_image(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
             ToolOutcome::print(lines)
         }
     }
+}
+
+/// Why an image is not evidence: it shows nothing. A capture of a screen that
+/// is locked, asleep or absent comes out like this, whatever the project.
+/// Formats the measurement cannot read are let through unmeasured.
+fn blank_image_refusal(file: &str, data: &[u8]) -> Option<String> {
+    autopilot_platform::screenshot::refusal(data).map(|why| format!("{file} was not published: {why}"))
 }
 
 async fn image_unavailable(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
@@ -700,6 +710,46 @@ mod tests {
         assert!(dirs.contains(&home.path().join(".cargo/bin").to_str().unwrap()));
         assert!(!dirs.contains(&home.path().join("go/bin").to_str().unwrap()));
         assert_eq!(toolchain_path(&result, home.path()), result);
+    }
+
+    fn png(pixel: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
+        let image = image::RgbaImage::from_fn(16, 16, |x, y| image::Rgba(pixel(x, y)));
+        let mut bytes = Vec::new();
+        image.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn a_real_screenshot_is_not_refused() {
+        let shot = png(|x, y| [(x * 15) as u8, (y * 15) as u8, 120, 255]);
+        assert_eq!(blank_image_refusal("shot.png", &shot), None);
+    }
+
+    #[test]
+    fn a_blank_image_is_refused_with_what_to_do_instead() {
+        let transparent = blank_image_refusal("shot.png", &png(|_, _| [0, 0, 0, 0])).unwrap();
+        assert!(transparent.starts_with("shot.png was not published: it is blank (every pixel is transparent)."), "{transparent}");
+        assert!(transparent.contains("Render the view off-screen with the project's capture command"), "{transparent}");
+        let white = blank_image_refusal("shot.png", &png(|_, _| [255, 255, 255, 255])).unwrap();
+        assert!(white.contains("every pixel is the same colour (#ffffffff)"), "{white}");
+        let nearly = blank_image_refusal("shot.png", &png(|x, _| [254 + (x % 2) as u8, 255, 255, 255])).unwrap();
+        assert!(nearly.contains("almost the same colour"), "{nearly}");
+    }
+
+    #[test]
+    fn an_image_the_measurement_cannot_read_is_let_through() {
+        assert_eq!(blank_image_refusal("shot.gif", b"GIF89a\x01\x00\x01\x00"), None);
+    }
+
+    #[tokio::test]
+    async fn a_blank_screenshot_is_refused_before_anything_is_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), r#"{"grants":{"image.add":"http://127.0.0.1:9/x"},"token":"t"}"#).unwrap();
+        let shot = dir.path().join("blank.png");
+        std::fs::write(&shot, png(|_, _| [0, 0, 0, 0])).unwrap();
+        let outcome = run_tool_command(vec!["image".into(), "add".into(), shot.to_string_lossy().into_owned()], Some(dir.path()), &mut std::io::empty()).await;
+        assert_ne!(outcome.code, 0);
+        assert!(outcome.stderr.join("\n").contains("was not published: it is blank"), "{:?}", outcome.stderr);
     }
 
     #[test]

@@ -134,6 +134,18 @@ pub fn measure_encoded(bytes: &[u8]) -> Option<Result<Stats, String>> {
     )
 }
 
+/// Why an encoded image is not evidence, with what to do instead; `None`
+/// when it shows something or is in a format this cannot read.
+pub fn refusal(bytes: &[u8]) -> Option<String> {
+    let blank = match measure_encoded(bytes)? {
+        Ok(stats) => stats.blank()?.to_string(),
+        Err(error) => error,
+    };
+    Some(format!(
+        "it is blank ({blank}). A blank image is what grabbing a screen that is locked, asleep or absent produces; it is not evidence. Render the view off-screen with the project's capture command (or build one for its UI stack), check the result, and publish that."
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +210,17 @@ mod tests {
             measure_encoded(&white).unwrap().unwrap().blank(),
             Some(Blank::Flat([255; 4]))
         );
+    }
+
+    #[test]
+    fn a_blank_image_is_refused_with_what_to_do_instead() {
+        let clear = png(8, 8, |_, _| [0, 0, 0, 0]);
+        let refused = refusal(&clear).unwrap();
+        assert!(refused.starts_with("it is blank (every pixel is transparent)."), "{refused}");
+        assert!(refused.contains("Render the view off-screen"), "{refused}");
+        let shot = png(8, 8, |x, y| [(x * 30) as u8, (y * 30) as u8, 90, 255]);
+        assert_eq!(refusal(&shot), None);
+        assert_eq!(refusal(b"GIF89a...."), None);
     }
 
     #[test]

@@ -99,9 +99,18 @@ If the task changes a user interface, capture a screenshot and publish it so the
 
 Publish one image per state worth reviewing (before/after, desktop/mobile). It appears in the run activity and on the completed task.
 
-A change to anything the user can see (UI, layout, rendering, styles, the desktop or native surface) is expected to end with at least one screenshot captured from the running app after your change. Needing a server, seed data, a signed-in session or a window is work to do, not a reason to skip: follow the repository's own instructions for running and capturing the app, start what the screen depends on, create the data it shows, capture, and stop what you started. When the real screen is out of reach, render the changed view from a fixture or component example and say that is what the image shows. Report a screenshot as unavailable only after an attempt actually failed, and give the error it failed with; do not attach a placeholder, an old image or an unrelated one:
+A change to anything the user can see (UI, layout, rendering, styles, the desktop or native surface) is expected to end with at least one screenshot captured from the running app after your change. Needing a server, seed data, a signed-in session or a window is work to do, not a reason to skip: start what the screen depends on, create the data it shows, capture, and stop what you started. When the real screen is out of reach, render the changed view from a fixture or component example and say that is what the image shows.
 
-    autopilot image unavailable --reason "Why no screenshot could be captured"
+The computer you run on usually has its screen locked or asleep, and may have no display at all. That never blocks a screenshot, because the evidence must come from a render that does not depend on the screen:
+
+- Never grab the physical screen (screencapture, a desktop screenshot tool, a screen recorder or their equivalents). On a locked or sleeping screen they fail or return a blank image.
+- Use the project's capture command when the project playbook above gives one ("Take a screenshot"), or the repository's own instructions for capturing the app.
+- If the project has none, or the one it has does not work off-screen, finding or building one for this project's UI stack is part of the work, not a reason to report the screenshot as unavailable. Prefer what the stack already provides: a headless browser for a web app (check what is already installed before adding anything); the simulator's or emulator's own screenshot command for a mobile app; the toolkit's offscreen, render-to-image or snapshot-test facility for a native toolkit; a software or virtual framebuffer where that is the stack's norm. Otherwise add a small capture entry point to the project (a flag or script that renders the view and writes a PNG without needing the screen) and commit it with your change.
+- Look at the image before you publish it. A blank image (fully transparent, or one flat colour) is a failed capture to fix, not evidence; the platform measures every image and refuses a blank one.
+
+Report a screenshot as unavailable only at a genuine dead end, after attempts actually failed. Say what you tried, the error each attempt failed with, and what the stack lacks; do not attach a placeholder, an old image or an unrelated one:
+
+    autopilot image unavailable --reason "What was tried, how it failed, and what the stack lacks"
 
 The completion report then states that the visual evidence is missing. Documentation, tests and backend-only changes need no screenshot. A screenshot is evidence of the result, not a substitute for tests.`;
 
