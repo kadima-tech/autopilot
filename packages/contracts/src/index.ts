@@ -41,7 +41,7 @@ import { DESIGN_DECISION_MAX_REASON, DesignDecisionSchema } from "./planning";
 import { ConfigurationScope, MAX_CONFIGURATION_VALUE } from "./configuration";
 import type { ChatSurface } from "./chat";
 import type { LeasePurpose } from "./worker-protocol";
-import type { LeaseChat, LeaseGit, WorkspaceDiffStat, WorkspaceTransport } from "./worker-protocol";
+import type { LeaseChat, LeaseGit, LeaseGitForge, WorkspaceDiffStat, WorkspaceTransport } from "./worker-protocol";
 import type { RuntimeApprovalState } from "./runtime-identity";
 import {
   LocalCheckoutInput,
@@ -677,7 +677,15 @@ export const EventPayloads = {
     branch: z.string(),
     worktree: z.string(),
   }),
-  "run.started": z.object({ runId: Id, adapter: z.string(), model: z.string() }),
+  "run.started": z.object({
+    runId: Id,
+    adapter: z.string(),
+    model: z.string(),
+    /** The exact base commit the run fetched before the harness started. */
+    baseSha: z.string().nullable().default(null),
+    /** The ref that commit was read from (`refs/remotes/origin/<base>`). */
+    baseRef: z.string().default(""),
+  }),
   "run.progress": z.object({
     runId: Id,
     message: z.string(),
@@ -2109,6 +2117,13 @@ export interface RunView {
   profileId: string | null;
   runtimeId: string | null;
   branch: string | null;
+  /**
+   * The exact base commit this run started from:
+   * `refs/remotes/origin/<baseBranch>` as it was fetched before the harness
+   * ran. Null for a run that never reached its checkout, or one recorded
+   * before the base was captured.
+   */
+  baseSha: string | null;
   worktreePath: string | null;
   summary: string | null;
   error: string | null;
@@ -4096,6 +4111,13 @@ export type ControlToWorker =
         path: string;
         /** Absent means `shared`. */
         transport?: WorkspaceTransport;
+        /**
+         * The forge remote and its credential sealed to this runtime, for a
+         * worktree the worker shares with the control plane. A `git` lease
+         * carries the same access inside `git`; this makes the run's own
+         * `git fetch`/`ls-remote` work in either transport.
+         */
+        forge?: LeaseGitForge;
         /** The run branch this worktree is on. */
         branch: string;
         /** The workstream branch this run branch was forked from. */

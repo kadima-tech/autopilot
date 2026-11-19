@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::bail;
 use autopilot_contracts::design_review::DesignHandoffReference;
-use autopilot_contracts::git_access::{forge_git_access_env, ForgeGitAccess};
+use autopilot_contracts::git_access::{forge_git_access_env, git_config_env, ForgeGitAccess};
 
 use crate::forge_access::{ForgeCredential, Renewed};
 use autopilot_contracts::tools::LeaseToolGrant;
@@ -123,6 +123,55 @@ fn auth_header(token: &str) -> String {
 
 async fn is_repository(dir: &Path) -> bool {
     dir.exists() && git(dir, &["rev-parse", "--git-dir"]).await.is_ok()
+}
+
+/// Environment variables and per-command git config entries for one git client.
+type GitParts = (Vec<(String, String)>, Vec<(String, String)>);
+
+/// Environment a git command needs for a forge credential, and never an
+/// interactive prompt. The credential values live only in the child's
+/// environment; the config entries travel through `GIT_CONFIG_*`.
+fn git_access_parts(access: Option<&ForgeGitAccess>) -> GitParts {
+    let mut env = vec![("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned())];
+    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
+        env.push(("GIT_SSH_COMMAND".into(), "ssh -o BatchMode=yes".into()));
+    }
+    match access {
+        Some(access) => {
+            env.extend(access.env.iter().map(|(name, value)| (name.clone(), value.clone())));
+            (env, access.config.clone())
+        }
+        None => (env, Vec::new()),
+    }
+}
+
+/// The same for the control plane's lease token: URL-scoped, so a harness that
+/// fetches another remote does not send it there.
+fn control_plane_parts(config: &GitTransport, mirror: &LeaseGitMirror) -> GitParts {
+    let mut env = vec![("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned())];
+    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
+        env.push(("GIT_SSH_COMMAND".into(), "ssh -o BatchMode=yes".into()));
+    }
+    let entries = vec![(
+        format!("http.{}.extraHeader", config.control_base.trim_end_matches('/')),
+        auth_header(&mirror.token),
+    )];
+    (env, entries)
+}
+
+/// Add the git config entries to an environment as `GIT_CONFIG_*`, after the
+/// configuration the process already carries.
+fn expanded_git_env(env: &[(String, String)], config: &[(String, String)]) -> Vec<(String, String)> {
+    if config.is_empty() {
+        return env.to_vec();
+    }
+    let mut base: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+        .collect();
+    base.extend(env.iter().cloned());
+    let mut out = env.to_vec();
+    out.extend(git_config_env(config, base.iter().map(|(key, value)| (key.as_str(), value.as_str()))));
+    out
 }
 
 /// Environment for a fetch from the forge: its credential, and never an interactive prompt.
@@ -282,6 +331,65 @@ pub struct PreparedGitWorktree {
     pub unpushed: usize,
     /// The ref that records the last head the remote took from this workstream.
     settled_ref: String,
+    /// The exact base commit this run started from.
+    pub base_sha: String,
+    /// How many refs `git ls-remote` listed with the run's credential.
+    pub fetched_refs: Option<usize>,
+    /// Environment applied to the harness's git commands (no config file).
+    pub git_env: Vec<(String, String)>,
+    /// `GIT_CONFIG_*` entries that go with `git_env`.
+    pub git_config: Vec<(String, String)>,
+}
+
+/// A shared checkout checked for this run: the base commit it starts from and
+/// the git access its harness will get.
+pub struct PreparedSharedCheckout {
+    pub base_ref: String,
+    pub base_sha: String,
+    pub fetched_refs: Option<usize>,
+    pub git_env: Vec<(String, String)>,
+    pub git_config: Vec<(String, String)>,
+}
+
+/// Verify a checkout the worker shares with the control plane: read the base
+/// the control plane freshly fetched and prove the delivered credential can
+/// list the repository's refs. A refusal fails before the harness runs.
+pub async fn prepare_shared_checkout(
+    worktree: &Path,
+    base_branch: &str,
+    forge: Option<&LeaseGitForge>,
+    credential: &ForgeCredential,
+) -> anyhow::Result<PreparedSharedCheckout> {
+    let remote_ref = format!("refs/remotes/origin/{base_branch}");
+    let base_ref = match git(worktree, &["rev-parse", "--verify", &format!("{remote_ref}^{{commit}}")]).await {
+        Ok(_) => remote_ref,
+        Err(_) => format!("refs/heads/{base_branch}"),
+    };
+    let base_sha = git(worktree, &["rev-parse", &format!("{base_ref}^{{commit}}")])
+        .await
+        .map_err(|err| anyhow::anyhow!("Could not read {base_ref} in {}: {}", worktree.display(), git_failure(&err)))?;
+    let access = credential.current().await;
+    let (git_env, git_config) = git_access_parts(access.as_ref());
+    // Only prove access when a credential was actually delivered. Without one,
+    // the checkout may still be public or carry the machine's own git setup;
+    // the control plane's fetch already proved the base is readable.
+    let listed = match (forge, access.as_ref()) {
+        (Some(forge), Some(_)) => {
+            let env = expanded_git_env(&git_env, &git_config);
+            git_with_env(worktree, &env, &["ls-remote", "--heads", &forge.url, &format!("refs/heads/{base_branch}")])
+                .await
+                .map_err(|err| {
+                    anyhow::anyhow!(
+                        "Could not list refs on {}: {}. The forge refused this run's credential; reconnect it before starting work.",
+                        forge.url,
+                        git_failure(&err)
+                    )
+                })?
+        }
+        _ => String::new(),
+    };
+    let fetched_refs = (forge.is_some() && access.is_some()).then(|| listed.lines().filter(|line| !line.trim().is_empty()).count());
+    Ok(PreparedSharedCheckout { base_ref, base_sha, fetched_refs, git_env, git_config })
 }
 
 fn short(sha: &str) -> &str {
@@ -368,6 +476,7 @@ async fn drop_seed_refs(repo: &Path) {
 /// `refs/remotes/origin/<base>` and the remote maps only that namespace, so
 /// an agent's own `git fetch origin <base>` cannot replace it with an older one.
 async fn fetch_from_control_plane(
+    config: &GitTransport,
     repo: &Path,
     lease: &LeaseGitMirror,
     base_branch: &str,
@@ -382,18 +491,27 @@ async fn fetch_from_control_plane(
         let args = ["fetch", "--progress", "--no-tags", &forge.url, &refspec].map(str::to_owned);
         match forge_git(repo, credential, Some((&crate::git_progress::remote_label(&forge.url), on_progress)), &args).await {
             Ok(_) => base_from_forge = true,
-            Err(err) => on_forge_fallback(&err.to_string()),
+            Err(err) => {
+                // A refused credential is not a network blip: falling back to
+                // the mirror would hide that the run cannot reach its forge.
+                if err.credential.is_some() {
+                    bail!("Could not fetch the base from {}: {err}. The forge refused this run's credential; reconnect it before retrying.", forge.url);
+                }
+                on_forge_fallback(&err.to_string());
+            }
         }
     }
     let mut refspecs = vec![format!("+refs/heads/{}:refs/remotes/origin/{}", lease.branch, lease.branch)];
     if let (false, Some(base_ref), true) = (base_from_forge, lease.base_ref.as_ref(), wants_base) {
         refspecs.push(format!("+{base_ref}:refs/remotes/origin/{base_branch}"));
     }
-    let header = format!("http.extraHeader={}", auth_header(&lease.token));
-    let mut fetch: Vec<String> = ["-c", &header, "fetch", "--progress", "--no-tags", "origin"].map(str::to_owned).to_vec();
+    let (parts_env, parts_config) = control_plane_parts(config, lease);
+    let env = expanded_git_env(&parts_env, &parts_config);
+    let mut fetch: Vec<String> = ["fetch", "--progress", "--no-tags", "origin"].map(str::to_owned).to_vec();
     fetch.extend(refspecs);
-    // The arguments carry the lease token, so the error names none of them.
-    fetch_with_progress(repo, &[], "the workstream from the control plane", on_progress, &fetch).await?;
+    // The lease token is in the environment, never in these arguments or a
+    // config file, so an error can name the command without exposing it.
+    fetch_with_progress(repo, &env, "the workstream from the control plane", on_progress, &fetch).await?;
     git(repo, &["cat-file", "-e", &format!("{}^{{commit}}", lease.head_sha)]).await?;
     Ok(lease.head_sha.clone())
 }
@@ -602,7 +720,7 @@ pub async fn prepare_git_worktree(
             // Only the forge's base fetch gains from a seed; the control plane serves the workstream's own commits.
             let from_forge = mirror.forge.is_some() && !base_branch.is_empty() && base_branch != mirror.branch;
             let seeded = from_forge && seed_from_local_checkout(&repo, mirror.local_seed.as_deref(), base_branch, on_progress).await;
-            let fetched = fetch_from_control_plane(&repo, mirror, base_branch, credential, on_forge_fallback, on_progress).await;
+            let fetched = fetch_from_control_plane(config, &repo, mirror, base_branch, credential, on_forge_fallback, on_progress).await;
             (fetched.map(|start| (start, None)), seeded, format!("refs/remotes/origin/{base_branch}"))
         }
     };
@@ -611,6 +729,48 @@ pub async fn prepare_git_worktree(
     }
     let (mut start, forge_head) = fetched?;
     let remote_has_branch = forge_head.is_some() || matches!(lease, LeaseGit::Mirror(_));
+
+    // The run starts from this exact base, fetched before the harness runs.
+    let base_sha = git(&repo, &["rev-parse", &format!("{base_ref}^{{commit}}")]).await?;
+    let (git_env, git_config) = match lease {
+        LeaseGit::Forge(_) => {
+            let access = credential.current().await;
+            git_access_parts(access.as_ref())
+        }
+        LeaseGit::Mirror(mirror) => control_plane_parts(config, mirror),
+    };
+    let credential_env = expanded_git_env(&git_env, &git_config);
+    let (label, listed) = match lease {
+        LeaseGit::Forge(forge) => {
+            let args = vec![
+                "ls-remote".to_owned(),
+                "--heads".to_owned(),
+                forge.forge.url.clone(),
+                format!("refs/heads/{}", forge.base_branch),
+                format!("refs/heads/{}", forge.branch),
+            ];
+            (
+                crate::git_progress::remote_label(&forge.forge.url),
+                forge_git(&repo, credential, None, &args)
+                    .await
+                    .map_err(|err| anyhow::anyhow!("Could not list refs on {}: {err}", forge.forge.url))?,
+            )
+        }
+        LeaseGit::Mirror(mirror) => {
+            let url = control_url(&config.control_base, &mirror.url);
+            (
+                crate::git_progress::remote_label(&url),
+                git_with_env(&repo, &credential_env, &["ls-remote", "origin"])
+                    .await
+                    .map_err(|err| anyhow::anyhow!("Could not list refs on {}: {}", url, git_failure(&err)))?,
+            )
+        }
+    };
+    let fetched_refs = listed.lines().filter(|line| !line.trim().is_empty()).count();
+    on_progress(&format!(
+        "Fetched {base_ref} at {}; git ls-remote listed {fetched_refs} refs on {label}",
+        short(&base_sha)
+    ));
 
     let worktree_str = worktree.display().to_string();
     let checked_out = is_repository(&worktree).await;
@@ -635,17 +795,22 @@ pub async fn prepare_git_worktree(
     git(&worktree, &["reset", "--quiet", "--hard", &start]).await?;
     // Ignored paths (the .autopilot scratch area) survive.
     git(&worktree, &["clean", "-fd", "--quiet"]).await?;
-    match lease {
-        // A lease token left by an earlier mirror lease must not be sent to the forge.
-        LeaseGit::Forge(_) => {
-            let _ = git(&worktree, &["config", "--worktree", "--unset-all", "http.extraHeader"]).await;
-        }
-        // Per worktree, so concurrent workstreams each push with their own token.
-        LeaseGit::Mirror(mirror) => {
-            git(&worktree, &["config", "--worktree", "--replace-all", "http.extraHeader", &auth_header(&mirror.token)]).await?;
-        }
-    }
-    Ok(PreparedGitWorktree { path: worktree, repo, forge_head, base_ref, start, unpushed, settled_ref: settled_ref(workstream_id) })
+    // A token left in the worktree config by an older run is a secret in the
+    // repository. Every credential now travels in the process environment.
+    let _ = git(&worktree, &["config", "--worktree", "--unset-all", "http.extraHeader"]).await;
+    Ok(PreparedGitWorktree {
+        path: worktree,
+        repo,
+        forge_head,
+        base_ref,
+        start,
+        unpushed,
+        settled_ref: settled_ref(workstream_id),
+        base_sha,
+        fetched_refs: Some(fetched_refs),
+        git_env,
+        git_config,
+    })
 }
 
 /// Remove the worktrees kept for archived workstreams, skipping `busy` ones.
@@ -766,7 +931,8 @@ pub async fn push_git_worktree(
         LeaseGit::Forge(forge) => push_to_forge(prepared, forge, &head, credential, conflict_fix).await?,
         LeaseGit::Mirror(mirror) => {
             if head != mirror.head_sha {
-                git(worktree, &["push", "--quiet", "--force", "origin", &format!("HEAD:{}", mirror.push_ref)]).await?;
+                let env = expanded_git_env(&prepared.git_env, &prepared.git_config);
+                git_with_env(worktree, &env, &["push", "--quiet", "--force", "origin", &format!("HEAD:{}", mirror.push_ref)]).await?;
             }
             GitPushReport { head_sha: Some(head.clone()), ..Default::default() }
         }
@@ -988,6 +1154,12 @@ mod tests {
 
         let lease = forge_lease(&url, None);
         let idle = prepare_git_worktree(&config, "ws_1", &lease, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        assert_eq!(idle.base_sha, git(&forge, &["rev-parse", "main"]).await.unwrap());
+        assert!(idle.fetched_refs.unwrap_or(0) >= 1, "git ls-remote listed the forge's refs");
+        assert!(
+            git(&idle.path, &["config", "--worktree", "--get-all", "http.extraHeader"]).await.is_err(),
+            "no credential is written into the worktree config"
+        );
         let report = push_git_worktree(&idle, &lease, None, &ForgeCredential::leased(None), false).await.unwrap();
         assert_eq!(report.head_sha, None);
         assert_eq!(report.diff_stat, Some(WorkspaceDiffStat { files: 0, additions: 0, deletions: 0 }));
@@ -1342,5 +1514,28 @@ mod tests {
         push_git_worktree(&again, &next, None, &credential, false).await.unwrap();
         assert_eq!(control.count(), 1);
         assert_eq!(forge_head(&forge).await, git(&again.path, &["rev-parse", "HEAD"]).await.ok());
+    }
+}
+
+
+#[cfg(test)]
+mod git_access_tests {
+    use super::*;
+
+    #[test]
+    fn a_control_plane_token_is_scoped_to_its_endpoint_and_never_an_argument() {
+        let config = GitTransport { data_dir: PathBuf::from("/tmp/x"), control_base: "http://127.0.0.1:3001".into() };
+        let mirror: LeaseGitMirror = serde_json::from_value(serde_json::json!({
+            "url": "/api/git/repo_1.git", "repoId": "repo_1", "branch": "ws/one", "headSha": "a".repeat(40),
+            "baseRef": "refs/heads/main", "pushRef": "refs/autopilot/runs/run_1", "token": "lease-token"
+        }))
+        .unwrap();
+        let (env, entries) = control_plane_parts(&config, &mirror);
+        assert_eq!(env.iter().find(|(k, _)| k == "GIT_TERMINAL_PROMPT").map(|(_, v)| v.as_str()), Some("0"));
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, "http.http://127.0.0.1:3001.extraHeader");
+        assert_eq!(entries[0].1, "Authorization: Bearer lease-token");
+        let expanded = expanded_git_env(&env, &entries);
+        assert!(expanded.iter().any(|(key, _)| key == "GIT_CONFIG_COUNT"));
     }
 }

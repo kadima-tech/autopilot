@@ -189,8 +189,12 @@ all of the repository, straight from the forge (GitHub via the app's GitHub
 connection, `GITHUB_TOKEN` or `gh`), so the API serves only the workstream's
 own commits. If the forge cannot be reached, the worker logs why and fetches
 the base from the API instead. The credential is opened in the worker's memory
-and passed to that one `git fetch`; it is never written to a git config file or
-given to the harness. The worker keeps one bare cache per
+and passed to the worker's own `git fetch`/`git ls-remote` and to the harness
+child's `GIT_CONFIG_*` environment, so the run can fetch and inspect the
+repository itself. It is never written to a git config file, a remote URL or a
+log. The run records the exact base commit it fetched (`run.started`) and a
+refused credential fails before the harness and marks the forge's existing
+reconnect state. The worker keeps one bare cache per
 repository and one worktree per workstream under `AUTOPILOT_WORKER_DATA_DIR`
 (default `DATA_DIR/runtimes/<id>` when `DATA_DIR` is set, else
 `~/.autopilot/runtimes/<id>`), checks out the lease's head, runs the harness and

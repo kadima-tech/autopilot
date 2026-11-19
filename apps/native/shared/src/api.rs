@@ -244,6 +244,9 @@ pub struct Run {
     pub adapter: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub model: Option<String>,
+    /// The exact base commit this run fetched before the harness started.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub base_sha: Option<String>,
     /// `None` when the server does not send it; `Some(None)` is the ambient config.
     #[serde(deserialize_with = "de::present_opt_string")]
     pub profile_id: Option<Option<String>>,
@@ -297,6 +300,15 @@ pub struct RunUsage {
 }
 
 impl Run {
+    /// The base commit as the review header shows it; the full sha stays in the
+    /// Changes tab so the exact commit is always available.
+    pub fn base_label(&self) -> Option<String> {
+        self.base_sha
+            .as_deref()
+            .filter(|sha| !sha.is_empty())
+            .map(|sha| format!("base {}", sha.chars().take(12).collect::<String>()))
+    }
+
     /// The label a run card shows; a legacy run says billing was not recorded.
     pub fn billing_label(&self) -> String {
         match self.billing.as_ref() {
@@ -2322,6 +2334,18 @@ pub(crate) fn encode(segment: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_run_names_the_base_commit_it_started_from() {
+        let run: Run = serde_json::from_value(json!({
+            "id": "run_1", "adapter": "scripted", "baseSha": "a".repeat(40)
+        }))
+        .expect("run");
+        assert_eq!(run.base_label().as_deref(), Some("base aaaaaaaaaaaa"));
+
+        let legacy: Run = serde_json::from_value(json!({ "id": "run_2", "adapter": "scripted" })).expect("run");
+        assert_eq!(legacy.base_label(), None, "a legacy run invents no base");
+    }
 
     #[test]
     fn a_diff_says_when_the_forge_returned_only_part_of_it() {

@@ -327,7 +327,11 @@ impl EngineeringScreen {
             .when(ws.archived, |el| {
                 el.child(Pill::new("archived", "Archived"))
             })
-            .child(mono(ws.branch.clone()));
+            .child(mono(ws.branch.clone()))
+            .when_some(
+                ws.latest_run.as_ref().and_then(|run| run.base_label()),
+                |el, label| el.child(mono(label)),
+            );
         if let Some(session) = present::session_label(ws) {
             sub = sub.child(session);
         }

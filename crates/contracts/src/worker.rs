@@ -14,7 +14,7 @@ use crate::harness_credentials::{HarnessCredentialProbe, LeaseCredential, Sealed
 use crate::project_vault::LeaseProjectFile;
 use crate::runtime_identity::RuntimeApprovalState;
 use crate::views::ReportedRunUsage;
-use crate::worker_protocol::{LeaseChat, LeaseGit, LeasePurpose, WorkspaceDiffStat, WorkspaceTransport};
+use crate::worker_protocol::{LeaseChat, LeaseGit, LeaseGitForge, LeasePurpose, WorkspaceDiffStat, WorkspaceTransport};
 use crate::view;
 
 /// A run-scoped capability the worker hands to the harness; the token
@@ -390,6 +390,9 @@ pub struct LeaseWorkspace {
     pub path: String,
     #[contract(optional)]
     pub transport: Option<WorkspaceTransport>,
+    /// The forge remote and its sealed credential, for a shared checkout.
+    #[contract(optional)]
+    pub forge: Option<LeaseGitForge>,
     /// The run branch this worktree is on.
     pub branch: String,
     /// The workstream branch this run branch was forked from.

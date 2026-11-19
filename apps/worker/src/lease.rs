@@ -24,7 +24,7 @@ use autopilot_contracts::planning::{wrap_planning_context, PLANNING_CONTEXT_MAX_
 use autopilot_contracts::prompt_parts::{compose_prompt, ComposedPrompt, PluginToolUsage, PromptContext, PromptTask, PromptTools, PromptWorkspace};
 use autopilot_contracts::views::ReportedRunUsage;
 use autopilot_contracts::worker::Lease;
-use autopilot_contracts::worker_protocol::{chat_for_lease, lease_message_header, LeaseChat, LeaseGit, LeaseMessageKind, LeaseToolUrls, WorkspaceTransport};
+use autopilot_contracts::worker_protocol::{chat_for_lease, lease_message_header, LeaseChat, LeaseGit, LeaseGitForge, LeaseMessageKind, LeaseToolUrls, WorkspaceTransport};
 use autopilot_worker_kit::run::HarnessExit;
 use autopilot_worker_kit::usage_events::{merge_reported_usage, no_usage, reportable_usage};
 use autopilot_worker_kit::{AdapterContext, AdapterResult, RunCredential, RunSink, Task, TaskAttachment};
@@ -37,8 +37,8 @@ use crate::project_files::restore_project_files;
 use crate::state::Shared;
 use crate::vault::{credential_rejected_message, decrypt_lease_credential, looks_like_credential_rejection, Redactor};
 use crate::workspace::{
-    control_url, lease_forge, local_only_head, materialise_design, prepare_git_worktree, push_git_worktree, rebase_control_url, rebase_tool_grants,
-    rebase_tools, scratch_path, uncommit_turn, GitPushReport, PreparedGitWorktree,
+    control_url, lease_forge, local_only_head, materialise_design, prepare_git_worktree, prepare_shared_checkout, push_git_worktree, rebase_control_url,
+    rebase_tool_grants, rebase_tools, scratch_path, uncommit_turn, GitPushReport, PreparedGitWorktree,
 };
 
 /// Where one run's events, usage and logs go; every path is redacted.
@@ -111,8 +111,8 @@ fn tool_urls(lease: &Lease) -> Option<LeaseToolUrls> {
 
 /// Open the forge credential sealed to this runtime; `None` means the forge
 /// fetch is tried without one (a public repository).
-fn open_forge_access(git: &LeaseGit, secret_key: &str, sink: &LeaseSink) -> Option<ForgeGitAccess> {
-    let envelope = lease_forge(git)?.access.as_ref()?;
+fn open_forge_access(forge: Option<&LeaseGitForge>, secret_key: &str, sink: &LeaseSink) -> Option<ForgeGitAccess> {
+    let envelope = forge?.access.as_ref()?;
     match open_forge_git_access(envelope, secret_key) {
         Ok(access) => Some(access),
         Err(_) => {
@@ -173,8 +173,8 @@ struct TurnState {
 }
 
 /// Where the lease renews its forge credential, when the control plane says it can.
-fn forge_renewal(lease: &Lease, git: &LeaseGit, control_base: &str, secret_key: &str) -> Option<ForgeAccessRenewal> {
-    let path = lease_forge(git)?.refresh_url.as_deref().filter(|url| !url.is_empty())?;
+fn forge_renewal(lease: &Lease, forge: Option<&LeaseGitForge>, control_base: &str, secret_key: &str) -> Option<ForgeAccessRenewal> {
+    let path = forge?.refresh_url.as_deref().filter(|url| !url.is_empty())?;
     let token = lease.tools.as_ref()?.as_ref()?.token.clone();
     let url = if path.starts_with('/') { control_url(control_base, path) } else { rebase_control_url(control_base, path) };
     Some(ForgeAccessRenewal { url, token, secret_key: secret_key.to_owned() })
@@ -379,17 +379,28 @@ async fn turn(
     let mut tools = lease.tools.clone().flatten();
     let mut grants = chat.tool_grants.clone();
     let mut unpushed = 0;
+    // Git access for the harness's own commands, and what it starts from.
+    let mut git_env: Vec<(String, String)> = Vec::new();
+    let mut git_config: Vec<(String, String)> = Vec::new();
+    let mut base_info: Option<(String, String, Option<usize>)> = None;
     if transport == WorkspaceTransport::Git {
         let config = &shared.git;
         if chat.workspace == ChatWorkspace::Scratch {
             worktree = scratch_path(config, chat.surface.as_str(), &lease.workstream_id, &lease.run_id);
         } else {
             let git = lease.git.as_ref().ok_or_else(|| anyhow!("control plane did not provide a git workspace"))?;
-            let access = open_forge_access(git, &shared.identity.secret_key, sink);
+            let forge = lease_forge(git);
+            let access = open_forge_access(forge, &shared.identity.secret_key, sink);
+            if forge.is_some_and(|forge| forge.access.is_some()) && access.is_none() {
+                bail!("the forge credential sealed to this runtime could not be opened; approve this runtime again and retry the run");
+            }
+            if let LeaseGit::Mirror(mirror) = git {
+                sink.redact(&mirror.token);
+            }
             let redacting = sink.clone();
             git_state.credential = ForgeCredential::renewable(
                 access,
-                forge_renewal(lease, git, &config.control_base, &shared.identity.secret_key),
+                forge_renewal(lease, forge, &config.control_base, &shared.identity.secret_key),
                 Box::new(move |secret| redacting.redact(secret)),
             );
             let fetching = |message: &str| {
@@ -404,6 +415,9 @@ async fn turn(
             let prepared = prepare_git_worktree(config, &lease.workstream_id, git, &lease.workspace.base_branch, &git_state.credential, &on_fallback, &fetching).await?;
             worktree = prepared.path.clone();
             unpushed = prepared.unpushed;
+            git_env = prepared.git_env.clone();
+            git_config = prepared.git_config.clone();
+            base_info = Some((prepared.base_ref.clone(), prepared.base_sha.clone(), prepared.fetched_refs));
             git_state.prepared = Some(prepared);
             design = materialise_design(&worktree, design).await?;
             let (key, missing) = match vault_key(shared) {
@@ -418,6 +432,25 @@ async fn turn(
         }
         tools = rebase_tools(&config.control_base, tools);
         grants = rebase_tool_grants(&config.control_base, grants);
+    } else if chat.workspace != ChatWorkspace::Scratch && !worktree.as_os_str().is_empty() {
+        // A shared checkout still needs the run's own forge credential: the
+        // agent fetches and lists refs itself, and the token must not be in a
+        // config file. Opening it here also proves it before the harness starts.
+        let forge = lease.workspace.forge.as_ref();
+        let access = open_forge_access(forge, &shared.identity.secret_key, sink);
+        if forge.is_some_and(|forge| forge.access.is_some()) && access.is_none() {
+            bail!("the forge credential sealed to this runtime could not be opened; approve this runtime again and retry the run");
+        }
+        let redacting = sink.clone();
+        git_state.credential = ForgeCredential::renewable(
+            access,
+            forge_renewal(lease, forge, &shared.git.control_base, &shared.identity.secret_key),
+            Box::new(move |secret| redacting.redact(secret)),
+        );
+        let prepared = prepare_shared_checkout(&worktree, &lease.workspace.base_branch, forge, &git_state.credential).await?;
+        git_env = prepared.git_env;
+        git_config = prepared.git_config;
+        base_info = Some((prepared.base_ref, prepared.base_sha, prepared.fetched_refs));
     }
     if worktree.as_os_str().is_empty() {
         bail!("control plane did not provide a worktree");
@@ -431,6 +464,28 @@ async fn turn(
     ));
     if chat.workspace == ChatWorkspace::Scratch {
         tokio::fs::create_dir_all(&worktree).await?;
+    }
+    // The base is recorded before the harness starts, so review can name the
+    // exact commit this run fetched rather than the branch it expected.
+    sink.emit(
+        "run.started",
+        json!({
+            "runId": lease.run_id,
+            "adapter": lease.adapter,
+            "model": lease.model,
+            "baseSha": base_info.as_ref().map(|(_, sha, _)| sha.clone()),
+            "baseRef": base_info.as_ref().map(|(base_ref, _, _)| base_ref.clone()).unwrap_or_default(),
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default(),
+    );
+    if let Some((base_ref, base_sha, fetched_refs)) = base_info.as_ref() {
+        let message = match fetched_refs {
+            Some(refs) => format!("Fetched {base_ref} at {base_sha}; git ls-remote listed {refs} refs"),
+            None => format!("Fetched {base_ref} at {base_sha}"),
+        };
+        sink.emit("run.progress", json!({ "message": message }).as_object().cloned().unwrap_or_default());
     }
 
     let mut task = Task {
@@ -487,6 +542,8 @@ async fn turn(
         resume_session_id: lease.resume_session_id.clone().flatten(),
         profile: lease.profile.clone(),
         credential: git_state.harness_credential.clone(),
+        git_env,
+        git_config,
         billing: lease.billing.clone(),
         broker: lease.broker.clone(),
         control_base: Some(shared.git.control_base.clone()),
@@ -693,4 +750,3 @@ mod tests {
         assert!(told.ends_with("Do it"), "{told}");
     }
 }
-

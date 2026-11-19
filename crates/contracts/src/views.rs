@@ -194,6 +194,9 @@ pub struct RunView {
     pub profile_id: Option<String>,
     pub runtime_id: Option<String>,
     pub branch: Option<String>,
+    /// The exact base commit this run started from; see `RunView.baseSha`.
+    #[contract(nullable, default)]
+    pub base_sha: Option<String>,
     pub worktree_path: Option<String>,
     pub summary: Option<String>,
     pub error: Option<String>,
