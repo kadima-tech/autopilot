@@ -63,7 +63,9 @@ COPY apps/worker apps/worker
 COPY plugins plugins
 COPY packages/contracts/src packages/contracts/src
 RUN sed -i '/"apps\/native\//d' Cargo.toml
-RUN --mount=type=cache,id=autopilot-cargo-registry,target=/usr/local/cargo/registry \
+# One registry per architecture: both builds unpacking crates into a shared one
+# collide ("failed to unpack package … File exists").
+RUN --mount=type=cache,id=autopilot-cargo-registry-${TARGETARCH},target=/usr/local/cargo/registry \
     --mount=type=cache,id=autopilot-cargo-target-${TARGETARCH},target=/src/target \
     . /rust-target.env \
  && if command -v "$gcc-gcc" >/dev/null; then \
