@@ -1341,6 +1341,7 @@ impl EngineeringScreen {
                     .into_any_element(),
             );
         }
+        out.extend(self.render_context_approvals(context));
         let project = project_id.to_owned();
         out.push(
             Button::new("run-project-tools", "Manage tools in project settings").on_click(
@@ -1352,6 +1353,49 @@ impl EngineeringScreen {
             )
             .into_any_element(),
         );
+        out
+    }
+
+    /// The commands and tools the run could use without a per-call approval.
+    fn render_context_approvals(&self, context: &RunContextSnapshot) -> Vec<AnyElement> {
+        let Some(approvals) = context.tools.approvals.as_ref() else {
+            return vec![
+                section_head("Allowed without asking", None).into_any_element(),
+                EmptyNote::new("Not recorded for this run; it started before the approval policy was captured.")
+                    .into_any_element(),
+            ];
+        };
+        let summary = approvals.summary();
+        let mut out = vec![
+            section_head("Allowed without asking", Some(&summary.meta)).into_any_element(),
+            hint(summary.hint).into_any_element(),
+        ];
+        if !summary.auto_approve && summary.listed.is_empty() {
+            out.push(
+                EmptyNote::new("Only the built-in checks, installs and read-only commands.").into_any_element(),
+            );
+        }
+        if !summary.listed.is_empty() {
+            out.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .children(summary.listed.into_iter().map(|row| {
+                        fact(
+                            row.source,
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(mono(row.label))
+                                .into_any_element(),
+                        )
+                    }))
+                    .into_any_element(),
+            );
+        }
         out
     }
 

@@ -2582,6 +2582,16 @@ export interface RunContextWithheldTool {
   reason: string;
 }
 
+/** Where a tool approval rule comes from: built in, the operator's playbook commands, or "always allow". */
+export type ToolApprovalRuleSource = "default" | "playbook" | "project";
+
+/** One command or tool a run may use without asking. */
+export interface RunContextApprovalRule {
+  /** `bash:<words>` or `tool:<Name>`; `toolApprovalRuleLabel` gives the text the user reads. */
+  rule: string;
+  source: ToolApprovalRuleSource;
+}
+
 /** One pinned design file materialised for the run. */
 export interface RunContextDesignAsset {
   path: string;
@@ -2659,6 +2669,15 @@ export interface RunContextSnapshot {
   tools: {
     granted: RunContextToolGrant[];
     withheld: RunContextWithheldTool[];
+    /**
+     * Shell commands and harness tools the run could use without a per-call
+     * approval when it started. Absent on runs captured before it existed.
+     */
+    approvals?: {
+      /** The project allowed every tool call without asking. */
+      autoApprove: boolean;
+      rules: RunContextApprovalRule[];
+    };
   };
   credentials: {
     billing: { mode: string; label: string; source: string } | null;

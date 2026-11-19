@@ -707,7 +707,9 @@
     "bash:make check",
     "bash:pytest",
     "bash:python -m pytest",
-    "bash:ruff check"
+    "bash:ruff check",
+    "bash:autopilot",
+    "bash:sleep"
   ],
   "DESIGN_DECISION_HEADING": "## Design decision",
   "DESIGN_DECISION_MAX_REASON": 2000,

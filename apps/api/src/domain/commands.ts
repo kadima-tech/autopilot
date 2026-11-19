@@ -17,7 +17,6 @@ import {
   visualEvidenceFor,
   type VisualEvidence,
   AUTO_APPROVE_TOOLS_KEY,
-  DEFAULT_TOOL_APPROVAL_RULES,
   PlanningSettingsSchema,
   changeRequestNumber,
   changeRequestReadiness,
@@ -28,7 +27,9 @@ import {
   refinementTicketObjective,
   routingSampleFromTask,
   toolApprovalAllowed,
+  toolApprovalReach,
   toolApprovalSubject,
+  toolDenialMessage,
   type ToolApprovalDecision,
   type AttachmentRef,
   type ChangeRequestStatus,
@@ -176,6 +177,7 @@ import { imagesFromEvents } from "./run-images";
 import { getProvider, parseRepoSlug, providerForRemote, sealedForgeAccess, type RepositoryChoice } from "./providers";
 import { isLocalPath, localPathRefusal, removeVaultFile, saveLocalSource, saveVaultFile } from "./project-vault";
 import { checkToolAccess, leaseHasPinnedTools } from "./tools";
+import { toolApprovalPolicy } from "./tool-approval-policy";
 import { baseRefFor, forgeRefused, GitTimeoutError, type RepoManager } from "./repo-manager";
 import { noteForgeAuthFailure } from "./forge-auth";
 import { failUnleasedRun } from "./chat/sources/workstream";
@@ -344,6 +346,9 @@ async function insertRepository(db: Db, repo: Row): Promise<void> {
   );
   if (repo.local_checkout) await saveLocalSource(db, String(repo.id), repo.local_checkout);
 }
+
+/** The note on a tool call that switching auto-approve on released. */
+const AUTO_APPROVED_NOTE = "auto-approved";
 
 export class CommandService {
   /** Runs stopped on purpose to deliver a steering message. */
@@ -1077,9 +1082,15 @@ export class CommandService {
   /**
    * A harness asks whether it may run a tool call (a shell command, a fetch).
    *
-   * Calls covered by the default rules or the project's "always allow" rules,
-   * and every call in a project that auto-approves, are allowed at once. Anything else becomes a `tool` approval the user
-   * decides in the app; the harness hook polls `toolApprovalStatus` meanwhile.
+   * Calls covered by the project's policy (`toolApprovalPolicy`: the default
+   * rules, the operator's playbook commands and "always allow"), and every call
+   * in a project that auto-approves, are allowed at once. Anything else becomes
+   * a `tool` approval the user decides in the app; the harness hook polls
+   * `toolApprovalStatus` meanwhile.
+   *
+   * A rule is decided once per run: a call whose rule is already waiting shares
+   * that approval, one the user approved in this run is allowed, and one they
+   * denied is answered again without a new card, naming the missing grant.
    */
   async requestToolApproval(input: {
     token?: string;
@@ -1097,18 +1108,36 @@ export class CommandService {
         ? (input.input as Record<string, unknown>)
         : {};
     const subject = toolApprovalSubject(tool, toolInput);
+    const allow = { ok: true, result: { decision: "allow" satisfies ToolApprovalDecision } } as const;
 
     const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [String(ws.project_id)]);
-    if (projectAutoApprovesTools(await effectiveConfiguration(this.db, project?.configuration))) {
-      return { ok: true, result: { decision: "allow" satisfies ToolApprovalDecision } };
-    }
-    const remembered = await this.db.rows<{ rule: string }>(
-      `select rule from tool_approval_rules where project_id = $1`,
-      [String(ws.project_id)],
-    );
-    const rules = [...DEFAULT_TOOL_APPROVAL_RULES, ...remembered.map((row) => row.rule)];
-    if (toolApprovalAllowed(subject, rules)) {
-      return { ok: true, result: { decision: "allow" satisfies ToolApprovalDecision } };
+    const policy = await toolApprovalPolicy(this.db, String(ws.project_id), await effectiveConfiguration(this.db, project?.configuration));
+    if (policy.autoApprove) return allow;
+    if (toolApprovalAllowed(subject, policy.rules.map((entry) => entry.rule))) return allow;
+
+    if (subject.rule) {
+      // A call auto-approve released was never the user's decision, so it
+      // stops holding once auto-approve is off.
+      const earlier = await this.db.one<Row>(
+        `select id, status, note from approvals
+          where run_id = $1 and action = 'tool' and scope->>'rule' = $2
+            and not (status = 'approved' and note is not distinct from $3)
+          order by (status = 'pending') desc, requested_at desc limit 1`,
+        [run.id, subject.rule, AUTO_APPROVED_NOTE],
+      );
+      if (earlier?.status === "pending") {
+        return { ok: true, result: { decision: "pending" satisfies ToolApprovalDecision, approvalId: String(earlier.id) } };
+      }
+      if (earlier?.status === "approved") return allow;
+      if (earlier?.status === "denied") {
+        return {
+          ok: true,
+          result: {
+            decision: "deny" satisfies ToolApprovalDecision,
+            message: toolDenialMessage(subject.rule, { note: earlier.note, repeated: true }),
+          },
+        };
+      }
     }
 
     const approvalId = newId("apv");
@@ -1128,7 +1157,7 @@ export class CommandService {
             runId: String(run.id),
             action: "tool",
             title: subject.summary,
-            detail: subject.detail,
+            detail: `${subject.detail}\n\n${toolApprovalReach(subject.rule)}`,
             severity: "normal",
             scope,
           },
@@ -1185,13 +1214,14 @@ export class CommandService {
     const access = await this.activeRunForToken(input.token, "The run has already finished");
     if (!access.ok) return access;
     const approval = await this.db.one<Row>(
-      `select status, note from approvals where id = $1 and run_id = $2 and action = 'tool'`,
+      `select status, note, scope->>'rule' as rule from approvals where id = $1 and run_id = $2 and action = 'tool'`,
       [String(input.approvalId ?? ""), access.run.id],
     );
     if (!approval) return { ok: false, error: "Unknown approval" };
     const decision: ToolApprovalDecision =
       approval.status === "approved" ? "allow" : approval.status === "denied" ? "deny" : "pending";
-    return { ok: true, result: { decision, note: approval.note ?? undefined } };
+    const message = decision === "deny" ? toolDenialMessage(approval.rule ?? null, { note: approval.note }) : undefined;
+    return { ok: true, result: { decision, note: approval.note ?? undefined, ...(message ? { message } : {}) } };
   }
 
   /**
@@ -3016,7 +3046,7 @@ export class CommandService {
       [projectId],
     );
     for (const row of pending) {
-      await this.resolveApproval(String(row.id), "approved", "auto-approved", actorId);
+      await this.resolveApproval(String(row.id), "approved", AUTO_APPROVED_NOTE, actorId);
     }
   }
 

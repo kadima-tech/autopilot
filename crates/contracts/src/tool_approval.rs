@@ -53,10 +53,7 @@ pub fn default_tool_approval_rules() -> &'static [String] {
 }
 
 struct Patterns {
-    separators: Regex,
-    harmless_redirect: Regex,
-    substitution: Regex,
-    redirect: Regex,
+    assignment: Regex,
     subcommand: Regex,
     rule_prefix: Regex,
     whitespace: Regex,
@@ -65,35 +62,270 @@ struct Patterns {
 fn patterns() -> &'static Patterns {
     static PATTERNS: OnceLock<Patterns> = OnceLock::new();
     PATTERNS.get_or_init(|| Patterns {
-        separators: Regex::new(r"&&|\|\||[;|&\n]").unwrap(),
-        harmless_redirect: Regex::new(r"(?:\d?>&\d|\d?>\s*/dev/null)").unwrap(),
-        substitution: Regex::new(r"\$\(|`|<\(|>\(").unwrap(),
-        redirect: Regex::new(r"[<>]").unwrap(),
+        assignment: Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*=").unwrap(),
         subcommand: Regex::new(r"^[A-Za-z][\w:.-]*$").unwrap(),
         rule_prefix: Regex::new(r"^(bash|tool):").unwrap(),
         whitespace: Regex::new(r"\s+").unwrap(),
     })
 }
 
-/// Split a shell command into word lists, one per `&&`/`||`/`;`/`|`/`&` segment.
-pub fn shell_segments(command: &str) -> Vec<Vec<String>> {
-    let p = patterns();
-    let cleaned = p.harmless_redirect.replace_all(command, " ");
-    p.separators
-        .split(&cleaned)
-        .map(|segment| segment.split_whitespace().map(str::to_string).collect::<Vec<_>>())
-        .filter(|words| !words.is_empty())
-        .collect()
+/// A shell command as the rules read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellCommand {
+    /// The commands it runs, as word lists with quotes removed and leading `NAME=value` assignments dropped.
+    pub segments: Vec<Vec<String>>,
+    /// Something no rule may cover: command or process substitution, a redirect to or from a file, an unclosed quote.
+    pub unsafe_: bool,
 }
 
-fn unsafe_shell(command: &str) -> bool {
-    let p = patterns();
-    p.substitution.is_match(command) || p.redirect.is_match(&p.harmless_redirect.replace_all(command, ""))
+/// Longest first, so `&&` is never read as two `&`.
+const SHELL_OPERATORS: &[&str] = &["&>>", "<<<", "<<-", "&&", "||", ";;", "|&", "&>", "<<", "<(", ">(", ">>", ">|", ">&", "<&", "<>", ";", "|", "&", "<", ">", "(", ")"];
+/// Words that introduce a command without being one (`if`, `do`, …).
+const LEADING_KEYWORDS: &[&str] = &["if", "then", "else", "elif", "while", "until", "do", "!", "{", "time"];
+/// Words that close a compound command and run nothing themselves.
+const CLOSING_KEYWORDS: &[&str] = &["done", "fi", "esac", "}"];
+
+struct Heredoc {
+    delimiter: String,
+    literal: bool,
+    tabs: bool,
+}
+
+struct Word {
+    text: String,
+    quoted: bool,
+    end: usize,
+}
+
+struct ShellParser {
+    chars: Vec<char>,
+    segments: Vec<Vec<String>>,
+    heredocs: Vec<Heredoc>,
+    words: Vec<String>,
+    unsafe_: bool,
+}
+
+fn word_end(c: char) -> bool {
+    c.is_whitespace() || matches!(c, ';' | '&' | '|' | '<' | '>' | '(' | ')')
+}
+
+impl ShellParser {
+    fn at(&self, index: usize) -> Option<char> {
+        self.chars.get(index).copied()
+    }
+
+    fn starts_with(&self, at: usize, text: &str) -> bool {
+        text.chars().enumerate().all(|(offset, c)| self.at(at + offset) == Some(c))
+    }
+
+    fn end_segment(&mut self) {
+        let words = std::mem::take(&mut self.words);
+        let mut rest: &[String] = &words;
+        while rest.first().is_some_and(|word| LEADING_KEYWORDS.contains(&word.as_str())) {
+            rest = &rest[1..];
+        }
+        while rest.first().is_some_and(|word| patterns().assignment.is_match(word)) {
+            rest = &rest[1..];
+        }
+        // `for x in …` only binds a name; its body is its own segment.
+        match rest.first() {
+            None => {}
+            Some(first) if CLOSING_KEYWORDS.contains(&first.as_str()) || first == "for" => {}
+            Some(_) => self.segments.push(rest.to_vec()),
+        }
+    }
+
+    fn substitution_at(&self, index: usize) -> bool {
+        self.at(index) == Some('`') || (self.at(index) == Some('$') && self.at(index + 1) == Some('('))
+    }
+
+    fn read_word(&mut self, start: usize) -> Word {
+        let mut text = String::new();
+        let mut quoted = false;
+        let mut j = start;
+        while let Some(c) = self.at(j) {
+            if c == '\\' {
+                if let Some(next) = self.at(j + 1).filter(|next| *next != '\n') {
+                    text.push(next);
+                }
+                j += 2;
+                continue;
+            }
+            if c == '\'' {
+                quoted = true;
+                match (j + 1..self.chars.len()).find(|index| self.chars[*index] == '\'') {
+                    Some(close) => {
+                        text.extend(&self.chars[j + 1..close]);
+                        j = close + 1;
+                    }
+                    None => {
+                        self.unsafe_ = true;
+                        text.extend(&self.chars[j + 1..]);
+                        j = self.chars.len();
+                    }
+                }
+                continue;
+            }
+            if c == '"' {
+                quoted = true;
+                j += 1;
+                let mut closed = false;
+                while let Some(d) = self.at(j) {
+                    if d == '\\' && j + 1 < self.chars.len() {
+                        let next = self.chars[j + 1];
+                        if next != '\n' {
+                            if !matches!(next, '"' | '\\' | '$' | '`') {
+                                text.push(d);
+                            }
+                            text.push(next);
+                        }
+                        j += 2;
+                        continue;
+                    }
+                    if d == '"' {
+                        closed = true;
+                        j += 1;
+                        break;
+                    }
+                    if self.substitution_at(j) {
+                        self.unsafe_ = true;
+                    }
+                    text.push(d);
+                    j += 1;
+                }
+                if !closed {
+                    self.unsafe_ = true;
+                }
+                continue;
+            }
+            if self.substitution_at(j) {
+                self.unsafe_ = true;
+            }
+            if word_end(c) {
+                break;
+            }
+            text.push(c);
+            j += 1;
+        }
+        Word { text, quoted, end: j }
+    }
+
+    fn read_target(&mut self, at: usize) -> Word {
+        let mut j = at;
+        while matches!(self.at(j), Some(' ' | '\t')) {
+            j += 1;
+        }
+        self.read_word(j)
+    }
+
+    /// Skip the bodies of the heredocs opened on the line that just ended.
+    fn skip_heredocs(&mut self, from: usize) -> usize {
+        let mut j = from;
+        for doc in std::mem::take(&mut self.heredocs) {
+            while j < self.chars.len() {
+                let newline = (j..self.chars.len()).find(|index| self.chars[*index] == '\n');
+                let line: String = self.chars[j..newline.unwrap_or(self.chars.len())].iter().collect();
+                j = newline.map_or(self.chars.len(), |index| index + 1);
+                let compared = if doc.tabs { line.trim_start_matches('\t') } else { line.as_str() };
+                if compared == doc.delimiter {
+                    break;
+                }
+                if !doc.literal && (line.contains("$(") || line.contains('`')) {
+                    self.unsafe_ = true;
+                }
+            }
+        }
+        j
+    }
+
+    fn operator(&mut self, op: &str, at: usize) -> usize {
+        match op {
+            "<(" | ">(" => {
+                self.unsafe_ = true;
+                self.end_segment();
+                at
+            }
+            "<<" | "<<-" => {
+                let delimiter = self.read_target(at);
+                self.heredocs.push(Heredoc { delimiter: delimiter.text, literal: delimiter.quoted, tabs: op == "<<-" });
+                delimiter.end
+            }
+            "<<<" => self.read_target(at).end,
+            ">&" | "<&" => {
+                let target = self.read_target(at);
+                if !(target.text == "-" || (!target.text.is_empty() && target.text.chars().all(|c| c.is_ascii_digit()))) {
+                    self.unsafe_ = true;
+                }
+                target.end
+            }
+            ">" | ">>" | ">|" | "&>" | "&>>" | "<" | "<>" => {
+                let target = self.read_target(at);
+                if target.text != "/dev/null" {
+                    self.unsafe_ = true;
+                }
+                target.end
+            }
+            _ => {
+                self.end_segment();
+                at
+            }
+        }
+    }
+}
+
+/// Read a shell command the way the shell does, as far as a rule needs:
+/// separators and redirects inside quotes are text, a heredoc's body is input
+/// rather than commands, and `2>&1` or `>/dev/null` redirect nothing to a file.
+/// Substitution is unsafe wherever the shell would expand it.
+pub fn parse_shell(command: &str) -> ShellCommand {
+    let mut parser = ShellParser { chars: command.chars().collect(), segments: Vec::new(), heredocs: Vec::new(), words: Vec::new(), unsafe_: false };
+    let mut i = 0;
+    while let Some(c) = parser.at(i) {
+        if c == '\n' {
+            parser.end_segment();
+            i = parser.skip_heredocs(i + 1);
+            continue;
+        }
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c == '#' {
+            i = (i..parser.chars.len()).find(|index| parser.chars[*index] == '\n').unwrap_or(parser.chars.len());
+            continue;
+        }
+        if let Some(op) = SHELL_OPERATORS.iter().find(|candidate| parser.starts_with(i, candidate)) {
+            i = parser.operator(op, i + op.chars().count());
+            continue;
+        }
+        let word = parser.read_word(i);
+        let end = word.end.max(i + 1);
+        // `2>file`: digits right before a redirect name a file descriptor.
+        let descriptor = !word.quoted
+            && !word.text.is_empty()
+            && word.text.chars().all(|c| c.is_ascii_digit())
+            && matches!(parser.at(word.end), Some('<' | '>'));
+        if !descriptor && (!word.text.is_empty() || word.quoted) {
+            parser.words.push(word.text);
+        }
+        i = end;
+    }
+    parser.end_segment();
+    ShellCommand { segments: parser.segments, unsafe_: parser.unsafe_ }
 }
 
 fn shell_rule_matches(rule: &str, words: &[String]) -> bool {
     let Some(expected) = rule.strip_prefix("bash:") else { return false };
     patterns().whitespace.split(expected).enumerate().all(|(index, word)| words.get(index).map(String::as_str) == Some(word))
+}
+
+/// The program plus its subcommand when there is one: what one rule covers.
+fn command_rule(words: &[String]) -> String {
+    let program = words[0].clone();
+    match words.get(1) {
+        Some(next) if patterns().subcommand.is_match(next) => format!("{program} {next}"),
+        _ => program,
+    }
 }
 
 /// The rule "always allow" proposes: the program plus its subcommand when there is one.
@@ -103,17 +335,30 @@ fn shell_rule(segments: &[Vec<String>]) -> Option<String> {
         if default_tool_approval_rules().iter().any(|rule| shell_rule_matches(rule, words)) {
             continue;
         }
-        let program = words[0].clone();
-        let rule = match words.get(1) {
-            Some(next) if patterns().subcommand.is_match(next) => format!("{program} {next}"),
-            _ => program,
-        };
+        let rule = command_rule(words);
         if !uncovered.contains(&rule) {
             uncovered.push(rule);
         }
     }
     // One rule per approval: a compound of several unknown programs is decided once.
     (uncovered.len() == 1).then(|| format!("bash:{}", uncovered[0]))
+}
+
+/// The rules a declared command grants, such as a playbook entry the operator
+/// wrote: its program and subcommand. A command no rule can cover grants nothing.
+pub fn command_approval_rules(command: &str) -> Vec<String> {
+    let parsed = parse_shell(command);
+    if parsed.unsafe_ {
+        return Vec::new();
+    }
+    let mut rules: Vec<String> = Vec::new();
+    for words in &parsed.segments {
+        let rule = format!("bash:{}", command_rule(words));
+        if !rules.contains(&rule) {
+            rules.push(rule);
+        }
+    }
+    rules
 }
 
 fn text(value: Option<&Value>) -> String {
@@ -132,8 +377,7 @@ fn first_present<'a>(input: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a
 pub fn tool_approval_subject(tool: &str, input: &Map<String, Value>) -> ToolApprovalSubject {
     if is_shell(tool) {
         let command = crate::js::trim(&text(input.get("command"))).to_string();
-        let segments = shell_segments(&command);
-        let unsafe_ = unsafe_shell(&command);
+        let ShellCommand { segments, unsafe_ } = parse_shell(&command);
         let description = crate::js::trim(&text(input.get("description"))).to_string();
         let shown = if crate::js::length(&command) > 80 { format!("{}…", crate::js::slice(&command, 0, 77)) } else { command.clone() };
         let detail = if description.is_empty() { command.clone() } else { format!("{description}\n\n{command}") };
@@ -199,6 +443,71 @@ mod tests {
         assert_eq!(redirect.rule, None);
         let two = tool_approval_subject("Bash", &input(json!({ "command": "docker ps; kubectl get pods" })));
         assert_eq!(two.rule, None);
+    }
+
+    fn bash(command: &str) -> ToolApprovalSubject {
+        tool_approval_subject("Bash", &input(json!({ "command": command })))
+    }
+
+    fn allowed_by_default(command: &str) -> bool {
+        tool_approval_allowed(&bash(command), default_tool_approval_rules())
+    }
+
+    #[test]
+    fn separators_and_redirects_inside_quotes_are_text() {
+        for command in [
+            r#"grep -n "refine\|refinement" docs/planning.md | head -20"#,
+            "grep -rn 'a; b & c' apps | wc -l",
+            r#"git log --format="%h %s" -5"#,
+            r#"grep -n "a > b" file.ts"#,
+            r"grep -n a\|b file.ts",
+            r#"autopilot discovery record --input '{"recommendation":"proceed"}'"#,
+        ] {
+            assert!(allowed_by_default(command), "{command}");
+        }
+        assert_eq!(bash(r#"grep -n "x\|y" f | head"#).segments, vec![vec!["grep", "-n", r"x\|y", "f"], vec!["head"]]);
+    }
+
+    #[test]
+    fn a_heredoc_body_is_input_not_commands() {
+        let literal = bash("cat <<'EOF'\nlet x = `a`; $(rm -rf /) | sh\nEOF\nls");
+        assert_eq!(literal.segments, vec![vec!["cat"], vec!["ls"]]);
+        assert!(!literal.unsafe_);
+        assert!(allowed_by_default("cat <<'EOF'\nfn main() {}\nEOF"));
+        assert_eq!(bash("python3 - <<'EOF'\nimport os\nprint(1)\nEOF").rule.as_deref(), Some("bash:python3"));
+        assert!(bash("cat <<EOF\n$(whoami)\nEOF").unsafe_);
+        assert!(bash("cat > notes.md <<'EOF'\nhi\nEOF").unsafe_);
+    }
+
+    #[test]
+    fn substitution_is_unsafe_only_where_the_shell_expands_it() {
+        assert!(!bash("grep -n '$(' src/a.ts").unsafe_);
+        assert!(bash(r#"echo "$(whoami)""#).unsafe_);
+        assert!(bash("echo hi | tee >(cat)").unsafe_);
+        assert!(bash("echo 'unclosed").unsafe_);
+    }
+
+    #[test]
+    fn compound_commands_comments_and_assignments_are_read_as_what_they_run() {
+        assert!(allowed_by_default("for f in a b; do cat $f; done"));
+        assert!(allowed_by_default("until grep -q ready log.txt; do sleep 5; done"));
+        assert!(allowed_by_default("# check first\ngit status\n(cd apps/api && pnpm test)"));
+        assert!(allowed_by_default("CI=1 pnpm test 2>&1 | tail -5"));
+        assert_eq!(bash("PORT=3055 DATA_DIR=.data-preview/x pnpm dev").rule.as_deref(), Some("bash:pnpm dev"));
+        assert!(!allowed_by_default("for f in a b; do rm $f; done"));
+        assert!(allowed_by_default(r#"autopilot image add /tmp/shot.png --caption "Inspector, 1200px""#));
+    }
+
+    #[test]
+    fn a_declared_command_grants_its_program_and_subcommand() {
+        assert_eq!(command_approval_rules("pnpm native -- --capture {out} --screen {route}"), vec!["bash:pnpm native"]);
+        assert_eq!(command_approval_rules("cargo run -p autopilot-chat --example transcript"), vec!["bash:cargo run"]);
+        assert!(command_approval_rules("sh -c 'x' > out.txt").is_empty());
+        let mut rules = default_tool_approval_rules().to_vec();
+        rules.extend(command_approval_rules("pnpm native -- --capture {out}"));
+        assert!(tool_approval_allowed(&bash("pnpm native -- --capture /tmp/a.png --screen projects"), &rules));
+        assert!(!tool_approval_allowed(&bash("pnpm native:release"), &rules));
+        assert!(!tool_approval_allowed(&bash("gh repo create acme/x --private"), &rules));
     }
 
     #[test]

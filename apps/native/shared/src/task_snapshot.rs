@@ -191,6 +191,78 @@ pub struct RunContextWithheldTool {
     pub reason: String,
 }
 
+/// One command or tool the run could use without asking.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextApprovalRule {
+    /// `bash:<words>` or `tool:<Name>`.
+    #[serde(deserialize_with = "de::string")]
+    pub rule: String,
+    /// `default`, `playbook` or `project`.
+    #[serde(deserialize_with = "de::string")]
+    pub source: String,
+}
+
+/// `RunContextSnapshot.tools.approvals`: what ran without a per-call approval.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunContextApprovals {
+    #[serde(deserialize_with = "de::flag")]
+    pub auto_approve: bool,
+    #[serde(deserialize_with = "de::vec")]
+    pub rules: Vec<RunContextApprovalRule>,
+}
+
+/// One granted rule as the inspector lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalRow {
+    /// The command or tool, as the "Always allow" button names it.
+    pub label: String,
+    /// Where the grant came from, in the user's words.
+    pub source: &'static str,
+}
+
+/// The approval policy a run started with, ready to render.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalSummary {
+    pub auto_approve: bool,
+    /// The playbook and "always allow" grants; built-in rules are only counted.
+    pub listed: Vec<ApprovalRow>,
+    pub built_in: usize,
+    pub meta: String,
+    pub hint: &'static str,
+}
+
+impl RunContextApprovals {
+    pub fn summary(&self) -> ApprovalSummary {
+        let listed: Vec<ApprovalRow> = self
+            .rules
+            .iter()
+            .filter_map(|entry| {
+                let source = match entry.source.as_str() {
+                    "playbook" => "Playbook command",
+                    "project" => "Always allow",
+                    _ => return None,
+                };
+                Some(ApprovalRow { label: autopilot_contracts::tool_approval::tool_approval_rule_label(&entry.rule), source })
+            })
+            .collect();
+        let built_in = self.rules.len() - listed.len();
+        let meta = if self.auto_approve {
+            "Auto-approve on · every tool call ran without asking".to_owned()
+        } else {
+            format!("{} granted · {} built in", listed.len(), built_in)
+        };
+        ApprovalSummary {
+            auto_approve: self.auto_approve,
+            listed,
+            built_in,
+            meta,
+            hint: "Commands and tools this run could use without asking. Anything else waited for a tool approval; \"Always allow\" on one adds it here for the next run.",
+        }
+    }
+}
+
 /// `RunContextSnapshot.tools`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -199,6 +271,9 @@ pub struct RunContextTools {
     pub granted: Vec<RunContextToolGrant>,
     #[serde(deserialize_with = "de::vec")]
     pub withheld: Vec<RunContextWithheldTool>,
+    /// Absent on runs captured before the approval policy was recorded.
+    #[serde(deserialize_with = "de::opt")]
+    pub approvals: Option<RunContextApprovals>,
 }
 
 /// How the run was billed; no account token or key is part of it.
@@ -840,6 +915,39 @@ mod tests {
         );
         assert!(withheld[1].reason.contains("stored bytes"));
         assert!(withheld[5].reason.contains("Revoked"));
+    }
+
+    #[test]
+    fn the_approval_policy_lists_the_declared_and_remembered_grants() {
+        let tools: RunContextTools = serde_json::from_value(json!({
+            "granted": [],
+            "withheld": [],
+            "approvals": {
+                "autoApprove": false,
+                "rules": [
+                    { "rule": "bash:pnpm test", "source": "default" },
+                    { "rule": "bash:autopilot", "source": "default" },
+                    { "rule": "bash:pnpm native", "source": "playbook" },
+                    { "rule": "tool:WebFetch", "source": "project" }
+                ]
+            }
+        }))
+        .unwrap();
+        let summary = tools.approvals.unwrap().summary();
+        assert_eq!(
+            summary.listed,
+            vec![
+                ApprovalRow { label: "pnpm native".into(), source: "Playbook command" },
+                ApprovalRow { label: "WebFetch".into(), source: "Always allow" },
+            ]
+        );
+        assert_eq!(summary.meta, "2 granted · 2 built in");
+
+        let auto: RunContextApprovals = serde_json::from_value(json!({ "autoApprove": true, "rules": [] })).unwrap();
+        assert!(auto.summary().meta.starts_with("Auto-approve on"));
+        // A run captured before the policy was recorded has none, not an empty one.
+        let older: RunContextTools = serde_json::from_value(json!({ "granted": [], "withheld": [] })).unwrap();
+        assert_eq!(older.approvals, None);
     }
 
     #[test]
