@@ -49,6 +49,12 @@ pub fn status_label(status: &str) -> &str {
     }
 }
 
+/// The work is ready to review or waiting in the merge queue: the sidebar's
+/// Review & Merge group, and when the verification panel opens by itself.
+pub fn awaiting_review(status: &str) -> bool {
+    matches!(status, "ready_for_review" | "ready_to_merge")
+}
+
 /// The English plural suffix for `count`: `""` for one, `"s"` otherwise.
 pub fn plural<N: PartialEq + From<u8>>(count: N) -> &'static str {
     if count == N::from(1) {

@@ -90,7 +90,7 @@ impl GroupKey {
 
     fn holds(self, status: &str) -> bool {
         match self {
-            GroupKey::Ready => matches!(status, "ready_to_merge" | "ready_for_review"),
+            GroupKey::Ready => super::awaiting_review(status),
             GroupKey::Running => status == "running",
             GroupKey::Backlog => status == "backlog",
             GroupKey::Queued => status == "queued",

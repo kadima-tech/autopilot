@@ -177,6 +177,19 @@ impl StepsReply {
     }
 }
 
+/// The steps panel shows while work waits in review or the merge queue and is
+/// hidden while the agent works on it: a new run hides it and the run's end
+/// shows it again. Showing it only reads the steps; nothing runs.
+pub fn shows_steps(status: &str) -> bool {
+    crate::present::awaiting_review(status)
+}
+
+/// The work has just come back from a run (or was first seen) ready for
+/// review: its steps are re-read, since the run may have changed them.
+pub fn steps_arrived(before: Option<&str>, now: &str) -> bool {
+    shows_steps(now) && !before.is_some_and(shows_steps)
+}
+
 /// A local attempt at one step.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -271,6 +284,22 @@ mod tests {
 
     fn config(value: Value) -> Map<String, Value> {
         value.as_object().cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn the_steps_panel_shows_in_review_and_hides_while_the_agent_works() {
+        assert!(shows_steps("ready_for_review") && shows_steps("ready_to_merge"));
+        let working = ["queued", "running", "needs_action"];
+        for status in working.into_iter().chain(["done", "failed", "cancelled"]) {
+            assert!(!shows_steps(status), "{status}");
+        }
+        // The end of a run brings it back and re-reads the steps; staying in
+        // review or moving on to the merge queue does not.
+        assert!(steps_arrived(Some("running"), "ready_to_merge"));
+        assert!(steps_arrived(None, "ready_for_review"));
+        assert!(!steps_arrived(Some("ready_for_review"), "ready_to_merge"));
+        assert!(!steps_arrived(Some("ready_to_merge"), "ready_to_merge"));
+        assert!(!steps_arrived(Some("ready_to_merge"), "running"));
     }
 
     #[test]

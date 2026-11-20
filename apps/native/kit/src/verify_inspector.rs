@@ -10,7 +10,7 @@ use autopilot_shared::verify::{StepLog, StepsReply, VerifyStep};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{code_block, hint_text, mono, Banner, Button, Dialog, EmptyNote};
 use gpui::{
-    div, prelude::*, px, ClickEvent, Context, EventEmitter, FontWeight, IntoElement, Render,
+    div, prelude::*, px, ClickEvent, Context, FontWeight, IntoElement, Render,
     SharedString, Window,
 };
 use std::collections::BTreeMap;
@@ -20,11 +20,6 @@ use std::time::Duration;
 const POLL: Duration = Duration::from_millis(500);
 /// Lines of a step's output kept on screen.
 const LOG_LINES: usize = 200;
-
-/// What the inspector asks of its screen.
-pub enum VerifyInspectorEvent {
-    Close,
-}
 
 enum Load {
     Idle,
@@ -45,8 +40,6 @@ pub struct VerifyInspector {
     confirming: Option<String>,
     error: Option<String>,
 }
-
-impl EventEmitter<VerifyInspectorEvent> for VerifyInspector {}
 
 impl VerifyInspector {
     pub fn new(client: ApiClient) -> Self {
@@ -332,17 +325,8 @@ impl Render for VerifyInspector {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let base = theme().base;
         let head = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Verify locally"),
-            )
-            .child(Button::new("verify-close", "Close").on_click(
-                cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(VerifyInspectorEvent::Close)),
-            ));
+            .font_weight(FontWeight::SEMIBOLD)
+            .child("Verify locally");
         let body =
             match &self.load {
                 Load::Idle | Load::Loading => div().child(EmptyNote::new("Loading commands…")),
@@ -420,8 +404,10 @@ impl Render for VerifyInspector {
             });
         div()
             .id("verify-inspector")
-            .flex_none()
+            // Shrinks before the work beside it does, down to a readable width.
+            .flex_shrink()
             .w(px(400.))
+            .min_w(px(280.))
             .h_full()
             .overflow_y_scroll()
             .flex()

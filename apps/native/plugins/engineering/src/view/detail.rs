@@ -12,6 +12,7 @@ use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, Workstream};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::memory::WorkerMemoryContext;
 use autopilot_shared::usage::harness_model_label;
+use autopilot_shared::verify;
 use autopilot_shared::task_snapshot::{
     ContextAbsent, RunContextSnapshot, SnapshotAttachment, Target, TaskSnapshot, WorkstreamTaskSnapshot,
 };
@@ -303,17 +304,14 @@ impl EngineeringScreen {
         cx.notify();
     }
 
-    /// Open or close the command inspector. Opening it shows Activity beside it
-    /// and reads the work's steps again, since the run may have changed them.
-    pub(super) fn set_inspector(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.inspector_open = open;
-        if open {
-            self.set_tab(Tab::Activity, cx);
-            if let Some(id) = self.selected.clone() {
-                self.inspector.update(cx, |inspector, cx| inspector.show(&id, true, cx));
-            }
+    /// The selected work came back from a run ready for review: read its
+    /// steps again, since the run may have changed them. Nothing runs.
+    pub(super) fn refresh_steps(&mut self, before: Option<String>, cx: &mut Context<Self>) {
+        let Some(ws) = self.selected_workstream() else { return };
+        if verify::steps_arrived(before.as_deref(), &ws.status) {
+            let id = ws.id.clone();
+            self.inspector.update(cx, |inspector, cx| inspector.show(&id, true, cx));
         }
-        cx.notify();
     }
 
     pub(super) fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -515,13 +513,6 @@ impl EngineeringScreen {
                     })),
             )
             .child(self.ci.update(cx, |ci, cx| ci.entry(cx)))
-            .child(
-                Button::new("verify-open", "Verify")
-                    .when(self.inspector_open, |button| button.accent())
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.set_inspector(!this.inspector_open, cx)
-                    })),
-            )
             .children(self.render_fork_button(ws, cx))
     }
 
@@ -2066,7 +2057,9 @@ impl EngineeringScreen {
                     .into_any_element()
             }
         };
-        let beside = self.inspector_open && self.current_tab() == Tab::Activity && self.others.element().is_none();
+        let beside = verify::shows_steps(&ws.status)
+            && self.current_tab() == Tab::Activity
+            && self.others.element().is_none();
         let body = if beside {
             self.inspector
                 .update(cx, |inspector, cx| inspector.show(&ws.id, false, cx));
@@ -2074,7 +2067,7 @@ impl EngineeringScreen {
                 .flex_1()
                 .min_h_0()
                 .flex()
-                .child(div().flex_1().min_w_0().flex().flex_col().child(body))
+                .child(div().flex_1().min_w(px(300.)).flex().flex_col().child(body))
                 .child(self.inspector.clone())
                 .into_any_element()
         } else {
