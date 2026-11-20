@@ -1,0 +1,92 @@
+//! What the server reads from its environment, read once at start.
+//!
+//! The variable names are the ones the TypeScript API has always used, so an
+//! existing `.env`, compose file or cluster manifest keeps working unchanged.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+
+use crate::auth::AuthConfig;
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub data_dir: PathBuf,
+    pub port: u16,
+    pub host: String,
+    /// A real Postgres. Unset means the embedded PGlite in the data directory.
+    pub database_url: Option<String>,
+    pub auth: AuthConfig,
+    /// The URL runs and tools reach this control plane on.
+    pub public_url: String,
+    pub repo_root: Option<PathBuf>,
+    pub legacy: LegacyConfig,
+    /// Answer through the TypeScript API even for routes this server owns,
+    /// when a request carries `x-autopilot-legacy: 1`. Parity tests only.
+    pub parity: bool,
+}
+
+/// The TypeScript API, until every route has moved here.
+#[derive(Debug, Clone)]
+pub enum LegacyConfig {
+    /// Start it as a child process on a loopback port and supervise it.
+    Spawn { node: PathBuf, entry: PathBuf, port: Option<u16> },
+    /// It is already running at this URL (tests, or a separately run API).
+    External { url: String },
+}
+
+fn var(name: &str) -> Option<String> {
+    std::env::var(name).ok().map(|value| value.trim().to_string()).filter(|value| !value.is_empty())
+}
+
+/// The checkout this binary belongs to: `AUTOPILOT_REPO_ROOT`, else the first
+/// directory above the working directory or the executable that holds the
+/// pnpm workspace.
+pub fn find_repo_root() -> Option<PathBuf> {
+    if let Some(root) = var("AUTOPILOT_REPO_ROOT") {
+        return Some(PathBuf::from(root));
+    }
+    let starts = [std::env::current_dir().ok(), std::env::current_exe().ok()];
+    starts.into_iter().flatten().find_map(|start| {
+        start.ancestors().find(|dir| dir.join("pnpm-workspace.yaml").is_file()).map(Path::to_path_buf)
+    })
+}
+
+impl Config {
+    pub fn from_env(repo_root: Option<PathBuf>) -> Result<Config> {
+        let cwd = std::env::current_dir().context("reading the working directory")?;
+        let data_dir = cwd.join(var("DATA_DIR").unwrap_or_else(|| ".data".into()));
+        let port = match var("PORT") {
+            Some(value) => value.parse().with_context(|| format!("PORT={value} is not a port"))?,
+            None => 3001,
+        };
+        let host = var("AUTOPILOT_HOST").unwrap_or_else(|| "127.0.0.1".into());
+        let auth = AuthConfig::from_env()?;
+        let public_url = var("AUTOPILOT_API_URL").unwrap_or_else(|| format!("http://127.0.0.1:{port}"));
+        let legacy = match var("AUTOPILOT_LEGACY_API_URL") {
+            Some(url) => LegacyConfig::External { url: url.trim_end_matches('/').to_string() },
+            None => {
+                let root = repo_root.clone().context(
+                    "the TypeScript API is not ported yet and its checkout was not found; set AUTOPILOT_REPO_ROOT",
+                )?;
+                LegacyConfig::Spawn {
+                    node: var("AUTOPILOT_NODE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("node")),
+                    entry: root.join("apps/api/src/server.ts"),
+                    port: var("AUTOPILOT_LEGACY_API_PORT").map(|value| value.parse()).transpose()
+                        .context("AUTOPILOT_LEGACY_API_PORT is not a port")?,
+                }
+            }
+        };
+        Ok(Config {
+            data_dir,
+            port,
+            host,
+            database_url: var("DATABASE_URL"),
+            auth,
+            public_url,
+            repo_root,
+            legacy,
+            parity: var("AUTOPILOT_PARITY").as_deref() == Some("1"),
+        })
+    }
+}

@@ -1,0 +1,216 @@
+//! The live model catalogs runtimes report. Port of the catalog half of
+//! `apps/api/src/domain/model-selection.ts`.
+
+use autopilot_contracts::harness::{
+    empty_harness_model_catalog, HarnessModel, HarnessModelCatalog, HarnessModelStatus, HARNESS_DEFAULT_MODEL,
+};
+use autopilot_contracts::js;
+use indexmap::IndexMap;
+use serde_json::{Map, Value};
+
+use crate::domain::runtime_capabilities::offered_capabilities;
+
+fn record_of(value: &Value) -> Option<&Map<String, Value>> {
+    value.as_object()
+}
+
+/// A trimmed, non-empty string of at most 240 UTF-16 units.
+fn clean(value: Option<&Value>) -> Option<String> {
+    let text = js::trim(value?.as_str()?);
+    (!text.is_empty()).then(|| js::truncate(text, 240))
+}
+
+/// `row.a ?? row.b ?? …`: the first key that is present and not null.
+fn first_defined<'a>(row: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a Value> {
+    keys.iter().find_map(|key| row.get(*key).filter(|value| !value.is_null()))
+}
+
+fn safe_model(value: &Value) -> Option<HarnessModel> {
+    if value.is_string() {
+        let id = clean(Some(value))?;
+        return Some(HarnessModel { label: id.clone(), id, description: None, default: None });
+    }
+    let row = record_of(value)?;
+    let id = clean(first_defined(row, &["id", "model", "slug", "value", "name"]))?;
+    let label = clean(first_defined(row, &["label", "displayName", "display_name", "name"])).unwrap_or_else(|| id.clone());
+    let description = clean(first_defined(row, &["description", "summary"]));
+    Some(HarnessModel {
+        id,
+        label,
+        description: description.map(Some),
+        default: (row.get("default") == Some(&Value::Bool(true))).then_some(true),
+    })
+}
+
+fn status_of(value: Option<&Value>) -> HarnessModelStatus {
+    match value.and_then(Value::as_str) {
+        Some("ok") => HarnessModelStatus::Ok,
+        Some("error") => HarnessModelStatus::Error,
+        _ => HarnessModelStatus::Unavailable,
+    }
+}
+
+pub fn safe_model_catalog(value: &Value, detail: Option<&str>) -> HarnessModelCatalog {
+    let Some(row) = record_of(value) else {
+        return empty_harness_model_catalog(
+            Some(detail.unwrap_or("No live model list has been reported for this harness.")),
+            None,
+        );
+    };
+    let status = status_of(row.get("status"));
+    let mut models: Vec<HarnessModel> = Vec::new();
+    if let Some(Value::Array(raw)) = row.get("models") {
+        for model in raw.iter().filter_map(safe_model) {
+            if !models.iter().any(|seen| seen.id == model.id) {
+                models.push(model);
+            }
+        }
+    }
+    let checked_at = row.get("checkedAt").and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_string);
+    let reported_detail = row
+        .get("detail")
+        .and_then(Value::as_str)
+        .map(js::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string);
+    let stale = row.get("stale") == Some(&Value::Bool(true));
+    // A successful probe with no models is not a usable catalog. Surface it as
+    // unavailable so the UI offers a retry instead of an empty dropdown.
+    if status == HarnessModelStatus::Ok && models.is_empty() {
+        return HarnessModelCatalog {
+            status: HarnessModelStatus::Unavailable,
+            models,
+            stale,
+            checked_at,
+            detail: Some(detail.unwrap_or("The harness returned no supported models.").to_string()),
+        };
+    }
+    HarnessModelCatalog { status, models, stale, checked_at, detail: reported_detail.or(detail.map(str::to_string)) }
+}
+
+fn legacy_catalog(adapter: &str, models: Option<&Value>) -> Option<HarnessModelCatalog> {
+    let Some(Value::Array(models)) = models else { return None };
+    let prefix = format!("{adapter}/");
+    let rows: Vec<HarnessModel> = models
+        .iter()
+        .filter_map(Value::as_str)
+        .map(js::trim)
+        .filter_map(|value| value.strip_prefix(&prefix))
+        .filter(|id| !id.is_empty() && *id != HARNESS_DEFAULT_MODEL)
+        .map(|id| HarnessModel { id: id.to_string(), label: id.to_string(), description: None, default: None })
+        .collect();
+    (!rows.is_empty()).then(|| HarnessModelCatalog {
+        status: HarnessModelStatus::Ok,
+        models: rows,
+        stale: false,
+        checked_at: None,
+        detail: Some("Reported by the runtime's legacy model capability.".to_string()),
+    })
+}
+
+fn rank(catalog: &HarnessModelCatalog) -> u8 {
+    match catalog.status {
+        HarnessModelStatus::Ok => 3,
+        _ if !catalog.models.is_empty() => 2,
+        HarnessModelStatus::Error => 1,
+        _ => 0,
+    }
+}
+
+/// One catalog per adapter from every online runtime report.
+///
+/// A healthy catalog wins over a failed one; otherwise the first report wins
+/// so a stale list is not replaced by an empty one from another machine.
+pub fn catalogs_from_runtimes(capabilities: &[Value]) -> IndexMap<String, HarnessModelCatalog> {
+    let mut by_adapter: IndexMap<String, HarnessModelCatalog> = IndexMap::new();
+    for reported in capabilities {
+        let caps = offered_capabilities(reported);
+        let legacy_models = caps.get("models");
+        if let Some(Value::Array(harnesses)) = caps.get("harnesses") {
+            for harness in harnesses.iter().filter_map(record_of) {
+                let Some(adapter) = clean(harness.get("adapter")).or_else(|| clean(harness.get("id"))) else { continue };
+                if adapter == "scripted" {
+                    continue;
+                }
+                let catalog = safe_model_catalog(harness.get("models").unwrap_or(&Value::Null), None);
+                if by_adapter.get(&adapter).is_none_or(|current| rank(&catalog) > rank(current)) {
+                    by_adapter.insert(adapter, catalog);
+                }
+            }
+        }
+        if let Some(Value::Array(adapters)) = caps.get("adapters") {
+            for raw in adapters {
+                let Some(adapter) = clean(Some(raw)) else { continue };
+                if adapter == "scripted" || by_adapter.contains_key(&adapter) {
+                    continue;
+                }
+                if let Some(catalog) = legacy_catalog(&adapter, legacy_models) {
+                    by_adapter.insert(adapter, catalog);
+                }
+            }
+        }
+    }
+    by_adapter
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn models_are_read_from_every_shape_a_harness_reports() {
+        let catalog = safe_model_catalog(
+            &json!({
+                "status": "ok",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [
+                    "sonnet",
+                    { "model": "opus", "displayName": "Opus", "summary": " big ", "default": true },
+                    { "id": 5, "model": "ignored-because-id-is-present" },
+                    { "slug": "sonnet" },
+                ],
+            }),
+            None,
+        );
+        assert_eq!(catalog.status, HarnessModelStatus::Ok);
+        let ids: Vec<&str> = catalog.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["sonnet", "opus"], "duplicates and non-string ids are dropped");
+        assert_eq!(catalog.models[1].label, "Opus");
+        assert_eq!(catalog.models[1].description, Some(Some("big".into())));
+        assert_eq!(catalog.models[1].default, Some(true));
+        assert_eq!(catalog.detail, None);
+    }
+
+    #[test]
+    fn an_ok_probe_with_no_models_is_unavailable() {
+        let catalog = safe_model_catalog(&json!({ "status": "ok", "models": [] }), None);
+        assert_eq!(catalog.status, HarnessModelStatus::Unavailable);
+        assert_eq!(catalog.detail.as_deref(), Some("The harness returned no supported models."));
+        let missing = safe_model_catalog(&Value::Null, None);
+        assert_eq!(missing.detail.as_deref(), Some("No live model list has been reported for this harness."));
+    }
+
+    #[test]
+    fn the_healthiest_report_wins_and_legacy_lists_fill_gaps() {
+        autopilot_contracts::harnesses::set_harness_definitions(crate::plugins::harnesses_in_effect(
+            &crate::plugins::builtin_server_plugins()
+                .iter()
+                .map(|plugin| autopilot_contracts::workspace::InstalledPlugin {
+                    manifest: plugin.manifest.clone(),
+                    enabled: true,
+                    builtin: true,
+                    server: None,
+                    provides: None,
+                })
+                .collect::<Vec<_>>(),
+        ));
+        let failed = json!({ "harnesses": [{ "id": "claude", "adapter": "claude", "models": { "status": "error", "models": [] } }] });
+        let healthy = json!({ "harnesses": [{ "id": "claude", "adapter": "claude", "models": { "status": "ok", "models": ["sonnet"] } }] });
+        let legacy = json!({ "adapters": ["codex", "scripted"], "models": ["codex/gpt-5", "codex/default", "claude/x"] });
+        let catalogs = catalogs_from_runtimes(&[failed, healthy, legacy]);
+        assert_eq!(catalogs.keys().collect::<Vec<_>>(), vec!["claude", "codex"]);
+        assert_eq!(catalogs["claude"].status, HarnessModelStatus::Ok);
+        assert_eq!(catalogs["codex"].models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec!["gpt-5"]);
+    }
+}

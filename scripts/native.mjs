@@ -21,7 +21,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { PLUGIN_BUILD_BINARY, syncPlugins } from "./plugins.mjs";
-import { workerBinary } from "./worker.mjs";
+import { workerBinary } from "./rust-binaries.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const manifest = path.join(root, "Cargo.toml");

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, watch } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { buildWorker, workerBinary } from "./worker.mjs";
+import { buildServer, buildWorker, serverBinary, workerBinary } from "./rust-binaries.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const dataDir = path.resolve(root, process.env.DATA_DIR ?? ".data");
@@ -203,14 +203,26 @@ async function startRemote() {
 
 async function startAll() {
   if (remoteUrl) return startRemote();
+  // The control plane is the Rust server (apps/server), which runs the
+  // TypeScript API behind it for the routes not ported yet.
+  // AUTOPILOT_API=typescript runs the TypeScript API alone, as before.
+  const typescriptOnly = process.env.AUTOPILOT_API?.trim() === "typescript";
+  if (!typescriptOnly && !buildServer()) {
+    console.error("[dev] the server did not build; see cargo's output above");
+    return false;
+  }
   start({
     name: "api",
-    args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "apps/api/src/server.ts"],
+    ...(typescriptOnly
+      ? { args: [path.join(root, "node_modules/tsx/dist/cli.mjs"), "apps/api/src/server.ts"] }
+      : { command: serverBinary, args: [] }),
     cwd: root,
     env: { DATA_DIR: dataDir, PORT: String(apiPort) },
   });
 
-  const healthy = await waitForHealth(`http://127.0.0.1:${apiPort}/api/health`);
+  // The first start over a WebAssembly database copies it to the native
+  // engine before the server answers, so allow it more time than a boot.
+  const healthy = await waitForHealth(`http://127.0.0.1:${apiPort}/api/health`, typescriptOnly ? 45000 : 300000);
   if (!healthy) {
     console.error(
       "[dev] the API did not become healthy in time — it may have crashed during boot. See the [api] lines above for the error.",

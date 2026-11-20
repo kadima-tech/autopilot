@@ -47,6 +47,11 @@ function sampleFrom(value: unknown): RoutingSample {
 }
 
 /**
+ * Served by the Rust server (apps/server/src/routes/routing.rs); these
+ * handlers are the reference it is held to until the TypeScript API goes.
+ * Change both together: `cargo test -p autopilot-server` compares them on
+ * every route (tests/parity.rs) and fails when they answer differently.
+ *
  * The routing authoring endpoints. Every validation and dry run goes through
  * the shared contract engine, so the native canvas, the ordered form and the
  * control plane cannot drift.

@@ -81,6 +81,26 @@ jobs:
       - run: cargo test -p 'autopilot-worker*' -p autopilot-platform
       - run: cargo clippy -p 'autopilot-worker*' -p autopilot-platform --all-targets -- -D warnings
 
+  # The Rust control plane (apps/server). Its parity test starts the server,
+  # which starts the TypeScript API behind it, and holds every route the
+  # server owns to the TypeScript answer, so it needs Node and the install.
+  server-rust:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p autopilot-server
+      - run: cargo clippy -p autopilot-server --all-targets -- -D warnings
+
   # The API suite is most of the test time; Node's own sharding splits its
   # files across runners.
   api-tests:
@@ -143,7 +163,7 @@ jobs:
 
   publish:
     if: github.event_name != 'pull_request'
-    needs: [check, contracts-rust, worker-rust, api-tests, smoke]
+    needs: [check, contracts-rust, worker-rust, server-rust, api-tests, smoke]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # Publishes run one at a time per ref; a newer commit's publish replaces a
     # waiting older one, so `latest` always ends on the newest commit.

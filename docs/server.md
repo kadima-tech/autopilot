@@ -1,0 +1,125 @@
+# The Rust control plane (`apps/server`)
+
+The API is moving from TypeScript (`apps/api`) to Rust (`apps/server`, the
+`autopilot-server` binary), one route group at a time. During the move both
+run, and nothing outside notices which one answered.
+
+```
+native app, worker, MCP clients
+        │  one port (PORT, default 3001)
+        ▼
+autopilot-server ── ported routes ──────────────► sqlx pool ─┐
+        │                                                     │
+        └─ everything else, unchanged ─► TypeScript API ─────┤  one database
+           (HTTP, server-sent events,     (child process on  │  DATABASE_URL, or
+            git transfers, WebSockets)     a loopback port)   │  embedded PGlite
+                                                              ▼
+```
+
+- **The server owns the port and the database.** It starts the TypeScript API
+  as a child on a private loopback port, gives it the database's URL as its
+  `DATABASE_URL`, waits for it to answer, and restarts it if it exits. The
+  child stops itself if the server disappears, even after a `kill -9`
+  (`AUTOPILOT_SUPERVISOR_PID`).
+- **Unported requests are forwarded unchanged** (`src/proxy.rs`): bodies
+  stream both ways, so `/api/stream` and git's smart HTTP pass through as they
+  are produced, and the worker's WebSocket (`/api/worker`) is joined end to
+  end. A path the server owns with a method it does not handle is forwarded
+  too, so a group can move one handler at a time.
+- **Auth is the same configuration on both sides.** The server checks its own
+  routes (`src/auth.rs`, a port of `domain/auth.ts`); the TypeScript API checks
+  the ones it is forwarded.
+- **The schema still belongs to the TypeScript API**, which applies it when it
+  starts. The server listens only after that, so its routes always see the
+  current schema. The schema moves to Rust with the last routes.
+
+## The database
+
+With `DATABASE_URL` set (the cluster), both sides use that Postgres.
+
+Without it, the server runs embedded PGlite (the `pglite-rs` crate) in
+multi-process mode. That gives real Postgres sessions on a private unix socket,
+which is how the TypeScript API shares the database. The files are in
+`DATA_DIR/pgdata-native`.
+
+The engine is PostgreSQL 17 compiled natively. The WebAssembly PGlite the
+TypeScript API used on its own writes PostgreSQL 18 files to `DATA_DIR/pgdata`,
+and 17 cannot open them. So the first start over such an install copies it:
+
+1. `apps/api/src/maintenance.ts` brings the old database up to this build's
+   schema.
+2. `apps/api/src/export-to-postgres.ts` copies every row into the new one and
+   checks the counts and fingerprints.
+
+`pgdata` is never written, and the files beside it (repositories,
+attachments) stay where they are. If the copy fails, the half-made
+`pgdata-native` is removed so the next start tries again.
+
+The engine's PostgreSQL runtime is unpacked once into the system temp
+directory. macOS's temp cleaner can later remove its files, so a runtime
+missing its core files is removed at start and unpacked again
+(`src/pglite_runtime.rs`).
+
+`AUTOPILOT_API=typescript pnpm dev` still runs the TypeScript API alone, over
+`pgdata`. After the copy that database no longer sees new work, so use it only
+to compare behaviour.
+
+## Moving a route
+
+1. Port the handler into `src/routes/<group>.rs` and its logic into
+   `src/domain/<module>.rs`, one module per TypeScript module with the same
+   names. Contract types and rules come from `autopilot-contracts`. A
+   contract helper the server needs and the crate lacks is added to the crate
+   (with the TypeScript side and the fixtures), never written here.
+2. Match the TypeScript answer exactly: the same status codes, error wording
+   and JSON. Strings are measured and cut in UTF-16 units (`js::truncate`,
+   `js::trim`), and timestamps are written as `Date#toISOString` does
+   (`db::iso`).
+3. Add the group's requests to `tests/parity.rs`: reads compare as they are,
+   and writes compare with generated ids and timestamps masked. Check the
+   test catches a difference by changing one message and watching it fail.
+4. Keep the TypeScript handler, with a note at its top that the server serves
+   it. It is the reference the parity test holds the Rust to. It is deleted,
+   with `apps/api`, when the last route has moved.
+5. Logic other TypeScript code still calls stays in TypeScript until those
+   callers move too. Say so in the Rust module's header, as
+   `domain/routing.rs` does for `resolvePolicyRoute`.
+
+A write the TypeScript side broadcasts on its event bus (`store.bus` →
+`/api/stream`) cannot move until the stream does. The groups below are ordered
+so that this comes late.
+
+## Status
+
+| Group | State |
+|---|---|
+| Health, auth session/login/logout | Rust |
+| Routing (`/api/routing/*`, 11 routes) | Rust, held by the parity test |
+| Built-in harness plugins in effect (registry) | Rust (`src/plugins.rs`), read from the same `plugins/*/definition.json` as the worker |
+| Tools, memory, MCP, supervisor, settings | Next: no event-bus writes |
+| Workspace and plugins, projects and snapshot views | Needs the forge and tracker registries, so the GitHub, GitLab and Linear plugins move with them |
+| Event store, `/api/stream`, commands, worker hub, chat, planning, design | Last: everything else depends on them |
+
+Known gaps:
+
+- Harnesses defined by an **installed** (isolated) plugin are put in effect
+  only by the TypeScript API. Built-in harness plugins are read by both.
+- The Docker image (`deploy/docker`) still runs the TypeScript API directly.
+  Switching it to `autopilot-server` is a separate change, because it is what
+  the cluster runs.
+- `PUT /api/routing/selection` writes the project's *effective*
+  configuration back, resolving the global harness defaults into the
+  project's own. The port keeps that behaviour for parity; it should be fixed
+  on both sides together.
+
+## Settings
+
+| Variable | Meaning |
+|---|---|
+| `PORT`, `AUTOPILOT_HOST`, `DATA_DIR`, `DATABASE_URL`, `AUTOPILOT_API_TOKEN`, `AUTOPILOT_WORKER_TOKEN`, `AUTOPILOT_API_URL` | As before; both sides read them. |
+| `AUTOPILOT_DB_RECOVERY=1` | Start the embedded engine with damaged pages zeroed. |
+| `AUTOPILOT_NODE` | The `node` used for the TypeScript API (default: `node` on `PATH`). |
+| `AUTOPILOT_REPO_ROOT` | The checkout holding `apps/api` (default: found from the working directory or the binary). |
+| `AUTOPILOT_LEGACY_API_PORT` | A fixed port for the TypeScript API (default: a free one). |
+| `AUTOPILOT_LEGACY_API_URL` | Use a TypeScript API that is already running instead of starting one. |
+| `AUTOPILOT_PARITY=1` | Requests with `x-autopilot-legacy: 1` are answered by the TypeScript API even on routes the server owns. Tests only. |

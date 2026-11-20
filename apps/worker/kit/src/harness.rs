@@ -104,17 +104,10 @@ pub struct WorkerPlugin {
     pub harnesses: Vec<Arc<dyn WorkerHarness>>,
 }
 
-/// Read a plugin's `definition.json`: one definition or a list of them.
+/// Read a built-in plugin's `definition.json`: one definition or a list of them.
 pub fn definitions_from_json(json: &str) -> Vec<HarnessDefinition> {
-    let value: serde_json::Value = serde_json::from_str(json).expect("a built-in harness definition is valid JSON");
-    let items = match value {
-        serde_json::Value::Array(items) => items,
-        other => vec![other],
-    };
-    items
-        .into_iter()
-        .map(|item| serde_json::from_value(item).expect("a built-in harness definition matches the contract"))
-        .collect()
+    autopilot_contracts::harnesses::plugin_harness_definitions(json)
+        .expect("a built-in harness definition matches the contract")
 }
 
 /// What is wrong between definitions and harness modules, or `None`. A harness

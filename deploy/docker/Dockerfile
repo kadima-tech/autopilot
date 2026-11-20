@@ -62,7 +62,7 @@ COPY crates crates
 COPY apps/worker apps/worker
 COPY plugins plugins
 COPY packages/contracts/src packages/contracts/src
-RUN sed -i '/"apps\/native\//d' Cargo.toml
+RUN sed -i -e '/"apps\/native\//d' -e '/"apps\/server"/d' Cargo.toml
 # One registry per architecture: both builds unpacking crates into a shared one
 # collide ("failed to unpack package … File exists").
 RUN --mount=type=cache,id=autopilot-cargo-registry-${TARGETARCH},target=/usr/local/cargo/registry \

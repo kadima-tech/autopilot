@@ -329,6 +329,16 @@ pub fn harness_definitions_from_json(json: &str) -> Result<Vec<HarnessDefinition
     serde_json::from_str(json)
 }
 
+/// Read a harness plugin's `definition.json`: one definition or a list of
+/// them. The worker and the control plane both load the built-in plugins'
+/// files through this.
+pub fn plugin_harness_definitions(json: &str) -> Result<Vec<HarnessDefinition>, serde_json::Error> {
+    match serde_json::from_str::<Value>(json)? {
+        Value::Array(items) => items.into_iter().map(serde_json::from_value).collect(),
+        other => Ok(vec![serde_json::from_value(other)?]),
+    }
+}
+
 /// Settings every harness accepts, because Autopilot maps them itself.
 pub fn common_harness_settings() -> Vec<HarnessSettingField> {
     let field = |key: &str, label: &str, kind, placeholder: Option<&str>, default: Option<Value>, help: &str| HarnessSettingField {
@@ -441,5 +451,14 @@ mod tests {
         let mut twice = definitions.clone();
         twice.push(definitions[0].clone());
         assert!(harness_definitions_problem(&twice).unwrap().starts_with("Two harnesses are named"));
+    }
+
+    #[test]
+    fn a_plugin_file_holds_one_definition_or_a_list() {
+        let list = harness_definitions_from_json(FIXTURE_DEFINITIONS_JSON).unwrap();
+        let one = serde_json::to_string(&serde_json::to_value(&list[0]).unwrap()).unwrap();
+        assert_eq!(plugin_harness_definitions(&one).unwrap(), vec![list[0].clone()]);
+        assert_eq!(plugin_harness_definitions(FIXTURE_DEFINITIONS_JSON).unwrap(), list);
+        assert!(plugin_harness_definitions("{\"id\": 1}").is_err());
     }
 }

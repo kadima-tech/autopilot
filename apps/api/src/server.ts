@@ -288,6 +288,20 @@ async function main() {
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
+
+  // Started by autopilot-server (apps/server): stop once it is gone, so a
+  // server killed outright leaves no second control plane on the database.
+  const serverPid = Number(process.env.AUTOPILOT_SUPERVISOR_PID ?? 0);
+  if (Number.isInteger(serverPid) && serverPid > 0) {
+    setInterval(() => {
+      try {
+        process.kill(serverPid, 0);
+      } catch {
+        console.error(`[api] autopilot-server (pid ${serverPid}) is gone; stopping`);
+        void shutdown();
+      }
+    }, 2000).unref();
+  }
 }
 
 main().catch((err) => {

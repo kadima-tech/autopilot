@@ -28,7 +28,7 @@ pnpm native
 
 | Process | What it does |
 |---|---|
-| `api` | Fastify control plane, PGlite (embedded Postgres 17), event log, worktree manager |
+| `api` | The control plane: the Rust server (`autopilot-server`, built by `pnpm dev`) owns the port and the database (embedded PGlite, or `DATABASE_URL`) and runs the TypeScript API behind it for the routes not ported yet. See [docs/server.md](docs/server.md). `AUTOPILOT_API=typescript pnpm dev` runs the TypeScript API alone. |
 | `worker` | The Rust worker (`autopilot-worker`, built by `pnpm dev`) — enrolls, leases jobs, runs the harness, streams events |
 
 `pnpm native` builds the native Rust app and attaches it to that API (or starts
@@ -597,6 +597,7 @@ the log on replay.
 ## Architecture
 
 ```
+apps/server/              the Rust control plane: port, database, ported routes, forwarding (docs/server.md)
 apps/api/src/db/          schema + PGlite/pg driver
 apps/api/src/domain/
   store.ts                the single write path: append events → project → broadcast

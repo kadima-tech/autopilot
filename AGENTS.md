@@ -6,8 +6,11 @@ The native Rust app in `apps/native` (`pnpm native`) is the only client. The
 TypeScript workbench and the Electron and Tauri shells have been removed. The
 API, worker and contracts remain shared, so a feature that needs new
 control-plane data adds it there and consumes it from native. The worker is
-Rust (`apps/worker`, the `autopilot-worker` binary); the API is still
-TypeScript.
+Rust (`apps/worker`, the `autopilot-worker` binary). The API is moving to
+Rust: `apps/server` (`autopilot-server`) owns the port and the database,
+answers the routes ported so far and forwards the rest to the TypeScript API
+(`apps/api`) it runs behind it. New routes go in `apps/server`; moving one is
+described in `docs/server.md`.
 
 ## Code structure: one implementation, reused
 
@@ -121,6 +124,10 @@ version:
   without trying this; if it truly fails, give the real error to
   `autopilot image unavailable`.
   Details: `docs/architecture/03-native-surfaces.md`.
+- Server (Rust): `pnpm server:test`, `pnpm server:clippy`. The parity test
+  starts the server and the TypeScript API, so it needs `pnpm install`. A
+  route the server owns keeps its TypeScript handler as the reference until
+  the TypeScript API goes; change both, or the parity test fails.
 - Worker (Rust): `pnpm worker:test`, `pnpm worker:clippy`; `pnpm harnesses`
   shows what the worker detects on this machine. `pnpm dev` builds the worker
   before it starts it. What the native app and the worker both need from the
