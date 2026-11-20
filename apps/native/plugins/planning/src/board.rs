@@ -17,6 +17,7 @@ use super::PlanningScreen;
 use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_shared::api::command_outcome;
 use autopilot_shared::design::ProjectTask;
+use autopilot_shared::harness::HarnessSelection;
 use autopilot_shared::planning::board::{
     board_view, overlay_moves, BoardFilters, DropPosition, TaskMove,
 };
@@ -82,6 +83,10 @@ pub struct BoardState {
     skip_reason: Entity<TextInput>,
     /// The open ticket's discovery decision: step, busy, error and the adjust inputs.
     discovery: DiscoveryForm,
+    /// The open ticket's draft worker choice, and its write state.
+    worker: Option<(String, HarnessSelection)>,
+    worker_busy: bool,
+    worker_error: Option<String>,
     /// The New task dialog, while it is open.
     new_task: Option<(Entity<NewTaskDialog>, Subscription)>,
     /// Each column's virtualized card list, by status.
@@ -149,6 +154,9 @@ impl BoardState {
             skip_error: None,
             skip_reason,
             discovery: DiscoveryForm::new(),
+            worker: None,
+            worker_busy: false,
+            worker_error: None,
             new_task: None,
             lists: RefCell::default(),
         }

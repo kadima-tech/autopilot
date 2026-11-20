@@ -62,6 +62,7 @@ pub const SCRIPTED_TASK_LABEL: &str = "Scripted (deterministic, no LLM)";
 pub const SCRIPTED_FORK_LABEL: &str = "Scripted (deterministic)";
 pub const SCRIPTED_HINT: &str = "The scripted adapter is deterministic and does not use a model.";
 pub const NOT_SET_ROUTED: &str = "Auto — let routing choose a model";
+pub const TASK_CHOICE_HINT: &str = "The project worker default applies when this ticket starts. Pinning a harness and model here records the choice for its next run; it never starts, approves or retries anything.";
 pub const NOT_SET_PROJECT: &str = "Not set — auto-routing uses the harness default";
 
 impl PickerSpec {
@@ -103,6 +104,20 @@ impl PickerSpec {
             scripted_label: Some(SCRIPTED_FORK_LABEL.to_owned()),
             scripted_hint: Some(SCRIPTED_HINT.to_owned()),
             wire: ModelWire::Qualified,
+            ..Self::chat()
+        }
+    }
+
+    /// A planning ticket's worker choice: the project default first, then the
+    /// allowed instances. The scripted test double is not a worker choice.
+    pub fn task_choice() -> Self {
+        Self {
+            default_label: Some(PROJECT_DEFAULT.to_owned()),
+            default_hint: Some(TASK_CHOICE_HINT.to_owned()),
+            scripted_label: None,
+            scripted_hint: None,
+            not_set_label: Some(NOT_SET_ROUTED.to_owned()),
+            reset_model: String::new(),
             ..Self::chat()
         }
     }

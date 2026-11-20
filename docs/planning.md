@@ -167,11 +167,20 @@ Autopilot board is the source of truth and the card, task page and Integrations
 tab say so. Continued workstreams keep their `project_task_id` so a follow-up
 branch still delivers the same ticket.
 
-Project settings separate `workerAdapter` and `workerModel` (PM-started task
-execution) from `adapter` and `model` (PM conversation). An unset task harness
-uses the project's normal routing policy. A pinned unavailable or disallowed
-harness fails visibly through existing routing checks rather than silently
-switching to the PM's harness.
+Project settings separate `workerAdapter` and `workerModel` (the default worker
+harness for PM-started task execution) from `adapter` and `model` (PM
+conversation). A ticket can also carry its own explicit harness, account and
+model on the task page; that choice is recorded on the ticket and copied to
+every run it starts, and choosing it never starts work. A ticket without its own
+choice shows "Project default" and uses the project worker default, then the
+project's normal routing policy when no worker default is set. A pinned
+unavailable, unassigned or unsigned-in harness or model fails visibly through
+the existing routing and account checks, naming what is missing and where to
+fix it; once chosen it never silently switches to the project default or the
+PM's harness. A retry keeps the harness it ran on unless the ticket's choice was
+deliberately changed, and the new run records the change. The PM can set the
+same fields on a `delegate` action; omitting them honors the ticket's saved
+choice.
 
 The PM composer's **Harness** and **Model** fields override the conversation
 settings without leaving the chat. Each turn records the pair it ran with, so

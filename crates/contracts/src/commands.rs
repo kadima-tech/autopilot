@@ -474,6 +474,22 @@ pub struct ProjectTaskUpdate {
     pub assignee_email: Option<Option<String>>,
 }
 
+/// Set or clear the worker harness/account/model this ticket starts on.
+///
+/// This records a choice; it never starts, approves, retries or merges work.
+#[contract]
+pub struct ProjectTaskWorker {
+    #[contract(id)]
+    pub task_id: String,
+    /// Null returns the ticket to the project worker default.
+    #[contract(trim, min = 1, max = 80, nullish)]
+    pub adapter: Option<String>,
+    #[contract(trim, min = 1, max = 160, nullish)]
+    pub model: Option<String>,
+    #[contract(trim, min = 1, max = 120, nullish)]
+    pub profile_id: Option<String>,
+}
+
 #[contract]
 pub struct ProjectTaskAssign {
     #[contract(id)]
@@ -1082,6 +1098,7 @@ payloads! {
         "project.reorder" => ProjectReorder(ProjectReorder),
         "projectTask.create" => ProjectTaskCreate(ProjectTaskCreate),
         "projectTask.update" => ProjectTaskUpdate(ProjectTaskUpdate),
+        "projectTask.worker" => ProjectTaskWorker(ProjectTaskWorker),
         "projectTask.assign" => ProjectTaskAssign(ProjectTaskAssign),
         "projectTask.ignore" => ProjectTaskIgnore(ProjectTaskIgnore),
         "projectTask.reorder" => ProjectTaskReorder(ProjectTaskReorder),

@@ -303,6 +303,12 @@ create table if not exists project_tasks (
   design_skipped_at timestamptz,
   design_skipped_by text,
   design_skip_reason text,
+  -- An explicit worker harness/account/model for this ticket. All null means
+  -- the project worker default applies; an explicit adapter never silently
+  -- falls back to it. A run copies these values when it starts.
+  worker_adapter    text,
+  worker_model      text,
+  worker_profile_id text,
   -- Discovery, the first phase of an engineering run: what the agent inspected,
   -- what it could not, the risks, its recommendation, and the human decision on
   -- a split. One JSON record so the board, the ticket and the run read one state.
@@ -1594,6 +1600,12 @@ export const MIGRATIONS: string[] = [
   `alter table project_tasks add column if not exists assignee_id text`,
   `alter table project_tasks add column if not exists assignee_name text`,
   `alter table project_tasks add column if not exists assignee_email text`,
+  // A ticket may pin its worker harness/account/model; null means the project
+  // worker default. Runs keep their own copy, so changing this never rewrites
+  // a run that already started.
+  `alter table project_tasks add column if not exists worker_adapter text`,
+  `alter table project_tasks add column if not exists worker_model text`,
+  `alter table project_tasks add column if not exists worker_profile_id text`,
   `alter table project_tasks add column if not exists sync_state jsonb not null default '{}'::jsonb`,
   `alter table project_tasks add column if not exists last_synced_at timestamptz`,
   // Ignoring is display state, so it lives outside status and the sync

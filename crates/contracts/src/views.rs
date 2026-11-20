@@ -517,6 +517,30 @@ pub struct ProjectTaskProgress {
 
 /// What a board card and a ticket page share: everything except the
 /// potentially large objective, pinned spec body and origin note.
+/// The worker harness/account/model a ticket starts on.
+#[view]
+pub struct ProjectTaskWorkerChoice {
+    /// True only when the ticket itself carries a choice.
+    pub explicit: bool,
+    pub adapter: Option<String>,
+    pub model: Option<String>,
+    pub profile_id: Option<String>,
+    /// The resolved choice in words.
+    pub label: String,
+    /// Null when usable; otherwise what is missing and where to fix it.
+    pub blocking: Option<String>,
+    pub project: ProjectTaskWorkerDefault,
+}
+
+/// The project worker default a ticket falls back to.
+#[view]
+pub struct ProjectTaskWorkerDefault {
+    pub adapter: Option<String>,
+    pub model: Option<String>,
+    pub profile_id: Option<String>,
+    pub label: String,
+}
+
 #[view]
 pub struct ProjectTaskCard {
     pub id: String,
@@ -547,6 +571,8 @@ pub struct ProjectTaskCard {
     pub assignee: Option<ProjectTaskAssignee>,
     pub sync: Option<ProjectTaskSync>,
     pub delivery: ProjectTaskDelivery,
+    /// The worker harness/account/model this ticket starts on.
+    pub worker: ProjectTaskWorkerChoice,
     pub created_at: String,
     pub updated_at: String,
     /// Newest activity first.

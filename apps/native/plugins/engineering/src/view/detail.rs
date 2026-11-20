@@ -11,6 +11,7 @@ use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
 use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, Workstream};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::memory::WorkerMemoryContext;
+use autopilot_shared::usage::harness_model_label;
 use autopilot_shared::task_snapshot::{
     ContextAbsent, RunContextSnapshot, SnapshotAttachment, Target, TaskSnapshot, WorkstreamTaskSnapshot,
 };
@@ -318,6 +319,11 @@ impl EngineeringScreen {
         ws: &Workstream,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let harness = ws
+            .latest_run
+            .as_ref()
+            .filter(|run| !run.adapter.is_empty())
+            .map(|run| harness_model_label(&run.adapter, run.model.as_deref()));
         let mut sub = div()
             .flex()
             .flex_wrap()
@@ -333,6 +339,7 @@ impl EngineeringScreen {
                 el.child(Pill::new("archived", "Archived"))
             })
             .child(mono(ws.branch.clone()))
+            .when_some(harness, |el, harness| el.child(mono(harness)))
             .when_some(
                 ws.latest_run.as_ref().and_then(|run| run.base_label()),
                 |el, label| el.child(mono(label)),
