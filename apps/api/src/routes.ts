@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { MAX_AGENTS_PER_COMPUTER, PROJECT_NOTE_STATUSES, parseCommand } from "@autopilot/contracts";
+import { MAX_AGENTS_PER_COMPUTER, PROJECT_NOTE_STATUSES, changeRequestNumber, parseCommand } from "@autopilot/contracts";
 import type { Db } from "./db";
 import { toIso } from "./db";
 import type { AppUpdater } from "./domain/app-update";
@@ -49,7 +49,7 @@ import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
 import { comparisonDiff, FORGE_ACCESS_PATH, forgeTerminalMessage } from "./domain/forge-workspace";
-import { detectProviders, providerForRemote, repositoryOwners } from "./domain/providers";
+import { detectProviders, providerForRemote, repositoryOwners, type BranchComparison } from "./domain/providers";
 import { RepositoryCi } from "./domain/repository-ci";
 import { getProjectVault } from "./domain/project-vault";
 import {
@@ -60,6 +60,7 @@ import {
   loadProjectView,
   loadSnapshot,
   loadWorkstreamView,
+  parseStoredChange,
 } from "./domain/views";
 import { listAccounts } from "./domain/accounts";
 
@@ -958,54 +959,124 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     setArchived(req.params.id, false, reply),
   );
 
+  /** A diff answer with no changes, and why that is known. */
+  const emptyDiff = (note: string, base?: string, head?: string) => ({
+    patch: "",
+    files: 0,
+    additions: 0,
+    deletions: 0,
+    commits: [],
+    ...(base ? { base } : {}),
+    ...(head ? { head } : {}),
+    note,
+    state: "empty",
+  });
+
   /**
-   * A forge workspace's changes, read from the forge's comparison: the control
-   * plane has no copy of the repository to diff. A branch the worker has not
-   * pushed yet, or a forge that cannot be reached, is an empty diff with a note.
+   * A diff answer that could not be read. This is not "no changes": the
+   * caller must show the reason and offer a retry.
    */
-  const forgeDiff = async (repo: Row, base: string, head: string, empty: (note: string, base?: string, head?: string) => unknown) => {
-    if (!head) return empty("This workstream has no branch.", base);
-    if (!repo.remote_url) return empty("This repository has no remote to compare on.", base, head);
-    const provider = await providerForRemote(String(repo.remote_url), repo.provider ?? null);
+  const unavailableDiff = (note: string, base?: string, head?: string) => ({
+    ...emptyDiff(note, base, head),
+    state: "unavailable",
+  });
+
+  /** Mark a successfully read comparison as changed or genuinely empty. */
+  const settleDiff = (payload: Record<string, unknown>) => ({
+    state: String(payload.patch ?? "").trim() || Number(payload.files ?? 0) > 0 ? "changed" : "empty",
+    ...payload,
+  });
+
+  /**
+   * A linked change request's own diff.
+   *
+   * A branch comparison cannot answer after a merge: the base contains the
+   * head, and the forge may have deleted the branch. The change request still
+   * knows what was reviewed, and a provider that cannot read it says so.
+   */
+  const readChangeRequestDiff = async (
+    ws: Row,
+    repo: Row,
+  ): Promise<{ comparison: BranchComparison; label: string } | { error: string }> => {
+    const remote = String(repo.remote_url ?? "");
+    const number = changeRequestNumber(ws.pr_number, ws.pr_url) ?? parseStoredChange(ws.pr_status)?.number ?? null;
+    if (!remote || number === null) return { error: "This workstream has no linked change request." };
+    const provider = await providerForRemote(remote, ws.pr_provider ?? repo.provider ?? null);
+    const noun = provider.changeNoun ?? "change request";
+    if (!provider.changeRequestDiff) return { error: `${provider.label} cannot read a ${noun}'s diff.` };
     try {
-      return comparisonDiff(provider.label, await provider.compare(String(repo.remote_url), base, head), base, head);
+      const comparison = await provider.changeRequestDiff(remote, number);
+      return {
+        comparison: { ...comparison, url: ws.pr_url ? String(ws.pr_url) : comparison.url },
+        label: provider.label,
+      };
     } catch (err) {
-      return empty(`Could not read the changes from ${provider.label}: ${err instanceof Error ? err.message : String(err)}`, base, head);
+      return {
+        error: `${provider.label} could not read ${noun} #${number}: ${err instanceof Error ? err.message : String(err)}`,
+      };
     }
   };
 
   /**
-   * The branch's changes without a run.
+   * A forge workspace's changes, read from the forge's comparison: the control
+   * plane has no copy of the repository to diff. A comparison that is empty
+   * because the branch was already merged, or that fails because the forge
+   * deleted the branch, falls back to the linked change request's own diff.
+   */
+  const forgeDiff = async (
+    repo: Row,
+    ws: Row,
+    base: string,
+    head: string,
+    unavailable: (note: string, base?: string, head?: string) => unknown,
+  ) => {
+    if (!repo.remote_url) return unavailable("This repository has no remote to compare on.", base, head);
+    if (!head) {
+      const change = await readChangeRequestDiff(ws, repo);
+      if ("comparison" in change) return comparisonDiff(change.label, change.comparison, base, head);
+      return unavailable(change.error, base, head);
+    }
+    const provider = await providerForRemote(String(repo.remote_url), ws.pr_provider ?? repo.provider ?? null);
+    try {
+      const comparison = await provider.compare(String(repo.remote_url), base, head);
+      if (comparison.files.length === 0) {
+        const change = await readChangeRequestDiff(ws, repo);
+        if ("comparison" in change) return comparisonDiff(change.label, change.comparison, base, head);
+      }
+      return comparisonDiff(provider.label, comparison, base, head);
+    } catch (err) {
+      const reason = `Could not read the changes from ${provider.label}: ${err instanceof Error ? err.message : String(err)}`;
+      const change = await readChangeRequestDiff(ws, repo);
+      if ("comparison" in change) return comparisonDiff(change.label, change.comparison, base, head);
+      return unavailable(`${reason}. ${change.error}`, base, head);
+    }
+  };
+
+  /**
+   * The workstream's changes, whichever way they can be read.
    *
    * An imported Conductor workstream has history on disk before Autopilot has
-   * run on it, so the review tab must not say "No run yet". The mirror is
-   * seeded from the local Conductor checkout (or the remote) and the branch is
-   * fetched on demand; a failure is reported as an empty diff with a note,
-   * never as "no changes".
+   * run on it, so the review tab must not say "No run yet". A mirror
+   * workstream is diffed from the fork point its branch recorded, never from
+   * the current base: after a merge the base contains the branch and that
+   * comparison is empty. While a checkout is being written, its working tree
+   * is the live answer; otherwise the branch ref is.
    */
   app.get("/api/workstreams/:id/diff", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
     const ws = await db.one<Row>(`select * from workstreams where id = $1`, [req.params.id]);
     if (!ws) return reply.code(404).send({ error: "unknown workstream" });
-    const empty = (note: string, base?: string, head?: string) => ({
-      patch: "",
-      files: 0,
-      additions: 0,
-      deletions: 0,
-      commits: [],
-      ...(base ? { base } : {}),
-      ...(head ? { head } : {}),
-      note,
-    });
-    if (!ws.repo_id) return empty("No repository linked to this workstream.");
+    if (!ws.repo_id) return unavailableDiff("No repository linked to this workstream.");
     const repo = await db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
-    if (!repo) return empty("No repository linked to this workstream.");
+    if (!repo) return unavailableDiff("No repository linked to this workstream.");
 
     const base = String(ws.base_branch || repo.default_branch || "main");
     const head = String(ws.branch || "");
-    if (ws.workspace_mode === "forge") return forgeDiff(repo, base, head, empty);
+    if (ws.workspace_mode === "forge") return settleDiff((await forgeDiff(repo, ws, base, head, unavailableDiff)) as Record<string, unknown>);
     // Reading the mirror now would queue this request behind the clone.
-    if (ws.repo_ready === false) return empty("The repository is not prepared for this workstream yet.", base, head);
-    if (!head) return empty("This workstream has no branch.", base);
+    if (ws.repo_ready === false) {
+      return unavailableDiff("The repository is not prepared for this workstream yet.", base, head);
+    }
+    if (!head) return unavailableDiff("This workstream has no branch.", base);
 
     // An imported workstream may still live in Conductor's checkout, including
     // uncommitted work that a mirror clone cannot see. Read that working tree
@@ -1020,7 +1091,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
         const diff = await repos.diffWorktree(externalPath, baseRef);
         const numstat = await repos.diffNumstatWorktree(externalPath, baseRef);
         const commits = await repos.logRange(externalPath, `${baseRef}..HEAD`).catch(() => []);
-        return {
+        return settleDiff({
           patch: diff.patch,
           files: diff.files,
           additions: diff.additions,
@@ -1030,7 +1101,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
           base,
           head,
           ...(baseRef === "HEAD" ? { note: `${base} is not available locally; showing uncommitted changes.` } : {}),
-        };
+        });
       } catch {
         // Fall through to the mirror; a stale checkout must not hide the branch.
       }
@@ -1043,18 +1114,27 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     try {
       repoPath = await repos.prepareMirror(String(repo.id), localSource, repo.remote_url ? String(repo.remote_url) : null);
     } catch (err) {
-      return empty(`Could not prepare the repository mirror: ${err instanceof Error ? err.message : String(err)}`, base, head);
+      return unavailableDiff(`Could not prepare the repository mirror: ${err instanceof Error ? err.message : String(err)}`, base, head);
     }
 
+    const branchRef = `refs/heads/${head}`;
     if (localSource) {
       // A local Conductor checkout is cheap to refresh and is the branch's
       // source of truth until Autopilot starts committing to the mirror.
       await repos.fetchBranch(repoPath, localSource, head).catch(() => undefined);
-    } else if (!(await repos.hasRef(repoPath, `refs/heads/${head}`)) && source) {
+    } else if (!(await repos.hasRef(repoPath, branchRef)) && source) {
       await repos.fetchBranch(repoPath, source, head).catch(() => undefined);
     }
-    if (!(await repos.hasRef(repoPath, `refs/heads/${head}`))) {
-      return empty(`The branch ${head} is not available locally yet.`, base, head);
+    if (!(await repos.hasRef(repoPath, branchRef))) {
+      // The branch may have been deleted by the forge after its merge; the
+      // change request still holds the change that was reviewed.
+      const change = await readChangeRequestDiff(ws, repo);
+      if ("comparison" in change) return settleDiff(comparisonDiff(change.label, change.comparison, base, head));
+      return unavailableDiff(
+        `The branch ${head} is not available locally yet.${"error" in change ? ` ${change.error}` : ""}`,
+        base,
+        head,
+      );
     }
 
     let baseRef = `refs/heads/${base}`;
@@ -1069,14 +1149,68 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       }
     }
     if (!(await repos.hasRef(repoPath, baseRef))) {
-      return empty(`The base branch ${base} is not available locally yet.`, base, head);
+      return unavailableDiff(`The base branch ${base} is not available locally yet.`, base, head);
+    }
+
+    const branchHead = await repos.revParse(repoPath, branchRef);
+    const baseHead = await repos.revParse(repoPath, baseRef).catch(() => null);
+    // The base contains the branch once it has been merged (a fast-forward
+    // makes them the same commit). Then only the recorded fork point can say
+    // what the workstream changed; before that, the merge base with the current
+    // base is the right start and leaves out base commits the branch merged.
+    const merged = baseHead !== null && (await repos.isAncestor(repoPath, branchHead, baseHead));
+    const recordedBase = ws.branch_base_sha ? String(ws.branch_base_sha) : null;
+    const fork =
+      merged && recordedBase !== null && (await repos.isAncestor(repoPath, recordedBase, branchHead))
+        ? recordedBase
+        : null;
+    if (merged && fork === null) {
+      // A branch that never got a fork point but is already contained in the
+      // base without the workstream being done has no work of its own.
+      if (ws.status !== "done") return emptyDiff("No changes on this branch.", base, head);
+      // Without a fork point a merged base would be diffed backwards; the
+      // linked change request still knows what was merged.
+      const change = await readChangeRequestDiff(ws, repo);
+      if ("comparison" in change) return settleDiff(comparisonDiff(change.label, change.comparison, base, head));
+      return unavailableDiff(
+        `This workstream is merged; its pre-merge base was not recorded, so its changes cannot be reconstructed.${
+          "error" in change ? ` ${change.error}` : ""
+        }`,
+        base,
+        head,
+      );
+    }
+    const compareBase = fork ?? (await repos.mergeBase(repoPath, baseRef, branchHead)) ?? baseRef;
+
+    // A checkout that is on the branch head is the live working tree. A stale
+    // checkout (a git worker pushed from its own copy) is not: read the branch.
+    const home = repos.homePath(String(ws.id));
+    const atHome = existsSync(`${home}/.git`) ? await repos.revParse(home, "HEAD").catch(() => null) : null;
+    if (atHome === branchHead) {
+      try {
+        const diff = await repos.diffWorktree(home, compareBase);
+        const numstat = await repos.diffNumstatWorktree(home, compareBase);
+        const commits = await repos.logRange(home, `${compareBase}..HEAD`).catch(() => []);
+        return settleDiff({
+          patch: diff.patch,
+          files: diff.files,
+          additions: diff.additions,
+          deletions: diff.deletions,
+          numstat,
+          commits,
+          base,
+          head,
+        });
+      } catch {
+        // The checkout was mid-write; the branch is the stable answer.
+      }
     }
 
     try {
-      const diff = await repos.diff(repoPath, baseRef, `refs/heads/${head}`);
-      const numstat = await repos.diffNumstat(repoPath, baseRef, `refs/heads/${head}`);
-      const commits = await repos.logRange(repoPath, `${baseRef}..refs/heads/${head}`).catch(() => []);
-      return {
+      const diff = await repos.diff(repoPath, compareBase, branchHead);
+      const numstat = await repos.diffNumstat(repoPath, compareBase, branchHead);
+      const commits = await repos.logRange(repoPath, `${compareBase}..${branchHead}`).catch(() => []);
+      return settleDiff({
         patch: diff.patch,
         files: diff.files,
         additions: diff.additions,
@@ -1085,7 +1219,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
         commits,
         base,
         head,
-      };
+      });
     } catch (err) {
       return reply.code(500).send({ error: err instanceof Error ? err.message : String(err) });
     }
@@ -1095,14 +1229,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     const run = await db.one<Row>(`select * from runs where id = $1`, [req.params.id]);
     if (!run) return reply.code(404).send({ error: "unknown run" });
     const ws = await db.one<Row>(`select * from workstreams where id = $1`, [run.workstream_id]);
-    if (!ws?.repo_id) return { patch: "", files: 0, additions: 0, deletions: 0, commits: [], note: "no repository" };
+    if (!ws?.repo_id) return emptyDiff("no repository");
     const repo = await db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]);
-    if (!repo) return { patch: "", files: 0, additions: 0, deletions: 0, commits: [], note: "no repository" };
+    if (!repo) return emptyDiff("no repository");
 
     const base = run.base_sha ?? ws.base_branch;
     const head = run.branch ?? ws.branch;
     if (ws.workspace_mode === "forge") {
-      return forgeDiff(repo, String(base), String(head), (note) => ({ patch: "", files: 0, additions: 0, deletions: 0, commits: [], base, head, note }));
+      return settleDiff((await forgeDiff(repo, ws, String(base), String(head), unavailableDiff)) as Record<string, unknown>);
     }
     const repoPath = repo.mirror_path;
     try {

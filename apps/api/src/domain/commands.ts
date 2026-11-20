@@ -1778,7 +1778,19 @@ export class CommandService {
         );
       }
     }
+    // A branch that already exists keeps the base it was created from; only a
+    // new branch records its fork point, which the Changes panel diffs from.
+    const existed = await this.repos.hasRef(repoPath, `refs/heads/${ws.branch}`);
     await this.repos.createBranch(repoPath, String(ws.branch), baseRef);
+    if (!existed) {
+      const fork = await this.repos.revParse(repoPath, baseRef).catch(() => null);
+      if (fork) {
+        await this.db.rows(
+          `update workstreams set branch_base_sha = coalesce(branch_base_sha, $2) where id = $1`,
+          [workstreamId, fork],
+        );
+      }
+    }
   }
 
   /**

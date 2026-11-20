@@ -18,16 +18,16 @@ use autopilot_shared::task_snapshot::{
 use autopilot_plugin::{intents, Intent};
 use autopilot_ui::images::{self, thumbnail};
 use autopilot_ui::markdown;
-use autopilot_shared::present::{self, parse_patch, ParsedDiff};
+use autopilot_shared::present::{self, diff_file_entries, keep_diff_file, parse_patch, ParsedDiff};
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, theme};
 use autopilot_ui::{
-    code_block, diff_row, mono, Banner, Button, ButtonVariant, EmptyNote, ImageViewer, Pill, Tag,
-    Tabs,
+    code_block, diff_row, mono, Banner, Button, ButtonVariant, EmptyNote, ImageViewer, Pill,
+    SelectableList, Tag, Tabs,
 };
 use gpui::{
     div, prelude::*, px, uniform_list, AnyElement, App, ClickEvent, Context, Entity, FontWeight,
-    SharedString, Window,
+    ScrollStrategy, SharedString, Window,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -58,7 +58,12 @@ pub(super) struct Detail {
     pub(super) chat: Entity<ChatView<ApiChatSource>>,
     pub(super) backend: Arc<WorkstreamBackend>,
     pub(super) diff: DiffState,
+    /// A refresh is in flight; the last loaded diff stays on screen.
+    pub(super) diff_loading: bool,
+    /// Something changed since the last load; read again when the tab is open.
     pub(super) diff_stale: bool,
+    /// The file the reader chose. Kept across a refresh by path.
+    pub(super) diff_file: Option<String>,
     pub(super) task: TaskState,
     /// The immutable memory snapshot this workstream's latest run started
     /// with. Loaded on demand; `None` means no snapshot (or not loaded yet).
@@ -85,7 +90,9 @@ impl Detail {
             chat,
             backend,
             diff: DiffState::Idle,
+            diff_loading: false,
             diff_stale: false,
+            diff_file: None,
             task: TaskState::Idle,
             memory: None,
             memory_loading: false,
@@ -242,32 +249,58 @@ impl EngineeringScreen {
         let Some(detail) = self.detail.as_mut() else {
             return;
         };
-        if matches!(detail.diff, DiffState::Loading) {
+        if detail.diff_loading {
             return;
         }
-        detail.diff = DiffState::Loading;
+        detail.diff_loading = true;
         detail.diff_stale = false;
+        // A refresh keeps the last diff on screen; only the first read shows
+        // the loading note.
+        if !matches!(detail.diff, DiffState::Loaded { .. }) {
+            detail.diff = DiffState::Loading;
+        }
         let id = detail.workstream_id.clone();
         let request_id = id.clone();
         self.fetch(
             cx,
-            move |client| client.workstream_diff(&request_id),
-            move |this, result, _cx| {
+            move |client| {
+                // Parsing a large patch is not UI work: it runs beside the
+                // request, so a big diff never freezes the window.
+                client
+                    .workstream_diff(&request_id)
+                    .map(|diff| (parse_patch(&diff.patch), diff))
+            },
+            move |this, result, cx| {
                 let Some(detail) = this.detail.as_mut().filter(|d| d.workstream_id == id) else {
                     return;
                 };
+                detail.diff_loading = false;
                 detail.diff = match result {
-                    Ok(diff) => {
-                        let parsed = Rc::new(parse_patch(&diff.patch));
+                    Ok((parsed, diff)) => {
+                        let entries = diff_file_entries(&diff.numstat, &parsed);
+                        detail.diff_file = keep_diff_file(detail.diff_file.as_deref(), &entries);
                         DiffState::Loaded {
                             diff: Rc::new(diff),
-                            parsed,
+                            parsed: Rc::new(parsed),
                         }
                     }
                     Err(error) => DiffState::Failed(error.to_string()),
                 };
+                let again = detail.diff_stale;
+                if again {
+                    this.load_diff(cx);
+                }
             },
         );
+    }
+
+    /// Show one file of the loaded diff, at its first row.
+    pub(super) fn set_diff_file(&mut self, path: String, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail.as_mut() {
+            detail.diff_file = Some(path);
+            self.diff_scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
+        }
+        cx.notify();
     }
 
     /// Open or close the command inspector. Opening it shows Activity beside it
@@ -512,28 +545,78 @@ impl EngineeringScreen {
         )
     }
 
-    pub(super) fn render_changes(&self, detail: &Detail) -> AnyElement {
+    /// A diff that could not be read: the reason, and a way to ask again.
+    fn render_diff_failure(&self, message: String, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex_1()
+            .p(px(20.))
+            .child(
+                Banner::error(message).action(
+                    Button::new("diff-retry", "Retry")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.load_diff(cx))),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// The diff could not be read for a reason that is not "no changes".
+    fn render_diff_unavailable(&self, reason: String, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex_1()
+            .p(px(20.))
+            .child(
+                Banner::warning(reason).action(
+                    Button::new("diff-retry", "Retry")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.load_diff(cx))),
+                ),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_changes(&self, detail: &Detail, cx: &mut Context<Self>) -> AnyElement {
         let (diff, parsed) = match &detail.diff {
             DiffState::Idle | DiffState::Loading => {
                 return EmptyNote::new("Loading changes…".to_owned()).into_any_element()
             }
             DiffState::Failed(error) => {
-                return EmptyNote::new(format!("Could not load the diff: {error}"))
-                    .into_any_element()
+                return self.render_diff_failure(
+                    format!("Could not load the changes: {error}"),
+                    cx,
+                )
             }
             DiffState::Loaded { diff, parsed } => (diff.clone(), parsed.clone()),
         };
         if let Some(error) = diff.error.clone() {
-            return EmptyNote::new(error).into_any_element();
+            return self.render_diff_failure(format!("Could not load the changes: {error}"), cx);
         }
-        if diff.patch.trim().is_empty() {
-            return EmptyNote::new(
+        let unavailable = diff.unavailable();
+        if unavailable {
+            return self.render_diff_unavailable(
                 diff.note
                     .clone()
-                    .unwrap_or_else(|| "No changes on this branch yet.".to_owned()),
-            )
-            .into_any_element();
+                    .unwrap_or_else(|| "The changes are unavailable.".to_owned()),
+                cx,
+            );
         }
+
+        let files = Rc::new(diff_file_entries(&diff.numstat, &parsed));
+        if files.is_empty() {
+            let note = diff
+                .note
+                .clone()
+                .unwrap_or_else(|| "No changes on this branch.".to_owned());
+            return EmptyNote::new(note).into_any_element();
+        }
+
+        let selected = detail
+            .diff_file
+            .clone()
+            .filter(|path| files.iter().any(|file| &file.path == path))
+            .or_else(|| files.first().map(|file| file.path.clone()));
+        let selected_ix = selected
+            .as_ref()
+            .and_then(|path| files.iter().position(|file| &file.path == path));
+        let selected_has_patch = selected_ix.is_some_and(|ix| files[ix].has_patch);
 
         let summary = div()
             .flex_none()
@@ -547,10 +630,7 @@ impl EngineeringScreen {
             .border_color(color(theme().base.line_soft))
             .text_size(px(12.))
             .text_color(color(theme().base.dim))
-            .child(format!(
-                "{} files",
-                diff.files.max(parsed.files.len() as i64)
-            ))
+            .child(format!("{} files", diff.files.max(files.len() as i64)))
             .child(
                 div()
                     .text_color(color(theme().base.green))
@@ -571,7 +651,11 @@ impl EngineeringScreen {
             .when_some(diff.partial_note().map(str::to_owned), |el, note| {
                 el.child(div().text_color(color(theme().base.amber)).child(note))
             })
-            .when(detail.diff_stale, |el| {
+            .when_some(
+                diff.note.clone().filter(|_| !diff.truncated),
+                |el, note| el.child(div().text_color(color(theme().base.amber)).child(note)),
+            )
+            .when(detail.diff_loading, |el| {
                 el.child(
                     div()
                         .text_color(color(theme().base.amber))
@@ -579,16 +663,72 @@ impl EngineeringScreen {
                 )
             });
 
-        let lines = parsed.clone();
-        let list = uniform_list(
-            "diff",
-            parsed.lines.len(),
-            move |range: Range<usize>, _window, _cx| {
-                range.map(|ix| diff_row(&lines, ix)).collect::<Vec<_>>()
-            },
-        )
-        .track_scroll(self.diff_scroll.clone())
-        .flex_1();
+        let rows = files.clone();
+        let click_rows = files.clone();
+        let file_list = SelectableList::new("diff-files", files.len(), move |ix, _window, _cx| {
+            let file = &rows[ix];
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .pr(px(8.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_ellipsis()
+                        .text_size(px(12.))
+                        .child(file.path.clone()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(11.))
+                        .text_color(color(theme().base.green))
+                        .child(format!("+{}", file.additions)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(11.))
+                        .text_color(color(theme().base.red))
+                        .child(format!("−{}", file.deletions)),
+                )
+                .into_any_element()
+        })
+        .selected(selected_ix)
+        .row_height(px(30.))
+        .track_scroll(self.diff_files_scroll.clone())
+        .track_focus(&self.diff_files_focus)
+        .on_select(cx.listener(move |this, ix: &usize, _, cx| {
+            if let Some(file) = click_rows.get(*ix) {
+                this.set_diff_file(file.path.clone(), cx);
+            }
+        }));
+
+        let diff_pane = match selected.as_deref().and_then(|path| parsed.file_lines(path)) {
+            Some(range) if selected_has_patch => {
+                let lines = parsed.clone();
+                let start = range.start;
+                uniform_list(
+                    ("diff", selected_ix.unwrap_or(0)),
+                    range.len(),
+                    move |rows: Range<usize>, _window, _cx| {
+                        rows.map(|ix| diff_row(&lines, start + ix)).collect::<Vec<_>>()
+                    },
+                )
+                .track_scroll(self.diff_scroll.clone())
+                .flex_1()
+                .into_any_element()
+            }
+            _ => EmptyNote::new(
+                "No textual diff in this file (binary, or the forge left it out).".to_owned(),
+            )
+            .compact()
+            .into_any_element(),
+        };
 
         div()
             .flex_1()
@@ -596,7 +736,33 @@ impl EngineeringScreen {
             .flex()
             .flex_col()
             .child(summary)
-            .child(list)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(260.))
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .border_r_1()
+                            .border_color(color(theme().base.line_soft))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .px(px(12.))
+                                    .py(px(8.))
+                                    .text_size(px(11.))
+                                    .text_color(color(theme().base.faint))
+                                    .child(format!("{} FILES", files.len())),
+                            )
+                            .child(file_list),
+                    )
+                    .child(div().flex_1().min_w_0().flex().flex_col().child(diff_pane)),
+            )
             .into_any_element()
     }
 
@@ -1889,7 +2055,7 @@ impl EngineeringScreen {
             (Some(other), _) => other.into_any_element(),
             (None, Tab::Activity) => detail.chat.clone().into_any_element(),
             (None, Tab::Task) => self.render_task(detail, &ws, cx),
-            (None, Tab::Changes) => self.render_changes(detail),
+            (None, Tab::Changes) => self.render_changes(detail, cx),
             (None, Tab::Memory) => self.render_memory(detail),
             (None, Tab::Verify) => {
                 let project = self.app.project(&ws.project_id).cloned();

@@ -203,6 +203,15 @@ export interface RepoProvider {
   mergeChangeRequest(input: MergeChangeRequestInput): Promise<MergeChangeRequestResult>;
   /** What `head` adds to `base`, read from the forge so no clone is needed. Throws when either ref is missing there. */
   compare(remoteUrl: string, base: string, head: string): Promise<BranchComparison>;
+  /**
+   * What a change request changed, read from the forge by its number.
+   *
+   * A branch comparison cannot answer this after merge: the base already
+   * contains the head, and the forge may have deleted the branch. This is the
+   * change request's own diff, so the Changes panel still shows the work.
+   * Optional: a provider without it reports the comparison's failure instead.
+   */
+  changeRequestDiff?(remoteUrl: string, number: number): Promise<BranchComparison>;
 }
 
 /** `git@github.com:owner/name.git` and `https://host/owner/name` → `owner/name`. */

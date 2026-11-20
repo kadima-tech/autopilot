@@ -403,50 +403,100 @@ class GitHubProvider implements RepoProvider {
     const files = payload.files ?? [];
     const commits = payload.commits ?? [];
     const aheadBy = Number(payload.ahead_by ?? commits.length);
-    return {
+    return comparisonFromFiles(files, {
       aheadBy,
       behindBy: Number(payload.behind_by ?? 0),
-      files: files.map((file) => ({
-        path: String(file.filename ?? ""),
-        additions: Number(file.additions ?? 0),
-        deletions: Number(file.deletions ?? 0),
-        status: String(file.status ?? "modified"),
-      })),
       commits: commits
         .map((commit) => ({ sha: String(commit.sha ?? ""), subject: String(commit.commit?.message ?? "").split("\n")[0] ?? "" }))
         .reverse(),
-      patch: unifiedPatch(
-        files.map((file) => ({
-          path: String(file.filename ?? ""),
-          previousPath: file.previous_filename ?? null,
-          status: String(file.status ?? "modified"),
-          hunks: file.patch ?? "",
-        })),
-      ),
       // A text change without a patch means GitHub judged the diff too large to send.
       truncated: files.length >= COMPARE_FILE_LIMIT || files.some((file) => Number(file.changes ?? 0) > 0 && !file.patch),
       url: String(payload.html_url ?? `https://github.com/${slug}/compare/${refPath(base)}...${refPath(head)}`),
-    };
+    });
   }
+
+  /**
+   * A pull request's own files.
+   *
+   * GitHub's branch comparison is empty once the base contains the head, so a
+   * merged pull request needs this endpoint to keep showing its changes. It is
+   * paged to the same 300-file cap as a comparison.
+   */
+  async changeRequestDiff(remoteUrl: string, number: number): Promise<BranchComparison> {
+    const slug = parseRepoSlug(remoteUrl);
+    if (!slug) throw new Error(`Cannot parse the GitHub repository from "${remoteUrl}"`);
+    const identity = await this.identity();
+    if (!identity) throw new Error("GitHub is not authenticated");
+
+    const headers = {
+      authorization: `Bearer ${identity.token}`,
+      accept: "application/vnd.github+json",
+      "user-agent": "autopilot",
+    };
+    const files: GitHubFile[] = [];
+    for (let page = 1; files.length < COMPARE_FILE_LIMIT; page += 1) {
+      const res = await fetch(`${API}/repos/${slug}/pulls/${number}/files?per_page=100&page=${page}`, { headers });
+      const payload = (await res.json().catch(() => ({}))) as GitHubFile[] | { message?: string };
+      if (!res.ok) {
+        const message = Array.isArray(payload) ? `HTTP ${res.status}` : payload.message ?? `HTTP ${res.status}`;
+        throw new Error(`GitHub could not read pull request #${number}: ${message}`);
+      }
+      const batch = Array.isArray(payload) ? payload : [];
+      files.push(...batch);
+      if (batch.length < 100) break;
+    }
+    return comparisonFromFiles(files, {
+      aheadBy: 0,
+      commits: [],
+      truncated: files.length >= COMPARE_FILE_LIMIT || files.some((file) => Number(file.changes ?? 0) > 0 && !file.patch),
+      url: `https://github.com/${slug}/pull/${number}`,
+    });
+  }
+}
+
+/** The change a comparison's files describe, in the shape every diff route answers with. */
+function comparisonFromFiles(
+  files: GitHubFile[],
+  fields: { aheadBy: number; behindBy?: number; commits: BranchComparison["commits"]; truncated: boolean; url: string },
+): BranchComparison {
+  return {
+    ...fields,
+    files: files.map((file) => ({
+      path: String(file.filename ?? ""),
+      additions: Number(file.additions ?? 0),
+      deletions: Number(file.deletions ?? 0),
+      status: String(file.status ?? "modified"),
+    })),
+    patch: unifiedPatch(
+      files.map((file) => ({
+        path: String(file.filename ?? ""),
+        previousPath: file.previous_filename ?? null,
+        status: String(file.status ?? "modified"),
+        hunks: file.patch ?? "",
+      })),
+    ),
+  };
 }
 
 /** GitHub returns at most this many files for a comparison, and no way to page them. */
 const COMPARE_FILE_LIMIT = 300;
+
+interface GitHubFile {
+  filename?: string;
+  previous_filename?: string;
+  status?: string;
+  additions?: number;
+  deletions?: number;
+  changes?: number;
+  patch?: string;
+}
 
 interface GitHubComparison {
   ahead_by?: number;
   behind_by?: number;
   html_url?: string;
   commits?: Array<{ sha?: string; commit?: { message?: string } }>;
-  files?: Array<{
-    filename?: string;
-    previous_filename?: string;
-    status?: string;
-    additions?: number;
-    deletions?: number;
-    changes?: number;
-    patch?: string;
-  }>;
+  files?: GitHubFile[];
   message?: string;
 }
 

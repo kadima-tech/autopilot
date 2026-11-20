@@ -1063,6 +1063,10 @@ pub struct Diff {
     pub head: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub note: Option<String>,
+    /// `changed`, `empty` or `unavailable` from the control plane. Older
+    /// control planes send none, which the screen reads from the patch itself.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub state: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub error: Option<String>,
     /// The forge returned only part of the change; `note` says so and where the rest is.
@@ -1076,6 +1080,12 @@ impl Diff {
     /// What to say above a patch that is not the whole change.
     pub fn partial_note(&self) -> Option<&str> {
         self.note.as_deref().filter(|_| self.truncated)
+    }
+
+    /// The control plane could not read the change, so an empty patch is not
+    /// evidence that there are no changes.
+    pub fn unavailable(&self) -> bool {
+        self.state.as_deref() == Some("unavailable")
     }
 }
 
@@ -2359,6 +2369,20 @@ mod tests {
 
         let whole: Diff = serde_json::from_value(json!({ "patch": "", "note": "No changes yet." })).expect("diff");
         assert_eq!(whole.partial_note(), None);
+    }
+
+    #[test]
+    fn a_diff_distinguishes_empty_from_unavailable() {
+        let empty: Diff = serde_json::from_value(json!({ "patch": "", "state": "empty" })).expect("diff");
+        assert!(!empty.unavailable());
+        let unavailable: Diff = serde_json::from_value(json!({
+            "patch": "", "state": "unavailable", "note": "The branch is not available locally yet."
+        }))
+        .expect("diff");
+        assert!(unavailable.unavailable());
+        assert_eq!(unavailable.note.as_deref(), Some("The branch is not available locally yet."));
+        let legacy: Diff = serde_json::from_value(json!({ "patch": "" })).expect("diff");
+        assert!(!legacy.unavailable(), "an older control plane is not called unavailable");
     }
 
     #[test]
