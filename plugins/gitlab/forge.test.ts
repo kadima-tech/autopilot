@@ -95,6 +95,24 @@ test("GitLab compares a branch with its base, counting lines from the hunks it r
   });
 });
 
+test("a merged GitLab merge request still lists its own diff", async (t) => {
+  const asked = fakeGitLab(t, {
+    body: [
+      { old_path: "src/a.ts", new_path: "src/a.ts", diff: "@@ -1 +1,2 @@\n-a\n+b\n+c\n" },
+      { old_path: "logo.png", new_path: "logo.png", new_file: true, diff: "" },
+    ],
+  });
+  const comparison = await gitlab.changeRequestDiff("https://gitlab.com/acme/app.git", 7);
+  assert.deepEqual(asked, ["https://gitlab.com/api/v4/projects/acme%2Fapp/merge_requests/7/diffs?per_page=100&page=1"]);
+  assert.equal(comparison.aheadBy, 0);
+  assert.deepEqual(comparison.files, [
+    { path: "src/a.ts", additions: 2, deletions: 1, status: "modified" },
+    { path: "logo.png", additions: 0, deletions: 0, status: "added" },
+  ]);
+  assert.match(comparison.patch, /\+b/);
+  assert.equal(comparison.url, "https://gitlab.com/acme/app/-/merge_requests/7");
+});
+
 test("a GitLab comparison that timed out or left a diff out is marked partial", async (t) => {
   fakeGitLab(t, { body: { commits: [{ id: "aaa", title: "Big" }], diffs: [{ old_path: "huge.json", new_path: "huge.json", diff: "", too_large: true }] } });
   const tooLarge = await gitlab.compare("https://gitlab.com/acme/app.git", "main", "ws/huge");

@@ -3,7 +3,8 @@
 //! These mirror the former workbench wording (WorkstreamList, DetailPane,
 //! DiffView) so a screen reads the same as the implementation it replaced.
 
-use crate::api::Workstream;
+use crate::api::{NumStat, Workstream};
+use std::ops::Range;
 
 mod credentials;
 mod machines;
@@ -435,6 +436,92 @@ pub fn parse_patch(patch: &str) -> ParsedDiff {
     parsed
 }
 
+impl ParsedDiff {
+    /// The rows of one file: its header through the line before the next file.
+    /// None when the patch carries no hunks for it (a binary or left-out file).
+    pub fn file_lines(&self, path: &str) -> Option<Range<usize>> {
+        let index = self.files.iter().position(|file| file.path == path)?;
+        let start = self.files[index].first_line;
+        let end = self.files.get(index + 1).map(|file| file.first_line).unwrap_or(self.lines.len());
+        Some(start..end)
+    }
+}
+
+/// One file in the Changes tab's list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffFileEntry {
+    pub path: String,
+    pub additions: i64,
+    pub deletions: i64,
+    /// The patch carries rows for this file, so it can be shown; a binary or
+    /// left-out file is still listed but has no textual diff.
+    pub has_patch: bool,
+}
+
+/// The files to list. `numstat` includes binary files the patch has no hunks
+/// for, so it is preferred; a response without it falls back to the patch's
+/// own headers.
+pub fn diff_file_entries(numstat: &[NumStat], parsed: &ParsedDiff) -> Vec<DiffFileEntry> {
+    // A file header alone is not a textual diff: binary and rename-only files
+    // have one, and the forge may have left every hunk out.
+    let has_patch = |path: &str| {
+        parsed
+            .file_lines(path)
+            .is_some_and(|range| parsed.lines[range].iter().any(|line| line.kind == DiffLineKind::Hunk))
+    };
+    if numstat.is_empty() {
+        return parsed
+            .files
+            .iter()
+            .map(|file| DiffFileEntry {
+                path: file.path.clone(),
+                additions: i64::from(file.additions),
+                deletions: i64::from(file.deletions),
+                has_patch: has_patch(&file.path),
+            })
+            .collect();
+    }
+    let mut entries: Vec<DiffFileEntry> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for file in numstat {
+        // `git --numstat` spells a rename `old => new`; the patch header and
+        // the per-file rows already name the new path, so the parse below is
+        // the entry to keep.
+        if file.path.contains(" => ") {
+            continue;
+        }
+        seen.insert(file.path.clone());
+        entries.push(DiffFileEntry {
+            path: file.path.clone(),
+            additions: file.additions,
+            deletions: file.deletions,
+            has_patch: has_patch(&file.path),
+        });
+    }
+    // Files the patch names but the numstat does not (a parser-only response,
+    // or a rename) still get a row and their parsed counts.
+    for file in &parsed.files {
+        if seen.insert(file.path.clone()) {
+            entries.push(DiffFileEntry {
+                path: file.path.clone(),
+                additions: i64::from(file.additions),
+                deletions: i64::from(file.deletions),
+                has_patch: has_patch(&file.path),
+            });
+        }
+    }
+    entries
+}
+
+/// The file to show after a refresh: the one that was open while it still
+/// exists, otherwise the first. A refresh never moves the reader elsewhere.
+pub fn keep_diff_file(current: Option<&str>, files: &[DiffFileEntry]) -> Option<String> {
+    current
+        .and_then(|path| files.iter().find(|file| file.path == path))
+        .or_else(|| files.first())
+        .map(|file| file.path.clone())
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -566,6 +653,54 @@ mod tests {
         assert_eq!(parsed.lines[4].new, Some(11));
         assert_eq!(parsed.lines[6].new, Some(13));
         assert_eq!(parsed.files[1].first_line, 8);
+        assert_eq!(parsed.file_lines("src/a.rs"), Some(0..8));
+        assert_eq!(parsed.file_lines("b.bin"), Some(8..10));
+        assert_eq!(parsed.file_lines("missing"), None);
+    }
+
+    #[test]
+    fn diff_files_keep_binary_files_and_the_open_file() {
+        let parsed = parse_patch(
+            "diff --git a/src/a.rs b/src/a.rs\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ\n",
+        );
+        let numstat = vec![
+            NumStat { path: "src/a.rs".to_owned(), additions: 1, deletions: 1 },
+            NumStat { path: "logo.png".to_owned(), additions: 0, deletions: 0 },
+        ];
+        let files = diff_file_entries(&numstat, &parsed);
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].path, "src/a.rs");
+        assert!(files[0].has_patch);
+        assert_eq!(files[1].path, "logo.png");
+        assert!(!files[1].has_patch, "a binary file is listed without a patch");
+        assert_eq!(keep_diff_file(Some("logo.png"), &files).as_deref(), Some("logo.png"));
+        assert_eq!(keep_diff_file(Some("gone.rs"), &files).as_deref(), Some("src/a.rs"));
+        assert_eq!(keep_diff_file(None, &files).as_deref(), Some("src/a.rs"));
+    }
+
+    #[test]
+    fn a_renamed_file_is_listed_once_under_its_new_path() {
+        let parsed = parse_patch(
+            "diff --git a/old.rs b/new.rs\nsimilarity index 100%\nrename from old.rs\nrename to new.rs\n",
+        );
+        let numstat = vec![NumStat {
+            path: "old.rs => new.rs".to_owned(),
+            additions: 0,
+            deletions: 0,
+        }];
+        let files = diff_file_entries(&numstat, &parsed);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "new.rs");
+        assert!(!files[0].has_patch, "a pure rename has no textual diff");
+    }
+
+    #[test]
+    fn a_patch_without_numstat_still_lists_its_files() {
+        let parsed = parse_patch("diff --git a/one b/one\n@@ -1 +1 @@\n-a\n+b\n");
+        let files = diff_file_entries(&[], &parsed);
+        assert_eq!(files.len(), 1);
+        assert_eq!((files[0].additions, files[0].deletions), (1, 1));
+        assert!(files[0].has_patch);
     }
 }
 

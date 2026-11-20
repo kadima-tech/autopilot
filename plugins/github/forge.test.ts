@@ -98,6 +98,25 @@ test("a GitHub file too large to carry its patch makes the comparison partial", 
   assert.deepEqual(comparison.files, [{ path: "huge.json", additions: 9000, deletions: 0, status: "modified" }]);
 });
 
+test("a merged GitHub pull request still lists its own files", async (t) => {
+  const asked = fakeGitHub(t, {
+    body: [
+      { filename: "src/a.ts", status: "modified", additions: 2, deletions: 1, changes: 3, patch: "@@ -1 +1,2 @@\n-a\n+b\n+c" },
+      { filename: "logo.png", status: "added", additions: 0, deletions: 0, changes: 0 },
+    ],
+  });
+  const comparison = await github.changeRequestDiff(REMOTE, 7);
+  assert.deepEqual(asked, ["https://api.github.com/repos/acme/app/pulls/7/files?per_page=100&page=1"]);
+  assert.equal(comparison.aheadBy, 0);
+  assert.deepEqual(comparison.files, [
+    { path: "src/a.ts", additions: 2, deletions: 1, status: "modified" },
+    { path: "logo.png", additions: 0, deletions: 0, status: "added" },
+  ]);
+  assert.match(comparison.patch, /\+b/);
+  assert.equal(comparison.truncated, false);
+  assert.equal(comparison.url, "https://github.com/acme/app/pull/7");
+});
+
 test("a branch GitHub does not have is an error that names both refs", async (t) => {
   fakeGitHub(t, { status: 404, body: { message: "Not Found" } });
   await assert.rejects(github.compare(REMOTE, "main", "ws/missing"), /GitHub could not compare main with ws\/missing: Not Found/);

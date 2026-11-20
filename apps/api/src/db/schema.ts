@@ -603,6 +603,9 @@ create table if not exists workstreams (
   repo_ready   boolean not null default true,
   workspace_mode text,
   head_sha     text,
+  -- The base commit the branch left from. Kept because a fast-forward merge
+  -- makes the current base contain the branch, so base..branch is empty.
+  branch_base_sha text,
   stats        jsonb not null default '{}'::jsonb,
   archived     boolean not null default false,
   created_at   timestamptz not null default now(),
@@ -1571,6 +1574,10 @@ export const MIGRATIONS: string[] = [
   // plane keeps only head_sha) or 'mirror'. Null until a runtime first claims it.
   `alter table workstreams add column if not exists workspace_mode text`,
   `alter table workstreams add column if not exists head_sha text`,
+  // The base commit the branch was created from. A merge moves the base onto
+  // the branch, after which the fork point cannot be recovered from the refs;
+  // the Changes panel needs it to keep showing the work that was merged.
+  `alter table workstreams add column if not exists branch_base_sha text`,
   // The runtime whose checkout alone holds commits of this workstream that
   // did not reach the remote, and their head. Its runs go only to that runtime.
   `alter table workstreams add column if not exists unpushed_runtime_id text`,

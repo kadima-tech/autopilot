@@ -123,6 +123,8 @@ function fakeForge() {
   const refusals: Array<{ projectId: string; remoteUrl: string }> = [];
   const state = {
     comparison: COMPARISON as BranchComparison | Error,
+    /** What a pull request's own files answer; a comparison cannot after merge. */
+    changeDiff: COMPARISON as BranchComparison | Error,
     credential: true,
     token: "tok-123",
     change: {
@@ -164,6 +166,11 @@ function fakeForge() {
       calls.push(`compare ${base}...${head}`);
       if (state.comparison instanceof Error) throw state.comparison;
       return state.comparison;
+    },
+    changeRequestDiff: async (_remoteUrl: string, number: number) => {
+      calls.push(`change ${number}`);
+      if (state.changeDiff instanceof Error) throw state.changeDiff;
+      return state.changeDiff;
     },
     createChangeRequest: async (input: { head: string; base: string }) => {
       calls.push(`open ${input.head} -> ${input.base}`);
@@ -491,6 +498,7 @@ test("the diff routes answer a forge workspace from the forge's comparison, and 
     base: "main",
     head: created.branch,
     compareUrl: COMPARISON.url,
+    state: "changed",
   });
   const ofRun = await get(`/api/runs/run_2/diff`);
   assert.equal(ofRun.base, BASE);
@@ -500,18 +508,63 @@ test("the diff routes answer a forge workspace from the forge's comparison, and 
   const partial = await get(`/api/workstreams/${created.workstreamId}/diff`);
   assert.equal(partial.truncated, true);
   assert.equal(partial.note, `Fake forge returned only part of this change (2 files). See all of it at ${COMPARISON.url}`);
-  assert.deepEqual(comparisonDiff("Fake forge", { ...COMPARISON, truncated: true }, "main", created.branch), partial);
+  assert.deepEqual(
+    { ...comparisonDiff("Fake forge", { ...COMPARISON, truncated: true }, "main", created.branch), state: "changed" },
+    partial,
+  );
 
   f.forge.state.comparison = new Error("Fake forge could not compare main with ws: Not Found");
+  f.forge.state.changeDiff = new Error("Fake forge could not read pull request #7");
   const missing = await get(`/api/workstreams/${created.workstreamId}/diff`);
   assert.equal(missing.patch, "");
+  assert.equal(missing.state, "unavailable");
   assert.match(missing.note, /Could not read the changes from Fake forge: .*Not Found/);
+  assert.match(missing.note, /could not read pull request #7/);
 
   const terminal = await app.inject({ method: "POST", url: `/api/workstreams/${created.workstreamId}/terminals`, payload: {} });
   assert.equal(terminal.statusCode, 400);
   assert.equal(terminal.json().error, forgeTerminalMessage("Studio"));
   assert.match(forgeTerminalMessage("Studio"), /lives on Studio, the computer that last ran it/);
   assert.deepEqual(f.used, []);
+});
+
+test("a merged forge workstream shows its pull request's diff when the branch comparison is empty or gone", async (t) => {
+  const f = await fixture(t);
+  const created = await f.create();
+  await f.complete((await f.claim())!, { headSha: HEAD_1, diffStat: { files: 2, additions: 10, deletions: 1 } });
+
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+  const stub = {} as any;
+  registerRoutes(app, {
+    db: f.db,
+    store: stub,
+    commands: f.commands,
+    repos: f.repos,
+    updates: stub,
+    changes: stub,
+    terminals: stub,
+    noteCaptures: stub,
+    hub: stub,
+  });
+  const get = async () => (await app.inject({ method: "GET", url: `/api/workstreams/${created.workstreamId}/diff` })).json();
+
+  // The base now contains the branch: comparing main with the branch is empty,
+  // but the pull request still holds the change that was reviewed.
+  f.forge.calls.length = 0;
+  f.forge.state.comparison = { ...COMPARISON, aheadBy: 0, files: [], commits: [], patch: "" };
+  const merged = await get();
+  assert.equal(merged.patch, COMPARISON.patch);
+  assert.equal(merged.state, "changed");
+  assert.deepEqual(f.forge.calls, [`compare main...${created.branch}`, "change 7"]);
+
+  // GitHub deletes the head branch after merge, so the comparison itself fails.
+  f.forge.calls.length = 0;
+  f.forge.state.comparison = new ForgeRefNotFoundError("Not Found");
+  const gone = await get();
+  assert.equal(gone.patch, COMPARISON.patch);
+  assert.equal(gone.state, "changed");
+  assert.deepEqual(f.forge.calls, [`compare main...${created.branch}`, "change 7"]);
 });
 
 const UNPUSHED = "9".repeat(40);
