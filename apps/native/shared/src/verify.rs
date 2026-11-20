@@ -4,6 +4,7 @@
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use std::collections::HashSet;
 
 /// One operation, as `workstream.verify` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +178,40 @@ impl StepsReply {
     }
 }
 
+/// Which workstreams show their steps panel. Work opens it by itself once each
+/// time it reaches review or the merge queue; leaving those states lets the
+/// next arrival open it again. Opening only shows the panel: nothing runs.
+#[derive(Debug, Clone, Default)]
+pub struct StepsPanels {
+    open: HashSet<String>,
+    /// Work whose panel already opened during its current stay in review.
+    opened: HashSet<String>,
+}
+
+impl StepsPanels {
+    /// Note a workstream's status. True when this opened its panel.
+    pub fn observe(&mut self, id: &str, status: &str) -> bool {
+        if !crate::present::awaiting_review(status) {
+            self.opened.remove(id);
+            return false;
+        }
+        if !self.opened.insert(id.to_owned()) {
+            return false;
+        }
+        self.open.insert(id.to_owned());
+        true
+    }
+
+    pub fn is_open(&self, id: &str) -> bool {
+        self.open.contains(id)
+    }
+
+    /// The user closed it; it stays closed until the work reaches review again.
+    pub fn close(&mut self, id: &str) {
+        self.open.remove(id);
+    }
+}
+
 /// A local attempt at one step.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -271,6 +306,30 @@ mod tests {
 
     fn config(value: Value) -> Map<String, Value> {
         value.as_object().cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn the_steps_panel_opens_once_on_review_and_the_merge_queue() {
+        let mut panels = StepsPanels::default();
+        assert!(!panels.observe("a", "running"));
+        assert!(!panels.is_open("a"));
+        assert!(panels.observe("a", "ready_for_review"));
+        assert!(panels.is_open("a") && !panels.is_open("b"));
+        // Once: later updates in review, or moving on to the merge queue, do not reopen it.
+        panels.close("a");
+        assert!(!panels.observe("a", "ready_for_review"));
+        assert!(!panels.observe("a", "ready_to_merge"));
+        assert!(!panels.is_open("a"));
+        // Back to work and into review again opens it again.
+        assert!(!panels.observe("a", "running"));
+        assert!(panels.observe("a", "ready_to_merge"));
+        assert!(panels.is_open("a"));
+        // Leaving review does not close a panel the user left open.
+        panels.observe("a", "done");
+        assert!(panels.is_open("a"));
+        for status in ["running", "done", "cancelled", "failed", "queued"] {
+            assert!(!panels.observe("c", status), "{status}");
+        }
     }
 
     #[test]

@@ -25,6 +25,7 @@ use autopilot_shared::api::{ApiClient, Workstream};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::layout::contribution_ref;
 use autopilot_shared::present;
+use autopilot_shared::verify::StepsPanels;
 use autopilot_shared::view_state::EngineeringState;
 use autopilot_ui::markdown::LinkHandler;
 use detail::Detail;
@@ -124,9 +125,10 @@ pub struct EngineeringScreen {
     /// The repository's live CI: the header's entry point and its dialog.
     ci: Entity<CiPanel>,
     _ci: Subscription,
-    /// The command inspector beside Activity, opened by the header's Verify.
+    /// The run, build and test steps beside Activity. It opens by itself
+    /// when work reaches review or the merge queue.
     inspector: Entity<VerifyInspector>,
-    inspector_open: bool,
+    panels: StepsPanels,
     _inspector: Subscription,
     _workspace: Subscription,
 }
@@ -153,7 +155,7 @@ impl EngineeringScreen {
         let inspector = cx.new(|_| VerifyInspector::new(context.client.clone()));
         let closed = cx.subscribe(&inspector, |this, _, event: &VerifyInspectorEvent, cx| {
             match event {
-                VerifyInspectorEvent::Close => this.set_inspector(false, cx),
+                VerifyInspectorEvent::Close => this.close_inspector(cx),
             }
         });
         let mut screen = Self {
@@ -162,7 +164,7 @@ impl EngineeringScreen {
             ci,
             _ci: ci_events,
             inspector,
-            inspector_open: false,
+            panels: StepsPanels::default(),
             _inspector: closed,
             client: context.client,
             links: context.links,

@@ -64,6 +64,7 @@ impl EngineeringScreen {
             self.forward_workstream(ws);
         }
         self.restore_selection(cx);
+        self.observe_panels(cx);
     }
 
     pub(super) fn restore_selection(&mut self, cx: &mut Context<Self>) {
@@ -96,6 +97,7 @@ impl EngineeringScreen {
         }
         let review_changed =
             workstreams::upsert(&mut self.workstreams, workstream, self.selected.as_deref());
+        self.observe_panels(cx);
         if selected && review_changed {
             self.load_change(cx);
         }

@@ -303,15 +303,23 @@ impl EngineeringScreen {
         cx.notify();
     }
 
-    /// Open or close the command inspector. Opening it shows Activity beside it
-    /// and reads the work's steps again, since the run may have changed them.
-    pub(super) fn set_inspector(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.inspector_open = open;
-        if open {
-            self.set_tab(Tab::Activity, cx);
-            if let Some(id) = self.selected.clone() {
-                self.inspector.update(cx, |inspector, cx| inspector.show(&id, true, cx));
-            }
+    /// Note each workstream's status: work that reaches review or the merge
+    /// queue opens its steps panel once. The selection, tab and focus stay as
+    /// they are, and opening only reads the steps; running one stays a click.
+    pub(super) fn observe_panels(&mut self, cx: &mut Context<Self>) {
+        let mut opened = false;
+        for ws in &self.workstreams {
+            let now = self.panels.observe(&ws.id, &ws.status);
+            opened |= now && self.selected.as_deref() == Some(ws.id.as_str());
+        }
+        if let (true, Some(id)) = (opened, self.selected.clone()) {
+            self.inspector.update(cx, |inspector, cx| inspector.show(&id, true, cx));
+        }
+    }
+
+    pub(super) fn close_inspector(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected.as_deref() {
+            self.panels.close(id);
         }
         cx.notify();
     }
@@ -515,13 +523,6 @@ impl EngineeringScreen {
                     })),
             )
             .child(self.ci.update(cx, |ci, cx| ci.entry(cx)))
-            .child(
-                Button::new("verify-open", "Verify")
-                    .when(self.inspector_open, |button| button.accent())
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.set_inspector(!this.inspector_open, cx)
-                    })),
-            )
             .children(self.render_fork_button(ws, cx))
     }
 
@@ -2066,7 +2067,9 @@ impl EngineeringScreen {
                     .into_any_element()
             }
         };
-        let beside = self.inspector_open && self.current_tab() == Tab::Activity && self.others.element().is_none();
+        let beside = self.panels.is_open(&ws.id)
+            && self.current_tab() == Tab::Activity
+            && self.others.element().is_none();
         let body = if beside {
             self.inspector
                 .update(cx, |inspector, cx| inspector.show(&ws.id, false, cx));
@@ -2074,7 +2077,7 @@ impl EngineeringScreen {
                 .flex_1()
                 .min_h_0()
                 .flex()
-                .child(div().flex_1().min_w_0().flex().flex_col().child(body))
+                .child(div().flex_1().min_w(px(300.)).flex().flex_col().child(body))
                 .child(self.inspector.clone())
                 .into_any_element()
         } else {

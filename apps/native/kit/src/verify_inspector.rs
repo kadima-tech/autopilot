@@ -420,8 +420,10 @@ impl Render for VerifyInspector {
             });
         div()
             .id("verify-inspector")
-            .flex_none()
+            // Shrinks before the work beside it does, down to a readable width.
+            .flex_shrink()
             .w(px(400.))
+            .min_w(px(280.))
             .h_full()
             .overflow_y_scroll()
             .flex()
