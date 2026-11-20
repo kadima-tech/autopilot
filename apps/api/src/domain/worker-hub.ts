@@ -152,6 +152,30 @@ function advertisedTransports(capabilities: Record<string, unknown> | null | und
 }
 
 const HEARTBEAT_MS = 5000;
+/** How long a connected worker has to answer a ping before a newcomer under its runtime id may replace it. */
+const DUPLICATE_PING_MS = 3000;
+/** Close code for a second worker process under a runtime id that is connected; the worker backs off on it. */
+export const DUPLICATE_RUNTIME_CLOSE = 4009;
+
+/** Whether the socket is open and answers a ping within `ms`. */
+function socketAnswers(ws: WebSocket, ms: number): Promise<boolean> {
+  if (ws.readyState !== WebSocket.OPEN) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const done = (answered: boolean) => {
+      clearTimeout(timer);
+      ws.off("pong", onPong);
+      resolve(answered);
+    };
+    const onPong = () => done(true);
+    const timer = setTimeout(() => done(false), ms);
+    ws.on("pong", onPong);
+    try {
+      ws.ping();
+    } catch {
+      done(false);
+    }
+  });
+}
 /** How many archived workstreams a connecting `git` runtime is told to release. */
 const ARCHIVED_RELEASE_LIMIT = 500;
 /** The installer itself is capped at 15 minutes; leave room for transfer + cleanup. */
@@ -543,6 +567,30 @@ export class WorkerHub {
             if (identity.state === "pending" || identity.keyChanged) console.warn(identity.log);
             else console.log(identity.log);
           }
+          // One runtime id is one worker process. A second process under the
+          // same id (an agent that started a dev worker with the worker's own
+          // environment, a copied config) would otherwise take over the id on
+          // every hello and interrupt the first one's runs as a "restart". A
+          // restarted process is told apart by its old socket: that one is
+          // closed, or no longer answers a ping.
+          const rival = this.sockets.get(msg.runtimeId);
+          const incoming = typeof msg.incarnation === "string" ? msg.incarnation.trim().slice(0, 64) : "";
+          if (
+            rival &&
+            rival.ws !== ws &&
+            rival.incarnation &&
+            incoming &&
+            rival.incarnation !== incoming &&
+            (await socketAnswers(rival.ws, DUPLICATE_PING_MS))
+          ) {
+            console.warn(`[api] refused a second worker process for runtime ${msg.runtimeId}; another process holds it`);
+            this.send(ws, {
+              type: "error",
+              message: `runtime ${msg.runtimeId} is already connected from another worker process; give this one its own RUNTIME_ID`,
+            });
+            ws.close(DUPLICATE_RUNTIME_CLOSE, "runtime already connected");
+            return;
+          }
           runtimeId = msg.runtimeId;
           // A runtime restart loses its in-process catalog cache. Keep the
           // last known good list in the control plane instead of replacing it
@@ -725,7 +773,8 @@ export class WorkerHub {
     });
 
     ws.on("close", async () => {
-      if (!runtimeId) return;
+      // A socket that a newer one of the same runtime replaced owns nothing.
+      if (!runtimeId || this.sockets.get(runtimeId)?.ws !== ws) return;
       this.sockets.delete(runtimeId);
       for (const [requestId, pending] of [...this.runtimeRequests]) {
         if (pending.runtimeId !== runtimeId) continue;
