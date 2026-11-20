@@ -228,28 +228,79 @@ class GitLabProvider implements RepoProvider {
 
     const diffs = payload.diffs ?? [];
     const commits = payload.commits ?? [];
-    const status = (diff: GitLabDiff) =>
-      diff.new_file ? "added" : diff.deleted_file ? "removed" : diff.renamed_file ? "renamed" : "modified";
-    return {
+    return comparisonFromDiffs(diffs, {
       aheadBy: commits.length,
-      files: diffs.map((diff) => ({
-        path: String(diff.new_path ?? diff.old_path ?? ""),
-        ...changedLines(diff.diff ?? ""),
-        status: status(diff),
-      })),
       commits: commits.map((commit) => ({ sha: String(commit.id ?? ""), subject: String(commit.title ?? "") })).reverse(),
-      patch: unifiedPatch(
-        diffs.map((diff) => ({
-          path: String(diff.new_path ?? diff.old_path ?? ""),
-          previousPath: diff.old_path ?? null,
-          status: status(diff),
-          hunks: diff.diff ?? "",
-        })),
-      ),
       truncated: Boolean(payload.compare_timeout) || diffs.some((diff) => diff.too_large || diff.collapsed),
       url: String(payload.web_url ?? `${this.baseUrl}/${slug}/-/compare/${refPath(base)}...${refPath(head)}`),
-    };
+    });
   }
+
+  /**
+   * A merge request's own diff.
+   *
+   * GitLab's comparison is empty once the target contains the source, and it
+   * refuses a source branch the merge deleted; the merge request keeps its
+   * changes. Paged to the same 300-file cap as a comparison.
+   */
+  async changeRequestDiff(remoteUrl: string, number: number): Promise<BranchComparison> {
+    const slug = parseRepoSlug(remoteUrl);
+    if (!slug) throw new Error(`Cannot parse the GitLab project from "${remoteUrl}"`);
+    const token = await this.token();
+    if (!token) throw new Error("GitLab is not authenticated");
+
+    const diffs: GitLabDiff[] = [];
+    for (let page = 1; diffs.length < COMPARE_FILE_LIMIT; page += 1) {
+      const res = await fetch(
+        `${this.baseUrl}/api/v4/projects/${encodeURIComponent(slug)}/merge_requests/${number}/diffs?per_page=100&page=${page}`,
+        { headers: { "private-token": token } },
+      );
+      const payload = (await res.json().catch(() => ({}))) as GitLabDiff[] | { message?: string; error?: string };
+      if (!res.ok) {
+        const message = Array.isArray(payload) ? `HTTP ${res.status}` : payload.message ?? payload.error ?? `HTTP ${res.status}`;
+        throw new Error(`GitLab could not read merge request !${number}: ${message}`);
+      }
+      const batch = Array.isArray(payload) ? payload : [];
+      diffs.push(...batch);
+      if (batch.length < 100) break;
+    }
+    return comparisonFromDiffs(diffs, {
+      aheadBy: 0,
+      commits: [],
+      truncated: diffs.length >= COMPARE_FILE_LIMIT || diffs.some((diff) => diff.too_large || diff.collapsed),
+      url: `${this.baseUrl}/${slug}/-/merge_requests/${number}`,
+    });
+  }
+}
+
+/** GitLab returns at most this many files for a comparison and pages the rest. */
+const COMPARE_FILE_LIMIT = 300;
+
+/** A GitLab diff's change, in the shape every diff route answers with. */
+function comparisonFromDiffs(
+  diffs: GitLabDiff[],
+  fields: { aheadBy: number; commits: BranchComparison["commits"]; truncated: boolean; url: string },
+): BranchComparison {
+  return {
+    ...fields,
+    files: diffs.map((diff) => ({
+      path: String(diff.new_path ?? diff.old_path ?? ""),
+      ...changedLines(diff.diff ?? ""),
+      status: gitlabDiffStatus(diff),
+    })),
+    patch: unifiedPatch(
+      diffs.map((diff) => ({
+        path: String(diff.new_path ?? diff.old_path ?? ""),
+        previousPath: diff.old_path ?? null,
+        status: gitlabDiffStatus(diff),
+        hunks: diff.diff ?? "",
+      })),
+    ),
+  };
+}
+
+function gitlabDiffStatus(diff: GitLabDiff): string {
+  return diff.new_file ? "added" : diff.deleted_file ? "removed" : diff.renamed_file ? "renamed" : "modified";
 }
 
 interface GitLabDiff {

@@ -154,10 +154,30 @@ pub fn harness_exit(result: &HarnessRunResult, harness: &str, last_error: &str) 
     HarnessExit { message: format!("{harness} exited with {}: {detail}", result.code), detail }.into()
 }
 
-/// The harness child's credential environment: one entry, never merged into
+/// The harness child's credential environment, never merged into
 /// the worker's own environment.
-pub fn credential_env(ctx: &AdapterContext) -> Env {
-    ctx.credential.as_ref().map(|credential| Env::from([(credential.env_var.clone(), credential.value.clone())])).unwrap_or_default()
+///
+/// The account's vault credential when the run has one. Otherwise a key set
+/// on the worker itself passes, but only under the variables `harness`'s
+/// definition declares for its credentials, and only to that harness: the
+/// base environment carries no credentials (see `env::process_env`).
+pub fn credential_env(ctx: &AdapterContext, harness: &str) -> Env {
+    match ctx.credential.as_ref() {
+        Some(credential) => Env::from([(credential.env_var.clone(), credential.value.clone())]),
+        None => ambient_credential_env(harness),
+    }
+}
+
+/// The worker's own values for the credential variables `harness` declares.
+pub fn ambient_credential_env(harness: &str) -> Env {
+    let Some(definition) = autopilot_contracts::harnesses::harness_definition(harness) else { return Env::new() };
+    definition
+        .credentials
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|method| method.env_var)
+        .filter_map(|name| crate::env::raw_var(&name).map(|value| (name, value)))
+        .collect()
 }
 
 /// Whether this run's account comes from the vault rather than the machine.

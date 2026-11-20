@@ -302,6 +302,18 @@ export class RepoManager {
   }
 
   /**
+   * The best common ancestor of two commits, or null when they share none.
+   *
+   * A branch's work is what it added since this point; diffing from the base
+   * tip instead would also show the base's later commits, in reverse.
+   */
+  async mergeBase(repoPath: string, left: string, right: string): Promise<string | null> {
+    return git(["-C", repoPath, "merge-base", left, right])
+      .then((out) => out.split("\n")[0]?.trim() || null)
+      .catch(() => null);
+  }
+
+  /**
    * Point `branch` at `baseRef` without a checkout; an existing branch is kept.
    * The worktree is added when a run is leased (`resetTo`).
    */

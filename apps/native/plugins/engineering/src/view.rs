@@ -107,6 +107,10 @@ pub struct EngineeringScreen {
     /// The window's focus, taken back after a row click or a closed dialog.
     focus: FocusHandle,
     diff_scroll: UniformListScrollHandle,
+    /// The Changes tab's file list: its scroll and keyboard focus survive
+    /// refreshes, like the diff's own scroll.
+    diff_files_scroll: UniformListScrollHandle,
+    diff_files_focus: FocusHandle,
     /// The Run tab's images open here, over the whole view.
     viewer: Option<(Vec<AttachmentRef>, usize)>,
     viewer_focus: FocusHandle,
@@ -180,6 +184,8 @@ impl EngineeringScreen {
                 .unwrap_or(Tab::Activity),
             focus: context.focus,
             diff_scroll: UniformListScrollHandle::new(),
+            diff_files_scroll: UniformListScrollHandle::new(),
+            diff_files_focus: cx.focus_handle(),
             viewer: None,
             viewer_focus: cx.focus_handle(),
             focus_viewer: false,

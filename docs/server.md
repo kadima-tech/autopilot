@@ -85,6 +85,15 @@ to compare behaviour.
    callers move too. Say so in the Rust module's header, as
    `domain/routing.rs` does for `resolvePolicyRoute`.
 
+State that lives only in the TypeScript API's memory is published for the
+server rather than worked out twice. The plugin runtime writes what the
+plugins in effect provide to `plugin_runtime` after every reload (so far the
+keys of their tools, which decide a tool's `executable`), and the server reads
+it (`plugins::plugin_tools_in_effect`). The same record can carry trackers,
+forges and plugin status when the routes that need them move. Tables a route
+needs, such as the core tool handlers and the secret names a tool may
+reference, move into the contracts instead, where both languages read one copy.
+
 A write the TypeScript side broadcasts on its event bus (`store.bus` →
 `/api/stream`) cannot move until the stream does. The groups below are ordered
 so that this comes late.
@@ -96,7 +105,10 @@ so that this comes late.
 | Health, auth session/login/logout | Rust |
 | Routing (`/api/routing/*`, 11 routes) | Rust, held by the parity test |
 | Built-in harness plugins in effect (registry) | Rust (`src/plugins.rs`), read from the same `plugins/*/definition.json` as the worker |
-| Tools, memory, MCP, supervisor, settings | Next: no event-bus writes |
+| Tools (`/api/tools*`, 8 routes) | Rust, held by the parity test |
+| MCP settings (`GET /api/mcp`, clients, grants, calls; 8 routes) | Rust, held by the parity test. `POST /api/mcp`, the protocol, is still TypeScript: it writes notes and broadcasts |
+| Memory reads, settings | Next: no event-bus writes |
+| Supervisor, memory writes from runs | With the chat engine |
 | Workspace and plugins, projects and snapshot views | Needs the forge and tracker registries, so the GitHub, GitLab and Linear plugins move with them |
 | Event store, `/api/stream`, commands, worker hub, chat, planning, design | Last: everything else depends on them |
 

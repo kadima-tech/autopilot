@@ -167,6 +167,7 @@ import {
   projectTaskDesignBlockMessage,
   projectWorkerLoad,
 } from "./project-task-start";
+import { planningSettingsFrom, storedTaskWorker, taskWorkerRequest } from "./task-worker";
 import {
   deleteProjectIntegration,
   loadProjectIntegrationView,
@@ -628,6 +629,8 @@ export class CommandService {
         }
         case "projectTask.decideDiscovery":
           return await this.decideProjectTaskDiscovery(input.payload, actorId);
+        case "projectTask.worker":
+          return await this.setProjectTaskWorker(input.payload);
         case "projectTask.assign":
           return await this.assignProjectTask(input.payload);
         case "projectTask.ignore":
@@ -1775,7 +1778,19 @@ export class CommandService {
         );
       }
     }
+    // A branch that already exists keeps the base it was created from; only a
+    // new branch records its fork point, which the Changes panel diffs from.
+    const existed = await this.repos.hasRef(repoPath, `refs/heads/${ws.branch}`);
     await this.repos.createBranch(repoPath, String(ws.branch), baseRef);
+    if (!existed) {
+      const fork = await this.repos.revParse(repoPath, baseRef).catch(() => null);
+      if (fork) {
+        await this.db.rows(
+          `update workstreams set branch_base_sha = coalesce(branch_base_sha, $2) where id = $1`,
+          [workstreamId, fork],
+        );
+      }
+    }
   }
 
   /**
@@ -2029,17 +2044,45 @@ export class CommandService {
     // composer: an API caller cannot route a task to a harness the project did
     // not assign.
     const harnessPolicy = projectHarnessPolicy(await effectiveConfiguration(this.db, project.configuration));
+    const planningSettings = planningSettingsFrom(project.configuration);
+    const requestedAdapter = payload.adapter?.trim() || null;
+    const requestedModel = payload.model?.trim() || null;
+    const requestedProfile = payload.profileId?.trim() || null;
+    const storedChoice = linkedTask ? storedTaskWorker(linkedTask) : null;
+    // A request (the composer, the PM or the board start) wins; otherwise the
+    // ticket's saved choice, then the project worker default. A missing choice
+    // is not a request, so normal routing still applies.
+    const taskChoice = taskWorkerRequest(linkedTask, planningSettings);
+    const projectDefaultAdapter = planningSettings.workerAdapter?.trim() || null;
+    const projectDefaultModel = planningSettings.workerModel?.trim() || null;
+    // A caller may send the project's own default (the PM delegation path
+    // does). That is the project default, not a ticket choice, so it is used
+    // for routing but never written onto the ticket.
+    const requestedIsProjectDefault =
+      Boolean(requestedAdapter) &&
+      requestedAdapter === projectDefaultAdapter &&
+      (requestedModel ?? null) === projectDefaultModel &&
+      !requestedProfile;
+    const pinnedChoice = requestedAdapter
+      ? {
+          adapter: requestedAdapter,
+          model: requestedModel,
+          profileId: requestedProfile,
+          source: requestedIsProjectDefault ? ("project" as const) : ("request" as const),
+        }
+      : taskChoice;
     const risk = payload.risk ?? "low";
     // The client may ask for an approval on any risk, but cannot turn the
     // high/critical gate off: that decision belongs to the platform.
     const requiresApproval = requiresExecutionApproval(String(risk), payload.requiresApproval);
 
-    // A project-selected routing policy is resolved before any repository or
-    // row is touched. An explicit per-item harness/model wins; otherwise the
-    // policy replaces automatic routing for this new work only. A running
-    // workstream keeps the model it started with (continuations inherit it).
-    const explicitChoice = Boolean(payload.adapter || payload.model);
-    const policyRoute = explicitChoice
+    // An explicit choice always wins over a routing policy: a ticket that
+    // pins a harness must never be quietly routed elsewhere. Otherwise a
+    // project-selected routing policy replaces automatic routing for this new
+    // work. A running workstream keeps the model it started with.
+    const requestedModelOnly = !requestedAdapter && Boolean(requestedModel || requestedProfile);
+    const explicitChoice = Boolean(pinnedChoice || requestedModelOnly);
+    const policyRoute = pinnedChoice || requestedModelOnly
       ? null
       : await resolvePolicyRoute(
           this.db,
@@ -2086,9 +2129,19 @@ export class CommandService {
     // assigned to the project and still reports the model.
     const routing = policyRoute
       ? await this.chooseRouting(policyRoute.adapter, policyRoute.model, harnessPolicy)
-      : await this.chooseRouting(payload.adapter, payload.model, harnessPolicy);
+      : await this.chooseRouting(
+          pinnedChoice?.adapter,
+          requestedModel ?? pinnedChoice?.model ?? undefined,
+          harnessPolicy,
+        );
     if ("error" in routing) return { ok: false, error: routing.error };
     const { adapter, model, reason } = routing;
+    const choiceReason =
+      pinnedChoice?.source === "task"
+        ? "the ticket's saved harness/model choice"
+        : pinnedChoice?.source === "project"
+          ? "the project worker default"
+          : "explicit per-item harness/model choice";
     const routingRecord = policyRoute
       ? {
           policy: "project-policy",
@@ -2100,7 +2153,13 @@ export class CommandService {
           reasons: [...(requiresApproval ? ["risk gate requires approval"] : []), ...policyRoute.reasons],
         }
       : {
-          policy: explicitChoice ? "explicit" : "default",
+          policy: pinnedChoice?.source === "task"
+            ? "task"
+            : pinnedChoice?.source === "project"
+              ? "project-worker"
+              : explicitChoice
+                ? "explicit"
+                : "default",
           policyId: null,
           policyName: null,
           policyVersion: null,
@@ -2108,7 +2167,7 @@ export class CommandService {
           overridden: explicitChoice,
           reasons: [
             ...(requiresApproval ? ["risk gate requires approval"] : []),
-            explicitChoice ? "explicit per-item harness/model choice" : reason,
+            explicitChoice ? choiceReason : reason,
           ],
         };
 
@@ -2119,11 +2178,16 @@ export class CommandService {
     // assigned one for the routed harness) is applied, so every task for the
     // project uses the subscription the user allocated to it rather than
     // whatever happens to be signed in ambiently.
+    const explicitProfile = requestedIsProjectDefault
+      ? null
+      : requestedProfile ??
+        (storedChoice && storedChoice.adapter === adapter ? storedChoice.profileId : null) ??
+        (pinnedChoice?.source === "task" ? pinnedChoice.profileId : null);
     const account = await resolveHarnessAccount(
       HARNESS_SPECS.workstream,
       {
         adapter,
-        explicitProfileId: payload.profileId,
+        explicitProfileId: explicitProfile ?? undefined,
         projectProfileId: projectHarnessAccount(harnessPolicy, adapter),
       },
       (id) => profilePayload(this.db, id),
@@ -2172,6 +2236,16 @@ export class CommandService {
           workLink?.externalId ?? null,
         ],
       );
+      // A delegation or composer that named a harness/account/model records it
+      // on the ticket too, so the ticket shows what its next run will use.
+      if (linkedTask && requestedAdapter && !requestedIsProjectDefault) {
+        await tx.rows(
+          `update project_tasks
+              set worker_adapter = $2, worker_model = $3, worker_profile_id = $4, updated_at = now()
+            where id = $1`,
+          [linkedTask.id, requestedAdapter, requestedModel, requestedProfile],
+        );
+      }
       await tx.rows(
         `insert into tasks (id, workstream_id, title, objective, risk, status, requires_approval, routing)
          values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`,
@@ -2392,6 +2466,51 @@ export class CommandService {
     const continues = paused && automatic ? Number(run.continues ?? 0) + 1 : 0;
     if (paused && automatic && continues > MAX_AUTO_CONTINUES) return { ok: false, error: "Automatic continues are used up." };
 
+    // A retry keeps the harness it ran on unless the ticket's explicit choice
+    // changed. In that case the new choice is resolved now, exactly as a start
+    // would, and recorded on the new run; an unavailable choice fails here
+    // instead of silently running on the old harness.
+    const ws = await this.db.one<Row>(
+      `select w.project_id, w.project_task_id, p.configuration
+         from workstreams w join projects p on p.id = w.project_id
+        where w.id = $1`,
+      [run.workstream_id],
+    );
+    const projectTask = ws?.project_task_id
+      ? await this.db.one<Row>(`select * from project_tasks where id = $1`, [ws.project_task_id])
+      : null;
+    const stored = projectTask ? storedTaskWorker(projectTask) : null;
+    let retryAdapter = String(run.adapter);
+    let retryModel = run.model == null ? null : String(run.model);
+    let retryProfile = run.profile_id == null ? null : String(run.profile_id);
+    let retryRouting: { reason: string; mode: RoutingDecision["mode"] } | null = null;
+    if (stored) {
+      const policy = projectHarnessPolicy(await effectiveConfiguration(this.db, ws?.configuration));
+      const routing = await this.chooseRouting(stored.adapter, stored.model ?? undefined, policy);
+      if ("error" in routing) return { ok: false, error: routing.error };
+      const account = await checkHarnessAccess(
+        HARNESS_SPECS.workstream,
+        policy,
+        {
+          adapter: routing.adapter,
+          profileId: stored.profileId ?? (stored.adapter === run.adapter ? (run.profile_id ?? null) : null),
+        },
+        (id) => profilePayload(this.db, id),
+        await configuredAccounts(this.db),
+      );
+      if ("error" in account) return { ok: false, error: account.error };
+      retryAdapter = routing.adapter;
+      retryModel = routing.model;
+      retryProfile = account.profileId;
+      retryRouting = {
+        reason:
+          routing.adapter === run.adapter && retryModel === run.model
+            ? "the ticket's saved harness/model choice"
+            : "the ticket's harness/model choice changed since the previous run",
+        mode: routing.mode,
+      };
+    }
+
     const nextRunId = newId("run");
     const attempt = Number(run.attempt ?? 1) + 1;
     // A retry is another execution of the same task, so it must pass the same
@@ -2406,11 +2525,11 @@ export class CommandService {
         run.workstream_id,
         attempt,
         requiresApproval ? "pending_approval" : "queued",
-        run.adapter,
-        run.model,
+        retryAdapter,
+        retryModel,
         // A retry is the same task: keep the account it was routed to instead
         // of silently falling back to the ambient sign-in.
-        run.profile_id ?? null,
+        retryProfile,
         continues,
       ],
     );
@@ -2419,6 +2538,25 @@ export class CommandService {
       { type: "attention.resolved", payload: { dedupeKey: `run-failed:${runId}`, by: actorId } },
       ...(await this.supersededPauseEvents(String(run.workstream_id))),
     ];
+    if (retryRouting) {
+      events.push({
+        type: "routing.decided",
+        payload: {
+          taskId: task.id,
+          adapter: retryAdapter,
+          model: retryModel ?? "",
+          policy: "task",
+          reasons: [retryRouting.reason],
+          overridden: true,
+          modelReason: retryRouting.reason,
+          mode: retryRouting.mode,
+          routedBy: "project",
+          fallback: false,
+          fallbackReason: null,
+          confidence: null,
+        },
+      });
+    }
     if (paused) {
       events.push({
         type: "run.continued",
@@ -2446,7 +2584,7 @@ export class CommandService {
     } else {
       events.push({
         type: "run.queued",
-        payload: { runId: nextRunId, taskId: task.id, attempt, adapter: run.adapter, model: run.model ?? "" },
+        payload: { runId: nextRunId, taskId: task.id, attempt, adapter: retryAdapter, model: retryModel ?? "" },
       });
     }
     await this.store.append(run.workstream_id, events, actorId);
@@ -2761,17 +2899,27 @@ export class CommandService {
     // allows it; otherwise it is routed like a new task and says why.
     const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [ws.project_id]);
     const policy = projectHarnessPolicy(await effectiveConfiguration(this.db, project?.configuration));
+    // A follow-up is still work on the same ticket. If that ticket has an
+    // explicit harness choice (possibly changed after the last failure), it
+    // wins; otherwise the previous run's harness is inherited.
+    const linkedTask = ws.project_task_id
+      ? await this.db.one<Row>(`select * from project_tasks where id = $1`, [ws.project_task_id])
+      : null;
+    const stored = linkedTask ? storedTaskWorker(linkedTask) : null;
     // A follow-up is still work on the same risky branch: inherit the gate so a
     // steering message cannot turn a high-risk task into an ungated run.
     const risk = previousTask?.risk ?? "low";
     const requiresApproval = continuationRequiresApproval(previousTask);
+    const routingRequest = stored
+      ? { adapter: stored.adapter, model: stored.model ?? undefined }
+      : {
+          previous: {
+            adapter: previous?.adapter ?? imported?.adapter ?? null,
+            model: (previous ? previous.model : imported?.model) || null,
+          },
+        };
     const routing = await this.routeTurn(
-      {
-        previous: {
-          adapter: previous?.adapter ?? imported?.adapter ?? null,
-          model: (previous ? previous.model : imported?.model) || null,
-        },
-      },
+      routingRequest,
       policy,
       {
         projectId: String(ws.project_id),
@@ -2785,10 +2933,15 @@ export class CommandService {
     const { adapter } = routing;
     const model = routing.model || null;
     // A follow-up keeps the previous turn's account; a re-routed one takes the project's account for its new harness.
+    const preferredProfile = stored
+      ? (stored.profileId ?? null)
+      : routing.notice
+        ? projectHarnessAccount(policy, adapter)
+        : (previous?.profile_id ?? null);
     const account = await checkHarnessAccess(
       HARNESS_SPECS.workstream,
       policy,
-      { adapter, profileId: routing.notice ? projectHarnessAccount(policy, adapter) : (previous?.profile_id ?? null) },
+      { adapter, profileId: preferredProfile },
       (id) => profilePayload(this.db, id),
       await configuredAccounts(this.db),
     );
@@ -2813,9 +2966,10 @@ export class CommandService {
           JSON.stringify({
             adapter,
             model,
-            policy: "continuation",
+            policy: stored ? "task" : "continuation",
             reasons: [
               "follow-up message",
+              ...(stored ? ["the ticket's saved harness/model choice"] : []),
               ...(routing.notice ? [routing.notice] : []),
               routing.modelReason,
             ].filter(Boolean),
@@ -2864,9 +3018,10 @@ export class CommandService {
           taskId,
           adapter,
           model: model ?? "",
-          policy: "continuation",
+          policy: stored ? "task" : "continuation",
           reasons: [
             "follow-up message",
+            ...(stored ? ["the ticket's saved harness/model choice"] : []),
             ...(routing.notice ? [routing.notice] : []),
             routing.modelReason,
           ].filter(Boolean),
@@ -5170,6 +5325,35 @@ export class CommandService {
         }),
       ],
     );
+  }
+
+  /**
+   * Record or clear a ticket's worker choice. This is only a choice: it never
+   * starts, approves, retries or merges anything.
+   */
+  private async setProjectTaskWorker(payload: CommandPayload<"projectTask.worker">): Promise<CommandResult> {
+    const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [payload.taskId]);
+    if (!task) return { ok: false, error: "Unknown planning task" };
+    if (String(task.kind ?? "feature") === "design") {
+      return { ok: false, error: "Design tickets run the design loop; a worker harness does not apply to them." };
+    }
+    const adapter = payload.adapter?.trim() || null;
+    const model = adapter ? payload.model?.trim() || null : null;
+    const profileId = adapter ? payload.profileId?.trim() || null : null;
+    await this.db.rows(
+      `update project_tasks
+          set worker_adapter = $2, worker_model = $3, worker_profile_id = $4, updated_at = now()
+        where id = $1`,
+      [payload.taskId, adapter, model, profileId],
+    );
+    this.boardChanged();
+    return {
+      ok: true,
+      result: {
+        taskId: payload.taskId,
+        ...(await this.projectTaskResult(payload.taskId, String(task.project_id))),
+      },
+    };
   }
 
   private async assignProjectTask(payload: CommandPayload<"projectTask.assign">): Promise<CommandResult> {

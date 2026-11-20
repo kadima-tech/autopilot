@@ -20,6 +20,7 @@ import { agentStreamRows } from "./chat/agent-stream";
 import { loadHarnessFallbackOrder } from "./app-settings";
 import { findProjectTaskRow, getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import { projectRepoChoice } from "./project-task-start";
+import { storedTaskWorker } from "./task-worker";
 import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
 import {
   createRefinementSession,
@@ -34,7 +35,7 @@ import {
   recordDraftRevision,
   scopeNotesForRefinement,
 } from "./note-refinement";
-import { loadProjectView, listWorkstreamViews } from "./views";
+import { listHarnessViews, loadProjectView, listWorkstreamViews } from "./views";
 import { createPmNotes } from "./pm-notes";
 import { createConfigurationRequest } from "./configuration";
 import type { MemoryService } from "./memory";
@@ -816,11 +817,49 @@ export class PlanningService {
     const tasks = await listProjectTaskViews(this.db,[projectId]);
     const workstreams = (await listWorkstreamViews(this.db)).filter(w=>w.projectId===projectId&&!w.archived);
     const settings = await this.settings(projectId);
+    // The shipped catalog plus each account's shipped usage state. The PM can
+    // name a task's harness/account/model from this list and can see which are
+    // usable, without a second registry.
+    const harnessViews = await listHarnessViews(this.db);
+    const harnesses = harnessViews
+      .filter((harness) => harness.adapter)
+      .map((harness) => ({
+        adapter: harness.adapter,
+        name: harness.definition?.shortName ?? harness.name,
+        status: harness.status,
+        detail: harness.detail,
+        projectWorkerDefault:
+          settings.workerAdapter === harness.adapter,
+        models: (harness.models?.models ?? []).slice(0, 40).map((model) => ({
+          id: model.id,
+          label: model.label,
+          default: model.default,
+        })),
+        accounts: harness.instances.map((instance) => ({
+          profileId: instance.profileId,
+          name: instance.name,
+          account: instance.account,
+          credentialStatus: instance.credentialStatus ?? null,
+          usage: {
+            status: instance.usage.status,
+            plan: instance.usage.plan,
+            detail: instance.usage.detail,
+            stale: instance.usage.stale,
+            windows: instance.usage.windows.slice(0, 4).map((window) => ({
+              label: window.label,
+              usedPercent: window.usedPercent,
+              resetsAt: window.resetsAt,
+              remaining: window.remaining,
+              unit: window.unit,
+            })),
+          },
+        })),
+      }));
     const notes = await listProjectNoteViews(this.db, projectId, { includeArchived: true, includeDismissed: true });
     const recentPlanning = await this.db.rows<Row>(`select e.type,e.payload from events e join planning_conversations c on c.id=e.chat_id where e.chat_surface in ('planning','breakout') and c.project_id=$1 and e.type in ('user.message','action.result',$2) order by e.seq desc limit 30`,[projectId,PM_REPORT_EVENT]);
     const pendingActions = await this.db.rows<Row>(`select a.id,a.action,a.reason,a.created_at from planning_actions a join planning_conversations c on c.id=a.conversation_id where c.project_id=$1 and a.status='pending' order by a.created_at desc limit 20`,[projectId]);
     const memoryCandidates = this.memory ? await this.memory.listCandidates(projectId, "pending", 10) : [];
-    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,externalIdentifier:task.externalIdentifier,externalState:task.externalState,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),...(selectedMemory?{memory:selectedMemory}:{}),memoryCandidates,observedAt:new Date().toISOString()};
+    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),...(selectedMemory?{memory:selectedMemory}:{}),memoryCandidates,observedAt:new Date().toISOString()};
   }
   /**
    * A PM/breakout turn's bounded memory selection. The query is the latest
@@ -2161,7 +2200,31 @@ export class PlanningService {
         command={type:"project.addRepository",payload:{projectId:a.project_id,name:action.name??action.fullName.split("/").pop()??action.fullName,remoteUrl:action.remoteUrl,defaultBranch:action.defaultBranch}};
       }
       else if(action.kind==="create_repository") command=null;
-      else {const settings=await this.settings(a.project_id);command={type:"task.create",payload:{adapter:settings.workerAdapter,model:settings.workerAdapter?settings.workerModel:undefined,projectId:a.project_id,projectTaskId:action.taskId,repoId:action.repoId,title:task!.title,objective:action.objective,risk:action.risk}};}
+      else {
+        // A delegation may name the harness/account/model explicitly for this
+        // ticket. Otherwise the ticket's saved choice is honored; a ticket
+        // without one sends the project worker default, which task.create
+        // recognizes as the default rather than a ticket choice. Never the PM
+        // conversation's harness.
+        const stored=storedTaskWorker(task!);
+        const settings=await this.settings(a.project_id);
+        const worker=action.adapter
+          ? {adapter:action.adapter,model:action.model,profileId:action.profileId}
+          : stored
+            ? {adapter:stored.adapter,model:stored.model??undefined,profileId:stored.profileId??undefined}
+            : settings.workerAdapter
+              ? {adapter:settings.workerAdapter,model:settings.workerModel??undefined}
+              : {};
+        command={type:"task.create",payload:{
+          ...worker,
+          projectId:a.project_id,
+          projectTaskId:action.taskId,
+          repoId:action.repoId,
+          title:task!.title,
+          objective:action.objective,
+          risk:action.risk,
+        }};
+      }
       // An MCP-originated proposal keeps its named client as the actor. A PM
       // proposal uses the conversation actor it always had. The approval path
       // is unchanged; this only preserves provenance on the resulting events.

@@ -84,7 +84,20 @@ export type RepositoryVisibility = z.infer<typeof RepositoryVisibilitySchema>;
 const PlanningActionBase = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("create_task"), title: z.string().trim().min(1).max(300), objective: z.string().max(30000).default(""), status: z.enum(["backlog", "planned"]).default("backlog"), designDecision: DesignDecisionSchema.optional(), designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional() }),
   z.object({ kind: z.literal("update_task"), taskId: z.string().min(1), title: z.string().trim().min(1).max(300).optional(), objective: z.string().max(30000).optional(), status: z.enum(["backlog", "planned", "in_progress", "in_review", "done", "cancelled"]).optional(), designDecision: DesignDecisionSchema.optional(), designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional() }),
-  z.object({ kind: z.literal("delegate"), taskId: z.string().min(1), objective: z.string().trim().min(1).max(30000), repoId: z.string().optional(), risk: z.enum(["low", "medium", "high", "critical"]).default("low") }),
+  z.object({
+    kind: z.literal("delegate"),
+    taskId: z.string().min(1),
+    objective: z.string().trim().min(1).max(30000),
+    repoId: z.string().optional(),
+    risk: z.enum(["low", "medium", "high", "critical"]).default("low"),
+    /**
+     * An explicit worker harness/account/model for this delegation. Omitted
+     * means the ticket's saved choice, then the project's worker default.
+     */
+    adapter: z.string().trim().min(1).max(80).optional(),
+    model: z.string().trim().min(1).max(160).optional(),
+    profileId: z.string().trim().min(1).max(120).optional(),
+  }),
   /**
    * Link a repository the project's connected forge account can already see.
    * The control plane fills the optional fields from the forge when the action

@@ -18,6 +18,7 @@ use std::collections::HashSet;
 pub mod board;
 pub mod discovery;
 pub mod task_detail;
+pub mod task_worker;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

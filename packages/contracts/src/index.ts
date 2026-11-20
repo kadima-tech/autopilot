@@ -1456,6 +1456,18 @@ export const CommandPayloads = {
     assigneeEmail: z.string().nullable().optional(),
   }),
   /**
+   * Set or clear the worker harness/account/model this ticket starts on.
+   *
+   * This records a choice; it never starts, approves, retries or merges work.
+   * A null adapter returns the ticket to the project worker default.
+   */
+  "projectTask.worker": z.object({
+    taskId: Id,
+    adapter: z.string().trim().min(1).max(80).nullable().optional(),
+    model: z.string().trim().min(1).max(160).nullable().optional(),
+    profileId: z.string().trim().min(1).max(120).nullable().optional(),
+  }),
+  /**
    * Assign or unassign a planning task.
    *
    * The assignee is provider-neutral in the contract. For a Linear-backed task
@@ -2417,6 +2429,31 @@ export interface ProjectNoteView extends ProjectNoteSummary {
   transfers?: ProjectNoteTransfer[];
 }
 
+/**
+ * The harness/account/model a ticket's workers use.
+ *
+ * `explicit` is true only when the ticket itself carries a choice. Otherwise
+ * the project worker default applies and is shown as such. `blocking` names
+ * what is missing and where to fix it when an explicit choice cannot run.
+ */
+export interface ProjectTaskWorkerChoice {
+  explicit: boolean;
+  adapter: string | null;
+  model: string | null;
+  profileId: string | null;
+  /** The resolved choice in words: the ticket's choice or "Project default · …". */
+  label: string;
+  /** Null when the choice is usable; otherwise the reason and where to fix it. */
+  blocking: string | null;
+  /** The project default this ticket falls back to when it has no explicit choice. */
+  project: {
+    adapter: string | null;
+    model: string | null;
+    profileId: string | null;
+    label: string;
+  };
+}
+
 export interface ProjectTaskView {
   id: string;
   projectId: string;
@@ -2461,6 +2498,8 @@ export interface ProjectTaskView {
   design: ProjectTaskDesignView | null;
   /** Present on the implementation ticket once G3 pins a spec. */
   designSpec: ProjectTaskDesignSpec | null;
+  /** The worker harness/account/model this ticket starts on. */
+  worker: ProjectTaskWorkerChoice;
   /**
    * The rough note this ticket was promoted from, when there is one.
    *

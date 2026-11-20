@@ -69,6 +69,17 @@ impl From<anyhow::Error> for ApiError {
 
 pub type ApiResult = Result<Response, ApiError>;
 
+/// A refused write as the TypeScript routes report one: every failure becomes
+/// a 400 carrying its message, and a database failure carries Postgres' own
+/// message, which is what `err.message` was in Node.
+pub fn refused(err: &anyhow::Error) -> ApiError {
+    let message = match err.downcast_ref::<sqlx::Error>() {
+        Some(sqlx::Error::Database(database)) => database.message().to_string(),
+        _ => err.to_string(),
+    };
+    ApiError::bad_request(message)
+}
+
 /// A JSON request body, read leniently like the TypeScript routes read
 /// `req.body`: no body is `null`, never an error.
 pub struct JsonBody(pub Value);

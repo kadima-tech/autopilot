@@ -80,6 +80,8 @@ pub struct RunLine {
     pub title: String,
     pub status: String,
     pub tone: Tone,
+    /// The harness and model the latest run on this workstream recorded.
+    pub harness: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -355,6 +357,13 @@ pub fn task_detail(task: &ProjectTask) -> TaskDetail {
                 title: ws.title.clone(),
                 status: ws.status.replace('_', " "),
                 tone: workstream_tone(&ws.status),
+                harness: ws
+                    .latest_run
+                    .as_ref()
+                    .filter(|run| !run.adapter.is_empty())
+                    .map(|run| {
+                        crate::usage::harness_model_label(&run.adapter, run.model.as_deref())
+                    }),
             })
             .collect(),
     }
@@ -381,6 +390,19 @@ mod tests {
             status: status.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_run_line_records_the_harness_and_model_it_used() {
+        let mut t = task("planned");
+        let mut run = ws("failed");
+        run.latest_run = Some(crate::design::TaskRun {
+            adapter: "claude".into(),
+            model: Some("opus".into()),
+        });
+        t.workstreams = vec![run];
+        let d = task_detail(&t);
+        assert_eq!(d.runs[0].harness.as_deref(), Some("claude · opus"));
     }
 
     #[test]

@@ -7,13 +7,17 @@ use super::{field, read, set_text};
 use crate::PlanningScreen;
 use autopilot_kit::screen;
 use autopilot_shared::design::ProjectTask;
+use autopilot_shared::harness::{HarnessPolicy, PickerContext, PickerSpec};
+use autopilot_shared::planning::task_worker;
 use autopilot_shared::planning::board::{
     can_skip_design, design_skipped_label, reenable_design_payload, skip_design_payload,
     REENABLE_DESIGN_FAILED, SKIP_DESIGN_FAILED,
 };
 use autopilot_shared::planning::task_detail::{task_detail, TaskDetail};
+use autopilot_shared::present::now_seconds;
+use autopilot_ui::harness_picker;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Button, EmptyNote, StatusDot, Tag};
+use autopilot_ui::{Banner, Button, EmptyNote, HarnessPicker, StatusDot, Tag};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, SharedString};
 
 /// Runs shown before the history folds.
@@ -31,6 +35,7 @@ fn section(label: &'static str) -> gpui::Div {
 
 impl PlanningScreen {
     pub(crate) fn open_task(&mut self, id: String, cx: &mut Context<Self>) {
+        self.prime_worker(&id, cx);
         self.board.open = Some(id);
         self.board.runs_expanded = false;
         self.board.skip_open = false;
@@ -191,6 +196,210 @@ impl PlanningScreen {
         })
     }
 
+    /// Build a picker context from the app-wide catalog and this project's
+    /// shipped harness policy. No second catalog or policy is read.
+    fn with_worker_ctx<T>(
+        &self,
+        cx: &gpui::App,
+        f: impl FnOnce(&PickerContext) -> T,
+    ) -> Option<T> {
+        let catalog = harness_picker::catalog(cx)?;
+        let catalog = catalog.read(cx);
+        let policy = self
+            .project_record
+            .as_ref()
+            .map(|project| HarnessPolicy::read(&project.configuration))
+            .unwrap_or_default();
+        let spec = PickerSpec::task_choice();
+        let ctx = PickerContext {
+            harnesses: catalog.harnesses(),
+            runtimes: catalog.runtimes(),
+            policy: &policy,
+            spec: &spec,
+            now: now_seconds(),
+        };
+        Some(f(&ctx))
+    }
+
+    /// Start the task page's worker draft from the recorded choice.
+    fn prime_worker(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(task) = self.task(id).cloned() else {
+            self.board.worker = None;
+            return;
+        };
+        self.board.worker = self
+            .with_worker_ctx(cx, |ctx| task_worker::selection_for(&task, ctx))
+            .map(|selection| (id.to_owned(), selection));
+        self.board.worker_error = None;
+    }
+
+    fn save_worker(&mut self, id: String, clear: bool, cx: &mut Context<Self>) {
+        if self.board.worker_busy {
+            return;
+        }
+        let selection = self
+            .board
+            .worker
+            .as_ref()
+            .filter(|(open, _)| *open == id)
+            .map(|(_, selection)| selection.clone())
+            .unwrap_or_default();
+        let payload = if clear {
+            Ok(serde_json::json!({ "taskId": id, "adapter": serde_json::Value::Null }))
+        } else {
+            self.with_worker_ctx(cx, |ctx| task_worker::worker_payload(&id, &selection, ctx))
+                .unwrap_or_else(|| Err("The harness list has not loaded yet.".to_owned()))
+        };
+        let payload = match payload {
+            Ok(payload) => payload,
+            Err(error) => {
+                self.board.worker_error = Some(error);
+                cx.notify();
+                return;
+            }
+        };
+        self.board.worker_busy = true;
+        self.board.worker_error = None;
+        cx.notify();
+        self.board_command(
+            "projectTask.worker",
+            payload,
+            "Could not save this ticket's worker choice.",
+            move |this, outcome, cx| {
+                this.board.worker_busy = false;
+                match outcome {
+                    Ok(()) => {
+                        this.board.worker = Some((id.clone(), selection.clone()));
+                        this.prime_worker(&id, cx);
+                    }
+                    Err(error) => this.board.worker_error = Some(error),
+                }
+            },
+            cx,
+        );
+    }
+
+    fn render_task_worker(&self, task: &ProjectTask, cx: &mut Context<Self>) -> AnyElement {
+        let base = theme().base;
+        if task.kind == "design" {
+            return EmptyNote::new("Design tickets run the design loop; a worker harness does not apply.")
+                .into_any_element();
+        }
+        let Some(catalog) = harness_picker::catalog(cx) else {
+            return EmptyNote::new("The harness list has not loaded yet.").into_any_element();
+        };
+        let id = task.id.clone();
+        let selection = self
+            .board
+            .worker
+            .as_ref()
+            .filter(|(open, _)| *open == id)
+            .map(|(_, selection)| selection.clone())
+            .or_else(|| {
+                self.with_worker_ctx(cx, |ctx| task_worker::selection_for(task, ctx))
+            })
+            .unwrap_or_default();
+        let Some(view) = self.with_worker_ctx(cx, |ctx| selection.view(ctx)) else {
+            return EmptyNote::new("The harness list has not loaded yet.").into_any_element();
+        };
+        let saved = task.worker.as_ref();
+        let label = saved
+            .map(|worker| worker.label.clone())
+            .unwrap_or_else(|| "Project default".to_owned());
+        let project = saved
+            .map(|worker| worker.project.label.clone())
+            .unwrap_or_else(|| "automatic routing".to_owned());
+        let blocking = saved.and_then(|worker| worker.blocking.clone());
+        let busy = self.board.worker_busy;
+        let clear_enabled = saved.is_some_and(|worker| worker.explicit);
+
+        let instance_entity = cx.entity().downgrade();
+        let model_entity = cx.entity().downgrade();
+        let instance_id = id.clone();
+        let model_id = id.clone();
+        let save_id = id.clone();
+        let clear_id = id;
+        let mut out = section("Worker harness")
+            .child(div().text_size(text::small()).text_color(color(base.dim)).child(format!(
+                "Next run: {label} · project default: {project}. Choosing records the choice; it does not start, approve or retry anything."
+            )))
+            .child(
+                HarnessPicker::new("task-worker", view.clone())
+                    .catalog(&catalog, cx)
+                    .disabled(busy)
+                    .on_instance(move |choice, _, cx| {
+                        let _ = instance_entity.update(cx, |this, cx| {
+                            let picked = this.with_worker_ctx(cx, |ctx| {
+                                let mut selection = this
+                                    .board
+                                    .worker
+                                    .as_ref()
+                                    .filter(|(open, _)| *open == instance_id)
+                                    .map(|(_, selection)| selection.clone())
+                                    .unwrap_or_default();
+                                selection.choose(choice.clone(), ctx);
+                                selection
+                            });
+                            if let Some(selection) = picked {
+                                this.board.worker = Some((instance_id.clone(), selection));
+                                this.board.worker_error = None;
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .on_model(move |model, _, cx| {
+                        let _ = model_entity.update(cx, |this, cx| {
+                            let picked = this.with_worker_ctx(cx, |_ctx| {
+                                let mut selection = this
+                                    .board
+                                    .worker
+                                    .as_ref()
+                                    .filter(|(open, _)| *open == model_id)
+                                    .map(|(_, selection)| selection.clone())
+                                    .unwrap_or_default();
+                                selection.choose_model(&model);
+                                selection
+                            });
+                            if let Some(selection) = picked {
+                                this.board.worker = Some((model_id.clone(), selection));
+                                this.board.worker_error = None;
+                            }
+                            cx.notify();
+                        });
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .child(
+                        Button::new("task-worker-save", "Save choice")
+                            .primary()
+                            .disabled(busy || view.blocking.is_some())
+                            .pending(busy)
+                            .pending_label("Saving…")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.save_worker(save_id.clone(), false, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("task-worker-default", "Use project default")
+                            .disabled(busy || !clear_enabled)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.save_worker(clear_id.clone(), true, cx)
+                            })),
+                    ),
+            );
+        if let Some(error) = self.board.worker_error.as_ref() {
+            out = out.child(Banner::error(error.clone()));
+        }
+        if let Some(blocking) = blocking.or(view.blocking.clone()) {
+            out = out.child(Banner::warning(blocking));
+        }
+        out.into_any_element()
+    }
+
     pub(super) fn render_task_detail(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
         let back = Button::new("task-detail-back", "← Board").on_click(cx.listener(
             |this, _: &ClickEvent, _, cx| {
@@ -327,6 +536,9 @@ impl PlanningScreen {
                     .gap(px(6.))
                     .child(StatusDot::new(run.tone.into()))
                     .child(div().min_w_0().flex_1().child(run.title.clone()))
+                    .when_some(run.harness.clone(), |el, harness| {
+                        el.child(div().text_color(color(base.dim)).child(harness))
+                    })
                     .child(div().text_color(color(base.dim)).child(run.status.clone()))
             }))
             .when(hidden > 0, |el| {
@@ -357,6 +569,7 @@ impl PlanningScreen {
             .gap(px(16.))
             .child(div().flex().child(back))
             .child(identity)
+            .children((task.kind == "feature").then(|| self.render_task_worker(task, cx)))
             .children(blockers)
             .children(design_gate)
             .child(

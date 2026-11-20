@@ -5,6 +5,7 @@
 //! effect (`runtime.ts`). A built-in plugin's files are compiled in by
 //! `build.rs` from the repository's `plugins/` folder.
 
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use anyhow::Result;
@@ -87,6 +88,22 @@ pub async fn refresh_harness_registry(db: &PgPool) -> Result<()> {
     let installed = list_plugins(db).await?;
     set_harness_definitions(harnesses_in_effect(&installed));
     Ok(())
+}
+
+/// The keys of the tools the plugins in effect register.
+///
+/// Plugins still run in the TypeScript API, which records what they provide
+/// in `plugin_runtime` after every reload; this reads that record. Before the
+/// first reload there is none, and no plugin tool is in effect.
+pub async fn plugin_tools_in_effect(db: &PgPool) -> sqlx::Result<HashSet<String>> {
+    let provides: Option<serde_json::Value> =
+        sqlx::query_scalar("select provides from plugin_runtime where id = 'current'").fetch_optional(db).await?;
+    Ok(provides
+        .as_ref()
+        .and_then(|provides| provides.get("tools"))
+        .and_then(serde_json::Value::as_array)
+        .map(|keys| keys.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default())
 }
 
 #[cfg(test)]

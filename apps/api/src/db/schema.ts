@@ -303,6 +303,12 @@ create table if not exists project_tasks (
   design_skipped_at timestamptz,
   design_skipped_by text,
   design_skip_reason text,
+  -- An explicit worker harness/account/model for this ticket. All null means
+  -- the project worker default applies; an explicit adapter never silently
+  -- falls back to it. A run copies these values when it starts.
+  worker_adapter    text,
+  worker_model      text,
+  worker_profile_id text,
   -- Discovery, the first phase of an engineering run: what the agent inspected,
   -- what it could not, the risks, its recommendation, and the human decision on
   -- a split. One JSON record so the board, the ticket and the run read one state.
@@ -603,6 +609,9 @@ create table if not exists workstreams (
   repo_ready   boolean not null default true,
   workspace_mode text,
   head_sha     text,
+  -- The base commit the branch left from. Kept because a fast-forward merge
+  -- makes the current base contain the branch, so base..branch is empty.
+  branch_base_sha text,
   stats        jsonb not null default '{}'::jsonb,
   archived     boolean not null default false,
   created_at   timestamptz not null default now(),
@@ -1571,6 +1580,10 @@ export const MIGRATIONS: string[] = [
   // plane keeps only head_sha) or 'mirror'. Null until a runtime first claims it.
   `alter table workstreams add column if not exists workspace_mode text`,
   `alter table workstreams add column if not exists head_sha text`,
+  // The base commit the branch was created from. A merge moves the base onto
+  // the branch, after which the fork point cannot be recovered from the refs;
+  // the Changes panel needs it to keep showing the work that was merged.
+  `alter table workstreams add column if not exists branch_base_sha text`,
   // The runtime whose checkout alone holds commits of this workstream that
   // did not reach the remote, and their head. Its runs go only to that runtime.
   `alter table workstreams add column if not exists unpushed_runtime_id text`,
@@ -1594,6 +1607,12 @@ export const MIGRATIONS: string[] = [
   `alter table project_tasks add column if not exists assignee_id text`,
   `alter table project_tasks add column if not exists assignee_name text`,
   `alter table project_tasks add column if not exists assignee_email text`,
+  // A ticket may pin its worker harness/account/model; null means the project
+  // worker default. Runs keep their own copy, so changing this never rewrites
+  // a run that already started.
+  `alter table project_tasks add column if not exists worker_adapter text`,
+  `alter table project_tasks add column if not exists worker_model text`,
+  `alter table project_tasks add column if not exists worker_profile_id text`,
   `alter table project_tasks add column if not exists sync_state jsonb not null default '{}'::jsonb`,
   `alter table project_tasks add column if not exists last_synced_at timestamptz`,
   // Ignoring is display state, so it lives outside status and the sync
@@ -2298,6 +2317,14 @@ export const MIGRATIONS: string[] = [
      id          text primary key,
      layout      jsonb,
      revision    integer not null default 0,
+     updated_at  timestamptz not null default now()
+   )`,
+  // What the plugins in effect provide, as the plugin runtime last put it in
+  // effect (one row, id 'current'). The runtime keeps its own copy in memory;
+  // this one is for the Rust server (apps/server), which runs no plugins yet.
+  `create table if not exists plugin_runtime (
+     id          text primary key,
+     provides    jsonb not null,
      updated_at  timestamptz not null default now()
    )`,
 ];

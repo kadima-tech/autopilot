@@ -2,6 +2,14 @@
 
 ## Maintenance Log
 
+### 2026-11-20 — Moved the tool library and MCP settings routes to the Rust server
+
+- **Moved:** the 8 `/api/tools*` routes and 8 MCP settings routes (`GET /api/mcp`, clients, grants, the call log) to `apps/server`, held to the TypeScript handlers by `tests/parity.rs`, now one boot for every group. `POST /api/mcp` stays in TypeScript.
+- **Plugin state for the server:** whether a tool is `executable` depends on the tools the plugins in effect register, which only the TypeScript plugin runtime knows. It now records them in a new `plugin_runtime` table after every reload, and the server reads that record. The parity test asserts that the GitHub plugin's tool reads as executable, so both sides agreeing on `false` cannot hide a broken record.
+- **Contracts:** `CORE_TOOL_HANDLERS`, `TOOL_ENV_SECRET_NAMES` and `TOOL_INTEGRATION_SECRET_FIELDS` moved from `apps/api/src/domain/tools.ts` into the contracts (TypeScript, Rust and `constants.json`), so the two servers read one list.
+- **Behaviour change, both sides:** invalid input to `POST /api/mcp/clients` and `PUT /api/mcp/clients/:id/grants/:projectId` now answers with the first issue's message, like every other route. It used to be zod's whole issue list as a JSON string.
+- **Verified:** the parity test, with one changed message per group to see it fail; server, contracts and worker tests and clippy; the API (850) and contracts (165) suites; and `pnpm typecheck`. `export-to-postgres.test.ts` seeds the new table, since it requires a row in every table.
+
 ### 2026-11-19 — Started porting the API to Rust (`apps/server`)
 
 - **Added:** `apps/server`, the `autopilot-server` binary (axum and sqlx). It owns the port and the database, starts the TypeScript API as a child on a loopback port against the same database, and forwards every route it has not ported. HTTP, server-sent events, git transfers and the worker's WebSocket all stream through. Ported so far: health, auth session/login/logout, the eleven `/api/routing/*` routes, and the built-in harness registry. `pnpm dev` runs it (`AUTOPILOT_API=typescript` for the old path), and a `server-rust` CI job runs its tests and clippy. How it works and how to move a route: `docs/server.md`.
