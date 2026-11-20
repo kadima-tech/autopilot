@@ -34,7 +34,7 @@ fn section(label: &'static str) -> gpui::Div {
 }
 
 impl PlanningScreen {
-    pub(super) fn open_task(&mut self, id: String, cx: &mut Context<Self>) {
+    pub(crate) fn open_task(&mut self, id: String, cx: &mut Context<Self>) {
         self.prime_worker(&id, cx);
         self.board.open = Some(id);
         self.board.runs_expanded = false;

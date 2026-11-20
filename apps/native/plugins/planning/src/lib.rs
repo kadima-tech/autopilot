@@ -579,6 +579,12 @@ impl PlanningScreen {
         self.set_tab(PlanningTab::Board, cx);
     }
 
+    /// The board with this task's detail open.
+    pub fn open_task_detail(&mut self, task: String, cx: &mut Context<Self>) {
+        self.set_tab(PlanningTab::Board, cx);
+        self.open_task(task, cx);
+    }
+
     fn set_tab(&mut self, tab: PlanningTab, cx: &mut Context<Self>) {
         self.others.close();
         if tab != self.tab {

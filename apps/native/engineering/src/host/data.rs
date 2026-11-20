@@ -26,6 +26,8 @@ pub(super) enum Inbound {
     Host(HostRequest),
     /// A task reference was clicked in some chat.
     OpenTask(String),
+    /// `--task`: the task's detail, not only its card.
+    OpenTaskDetail(String),
     /// The workspace configuration the control plane served.
     Config(Box<WorkspaceConfig>),
 }
@@ -283,7 +285,8 @@ impl AppWindow {
                 return false;
             }
             Inbound::Host(request) => self.on_request(request, window, cx),
-            Inbound::OpenTask(id) => self.open_task(&id, None, window, cx),
+            Inbound::OpenTask(id) => self.open_task(&id, None, false, window, cx),
+            Inbound::OpenTaskDetail(id) => self.open_task(&id, None, true, window, cx),
             Inbound::Config(config) => self.set_config(*config, window, cx),
         }
         cx.notify();

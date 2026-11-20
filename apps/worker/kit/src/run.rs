@@ -44,8 +44,13 @@ impl std::ops::Deref for HarnessRunResult {
 /// The credential travels in the lease, is opened in the worker's memory, and
 /// reaches one child's environment. `GIT_TERMINAL_PROMPT=0` and SSH batch mode
 /// make a refused credential a fast error rather than an interactive login;
-/// the per-command `GIT_CONFIG_*` entries let a token-bearing header or a
-/// credential helper work while leaving the repository's own config untouched.
+/// per-command config entries let a token-bearing header or a credential
+/// helper work while leaving the repository's own config untouched.
+///
+/// The entries travel in `GIT_CONFIG_PARAMETERS` (what `git -c` uses), not
+/// `GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`: a harness that drops variables whose
+/// names look secret (DSH removes `*KEY*`) would leave the count without its
+/// keys, and git then refuses every command ("missing config key").
 pub fn with_git_access(ctx: &AdapterContext, mut env: Env) -> Env {
     for (name, value) in &ctx.git_env {
         env.insert(name.clone(), value.clone());
@@ -55,15 +60,18 @@ pub fn with_git_access(ctx: &AdapterContext, mut env: Env) -> Env {
         env.insert("GIT_SSH_COMMAND".into(), "ssh -o BatchMode=yes".into());
     }
     if !ctx.git_config.is_empty() {
-        let entries = autopilot_contracts::git_access::git_config_env(
-            &ctx.git_config,
-            env.iter().map(|(name, value)| (name.as_str(), value.as_str())),
-        );
-        for (name, value) in entries {
-            env.insert(name, value);
-        }
+        let added = ctx.git_config.iter().map(|(key, value)| format!("{}={}", sq(key), sq(value)));
+        let parameters = env.get(GIT_CONFIG_PARAMETERS).filter(|existing| !existing.trim().is_empty()).cloned().into_iter().chain(added);
+        env.insert(GIT_CONFIG_PARAMETERS.into(), parameters.collect::<Vec<_>>().join(" "));
     }
     env
+}
+
+const GIT_CONFIG_PARAMETERS: &str = "GIT_CONFIG_PARAMETERS";
+
+/// Single-quote `text` the way git's `sq_quote` does: `'` becomes `'\''`.
+fn sq(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 /// Spawn a harness and stream its stdout line by line.
@@ -258,21 +266,38 @@ mod tests {
         let env = with_git_access(&ctx, Env::new());
         assert_eq!(env.get("AUTOPILOT_GITHUB_TOKEN").map(String::as_str), Some("tok-123"));
         assert_eq!(env.get("GIT_TERMINAL_PROMPT").map(String::as_str), Some("0"));
-        assert_eq!(env.get("GIT_CONFIG_COUNT").map(String::as_str), Some("1"));
-        assert_eq!(env.get("GIT_CONFIG_KEY_0").map(String::as_str), Some("credential.helper"));
         assert_eq!(
-            env.get("GIT_CONFIG_VALUE_0").map(String::as_str),
-            Some("!f() { echo password=$AUTOPILOT_GITHUB_TOKEN; }; f")
+            env.get("GIT_CONFIG_PARAMETERS").map(String::as_str),
+            Some("'credential.helper'='!f() { echo password=$AUTOPILOT_GITHUB_TOKEN; }; f'")
         );
+        assert!(!env.keys().any(|name| name.starts_with("GIT_CONFIG_KEY_")), "no variable a harness might drop as a secret");
     }
 
     #[test]
-    fn an_existing_git_config_count_is_kept_and_extended() {
+    fn existing_git_parameters_are_kept_and_git_reads_the_entries() {
         let dir = tempfile::tempdir().unwrap();
         let mut ctx = crate::testing::context(dir.path());
-        ctx.git_config = vec![("http.https://ctl.example/.extraHeader".into(), "Authorization: Bearer t".into())];
-        let env = with_git_access(&ctx, Env::from([("GIT_CONFIG_COUNT".into(), "2".into())]));
-        assert_eq!(env.get("GIT_CONFIG_COUNT").map(String::as_str), Some("3"));
-        assert_eq!(env.get("GIT_CONFIG_KEY_2").map(String::as_str), Some("http.https://ctl.example/.extraHeader"));
+        ctx.git_config = vec![
+            ("http.https://ctl.example/.extraHeader".into(), "Authorization: Bearer t".into()),
+            ("user.name".into(), "O'Brien".into()),
+        ];
+        let env = with_git_access(&ctx, Env::from([("GIT_CONFIG_PARAMETERS".into(), "'core.quotepath'='false'".into())]));
+        let read = |key: &str| {
+            let output = std::process::Command::new("git")
+                .args(["config", "--get", key])
+                .current_dir(dir.path())
+                .env_clear()
+                .envs(&env)
+                .env("PATH", std::env::var("PATH").unwrap_or_default())
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git config --get {key}: {}", String::from_utf8_lossy(&output.stderr));
+            String::from_utf8_lossy(&output.stdout).trim().to_owned()
+        };
+        assert_eq!(read("http.https://ctl.example/.extraheader"), "Authorization: Bearer t");
+        assert_eq!(read("user.name"), "O'Brien");
+        assert_eq!(read("core.quotepath"), "false", "parameters already set are kept");
     }
 }

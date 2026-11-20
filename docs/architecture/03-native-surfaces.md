@@ -877,7 +877,8 @@ pnpm native:clippy
 cargo run -p autopilot-ui --example gallery   # in apps/native: every UI component
 # One turn with its activity tree open, no server; --state all|queued|completed|error|…
 cargo run -p autopilot-chat --example transcript -- --capture /abs/shot.png
-pnpm native:run -- --api http://127.0.0.1:3001 [--screen planning|design] [--workstream ws_…] [--tab changes]
+pnpm native:run -- --api http://127.0.0.1:3001 [--screen planning|design] [--workstream ws_…] [--task ptask_…] [--tab changes]
+pnpm preview --name shots  # an isolated stack for screenshots: free port, own data, demo accounts
 
 # Against a remote or token-protected control plane, with the token in the
 # environment (never as an argument).

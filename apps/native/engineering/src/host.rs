@@ -71,6 +71,8 @@ pub struct Options {
     pub api: String,
     pub token: Option<String>,
     pub workstream: Option<String>,
+    /// Development harness: open this task once the task list has loaded.
+    pub task: Option<String>,
     /// Read `--control` lines on stdin.
     pub control: bool,
     pub capture: CaptureFlags,
@@ -136,6 +138,8 @@ pub struct AppWindow {
     connection: Connection,
     focus: FocusHandle,
     inbound: UnboundedSender<Inbound>,
+    /// `--task`: opened when the first task list arrives.
+    startup_task: Option<String>,
     stream: Option<LiveStream>,
     /// The Preferences window, while it is open.
     preferences: Option<gpui::WindowHandle<crate::preferences::PreferencesWindow>>,
@@ -324,6 +328,7 @@ impl AppWindow {
             connection: Connection::Connecting,
             focus,
             inbound,
+            startup_task: options.task.clone(),
             stream: None,
             preferences: None,
             preferences_capture,

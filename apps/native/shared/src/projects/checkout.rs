@@ -425,6 +425,9 @@ pub(crate) mod testing {
             ("GIT_COMMITTER_EMAIL", "test@example.com"),
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
             ("GIT_CONFIG_SYSTEM", "/dev/null"),
+            // Ignore per-command config an agent's run carries.
+            ("GIT_CONFIG_COUNT", "0"),
+            ("GIT_CONFIG_PARAMETERS", ""),
         ]
         .map(|(name, value)| (name.to_owned(), value.to_owned()));
         let output = run_git(dir, args, &env, Duration::from_secs(30)).unwrap();

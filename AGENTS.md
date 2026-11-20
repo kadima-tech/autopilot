@@ -109,12 +109,16 @@ version:
   asleep or no window shown, and need no Screen Recording permission: the app
   writes the frame it rendered itself. Never use `screencapture`. Run
   `pnpm native -- --capture /abs/shot.png --capture-delay-ms 4000
-  --exit-after-capture --capture-hidden [--screen … --workstream ws_…]` against a running
-  `pnpm dev` stack (or `--api <url>`), then `autopilot image add`. No stack is
-  running in an agent's run, so start your own: `PORT=3055
-  DATA_DIR=.data-preview/<name> pnpm dev` in the background, create the data
-  the screen needs through its API (`POST /api/commands`), capture with
-  `--api http://127.0.0.1:3055`, then stop it and delete that data directory.
+  --exit-after-capture --capture-hidden [--screen … | --workstream ws_… | --task ptask_…]`
+  against a running stack, then `autopilot image add`. No stack is running in
+  an agent's run, so start your own with `pnpm preview --name <name>` in the
+  background: an isolated stack on a free port with its own data folder
+  (`.data-preview/<name>`), its worker approved, and one demo account per
+  harness. Wait for its `[preview] ready: <url>` line (a first start builds
+  for a few minutes and says so), create the data the screen needs through
+  its API (`POST <url>/api/commands`), capture with the command it prints
+  (`AUTOPILOT_API_URL=<url> pnpm native -- --capture …`), then stop it.
+  `--task` opens that task's detail.
   A view that needs a live agent session can be rendered from a fixture
   instead, as `cargo run -p autopilot-chat --example transcript -- --capture
   <png>` does; `cargo run -p autopilot-ui --example gallery` shows
