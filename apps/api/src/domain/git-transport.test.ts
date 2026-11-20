@@ -19,6 +19,7 @@ import { setForges, type RepoProvider } from "./providers";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import { WorkerHub } from "./worker-hub";
+import { until } from "../test-support";
 
 const run = promisify(execFile);
 type Lease = Extract<ControlToWorker, { type: "lease" }>;
@@ -53,13 +54,6 @@ async function gitFails(cwd: string, ...args: string[]): Promise<string> {
   throw new Error(`git ${args.join(" ")} succeeded`);
 }
 
-async function until(check: () => boolean | Promise<boolean>, timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error("condition not reached in time");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
 
 class FakeWorker {
   readonly received: ControlToWorker[] = [];
