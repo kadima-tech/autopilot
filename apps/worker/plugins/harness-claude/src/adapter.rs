@@ -140,7 +140,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
 
     let store = if using_vault { config_home.clone() } else { credential_source };
     let env = merged(
-        merged(merged(merged(merged(process_env(), profile_env), tool_env), credential_env(ctx)), claude_run_config_env(&config_home, &store)),
+        merged(merged(merged(merged(process_env(), profile_env), tool_env), credential_env(ctx, "claude")), claude_run_config_env(&config_home, &store)),
         [
             ("XDG_CACHE_HOME", cache_home(&home)),
             ("NO_COLOR", "1".into()),

@@ -169,7 +169,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         ctx.progress(format!("Billing: {label}. Codex runs through the app-server chatgptAuthTokens mode; no local auth.json is read."));
     }
 
-    let mut env = merged(merged(merged(process_env(), profile_env), tool_env), if using_broker { Default::default() } else { credential_env(ctx) });
+    let mut env = merged(merged(merged(process_env(), profile_env), tool_env), if using_broker { Default::default() } else { credential_env(ctx, "codex") });
     env.insert("CODEX_HOME".into(), codex_home.display().to_string());
     env.insert("XDG_CACHE_HOME".into(), cache_home(&home));
     env.insert("NO_COLOR".into(), "1".into());
