@@ -22,6 +22,7 @@ import type { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import { DUPLICATE_RUNTIME_CLOSE, WorkerHub } from "./worker-hub";
 import { saveCredential, saveVault } from "./harness-credentials";
+import { until } from "../test-support";
 
 type LeaseMessage = Extract<ControlToWorker, { type: "lease" }>;
 
@@ -118,13 +119,6 @@ const isHelloOk = (msg: ControlToWorker): msg is Extract<ControlToWorker, { type
 const isVaultUpdate = (msg: ControlToWorker): msg is Extract<ControlToWorker, { type: "vault.update" }> =>
   msg.type === "vault.update";
 
-async function until(check: () => Promise<boolean>, timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error("condition not reached in time");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
 
 async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise<Fixture> {
   const db = await seedAccounts(await openMemoryDb());
