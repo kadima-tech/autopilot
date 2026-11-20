@@ -4,7 +4,6 @@
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use std::collections::HashSet;
 
 /// One operation, as `workstream.verify` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,38 +177,17 @@ impl StepsReply {
     }
 }
 
-/// Which workstreams show their steps panel. Work opens it by itself once each
-/// time it reaches review or the merge queue; leaving those states lets the
-/// next arrival open it again. Opening only shows the panel: nothing runs.
-#[derive(Debug, Clone, Default)]
-pub struct StepsPanels {
-    open: HashSet<String>,
-    /// Work whose panel already opened during its current stay in review.
-    opened: HashSet<String>,
+/// The steps panel shows while work waits in review or the merge queue and is
+/// hidden while the agent works on it: a new run hides it and the run's end
+/// shows it again. Showing it only reads the steps; nothing runs.
+pub fn shows_steps(status: &str) -> bool {
+    crate::present::awaiting_review(status)
 }
 
-impl StepsPanels {
-    /// Note a workstream's status. True when this opened its panel.
-    pub fn observe(&mut self, id: &str, status: &str) -> bool {
-        if !crate::present::awaiting_review(status) {
-            self.opened.remove(id);
-            return false;
-        }
-        if !self.opened.insert(id.to_owned()) {
-            return false;
-        }
-        self.open.insert(id.to_owned());
-        true
-    }
-
-    pub fn is_open(&self, id: &str) -> bool {
-        self.open.contains(id)
-    }
-
-    /// The user closed it; it stays closed until the work reaches review again.
-    pub fn close(&mut self, id: &str) {
-        self.open.remove(id);
-    }
+/// The work has just come back from a run (or was first seen) ready for
+/// review: its steps are re-read, since the run may have changed them.
+pub fn steps_arrived(before: Option<&str>, now: &str) -> bool {
+    shows_steps(now) && !before.is_some_and(shows_steps)
 }
 
 /// A local attempt at one step.
@@ -309,27 +287,19 @@ mod tests {
     }
 
     #[test]
-    fn the_steps_panel_opens_once_on_review_and_the_merge_queue() {
-        let mut panels = StepsPanels::default();
-        assert!(!panels.observe("a", "running"));
-        assert!(!panels.is_open("a"));
-        assert!(panels.observe("a", "ready_for_review"));
-        assert!(panels.is_open("a") && !panels.is_open("b"));
-        // Once: later updates in review, or moving on to the merge queue, do not reopen it.
-        panels.close("a");
-        assert!(!panels.observe("a", "ready_for_review"));
-        assert!(!panels.observe("a", "ready_to_merge"));
-        assert!(!panels.is_open("a"));
-        // Back to work and into review again opens it again.
-        assert!(!panels.observe("a", "running"));
-        assert!(panels.observe("a", "ready_to_merge"));
-        assert!(panels.is_open("a"));
-        // Leaving review does not close a panel the user left open.
-        panels.observe("a", "done");
-        assert!(panels.is_open("a"));
-        for status in ["running", "done", "cancelled", "failed", "queued"] {
-            assert!(!panels.observe("c", status), "{status}");
+    fn the_steps_panel_shows_in_review_and_hides_while_the_agent_works() {
+        assert!(shows_steps("ready_for_review") && shows_steps("ready_to_merge"));
+        let working = ["queued", "running", "needs_action"];
+        for status in working.into_iter().chain(["done", "failed", "cancelled"]) {
+            assert!(!shows_steps(status), "{status}");
         }
+        // The end of a run brings it back and re-reads the steps; staying in
+        // review or moving on to the merge queue does not.
+        assert!(steps_arrived(Some("running"), "ready_to_merge"));
+        assert!(steps_arrived(None, "ready_for_review"));
+        assert!(!steps_arrived(Some("ready_for_review"), "ready_to_merge"));
+        assert!(!steps_arrived(Some("ready_to_merge"), "ready_to_merge"));
+        assert!(!steps_arrived(Some("ready_to_merge"), "running"));
     }
 
     #[test]

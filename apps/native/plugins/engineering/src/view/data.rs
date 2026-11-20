@@ -59,12 +59,13 @@ impl EngineeringScreen {
     /// the saved or first workstream is selected.
     fn set_workstreams(&mut self, mut list: Vec<Workstream>, cx: &mut Context<Self>) {
         workstreams::sort_recent(&mut list);
+        let before = self.selected_status();
         self.workstreams = list;
         if let Some(ws) = self.selected_workstream().cloned() {
             self.forward_workstream(ws);
         }
         self.restore_selection(cx);
-        self.observe_panels(cx);
+        self.refresh_steps(before, cx);
     }
 
     pub(super) fn restore_selection(&mut self, cx: &mut Context<Self>) {
@@ -82,6 +83,7 @@ impl EngineeringScreen {
     }
 
     fn upsert(&mut self, workstream: Workstream, cx: &mut Context<Self>) {
+        let before = self.selected_status();
         let selected = self.selected.as_deref() == Some(workstream.id.as_str());
         let archive_changed = self
             .workstreams
@@ -97,7 +99,9 @@ impl EngineeringScreen {
         }
         let review_changed =
             workstreams::upsert(&mut self.workstreams, workstream, self.selected.as_deref());
-        self.observe_panels(cx);
+        if selected {
+            self.refresh_steps(before, cx);
+        }
         if selected && review_changed {
             self.load_change(cx);
         }
@@ -117,6 +121,10 @@ impl EngineeringScreen {
             autopilot_plugin::Intent::new(autopilot_plugin::intents::PROJECT_OPEN)
                 .with("id", ws.project_id.clone()),
         );
+    }
+
+    fn selected_status(&self) -> Option<String> {
+        self.selected_workstream().map(|ws| ws.status.clone())
     }
 
     pub(super) fn selected_workstream(&self) -> Option<&Workstream> {

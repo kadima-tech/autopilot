@@ -12,6 +12,7 @@ use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, Workstream};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::memory::WorkerMemoryContext;
 use autopilot_shared::usage::harness_model_label;
+use autopilot_shared::verify;
 use autopilot_shared::task_snapshot::{
     ContextAbsent, RunContextSnapshot, SnapshotAttachment, Target, TaskSnapshot, WorkstreamTaskSnapshot,
 };
@@ -303,25 +304,14 @@ impl EngineeringScreen {
         cx.notify();
     }
 
-    /// Note each workstream's status: work that reaches review or the merge
-    /// queue opens its steps panel once. The selection, tab and focus stay as
-    /// they are, and opening only reads the steps; running one stays a click.
-    pub(super) fn observe_panels(&mut self, cx: &mut Context<Self>) {
-        let mut opened = false;
-        for ws in &self.workstreams {
-            let now = self.panels.observe(&ws.id, &ws.status);
-            opened |= now && self.selected.as_deref() == Some(ws.id.as_str());
-        }
-        if let (true, Some(id)) = (opened, self.selected.clone()) {
+    /// The selected work came back from a run ready for review: read its
+    /// steps again, since the run may have changed them. Nothing runs.
+    pub(super) fn refresh_steps(&mut self, before: Option<String>, cx: &mut Context<Self>) {
+        let Some(ws) = self.selected_workstream() else { return };
+        if verify::steps_arrived(before.as_deref(), &ws.status) {
+            let id = ws.id.clone();
             self.inspector.update(cx, |inspector, cx| inspector.show(&id, true, cx));
         }
-    }
-
-    pub(super) fn close_inspector(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.selected.as_deref() {
-            self.panels.close(id);
-        }
-        cx.notify();
     }
 
     pub(super) fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -2067,7 +2057,7 @@ impl EngineeringScreen {
                     .into_any_element()
             }
         };
-        let beside = self.panels.is_open(&ws.id)
+        let beside = verify::shows_steps(&ws.status)
             && self.current_tab() == Tab::Activity
             && self.others.element().is_none();
         let body = if beside {
