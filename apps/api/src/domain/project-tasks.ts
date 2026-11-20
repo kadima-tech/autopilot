@@ -16,6 +16,7 @@ import type {
   ProjectTaskStatus,
   ProjectTaskSummary,
   ProjectTaskView,
+  ProjectTaskWorkerChoice,
   ProjectTaskWorkstreamView,
   VisualEvidence,
   WorkstreamView,
@@ -24,6 +25,7 @@ import {
   PROJECT_TASK_STATUSES,
   parseImageOutputs,
   parseVisualEvidence,
+  projectHarnessPolicy,
   projectTaskDelivery,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
@@ -35,6 +37,13 @@ import { trackerDriver, trackerLabels } from "./trackers";
 import { getProjectTaskOriginNote } from "./project-notes";
 import { loadProjectIntegrationView } from "./project-integrations";
 import { listWorkstreamsForProjectTasks } from "./views";
+import {
+  defaultTaskWorkerView,
+  planningSettingsFrom,
+  taskWorkerView,
+  taskWorkerAvailability,
+  type TaskWorkerAvailability,
+} from "./task-worker";
 
 type Row = Record<string, any>;
 
@@ -491,6 +500,7 @@ function mapTask(
   integrations: ProjectIntegrationView[] = [],
   designMeta: DesignMeta = EMPTY_DESIGN_META(),
   originNote: ProjectTaskOriginNote | null = null,
+  worker: ProjectTaskWorkerChoice = defaultTaskWorkerView(),
 ): ProjectTaskView {
   const stats = workstreams.reduce(
     (acc, ws) => ({
@@ -531,6 +541,7 @@ function mapTask(
       ? designViewFromReview(designMeta, designReview, row.kind === "design" ? row : null)
       : null,
     designSpec: designSpecView(designMeta, row, featureReview),
+    worker,
     originNote,
     externalSource: row.external_source ?? null,
     externalId: row.external_id ?? null,
@@ -577,12 +588,15 @@ function mapTaskSummary(
   workstreams: ProjectTaskWorkstreamView[],
   integrations: ProjectIntegrationView[] = [],
   designMeta: DesignMeta = EMPTY_DESIGN_META(),
+  worker?: ProjectTaskWorkerChoice,
 ): ProjectTaskSummary {
   const { objective: _objective, designSpec, originNote: _originNote, ...summary } = mapTask(
     row,
     workstreams,
     integrations,
     designMeta,
+    null,
+    worker,
   );
   const { body: _body, ...designSpecSummary } = designSpec ?? {};
   return {
@@ -591,16 +605,53 @@ function mapTaskSummary(
   };
 }
 
+interface WorkerContexts {
+  fleet: TaskWorkerAvailability;
+  byProject: Map<string, { settings: ReturnType<typeof planningSettingsFrom>; policy: ReturnType<typeof projectHarnessPolicy> }>;
+}
+
+/**
+ * The project worker settings and harness policy for each ticket page, plus
+ * the one fleet/account snapshot the choices are checked against.
+ */
+async function loadWorkerContexts(db: Db, projectIds: string[]): Promise<WorkerContexts> {
+  const ids = Array.from(new Set(projectIds));
+  const [projects, fleet] = await Promise.all([
+    ids.length
+      ? db.rows<Row>(
+          `select id, configuration from projects where id in (${ids.map((_, index) => `$${index + 1}`).join(", ")})`,
+          ids,
+        )
+      : Promise.resolve([] as Row[]),
+    taskWorkerAvailability(db),
+  ]);
+  const byProject = new Map<string, { settings: ReturnType<typeof planningSettingsFrom>; policy: ReturnType<typeof projectHarnessPolicy> }>();
+  for (const project of projects) {
+    byProject.set(String(project.id), {
+      settings: planningSettingsFrom(project.configuration),
+      policy: projectHarnessPolicy(project.configuration),
+    });
+  }
+  return { fleet, byProject };
+}
+
+function workerFor(row: Row, contexts: WorkerContexts): ProjectTaskWorkerChoice {
+  const project = contexts.byProject.get(String(row.project_id));
+  if (!project) return defaultTaskWorkerView();
+  return taskWorkerView(row, project.settings, project.policy, contexts.fleet);
+}
+
 /** One task with everything the detail view shows. */
 export async function getProjectTaskView(db: Db, id: string): Promise<ProjectTaskView | null> {
   await ensureLegacyDesignReviewsMigrated(db);
   const row = await db.one<Row>(`select * from project_tasks where id = $1`, [id]);
   if (!row) return null;
-  const [workstreams, integrations, designMeta, originNote] = await Promise.all([
+  const [workstreams, integrations, designMeta, originNote, workerContexts] = await Promise.all([
     listWorkstreamsForProjectTasks(db, [id]),
     loadIntegrationsForProjects(db, [String(row.project_id)]),
     loadDesignMeta(db, [row]),
     getProjectTaskOriginNote(db, id, String(row.project_id)),
+    loadWorkerContexts(db, [String(row.project_id)]),
   ]);
   const results = await loadRunResults(
     db,
@@ -614,6 +665,7 @@ export async function getProjectTaskView(db: Db, id: string): Promise<ProjectTas
     integrations.get(String(row.project_id)) ?? [],
     designMeta,
     originNote,
+    workerFor(row, workerContexts),
   );
 }
 
@@ -648,13 +700,14 @@ export async function listProjectTaskViews(db: Db, projectIds: string[] = []): P
   if (rows.length === 0) return [];
 
   const projectIdsForKey = Array.from(new Set(rows.map((row) => String(row.project_id))));
-  const [workstreams, integrations, designMeta] = await Promise.all([
+  const [workstreams, integrations, designMeta, workerContexts] = await Promise.all([
     listWorkstreamsForProjectTasks(
       db,
       rows.map((row) => row.id),
     ),
     loadIntegrationsForProjects(db, projectIdsForKey),
     loadDesignMeta(db, rows),
+    loadWorkerContexts(db, projectIdsForKey),
   ]);
   const results = await loadRunResults(
     db,
@@ -677,6 +730,7 @@ export async function listProjectTaskViews(db: Db, projectIds: string[] = []): P
         byTask.get(row.id) ?? [],
         integrations.get(String(row.project_id)) ?? [],
         designMeta,
+        workerFor(row, workerContexts),
       ),
     )
     .sort((a, b) => {

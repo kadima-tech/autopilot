@@ -92,6 +92,45 @@ pub struct ProjectTask {
     pub stats: TaskStats,
     #[serde(deserialize_with = "de::vec")]
     pub workstreams: Vec<TaskWorkstream>,
+    /// The worker harness/account/model this ticket starts on.
+    #[serde(deserialize_with = "de::opt")]
+    pub worker: Option<TaskWorkerChoice>,
+}
+
+/// The worker harness/account/model a ticket starts on (`ProjectTaskWorkerChoice`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskWorkerChoice {
+    /// True only when the ticket itself carries a choice.
+    #[serde(deserialize_with = "de::flag")]
+    pub explicit: bool,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub adapter: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub model: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub profile_id: Option<String>,
+    /// The resolved choice in words.
+    #[serde(deserialize_with = "de::string")]
+    pub label: String,
+    /// Null when usable; otherwise what is missing and where to fix it.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub blocking: Option<String>,
+    pub project: TaskWorkerDefault,
+}
+
+/// The project worker default a ticket falls back to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskWorkerDefault {
+    #[serde(deserialize_with = "de::opt_string")]
+    pub adapter: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub model: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub profile_id: Option<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -240,6 +279,19 @@ pub struct TaskWorkstream {
     /// That run's visual-evidence decision, when it recorded one.
     #[serde(deserialize_with = "visual_evidence::de_visual_evidence")]
     pub result_visual_evidence: Option<VisualEvidenceView>,
+    /// The newest run on this workstream, for the harness/model it used.
+    #[serde(deserialize_with = "de::opt")]
+    pub latest_run: Option<TaskRun>,
+}
+
+/// The newest run's harness/model, as the task page reads it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskRun {
+    #[serde(deserialize_with = "de::string")]
+    pub adapter: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub model: Option<String>,
 }
 
 /// The planning board's columns, as the web's `COLUMNS` names them.
