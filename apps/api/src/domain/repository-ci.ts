@@ -3,10 +3,15 @@ import {
   CiError,
   ciProviders,
   getProvider,
+  latestCommitRuns,
   parseRepoSlug,
   providerForRemote,
-  type CiRunLogs,
+  rollupStatus,
+  type CiCheckStatus,
+  type CiRun,
+  type CiRunDetail,
   type CiScope,
+  type RepoProvider,
 } from "./providers";
 
 type Row = Record<string, any>;
@@ -19,36 +24,87 @@ export interface CiProviderChoice {
   defaultTarget: string;
 }
 
-export interface RepositoryCiView {
-  /** `ok` has results; the others say why there are none. Results are never carried alongside a failure. */
-  state: "ok" | "unconfigured" | "connection_required" | "denied" | "error";
+/** Why there are no results, or `ok`. Results are never carried alongside a failure. */
+export type CiState = "ok" | "unconfigured" | "connection_required" | "denied" | "error";
+
+interface CiSourceView {
+  provider: string;
+  label: string;
+  target: string;
+  assigned: boolean;
+}
+
+interface CiBase {
+  state: CiState;
   repository: string;
   /** Where the code is hosted, independent of where CI runs. */
   host: string | null;
-  source: { provider: string; label: string; target: string; assigned: boolean } | null;
-  providers: CiProviderChoice[];
+  source: CiSourceView | null;
   /** When the provider last answered; null when it did not. */
   verifiedAt: string | null;
-  scopes: CiScope[];
-  /** Scopes the provider would not let us read. */
-  denied: string[];
   message: string | null;
+}
+
+/** A workstream's CI: the runs of the branch it builds against and of its change request. Never the default branch's. */
+export interface BranchCiView extends CiBase {
+  providers: CiProviderChoice[];
+  branch: string;
+  /** The change request the runs include, when the workstream has one. */
+  change: number | null;
+  runs: CiRun[];
+}
+
+/** One repository's default-branch CI, for the project that owns it. */
+export interface DefaultBranchCiView extends CiBase {
+  repositoryId: string;
+  branch: string;
+  scope: CiScope | null;
+}
+
+/** A workstream's CI in one word for the selector, with when it was read. */
+export interface CiSummary {
+  workstreamId: string;
+  state: CiState;
+  /** The newest commit's runs rolled up; null when nothing was read or nothing ran. */
+  status: CiCheckStatus | null;
+  conclusion: string | null;
+  verifiedAt: string | null;
+  /** Why there is no state, when one could not be read. */
+  message?: string | null;
+}
+
+/** How long a summary is reused before the provider is asked again. */
+const SUMMARY_TTL_MS = 60_000;
+/** The most workstreams one summary read covers. */
+export const SUMMARY_LIMIT = 50;
+
+const UNCONFIGURED = "CI is not configured for this repository. Choose a provider and target in CI source.";
+
+/** A provider's refusal as the state a client names. */
+function failureState(err: unknown): { state: CiState; message: string } {
+  const message = err instanceof Error ? err.message : String(err);
+  if (!(err instanceof CiError)) return { state: "error", message };
+  const state: CiState = err.failure === "no_connection" ? "connection_required" : err.failure === "denied" ? "denied" : "error";
+  return { state, message };
 }
 
 /**
  * A repository's live CI, read through whichever registered provider it is
  * assigned to. With no assignment the provider that hosts the code is used
- * when it reports CI. Nothing here names a provider.
+ * when it reports CI. Nothing here names a provider, and nothing here
+ * re-runs, cancels or merges.
  */
 export class RepositoryCi {
+  private readonly cache = new Map<string, { at: number; summary: CiSummary }>();
+
   constructor(private readonly db: Db) {}
 
-  private async repoOf(workstreamId: string): Promise<Row> {
-    const ws = await this.db.one<Row>(`select repo_id from workstreams where id = $1`, [workstreamId]);
+  private async workstream(workstreamId: string): Promise<{ ws: Row; repo: Row }> {
+    const ws = await this.db.one<Row>(`select id, repo_id, branch, pr_number from workstreams where id = $1`, [workstreamId]);
     if (!ws) throw new Error("unknown workstream");
     const repo = ws.repo_id ? await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]) : null;
     if (!repo) throw new Error("This workstream has no repository.");
-    return repo;
+    return { ws, repo };
   }
 
   private choices(repo: Row): CiProviderChoice[] {
@@ -61,7 +117,7 @@ export class RepositoryCi {
   }
 
   /** The assigned provider and target, else the host's own. */
-  private async resolve(repo: Row) {
+  private async resolve(repo: Row): Promise<{ provider: RepoProvider; target: string; assigned: boolean } | null> {
     const slug = parseRepoSlug(repo.remote_url ?? null);
     if (repo.ci_provider && repo.ci_target) {
       const provider = getProvider(String(repo.ci_provider));
@@ -73,26 +129,19 @@ export class RepositoryCi {
     return { provider: hosting, target: hosting.ci.defaultTarget?.(slug) ?? slug, assigned: false };
   }
 
-  async view(workstreamId: string): Promise<RepositoryCiView> {
-    const repo = await this.repoOf(workstreamId);
+  /**
+   * Read through the repository's CI source. `read` gets the provider and
+   * target; the answer is `ok` with what it returned, or the state that says
+   * why there is none.
+   */
+  private async read<T>(
+    repo: Row,
+    read: (chosen: { provider: RepoProvider; target: string }) => Promise<T>,
+  ): Promise<CiBase & { result: T | null }> {
     const hosting = repo.remote_url ? await providerForRemote(String(repo.remote_url), repo.provider ?? null) : null;
-    const base = {
-      repository: String(repo.name),
-      host: hosting?.label ?? null,
-      providers: this.choices(repo),
-      verifiedAt: null,
-      scopes: [] as CiScope[],
-      denied: [] as string[],
-    };
+    const base = { repository: String(repo.name), host: hosting?.label ?? null, verifiedAt: null, result: null };
     const chosen = await this.resolve(repo);
-    if (!chosen?.provider.ci) {
-      return {
-        ...base,
-        state: "unconfigured",
-        source: null,
-        message: "No CI source is assigned. Choose a provider and target in CI source.",
-      };
-    }
+    if (!chosen?.provider.ci) return { ...base, state: "unconfigured", source: null, message: UNCONFIGURED };
     const source = {
       provider: chosen.provider.id,
       label: chosen.provider.ciLabel ?? chosen.provider.label,
@@ -100,27 +149,79 @@ export class RepositoryCi {
       assigned: chosen.assigned,
     };
     try {
-      const snapshot = await chosen.provider.ci.snapshot(chosen.target, String(repo.default_branch ?? "main"));
-      return {
-        ...base,
-        state: "ok",
-        source,
-        verifiedAt: new Date().toISOString(),
-        scopes: snapshot.scopes,
-        denied: snapshot.denied,
-        message: null,
-      };
+      const result = await read(chosen);
+      return { ...base, state: "ok", source, verifiedAt: new Date().toISOString(), message: null, result };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      const state =
-        err instanceof CiError ? (err.failure === "no_connection" ? "connection_required" : err.failure === "refused" ? "error" : "denied") : "error";
-      return { ...base, state, source, message };
+      return { ...base, ...failureState(err), source };
     }
+  }
+
+  /** The runs of the workstream's branch and its change request, newest first. */
+  async view(workstreamId: string): Promise<BranchCiView> {
+    const { ws, repo } = await this.workstream(workstreamId);
+    const branch = String(ws.branch ?? "");
+    const change = ws.pr_number == null ? null : Number(ws.pr_number);
+    // A workstream with no branch yet has no runs of its own; asking a provider for "" would answer every branch's.
+    const { result, ...read } = await this.read(repo, ({ provider, target }) => (branch ? provider.ci!.runs(target, branch, change) : Promise.resolve([])));
+    const view: BranchCiView = { ...read, providers: this.choices(repo), branch, change, runs: result ?? [] };
+    this.remember(workstreamId, view);
+    return view;
+  }
+
+  private remember(workstreamId: string, view: BranchCiView): void {
+    const latest = latestCommitRuns(view.runs);
+    const status = latest.length ? rollupStatus(latest) : null;
+    const failed = latest.find((run) => run.status === status && run.conclusion);
+    this.cache.set(workstreamId, {
+      at: Date.now(),
+      summary: { workstreamId, state: view.state, status, conclusion: failed?.conclusion ?? null, verifiedAt: view.verifiedAt, message: view.message },
+    });
+  }
+
+  /**
+   * Each workstream's CI in one word, for the selector. A summary read in the
+   * last minute is reused; a workstream that cannot be read says so.
+   */
+  async summaries(workstreamIds: string[]): Promise<CiSummary[]> {
+    const ids = [...new Set(workstreamIds.map((id) => id.trim()).filter(Boolean))].slice(0, SUMMARY_LIMIT);
+    return Promise.all(
+      ids.map(async (id) => {
+        const cached = this.cache.get(id);
+        if (cached && Date.now() - cached.at < SUMMARY_TTL_MS) return cached.summary;
+        try {
+          await this.view(id);
+          return this.cache.get(id)!.summary;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          return { workstreamId: id, state: "error" as const, status: null, conclusion: null, verifiedAt: null, message };
+        }
+      }),
+    );
+  }
+
+  /** One run's jobs, steps and logs, through the repository's CI source. */
+  async run(workstreamId: string, runId: string): Promise<CiRunDetail> {
+    const chosen = await this.resolve((await this.workstream(workstreamId)).repo);
+    if (!chosen?.provider.ci) throw new CiError("refused", "No CI source is assigned.");
+    return chosen.provider.ci.run(chosen.target, runId);
+  }
+
+  /** The default branch's CI of every repository a project owns: where the default branch's CI is shown. */
+  async project(projectId: string): Promise<DefaultBranchCiView[]> {
+    const repos = await this.db.rows<Row>(`select * from repos where project_id = $1 order by created_at, name`, [projectId]);
+    return Promise.all(
+      repos.map(async (repo) => {
+        const branch = String(repo.default_branch ?? "main");
+        const { result, ...read } = await this.read(repo, ({ provider, target }) => provider.ci!.head(target, branch));
+        return { ...read, repositoryId: String(repo.id), branch, scope: result };
+      }),
+    );
   }
 
   /** Save where the repository's CI lives; a null provider goes back to the code host's own. */
   async assign(workstreamId: string, provider: string | null, target: string | null): Promise<void> {
-    const repo = await this.repoOf(workstreamId);
+    const { repo } = await this.workstream(workstreamId);
+    this.cache.clear();
     if (!provider) {
       await this.db.rows(`update repos set ci_provider = null, ci_target = null, updated_at = now() where id = $1`, [repo.id]);
       return;
@@ -133,11 +234,5 @@ export class RepositoryCi {
       provider,
       trimmed,
     ]);
-  }
-
-  async logs(workstreamId: string, runId: string): Promise<CiRunLogs> {
-    const chosen = await this.resolve(await this.repoOf(workstreamId));
-    if (!chosen?.provider.ci) throw new CiError("refused", "No CI source is assigned.");
-    return chosen.provider.ci.logs(chosen.target, runId);
   }
 }

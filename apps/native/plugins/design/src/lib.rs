@@ -625,6 +625,7 @@ impl DesignScreen {
                     title: task.design_title().to_owned().into(),
                     sub: row_meta(task).into(),
                     dot: Some(row_tone(task).into()),
+                    ..Default::default()
                 })
                 .collect();
             let selected = self

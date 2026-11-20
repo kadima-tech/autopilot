@@ -8,11 +8,18 @@ use autopilot_kit::sidebar::{Group, Row};
 use autopilot_plugin::HostRequest;
 use autopilot_shared::api::Workstream;
 use autopilot_shared::present::{
-    project_filter, sidebar_groups, GroupKey, ProjectFilters, SidebarGroup,
+    self, project_filter, sidebar_groups, work_mark, workstream_forge, GroupKey, ProjectFilters,
+    SidebarGroup, SidebarRow, StateMark, Tone,
 };
-use autopilot_ui::{list, DotTone};
+use autopilot_shared::ci;
+use autopilot_ui::list;
 use gpui::Context;
 use std::rc::Rc;
+use std::time::Duration;
+
+/// How often the listed workstreams' CI is read again. The server reuses a
+/// read for a minute, so asking sooner would not be fresher.
+const CI_POLL: Duration = Duration::from_secs(60);
 
 impl EngineeringScreen {
     pub(super) fn group_open(&self, key: &str) -> bool {
@@ -96,6 +103,45 @@ impl EngineeringScreen {
         );
     }
 
+    /// Read the CI of every listed workstream now, then once a minute while the view lives.
+    pub(super) fn poll_ci_summaries(&mut self, cx: &mut Context<Self>) {
+        self.load_ci_summaries(cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CI_POLL).await;
+            let _ = this.update(cx, |this, cx| this.poll_ci_summaries(cx));
+        })
+        .detach();
+    }
+
+    /// Read the CI of every listed workstream once.
+    pub(super) fn load_ci_summaries(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self.visible().into_iter().filter(|ws| !ws.archived).map(|ws| ws.id).collect();
+        if !ids.is_empty() && !self.ci_reading {
+            self.ci_reading = true;
+            self.fetch(
+                cx,
+                move |client| client.ci_summaries(&ids),
+                |this, result, _| {
+                    this.ci_reading = false;
+                    // A failed read keeps the last answers; their age says how old they are.
+                    if let Ok(reply) = result {
+                        for summary in reply.items {
+                            this.ci_summaries.insert(summary.workstream_id.clone(), summary);
+                        }
+                    }
+                },
+            );
+        }
+    }
+
+    /// A workstream's CI as a mark: what was last read, or that nothing was.
+    pub(super) fn ci_mark(&self, id: &str) -> StateMark {
+        match self.ci_summaries.get(id) {
+            Some(summary) => summary.mark(present::now_seconds()),
+            None => ci::mark("loading", None, None, None),
+        }
+    }
+
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> Sidebar {
         let visible = self.visible();
         let archived = self.archived.clone().unwrap_or_default();
@@ -117,11 +163,7 @@ impl EngineeringScreen {
                 let rows: Vec<Row> = group
                     .rows
                     .iter()
-                    .map(|row| Row {
-                        title: row.title().to_owned().into(),
-                        sub: row.sub(group.key, project_name).into(),
-                        dot: row_dot(group.key, row.workstream, row.attention),
-                    })
+                    .map(|row| self.row(group.key, row, &project_name))
                     .collect();
                 let selected = current
                     .filter(|ix| open && (offset..offset + rows.len()).contains(ix))
@@ -161,25 +203,45 @@ impl EngineeringScreen {
     }
 }
 
-/// The dot the web draws before a row: green while running or merged, the
-/// attention tone for an item that needs the user.
-fn row_dot(
-    key: GroupKey,
-    ws: &Workstream,
-    attention: Option<&autopilot_shared::api::Attention>,
-) -> Option<DotTone> {
-    match key {
-        GroupKey::NeedsAction => Some(match attention {
-            Some(item) if item.severity == "urgent" => DotTone::Error,
-            _ => DotTone::Warning,
-        }),
-        GroupKey::Running => Some(DotTone::Live),
-        GroupKey::Recent => Some(if ws.status == "done" {
-            DotTone::Live
-        } else {
-            DotTone::Idle
-        }),
-        GroupKey::Ready => Some(DotTone::Accent),
-        GroupKey::Backlog | GroupKey::Queued | GroupKey::Archived => Some(DotTone::Idle),
+impl EngineeringScreen {
+    /// One selector row: the forge mark, a short identity, and the work and
+    /// CI state as glyphs. The branch and ids show when the row is selected;
+    /// the full status, on hover.
+    fn row(&self, key: GroupKey, row: &SidebarRow<'_>, project: &dyn Fn(&str) -> String) -> Row {
+        let ws = row.workstream;
+        let mut work = work_mark(&ws.status);
+        if let Some(item) = row.attention {
+            work.tone = if item.severity == "urgent" { Tone::Red } else { Tone::Amber };
+        }
+        let ci = self.ci_mark(&ws.id);
+        let forge = workstream_forge(ws);
+        let identity = present::short_branch(&ws.branch);
+        let selected_sub = match ws.pr_number {
+            Some(number) => format!("{identity} · {}", forge.change_ref(number)),
+            None => identity,
+        };
+        let short = match key {
+            GroupKey::NeedsAction => ws.title.clone(),
+            _ => project(&ws.project_id),
+        };
+        let detail = [
+            work.label.clone(),
+            format!("CI: {}", ci.label),
+            row.sub(key, project),
+            ws.branch.clone(),
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+        Row {
+            title: row.title().to_owned().into(),
+            sub: short.into(),
+            dot: None,
+            forge: Some(forge),
+            marks: vec![work, ci],
+            selected_sub: Some(selected_sub.into()),
+            detail: Some(detail.into()),
+        }
     }
 }

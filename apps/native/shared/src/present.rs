@@ -189,6 +189,158 @@ pub fn clock(iso: &str) -> String {
     }
 }
 
+/// The calendar date of a day count since the Unix epoch (Howard Hinnant's civil-from-days).
+pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(month <= 2), month, day)
+}
+
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// "Nov 20 · 02:19" in the machine's local time: when something ran.
+pub fn day_clock(iso: &str) -> String {
+    match parse_iso_seconds(iso) {
+        Some(seconds) => day_clock_at_offset(seconds, local_offset_seconds(seconds)),
+        None => String::new(),
+    }
+}
+
+pub fn day_clock_at_offset(utc_seconds: i64, offset_seconds: i64) -> String {
+    let local = utc_seconds + offset_seconds;
+    let (_, month, day) = civil_from_days(local.div_euclid(86_400));
+    format!("{} {day} · {}", MONTHS[(month - 1) as usize], clock_at_offset(utc_seconds, offset_seconds))
+}
+
+/// "02:19:02" in the machine's local time: a log line's timestamp.
+pub fn clock_seconds(iso: &str) -> String {
+    match parse_iso_seconds(iso) {
+        Some(seconds) => {
+            let day = (seconds + local_offset_seconds(seconds)).rem_euclid(86_400);
+            format!("{:02}:{:02}:{:02}", day / 3600, (day % 3600) / 60, day % 60)
+        }
+        None => String::new(),
+    }
+}
+
+/// How old something read at `iso` is, in words: "43 minutes", "2 hours".
+pub fn age_words(iso: &str, now: i64) -> String {
+    let Some(then) = parse_iso_seconds(iso) else {
+        return String::new();
+    };
+    let minutes = ((now - then).max(0) as f64 / 60.0).round() as i64;
+    match minutes {
+        0..=1 => "1 minute".to_owned(),
+        2..=59 => format!("{minutes} minutes"),
+        _ => {
+            let hours = (minutes as f64 / 60.0).round() as i64;
+            if hours < 48 {
+                format!("{hours} hour{}", plural(hours))
+            } else {
+                format!("{} days", (hours as f64 / 24.0).round() as i64)
+            }
+        }
+    }
+}
+
+/// A state at a glance: a glyph whose shape carries the state without its
+/// colour, a short label, and the tone it is coloured in. The workstream
+/// header and the selector say work and CI state in this one vocabulary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateMark {
+    pub glyph: &'static str,
+    pub label: String,
+    pub tone: Tone,
+}
+
+impl StateMark {
+    pub fn new(glyph: &'static str, label: impl Into<String>, tone: Tone) -> Self {
+        Self { glyph, label: label.into(), tone }
+    }
+}
+
+/// The glyphs of [`StateMark`]: each state family has its own shape.
+pub mod glyph {
+    /// Done well: passed, merged.
+    pub const DONE: &str = "●";
+    /// Went wrong: failed, needs the user.
+    pub const PROBLEM: &str = "◆";
+    /// Under way or waiting its turn.
+    pub const ACTIVE: &str = "◷";
+    /// Waiting on a person: review, merge.
+    pub const REVIEW: &str = "◉";
+    /// Stopped or refused: cancelled, no permission, no connection.
+    pub const BLOCKED: &str = "⊘";
+    /// Nothing to say: none configured, nothing ran, not known.
+    pub const NONE: &str = "○";
+}
+
+/// A workstream's work state as a [`StateMark`].
+pub fn work_mark(status: &str) -> StateMark {
+    let glyph = match status {
+        "done" => glyph::DONE,
+        "failed" | "needs_action" => glyph::PROBLEM,
+        "running" | "in_progress" | "queued" => glyph::ACTIVE,
+        "ready_for_review" | "ready_to_merge" => glyph::REVIEW,
+        "cancelled" => glyph::BLOCKED,
+        _ => glyph::NONE,
+    };
+    StateMark::new(glyph, status_label(status), workstream_tone(status))
+}
+
+/// Where a repository is hosted, for its mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forge {
+    GitHub,
+    GitLab,
+    /// A local mirror, or a host Autopilot has no mark for.
+    Other,
+}
+
+impl Forge {
+    /// The forge of a provider id (`github`, `gitlab`, `local`, …).
+    pub fn of(provider: Option<&str>) -> Self {
+        match provider.unwrap_or_default() {
+            "github" => Self::GitHub,
+            "gitlab" => Self::GitLab,
+            _ => Self::Other,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::GitHub => "GitHub",
+            Self::GitLab => "GitLab",
+            Self::Other => "Local branch",
+        }
+    }
+
+    /// "PR #412" / "MR !77": how the forge names a change request.
+    pub fn change_ref(self, number: i64) -> String {
+        match self {
+            Self::GitLab => format!("MR !{number}"),
+            Self::GitHub => format!("PR #{number}"),
+            Self::Other => format!("Change #{number}"),
+        }
+    }
+}
+
+/// The forge a workstream's branch lives on: its change request's provider, else its repository's.
+pub fn workstream_forge(ws: &Workstream) -> Forge {
+    Forge::of(ws.pr_provider.as_deref().or(ws.repo_provider.as_deref()))
+}
+
+/// A branch name short enough for a header strip: the last path segment, at most 28 characters.
+pub fn short_branch(branch: &str) -> String {
+    short(branch.rsplit('/').next().unwrap_or(branch), 28)
+}
+
 pub fn clock_at_offset(utc_seconds: i64, offset_seconds: i64) -> String {
     let day = (utc_seconds + offset_seconds).rem_euclid(86_400);
     format!("{:02}:{:02}", day / 3600, (day % 3600) / 60)

@@ -2,11 +2,12 @@
 //! Rows are plain data so the component holds no borrow of the screen's
 //! state.
 
+use crate::marks::{forge_mark, state_glyph};
 use autopilot_shared::present::palette::{NEW_TASK, SEARCH_PLACEHOLDER};
-use autopilot_shared::present::GroupKey;
+use autopilot_shared::present::{Forge, GroupKey, StateMark};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
-    Button, Collapsible, CountTone, DotTone, EmptyNote, Panel, SearchField, SelectableList,
+    tooltip, Button, Collapsible, CountTone, DotTone, EmptyNote, Panel, SearchField, SelectableList,
     StatusDot,
 };
 use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
@@ -14,11 +15,21 @@ use std::rc::Rc;
 
 pub const ROW_HEIGHT: f32 = 46.;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Row {
     pub title: SharedString,
     pub sub: SharedString,
     pub dot: Option<DotTone>,
+    /// Where the row's branch lives, drawn before the title in place of the dot.
+    pub forge: Option<Forge>,
+    /// States at a glance after the title (work, then CI), each a glyph whose
+    /// label is in [`Row::detail`].
+    pub marks: Vec<StateMark>,
+    /// The second line while the row is selected (the branch and its ids),
+    /// in place of `sub`.
+    pub selected_sub: Option<SharedString>,
+    /// Everything the row leaves out, on hover: branch, ids, the full status.
+    pub detail: Option<SharedString>,
 }
 
 pub struct Group {
@@ -101,6 +112,7 @@ impl RowGroup {
                 CountTone::Neutral
             });
         }
+        let selected = self.selected;
         let body: AnyElement = if count == 0 {
             EmptyNote::new(self.empty).compact().into_any_element()
         } else {
@@ -113,7 +125,7 @@ impl RowGroup {
                     SelectableList::new(
                         SharedString::from(format!("rows-{}", self.key)),
                         count,
-                        move |ix, _, _| render_row(&rows[ix]),
+                        move |ix, _, _| render_row(ix, &rows[ix], selected == Some(ix)),
                     )
                     .row_height(px(ROW_HEIGHT))
                     .selected(self.selected)
@@ -151,21 +163,31 @@ impl Sidebar {
     }
 }
 
-fn render_row(row: &Row) -> AnyElement {
+fn render_row(ix: usize, row: &Row, selected: bool) -> AnyElement {
     let base = theme().base;
+    let sub = match (&row.selected_sub, selected) {
+        (Some(sub), true) => sub.clone(),
+        _ => row.sub.clone(),
+    };
+    let lead: AnyElement = match row.forge {
+        Some(forge) => forge_mark(forge, 13.).into_any_element(),
+        None => div()
+            .flex_none()
+            .w(px(8.))
+            .children(row.dot.map(StatusDot::new))
+            .into_any_element(),
+    };
     div()
+        .id(("sidebar-row", ix))
         .flex_1()
         .min_w_0()
+        .h_full()
         .flex()
         .items_center()
         .gap(px(9.))
         .px(px(12.))
-        .child(
-            div()
-                .flex_none()
-                .w(px(8.))
-                .children(row.dot.map(StatusDot::new)),
-        )
+        .when_some(row.detail.clone(), |el, detail| el.tooltip(tooltip(detail)))
+        .child(lead)
         .child(
             div()
                 .flex_1()
@@ -187,10 +209,20 @@ fn render_row(row: &Row) -> AnyElement {
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .text_size(text::small())
-                        .text_color(color(base.faint))
-                        .child(row.sub.clone()),
+                        .text_color(color(if selected { base.dim } else { base.faint }))
+                        .child(sub),
                 ),
         )
+        .when(!row.marks.is_empty(), |el| {
+            el.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .children(row.marks.iter().map(state_glyph)),
+            )
+        })
         .into_any_element()
 }
 

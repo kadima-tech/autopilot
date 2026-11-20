@@ -22,6 +22,7 @@ use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::{Host, ViewContext, Workspace};
 use autopilot_shared::api::{ApiClient, Workstream};
+use autopilot_shared::ci::CiSummary;
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::layout::contribution_ref;
 use autopilot_shared::present;
@@ -121,9 +122,18 @@ pub struct EngineeringScreen {
     others: OtherTabs,
     /// The Check tab: the playbook's tests, run and screenshot for the selected work.
     verify: Entity<VerifyPanel>,
-    /// The repository's live CI: the header's entry point and its dialog.
+    /// The selected work's branch CI, an inspector opened from the view strip.
     ci: Entity<CiPanel>,
     _ci: Subscription,
+    /// The view strip's CI entry, which gets focus back when the inspector closes.
+    ci_entry: FocusHandle,
+    focus_ci_entry: bool,
+    /// Whether the CI inspector is open, kept for the saved state.
+    ci_open: bool,
+    /// Each listed workstream's CI in one word, for its row and the header.
+    ci_summaries: BTreeMap<String, CiSummary>,
+    /// A summary read is in flight; another waits for it.
+    ci_reading: bool,
     /// The run, build and test steps beside Activity, shown while the work
     /// waits in review or the merge queue (`verify::shows_steps`).
     inspector: Entity<VerifyInspector>,
@@ -144,10 +154,26 @@ impl EngineeringScreen {
         let mut others = OtherTabs::new(context.clone(), PLUGIN, DETAIL_SLOT);
         others.sync(&app.config);
         let verify = cx.new(|_| VerifyPanel::new(context.client.clone()));
-        let ci = cx.new(|cx| CiPanel::new(context.client.clone(), cx));
+        let ci = cx.new(|cx| {
+            let mut panel = CiPanel::new(context.client.clone(), cx);
+            panel.restore(saved.ci_open);
+            panel
+        });
         let host = context.host.clone();
-        let ci_events = cx.subscribe(&ci, move |this, _, event: &CiEvent, _| match event {
-            CiEvent::OpenConnections => this.open_connections(&host),
+        let ci_entry = cx.focus_handle();
+        let ci_events = cx.subscribe(&ci, move |this, _, event: &CiEvent, cx| {
+            match event {
+                CiEvent::OpenConnections => this.open_connections(&host),
+                CiEvent::Read(summary) => {
+                    this.ci_summaries.insert(summary.workstream_id.clone(), summary.clone());
+                }
+                CiEvent::Closed => {
+                    this.ci_open = false;
+                    this.focus_ci_entry = true;
+                    this.host.changed();
+                }
+            }
+            cx.notify();
         });
         let inspector = cx.new(|_| VerifyInspector::new(context.client.clone()));
         let mut screen = Self {
@@ -155,6 +181,11 @@ impl EngineeringScreen {
             verify,
             ci,
             _ci: ci_events,
+            ci_entry,
+            focus_ci_entry: false,
+            ci_open: saved.ci_open,
+            ci_summaries: BTreeMap::new(),
+            ci_reading: false,
             inspector,
             client: context.client,
             links: context.links,
@@ -191,6 +222,7 @@ impl EngineeringScreen {
         if screen.app.loaded {
             screen.restore_selection(cx);
         }
+        screen.poll_ci_summaries(cx);
         screen
     }
 
@@ -217,12 +249,16 @@ impl EngineeringScreen {
             workstream_id: self.selected.clone(),
             tab: Some(self.tab.key().to_owned()),
             groups: self.groups.clone(),
+            ci_open: self.ci_open,
         }
     }
 }
 
 impl Render for EngineeringScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focus_ci_entry) {
+            window.focus(&self.ci_entry);
+        }
         let viewer = self.render_viewer(window, cx);
         div()
             .flex_1()
@@ -232,6 +268,5 @@ impl Render for EngineeringScreen {
             .child(self.render_detail(cx))
             .children(self.fork.as_ref().map(|(dialog, _)| dialog.clone()))
             .children(viewer)
-            .child(self.ci.clone())
     }
 }

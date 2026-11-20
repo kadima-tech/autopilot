@@ -429,8 +429,10 @@ impl ProjectsScreen {
             ))
         };
 
+        // The default branch's CI has its one home here, above the work built on it.
+        self.default_ci.update(cx, |ci, cx| ci.show(project, cx));
         columns(
-            vec![],
+            vec![self.default_ci.clone().into_any_element()],
             vec![recent.into_any_element(), planning.into_any_element()],
         )
         .child(self.setup_panel(cx))
