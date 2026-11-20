@@ -677,6 +677,10 @@ async fn approval_hook(config: &ToolConfig, token: &str, stdin: &mut dyn std::io
         match result.get("decision").and_then(Value::as_str) {
             Some("allow") => return answer("allow", "Approved in Autopilot."),
             Some("deny") => {
+                // The control plane names the missing grant and where to give it.
+                if let Some(message) = result.get("message").and_then(Value::as_str).filter(|message| !message.is_empty()) {
+                    return answer("deny", message);
+                }
                 let note = result.get("note").and_then(Value::as_str).map(|note| format!(" {note}")).unwrap_or_default();
                 return answer(
                     "deny",
@@ -743,6 +747,28 @@ mod tests {
     async fn the_hook_denies_an_unreadable_request() {
         let outcome = run_tool_command(vec!["approval".into(), "hook".into()], None, &mut "not json".as_bytes()).await;
         assert!(outcome.stdout[0].contains("\"permissionDecision\":\"deny\""));
+    }
+
+    #[tokio::test]
+    async fn a_denial_passes_on_the_control_planes_missing_grant() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/api/agent/tools/approval", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            let _ = stream.read(&mut buf);
+            let body = json!({ "ok": true, "result": { "decision": "deny", "message": "Missing grant: `pnpm add` for this project." } }).to_string();
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        });
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), json!({ "approvalUrl": url, "token": "t" }).to_string()).unwrap();
+        let event = json!({ "tool_name": "Bash", "tool_input": { "command": "pnpm add left-pad" } }).to_string();
+        let outcome = run_tool_command(vec!["approval".into(), "hook".into()], Some(dir.path()), &mut event.as_bytes()).await;
+        server.join().unwrap();
+        let answer: Value = serde_json::from_str(&outcome.stdout[0]).unwrap();
+        assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
+        assert_eq!(answer["hookSpecificOutput"]["permissionDecisionReason"], "Missing grant: `pnpm add` for this project.");
     }
 
     #[tokio::test]

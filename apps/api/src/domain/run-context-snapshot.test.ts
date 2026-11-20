@@ -130,6 +130,7 @@ function input(overrides: Partial<CaptureRunContextInput> = {}): CaptureRunConte
 
 test("the snapshot records the prompt, instructions, design, tools, credentials and reach without a secret value", async (t) => {
   const db = await fixture(t);
+  await db.rows(`insert into tool_approval_rules (project_id, rule) values ('p1', 'bash:docker compose')`);
   await captureRunContextSnapshot(db, input());
 
   const read = await workstreamTaskSnapshot(db, "ws_1");
@@ -157,6 +158,16 @@ test("the snapshot records the prompt, instructions, design, tools, credentials 
   );
   assert.ok(context.tools.withheld.some((tool) => tool.id === "memory.propose" && /no endpoint/i.test(tool.reason)));
   assert.ok(context.tools.withheld.some((tool) => tool.id === "discovery.record" && /revoked/i.test(tool.reason)));
+  // What the run could do without asking: the operator's `run` command and the
+  // project's always-allow rule; the agent-recorded `test` entry grants nothing.
+  assert.equal(context.tools.approvals?.autoApprove, false);
+  assert.deepEqual(
+    context.tools.approvals?.rules.filter((entry) => entry.source !== "default"),
+    [
+      { rule: "bash:pnpm dev", source: "playbook" },
+      { rule: "bash:docker compose", source: "project" },
+    ],
+  );
   assert.equal(context.credentials.billing?.label, "API credits");
   assert.equal(context.credentials.harness?.present, true);
   assert.equal(context.credentials.harness?.kind, "api-key");

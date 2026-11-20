@@ -2,9 +2,10 @@
  * The material a run was given, recorded once when the control plane leases
  * the run. This is a read model on the run itself: no second permissions
  * model, no second run store. It captures the project instructions, prompt,
- * pinned design, attachments, harness/model, advertised tool grants,
- * credential presence (never a value) and repository reach that the worker
- * actually received at that moment.
+ * pinned design, attachments, harness/model, advertised tool grants, the
+ * commands and tools it could use without asking, credential presence
+ * (never a value) and repository reach that the worker actually received at
+ * that moment.
  */
 
 import { readFile } from "node:fs/promises";
@@ -28,6 +29,7 @@ import {
   playbookRecords,
   projectPlaybook,
 } from "./project-playbook";
+import { toolApprovalPolicy } from "./tool-approval-policy";
 import type { ResolvedToolGrants } from "./tools";
 
 type Row = Record<string, any>;
@@ -266,6 +268,7 @@ export async function captureRunContextSnapshot(db: Db, input: CaptureRunContext
     tools: {
       granted: grantedTools(input.tools),
       withheld: await withheldTools(db, input),
+      approvals: await toolApprovalPolicy(db, input.projectId, input.configuration),
     },
     credentials: {
       billing: input.billing

@@ -451,6 +451,8 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     instructions, the ticket snapshot, the pinned design and its asset, the
     attachments (including references whose bytes could not be read), the
     harness/model/profile/computer, the advertised and withheld tool grants,
+    what it could run without asking (the operator's playbook commands and the
+    project's "always allow" rules, the built-in rules counted, or auto-approve),
     credential and broker presence (never a value), the retained external
     access grants with their scope and revocation, and repository/forge reach.
     Every absence is listed with its reason. The snapshot is captured once, on
