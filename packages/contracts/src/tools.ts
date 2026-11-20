@@ -27,6 +27,32 @@ export const TOOL_ROLE_LABELS: Record<ToolRole, string> = {
   integration: "Integration",
 };
 
+/**
+ * Runtime handlers the control plane itself provides. A definition whose key
+ * is one of these (or a tool a plugin in effect registers) can be advertised
+ * to a run; any other definition is a management-only library entry.
+ */
+export const CORE_TOOL_HANDLERS = [
+  "pr.open",
+  "image.add",
+  "planning.context",
+  "planning.focus",
+  "planning.action",
+  "planning.plan",
+  "planning.refine",
+  "planning.note",
+  "planning.config",
+  "memory.propose",
+  "discovery.record",
+  "playbook.record",
+] as const;
+
+/** Environment variables a tool definition may reference as `env:NAME`. */
+export const TOOL_ENV_SECRET_NAMES = ["GITHUB_TOKEN", "GH_TOKEN", "GL_TOKEN", "GITLAB_TOKEN", "LINEAR_API_KEY", "JEV_API_KEY"] as const;
+
+/** Project integration config fields a definition may reference as `integration:provider:field`. */
+export const TOOL_INTEGRATION_SECRET_FIELDS = ["apiKey", "api_key", "token", "accessToken", "webhookSecret", "oauthRefreshToken"] as const;
+
 export const TOOL_SCOPE_KINDS = ["role", "project"] as const;
 export const ToolScopeKind = z.enum(TOOL_SCOPE_KINDS);
 export type ToolScopeKind = z.infer<typeof ToolScopeKind>;

@@ -14,15 +14,21 @@ import {
 import type { McpService } from "./domain/mcp";
 import { handleMcpRequest } from "./mcp-protocol";
 
+function isZodError(err: unknown): err is { issues: Array<{ message?: string }> } {
+  return Boolean(err && typeof err === "object" && "name" in err && (err as { name?: string }).name === "ZodError");
+}
+
+/**
+ * Invalid input reads like every other route's: the first issue's message, not
+ * zod's whole issue list as JSON.
+ */
 function errorMessage(err: unknown): string {
+  if (isZodError(err)) return err.issues[0]?.message ?? "Invalid input";
   return err instanceof Error ? err.message : String(err);
 }
 
 function errorStatus(err: unknown): number {
-  if (err instanceof McpRefusal) return 400;
-  if (err && typeof err === "object" && "name" in err && (err as { name?: string }).name === "ZodError") {
-    return 400;
-  }
+  if (err instanceof McpRefusal || isZodError(err)) return 400;
   return 500;
 }
 
@@ -31,6 +37,12 @@ function sendError(reply: FastifyReply, err: unknown) {
 }
 
 /**
+ * The client and grant settings routes and `GET /api/mcp` are served by the
+ * Rust server (apps/server/src/routes/mcp.rs); these handlers are the
+ * reference it is held to until the TypeScript API goes, and change with it
+ * (tests/parity.rs compares them). `POST /api/mcp`, the protocol itself, is
+ * still served here.
+ *
  * MCP transport plus the small client/grant settings surface.
  *
  * The settings endpoints sit behind the existing single-user local API

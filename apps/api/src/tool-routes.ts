@@ -34,6 +34,11 @@ function projectIdFrom(query: unknown): string | null {
 }
 
 /**
+ * Served by the Rust server (apps/server/src/routes/tools.rs); these handlers
+ * are the reference it is held to until the TypeScript API goes. Change both
+ * together: `cargo test -p autopilot-server` compares them on every route
+ * (tests/parity.rs) and fails when they answer differently.
+ *
  * Shared tool management.
  *
  * The routes are project-editor shaped: the library is install-wide, while the

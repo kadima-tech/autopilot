@@ -90,10 +90,15 @@ test("turning a plugin off withdraws its tools; uninstalling it removes its data
   const { db, runtime } = await runtimeWith(PROBE);
   await runtime.callTool("test.probe.count", {}, caller);
   assert.ok(pluginTool("test.probe.count"));
+  // The Rust server reads the tools in effect from this record.
+  const recorded = async () =>
+    ((await db.one<{ provides: { tools: string[] } }>(`select provides from plugin_runtime where id = 'current'`))?.provides.tools ?? []);
+  assert.ok((await recorded()).includes("test.probe.count"));
 
   await setPluginEnabled(db, "test.probe", false);
   await runtime.reload();
   assert.equal(pluginTool("test.probe.count"), null);
+  assert.ok(!(await recorded()).includes("test.probe.count"), "the record drops a plugin that is off");
   assert.deepEqual(runtime.serverStatus("test.probe"), { state: "off" });
   await assert.rejects(runtime.callTool("test.probe.count", {}, caller), /not running/);
   const resolved = await resolveLeaseToolGrants(db, { projectId: "proj_1", role: "engineering", endpoints: {}, apiBaseUrl: "http://control.test" });

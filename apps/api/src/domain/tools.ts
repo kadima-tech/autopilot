@@ -1,4 +1,7 @@
 import {
+  CORE_TOOL_HANDLERS,
+  TOOL_ENV_SECRET_NAMES,
+  TOOL_INTEGRATION_SECRET_FIELDS,
   TOOL_ROLE_LABELS,
   ToolDefinitionInputSchema,
   isToolSecretRef,
@@ -26,25 +29,13 @@ type Row = Record<string, any>;
  * Runtime handlers the library can map a definition onto.
  *
  * A definition whose key has a handler becomes available to a worker whose
- * lease has an endpoint for it. The control plane's own tools are the fixed
- * set below; a plugin's tools join while the plugin is in effect. A
- * definition without a handler is still a first-class library entry (it can
- * be versioned, granted and revoked); it is simply not advertised.
+ * lease has an endpoint for it. The control plane's own tools are
+ * `CORE_TOOL_HANDLERS` (in the contracts, so the Rust server reads the same
+ * list); a plugin's tools join while the plugin is in effect. A definition
+ * without a handler is still a first-class library entry (it can be
+ * versioned, granted and revoked); it is simply not advertised.
  */
-const CORE_TOOL_HANDLERS = new Set([
-  "pr.open",
-  "image.add",
-  "planning.context",
-  "planning.focus",
-  "planning.action",
-  "planning.plan",
-  "planning.refine",
-  "planning.note",
-  "planning.config",
-  "memory.propose",
-  "discovery.record",
-  "playbook.record",
-]);
+const CORE_HANDLERS: ReadonlySet<string> = new Set(CORE_TOOL_HANDLERS);
 
 /** A plugin's tool as the library and the lease need it. */
 export interface PluginToolEntry {
@@ -886,24 +877,6 @@ export async function leaseHasPinnedTools(db: Db, leaseId: string): Promise<bool
   return Number(row?.n ?? 0) > 0;
 }
 
-const ENV_SECRET_NAMES = [
-  "GITHUB_TOKEN",
-  "GH_TOKEN",
-  "GL_TOKEN",
-  "GITLAB_TOKEN",
-  "LINEAR_API_KEY",
-  "JEV_API_KEY",
-];
-
-const INTEGRATION_SECRET_FIELDS = [
-  "apiKey",
-  "api_key",
-  "token",
-  "accessToken",
-  "webhookSecret",
-  "oauthRefreshToken",
-];
-
 /**
  * The names of secrets a definition may reference, never their values.
  *
@@ -911,7 +884,7 @@ const INTEGRATION_SECRET_FIELDS = [
  * the tool library does not introduce a second credential store.
  */
 export async function toolSecretRefs(db: Db, projectId: string | null): Promise<ToolSecretRefView[]> {
-  const refs: ToolSecretRefView[] = ENV_SECRET_NAMES.map((name) => ({
+  const refs: ToolSecretRefView[] = TOOL_ENV_SECRET_NAMES.map((name) => ({
     ref: `env:${name}`,
     label: `${name} (environment)`,
     source: "environment" as const,
@@ -925,7 +898,7 @@ export async function toolSecretRefs(db: Db, projectId: string | null): Promise<
   );
   for (const row of rows) {
     const config = asRecord(row.config);
-    for (const field of INTEGRATION_SECRET_FIELDS) {
+    for (const field of TOOL_INTEGRATION_SECRET_FIELDS) {
       const value = config[field];
       if (typeof value !== "string" || !value.trim()) continue;
       refs.push({
@@ -967,5 +940,5 @@ export async function resolveToolSecret(
 
 /** The runtime id a tool's handler maps to; exposed for lease construction and tests. */
 export function runtimeHandlerFor(key: string): string | null {
-  return CORE_TOOL_HANDLERS.has(key) || pluginTools.has(key) ? key : null;
+  return CORE_HANDLERS.has(key) || pluginTools.has(key) ? key : null;
 }

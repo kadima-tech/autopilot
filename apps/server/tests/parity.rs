@@ -105,7 +105,11 @@ impl Server {
 
 /// Generated ids and timestamps differ between two writes by design.
 fn is_generated(text: &str) -> bool {
-    let id = ["rpol_", "rnode_", "redge_"].iter().any(|prefix| {
+    // An MCP token (and its display prefix) is random by design.
+    if text.starts_with("apmcp_") {
+        return true;
+    }
+    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_"].iter().any(|prefix| {
         text.strip_prefix(prefix).is_some_and(|rest| rest.len() == 10 && rest.chars().all(|c| c.is_ascii_hexdigit()))
     });
     let timestamp = text.len() == 24 && text.ends_with('Z') && text.as_bytes()[10] == b'T';
@@ -150,6 +154,25 @@ impl Check<'_> {
         (rust.1, ts.1)
     }
 
+    /// A write where each side acts on its own record: the TypeScript answer
+    /// has each `from` replaced by its `to` before the two are compared.
+    async fn same_each(
+        &mut self,
+        method: &str,
+        (rust_path, ts_path): (&str, &str),
+        (rust_body, ts_body): (Option<Value>, Option<Value>),
+        renames: &[(&str, &str)],
+    ) -> (Value, Value) {
+        let ts = self.server.call(Side::TypeScript, method, ts_path, ts_body.as_ref()).await;
+        let rust = self.server.call(Side::Rust, method, rust_path, rust_body.as_ref()).await;
+        let mut text = serde_json::to_string(&ts.1).unwrap();
+        for (from, to) in renames {
+            text = text.replace(from, to);
+        }
+        self.compare(method, rust_path, rust.clone(), (ts.0, serde_json::from_str(&text).unwrap()), true);
+        (rust.1, ts.1)
+    }
+
     fn compare(&mut self, method: &str, path: &str, rust: (u16, Value), ts: (u16, Value), mask: bool) {
         let (rust_json, ts_json) = (normalize(&rust.1, mask), normalize(&ts.1, mask));
         if rust.0 != ts.0 || rust_json != ts_json {
@@ -181,7 +204,7 @@ fn graph(model: &str) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn routing_routes_answer_as_the_typescript_api_does() {
+async fn owned_routes_answer_as_the_typescript_api_does() {
     if !repo_root().join("node_modules/tsx/dist/cli.mjs").is_file() {
         eprintln!("skipped: run `pnpm install` so the TypeScript API can start");
         return;
@@ -223,6 +246,24 @@ async fn routing_routes_answer_as_the_typescript_api_does() {
         .unwrap();
 
     let mut check = Check { server: &server, failures: Vec::new() };
+    routing(&mut check).await;
+    tools(&mut check, &db).await;
+    mcp(&mut check, &db).await;
+
+    // Auth: a request without the operator token is refused the same way.
+    let anonymous = server.http.get(format!("{}/api/routing/node-kinds", server.base)).send().await.unwrap();
+    assert_eq!(anonymous.status(), 401);
+    assert_eq!(anonymous.headers().get("x-autopilot-auth").unwrap(), "required");
+
+    let failures = std::mem::take(&mut check.failures);
+    drop(check);
+    drop(server);
+    db.close().await;
+    engine.close().await.unwrap();
+    assert!(failures.is_empty(), "{} difference(s):\n{}", failures.len(), failures.join("\n"));
+}
+
+async fn routing(check: &mut Check<'_>) {
     let p = "proj_notes";
 
     check.same("GET", "/api/routing/node-kinds", None).await;
@@ -306,18 +347,106 @@ async fn routing_routes_answer_as_the_typescript_api_does() {
     check.same_write("DELETE", &format!("/api/routing/policies/{rust_id}"), &format!("/api/routing/policies/{ts_id}"), None).await;
     check.same_write("DELETE", &format!("/api/routing/policies/{rust_id}"), &format!("/api/routing/policies/{ts_id}"), None).await;
     check.same("GET", &format!("/api/routing/policies?projectId={p}"), None).await;
+}
 
-    // Auth: a request without the operator token is refused the same way.
-    let anonymous = server.http.get(format!("{}/api/routing/node-kinds", server.base)).send().await.unwrap();
-    assert_eq!(anonymous.status(), 401);
-    assert_eq!(anonymous.headers().get("x-autopilot-auth").unwrap(), "required");
+async fn tools(check: &mut Check<'_>, db: &sqlx::PgPool) {
+    let p = "proj_notes";
+    // A project integration whose config holds a secret a definition may name.
+    sqlx::query(
+        "insert into project_integrations (id, project_id, provider, name, config)
+         values ('int_parity', 'proj_notes', 'linear', 'Linear', '{\"apiKey\": \"secret\", \"token\": \"  \"}'::jsonb)",
+    )
+    .execute(db)
+    .await
+    .unwrap();
 
-    let failures = std::mem::take(&mut check.failures);
-    drop(check);
-    drop(server);
-    db.close().await;
-    engine.close().await.unwrap();
-    assert!(failures.is_empty(), "{} difference(s):\n{}", failures.len(), failures.join("\n"));
+    for path in [
+        "/api/tools".to_string(),
+        format!("/api/tools?projectId={p}"),
+        "/api/tools/roles".to_string(),
+        "/api/tools/secrets".to_string(),
+        format!("/api/tools/secrets?projectId=%20{p}%20"),
+        format!("/api/tools/effective?projectId={p}&role=pm"),
+        format!("/api/tools/effective?projectId={p}&role=nobody"),
+        "/api/tools/effective?role=pm".to_string(),
+    ] {
+        check.same("GET", &path, None).await;
+    }
+
+    // Creates: each side makes its own tool; refusals are the same for both.
+    let definition = |key: &str| json!({
+        "key": key,
+        "name": "  Parity search ",
+        "description": "Finds things",
+        "permission": "search:read",
+        "parameters": [
+            { "name": "query", "type": "string", "description": "What to find", "required": true },
+            { "name": "token", "type": "string", "secret": true },
+        ],
+        "secretRef": "integration:linear:apiKey",
+    });
+    let renames = [("parity.ts", "parity.rust"), ("tool_parity_ts", "tool_parity_rust")];
+    let (rust, ts) = check
+        .same_each("POST", ("/api/tools", "/api/tools"), (Some(definition("parity.rust")), Some(definition("parity.ts"))), &renames)
+        .await;
+    let rust_id = rust["tool"]["id"].as_str().unwrap_or_else(|| panic!("rust did not create a tool: {rust}")).to_string();
+    let ts_id = ts["tool"]["id"].as_str().unwrap_or_else(|| panic!("typescript did not create a tool: {ts}")).to_string();
+    for refused in [
+        definition("pr.open"),
+        json!({ "key": "Bad Key", "name": "x", "permission": "a" }),
+        json!({ "key": "no.ref", "name": "x", "permission": "a", "parameters": [{ "name": "s", "secret": true }] }),
+        json!({ "key": "bad.ref", "name": "x", "permission": "a", "secretRef": "plain" }),
+        json!({}),
+        Value::Null,
+    ] {
+        check.same_write("POST", "/api/tools", "/api/tools", Some(refused)).await;
+    }
+
+    // Updates: a new version, then the same again (no change), a key change, refusals.
+    let both = |path: &str| (path.replace("{id}", &rust_id), path.replace("{id}", &ts_id));
+    let (rust_path, ts_path) = both("/api/tools/{id}");
+    for patch in [
+        json!({ "name": "Renamed", "parameters": [{ "name": "query", "required": true }], "secretRef": null }),
+        json!({ "name": "Renamed", "parameters": [{ "name": "query", "required": true }], "secretRef": null }),
+        json!({ "key": "other.key" }),
+        json!({ "permission": "Not Valid" }),
+        json!({ "parameters": [{ "name": "s", "secret": true }] }),
+    ] {
+        check.same_each("PUT", (&rust_path, &ts_path), (Some(patch.clone()), Some(patch)), &renames).await;
+    }
+    check.same("PUT", "/api/tools/tool_missing", Some(json!({ "name": "x" }))).await;
+
+    // Grants on each side's tool, then revoking them.
+    let (rust_grants, ts_grants) = both("/api/tools/{id}/grants");
+    let mut granted = Vec::new();
+    for body in [
+        json!({ "scopeKind": "role", "scopeId": "pm" }),
+        json!({ "scopeKind": "project", "scopeId": p, "version": 1 }),
+        json!({ "scopeKind": "role", "scopeId": "nobody" }),
+        json!({ "scopeKind": "project", "scopeId": "nope" }),
+        json!({ "scopeKind": "role", "scopeId": "design", "version": 9 }),
+        json!({ "scopeKind": "team", "scopeId": "x" }),
+    ] {
+        let (rust, ts) = check.same_each("POST", (&rust_grants, &ts_grants), (Some(body.clone()), Some(body)), &renames).await;
+        if let (Some(r), Some(t)) = (rust["grant"]["id"].as_str(), ts["grant"]["id"].as_str()) {
+            granted.push((r.to_string(), t.to_string()));
+        }
+    }
+    check.same("POST", "/api/tools/tool_missing/grants", Some(json!({ "scopeKind": "role", "scopeId": "pm" }))).await;
+    check.same("GET", &format!("/api/tools/effective?projectId={p}&role=pm"), None).await;
+    for (rust_grant, ts_grant) in &granted {
+        let paths = (format!("{rust_grants}/{rust_grant}"), format!("{ts_grants}/{ts_grant}"));
+        check.same_each("DELETE", (&paths.0, &paths.1), (None, None), &renames).await;
+    }
+    check.same_write("DELETE", &format!("{rust_grants}/toolg_missing"), &format!("{ts_grants}/toolg_missing"), None).await;
+    let listed = check.same("GET", &format!("/api/tools?projectId={p}"), None).await;
+    // The plugin tool is executable only because the plugin runtime recorded
+    // it as in effect; both sides agreeing on `false` would hide a broken record.
+    let plugin_tool = listed["tools"]
+        .as_array()
+        .and_then(|tools| tools.iter().find(|tool| tool["key"] == "autopilot.github.repository.search"))
+        .unwrap_or_else(|| panic!("the GitHub plugin's tool is not in the library: {listed}"));
+    assert_eq!(plugin_tool["executable"], json!(true), "a plugin tool in effect is executable");
 }
 
 fn named(name: &str, model: &str) -> Value {
@@ -332,4 +461,74 @@ fn invalid_graph() -> Value {
     graph["nodes"][2]["config"]["model"] = json!("opencode/whatever");
     graph["name"] = json!("Not allowed");
     graph
+}
+
+async fn mcp(check: &mut Check<'_>, db: &sqlx::PgPool) {
+    let p = "proj_notes";
+    check.same("GET", "/api/mcp", None).await;
+    check.same("GET", "/api/mcp/clients", None).await;
+
+    // Creates: each side makes its own client, with and without a project grant.
+    let renames = [("Parity TS", "Parity Rust")];
+    let created = |name: &str| json!({ "name": format!("  {name} "), "projectId": p, "scopes": ["note:read", "project:read"] });
+    let (rust, ts) = check
+        .same_each("POST", ("/api/mcp/clients", "/api/mcp/clients"), (Some(created("Parity Rust")), Some(created("Parity TS"))), &renames)
+        .await;
+    let rust_id = rust["client"]["id"].as_str().unwrap_or_else(|| panic!("rust did not create a client: {rust}")).to_string();
+    let ts_id = ts["client"]["id"].as_str().unwrap_or_else(|| panic!("typescript did not create a client: {ts}")).to_string();
+    let bare = |name: &str| json!({ "name": name });
+    check.same_each("POST", ("/api/mcp/clients", "/api/mcp/clients"), (Some(bare("Parity Rust")), Some(bare("Parity TS"))), &renames).await;
+    for refused in [
+        json!({}),
+        json!({ "name": "  " }),
+        json!({ "name": "x", "scopes": ["nope"] }),
+        json!({ "name": "x", "projectId": "nope" }),
+        Value::Null,
+    ] {
+        check.same_write("POST", "/api/mcp/clients", "/api/mcp/clients", Some(refused)).await;
+    }
+    check.same("GET", "/api/mcp/clients", None).await;
+
+    // Grants on each side's client.
+    let each = |path: &str| (path.replace("{id}", &rust_id), path.replace("{id}", &ts_id));
+    let grants = each(&format!("/api/mcp/clients/{{id}}/grants/{p}"));
+    for body in [json!({ "scopes": ["ticket:read", "project:read", "ticket:read"] }), json!({ "scopes": [] }), json!({ "scopes": "x" }), json!({})] {
+        check.same_each("PUT", (&grants.0, &grants.1), (Some(body.clone()), Some(body)), &renames).await;
+    }
+    let unknown_project = each("/api/mcp/clients/{id}/grants/nope");
+    check
+        .same_each("PUT", (&unknown_project.0, &unknown_project.1), (Some(json!({ "scopes": [] })), Some(json!({ "scopes": [] }))), &renames)
+        .await;
+    check.same("PUT", &format!("/api/mcp/clients/mcp_missing/grants/{p}"), Some(json!({ "scopes": [] }))).await;
+
+    // The call log, read with every filter and limit shape.
+    sqlx::query(
+        "insert into mcp_calls (id, client_id, client_name, project_id, tool, request_key, outcome, detail, created_at) values
+           ('mcpcall_a', 'mcp_x', 'X', 'proj_notes', 'project.read', null, 'ok', '{}'::jsonb, now() - interval '1 minute'),
+           ('mcpcall_b', 'mcp_x', 'X', null, 'note.create', 'k1', 'refused', '{\"reason\": \"scope\"}'::jsonb, now())",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    for query in ["", "?limit=1", "?limit=abc", "?limit=0", "?limit=1e3", "?clientId=mcp_x&limit=%201%20", "?projectId=%20proj_notes%20&limit=12", "?clientId="] {
+        check.same("GET", &format!("/api/mcp/calls{query}"), None).await;
+    }
+
+    // Rotating, then revoking grants and clients, and what a revoked client refuses.
+    let rotate = each("/api/mcp/clients/{id}/rotate");
+    check.same_each("POST", (&rotate.0, &rotate.1), (None, None), &renames).await;
+    check.same("POST", "/api/mcp/clients/mcp_missing/rotate", None).await;
+    for _ in 0..2 {
+        check.same_each("DELETE", (&grants.0, &grants.1), (None, None), &renames).await;
+    }
+    let revoke = each("/api/mcp/clients/{id}/revoke");
+    for _ in 0..2 {
+        check.same_each("POST", (&revoke.0, &revoke.1), (None, None), &renames).await;
+    }
+    check.same_each("POST", (&rotate.0, &rotate.1), (None, None), &renames).await;
+    check.same_each("PUT", (&grants.0, &grants.1), (Some(json!({ "scopes": [] })), Some(json!({ "scopes": [] }))), &renames).await;
+    check.same("GET", "/api/mcp/clients", None).await;
+
+    // The protocol endpoint is still the TypeScript API's, reached through the server.
+    check.same("POST", "/api/mcp", Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }))).await;
 }

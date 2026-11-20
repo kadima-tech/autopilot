@@ -243,6 +243,7 @@ export class PluginRuntime {
     const entries = [...tools.values()].map((tool) => tool.entry);
     await registerPluginTools(this.db, entries);
     setPluginTools(entries);
+    await recordPluginsInEffect(this.db, { tools: entries.map((entry) => entry.key) });
     setTrackers(trackers);
     setForges(forges);
     setHarnessDefinitions(harnesses);
@@ -384,4 +385,17 @@ export class PluginRuntime {
     for (const plugin of this.isolated.values()) plugin.stop();
     this.isolated.clear();
   }
+}
+
+/**
+ * What the plugins in effect provide, written after every reload for the Rust
+ * server (apps/server), which reads it instead of running the plugins itself.
+ * Only what it serves so far is recorded: the plugin tool keys.
+ */
+async function recordPluginsInEffect(db: Db, provides: { tools: string[] }): Promise<void> {
+  await db.rows(
+    `insert into plugin_runtime (id, provides, updated_at) values ('current', $1::jsonb, now())
+     on conflict (id) do update set provides = excluded.provides, updated_at = now()`,
+    [JSON.stringify(provides)],
+  );
 }
