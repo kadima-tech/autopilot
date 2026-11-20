@@ -289,7 +289,7 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     if let Some(credential) = ctx.credential.as_ref() {
         ctx.progress(format!("Using the profile credential {}; running the isolated {provider} route.", credential.env_var));
     }
-    let env = merged(merged(merged(process_env(), agent_tool_env(ctx).await?), credential_env(ctx)), [
+    let env = merged(merged(merged(process_env(), agent_tool_env(ctx).await?), credential_env(ctx, "dsh")), [
         ("DSH_HOME", home.display().to_string()),
         ("NO_COLOR", "1".into()),
     ]);

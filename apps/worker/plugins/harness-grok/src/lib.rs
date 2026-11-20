@@ -155,7 +155,7 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         ctx.progress(format!("Billing: {label}. Grok mints through the credential broker; no local login is read."));
     }
 
-    let mut env = merged(merged(merged(merged(process_env(), profile_env), tool_env), credential_env(ctx)), [
+    let mut env = merged(merged(merged(merged(process_env(), profile_env), tool_env), credential_env(ctx, "grok")), [
         ("GROK_HOME", grok_home.display().to_string()),
         ("XDG_CACHE_HOME", cache_home(&home)),
         ("NO_COLOR", "1".into()),

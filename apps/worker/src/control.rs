@@ -413,14 +413,21 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
     }
 }
 
-async fn connect_once(shared: &Arc<Shared>, session: &Arc<Session>) {
+/// How long to wait before reconnecting, by how the last connection ended.
+const RECONNECT: Duration = Duration::from_secs(2);
+/// The control plane refused this process because another one holds its
+/// runtime id (close code 4009). Retrying every 2s would only add noise.
+const RECONNECT_DUPLICATE: Duration = Duration::from_secs(60);
+const DUPLICATE_RUNTIME_CLOSE: u16 = 4009;
+
+async fn connect_once(shared: &Arc<Shared>, session: &Arc<Session>) -> Duration {
     let url = &shared.config.control_url;
     shared.log(&format!("connecting to {url}"));
     let socket = match tokio_tungstenite::connect_async(url.as_str()).await {
         Ok((socket, _)) => socket,
         Err(err) => {
             shared.log(&format!("socket error: {err}"));
-            return;
+            return RECONNECT;
         }
     };
     shared.log("connected");
@@ -438,10 +445,21 @@ async fn connect_once(shared: &Arc<Shared>, session: &Arc<Session>) {
         let (shared, session) = (shared.clone(), session.clone());
         tokio::spawn(async move { register(&shared, &session, false).await });
     }
+    let mut retry = RECONNECT;
     while let Some(frame) = read.next().await {
         match frame {
             Ok(Message::Text(text)) => handle_message(shared, session, text.as_str()),
-            Ok(Message::Close(_)) => break,
+            Ok(Message::Close(frame)) => {
+                if frame.is_some_and(|frame| u16::from(frame.code) == DUPLICATE_RUNTIME_CLOSE) {
+                    shared.log(&format!(
+                        "another worker process is connected as {}; give this one its own RUNTIME_ID. Retrying in {}s",
+                        shared.config.runtime_id,
+                        RECONNECT_DUPLICATE.as_secs()
+                    ));
+                    retry = RECONNECT_DUPLICATE;
+                }
+                break;
+            }
             Ok(_) => {}
             Err(err) => {
                 shared.log(&format!("socket error: {err}"));
@@ -451,6 +469,7 @@ async fn connect_once(shared: &Arc<Shared>, session: &Arc<Session>) {
     }
     shared.set_outbox(None);
     writer.abort();
+    retry
 }
 
 /// Re-probe periodically so a harness installed while the runtime is up joins
@@ -483,8 +502,10 @@ pub async fn run(shared: Arc<Shared>) {
     let session = Arc::new(Session::default());
     tokio::spawn(rescan(shared.clone(), session.clone()));
     loop {
-        connect_once(&shared, &session).await;
-        shared.log("disconnected, retrying in 2s");
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        let retry = connect_once(&shared, &session).await;
+        if retry == RECONNECT {
+            shared.log("disconnected, retrying in 2s");
+        }
+        tokio::time::sleep(retry).await;
     }
 }

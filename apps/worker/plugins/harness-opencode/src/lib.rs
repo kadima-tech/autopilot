@@ -95,7 +95,7 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     };
     let tool_env = agent_tool_env(ctx).await?;
     let env = merged(
-        merged(merged(merged(process_env(), profile_env), tool_env), credential_env(ctx)),
+        merged(merged(merged(process_env(), profile_env), tool_env), credential_env(ctx, "opencode")),
         [
             ("XDG_DATA_HOME", home.join("data").display().to_string()),
             ("XDG_CACHE_HOME", home.join("cache").display().to_string()),

@@ -20,7 +20,7 @@ import { DesignAgentService } from "./design-agent";
 import { PlanningService } from "./planning";
 import type { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
-import { WorkerHub } from "./worker-hub";
+import { DUPLICATE_RUNTIME_CLOSE, WorkerHub } from "./worker-hub";
 import { saveCredential, saveVault } from "./harness-credentials";
 
 type LeaseMessage = Extract<ControlToWorker, { type: "lease" }>;
@@ -37,7 +37,7 @@ interface Fixture {
   design: DesignAgentService;
   completed: Array<{ runId: string; status: string }>;
   connect(runtimeId: string, options?: ConnectOptions): Promise<FakeWorker>;
-  open(): Promise<{ ws: WebSocket; worker: FakeWorker }>;
+  open(options?: { silent?: boolean }): Promise<{ ws: WebSocket; worker: FakeWorker }>;
   hello(ws: WebSocket, runtimeId: string, options?: ConnectOptions, token?: string): FakeWorker;
 }
 
@@ -56,6 +56,8 @@ interface ConnectOptions {
   activeRuns?: string[];
   /** Do not pre-insert a runtime row (a genuinely unknown device). */
   unknown?: boolean;
+  /** Never answer pings: a process that died without its socket closing. */
+  silent?: boolean;
 }
 
 function newIdentity(): TestIdentity {
@@ -165,8 +167,8 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise
     planning,
     design,
     completed,
-    async open() {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/api/worker`);
+    async open(options: { silent?: boolean } = {}) {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/api/worker`, { autoPong: !options.silent });
       sockets.push(ws);
       await new Promise<void>((resolve, reject) => {
         ws.once("open", () => resolve());
@@ -232,7 +234,7 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise
           ],
         );
       }
-      const { ws, worker: opened } = await (this as Fixture).open();
+      const { ws, worker: opened } = await (this as Fixture).open({ silent: options.silent });
       const worker = (this as Fixture).hello(ws, runtimeId, { ...options, protocol, publicKey, fingerprint });
       // The raw socket already has a listener; hand the same message stream to
       // the identity-aware wrapper without creating a second socket.
@@ -468,7 +470,8 @@ test("orphan reconciliation records an interruption and keeps the run adoptable,
 test("a restarted worker process reclaims the run instead of adopting work it cannot run", async (t) => {
   const f = await fixture(t);
   await queueRun(f.db, "run_1");
-  const firstWorker = await f.connect("rt_a", { incarnation: "worker-a" });
+  // The old process died without its socket closing: it no longer answers pings.
+  const firstWorker = await f.connect("rt_a", { incarnation: "worker-a", silent: true });
   const first = await firstWorker.next(isLease);
   f.hub.forgetLeases();
   await f.hub.recover("control plane restarted");
@@ -503,6 +506,31 @@ test("a restarted worker process reclaims the run instead of adopting work it ca
   assert.deepEqual(f.completed, [{ runId: "run_1", status: "completed" }]);
 });
 
+
+test("a second worker process under a connected runtime id is refused and leaves the first one's run alone", async (t) => {
+  const f = await fixture(t);
+  await queueRun(f.db, "run_1");
+  const firstWorker = await f.connect("rt_a", { incarnation: "worker-a", activeRuns: ["run_1"] });
+  const lease = await firstWorker.next(isLease);
+
+  // Another process on the same machine starts with the same RUNTIME_ID.
+  const { ws } = await f.open();
+  const closed = new Promise<number>((resolve) => ws.once("close", (code) => resolve(code)));
+  const intruder = f.hello(ws, "rt_a", {
+    incarnation: "worker-b",
+    publicKey: firstWorker.identity!.publicKey,
+    fingerprint: firstWorker.identity!.fingerprint,
+  });
+  const refusal = await intruder.next(isError);
+  assert.match(refusal.message, /already connected from another worker process/);
+  assert.equal(await closed, DUPLICATE_RUNTIME_CLOSE);
+
+  // The first process still holds the run, and its socket still owns the id.
+  assert.deepEqual(await eventTypes(f.db, "run_1"), ["run.leased"]);
+  firstWorker.send({ type: "complete", runId: "run_1", leaseId: lease.leaseId, epoch: lease.epoch, status: "completed" });
+  await until(async () => f.completed.length === 1);
+  assert.deepEqual(f.completed, [{ runId: "run_1", status: "completed" }]);
+});
 
 test("a reconnecting worker that no longer runs the lease reclaims it at once", async (t) => {
   const f = await fixture(t);
