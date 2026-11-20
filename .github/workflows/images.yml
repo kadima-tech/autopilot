@@ -97,7 +97,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      # pglite-rs-sys downloads the PGlite engine into ~/.cache/pglite-rs from
+      # its build script, and cargo does not rerun that script once target/ is
+      # restored. Keep the engine in the same cache entry, so a runner whose
+      # home starts empty (the self-hosted runner containers) gets both or
+      # neither. The key keeps entries saved without it from being restored.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: pglite-engine
+          cache-directories: ~/.cache/pglite-rs
       - run: cargo test -p autopilot-server
       - run: cargo clippy -p autopilot-server --all-targets -- -D warnings
 

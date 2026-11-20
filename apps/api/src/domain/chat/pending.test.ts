@@ -12,6 +12,7 @@ import { EventStore } from "../store";
 import { configureAttachmentStore } from "../attachments";
 import { createChatEngine } from "./create-engine";
 import { ChatError, STEER_REASON } from "./engine";
+import { until } from "../../test-support";
 
 type Row = Record<string, any>;
 
@@ -77,6 +78,9 @@ test("messages sent during a PM turn are accepted at once, shown pending and del
   assert.ok(!view.entries.some((e) => e.text === "Also check the docs"), "a pending message is not rendered as delivered");
 
   await complete(f, first);
+  // The next message is delivered as its own turn after the first completes,
+  // asynchronously: wait for that turn rather than read the view at once.
+  await until(async () => (await f.engine.view(f.pm)).turn?.status === "queued");
   view = await f.engine.view(f.pm);
   assert.deepEqual(view.pending.map((p) => p.text), ["And the changelog"]);
   assert.equal(view.turn?.status, "queued");
