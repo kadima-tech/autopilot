@@ -39,7 +39,7 @@ use std::path::PathBuf;
 gpui::actions!(app, [Quit, CloseWindow, OpenPreferences]);
 
 const USAGE: &str = "usage: autopilot-engineering [--api URL] [--web URL] \
-[--screen VIEW] [--workstream ID] [--tab activity|changes] \
+[--screen VIEW] [--workstream ID] [--task ID] [--tab activity|changes] \
 [--state PATH] [--control] [--open-usage] [--open-voice] [--open-settings SECTION] \
 [--window-size WxH] \
 [--capture PATH [--capture-delay-ms N] [--exit-after-capture] [--capture-hidden]]";
@@ -48,6 +48,7 @@ fn parse_args() -> Result<Options, String> {
     let mut api =
         std::env::var("AUTOPILOT_API_URL").unwrap_or_else(|_| "http://127.0.0.1:3001".to_owned());
     let mut workstream = None;
+    let mut task = None;
     let mut control = false;
     let mut capture = CaptureFlags::app();
     let mut open_usage = false;
@@ -73,6 +74,9 @@ fn parse_args() -> Result<Options, String> {
         match arg.as_str() {
             "--api" => api = value("--api")?,
             "--workstream" => workstream = Some(value("--workstream")?),
+            // Development harness: open a task (`ptask_…`) where it lives,
+            // its board's detail or the design view, once tasks have loaded.
+            "--task" => task = Some(value("--task")?),
             "--control" => control = true,
             // Development harness: open the allowance popover for a screenshot
             // without requiring a synthetic click on the status bar.
@@ -112,6 +116,7 @@ fn parse_args() -> Result<Options, String> {
         api,
         token,
         workstream,
+        task,
         control,
         capture,
         open_usage,

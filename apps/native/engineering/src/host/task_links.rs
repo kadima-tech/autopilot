@@ -43,31 +43,38 @@ impl AppWindow {
                     Ok(tasks) => this.tasks.borrow_mut().set(&tasks),
                     Err(_) => this.tasks.borrow_mut().set_failed(),
                 }
+                if let Some(id) = this.startup_task.take() {
+                    if this.tasks.borrow().get(&id).is_some() {
+                        let _ = this.inbound.unbounded_send(Inbound::OpenTaskDetail(id));
+                    } else {
+                        eprintln!("[native] --task {id}: no such task on this control plane");
+                    }
+                }
                 cx.notify();
             },
         );
     }
 
     /// Show a task where its kind lives. `highlight` rides along for the
-    /// view to mark what was meant.
+    /// view to mark what was meant; `detail` opens a board task's detail
+    /// rather than focusing its card.
     pub(super) fn open_task(
         &mut self,
         id: &str,
         highlight: Option<serde_json::Value>,
+        detail: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(task) = self.tasks.borrow().get(id).cloned() else {
             return;
         };
-        let intent = if task.is_design() {
-            intents::DESIGN_TASK_OPEN
-        } else {
-            intents::TASK_OPEN
-        };
-        let mut intent = Intent::new(intent)
-            .with("id", task.id)
-            .in_project(task.project_id);
+        let design = task.is_design();
+        let name = if design { intents::DESIGN_TASK_OPEN } else { intents::TASK_OPEN };
+        let mut intent = Intent::new(name).with("id", task.id).in_project(task.project_id);
+        if detail && !design {
+            intent = intent.with("detail", "open");
+        }
         if let Some(highlight) = highlight {
             intent = intent.with(intents::HIGHLIGHT, highlight);
         }

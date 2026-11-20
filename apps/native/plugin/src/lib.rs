@@ -52,7 +52,8 @@ pub mod intents {
     pub const WORKSTREAM_OPEN: &str = "workstream.open";
     /// Show a design task: `{ "id" }`.
     pub const DESIGN_TASK_OPEN: &str = "design.task.open";
-    /// Show a task on its project's board: `{ "id" }`.
+    /// Show a task on its project's board: `{ "id", "detail"? }`; with
+    /// `detail` set to `"open"` the task's detail opens, not only its card.
     pub const TASK_OPEN: &str = "task.open";
     pub const NOTES_OPEN: &str = "notes.open";
     /// Show the PM, optionally on one conversation: `{ "conversation"? }`.

@@ -115,7 +115,7 @@ impl AppWindow {
     fn show_target(&mut self, target: &VoiceTarget, window: &mut Window, cx: &mut Context<Self>) {
         match step(target) {
             Some(Step::Intent(intent)) => self.dispatch(intent, window, cx),
-            Some(Step::Task { id, highlight }) => self.open_task(&id, Some(highlight), window, cx),
+            Some(Step::Task { id, highlight }) => self.open_task(&id, Some(highlight), false, window, cx),
             Some(Step::Show(handles)) => {
                 self.set_scope(ProjectScope::All, cx);
                 self.show_handler(handles, window, cx);

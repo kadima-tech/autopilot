@@ -110,7 +110,11 @@ impl View for PlanningView {
             match intent.name.as_str() {
                 intents::TASK_OPEN => {
                     if let Some(id) = intent.text("id") {
-                        screen.focus_task(id.to_owned(), cx);
+                        if intent.text("detail") == Some("open") {
+                            screen.open_task_detail(id.to_owned(), cx);
+                        } else {
+                            screen.focus_task(id.to_owned(), cx);
+                        }
                     }
                 }
                 intents::NOTES_OPEN => screen.show_notes(cx),

@@ -25,6 +25,7 @@ import { registerVerifyRoutes } from "./verify-routes";
 import { WorkerHub } from "./domain/worker-hub";
 import { registerRoutes } from "./routes";
 import { ensureSeed } from "./seed";
+import { seedAccounts } from "./db/demo-accounts";
 import { DesignAgentService } from "./domain/design-agent";
 import { PlanningService } from "./domain/planning";
 import { PmReporter } from "./domain/pm-reports";
@@ -215,6 +216,13 @@ async function main() {
   // advertise them, and a client would see every plugin as not running.
   stage("start plugins");
   await plugins.reload();
+  // A preview stack (`pnpm preview`) has no real sign-ins; give each harness a
+  // demo account so pickers and leases have something to show. After the
+  // plugins, which supply the harness definitions.
+  if (process.env.AUTOPILOT_DEMO_ACCOUNTS === "1") {
+    await seedAccounts(db);
+    console.log("[seed] demo accounts: one per harness (AUTOPILOT_DEMO_ACCOUNTS=1)");
+  }
   await app.listen({ port: PORT, host: HOST });
   hub.attach(app.server);
 
