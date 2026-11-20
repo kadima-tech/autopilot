@@ -2,12 +2,14 @@
 //! the TypeScript API (see `proxy`).
 
 mod health;
+mod mcp;
 mod routing;
+mod tools;
 
 use axum::Router;
 
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
-    Router::new().merge(health::routes()).merge(routing::routes())
+    Router::new().merge(health::routes()).merge(mcp::routes()).merge(routing::routes()).merge(tools::routes())
 }

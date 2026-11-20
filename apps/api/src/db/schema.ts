@@ -2300,6 +2300,14 @@ export const MIGRATIONS: string[] = [
      revision    integer not null default 0,
      updated_at  timestamptz not null default now()
    )`,
+  // What the plugins in effect provide, as the plugin runtime last put it in
+  // effect (one row, id 'current'). The runtime keeps its own copy in memory;
+  // this one is for the Rust server (apps/server), which runs no plugins yet.
+  `create table if not exists plugin_runtime (
+     id          text primary key,
+     provides    jsonb not null,
+     updated_at  timestamptz not null default now()
+   )`,
 ];
 
 /**

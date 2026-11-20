@@ -31,6 +31,32 @@ impl ToolRole {
     }
 }
 
+/// Runtime handlers the control plane itself provides. A definition whose key
+/// is one of these (or a tool a plugin in effect registers) can be advertised
+/// to a run; any other definition is a management-only library entry.
+pub const CORE_TOOL_HANDLERS: &[&str] = &[
+    "pr.open",
+    "image.add",
+    "planning.context",
+    "planning.focus",
+    "planning.action",
+    "planning.plan",
+    "planning.refine",
+    "planning.note",
+    "planning.config",
+    "memory.propose",
+    "discovery.record",
+    "playbook.record",
+];
+
+/// Environment variables a tool definition may reference as `env:NAME`.
+pub const TOOL_ENV_SECRET_NAMES: &[&str] =
+    &["GITHUB_TOKEN", "GH_TOKEN", "GL_TOKEN", "GITLAB_TOKEN", "LINEAR_API_KEY", "JEV_API_KEY"];
+
+/// Project integration config fields a definition may reference as `integration:provider:field`.
+pub const TOOL_INTEGRATION_SECRET_FIELDS: &[&str] =
+    &["apiKey", "api_key", "token", "accessToken", "webhookSecret", "oauthRefreshToken"];
+
 #[contract]
 pub enum ToolScopeKind {
     Role,

@@ -520,6 +520,20 @@
     "status",
     "settings"
   ],
+  "CORE_TOOL_HANDLERS": [
+    "pr.open",
+    "image.add",
+    "planning.context",
+    "planning.focus",
+    "planning.action",
+    "planning.plan",
+    "planning.refine",
+    "planning.note",
+    "planning.config",
+    "memory.propose",
+    "discovery.record",
+    "playbook.record"
+  ],
   "CREDENTIAL_AAD": "autopilot.harness-credential.v1",
   "CREDENTIAL_AEAD_ALGORITHM": "xchacha20poly1305-ietf",
   "DEFAULT_ACCESS_TOKEN_TTL_MS": 2700000,
@@ -1341,6 +1355,22 @@
     "refresh_token_expired",
     "refresh_token_invalidated",
     "invalid_grant"
+  ],
+  "TOOL_ENV_SECRET_NAMES": [
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "GL_TOKEN",
+    "GITLAB_TOKEN",
+    "LINEAR_API_KEY",
+    "JEV_API_KEY"
+  ],
+  "TOOL_INTEGRATION_SECRET_FIELDS": [
+    "apiKey",
+    "api_key",
+    "token",
+    "accessToken",
+    "webhookSecret",
+    "oauthRefreshToken"
   ],
   "TOOL_PARAMETER_TYPES": [
     "string",
