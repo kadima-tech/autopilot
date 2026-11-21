@@ -92,6 +92,8 @@ fn render_block(block: &Block, id: &str, on_link: &LinkHandler, counter: &mut us
                 _ => 13.,
             };
             div()
+                .w_full()
+                .min_w_0()
                 .pt(px(4.))
                 .text_size(px(size))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -99,9 +101,14 @@ fn render_block(block: &Block, id: &str, on_link: &LinkHandler, counter: &mut us
                 .into_any_element()
         }
         Block::Paragraph(spans) => div()
+            .w_full()
+            .min_w_0()
             .child(rich(spans, id, on_link, counter))
             .into_any_element(),
         Block::Code { text, .. } => div()
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .px(px(10.))
             .py(px(8.))
             .rounded(theme().radius())
@@ -113,7 +120,7 @@ fn render_block(block: &Block, id: &str, on_link: &LinkHandler, counter: &mut us
             .line_height(px(17.))
             .text_color(color(theme().code.block_fg))
             .children(text.lines().map(|line| {
-                div().whitespace_nowrap().child(if line.is_empty() {
+                div().child(if line.is_empty() {
                     " ".to_owned()
                 } else {
                     line.replace('\t', "    ")
@@ -121,6 +128,8 @@ fn render_block(block: &Block, id: &str, on_link: &LinkHandler, counter: &mut us
             }))
             .into_any_element(),
         Block::Quote(blocks) => div()
+            .w_full()
+            .min_w_0()
             .pl(px(10.))
             .border_l_2()
             .border_color(color(theme().base.line))
@@ -131,6 +140,8 @@ fn render_block(block: &Block, id: &str, on_link: &LinkHandler, counter: &mut us
             .children(blocks.iter().map(|b| render_block(b, id, on_link, counter)))
             .into_any_element(),
         Block::List { start, items } => div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(px(3.))
@@ -166,6 +177,7 @@ fn render_block(block: &Block, id: &str, on_link: &LinkHandler, counter: &mut us
             rows,
         } => table(alignments, header, rows, id, on_link, counter),
         Block::Rule => div()
+            .w_full()
             .h(px(1.))
             .my(px(4.))
             .bg(color(theme().base.line))

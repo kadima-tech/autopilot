@@ -75,6 +75,8 @@ impl ChatWidget for Prompt {
                 .child(delivery.line(&entry.created_at))
         });
         let panel = div()
+            .w_full()
+            .min_w_0()
             .px(px(12.))
             .py(px(8.))
             .rounded(theme().radius())
@@ -114,6 +116,8 @@ impl ChatWidget for Answer {
 
     fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
         let prose = div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -175,5 +179,95 @@ impl ChatWidget for Thinking {
             .italic()
             .text_color(color(theme().base.dim))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::{ChatActions, ChatWidget, WidgetCx, WidgetRegistry};
+    use crate::write::WriteState;
+    use crate::widgets::Fallback;
+    use autopilot_shared::chat::{ChatEntryKind, ChatRole, RoleLabels};
+    use gpui::{px, Bounds, Pixels, TestAppContext};
+    use std::cell::RefCell;
+    use std::collections::{HashMap, HashSet};
+    use std::rc::Rc;
+
+    struct Probe {
+        bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    }
+
+    impl Render for Probe {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let registry = WidgetRegistry::new(Fallback);
+            let links = autopilot_ui::markdown::LinkHandler::new(|_, _| {});
+            let write = WriteState::default();
+            let open_decisions = HashSet::new();
+            let expanded = HashSet::new();
+            let actions = ChatActions {
+                decide: Rc::new(|_, _, _, _| {}),
+                toggle: Rc::new(|_, _, _| {}),
+                answer: Rc::new(|_, _, _| {}),
+                open_images: Rc::new(|_, _, _, _| {}),
+                begin_config: Rc::new(|_, _, _| {}),
+            };
+            let clocks = HashMap::new();
+            let labels = RoleLabels::default();
+            let ctx = WidgetCx {
+                registry: &registry,
+                links: &links,
+                write: &write,
+                open_decisions: &open_decisions,
+                expanded: &expanded,
+                actions: &actions,
+                nested: false,
+                pinned: false,
+                clocks: &clocks,
+                labels: &labels,
+            };
+            // A fenced block with one long, space-separated line. The line must
+            // wrap inside the prose column instead of running off the transcript.
+            let body = format!("# Discovery\n\n```\n{}\n```\n\nTail.", "word ".repeat(300));
+            let entry = ChatEntry {
+                role: ChatRole::Agent,
+                kind: ChatEntryKind::Text,
+                text: Some(body),
+                ..Default::default()
+            };
+            let bounds = self.bounds.clone();
+            div()
+                .w(px(360.))
+                .flex()
+                .flex_col()
+                .child(Answer.render(&entry, &ctx, window, cx))
+                .on_children_prepainted(move |frames, _, _| {
+                    *bounds.borrow_mut() = frames.first().copied();
+                })
+        }
+    }
+
+    /// A code block in an agent message is part of the transcript column: a
+    /// long line wraps inside it, so the block grows in height instead of
+    /// painting past the right edge.
+    #[gpui::test]
+    fn a_long_code_line_wraps_inside_the_message(cx: &mut TestAppContext) {
+        cx.update(autopilot_ui::init);
+        let bounds = Rc::new(RefCell::new(None));
+        let (_, cx) = cx.add_window_view(|_, _| Probe {
+            bounds: bounds.clone(),
+        });
+        cx.run_until_parked();
+        let bounds = bounds.borrow().expect("the answer was laid out");
+        assert!(
+            bounds.size.width <= px(360.),
+            "the message grew past its column: {} wide",
+            bounds.size.width
+        );
+        assert!(
+            bounds.size.height > px(120.),
+            "the long code line did not wrap: the message is {} high",
+            bounds.size.height
+        );
     }
 }
