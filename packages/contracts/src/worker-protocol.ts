@@ -42,6 +42,16 @@ export interface LeaseChat {
   /** A file the harness must write; the worker returns its parsed contents as the turn's output. */
   output?: { kind: "json-file"; file: string; maxBytes: number };
   activity: "full" | "intent-only" | "progress-only";
+  /**
+   * Commands the harness runs in the workspace need no approval. Only a
+   * surface whose workspace is a throwaway scratch directory and whose result
+   * is a file it must write sets it (design: the agent builds
+   * `design-artifact.json` with its own scripts, and nobody is there to
+   * approve them). Absent everywhere else, so engineering runs keep their
+   * approval gate. It lifts the harness's command gate only: the run keeps
+   * its isolated home, credentials and tool grants.
+   */
+  unattendedCommands?: true;
 }
 
 /**
@@ -209,6 +219,7 @@ const SURFACE_LEASES: Record<ChatSurface, Omit<LeaseChat, "toolGrants" | "prompt
     contextFile: { file: "design-context.txt", objective: DESIGN_CONTEXT_OBJECTIVE },
     output: { kind: "json-file", file: "design-artifact.json", maxBytes: 3 * 1024 * 1024 },
     activity: "progress-only",
+    unattendedCommands: true,
   },
 };
 

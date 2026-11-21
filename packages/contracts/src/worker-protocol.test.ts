@@ -49,6 +49,14 @@ test("design declares its context and output files and has no tools", () => {
   assert.deepEqual(chat.output, { kind: "json-file", file: "design-artifact.json", maxBytes: 3 * 1024 * 1024 });
 });
 
+test("only design runs its commands unattended", () => {
+  // A design run builds its artifact with its own scripts and nobody is there to approve them.
+  assert.equal(leaseChat("design").unattendedCommands, true);
+  for (const surface of ["workstream", "planning", "breakout", "supervisor"] as const) {
+    assert.equal(leaseChat(surface).unattendedCommands, undefined, surface);
+  }
+});
+
 test("a v1 lease without chat derives the same chat a v2 control plane sends", () => {
   const tools = { openChangeUrl: "http://api/pr", imageUrl: "http://api/image", token: "t" };
   assert.deepEqual(chatForLease({ tools, conflictFix: true }), leaseChat("workstream", { tools, conflictFix: true }));

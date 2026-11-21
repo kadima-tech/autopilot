@@ -42,6 +42,7 @@ pub fn context_with(worktree: &Path, sink: Arc<dyn RunSink>) -> AdapterContext {
     AdapterContext {
         run_id: "run_test".into(),
         workspace_kind: ChatWorkspace::GitWorktree,
+        unattended_commands: false,
         prompt: ComposedPrompt { system: "rules".into(), task: "task".into(), combined: "rules\n\ntask".into() },
         workstream_id: Some("ws_test".into()),
         worktree: worktree.to_path_buf(),

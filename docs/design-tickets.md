@@ -108,6 +108,13 @@ rejected before dispatch. Generated-image mode remains unavailable until a
 harness actually supports it. HTML previews run in sandboxed frames with external
 network requests disabled.
 
+A design lease's `chat` sets `unattendedCommands`: the agent may run the scripts
+that build `design-artifact.json` in its scratch directory without approval,
+because nobody is there to give it. A harness with its own command gate opens
+that gate for shell commands only (Claude Code gets a `Bash` allow rule); web and
+MCP calls stay gated, and the run keeps its isolated home and credentials.
+Engineering, planning, breakout and supervisor leases do not set it.
+
 Legacy project-level reviews still migrate idempotently to linked design tickets.
 The old review read routes remain compatible. The deterministic compiler remains
 for legacy engine tests and handoff compilation; application stage commands are

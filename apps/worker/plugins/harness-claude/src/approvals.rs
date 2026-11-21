@@ -9,6 +9,12 @@ use serde_json::{json, Value};
 /// Claude tools that need a permission in `acceptEdits` mode; edits and reads never do.
 const CLAUDE_APPROVAL_MATCHER: &str = "Bash|WebFetch|WebSearch|mcp__.*";
 
+/// The same without Bash, for a run whose commands need no approval.
+const CLAUDE_APPROVAL_MATCHER_UNATTENDED: &str = "WebFetch|WebSearch|mcp__.*";
+
+/// Every shell command, for a run whose commands need no approval.
+const ANY_COMMAND_RULE: &str = "Bash";
+
 /// Autopilot's own command; every verb checks the run's grants on the
 /// control plane, so Claude need not ask before running it.
 const AUTOPILOT_COMMAND_RULE: &str = "Bash(autopilot:*)";
@@ -41,17 +47,29 @@ pub fn scratch_directories() -> Vec<String> {
 /// Claude Code settings for a run: the scratch directories are reachable;
 /// with Autopilot's tools the run's own `autopilot` command is always
 /// allowed, and with an approval endpoint every other gated call goes
-/// through `autopilot approval hook`.
+/// through `autopilot approval hook`. A run with unattended commands (a
+/// design run, whose scripts build its artifact and which has nobody to ask)
+/// may run any shell command; web and MCP calls stay gated.
 pub fn claude_run_settings(ctx: &AdapterContext) -> Value {
     let mut settings = base_settings();
     settings["permissions"] = json!({ "additionalDirectories": scratch_directories() });
+    let mut allow: Vec<&str> = Vec::new();
+    if ctx.unattended_commands {
+        allow.push(ANY_COMMAND_RULE);
+    }
+    if ctx.tools.is_some() {
+        allow.push(AUTOPILOT_COMMAND_RULE);
+    }
+    if !allow.is_empty() {
+        settings["permissions"]["allow"] = json!(allow);
+    }
     let Some(tools) = ctx.tools.as_ref() else { return settings };
-    settings["permissions"]["allow"] = json!([AUTOPILOT_COMMAND_RULE]);
     if tools.approval_url.as_deref().is_some_and(|url| !url.is_empty()) {
+        let matcher = if ctx.unattended_commands { CLAUDE_APPROVAL_MATCHER_UNATTENDED } else { CLAUDE_APPROVAL_MATCHER };
         // Seconds; longer than the hook's own wait so it can answer before Claude gives up.
         settings["hooks"] = json!({
             "PreToolUse": [{
-                "matcher": CLAUDE_APPROVAL_MATCHER,
+                "matcher": matcher,
                 "hooks": [{ "type": "command", "command": "autopilot approval hook", "timeout": APPROVAL_WAIT_MS / 1000 + 60 }]
             }]
         });
@@ -91,6 +109,42 @@ mod tests {
         let settings = claude_run_settings(&ctx);
         assert_eq!(settings["permissions"]["allow"][0], "Bash(autopilot:*)");
         assert!(settings.get("hooks").is_none());
+    }
+
+    /// Issue #477: a design run built its artifact with `python3 g.py`, and
+    /// headless Claude refused it as needing approval, because the run's
+    /// settings allowed no command and installed no hook to ask.
+    #[test]
+    fn a_design_run_may_run_the_scripts_that_build_its_artifact() {
+        use autopilot_contracts::chat::ChatSurface;
+        use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions};
+        let design = lease_chat(ChatSurface::Design, &LeaseChatOptions::default());
+        let mut ctx = context(std::path::Path::new("/tmp"));
+        ctx.workspace_kind = design.workspace;
+        ctx.unattended_commands = design.unattended_commands.unwrap_or(false);
+        let settings = claude_run_settings(&ctx);
+        assert_eq!(settings["permissions"]["allow"], json!(["Bash"]), "{settings}");
+        assert!(settings.get("hooks").is_none());
+        assert_eq!(settings["sandbox"]["enabled"], false);
+        // With an approval endpoint too, Bash no longer goes to it; web calls still do.
+        ctx.tools = Some(tools(Some("http://control/api/approvals")));
+        let settings = claude_run_settings(&ctx);
+        assert_eq!(settings["permissions"]["allow"], json!(["Bash", "Bash(autopilot:*)"]));
+        assert_eq!(settings["hooks"]["PreToolUse"][0]["matcher"], "WebFetch|WebSearch|mcp__.*");
+    }
+
+    #[test]
+    fn an_engineering_run_still_asks_before_any_other_command() {
+        use autopilot_contracts::chat::ChatSurface;
+        use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions};
+        for surface in [ChatSurface::Workstream, ChatSurface::Planning, ChatSurface::Breakout, ChatSurface::Supervisor] {
+            assert_eq!(lease_chat(surface, &LeaseChatOptions::default()).unattended_commands, None, "{surface:?}");
+        }
+        let mut ctx = context(std::path::Path::new("/tmp"));
+        ctx.tools = Some(tools(Some("http://control/api/approvals")));
+        let settings = claude_run_settings(&ctx);
+        assert_eq!(settings["permissions"]["allow"], json!(["Bash(autopilot:*)"]));
+        assert_eq!(settings["hooks"]["PreToolUse"][0]["matcher"], "Bash|WebFetch|WebSearch|mcp__.*");
     }
 
     #[test]

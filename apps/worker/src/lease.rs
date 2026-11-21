@@ -534,6 +534,7 @@ async fn turn(
     let ctx = AdapterContext {
         run_id: lease.run_id.clone(),
         workspace_kind: chat.workspace,
+        unattended_commands: chat.unattended_commands.unwrap_or(false),
         prompt,
         workstream_id: Some(lease.workstream_id.clone()),
         worktree: worktree.clone(),
