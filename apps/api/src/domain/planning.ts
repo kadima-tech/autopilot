@@ -126,6 +126,10 @@ function refineRequestKey(action: PlanningActionInput): string {
 }
 
 /** The editable parts of a draft; the source note and intent never change. */
+type WorkstreamAction = Extract<PlanningActionInput, { kind: "archive_workstream" | "message_workstream" }>;
+/** Actions that manage one of the project's workstreams rather than the board. */
+const isWorkstreamAction = (action: PlanningActionInput): action is WorkstreamAction =>
+  action.kind === "archive_workstream" || action.kind === "message_workstream";
 /** Repository actions act on a forge account, so they always wait for the user, whatever the project's autonomy. */
 const isRepositoryAction=(kind:string)=>kind==="add_repository"||kind==="create_repository";
 const refineDraft = RefineNoteProposalSchema.omit({ noteId: true, intent: true, targetTaskId: true });
@@ -193,6 +197,8 @@ const refineRequest = z.discriminatedUnion("operation", [
   }),
 ]);
 
+/** How much of a worker's last reply the PM reads, so it can answer a question the worker asked. */
+const WORKSTREAM_REPLY_EXCERPT = 4000;
 /** A workstream in one of these states still owns its ticket. */
 const ACTIVE_WORKSTREAM_STATUSES = ["queued", "running", "in_progress", "needs_action", "ready_for_review", "ready_to_merge"];
 const ACTIVE_WORKSTREAM_SQL = ACTIVE_WORKSTREAM_STATUSES.map(status => `'${status}'`).join(",");
@@ -859,7 +865,7 @@ export class PlanningService {
     const recentPlanning = await this.db.rows<Row>(`select e.type,e.payload from events e join planning_conversations c on c.id=e.chat_id where e.chat_surface in ('planning','breakout') and c.project_id=$1 and e.type in ('user.message','action.result',$2) order by e.seq desc limit 30`,[projectId,PM_REPORT_EVENT]);
     const pendingActions = await this.db.rows<Row>(`select a.id,a.action,a.reason,a.created_at from planning_actions a join planning_conversations c on c.id=a.conversation_id where c.project_id=$1 and a.status='pending' order by a.created_at desc limit 20`,[projectId]);
     const memoryCandidates = this.memory ? await this.memory.listCandidates(projectId, "pending", 10) : [];
-    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
+    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions,latestRun:w.latestRun?{status:w.latestRun.status,summary:w.latestRun.summary?.slice(0,WORKSTREAM_REPLY_EXCERPT)??null,error:w.latestRun.error?.slice(0,1000)??null}:null})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
   }
   /**
    * A PM/breakout turn's bounded memory selection. The query is the latest
@@ -1121,6 +1127,11 @@ export class PlanningService {
     if(existing) input.requestKey=`${input.requestKey}#${newId("retry")}`;
     if(input.action.kind==="add_repository") input.action=await this.resolveRepositoryProposal(String(t.project_id),input.action);
     if(input.action.kind==="create_repository") this.requireRepositoryForge(input.action.forge);
+    if(isWorkstreamAction(input.action)) {
+      const ws=await this.workstreamActionTarget(input.action,String(t.project_id));
+      input.action.workstreamId=String(ws.id);
+      input.action.workstreamTitle=String(ws.title??ws.id).slice(0,300);
+    }
     let task:Row|null=null;
     if("taskId" in input.action) {
       task=await this.taskInProject(input.action.taskId,t.project_id);
@@ -2167,10 +2178,14 @@ export class PlanningService {
         const full=await this.commands.capacityRefusal();
         if(full)throw new Error(full);
       }
+      // The workstream may have been archived or started a run since the proposal.
+      if(isWorkstreamAction(action)) await this.workstreamActionTarget(action,String(a.project_id));
       const claimed=await this.db.one(`update planning_actions set status='applying' where id=$1 and status='pending' returning id`,[id]);
       if(!claimed)throw new Error("Action was already processed");
       let command:any;
-      if(action.kind==="create_task") {
+      if(action.kind==="archive_workstream") command={type:"workstream.archive",payload:{workstreamId:action.workstreamId}};
+      else if(action.kind==="message_workstream") command={type:"workstream.message",payload:{workstreamId:action.workstreamId,text:action.text}};
+      else if(action.kind==="create_task") {
         const objective=action.designDecision&&action.designReason
           ? withDesignDecision(action.objective,action.designDecision,action.designReason)
           : action.objective;
@@ -2248,6 +2263,21 @@ export class PlanningService {
       this.changed(a.project_id,c.id);
       return result;
     } finally {this.actionBusy.delete(id);}
+  }
+  /**
+   * The workstream a PM workstream action names, refused unless it belongs to
+   * the conversation's project and is not archived. Archiving also waits for
+   * a live run to end: the PM preserves running work, and an archive would
+   * leave the run going without its checkout being released.
+   */
+  private async workstreamActionTarget(action:WorkstreamAction,projectId:string):Promise<Row> {
+    const ws=await this.db.one<Row>(`select id,title,archived from workstreams where id=$1 and project_id=$2`,[action.workstreamId,projectId]);
+    if(!ws) throw new Error("Workstream does not belong to this project");
+    if(ws.archived) throw new Error("This workstream is already archived.");
+    if(action.kind==="archive_workstream" && await this.db.one(`select 1 as ok from runs where workstream_id=$1 and status in ('queued','leased','running','recovering') limit 1`,[ws.id])) {
+      throw new Error("This workstream has a run in progress. Let it finish or ask the user to stop it before archiving.");
+    }
+    return ws;
   }
   private requireRepositoryForge(forge:string) {
     const catalog=getProvider(forge)?.repositories;

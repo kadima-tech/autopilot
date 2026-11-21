@@ -543,3 +543,43 @@ test('a PM delegation in a project with several repositories must name one',asyn
  const detail=await f.service.detail(f.conversation.id);
  assert.equal((detail.actions.find(a=>a.action.kind==='delegate')?.action as {repoId?:string}).repoId,'r2');
 });
+
+test('the PM archives and replies in its project workstreams through the action policy',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.db.rows(`insert into workstreams(id,project_id,project_task_id,title,branch,status) values('ws-done','p1','task1','Empty discovery','agent/empty','ready_to_merge'),('ws-ask','p1','task1','Asking worker','agent/ask','needs_action'),('ws-other','p2','task2','Other project','agent/other','ready_to_merge')`);
+ await f.db.rows(`insert into workstreams(id,project_id,title,branch,status) values('ws-busy','p1','Busy worker','agent/busy','running')`);
+ await f.db.rows(`insert into tasks(id,workstream_id,title) values('t-busy','ws-busy','Busy'),('t-ask','ws-ask','Ask')`);
+ await f.db.rows(`insert into runs(id,task_id,workstream_id,adapter,status,summary) values('run-busy','t-busy','ws-busy','codex','running',null),('run-ask','t-ask','ws-ask','codex','completed','Should the export include archived rows?')`);
+ await t.test('the snapshot carries the worker\'s last reply so the PM can answer it',async()=>{
+  const context=(await f.service.tool(f.token,{tool:'context'})).result as any;
+  const asking=context.workstreams.find((w:any)=>w.id==='ws-ask');
+  assert.equal(asking.latestRun.summary,'Should the export include archived rows?');
+ });
+ await t.test('another project\'s, an archived or a busy workstream is refused',async()=>{
+  await assert.rejects(f.service.tool(f.token,action('arch-other',{kind:'archive_workstream',workstreamId:'ws-other'})),/belong/);
+  await assert.rejects(f.service.tool(f.token,action('msg-other',{kind:'message_workstream',workstreamId:'ws-other',text:'Hi'})),/belong/);
+  await assert.rejects(f.service.tool(f.token,action('arch-busy',{kind:'archive_workstream',workstreamId:'ws-busy'})),/run in progress/);
+ });
+ await t.test('under review an archive waits on a card that names the workstream',async()=>{
+  const result=await f.service.tool(f.token,action('arch-done',{kind:'archive_workstream',workstreamId:'ws-done'}));
+  const id=(result.result as any).actionId;
+  assert.equal((result.result as any).status,'pending');
+  const row=await f.db.one<any>(`select action from planning_actions where id=$1`,[id]);
+  assert.equal(row.action.workstreamTitle,'Empty discovery');
+  assert.equal((await f.db.one<any>(`select archived from workstreams where id='ws-done'`))?.archived,false);
+  const applied=await f.service.applyAction(id) as {ok:boolean};
+  assert.equal(applied.ok,true);
+  assert.equal((await f.db.one<any>(`select archived from workstreams where id='ws-done'`))?.archived,true);
+  await assert.rejects(f.service.tool(f.token,action('arch-again',{kind:'archive_workstream',workstreamId:'ws-done'})),/already archived/);
+ });
+ await t.test('board autonomy delivers a reply to the worker directly',async()=>{
+  await f.service.saveSettings('p1',{autonomy:'board',maxWorkers:1});
+  const result=await f.service.tool(f.token,action('reply',{kind:'message_workstream',workstreamId:'ws-ask',text:'No, active rows only.'}));
+  assert.equal((result.result as any).status,'applied',JSON.stringify(result.result));
+  const events=await f.db.rows<any>(`select type,payload from events where workstream_id='ws-ask' order by seq`);
+  assert.ok(events.some(e=>JSON.stringify(e.payload).includes('No, active rows only.')),JSON.stringify(events.map(e=>e.type)));
+ });
+ await t.test('an empty reply is refused',async()=>{
+  await assert.rejects(f.service.tool(f.token,{tool:'action',input:{requestKey:'empty',reason:'x',action:{kind:'message_workstream',workstreamId:'ws-ask',text:''}}}));
+ });
+});
