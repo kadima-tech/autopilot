@@ -11,7 +11,7 @@
 use autopilot_kit::screen::{self, section_head};
 use crate::shell::status_bar::HarnessSegment;
 use autopilot_shared::api::{ApiClient, Harness, UsageReport};
-use autopilot_shared::harness::instances::{allowance_meters, AllowanceMeter};
+use autopilot_shared::harness::instances::{allowance_meters, stale_sentence, AllowanceMeter};
 use autopilot_shared::harness::shared_usage_groups;
 use autopilot_shared::present::{self, harness_tone, now_seconds, plural, Tone};
 use autopilot_shared::usage::{self, ActiveHarness};
@@ -351,12 +351,9 @@ impl UsagePanel {
                 {
                     hint.push(detail.to_owned());
                 }
-                if usage.stale {
-                    hint.push(
-                        "Showing the last known values; the latest refresh failed.".to_owned(),
-                    );
-                }
-                if let Some(checked) = usage.fetched_at.as_deref() {
+                let stale = stale_sentence(usage, now_seconds());
+                hint.extend(stale.clone());
+                if let Some(checked) = usage.fetched_at.as_deref().filter(|_| stale.is_none()) {
                     hint.push(format!(
                         "Checked {}",
                         present::relative_time(checked, now_seconds())
@@ -415,12 +412,12 @@ impl UsagePanel {
                             .into_any_element()
                     },
                 );
-                if usage.stale {
+                if let Some(stale) = stale {
                     lines.push(
                         div()
                             .text_size(text::small())
                             .text_color(color(base.amber))
-                            .child("Showing the last known values; the latest refresh failed.")
+                            .child(stale)
                             .into_any_element(),
                     );
                 }
@@ -837,7 +834,7 @@ fn popover_meter(meter: AllowanceMeter) -> AnyElement {
 /// the active instance's windows in the same control.
 pub fn harness_segment(harnesses: &[Harness], active: &ActiveHarness) -> HarnessSegment {
     let status = active.status(harnesses);
-    let allowance = active.allowance(harnesses);
+    let allowance = active.allowance(harnesses, now_seconds());
     let (summary, compact, tone, stale, meters) = match &allowance {
         Some(allowance) => (
             allowance.summary.clone(),
@@ -847,21 +844,21 @@ pub fn harness_segment(harnesses: &[Harness], active: &ActiveHarness) -> Harness
                 String::new()
             },
             allowance.tone,
-            allowance.stale,
+            allowance.stale.clone(),
             allowance.meters.clone(),
         ),
         None if active.adapter.is_none() => (
             "every account".to_owned(),
             "every account".to_owned(),
             Tone::Faint,
-            false,
+            None,
             Vec::new(),
         ),
         None => (
             "usage not reported".to_owned(),
             "usage not reported".to_owned(),
             Tone::Faint,
-            false,
+            None,
             Vec::new(),
         ),
     };

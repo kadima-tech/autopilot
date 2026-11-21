@@ -6,7 +6,7 @@
 
 use super::policy::HarnessPolicy;
 use crate::api::{Harness, HarnessUsage, UsageWindow};
-use crate::present::Tone;
+use crate::present::{relative_time, Tone};
 
 /// One account a run can use: a ready harness plus the imported config it
 /// reads, or the machine's ambient config when `profile_id` is `None`.
@@ -426,7 +426,7 @@ pub fn credit_line(window: &UsageWindow) -> Option<String> {
 /// Every window that carries a percentage or a balance, in the provider's
 /// order. A plan alone has no meter.
 pub fn allowance_meters(usage: &HarnessUsage) -> Vec<AllowanceMeter> {
-    usage
+    let meters = usage
         .windows
         .iter()
         .filter_map(|window| {
@@ -446,7 +446,30 @@ pub fn allowance_meters(usage: &HarnessUsage) -> Vec<AllowanceMeter> {
                 tone: Tone::Faint,
             })
         })
-        .collect()
+        .collect::<Vec<_>>();
+    // A reading that could not be refreshed is muted: it is never coloured as live.
+    if usage.stale {
+        return meters.into_iter().map(|meter| AllowanceMeter { tone: Tone::Faint, ..meter }).collect();
+    }
+    meters
+}
+
+/// A reading that could not be refreshed, labelled with its age (`read 12m
+/// ago`) so an older value never passes for a live one. `None` while live.
+pub fn stale_label(usage: &HarnessUsage, now: i64) -> Option<String> {
+    usage.stale.then(|| {
+        match usage.fetched_at.as_deref().map(|at| relative_time(at, now)).filter(|age| !age.is_empty()) {
+            Some(age) => format!("read {age}"),
+            None => "last known reading".to_owned(),
+        }
+    })
+}
+
+/// The sentence a stale reading gets where there is room for one.
+pub fn stale_sentence(usage: &HarnessUsage, now: i64) -> Option<String> {
+    stale_label(usage, now).map(|label| {
+        format!("Showing the last known reading ({label}) until a refresh succeeds.")
+    })
 }
 
 /// One account/credential's allowance, however many runtimes report it.
@@ -504,11 +527,9 @@ impl SharedUsageGroup {
 
     /// Extra state appended to the line when it matters at a glance. Sharing
     /// is shown as a small badge beside the line, not repeated here.
-    pub fn allowance_note(&self) -> Option<String> {
+    pub fn allowance_note(&self, now: i64) -> Option<String> {
         let mut parts: Vec<String> = Vec::new();
-        if self.usage.stale {
-            parts.push("stale".to_owned());
-        }
+        parts.extend(stale_label(&self.usage, now));
         if self.needs_sign_in {
             parts.push("sign-in needed".to_owned());
         }
@@ -552,6 +573,15 @@ fn merge_window(left: &mut UsageWindow, right: &UsageWindow) {
 }
 
 fn merge_usage(left: &HarnessUsage, right: &HarnessUsage) -> HarnessUsage {
+    // Another runtime's live reading of the same account is the truth; an
+    // older stale one must neither mark it stale nor mix its numbers in.
+    let live = |usage: &HarnessUsage| usage.status == "ok" && !usage.stale;
+    if live(left) && right.stale {
+        return left.clone();
+    }
+    if live(right) && left.stale {
+        return right.clone();
+    }
     let mut merged = left.clone();
     merged.status = if left.status == "ok" || right.status == "ok" {
         "ok".into()
@@ -560,7 +590,7 @@ fn merge_usage(left: &HarnessUsage, right: &HarnessUsage) -> HarnessUsage {
     } else {
         "unavailable".into()
     };
-    merged.stale |= right.stale;
+    merged.stale &= right.stale;
     if merged.plan.is_none() {
         merged.plan = right.plan.clone();
     }
@@ -570,9 +600,8 @@ fn merge_usage(left: &HarnessUsage, right: &HarnessUsage) -> HarnessUsage {
     if merged.detail.is_none() {
         merged.detail = right.detail.clone();
     }
-    if merged.fetched_at.is_none() {
-        merged.fetched_at = right.fetched_at.clone();
-    }
+    // The newest reading's time; ISO times in one format order as text.
+    merged.fetched_at = left.fetched_at.clone().max(right.fetched_at.clone());
     for window in &right.windows {
         match merged
             .windows
@@ -1008,13 +1037,50 @@ pub(crate) mod tests {
         );
         assert_eq!(group.title, "work");
         assert!(!group.allowance_line(&harness).contains('@'));
-        assert_eq!(group.allowance_note(), None);
+        let now = crate::present::parse_iso_seconds("2026-11-21T10:12:00Z").unwrap();
+        assert_eq!(group.allowance_note(now), None);
 
         harness.instances[0].usage.stale = true;
         harness.instances[0].usage.detail = Some("last refresh failed".into());
         let stale = shared_usage_groups(&harness).remove(0);
-        assert_eq!(stale.allowance_note().as_deref(), Some("stale"));
+        assert_eq!(stale.allowance_note(now).as_deref(), Some("last known reading"));
+        harness.instances[0].usage.fetched_at = Some("2026-11-21T10:00:00Z".into());
+        let aged = shared_usage_groups(&harness).remove(0);
+        assert_eq!(aged.allowance_note(now).as_deref(), Some("read 12m ago"));
         assert!(!stale.allowance_line(&harness).contains("last refresh failed"));
+    }
+
+    #[test]
+    fn a_stale_reading_carries_its_age_and_is_never_coloured_as_live() {
+        let now = crate::present::parse_iso_seconds("2026-11-21T10:12:00Z").unwrap();
+        let mut usage = HarnessUsage {
+            status: "ok".into(),
+            fetched_at: Some("2026-11-21T10:00:00Z".into()),
+            windows: vec![UsageWindow { key: "five_hour".into(), label: "5-hour window".into(), used_percent: Some(100.), ..Default::default() }],
+            ..Default::default()
+        };
+        assert_eq!(stale_label(&usage, now), None);
+        assert_eq!(allowance_meters(&usage)[0].tone, Tone::Red);
+
+        usage.stale = true;
+        assert_eq!(stale_label(&usage, now).as_deref(), Some("read 12m ago"));
+        assert_eq!(
+            stale_sentence(&usage, now).as_deref(),
+            Some("Showing the last known reading (read 12m ago) until a refresh succeeds.")
+        );
+        assert_eq!(allowance_meters(&usage)[0].tone, Tone::Faint);
+        assert_eq!(allowance_meters(&usage)[0].line, "100%");
+    }
+
+    #[test]
+    fn a_fresh_report_of_an_account_outranks_a_stale_one_from_another_runtime() {
+        let fresh = HarnessUsage { status: "ok".into(), fetched_at: Some("2026-11-21T10:10:00Z".into()), ..Default::default() };
+        let stale = HarnessUsage { status: "ok".into(), stale: true, fetched_at: Some("2026-11-21T09:00:00Z".into()), ..Default::default() };
+        for merged in [merge_usage(&fresh, &stale), merge_usage(&stale, &fresh)] {
+            assert!(!merged.stale);
+            assert_eq!(merged.fetched_at.as_deref(), Some("2026-11-21T10:10:00Z"));
+        }
+        assert!(merge_usage(&stale, &stale).stale);
     }
 
     #[test]

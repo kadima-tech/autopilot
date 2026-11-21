@@ -339,6 +339,20 @@ pub fn local_offset_seconds(_utc_seconds: i64) -> i64 {
     0
 }
 
+/// A status word and its reason on one line: `Resumed · from the last
+/// checkpoint`. A reason that already opens with the word (`Paused on the
+/// 5-hour limit…`) is the whole line, so the word is never said twice.
+pub fn lead_with_reason(lead: &str, reason: &str) -> String {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        lead.to_owned()
+    } else if reason.split_whitespace().next() == Some(lead) {
+        reason.to_owned()
+    } else {
+        format!("{lead} · {reason}")
+    }
+}
+
 /// Markdown as one line of plain prose for a header: code blocks and rules
 /// dropped, list items and headings run together.
 pub fn summary_line(markdown: &str) -> String {
@@ -656,6 +670,15 @@ pub fn keep_diff_file(current: Option<&str>, files: &[DiffFileEntry]) -> Option<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_reason_that_opens_with_its_status_word_is_not_prefixed_again() {
+        use super::lead_with_reason;
+        assert_eq!(lead_with_reason("Paused", ""), "Paused");
+        assert_eq!(lead_with_reason("Paused", "Paused on the 5-hour limit."), "Paused on the 5-hour limit.");
+        assert_eq!(lead_with_reason("Resumed", "from the last checkpoint"), "Resumed · from the last checkpoint");
+        assert_eq!(lead_with_reason("Paused", "Pausedness"), "Paused · Pausedness");
+    }
+
 
     #[test]
     fn one_paragraph_joins_lines_and_collapses_whitespace() {

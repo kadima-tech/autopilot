@@ -26,6 +26,9 @@ use serde_json::{json, Map, Value};
 use crate::approvals::{base_settings, claude_run_settings};
 use crate::credentials::{ambient_config_dir, app_state_file, claude_run_config_env, config_dir};
 
+/// The model Claude Code names on the assistant turns it writes itself.
+const SYNTHETIC_MODEL: &str = "<synthetic>";
+
 /// Permission presets that never stop to ask a human.
 const NON_INTERACTIVE_PERMISSION_MODES: [&str; 4] = ["acceptEdits", "bypassPermissions", "dontAsk", "plan"];
 
@@ -174,6 +177,10 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     if result.code != 0 {
         return Err(harness_exit(&result, "claude", &stream.last_error));
     }
+    // The run fails with its error, so the error is said only when it did not.
+    if !stream.last_error.is_empty() {
+        ctx.emit("agent.message", json!({ "text": format!("Error: {}", stream.last_error) }));
+    }
     finalize_run(ctx, &stream.last_text, stream.tools.count, "Claude Code finished without file changes.").await
 }
 
@@ -251,6 +258,12 @@ pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str)
             ctx.progress(format!("Claude session {} · {mode}", session.chars().take(8).collect::<String>()));
         }
         "assistant" => {
+            // Claude Code writes its own notices (a usage limit, an API error) as
+            // synthetic assistant turns, then ends with the same text as the
+            // result's error. The run reports that error once; it is not the agent's.
+            if event.pointer("/message/model").and_then(Value::as_str) == Some(SYNTHETIC_MODEL) {
+                return;
+            }
             for block in event.pointer("/message/content").and_then(Value::as_array).into_iter().flatten() {
                 let block_type = block.get("type").and_then(Value::as_str).unwrap_or_default();
                 let thinking = str_of(block.get("thinking").filter(|v| !v.is_null()).or(block.get("text")));
@@ -285,7 +298,6 @@ pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str)
             if autopilot_contracts::js::truthy(event.get("is_error")) || subtype.is_some_and(|s| !s.is_empty() && s != "success") {
                 let reason = ["result", "error", "subtype"].iter().find_map(|key| event.get(*key).filter(|v| !v.is_null()));
                 stream.last_error = reason.map(|value| str_of(Some(value))).unwrap_or_else(|| "run failed".into());
-                ctx.emit("agent.message", json!({ "text": format!("Error: {}", stream.last_error) }));
             } else if let Some(result) = event.get("result").and_then(Value::as_str).filter(|text| !text.trim().is_empty()) {
                 stream.last_text = result.to_owned();
             }
@@ -293,7 +305,6 @@ pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str)
         "error" => {
             let message = event.pointer("/error/message").or(event.get("message")).filter(|v| !v.is_null());
             stream.last_error = message.map(|value| str_of(Some(value))).unwrap_or_else(|| "unknown error".into());
-            ctx.emit("agent.message", json!({ "text": format!("Error: {}", stream.last_error) }));
         }
         _ => {}
     }
@@ -379,6 +390,29 @@ mod stream_tests {
         resumed.feed(&[json!({ "type": "system", "subtype": "init", "session_id": "sess_here" }), late]);
         assert!(!resumed.stream.resume_missing);
         assert_eq!(resumed.stream.last_error, "error_during_execution");
+    }
+
+    #[test]
+    fn a_usage_limit_is_the_runs_error_and_not_also_an_agent_message() {
+        let notice = "Claude AI usage limit reached|1763740800";
+        let mut replay = replay();
+        replay.feed(&[
+            json!({ "type": "system", "subtype": "init", "session_id": "sess_limit" }),
+            json!({ "type": "assistant", "message": { "model": "<synthetic>", "content": [{ "type": "text", "text": notice }] } }),
+            json!({ "type": "result", "subtype": "success", "is_error": true, "result": notice, "num_turns": 1 }),
+        ]);
+        assert_eq!(replay.stream.last_error, notice);
+        assert_eq!(replay.stream.last_text, "");
+        let messages = replay.sink.events.lock().unwrap().iter().filter(|(kind, _)| kind == "agent.message").count();
+        assert_eq!(messages, 0, "the pause that follows is the one message");
+    }
+
+    #[test]
+    fn the_agents_own_text_is_still_a_message() {
+        let mut replay = replay();
+        replay.feed(&[json!({ "type": "assistant", "message": { "model": "claude-opus", "content": [{ "type": "text", "text": "Done." }] } })]);
+        assert_eq!(replay.stream.last_text, "Done.");
+        assert_eq!(replay.sink.events.lock().unwrap().iter().filter(|(kind, _)| kind == "agent.message").count(), 1);
     }
 
     #[test]

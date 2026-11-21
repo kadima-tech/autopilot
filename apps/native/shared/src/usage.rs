@@ -5,7 +5,7 @@
 //! zero: it is `—` in a compact line and an explicit sentence in the detail.
 
 use crate::api::{Harness, HarnessUsage, RunUsage, UsageReport, UsageTotals};
-use crate::harness::instances::{active_usage_group, allowance_meters, allowance_summary, AllowanceMeter};
+use crate::harness::instances::{active_usage_group, allowance_meters, allowance_summary, stale_label, AllowanceMeter};
 use crate::harness::is_harness_default_model;
 use crate::present::{plural, Tone};
 
@@ -85,8 +85,9 @@ impl ActiveHarness {
 
     /// The one instance whose allowance the compact bar shows: the active
     /// account's own plan and windows, or the harness's first account when the
-    /// exact profile is unknown. `None` while routing is automatic.
-    pub fn allowance(&self, harnesses: &[Harness]) -> Option<ActiveAllowance> {
+    /// exact profile is unknown. `None` while routing is automatic. `now` is
+    /// unix seconds, for the age of a reading that could not be refreshed.
+    pub fn allowance(&self, harnesses: &[Harness], now: i64) -> Option<ActiveAllowance> {
         let adapter = self.adapter.as_deref().map(str::trim)?;
         if adapter.is_empty() {
             return None;
@@ -100,7 +101,7 @@ impl ActiveHarness {
         Some(ActiveAllowance {
             summary: allowance_summary(&group.usage),
             tone: account_tone(&group.usage),
-            stale: group.usage.stale,
+            stale: stale_label(&group.usage, now),
             meters: allowance_meters(&group.usage),
         })
     }
@@ -111,7 +112,8 @@ impl ActiveHarness {
 pub struct ActiveAllowance {
     pub summary: String,
     pub tone: Tone,
-    pub stale: bool,
+    /// The age of a reading that could not be refreshed; `None` while live.
+    pub stale: Option<String>,
     pub meters: Vec<AllowanceMeter>,
 }
 
@@ -527,19 +529,19 @@ mod tests {
         };
         // The profile is unknown to this fixture, so the harness's first
         // account stands in rather than hiding the summary.
-        let allowance = active.allowance(&harnesses).unwrap();
+        let allowance = active.allowance(&harnesses, 0).unwrap();
         assert_eq!(allowance.summary, "Max · 5h 42%");
         assert_eq!(allowance.tone, Tone::Green);
         assert_eq!(allowance.meters.len(), 1);
         assert_eq!(allowance.meters[0].line, "42%");
 
         let auto = ActiveHarness::default();
-        assert!(auto.allowance(&harnesses).is_none());
+        assert!(auto.allowance(&harnesses, 0).is_none());
         let missing = ActiveHarness {
             adapter: Some("grok".into()),
             ..Default::default()
         };
-        assert!(missing.allowance(&harnesses).is_none());
+        assert!(missing.allowance(&harnesses, 0).is_none());
     }
 
     #[test]

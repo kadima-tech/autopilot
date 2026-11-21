@@ -22,7 +22,7 @@ use autopilot_worker_kit::run::{credential_env, extra_args, harness_exit, run_ha
 use autopilot_worker_kit::sandbox::unconfined_fallback;
 use autopilot_worker_kit::tool_calls::{ToolCallRef, ToolCallResult, ToolCalls};
 use autopilot_worker_kit::tools::agent_tool_env;
-use autopilot_worker_kit::usage::{array_of, bool_of, empty_usage, fetch_usage_json, unavailable, usage_error};
+use autopilot_worker_kit::usage::{array_of, bool_of, empty_usage, fetch_usage_json, unavailable, usage_failure};
 use autopilot_worker_kit::{AdapterContext, AdapterResult, WorkerHarness, WorkerPlugin};
 use serde_json::{json, Value};
 
@@ -149,9 +149,7 @@ async fn probe_usage(key: Option<String>) -> HarnessUsage {
     };
     let result = fetch_usage_json(BALANCE_URL, &key_headers(&key)).await;
     if result.error.is_some() {
-        let mut usage = empty_usage(&usage_error("DeepSeek", &result), HarnessUsageStatus::Error);
-        usage.fetched_at = Some(autopilot_contracts::js::now_iso());
-        return usage;
+        return usage_failure("DeepSeek", &result);
     }
     parse_deepseek_balance(&result.body)
 }

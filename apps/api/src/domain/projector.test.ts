@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { StoredEvent } from "@autopilot/contracts";
 import { parseCommand, parseEvent } from "@autopilot/contracts";
-import { project } from "./projector";
+import { PAUSE_ATTENTION_DETAIL, project } from "./projector";
 
 function event(seq: number, type: string, payload: Record<string, unknown> = {}): StoredEvent {
   return {
@@ -320,7 +320,7 @@ test("a projection refresh reads only the events it can project", async () => {
 
 test("a run paused on a usage limit needs the user only when nothing will continue it", () => {
   const paused = (autoContinue: boolean) =>
-    event(2, "run.paused", { runId: "run_test", reason: "Paused on the 5-hour limit.", autoContinue });
+    event(2, "run.paused", { runId: "run_test", reason: "Paused on the 5-hour limit.", limit: "5-hour limit", autoContinue });
   const waiting = project([queued, paused(true)]);
   assert.equal(waiting.attentions.length, 0);
   assert.equal(waiting.status, "queued");
@@ -328,7 +328,10 @@ test("a run paused on a usage limit needs the user only when nothing will contin
   const manual = project([queued, paused(false)]);
   assert.equal(manual.status, "needs_action");
   assert.equal(manual.attentions[0]!.action, "retry");
-  assert.match(manual.attentions[0]!.detail, /5-hour limit/);
+  assert.equal(manual.attentions[0]!.title, "Run paused on the 5-hour limit");
+  // The pause's own line states the limit, reset and next step; the attention does not repeat it.
+  assert.equal(manual.attentions[0]!.detail, PAUSE_ATTENTION_DETAIL);
+  assert.doesNotMatch(manual.attentions[0]!.detail, /5-hour/);
 
   // Once continued, the paused run no longer holds the workstream back.
   const next = event(4, "run.queued", { runId: "run_2", taskId: "task_test", attempt: 2, adapter: "scripted", model: "m" });
@@ -353,7 +356,7 @@ const pausedRun = [
 test("a pause alone keeps the workstream waiting, with its attention", () => {
   const view = project(pausedRun);
   assert.equal(view.status, "needs_action");
-  assert.deepEqual(view.attentions.map((item) => item.title), ["Run paused on a usage limit"]);
+  assert.deepEqual(view.attentions.map((item) => item.title), ["Run paused on the usage limit"]);
   const automatic = project([...pausedRun.slice(0, 2), event(3, "run.paused", { runId: "run_old", autoContinue: true })]);
   assert.equal(automatic.status, "queued");
   assert.equal(automatic.attentions.length, 0);
