@@ -4,7 +4,9 @@
 
 pub mod app_settings;
 pub mod ids;
+pub mod jev_routing;
 pub mod mcp_access;
+pub mod memory;
 pub mod model_selection;
 pub mod routing;
 pub mod runtime_capabilities;

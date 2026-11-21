@@ -109,7 +109,7 @@ fn is_generated(text: &str) -> bool {
     if text.starts_with("apmcp_") {
         return true;
     }
-    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_"].iter().any(|prefix| {
+    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_"].iter().any(|prefix| {
         text.strip_prefix(prefix).is_some_and(|rest| rest.len() == 10 && rest.chars().all(|c| c.is_ascii_hexdigit()))
     });
     let timestamp = text.len() == 24 && text.ends_with('Z') && text.as_bytes()[10] == b'T';
@@ -249,6 +249,8 @@ async fn owned_routes_answer_as_the_typescript_api_does() {
     routing(&mut check).await;
     tools(&mut check, &db).await;
     mcp(&mut check, &db).await;
+    memory(&mut check, &db).await;
+    settings(&mut check, &db).await;
 
     // Auth: a request without the operator token is refused the same way.
     let anonymous = server.http.get(format!("{}/api/routing/node-kinds", server.base)).send().await.unwrap();
@@ -531,4 +533,94 @@ async fn mcp(check: &mut Check<'_>, db: &sqlx::PgPool) {
 
     // The protocol endpoint is still the TypeScript API's, reached through the server.
     check.same("POST", "/api/mcp", Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }))).await;
+}
+
+async fn memory(check: &mut Check<'_>, db: &sqlx::PgPool) {
+    let p = "proj_notes";
+    for statement in [
+        "insert into projects (id, name, slug) values ('proj_other', 'Other', 'other')",
+        "insert into memories (id, project_id, title, statement, tags, importance, status, author_kind, author_id, search_vector)
+         values ('mem_billing', 'proj_notes', 'Billing retries', 'The billing API retries failed charges three times before giving up.',
+                 '[\"billing\", \"api\"]', 5, 'active', 'pm', 'pm',
+                 to_tsvector('english', 'Billing retries The billing API retries failed charges three times'))",
+        "insert into memories (id, project_id, title, statement, tags, importance, status, author_kind, author_id, updated_at, assessed_at,
+                 source_session_surface, source_session_id, search_vector)
+         values ('mem_old', 'proj_notes', '', 'Deploys used to run from the old pipeline.', '[]', 2, 'superseded', 'worker', 'rt_1',
+                 now() - interval '30 days', now() - interval '30 days', 'planning', 'turn_1', to_tsvector('english', 'Deploys old pipeline'))",
+        "insert into memories (id, project_id, title, statement, tags, importance, status, search_vector)
+         values ('mem_shared', 'proj_other', 'Shared rule', 'Every service logs in JSON with a request id.', '[\"logging\"]', 4, 'active',
+                 to_tsvector('english', 'Shared rule Every service logs in JSON'))",
+        "insert into memories (id, project_id, title, statement, tags, importance) values ('mem_unindexed', 'proj_notes', 'Fresh', 'Not indexed yet.', '[]', 3)",
+        "insert into memory_shares (id, memory_id, from_project_id, to_project_id) values ('memshare_x', 'mem_shared', 'proj_other', 'proj_notes')",
+        "insert into memory_versions (id, memory_id, project_id, revision, title, statement, tags, importance, status, correction_reason)
+         values ('memver_1', 'mem_billing', 'proj_notes', 1, 'Billing retries', 'The billing API retries twice.', '[\"billing\"]', 4, 'active', 'first')",
+        "insert into memory_candidates (id, project_id, session_kind, session_id, author_id, statement, evidence, tags, status, content_hash, created_at)
+         values ('memcand_1', 'proj_notes', 'run', 'run_mem', 'rt_1', 'Tests need the fixture database.', 'test output', '[\"tests\"]', 'pending', 'h1', now() - interval '1 hour'),
+                ('memcand_2', 'proj_notes', 'run', 'run_mem', 'rt_1', 'Rejected learning.', '', '[]', 'rejected', 'h2', now())",
+        "insert into workstreams (id, project_id, title, branch) values ('ws_mem', 'proj_notes', 'Memory run', 'mem')",
+        "insert into tasks (id, workstream_id, title) values ('task_mem', 'ws_mem', 'Memory run')",
+        "insert into runs (id, task_id, workstream_id, adapter) values ('run_mem', 'task_mem', 'ws_mem', 'scripted'), ('run_bare', 'task_mem', 'ws_mem', 'scripted')",
+        "insert into memory_injections (id, project_id, subject_kind, subject_id, snapshot, created_at)
+         values ('meminj_1', 'proj_notes', 'worker_run', 'run_mem', '{\"selection\": {\"note\": \"kept as written\", \"items\": [], \"extra\": 1}}', now() - interval '1 minute'),
+                ('meminj_2', 'proj_notes', 'worker_run', 'run_bare', '{}', now())",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+
+    let base = format!("/api/projects/{p}/memories");
+    for query in [
+        "", "?query=billing", "?query=retries&tag=API", "?status=all", "?status=superseded", "?author=rt_1", "?limit=1&offset=1",
+        "?query=nothing%20matches%20this", "?query=%25_", "?limit=abc", "?limit=50", "?status=gone", "?tag=logging",
+    ] {
+        check.same("GET", &format!("{base}{query}"), None).await;
+    }
+    check.same("GET", &format!("{base}?query={}", "x".repeat(401)), None).await;
+    check.same("GET", "/api/projects/nope/memories", None).await;
+    for path in [
+        format!("{base}/status"),
+        "/api/projects/proj_other/memories/status".to_string(),
+        "/api/projects/nope/memories/status".to_string(),
+        format!("{base}/worker-contexts"),
+        format!("{base}/candidates"),
+        format!("{base}/candidates?status=all"),
+        format!("{base}/candidates?status=rejected"),
+        format!("{base}/mem_billing"),
+        format!("{base}/mem_shared"),
+        "/api/projects/proj_other/memories/mem_shared".to_string(),
+        format!("{base}/mem_missing"),
+        "/api/workstreams/ws_mem/memory-context".to_string(),
+        "/api/workstreams/ws_missing/memory-context".to_string(),
+    ] {
+        check.same("GET", &path, None).await;
+    }
+
+    // Sharing is idempotent, so both sides can share the same memory; then the refusals.
+    let share = format!("{base}/mem_billing/share");
+    check.same_write("POST", &share, &share, Some(json!({ "projectId": "proj_other" }))).await;
+    check.same_write("POST", &share, &share, Some(json!({ "projectId": "proj_other" }))).await;
+    for (path, body) in [
+        (share.clone(), json!({ "projectId": p })),
+        (share.clone(), json!({ "projectId": "nope" })),
+        (share.clone(), json!({})),
+        (format!("{base}/mem_shared/share"), json!({ "projectId": "proj_other" })),
+        (format!("{base}/mem_missing/share"), json!({ "projectId": "proj_other" })),
+    ] {
+        check.same_write("POST", &path, &path, Some(body)).await;
+    }
+    check.same("GET", "/api/projects/proj_other/memories?status=all", None).await;
+}
+
+async fn settings(check: &mut Check<'_>, db: &sqlx::PgPool) {
+    check.same("GET", "/api/settings", None).await;
+    sqlx::query(
+        "insert into app_settings (key, value) values
+           ('jev:apiKey', '{\"apiKey\": \" saved \"}'),
+           ('autoUpdate', 'false'),
+           ('harnessFallbackOrder', '[\" codex \", \"claude\", \"codex\"]')
+         on conflict (key) do update set value = excluded.value",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    check.same("GET", "/api/settings", None).await;
 }

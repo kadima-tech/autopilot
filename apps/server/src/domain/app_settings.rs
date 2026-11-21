@@ -53,6 +53,14 @@ pub async fn load_app_settings(db: &PgPool) -> sqlx::Result<AppSettings> {
     Ok(settings)
 }
 
+/// The settings as a client reads them: the stored preferences and whether
+/// an install-wide Jev key is available.
+pub async fn app_settings_view(db: &PgPool) -> sqlx::Result<AppSettings> {
+    let mut settings = load_app_settings(db).await?;
+    settings.jev = Some(crate::domain::jev_routing::install_jev_view(db).await);
+    Ok(settings)
+}
+
 /// A project's configuration with its harness settings resolved against the
 /// global defaults. Every surface that reads a project's harness setup goes
 /// through here, so no reader sees the stored overrides alone.

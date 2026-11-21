@@ -107,8 +107,10 @@ so that this comes late.
 | Built-in harness plugins in effect (registry) | Rust (`src/plugins.rs`), read from the same `plugins/*/definition.json` as the worker |
 | Tools (`/api/tools*`, 8 routes) | Rust, held by the parity test |
 | MCP settings (`GET /api/mcp`, clients, grants, calls; 8 routes) | Rust, held by the parity test. `POST /api/mcp`, the protocol, is still TypeScript: it writes notes and broadcasts |
-| Memory reads, settings | Next: no event-bus writes |
-| Supervisor, memory writes from runs | With the chat engine |
+| Memory reads and sharing (search, detail, index state, candidates, run contexts; 7 routes) | Rust, held by the parity test |
+| `GET /api/settings` | Rust, held by the parity test. Saving settings is a command, still TypeScript |
+| Memory corrections and index rebuilds | With the event stream: a correction appends a chat event and broadcasts, and both write the search vector, whose SQL stays in one place |
+| Supervisor, run tools (memory candidates and the other agent tool endpoints) | With the chat engine and the lease checks |
 | Workspace and plugins, projects and snapshot views | Needs the forge and tracker registries, so the GitHub, GitLab and Linear plugins move with them |
 | Event store, `/api/stream`, commands, worker hub, chat, planning, design | Last: everything else depends on them |
 
