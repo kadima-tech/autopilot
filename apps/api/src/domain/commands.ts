@@ -44,6 +44,7 @@ import {
   type RepositoryInput,
 } from "@autopilot/contracts";
 import { PERMISSION_WORKER_EXECUTE, repositoryNameFromRemote, unapprovedPermissions, type SealedBoxEnvelope } from "@autopilot/contracts";
+import type { ExecCheckout, WorkspaceCheckout } from "@autopilot/contracts";
 import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/command-payload";
 import type { Db } from "../db";
 import { toIso } from "../db";
@@ -195,6 +196,15 @@ import {
   type WorkspaceResult,
 } from "./workspace";
 import { keepPlaybookRecords, projectPlaybook, recordPlaybookEntry, verifyCommand } from "./project-playbook";
+import {
+  checkoutProvisioner,
+  loadCheckoutRequest,
+  WORKSPACE_EXEC_TIMEOUT_MS,
+  VerifyActivity,
+  type CheckoutLeases,
+  type VerifyRuntime,
+  type VerifyState,
+} from "./checkout-provisioning";
 import { blankPngReason, pngInfo, pngProblem } from "./png-evidence";
 import { AUTO_CAPTURE_TIMEOUT_MS, automaticCaption, captureFailureNote, capturePlan } from "./run-capture";
 import { projectSlug, slugify } from "./slug";
@@ -290,7 +300,19 @@ interface RuntimeSink {
     route?: string;
     /** Override the runtime's command timeout, for a bounded run step. */
     timeoutMs?: number;
-  }): Promise<{ ok: boolean; detail: string; output?: string; screenshot?: { name: string; mimeType: string; data: string } }>;
+    checkout?: WorkspaceCheckout;
+    onProgress?: (detail: string) => void;
+  }): Promise<{
+    ok: boolean;
+    detail: string;
+    output?: string;
+    screenshot?: { name: string; mimeType: string; data: string };
+    checkout?: ExecCheckout;
+  }>;
+  /** The approved, connected runtimes a Verify step can run on. */
+  verifyRuntimes?(): Promise<VerifyRuntime[]>;
+  /** Checkout leases for Verify steps prepared on demand. */
+  readonly checkoutLeases?: CheckoutLeases;
   /** Push a fresh sealed vault copy and credential probes to approved connections. */
   pushVault(): Promise<void>;
   /** Tell connected `git` transport runtimes to remove their worktrees for these archived workstreams. */
@@ -350,11 +372,36 @@ async function insertRepository(db: Db, repo: Row): Promise<void> {
 /** The note on a tool call that switching auto-approve on released. */
 const AUTO_APPROVED_NOTE = "auto-approved";
 
+/**
+ * Where a `workspace.exec` ran, from the runtime's answer. A worker that
+ * predates on-demand checkouts says nothing, and is only ever sent a step for
+ * a checkout it already has.
+ */
+function verifyStateOf(result: { ok: boolean; detail: string; checkout?: ExecCheckout }, prepared: boolean): VerifyState {
+  switch (result.checkout) {
+    case "existing":
+    case "prepared":
+    case "no_checkout":
+    case "credential_unavailable":
+    case "stale":
+    case "error":
+      return result.checkout;
+    case "busy":
+      return "skipped";
+    default:
+      if (/^This computer has no checkout/.test(result.detail)) return "no_checkout";
+      // No answer from the runtime at all (it disconnected or timed out).
+      return prepared ? "error" : "existing";
+  }
+}
+
 export class CommandService {
   /** Runs stopped on purpose to deliver a steering message. */
   private interrupted = new Set<string>();
 
   private hub: RuntimeSink | null = null;
+  /** The Verify step running for each workstream, as its panel polls it. */
+  readonly verifyActivity = new VerifyActivity();
   private designExecution: DesignStageExecution = {};
   /** Transport/env overrides for the Jev client; tests inject a fake fetch. */
   private routingDeps: JevDeps = {};
@@ -1496,18 +1543,77 @@ export class CommandService {
     const resolved = verifyCommand(projectPlaybook(await effectiveConfiguration(this.db, ws.configuration)), payload.action);
     if (!resolved.ok) return resolved;
     if (!this.hub?.execInWorkspace) return { ok: false, error: "No runtime is connected." };
-    const run = await this.db.one<Row>(
-      `select id, workstream_id, runtime_id from runs where workstream_id = $1 order by created_at desc limit 1`,
+    const refused = (state: VerifyState, detail: string, runtime?: { runtimeId: string; runtimeName: string }): CommandResult => ({
+      ok: false,
+      error: detail,
+      result: { action: payload.action, state, detail, output: "", imageUrl: null, ...(runtime ?? {}) },
+    });
+    const live = await this.db.one<Row>(
+      `select id from runs where workstream_id = $1 and status in ('leased', 'running') limit 1`,
       [payload.workstreamId],
     );
-    const result = await this.hub.execInWorkspace({
-      runtimeId: run?.runtime_id ? String(run.runtime_id) : null,
-      workstreamId: payload.workstreamId,
-      action: payload.action,
-      command: resolved.command,
-      workspace: this.repos.homePath(payload.workstreamId),
-      ...(payload.route ? { route: payload.route } : {}),
-    });
+    if (live) return refused("skipped", "An agent is working on this right now. Verify runs once its run ends.");
+    if (!this.verifyActivity.begin(payload.workstreamId, payload.action)) {
+      return refused("skipped", "A Verify step is already running for this work. Wait for it to finish.");
+    }
+    let release = () => undefined as void;
+    try {
+      const request = await loadCheckoutRequest(this.db, this.repos, payload.workstreamId);
+      if (!request) return { ok: false, error: "Unknown workstream" };
+      const leases = this.hub.checkoutLeases;
+      const provisioner = leases
+        ? checkoutProvisioner({ leases, sealForgeAccess: sealedForgeAccess })
+        : { error: "This control plane cannot lease a checkout." };
+      if ("error" in provisioner) return refused("error", provisioner.error);
+      const runtimes = (await this.hub.verifyRuntimes?.()) ?? [];
+      const plan = await provisioner.plan(request, runtimes, WORKSPACE_EXEC_TIMEOUT_MS);
+      if (!plan.ok) return refused(plan.state, plan.detail);
+      release = plan.release;
+      const runtime = { runtimeId: plan.runtimeId, runtimeName: plan.runtimeName };
+      if (plan.checkout) {
+        this.verifyActivity.update(payload.workstreamId, {
+          state: "preparing",
+          runtimeName: plan.runtimeName,
+          detail: `Preparing a checkout on ${plan.runtimeName}`,
+        });
+      } else {
+        this.verifyActivity.update(payload.workstreamId, { runtimeName: plan.runtimeName });
+      }
+      const run = await this.db.one<Row>(
+        `select id, workstream_id, runtime_id from runs where workstream_id = $1 order by created_at desc limit 1`,
+        [payload.workstreamId],
+      );
+      const result = await this.hub.execInWorkspace({
+        runtimeId: plan.runtimeId,
+        workstreamId: payload.workstreamId,
+        action: payload.action,
+        command: resolved.command,
+        ...(plan.workspace ? { workspace: plan.workspace } : {}),
+        ...(payload.route ? { route: payload.route } : {}),
+        ...(plan.checkout ? { checkout: plan.checkout } : {}),
+        onProgress: (detail) => {
+          // The last line names the prepared commit; the command runs after it.
+          const prepared = /^Prepared /.test(detail);
+          this.verifyActivity.update(payload.workstreamId, { state: prepared ? "running" : "preparing", detail });
+        },
+      });
+      const state = verifyStateOf(result, Boolean(plan.checkout));
+      if (state !== "existing" && state !== "prepared") return refused(state, result.detail, runtime);
+      return await this.keepVerifyResult(payload, run, result, state, runtime);
+    } finally {
+      release();
+      this.verifyActivity.end(payload.workstreamId);
+    }
+  }
+
+  /** A Verify step that ran: its screenshot kept on the latest run, and its result. */
+  private async keepVerifyResult(
+    payload: CommandPayload<"workstream.verify">,
+    run: Row | null,
+    result: { ok: boolean; detail: string; output?: string; screenshot?: { name: string; mimeType: string; data: string } },
+    state: VerifyState,
+    runtime: { runtimeId: string; runtimeName: string },
+  ): Promise<CommandResult> {
     let imageUrl: string | null = null;
     let imageError: string | null = null;
     if (result.screenshot && run) {
@@ -1531,17 +1637,17 @@ export class CommandService {
       if (published.ok) imageUrl = String((published.result as Record<string, unknown> | undefined)?.url ?? "") || null;
       else imageError = published.error ?? null;
     }
-    if (!result.ok) return { ok: false, error: [result.detail, result.output].filter(Boolean).join("\n") };
-    return {
-      ok: true,
-      result: {
-        action: payload.action,
-        detail: result.detail,
-        output: result.output ?? "",
-        imageUrl,
-        ...(imageError ? { imageError } : {}),
-      },
+    const answer = {
+      action: payload.action,
+      state,
+      ...runtime,
+      detail: result.detail,
+      output: result.output ?? "",
+      imageUrl,
+      ...(imageError ? { imageError } : {}),
     };
+    if (!result.ok) return { ok: false, error: [result.detail, result.output].filter(Boolean).join("\n"), result: answer };
+    return { ok: true, result: answer };
   }
 
   /**

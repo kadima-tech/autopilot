@@ -2,12 +2,20 @@
 //! fake or real data) and take a screenshot, each from the project's playbook,
 //! so a change can be judged without opening a terminal. The Engineering view
 //! shows it as a tab and the ticket page shows it beside the work.
+//!
+//! The control plane picks the computer: the one that ran the work, or another
+//! online one that prepares a checkout first. The panel says which one ran it
+//! and why a step did not run; it offers no choice of computer.
 
 use crate::WriteStatus;
-use autopilot_shared::api::{command_outcome, ApiClient, Project};
-use autopilot_shared::verify::{self, VerifyAction, VerifyOutcome};
-use autopilot_ui::{hint_text, mono, Button};
+use autopilot_shared::api::{ApiClient, Project};
+use autopilot_shared::verify::{self, Tone, VerifyAction, VerifyOutcome, VerifyProgress};
+use autopilot_ui::{hint_text, mono, Banner, Button};
 use gpui::{div, prelude::*, px, ClickEvent, Context, IntoElement, Render, SharedString, Window};
+use std::time::Duration;
+
+/// How often a running step's progress is read.
+const POLL: Duration = Duration::from_millis(700);
 
 /// The checks for one workstream. The panel is pointed at the work on screen
 /// with [`VerifyPanel::show`].
@@ -51,6 +59,24 @@ impl VerifyPanel {
             .unwrap_or_default();
     }
 
+    /// Show a step running or finished without asking the control plane, for
+    /// a fixture rendering of the panel's states.
+    pub fn show_state(
+        &mut self,
+        actions: Vec<VerifyAction>,
+        running: Option<(VerifyAction, VerifyProgress)>,
+        last: Option<(VerifyAction, VerifyOutcome)>,
+    ) {
+        self.actions = actions;
+        self.status = WriteStatus::default();
+        self.running = running.as_ref().map(|(action, _)| *action);
+        if let Some((action, progress)) = running {
+            self.status.busy = true;
+            self.status.note = Some(progress.line(action).unwrap_or_else(|| action.pending().to_owned()));
+        }
+        self.last = last;
+    }
+
     fn run(&mut self, action: VerifyAction, cx: &mut Context<Self>) {
         if self.running.is_some() || self.workstream_id.is_empty() {
             return;
@@ -71,14 +97,69 @@ impl VerifyPanel {
                 }
                 this.running = None;
                 this.status = WriteStatus::default();
-                match command_outcome(result, "Could not run that.") {
-                    Ok(result) => this.last = Some((action, verify::outcome(result.as_ref()))),
+                match verify::reply(result, "Could not run that.") {
+                    Ok(outcome) => this.last = Some((action, outcome)),
                     Err(error) => this.status.error = Some(error),
                 }
             },
         );
+        self.poll(action, cx);
         cx.notify();
     }
+
+    /// Read what the running step is doing (preparing a checkout, running)
+    /// until it finishes.
+    fn poll(&mut self, action: VerifyAction, cx: &mut Context<Self>) {
+        let (workstream, client) = (self.workstream_id.clone(), self.client.clone());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(POLL).await;
+            let request = workstream.clone();
+            let progress = cx
+                .background_executor()
+                .spawn(async move { client.verify_status(&request) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.workstream_id != workstream || this.running != Some(action) {
+                    return;
+                }
+                if let Some(line) = progress.ok().and_then(|progress| progress.line(action)) {
+                    this.status.note = Some(line);
+                }
+                this.poll(action, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+/// A finished step: its result when it ran, or why it did not.
+fn render_outcome(action: VerifyAction, outcome: &VerifyOutcome) -> impl IntoElement {
+    let refusal = match outcome.state.tone() {
+        Tone::Ran => None,
+        tone => {
+            let text = format!("{}: {}", outcome.state.title(), outcome.detail);
+            Some(match tone {
+                Tone::Neutral => Banner::neutral(text),
+                Tone::Warning => Banner::warning(text),
+                _ => Banner::error(text),
+            })
+        }
+    };
+    let ran = outcome.state.ran();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .when(ran, |el| el.child(format!("{}: {}", action.label(), outcome.detail)))
+        .children(refusal)
+        .children(outcome.ran_on().map(hint_text))
+        .when(outcome.screenshot_kept, |el| {
+            el.child(hint_text(
+                "The screenshot is kept with this work: see the run's images on the ticket.",
+            ))
+        })
+        .when(!outcome.output.is_empty(), |el| el.child(mono(outcome.output.clone())))
 }
 
 impl Render for VerifyPanel {
@@ -90,23 +171,10 @@ impl Render for VerifyPanel {
                 action.label(),
             )
             .disabled(self.running.is_some())
+            .pending(self.running == Some(action))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.run(action, cx)))
         });
-        let result = self.last.as_ref().map(|(action, outcome)| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(format!("{}: {}", action.label(), outcome.detail))
-                .when(outcome.screenshot_kept, |el| {
-                    el.child(hint_text(
-                        "The screenshot is kept with this work: see the run's images on the ticket.",
-                    ))
-                })
-                .when(!outcome.output.is_empty(), |el| {
-                    el.child(mono(outcome.output.clone()))
-                })
-        });
+        let result = self.last.as_ref().map(|(action, outcome)| render_outcome(*action, outcome));
         div()
             .flex()
             .flex_col()

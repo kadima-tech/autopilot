@@ -89,9 +89,88 @@ pub fn payload(workstream_id: &str, action: VerifyAction, route: Option<&str>) -
     payload
 }
 
+/// Where a step ran, or why it did not: `workstream.verify`'s `state`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VerifyState {
+    /// In the checkout the computer that ran the work already had.
+    #[default]
+    Existing,
+    /// In a checkout another computer prepared for this step, at the recorded tip.
+    Prepared,
+    NoCheckout,
+    CredentialUnavailable,
+    /// The checkout would not be the work under review.
+    Stale,
+    /// Another step, or the agent, is working on it.
+    Skipped,
+    /// The computer runs a worker too old to prepare a checkout.
+    Unsupported,
+    Error,
+}
+
+/// How a state is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// The step ran; its own exit says how it went.
+    Ran,
+    /// Nothing ran, and nothing is wrong.
+    Neutral,
+    /// Nothing ran; something needs doing first.
+    Warning,
+    Error,
+}
+
+impl VerifyState {
+    /// The wire value; anything unknown (a newer control plane) is an error, never success.
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "existing" => Self::Existing,
+            "prepared" => Self::Prepared,
+            "no_checkout" => Self::NoCheckout,
+            "credential_unavailable" => Self::CredentialUnavailable,
+            "stale" => Self::Stale,
+            "skipped" => Self::Skipped,
+            "unsupported" => Self::Unsupported,
+            _ => Self::Error,
+        }
+    }
+
+    /// The step ran in a checkout.
+    pub fn ran(self) -> bool {
+        matches!(self, Self::Existing | Self::Prepared)
+    }
+
+    /// The panel's heading for a step that did not run.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Existing | Self::Prepared => "",
+            Self::NoCheckout => "No checkout",
+            Self::CredentialUnavailable => "Forge credential unavailable",
+            Self::Stale => "Not run: the checkout is not the work under review",
+            Self::Skipped => "Skipped",
+            Self::Unsupported => "This computer's worker cannot prepare a checkout",
+            Self::Error => "Could not run",
+        }
+    }
+
+    pub fn tone(self) -> Tone {
+        match self {
+            Self::Existing | Self::Prepared => Tone::Ran,
+            Self::Skipped => Tone::Neutral,
+            Self::NoCheckout | Self::CredentialUnavailable | Self::Unsupported => Tone::Warning,
+            Self::Stale | Self::Error => Tone::Error,
+        }
+    }
+}
+
 /// What a finished operation says.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct VerifyOutcome {
+    /// The command exited successfully.
+    pub ok: bool,
+    pub state: VerifyState,
+    /// The computer it ran on, or was meant to; empty when none was chosen.
+    pub runtime_name: String,
     pub detail: String,
     /// The tail of what the command printed.
     pub output: String,
@@ -99,8 +178,27 @@ pub struct VerifyOutcome {
     pub screenshot_kept: bool,
 }
 
-/// Read a `workstream.verify` result.
-pub fn outcome(result: Option<&Value>) -> VerifyOutcome {
+impl VerifyOutcome {
+    /// Where it ran, said once under the result: never a choice of computer.
+    pub fn ran_on(&self) -> Option<String> {
+        if self.runtime_name.is_empty() {
+            return None;
+        }
+        Some(match self.state {
+            VerifyState::Existing => format!("Ran on {}, in the checkout it already had.", self.runtime_name),
+            VerifyState::Prepared => format!(
+                "Ran on {}, in a checkout it prepared for this step at the recorded commit.",
+                self.runtime_name
+            ),
+            _ => format!("Meant for {}.", self.runtime_name),
+        })
+    }
+}
+
+/// Read a `workstream.verify` result. `ok` is whether the command succeeded;
+/// a control plane from before states says nothing, which is the checkout the
+/// work already had.
+pub fn outcome(ok: bool, result: Option<&Value>) -> VerifyOutcome {
     let text = |key: &str| {
         result
             .and_then(|r| r.get(key))
@@ -108,7 +206,15 @@ pub fn outcome(result: Option<&Value>) -> VerifyOutcome {
             .unwrap_or_default()
             .to_owned()
     };
+    let state = result
+        .and_then(|r| r.get("state"))
+        .and_then(Value::as_str)
+        .map(VerifyState::parse)
+        .unwrap_or_default();
     VerifyOutcome {
+        ok,
+        state,
+        runtime_name: text("runtimeName"),
         detail: text("detail"),
         output: text("output"),
         screenshot_kept: result
@@ -116,6 +222,46 @@ pub fn outcome(result: Option<&Value>) -> VerifyOutcome {
             .and_then(Value::as_str)
             .is_some_and(|url| !url.is_empty()),
     }
+}
+
+/// A `workstream.verify` reply: a result whenever the control plane gave one
+/// (a failed command and a refusal both carry one), else the error to show.
+pub fn reply(response: crate::api::ApiResult<crate::api::CommandResponse>, fallback: &str) -> Result<VerifyOutcome, String> {
+    match response {
+        Ok(response) if response.result.is_some() => Ok(outcome(response.ok, response.result.as_ref())),
+        Ok(response) if response.ok => Ok(outcome(true, None)),
+        Ok(response) => Err(response.error.unwrap_or_else(|| fallback.to_owned())),
+        Err(error) => Err(error.message()),
+    }
+}
+
+/// `GET /api/workstreams/:id/verify-status`: what a running step is doing.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VerifyProgress {
+    /// `idle`, `preparing` or `running`.
+    pub state: String,
+    pub runtime_name: String,
+    /// The latest progress line.
+    pub detail: String,
+}
+
+impl VerifyProgress {
+    /// The line under the running step, or `None` before there is anything to say.
+    pub fn line(&self, action: VerifyAction) -> Option<String> {
+        let on = if self.runtime_name.is_empty() { String::new() } else { format!(" on {}", self.runtime_name) };
+        match self.state.as_str() {
+            "preparing" if self.detail.is_empty() => Some(format!("Preparing a checkout{on}…")),
+            "preparing" => Some(format!("Preparing a checkout{on}: {}", self.detail)),
+            "running" if !on.is_empty() => Some(format!("{}{on}", action.pending().trim_end_matches('…')) + "…"),
+            _ => None,
+        }
+    }
+}
+
+/// How to poll a running step.
+pub fn status_path(workstream_id: &str) -> String {
+    format!("/api/workstreams/{workstream_id}/verify-status")
 }
 
 /* ------------------------------------------------------------------ */
@@ -330,14 +476,74 @@ mod tests {
     fn an_outcome_reads_the_detail_output_and_whether_a_screenshot_was_kept() {
         let result = json!({ "detail": "Finished successfully.", "output": "42 passing", "imageUrl": "/api/attachments/a" });
         assert_eq!(
-            outcome(Some(&result)),
+            outcome(true, Some(&result)),
             VerifyOutcome {
+                ok: true,
+                state: VerifyState::Existing,
+                runtime_name: String::new(),
                 detail: "Finished successfully.".to_owned(),
                 output: "42 passing".to_owned(),
                 screenshot_kept: true,
             }
         );
-        assert_eq!(outcome(None), VerifyOutcome::default());
+        assert_eq!(outcome(false, None), VerifyOutcome::default());
+    }
+
+    #[test]
+    fn a_reply_keeps_the_state_and_computer_of_a_refusal_and_a_failed_command() {
+        use crate::api::CommandResponse;
+        let refused = CommandResponse {
+            ok: false,
+            result: Some(json!({ "state": "stale", "detail": "agent/w is at bbbbbbb", "runtimeName": "Mac mini" })),
+            error: Some("agent/w is at bbbbbbb".into()),
+        };
+        let read = reply(Ok(refused), "x").unwrap();
+        assert_eq!((read.ok, read.state, read.ran_on()), (false, VerifyState::Stale, Some("Meant for Mac mini.".into())));
+        assert_eq!(read.state.tone(), Tone::Error);
+
+        let prepared = CommandResponse {
+            ok: true,
+            result: Some(json!({ "state": "prepared", "detail": "Finished successfully.", "runtimeName": "Mac mini" })),
+            error: None,
+        };
+        let read = reply(Ok(prepared), "x").unwrap();
+        assert!(read.state.ran());
+        assert_eq!(
+            read.ran_on().as_deref(),
+            Some("Ran on Mac mini, in a checkout it prepared for this step at the recorded commit.")
+        );
+        // A control plane from before states refuses with only an error.
+        let old = CommandResponse { ok: false, result: None, error: Some("No runtime is connected.".into()) };
+        assert_eq!(reply(Ok(old), "x"), Err("No runtime is connected.".to_owned()));
+    }
+
+    #[test]
+    fn every_state_has_its_own_heading_and_unknown_ones_are_errors() {
+        for (wire, state, tone) in [
+            ("no_checkout", VerifyState::NoCheckout, Tone::Warning),
+            ("credential_unavailable", VerifyState::CredentialUnavailable, Tone::Warning),
+            ("stale", VerifyState::Stale, Tone::Error),
+            ("skipped", VerifyState::Skipped, Tone::Neutral),
+            ("unsupported", VerifyState::Unsupported, Tone::Warning),
+            ("error", VerifyState::Error, Tone::Error),
+            ("from-the-future", VerifyState::Error, Tone::Error),
+        ] {
+            assert_eq!(VerifyState::parse(wire), state);
+            assert_eq!(state.tone(), tone);
+            assert!(!state.title().is_empty() && !state.ran());
+        }
+    }
+
+    #[test]
+    fn progress_says_what_the_computer_is_doing() {
+        let progress = |state: &str, detail: &str| VerifyProgress { state: state.into(), runtime_name: "Mac mini".into(), detail: detail.into() };
+        assert_eq!(
+            progress("preparing", "Fetching the repository: 42%").line(VerifyAction::Test).as_deref(),
+            Some("Preparing a checkout on Mac mini: Fetching the repository: 42%")
+        );
+        assert_eq!(progress("running", "").line(VerifyAction::Test).as_deref(), Some("Running the tests on Mac mini…"));
+        assert_eq!(progress("idle", "").line(VerifyAction::Test), None);
+        assert_eq!(status_path("ws_1"), "/api/workstreams/ws_1/verify-status");
     }
 
     #[test]

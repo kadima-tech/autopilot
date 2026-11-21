@@ -4011,6 +4011,8 @@ export type WorkerHello = {
     workspaces?: WorkspaceTransport[];
     /** Runs `LeaseGit.mode: "forge"` leases; older workers must not receive one. */
     forgeWorkspace?: boolean;
+    /** Prepares a checkout on demand for `workspace.exec` (`checkout`); older workers must not receive one. */
+    checkoutOnDemand?: boolean;
   };
 };
 
@@ -4050,6 +4052,31 @@ export type WorkerLeaseMessageV2 =
       /** What the harness reported it consumed; absent when the protocol predates tracking. */
       usage?: ReportedRunUsage;
     };
+
+/**
+ * What a runtime needs to prepare a workstream's checkout for one
+ * `workspace.exec`, under a checkout lease: valid for `ttlMs` from when it
+ * arrives and only for that request. `git` is a lease's own git block: a
+ * mirror block carries a read-only token for the control plane's git
+ * endpoint, a forge block the forge credential sealed to the runtime, with no
+ * way to renew it.
+ */
+export interface WorkspaceCheckout {
+  leaseId: string;
+  ttlMs: number;
+  baseBranch: string;
+  /** The branch tip the control plane recorded; the prepared checkout must hold exactly it. */
+  expectedHead: string | null;
+  git: LeaseGit;
+}
+
+/**
+ * Where a `workspace.exec` ran, or why not: in the checkout the runtime
+ * had, in one prepared for the request, or refused (no checkout, no usable
+ * forge credential, a checkout not at the recorded tip, the checkout in use
+ * by a run, or preparing failed).
+ */
+export type ExecCheckout = "existing" | "prepared" | "no_checkout" | "credential_unavailable" | "stale" | "busy" | "error";
 
 export type WorkerToControl =
   | WorkerLeaseMessageV2
@@ -4103,6 +4130,14 @@ export type WorkerToControl =
       output?: string;
       /** The PNG a `capture` wrote. */
       screenshot?: { name: string; mimeType: string; data: string };
+      /** Where it ran, or why not; absent from a worker that predates on-demand checkouts. */
+      checkout?: ExecCheckout;
+    }
+  | {
+      /** A line of progress while a `workspace.exec` prepares its checkout. */
+      type: "workspace.exec.progress";
+      requestId: string;
+      detail: string;
     }
   | { type: "heartbeat"; runId: string; leaseId: string; epoch: number }
   | {
@@ -4381,6 +4416,8 @@ export type ControlToWorker =
       route?: string;
       /** `run`, `fake` and `real` start the app and return; the others wait for the exit. */
       detached: boolean;
+      /** Prepare the checkout first, under a checkout lease; sent only to a runtime that advertised `checkoutOnDemand`. */
+      checkout?: WorkspaceCheckout;
     }
   | {
       /** The answer to `broker.token`: a short-lived access token, or why there is none. */

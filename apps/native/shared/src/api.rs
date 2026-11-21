@@ -2000,6 +2000,11 @@ impl ApiClient {
         )
     }
 
+    /// `GET /api/workstreams/:id/verify-status`: what a running `workstream.verify` is doing.
+    pub fn verify_status(&self, workstream_id: &str) -> ApiResult<crate::verify::VerifyProgress> {
+        self.get_fresh(&crate::verify::status_path(&encode(workstream_id)))
+    }
+
     /// `GET /api/workstreams/:id/verify-steps`: the run, build and test steps
     /// of a finished task, read fresh each time.
     pub fn verify_steps(&self, workstream_id: &str) -> ApiResult<crate::verify::StepsReply> {

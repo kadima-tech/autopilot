@@ -15,7 +15,7 @@ use crate::project_vault::LeaseProjectFile;
 use crate::runtime_identity::RuntimeApprovalState;
 use crate::views::ReportedRunUsage;
 use crate::worker_protocol::{LeaseChat, LeaseGit, LeaseGitForge, LeasePurpose, WorkspaceDiffStat, WorkspaceTransport};
-use crate::view;
+use crate::{contract, view};
 
 /// A run-scoped capability the worker hands to the harness; the token
 /// authorises exactly one lease.
@@ -66,6 +66,10 @@ pub struct WorkerCapabilities {
     /// Runs forge workspace leases; older workers must not receive one.
     #[contract(optional)]
     pub forge_workspace: Option<bool>,
+    /// Prepares a workstream's checkout on demand for `workspace.exec`
+    /// (`WorkspaceExec::checkout`); an older worker must not be sent one.
+    #[contract(optional)]
+    pub checkout_on_demand: Option<bool>,
 }
 
 #[view]
@@ -296,6 +300,8 @@ pub enum WorkerToControl {
     ModelsRefreshResult(ModelsRefreshResult),
     #[serde(rename = "workspace.exec.result")]
     WorkspaceExecResult(WorkspaceExecResult),
+    #[serde(rename = "workspace.exec.progress")]
+    WorkspaceExecProgress(WorkspaceExecProgress),
 }
 
 /// The encrypted material an approved runtime receives on connect and when the
@@ -467,6 +473,54 @@ pub struct WorkspaceExec {
     #[contract(optional)]
     pub route: Option<String>,
     pub detached: bool,
+    /// Prepare the checkout first: this runtime never ran the workstream (or
+    /// its checkout is not the one that ran last). Sent only to a runtime that
+    /// advertised `checkoutOnDemand`.
+    #[contract(optional)]
+    pub checkout: Option<WorkspaceCheckout>,
+}
+
+/// What a runtime needs to prepare a workstream's checkout for one
+/// `workspace.exec`, under a checkout lease: it is valid for `ttl_ms` from
+/// when it arrives and only for this request. `git` is a lease's own git
+/// block: a mirror block carries a read-only token for the control plane's
+/// git endpoint, a forge block the forge credential sealed to this runtime,
+/// with no way to renew it.
+#[view]
+pub struct WorkspaceCheckout {
+    pub lease_id: String,
+    pub ttl_ms: i64,
+    pub base_branch: String,
+    /// The branch tip the control plane recorded. The prepared checkout must
+    /// hold exactly this commit, or nothing runs.
+    pub expected_head: Option<String>,
+    pub git: LeaseGit,
+}
+
+/// Where a `workspace.exec` ran, or why it did not.
+#[contract]
+pub enum ExecCheckout {
+    /// In the checkout this runtime already had.
+    Existing,
+    /// In a checkout prepared for this request, at the recorded tip.
+    Prepared,
+    /// This runtime has no checkout and was not asked to prepare one.
+    NoCheckout,
+    /// The forge credential in the checkout lease was missing, could not be opened, or was refused.
+    CredentialUnavailable,
+    /// The prepared checkout does not hold the recorded branch tip.
+    Stale,
+    /// The workstream's checkout is in use by a run on this runtime.
+    Busy,
+    /// Preparing the checkout failed.
+    Error,
+}
+
+/// A line of progress while a `workspace.exec` prepares its checkout.
+#[view]
+pub struct WorkspaceExecProgress {
+    pub request_id: String,
+    pub detail: String,
 }
 
 /// The PNG a `capture` wrote.
@@ -486,6 +540,9 @@ pub struct WorkspaceExecResult {
     pub output: Option<String>,
     #[contract(optional)]
     pub screenshot: Option<ExecScreenshot>,
+    /// Absent from a worker that predates on-demand checkouts.
+    #[contract(optional)]
+    pub checkout: Option<ExecCheckout>,
 }
 
 #[view]
@@ -523,7 +580,7 @@ pub enum ControlToWorker {
     #[serde(rename = "workspaces.release")]
     WorkspacesRelease(WorkspacesRelease),
     #[serde(rename = "workspace.exec")]
-    WorkspaceExec(WorkspaceExec),
+    WorkspaceExec(Box<WorkspaceExec>),
     #[serde(rename = "broker.token.result")]
     BrokerTokenResult(BrokerTokenResult),
     #[serde(rename = "error")]

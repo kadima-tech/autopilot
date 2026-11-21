@@ -161,7 +161,10 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, options: Opt
       ]);
       hub.wake();
     },
-    async connect(runtimeId: string, worker: { workspaces?: string[]; forgeWorkspace?: boolean; installId: string | null }) {
+    async connect(
+      runtimeId: string,
+      worker: { workspaces?: string[]; forgeWorkspace?: boolean; checkoutOnDemand?: boolean; installId: string | null },
+    ) {
       const { publicKey, privateKey } = generateKeyPairSync("x25519");
       const spki = publicKey.export({ type: "spki", format: "der" });
       const pkcs8 = privateKey.export({ type: "pkcs8", format: "der" });
@@ -197,6 +200,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, options: Opt
           protocol: 2,
           ...(worker.workspaces ? { workspaces: worker.workspaces } : {}),
           ...(worker.forgeWorkspace ? { forgeWorkspace: true } : {}),
+          ...(worker.checkoutOnDemand ? { checkoutOnDemand: true } : {}),
         },
       });
       await until(() => fake.received.some((msg) => msg.type === "hello.ok"));
@@ -552,3 +556,62 @@ test("a reclaimed git lease tells the worker to keep its leftovers", async (t) =
   assert.equal(mirrorGit(retry).keep, "Interrupted: Task");
   assert.equal(mirrorGit(retry).headSha, mirrorGit(first).headSha);
 });
+
+test("a Verify step for a computer that never ran the work carries a checkout lease whose token only fetches, and ends with it", async (t) => {
+  const f = await fixture(t);
+  const worker = await f.connect("rt_verify", { workspaces: ["git"], checkoutOnDemand: true, installId: null });
+  await until(async () => (await f.hub.verifyRuntimes()).some((runtime) => runtime.transport === "git"));
+  const [runtime] = await f.hub.verifyRuntimes();
+  assert.equal(runtime?.checkoutOnDemand, true);
+  const head = await git(f.mirror, "rev-parse", "refs/heads/ws/one");
+  const lease = f.hub.checkoutLeases.open({
+    runtimeId: "rt_verify",
+    workstreamId: "ws_v",
+    repoId: "repo_1",
+    readRefs: ["refs/heads/ws/one"],
+    ttlMs: 60_000,
+  });
+  const progress: string[] = [];
+  const pending = f.hub.execInWorkspace({
+    runtimeId: "rt_verify",
+    workstreamId: "ws_v",
+    action: "test",
+    command: "pnpm test",
+    checkout: {
+      leaseId: lease.id,
+      ttlMs: 60_000,
+      baseBranch: "main",
+      expectedHead: head,
+      git: { url: "/api/git/repo_1.git", repoId: "repo_1", branch: "ws/one", headSha: head, baseRef: null, pushRef: "refs/autopilot/verify/x", token: lease.token },
+    },
+    onProgress: (detail) => progress.push(detail),
+  });
+  await until(() => worker.received.some((msg) => msg.type === "workspace.exec"));
+  const sent = worker.received.find((msg) => msg.type === "workspace.exec") as Extract<ControlToWorker, { type: "workspace.exec" }>;
+  assert.equal(sent.checkout?.leaseId, lease.id);
+
+  // The worker fetches the branch with the lease's token; it reads nothing else and pushes nothing.
+  const dir = path.join(f.root, "verify-clone");
+  await git(f.root, "init", "-q", dir);
+  await git(dir, "remote", "add", "origin", `${f.base}/api/git/repo_1.git`);
+  await git(dir, "config", "http.extraHeader", `Authorization: Bearer ${lease.token}`);
+  await git(dir, "fetch", "-q", "origin", "+refs/heads/ws/one:refs/remotes/origin/ws/one");
+  assert.equal(await git(dir, "rev-parse", "refs/remotes/origin/ws/one"), head);
+  await gitFails(dir, "fetch", "-q", "origin", "+refs/heads/secret/other:refs/remotes/origin/secret/other");
+  await git(dir, "checkout", "-q", "-B", "ws/one", head);
+  await writeFile(path.join(dir, "b.txt"), "b\n");
+  await git(dir, "add", "b.txt");
+  await git(dir, "commit", "-q", "-m", "try to push");
+  assert.match(await gitFails(dir, "push", "origin", "HEAD:refs/heads/ws/one"), /403|only fetch/);
+  assert.equal(await git(f.mirror, "rev-parse", "refs/heads/ws/one"), head, "the branch did not move");
+
+  worker.send({ type: "workspace.exec.progress", requestId: sent.requestId, detail: "Fetching the workstream: 50%" });
+  await until(() => progress.length === 1);
+  worker.send({ type: "workspace.exec.result", requestId: sent.requestId, ok: true, detail: "Finished successfully.", output: "ok", checkout: "prepared" });
+  const result = await pending;
+  assert.deepEqual([result.ok, result.checkout, progress], [true, "prepared", ["Fetching the workstream: 50%"]]);
+
+  f.hub.checkoutLeases.end(lease.id);
+  assert.match(await gitFails(dir, "fetch", "-q", "origin", "+refs/heads/ws/one:refs/remotes/origin/ws/one"), /401|lease token|Authentication|could not read Username/i);
+});
+

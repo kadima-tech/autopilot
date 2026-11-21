@@ -6,6 +6,7 @@ import { forgeTerminalMessage } from "./domain/forge-workspace";
 import { projectPlaybook } from "./domain/project-playbook";
 import type { RepoManager } from "./domain/repo-manager";
 import type { StepRunManager } from "./domain/step-runs";
+import type { VerifyActivity } from "./domain/checkout-provisioning";
 import { stepArgv, verifySteps, workerCommands } from "./domain/verify-steps";
 
 type Row = Record<string, any>;
@@ -16,9 +17,9 @@ type Row = Record<string, any>;
  */
 export function registerVerifyRoutes(
   app: FastifyInstance,
-  deps: { db: Db; repos: RepoManager; stepRuns: StepRunManager },
+  deps: { db: Db; repos: RepoManager; stepRuns: StepRunManager; verifyActivity: VerifyActivity },
 ) {
-  const { db, repos, stepRuns } = deps;
+  const { db, repos, stepRuns, verifyActivity } = deps;
 
   const load = async (workstreamId: string) => {
     const ws = await db.one<Row>(
@@ -70,6 +71,11 @@ export function registerVerifyRoutes(
       });
       return { run };
     },
+  );
+
+  /** What the reviewer's `workstream.verify` is doing now: preparing a checkout, running, or nothing. */
+  app.get("/api/workstreams/:id/verify-status", async (req: FastifyRequest<{ Params: { id: string } }>) =>
+    verifyActivity.view(req.params.id),
   );
 
   app.get(

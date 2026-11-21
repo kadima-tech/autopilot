@@ -113,6 +113,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
             voice_chat: Some(true),
             workspaces: Some(vec![WorkspaceTransport::Shared, WorkspaceTransport::Git]),
             forge_workspace: Some(true),
+            checkout_on_demand: Some(true),
         },
     }))
 }
@@ -351,7 +352,19 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
             if let Some(request) = parse::<autopilot_contracts::worker::WorkspaceExec>(shared, &kind, message) {
                 let shared = shared.clone();
                 tokio::spawn(async move {
-                    let result = crate::workspace_exec::handle(&request, &shared.git).await;
+                    let busy = shared.active.lock().unwrap_or_else(|p| p.into_inner()).values().any(|run| run.workstream_id == request.workstream_id);
+                    let request_id = request.request_id.clone();
+                    let progress = |detail: &str| {
+                        send(
+                            &shared,
+                            WorkerToControl::WorkspaceExecProgress(autopilot_contracts::worker::WorkspaceExecProgress {
+                                request_id: request_id.clone(),
+                                detail: detail.to_owned(),
+                            }),
+                        )
+                    };
+                    let ctx = crate::workspace_exec::ExecContext { transport: &shared.git, secret_key: &shared.identity.secret_key, busy, on_progress: &progress };
+                    let result = crate::workspace_exec::handle(&request, &ctx).await;
                     send(&shared, WorkerToControl::WorkspaceExecResult(result));
                 });
             }

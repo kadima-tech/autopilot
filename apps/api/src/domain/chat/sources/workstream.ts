@@ -1,4 +1,4 @@
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { AgentToolAccess, ChatRef, EventInput, LeaseGit, LeaseGitForge, LeaseGitForgeWorkspace, LeaseGitMirror } from "@autopilot/contracts";
 import {
   leaseChat,
@@ -28,7 +28,7 @@ import {
 } from "../../forge-workspace";
 import { providerForRemote, remoteHost, sealedForgeAccess } from "../../providers";
 import { pinLeaseTools, resolveLeaseToolGrants } from "../../tools";
-import type { GitGrant } from "../../git-http";
+import { sameToken, type GitGrant } from "../../git-http";
 import { baseRefFor, type RepoManager } from "../../repo-manager";
 import type { MemoryService } from "../../memory";
 import type { EventStore } from "../../store";
@@ -68,12 +68,6 @@ interface Lease {
   git?: LeaseGitMirror;
   /** The worker process that holds it; a restarted process must not adopt it. */
   incarnation?: string;
-}
-
-function sameToken(left: string, right: string): boolean {
-  const a = createHash("sha256").update(left).digest();
-  const b = createHash("sha256").update(right).digest();
-  return timingSafeEqual(a, b);
 }
 
 export const WORKSTREAM_LEASE_TTL_MS = 60000;

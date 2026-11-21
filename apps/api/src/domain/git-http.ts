@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -18,6 +19,15 @@ export interface GitGrant {
   readRefs: string[];
   /** The only ref a push may create or move. */
   pushRef: string;
+  /** Fetch only: a checkout lease's token can never push. */
+  readOnly?: boolean;
+}
+
+/** Compare two tokens in constant time. */
+export function sameToken(left: string, right: string): boolean {
+  const a = createHash("sha256").update(left).digest();
+  const b = createHash("sha256").update(right).digest();
+  return timingSafeEqual(a, b);
 }
 
 export type GitAuthorizer = (token: string, repoId: string) => GitGrant | null;
@@ -117,6 +127,11 @@ export class GitHttpBackend {
     if (!grant) {
       res.writeHead(401, { "WWW-Authenticate": 'Basic realm="autopilot"', "Content-Type": "text/plain" });
       res.end("A current lease token for this repository is required.\n");
+      return true;
+    }
+    if (grant.readOnly && service === "git-receive-pack") {
+      res.writeHead(403, { "Content-Type": "text/plain" });
+      res.end("This lease may only fetch.\n");
       return true;
     }
     if (!existsSync(path.join(this.reposDir, `${repoId}.git`))) {
