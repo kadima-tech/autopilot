@@ -15,12 +15,20 @@ export default defineTrustedPlugin({
     const store = new CanvasStore(host.storage, (projectId) => {
       events.bus.emit("message", { kind: "canvas", projectId });
     });
-    // Routes are registered once per process; they read the store of the latest setup.
     current = store;
-    for (const tool of canvasTools(() => current)) host.tools.register(tool);
+    for (const tool of canvasTools(started)) host.tools.register(tool);
     host.agents?.extend(AGENT_INSTRUCTIONS);
-    host.core.routes((app) => registerCanvasRoutes(app, db, () => current));
+  },
+  // Registered once per process, before the plugin may have started; they
+  // answer only while it is in effect and read the store of the latest setup.
+  routes(app, { db }) {
+    registerCanvasRoutes(app, db, started);
   },
 });
 
-let current: CanvasStore;
+let current: CanvasStore | undefined;
+
+function started(): CanvasStore {
+  if (!current) throw new Error("The design canvas has not started.");
+  return current;
+}

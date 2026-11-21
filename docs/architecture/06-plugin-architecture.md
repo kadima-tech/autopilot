@@ -197,10 +197,14 @@ no dependencies outside its folder; `@autopilot/plugin-api` is types only.
 (the manifest), `server.ts` (its `setup`) and its code. Their `setup`
 receives a `TrustedHost` (`apps/api/src/plugins/trusted.ts`): the plain host
 plus the extension points and core services only trusted code is given
-(the database, the event bus, HTTP routes). The control plane's own code does
+(the database, the event bus). The control plane's own code does
 not import a plugin; it reaches what a plugin provides through a registry,
-and a built-in plugin turned off is gone from every registry. Its routes
-stay registered and answer 404 until it is turned on again.
+and a built-in plugin turned off is gone from every registry. HTTP routes
+are its separate `routes` export, not part of `setup`: Fastify cannot add a
+route once the server listens, so every built-in plugin's routes are
+registered at start, whether it is on or not, and answer 404 while it is
+off. A plugin turned on later, or one whose `setup` failed at start, still
+has its routes.
 
 | Plugin | Provides |
 |---|---|

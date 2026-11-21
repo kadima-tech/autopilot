@@ -18,20 +18,25 @@ export interface TrustedHost extends Omit<PluginHost, "trackers"> {
   readonly forges: { register(provider: RepoProvider): void };
   /** A harness's definition, as the catalog describes it. Its worker plugin registers the code that runs it. */
   readonly harnesses: { define(definition: HarnessDefinition): void };
-  readonly core: {
-    db: Db;
-    store: EventStore;
-    /**
-     * Add HTTP routes. They are registered once per process and answer 404
-     * while the plugin is not in effect, so turning a plugin off takes its
-     * routes with it without restarting the server.
-     */
-    routes(register: (app: FastifyInstance) => void): void;
-  };
+  readonly core: TrustedCore;
+}
+
+/** The core services a built-in plugin's `setup` and `routes` are given. */
+export interface TrustedCore {
+  db: Db;
+  store: EventStore;
 }
 
 export interface TrustedPlugin {
   setup(host: TrustedHost): void | Promise<void>;
+  /**
+   * Add HTTP routes. Fastify cannot add a route once the server listens, so
+   * every built-in plugin's routes are registered at start, whether the
+   * plugin is in effect or not; they answer 404 while it is not, so turning
+   * a plugin off and on again works without restarting the server. A route
+   * must not depend on `setup` having run before it is in effect.
+   */
+  routes?(app: FastifyInstance, core: TrustedCore): void;
 }
 
 /** Marks a built-in plugin's default export. */
