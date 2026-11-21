@@ -13,9 +13,13 @@ PM conversations, turns, events and proposals have their own tables. They do not
 create code branches or PRs. A turn uses an online, allowed native harness and the
 project's assigned harness account. It runs in a per-turn scratch directory with
 a separately scoped capability file. Project context and recent conversation
-history are rehydrated on each turn; the full snapshot is delivered in a scratch
-file whose lines stay below harness readers' 2,000-character cap, so a long plan
-or message is not cut off with a truncation marker. The runtime's normal capacity limit
+history are rehydrated on each turn. A turn starts from a bounded snapshot — the
+plan, the board index and a short tail of notes, workstreams (with the latest
+reply of running work), recent activity, pending proposals and the harness
+catalog — and the file names the `autopilot planning context` tool that reads
+the complete live snapshot. The snapshot is delivered in a scratch file whose
+lines stay below harness readers' 2,000-character cap, so a long plan or message
+is not cut off with a truncation marker. The runtime's normal capacity limit
 also counts PM turns. The app waits for active PM turns before updating itself.
 
 PM tool tokens are valid only for a running, unexpired lease. Completion, stop,

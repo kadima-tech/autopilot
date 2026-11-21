@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PLANNING_CONTEXT_MAX_LINE_LENGTH } from "@autopilot/contracts";
 import { configureAccount, openMemoryDb, seedAccounts } from "../db/testing";
-import { PlanningService } from "./planning";
+import { PlanningService, startingProjectSnapshot } from "./planning";
 import { EventStore } from "./store";
 import { CommandService } from "./commands";
 import { connectComputers } from "./agent-slots.fixture";
@@ -279,6 +279,41 @@ test('a planning lease carries the complete snapshot without harness line trunca
  assert.ok(flat.includes(messageTail));
  assert.ok(flat.includes('a'.repeat(4000))&&!flat.includes('a'.repeat(4001)),'older messages keep their 4,000-character bound');
  for(const field of ['plan','recentPlanning','project','settings','taskCount','tasks','workstreams','observedAt'])assert.match(objective,new RegExp(`"${field}"`),`snapshot keeps ${field}`);
+ assert.match(objective,/Read the live, complete snapshot with `autopilot planning context`/,'the turn is told where the full snapshot lives');
+});
+
+test('a turn starts from a bounded snapshot and leaves the full project to the context tool',()=>{
+ const long='x'.repeat(5000);
+ const brief=startingProjectSnapshot({
+  plan:{body:'## Plan\nShip it',revision:3},
+  project:{id:'p1',name:'One',description:long},
+  settings:{autonomy:'review',instructions:'Keep changes small.'},
+  conventions:'Keep changes small.',
+  taskCount:1,
+  tasks:[{id:'t1',title:'First task'}],
+  noteCount:30,
+  notes:Array.from({length:30},(_,i)=>({id:`n${i}`,title:`Note ${i}`,excerpt:'note'})),
+  workstreams:Array.from({length:20},(_,i)=>({id:`w${i}`,status:i===0?'running':'done',latestRun:{summary:long,error:long}})),
+  recentPlanning:Array.from({length:20},(_,i)=>({type:'user.message',payload:long})),
+  pendingActions:Array.from({length:12},(_,i)=>({id:`a${i}`,action:{kind:'create_task',title:'A ticket',objective:long},reason:'Because it matters'})),
+  harnesses:[{adapter:'codex',name:'Codex',status:'ready',models:Array.from({length:20},(_,i)=>({id:`m${i}`,label:'Model',default:i===0})),accounts:[{profileId:'profile',name:'Work',account:'me',credentialStatus:'valid',usage:{status:'ok',plan:'pro',detail:'fine',stale:false,windows:[{label:'day'}]}}]}],
+  memoryCandidates:Array.from({length:10},(_,i)=>({id:`candidate${i}`})),
+  observedAt:'now',
+ });
+ assert.equal(brief.notes.length,20,'only the newest notes start a turn');
+ assert.equal(brief.workstreams.length,10,'only the newest workstreams start a turn');
+ assert.ok(brief.workstreams[0].latestRun.summary.length<=4000,'running work keeps the reply the PM may answer');
+ assert.ok(brief.workstreams[1].latestRun.summary.length<=600,'a finished workstream keeps a short excerpt');
+ assert.equal(brief.recentPlanning.length,10,'recent activity is an excerpt');
+ assert.ok(brief.recentPlanning[0].payload.length<=400);
+ assert.equal(brief.pendingActions.length,5,'only the newest pending proposals start a turn');
+ assert.ok(brief.pendingActions[0].action.objective.length<=600,'a proposal keeps an objective excerpt');
+ assert.equal(brief.harnesses[0].models.length,8,'the model catalog is an index, not the whole list');
+ assert.deepEqual(brief.harnesses[0].accounts[0].usage,{status:'ok',plan:'pro',detail:'fine',stale:false},'usage windows live in the context tool');
+ assert.equal(brief.memoryCandidates.length,5);
+ assert.equal(brief.conventions,undefined,'the instructions are not repeated under conventions');
+ assert.equal(brief.plan.revision,3,'the plan is kept whole');
+ assert.deepEqual(brief.tasks,[{id:'t1',title:'First task'}],'the board index is kept');
 });
 
 
