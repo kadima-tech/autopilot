@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
-import type { LeaseGitForgeWorkspace, LeaseGitMirror } from "@autopilot/contracts";
+import { SEALED_BOX_ALGORITHM, type LeaseGitForgeWorkspace, type LeaseGitMirror } from "@autopilot/contracts";
 import { openMemoryDb } from "../db/testing";
 import {
   CHECKOUT_PROVISIONER_SETTING,
@@ -65,7 +65,7 @@ function provisioner(sealed: boolean) {
     leases,
     sealForgeAccess: async (_url, publicKey) => {
       sealedFor.push(publicKey);
-      return sealed ? { v: 1, alg: "x25519-xsalsa20poly1305", ephemeralPublicKey: "x25519:e", ciphertext: "c" } : null;
+      return sealed ? { v: 1 as const, alg: SEALED_BOX_ALGORITHM, ephemeralPublicKey: "x25519:e", ciphertext: "c" } : null;
     },
   });
   return { local, leases, sealedFor };
