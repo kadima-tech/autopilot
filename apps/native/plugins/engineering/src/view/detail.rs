@@ -9,9 +9,10 @@ use autopilot_kit::screen::section_head;
 use autopilot_chat::{ApiChatSource, ChatView};
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
 use autopilot_shared::branch::{BranchState, ButtonTone};
-use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, Workstream};
+use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, UsageTotals, Workstream};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::memory::WorkerMemoryContext;
+use autopilot_shared::usage::{workstream_usage, workstream_usage_line, workstream_usage_measured};
 use autopilot_shared::verify;
 use autopilot_shared::task_snapshot::{
     ContextAbsent, RunContextSnapshot, SnapshotAttachment, Target, TaskSnapshot, WorkstreamTaskSnapshot,
@@ -54,6 +55,14 @@ pub(super) enum TaskState {
     Failed(String),
 }
 
+/// The workstream's recorded usage over all its runs.
+pub(super) enum UsageState {
+    Idle,
+    Loading,
+    Loaded(Option<UsageTotals>),
+    Failed(String),
+}
+
 pub(super) struct Detail {
     pub(super) workstream_id: String,
     pub(super) chat: Entity<ChatView<ApiChatSource>>,
@@ -66,6 +75,8 @@ pub(super) struct Detail {
     /// The file the reader chose. Kept across a refresh by path.
     pub(super) diff_file: Option<String>,
     pub(super) task: TaskState,
+    /// Recorded usage over every run of this workstream.
+    pub(super) usage: UsageState,
     /// The immutable memory snapshot this workstream's latest run started
     /// with. Loaded on demand; `None` means no snapshot (or not loaded yet).
     pub(super) memory: Option<WorkerMemoryContext>,
@@ -95,6 +106,7 @@ impl Detail {
             diff_stale: false,
             diff_file: None,
             task: TaskState::Idle,
+            usage: UsageState::Idle,
             memory: None,
             memory_loading: false,
             memory_error: None,
@@ -401,6 +413,7 @@ impl EngineeringScreen {
                     )
                     .child(self.render_head_actions(ws, cx)),
             )
+            .child(render_usage_line(self.detail.as_ref()))
             .children(self.render_action_status())
             .children(self.render_stopped_banner(ws, cx))
             .child(self.render_view_strip(cx))
@@ -1911,6 +1924,35 @@ impl EngineeringScreen {
         ))
     }
 
+    /// Read every recorded run's usage for this workstream. The popover no
+    /// longer carries the project breakdown, so this is where that data lives.
+    pub(super) fn load_usage(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selected.clone() else {
+            return;
+        };
+        let Some(detail) = self.detail.as_mut().filter(|d| d.workstream_id == id) else {
+            return;
+        };
+        if matches!(detail.usage, UsageState::Loading) {
+            return;
+        }
+        detail.usage = UsageState::Loading;
+        cx.notify();
+        self.fetch(
+            cx,
+            |client| client.usage(None, None, "all"),
+            move |this, result, _| {
+                let Some(detail) = this.detail.as_mut().filter(|d| d.workstream_id == id) else {
+                    return;
+                };
+                detail.usage = match result {
+                    Ok(report) => UsageState::Loaded(workstream_usage(&report, &id)),
+                    Err(error) => UsageState::Failed(error.to_string()),
+                };
+            },
+        );
+    }
+
     pub(super) fn load_memory_context(&mut self, cx: &mut Context<Self>) {
         let Some(workstream_id) = self.selected.clone() else {
             return;
@@ -2084,6 +2126,39 @@ impl EngineeringScreen {
             .into_any_element()
     }
 
+}
+
+/// The workstream's own usage over all its runs, or the honest reason there
+/// are none. It lives here now that the status bar popover lists only harness
+/// accounts.
+fn render_usage_line(detail: Option<&Detail>) -> AnyElement {
+    let base = theme().base;
+    let (line, tone) = match detail.map(|detail| &detail.usage) {
+        Some(UsageState::Loaded(totals)) => (
+            workstream_usage_line(totals.as_ref()),
+            if workstream_usage_measured(totals.as_ref()) {
+                base.dim
+            } else {
+                base.amber
+            },
+        ),
+        Some(UsageState::Failed(error)) => (
+            format!("Usage unavailable — {error}"),
+            base.amber,
+        ),
+        Some(UsageState::Idle | UsageState::Loading) | None => {
+            ("Loading recorded usage…".to_owned(), base.faint)
+        }
+    };
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.))
+        .text_size(px(12.))
+        .child(div().text_color(color(base.faint)).child("Usage"))
+        .child(div().min_w_0().text_color(color(tone)).child(line))
+        .into_any_element()
 }
 
 /// One label/value fact row in the shipped detail layout.

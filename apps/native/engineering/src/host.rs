@@ -277,13 +277,10 @@ impl AppWindow {
                 window.focus(&this.focus);
             },
         );
-        let usage = {
-            let client = client.clone();
-            cx.new(|cx| UsagePanel::new(client, cx))
-        };
+        let usage = cx.new(|_| UsagePanel::new());
         let usage_events = cx.subscribe(&usage, Self::on_usage_event);
         // The popover is rendered inside the status bar, so the window has to
-        // repaint when the panel's own state changes (open, fetch, close).
+        // repaint when the panel's own state changes (open, refresh, close).
         let usage_redraw = cx.observe(&usage, |_, _, cx| cx.notify());
         let voice = {
             let (client, settings) = (client.clone(), saved.voice.clone());
