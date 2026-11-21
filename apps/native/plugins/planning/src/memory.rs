@@ -6,7 +6,8 @@ use super::{Loaded, PlanningScreen};
 use autopilot_kit::cards::{self, card, hint, row, title};
 use autopilot_kit::screen::{self, section_head, tab_body};
 use autopilot_shared::memory::{
-    empty_message, filter_value, index_label, match_line, MEMORY_FILTERS,
+    embedding_hint, empty_message, filter_value, forget_body, index_label, match_line, origin_line,
+    MEMORY_FILTERS,
 };
 use autopilot_shared::present::{now_seconds, relative_time};
 use autopilot_ui::choice::ChoiceBuilder;
@@ -101,23 +102,14 @@ impl PlanningScreen {
         );
     }
 
-    pub(super) fn correct_memory(&mut self, retire: bool, cx: &mut Context<Self>) {
-        let (Some(project), Some(detail)) =
-            (self.project.clone(), self.memory_detail.value.clone())
-        else {
+    pub(super) fn correct_memory(&mut self, cx: &mut Context<Self>) {
+        let Some(detail) = self.memory_detail.value.clone() else {
             return;
         };
-        if self.memory_busy {
-            return;
-        }
         let statement = self.memory_correction.read(cx).text().trim().to_owned();
         let reason = self.memory_reason.read(cx).text().trim().to_owned();
         let reason = if reason.is_empty() {
-            if retire {
-                "Retired by the user".to_owned()
-            } else {
-                "Corrected by the user".to_owned()
-            }
+            "Corrected by the user".to_owned()
         } else {
             reason
         };
@@ -126,9 +118,29 @@ impl PlanningScreen {
             None,
             &reason,
             detail.memory.revision,
-            retire,
+            false,
         );
-        let id = detail.memory.id.clone();
+        self.send_memory_correction(detail.memory.id.clone(), body, cx);
+    }
+
+    /// Forget a claim: it is retired, so later recall leaves it out, and its
+    /// history stays readable under the Retired filter.
+    pub(super) fn forget_memory(&mut self, id: String, revision: i64, cx: &mut Context<Self>) {
+        self.send_memory_correction(id, forget_body(revision), cx);
+    }
+
+    fn send_memory_correction(
+        &mut self,
+        id: String,
+        body: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        if self.memory_busy {
+            return;
+        }
         self.memory_busy = true;
         self.memory_error = None;
         screen::fetch(
@@ -139,11 +151,12 @@ impl PlanningScreen {
                 this.memory_busy = false;
                 match result {
                     Ok(detail) => {
-                        let statement = detail.memory.statement.clone();
-                        this.memory_correction
-                            .update(cx, |input, cx| input.set_text(statement, cx));
-                        this.memory_detail.value = Some(detail);
-                        this.memory_stale = true;
+                        if this.memory_detail.key == detail.memory.id {
+                            let statement = detail.memory.statement.clone();
+                            this.memory_correction
+                                .update(cx, |input, cx| input.set_text(statement, cx));
+                            this.memory_detail.value = Some(detail);
+                        }
                         this.load_memory(cx);
                     }
                     Err(error) => this.memory_error = Some(error.message()),
@@ -236,7 +249,7 @@ impl PlanningScreen {
                     ),
             )
             .child(hint(
-                "Durable, project-scoped claims the PM writes at the end of a session. Search is local and spends no model tokens.",
+                "Durable, project-scoped claims the PM writes when a session settles something. Only relevant claims are recalled into a turn or run. Search is local and spends no model tokens.",
             ))
             .child(
                 div()
@@ -300,10 +313,7 @@ impl PlanningScreen {
                 .gap(px(8.))
                 .child(hint(index_label(&response.index)))
                 .when(response.index.embedding.status != "ready", |el| {
-                    el.child(hint(format!(
-                        "Semantic search unavailable: {}. Keyword results are shown.",
-                        response.index.embedding.reason
-                    )))
+                    el.child(hint(embedding_hint(&response.index.embedding.reason)))
                 })
                 .when(response.index.status == "unavailable", |el| {
                     el.child(Button::new("memory-retry-index", "Retry index").on_click(
@@ -318,7 +328,10 @@ impl PlanningScreen {
             body = body.children(response.items.iter().map(|memory| {
                 let id = memory.id.clone();
                 let correct_id = id.clone();
+                let forget_id = id.clone();
+                let revision = memory.revision;
                 let can_correct = memory.owner_project_id == memory.project_id;
+                let can_forget = can_correct && memory.is_active();
                 card()
                     .flex_none()
                     .child(
@@ -338,6 +351,7 @@ impl PlanningScreen {
                             .child(hint(memory.citation.clone())),
                     )
                     .child(cards::dim(memory.statement.clone()))
+                    .child(hint(origin_line(memory)))
                     .child(hint(match_line(memory)))
                     .when(!memory.tags.is_empty(), |el| {
                         el.child(
@@ -382,6 +396,20 @@ impl PlanningScreen {
                                     .on_click(cx.listener(
                                         move |this, _: &ClickEvent, _, cx| {
                                             this.open_memory(correct_id.clone(), cx)
+                                        },
+                                    )),
+                                )
+                            })
+                            .when(can_forget, |el| {
+                                el.child(
+                                    Button::new(
+                                        SharedString::from(format!("memory-forget-{forget_id}")),
+                                        "Forget",
+                                    )
+                                    .pending(self.memory_busy)
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _, cx| {
+                                            this.forget_memory(forget_id.clone(), revision, cx)
                                         },
                                     )),
                                 )
@@ -450,7 +478,7 @@ impl PlanningScreen {
                     .children(versions)
                     .when(can_correct, |el| {
                         el.child(hint(
-                            "A correction creates a new version and keeps the old one. Retiring removes it from recall without deleting history.",
+                            "A correction creates a new version and keeps the old one. Forgetting removes it from recall without deleting history.",
                         ))
                         .child(self.memory_correction.clone())
                         .child(self.memory_reason.clone())
@@ -463,16 +491,22 @@ impl PlanningScreen {
                                         .primary()
                                         .pending(self.memory_busy)
                                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                            this.correct_memory(false, cx)
+                                            this.correct_memory(cx)
                                         })),
                                 )
-                                .child(
-                                    Button::new("memory-retire", "Retire")
-                                        .pending(self.memory_busy)
-                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                            this.correct_memory(true, cx)
-                                        })),
-                                ),
+                                .when(detail.memory.is_active(), |el| {
+                                    let id = detail.memory.id.clone();
+                                    let revision = detail.memory.revision;
+                                    el.child(
+                                        Button::new("memory-forget", "Forget")
+                                            .pending(self.memory_busy)
+                                            .on_click(cx.listener(
+                                                move |this, _: &ClickEvent, _, cx| {
+                                                    this.forget_memory(id.clone(), revision, cx)
+                                                },
+                                            )),
+                                    )
+                                }),
                         )
                     })
                     .when(can_correct && detail.memory.status != "retired", |el| {

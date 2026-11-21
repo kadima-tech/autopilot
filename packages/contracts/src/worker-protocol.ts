@@ -168,6 +168,7 @@ const TOOL_URL: Record<ToolGrantId, keyof LeaseToolUrls> = {
   "planning.refine": "planningUrl",
   "planning.note": "planningUrl",
   "planning.config": "planningUrl",
+  "planning.memory": "planningUrl",
   "memory.propose": "memoryUrl",
 };
 
@@ -187,7 +188,7 @@ const SURFACE_LEASES: Record<ChatSurface, Omit<LeaseChat, "toolGrants" | "prompt
   planning: {
     surface: "planning",
     promptParts: ["role.pm", "tool.planning.pm"],
-    tools: ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config"],
+    tools: ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory"],
     workspace: "scratch",
     contextFile: { file: "project-context.txt", objective: PLANNING_CONTEXT_OBJECTIVE },
     activity: "intent-only",
@@ -195,7 +196,7 @@ const SURFACE_LEASES: Record<ChatSurface, Omit<LeaseChat, "toolGrants" | "prompt
   breakout: {
     surface: "breakout",
     promptParts: ["role.breakout", "tool.planning.breakout"],
-    tools: ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note"],
+    tools: ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note", "planning.memory"],
     workspace: "scratch",
     contextFile: { file: "project-context.txt", objective: BREAKOUT_CONTEXT_OBJECTIVE },
     activity: "intent-only",

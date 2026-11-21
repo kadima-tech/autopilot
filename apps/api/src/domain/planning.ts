@@ -859,7 +859,7 @@ export class PlanningService {
     const recentPlanning = await this.db.rows<Row>(`select e.type,e.payload from events e join planning_conversations c on c.id=e.chat_id where e.chat_surface in ('planning','breakout') and c.project_id=$1 and e.type in ('user.message','action.result',$2) order by e.seq desc limit 30`,[projectId,PM_REPORT_EVENT]);
     const pendingActions = await this.db.rows<Row>(`select a.id,a.action,a.reason,a.created_at from planning_actions a join planning_conversations c on c.id=a.conversation_id where c.project_id=$1 and a.status='pending' order by a.created_at desc limit 20`,[projectId]);
     const memoryCandidates = this.memory ? await this.memory.listCandidates(projectId, "pending", 10) : [];
-    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),...(selectedMemory?{memory:selectedMemory}:{}),memoryCandidates,observedAt:new Date().toISOString()};
+    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
   }
   /**
    * A PM/breakout turn's bounded memory selection. The query is the latest
@@ -923,6 +923,7 @@ export class PlanningService {
             "planning.refine": tools.planningUrl,
             "planning.note": tools.planningUrl,
             "planning.config": tools.planningUrl,
+            "planning.memory": tools.planningUrl,
           },
         });
         const resolvedTools = grantsForSurface(granted, CHAT_SPECS[leaseSurface].tools);
@@ -1041,10 +1042,7 @@ export class PlanningService {
     // The breakout/PM split above is a role rule; this is the live grant rule.
     // A revoked planning tool is refused on the next call, while a normal
     // definition edit leaves this turn on its pinned version.
-    // The PM memory tool is part of the planning role prompt rather than a
-    // shared-library grant, so the library check only covers the verbs that
-    // have a catalog definition.
-    if (request.tool !== "memory" && (await leaseHasPinnedTools(this.db, String(t.id)))) {
+    if (await leaseHasPinnedTools(this.db, String(t.id))) {
       const access = await checkToolAccess(this.db, {
         leaseId: String(t.id),
         projectId: String(t.project_id),
@@ -1080,7 +1078,9 @@ export class PlanningService {
       const query=parsed.data;
       try {
         if(query.taskId) { const found=await this.taskInProject(query.taskId,t.project_id); return {ok:true,result:{task:await getProjectTaskView(this.db,String(found.id))}}; }
-        const memorySelection=this.memory?(await this.memory.selectForTask(t.project_id,"", "pm")).selection:undefined;
+        // The turn's own recorded selection, so re-reading context never widens
+        // what memory the turn started with.
+        const memorySelection=(await this.memory?.injection("pm_turn",String(t.id)))??undefined;
         const context=await this.context(t.project_id, memorySelection);
         const breakout=c.kind==="breakout"?await this.breakoutForConversation(String(c.id)):null;
         return {ok:true,result:breakout?{...context,breakout}:context};

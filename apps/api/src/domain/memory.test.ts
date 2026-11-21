@@ -49,7 +49,7 @@ test("memory persists, is searchable without a model and is project isolated", a
   assert.match(found.items[0]!.citation, new RegExp(`${id} · v1 · claude / sonnet`));
 
   const other = await f.memory.search("p2", { query: "retry backoff" });
-  assert.equal(other.state, "no-match");
+  assert.equal(other.state, "empty", "a project with no memory says so instead of reporting a failed match");
   assert.equal(other.items.length, 0, "a memory never leaks to another project by default");
 
   const detail = await f.memory.get("p1", id);
@@ -345,6 +345,9 @@ test("only a PM turn can assess memory, and a PM turn receives a bounded cited s
   const conversation = await planning.create("p1");
   await planning.message(conversation.id, { text: "Remember the retry policy", requestId: "m1" });
   const lease = (await planning.lease("rt", ["codex"]))!;
+  // The worker's `autopilot planning memory` refuses a verb the lease does
+  // not grant, so the grant is what makes the prompt's memory tool callable.
+  assert.ok(lease.chat!.toolGrants.some((grant) => grant.id === "planning.memory"), "the PM lease grants the memory tool");
   const token = lease.tools!.token;
   const result = await planning.tool(token, {
     tool: "memory",
@@ -381,6 +384,7 @@ test("only a PM turn can assess memory, and a PM turn receives a bounded cited s
   const breakout = await planning.openBreakout(conversation.id, { title: "Retry detail", problem: "Narrow the retry policy" });
   await planning.message(breakout.conversationId, { text: "Can you write memory?", requestId: "b1" });
   const breakoutLease = (await planning.lease("rt", ["codex"]))!;
+  assert.ok(breakoutLease.chat!.toolGrants.some((grant) => grant.id === "planning.memory"), "a breakout can search memory");
   await assert.rejects(
     planning.tool(breakoutLease.tools!.token, {
       tool: "memory",
@@ -392,4 +396,50 @@ test("only a PM turn can assess memory, and a PM turn receives a bounded cited s
     }),
     /Only a PM conversation/,
   );
+});
+
+test("recall selects the claims a natural message is about, and nothing otherwise", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  await f.memory.assess({
+    projectId: "p1",
+    sessionId: "pturn_1",
+    sessionSurface: "pm",
+    assessedBy: "claude / sonnet",
+    summary: "Settled release and retry rules",
+    learnings: [
+      ...learnings,
+      { title: "Release day", statement: "Production releases go out on Tuesdays only, never on Fridays.", tags: ["release"], importance: 3 },
+    ],
+  });
+
+  // A whole user message is the query: it never repeats a stored claim word
+  // for word, so recall must not require every word to match.
+  const release = await f.memory.selectForTask("p1", "Can we ship the billing change to production this Friday afternoon?", "pm");
+  assert.deepEqual(release.selection.items.map((item) => item.title), ["Release day"]);
+  assert.match(release.selection.note, /\(mem_[^)]+\) Production releases go out on Tuesdays/);
+
+  const unrelated = await f.memory.selectForTask("p1", "Rename the onboarding screen title", "pm");
+  assert.equal(unrelated.selection.items.length, 0, "an unrelated message recalls nothing");
+  assert.match(unrelated.selection.note, /No project memory was selected/);
+
+  const blank = await f.memory.selectForTask("p1", "", "worker");
+  assert.equal(blank.selection.items.length, 0, "no query is not a reason to dump the store");
+
+  // Forgetting a claim takes effect on the next recall; its history stays.
+  const releaseId = release.selection.items[0]!.id;
+  await f.memory.correct("p1", releaseId, { expectedRevision: 1, reason: "Forgotten by the user", retire: true });
+  const after = await f.memory.selectForTask("p1", "Can we ship the billing change to production this Friday afternoon?", "pm");
+  assert.equal(after.selection.items.length, 0, "a forgotten claim is not recalled");
+  const retired = await f.memory.search("p1", { status: "retired" });
+  assert.equal(retired.items[0]!.id, releaseId);
+
+  // With claims present but none matching, the list says no match, not empty.
+  const filtered = await f.memory.search("p1", { query: "onboarding" });
+  assert.equal(filtered.state, "no-match");
+});
+
+test("tags keep their words and hyphens", async () => {
+  const { normalizeTags } = await import("./memory-content");
+  assert.deepEqual(normalizeTags({ tags: ["notes-api", " Release Day ", "#ops!", "notes-api"] }), ["notes-api", "release-day", "ops"]);
 });

@@ -7,11 +7,12 @@ import { EventStore } from "./store";
 import { CommandService } from "./commands";
 import { effectiveToolGrants, seedToolCatalog } from "./tools";
 
-/** What a refinement session needs the breakout lease to carry. */
+/** What a refinement session needs the breakout lease to carry (plus memory search). */
 const REFINEMENT_TOOLS = [
   "planning.action",
   "planning.context",
   "planning.focus",
+  "planning.memory",
   "planning.note",
   "planning.refine",
 ];

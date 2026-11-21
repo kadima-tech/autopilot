@@ -121,7 +121,8 @@ export function normalizeTags(input: { tags?: unknown }): string[] {
     const tag = String(value ?? "")
       .trim()
       .toLowerCase()
-      .replace(/[^a-z0-9][a-z0-9 _-]*/g, "")
+      .replace(/[^a-z0-9 _-]/g, "")
+      .trim()
       .replace(/\s+/g, "-")
       .slice(0, 40);
     if (tag && !tags.includes(tag)) tags.push(tag);

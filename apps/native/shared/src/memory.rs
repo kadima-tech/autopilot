@@ -282,11 +282,55 @@ pub fn index_label(index: &MemoryIndexState) -> String {
     }
 }
 
+/// Where a claim came from: the session that settled it, who assessed it and
+/// when, and who forgot it if it no longer takes part in recall.
+pub fn origin_line(memory: &MemoryItem) -> String {
+    let by = if memory.assessed_by.trim().is_empty() {
+        "the PM"
+    } else {
+        memory.assessed_by.as_str()
+    };
+    let date: String = memory.assessed_at.chars().take(10).collect();
+    let mut line = match &memory.source {
+        Some(source) if !source.id.is_empty() => {
+            let surface = match source.surface.as_str() {
+                "pm" | "planning" | "" => "PM session".to_owned(),
+                other => format!("{other} session"),
+            };
+            format!("From {surface} {} · written by {by}", source.id)
+        }
+        _ => format!("Written by {by}"),
+    };
+    if !date.is_empty() {
+        line.push_str(&format!(" · {date}"));
+    }
+    if memory.status == "retired" {
+        let who = memory.retired_by.as_deref().unwrap_or("the user");
+        line.push_str(&format!(" · forgotten by {who}; no longer recalled"));
+    }
+    line
+}
+
+/// Why results are keyword-only; the server's reason is already a sentence.
+pub fn embedding_hint(reason: &str) -> String {
+    let reason = reason.trim().trim_end_matches('.');
+    format!("Semantic search unavailable: {reason}. Keyword results are shown.")
+}
+
+/// The reason recorded when the user forgets a claim from the Memory tab.
+pub const FORGET_REASON: &str = "Forgotten by the user";
+
+/// The correction that forgets a claim: it is retired, so it stops being
+/// recalled while its history stays.
+pub fn forget_body(expected_revision: i64) -> Value {
+    correction_body(None, None, FORGET_REASON, expected_revision, true)
+}
+
 pub fn empty_message(state: &str, query: &str) -> &'static str {
     match state {
-        "empty" => "No project memory yet. The PM writes a claim at the end of a session when there is something durable to keep.",
+        "empty" => "Project memory is empty. Nothing has been written yet: the PM writes a claim when a session settles something durable, and recall stays empty until then.",
         "no-match" => if query.trim().is_empty() {
-            "No memory matches this filter."
+            "No memory matches this filter. Forgotten claims are listed under Retired."
         } else {
             "No memory matches this search."
         },
@@ -469,6 +513,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_origin_names_the_session_the_author_and_a_forget() {
+        let mut memory = MemoryItem {
+            assessed_by: "claude / sonnet".into(),
+            assessed_at: "2026-11-21T10:00:00.000Z".into(),
+            source: Some(MemorySourceRef {
+                surface: "pm".into(),
+                id: "pturn_1".into(),
+            }),
+            status: "active".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            origin_line(&memory),
+            "From PM session pturn_1 · written by claude / sonnet · 2026-11-21"
+        );
+        memory.status = "retired".into();
+        memory.retired_by = Some("local-user".into());
+        assert!(origin_line(&memory).ends_with("forgotten by local-user; no longer recalled"));
+        memory.source = None;
+        assert!(origin_line(&memory).starts_with("Written by claude / sonnet"));
+    }
+
+    #[test]
+    fn the_embedding_hint_ends_each_sentence_once() {
+        assert_eq!(
+            embedding_hint("No embedder is configured."),
+            "Semantic search unavailable: No embedder is configured. Keyword results are shown."
+        );
+    }
+
+    #[test]
+    fn forgetting_retires_with_its_reason_and_keeps_the_statement() {
+        let body = forget_body(3);
+        assert_eq!(body["retire"], json!(true));
+        assert_eq!(body["expectedRevision"], json!(3));
+        assert_eq!(body["reason"], json!(FORGET_REASON));
+        assert!(body.get("statement").is_none());
+    }
+
+    #[test]
     fn filter_values_follow_the_filters() {
         for (index, (_, value)) in MEMORY_FILTERS.iter().enumerate() {
             assert_eq!(filter_value(index), *value);
@@ -531,7 +615,7 @@ mod tests {
 
     #[test]
     fn empty_and_no_match_copy_do_not_claim_results() {
-        assert!(empty_message("empty", "").contains("No project memory yet"));
+        assert!(empty_message("empty", "").starts_with("Project memory is empty"));
         assert!(empty_message("no-match", "retry").contains("No memory matches this search"));
         assert!(empty_message("no-match", "").contains("No memory matches this filter"));
         assert_eq!(empty_message("ok", "retry"), "");

@@ -42,6 +42,7 @@ export const CORE_TOOL_HANDLERS = [
   "planning.refine",
   "planning.note",
   "planning.config",
+  "planning.memory",
   "memory.propose",
   "discovery.record",
   "playbook.record",
