@@ -701,6 +701,51 @@ mod tests {
     }
 
     #[test]
+    fn different_card_kinds_keep_their_arrival_order() {
+        let widget = |key: &str, role: ChatRole, kind: WidgetKind| ChatEntry {
+            key: key.into(),
+            role,
+            kind: ChatEntryKind::Widget,
+            widget: Some(ChatWidgetData {
+                kind,
+                data: Value::Null,
+            }),
+            ..Default::default()
+        };
+        let entries = [
+            ChatEntry {
+                key: "prompt".into(),
+                role: ChatRole::User,
+                kind: ChatEntryKind::Text,
+                text: Some("Plan this".into()),
+                ..Default::default()
+            },
+            widget("tool", ChatRole::Agent, WidgetKind::ToolCall),
+            widget("approval", ChatRole::System, WidgetKind::Approval),
+            widget("report", ChatRole::System, WidgetKind::PmReport),
+            widget("change", ChatRole::System, WidgetKind::Change),
+            ChatEntry {
+                key: "answer".into(),
+                role: ChatRole::Agent,
+                kind: ChatEntryKind::Text,
+                text: Some("Done".into()),
+                ..Default::default()
+            },
+        ];
+        let keys: Vec<_> = transcript_items(&entries)
+            .iter()
+            .map(|item| match item {
+                TranscriptItem::Entry(entry) => entry.key.as_str(),
+                TranscriptItem::Decisions(_) => "stack",
+            })
+            .collect();
+        assert_eq!(
+            keys,
+            ["prompt", "tool", "approval", "report", "change", "answer"]
+        );
+    }
+
+    #[test]
     fn widget_kinds_round_trip_and_keep_unknown_names() {
         assert_eq!(WidgetKind::parse("run.status"), WidgetKind::RunStatus);
         assert_eq!(WidgetKind::parse("design.gate").as_str(), "design.gate");

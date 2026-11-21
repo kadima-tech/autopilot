@@ -5,7 +5,7 @@ use super::AppWindow;
 use crate::control::ControlInput;
 use crate::desktop;
 use crate::shell::Connection;
-use autopilot_plugin::{HostRequest, Workspace};
+use autopilot_plugin::{intents, HostRequest, Intent, Workspace};
 use autopilot_shared::api::{ApiClient, ApiResult, Snapshot};
 use autopilot_shared::attention;
 use autopilot_shared::layout::WorkspaceConfig;
@@ -26,6 +26,10 @@ pub(super) enum Inbound {
     Host(HostRequest),
     /// A task reference was clicked in some chat.
     OpenTask(String),
+    /// A board reference was clicked in some chat.
+    OpenBoard,
+    /// A workstream reference was clicked in some chat.
+    OpenWorkstream(String),
     /// The workspace configuration the control plane served.
     Config(Box<WorkspaceConfig>),
 }
@@ -284,6 +288,16 @@ impl AppWindow {
             }
             Inbound::Host(request) => self.on_request(request, window, cx),
             Inbound::OpenTask(id) => self.open_task(&id, None, window, cx),
+            Inbound::OpenBoard => {
+                self.dispatch(Intent::new(intents::BOARD_OPEN), window, cx);
+            }
+            Inbound::OpenWorkstream(id) => {
+                self.dispatch(
+                    Intent::new(intents::WORKSTREAM_OPEN).with("id", id),
+                    window,
+                    cx,
+                );
+            }
             Inbound::Config(config) => self.set_config(*config, window, cx),
         }
         cx.notify();

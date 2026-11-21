@@ -18,11 +18,12 @@ use autopilot_shared::images::AttachmentRef;
 use autopilot_ui::attachments::{clipboard_images, picker_options, read_files, DraftImages};
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::prelude::*;
+use autopilot_ui::selection::TranscriptSelection;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, EmptyNote, ImageViewer, InputEvent, Segmented, TextInput};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FocusHandle, Focusable, ScrollHandle,
-    SharedString, Task, WeakEntity, Window,
+    div, prelude::*, px, AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Focusable,
+    KeyDownEvent, ScrollHandle, SharedString, Task, WeakEntity, Window,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -52,6 +53,9 @@ pub struct ChatView<S: ChatSource> {
     source: Entity<S>,
     registry: Rc<WidgetRegistry>,
     links: LinkHandler,
+    /// The selectable text in the transcript, and the focus that receives ⌘C.
+    selection: TranscriptSelection,
+    transcript_focus: FocusHandle,
     input: Entity<TextInput>,
     write: WriteState,
     expanded: HashSet<String>,
@@ -112,6 +116,8 @@ impl<S: ChatSource> ChatView<S> {
                 .tab_index(0)
         });
         let composer_focus = ComposerFocus::new(cx);
+        let transcript_focus = cx.focus_handle();
+        let selection = TranscriptSelection::new(transcript_focus.clone());
         let config_secret = cx.new(|cx| TextInput::new("Value", cx).secret().tab_index(0));
         let config_plain = cx.new(|cx| TextInput::new("Value", cx).tab_index(0));
         let pending_input =
@@ -160,6 +166,8 @@ impl<S: ChatSource> ChatView<S> {
             source,
             registry,
             links,
+            selection,
+            transcript_focus,
             input,
             write: WriteState::default(),
             expanded: HashSet::new(),
@@ -209,6 +217,31 @@ impl<S: ChatSource> ChatView<S> {
 
     pub fn set_transcript(&mut self, transcript: Transcript, cx: &mut Context<Self>) {
         self.transcript = transcript;
+        cx.notify();
+    }
+
+    /// Scroll the transcript to its first row, for a fixture that captures the
+    /// historical part of a long conversation.
+    pub fn scroll_to_top(&mut self, cx: &mut Context<Self>) {
+        self.scroll.scroll_to_top_of_item(0);
+        cx.notify();
+    }
+
+    /// Select a range of a message by its key, as a fixture or keyboard command
+    /// would. The surface's pointer selection uses the same range.
+    pub fn select(
+        &mut self,
+        message_id: &str,
+        message: String,
+        range: std::ops::Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        self.selection.select(
+            message_id,
+            std::rc::Rc::new(std::cell::RefCell::new(message)),
+            range.start,
+            range.end,
+        );
         cx.notify();
     }
 
@@ -1009,6 +1042,7 @@ impl<S: ChatSource> Render for ChatView<S> {
             None => &self.scroll,
         };
         let labels = RoleLabels::of(&model.entries);
+        let selection = self.selection.clone();
         let ctx = WidgetCx {
             registry: &self.registry,
             links: &self.links,
@@ -1020,6 +1054,7 @@ impl<S: ChatSource> Render for ChatView<S> {
             pinned: false,
             clocks: &self.clocks,
             labels: &labels,
+            selection: Some(&selection),
         };
         let timeline = if keep.is_some() && model.entries.is_empty() && !model.loading {
             div()
@@ -1093,14 +1128,14 @@ impl<S: ChatSource> Render for ChatView<S> {
         let jump = behind.then(|| {
             let this = cx.entity().downgrade();
             div().flex_none().flex().justify_center().py(px(8.)).child(
-                Button::new("jump-to-latest", "Latest activity ↓").accent().on_click(
-                    move |_: &gpui::ClickEvent, _, cx| {
+                Button::new("jump-to-latest", "Latest activity ↓")
+                    .accent()
+                    .on_click(move |_: &gpui::ClickEvent, _, cx| {
                         let _ = this.update(cx, |this, cx| {
                             this.scroll.scroll_to_bottom();
                             cx.notify();
                         });
-                    },
-                ),
+                    }),
             )
         });
         div()
@@ -1109,6 +1144,24 @@ impl<S: ChatSource> Render for ChatView<S> {
             .min_w_0()
             .flex()
             .flex_col()
+            .track_focus(&self.transcript_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if !this.transcript_focus.is_focused(window) {
+                    return;
+                }
+                if event.keystroke.key == "c"
+                    && (event.keystroke.modifiers.platform || event.keystroke.modifiers.control)
+                {
+                    if let Some(text) = this.selection.text() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                    cx.stop_propagation();
+                } else if event.keystroke.key == "escape" {
+                    this.selection.clear();
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .child(timeline)
             .children(jump)
             .when(!pinned.is_empty(), |el| {

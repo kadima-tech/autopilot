@@ -16,12 +16,21 @@ pub(super) fn link_handler(
     tasks: Rc<RefCell<TaskDirectory>>,
     inbound: UnboundedSender<Inbound>,
 ) -> LinkHandler {
-    LinkHandler::new(|url: &str, cx: &mut App| cx.open_url(url)).with_tasks(
-        tasks,
-        move |id: &str, _: &mut App| {
-            let _ = inbound.unbounded_send(Inbound::OpenTask(id.to_owned()));
-        },
-    )
+    let tasks_target = inbound.clone();
+    let board_target = inbound.clone();
+    let workstream_target = inbound;
+    LinkHandler::new(|url: &str, cx: &mut App| cx.open_url(url))
+        .with_tasks(tasks, move |id: &str, _: &mut App| {
+            let _ = tasks_target.unbounded_send(Inbound::OpenTask(id.to_owned()));
+        })
+        .with_destinations(
+            move |_| {
+                let _ = board_target.unbounded_send(Inbound::OpenBoard);
+            },
+            move |id: &str, _| {
+                let _ = workstream_target.unbounded_send(Inbound::OpenWorkstream(id.to_owned()));
+            },
+        )
 }
 
 impl AppWindow {

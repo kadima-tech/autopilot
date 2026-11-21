@@ -444,6 +444,11 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     in the tooltip; a task that is gone or not visible reads "unavailable
     task" with no link. `EngineeringView` owns the one `TaskDirectory` every
     chat's `LinkHandler` resolves against, so every surface behaves the same.
+    Message text is selectable: dragging paints the range and ⌘C/⌃C copies
+    it (`autopilot_ui::selection`); selection only listens on text, so wheel
+    scrolling, cards and the composer keep their drag behaviour. Planning
+    focus links, workstream titles and pull-request numbers navigate through
+    the same `LinkHandler` as prose links.
     Times are local (`localtime_r`'s offset at each instant, so
     DST is right), like the web. The header shows the objective flattened
     to one plain line.

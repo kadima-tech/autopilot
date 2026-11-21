@@ -24,11 +24,13 @@ use autopilot_shared::chat::{
     turn_status, workstream_composer, ChatActivity, ChatEntry, ChatEntryKind, ChatRole,
     ChatTurnState, ChatWidgetData, ComposerSpec, WidgetKind,
 };
+use autopilot_shared::design::ProjectTask;
 use autopilot_shared::harness::{
     HarnessPolicy, HarnessSelection, InstanceChoice, PickerContext, PickerSpec,
 };
 use autopilot_shared::planning::{AUTONOMY, AUTONOMY_HINT};
 use autopilot_shared::present::now_seconds;
+use autopilot_shared::task_refs::TaskDirectory;
 use autopilot_ui::harness;
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::theme::{color, text as type_scale, theme, UI_FONT};
@@ -37,10 +39,12 @@ use gpui::{
     Window, WindowBounds, WindowOptions,
 };
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 const TURN: &str = "t1";
 const BURST: &str = "activity:t1:3";
+const USER_TEXT: &str = "Make ongoing work clear. Follow ptask_e6b7833df3 and [the pull request](https://example.com/pr/436) from the transcript.";
 
 struct Fixed {
     view: ChatViewModel,
@@ -325,12 +329,7 @@ fn model(state: &str) -> ChatViewModel {
         ..Default::default()
     };
     let mut entries = vec![
-        text(
-            "u1",
-            ChatRole::User,
-            "Make ongoing work clear, with inspectable commands, read sections and diffs.",
-            newest + 72,
-        ),
+        text("u1", ChatRole::User, USER_TEXT, newest + 72),
         text(
             "a1",
             ChatRole::Agent,
@@ -394,15 +393,23 @@ fn main() {
     let mut state = "working".to_owned();
     let mut collapsed = false;
     let mut pm = false;
+    let mut select = false;
+    let mut width = 900.0;
+    let mut height = 1180.0;
+    let mut top = false;
     let capture = harness::fixture_flags(|arg, value| match arg {
         "--state" => state = value().unwrap_or_default(),
         "--collapsed" => collapsed = true,
         "--pm" => pm = true,
+        "--select" => select = true,
+        "--width" => width = value().and_then(|v| v.parse().ok()).unwrap_or(width),
+        "--height" => height = value().and_then(|v| v.parse().ok()).unwrap_or(height),
+        "--top" => top = true,
         _ => {}
     });
     Application::new().run(move |cx: &mut App| {
         autopilot_ui::init(cx);
-        let bounds = Bounds::centered(None, size(px(900.), px(1180.)), cx);
+        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -419,12 +426,27 @@ fn main() {
                     composer: workstream_composer(),
                     fleet: pm.then(fleet),
                 });
-                let chat = chat_view(
-                    source,
-                    Rc::new(widgets::builtins()),
-                    LinkHandler::new(|_, _| {}),
-                    cx,
-                );
+                let mut tasks = TaskDirectory::default();
+                tasks.set(&[ProjectTask {
+                    id: "ptask_e6b7833df3".into(),
+                    title: "Chat history is readable and every reference works".into(),
+                    status: "in_progress".into(),
+                    project_id: "p1".into(),
+                    ..Default::default()
+                }]);
+                let links = LinkHandler::new(|url: &str, cx: &mut App| cx.open_url(url))
+                    .with_tasks(Rc::new(RefCell::new(tasks)), |_, _| {});
+                let chat = chat_view(source, Rc::new(widgets::builtins()), links, cx);
+                if select {
+                    let start = USER_TEXT.find("ongoing").unwrap_or(0);
+                    let end = USER_TEXT.find(" clear").unwrap_or(USER_TEXT.len());
+                    chat.update(cx, |chat, cx| {
+                        chat.select("u1", USER_TEXT.to_owned(), start..end, cx)
+                    });
+                }
+                if top {
+                    chat.update(cx, |chat, cx| chat.scroll_to_top(cx));
+                }
                 if pm {
                     let policy = PolicyControl {
                         labels: AUTONOMY.iter().map(|(_, label)| (*label).into()).collect(),

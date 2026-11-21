@@ -13,6 +13,7 @@ use autopilot_shared::chat::{
 };
 use autopilot_shared::images::AttachmentRef;
 use autopilot_ui::markdown::LinkHandler;
+use autopilot_ui::TranscriptSelection;
 use gpui::{AnyElement, App, Entity, Window};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -82,6 +83,8 @@ pub struct WidgetCx<'a> {
     pub clocks: &'a HashMap<String, Entity<ActivityClock>>,
     /// Which entries carry a speaker label, and which.
     pub labels: &'a RoleLabels,
+    /// The transcript's text selection, where the surface offers one.
+    pub selection: Option<&'a TranscriptSelection>,
 }
 
 impl WidgetCx<'_> {
