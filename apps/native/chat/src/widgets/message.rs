@@ -161,7 +161,9 @@ impl ChatWidget for Line {
 
     fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
         tone_line(Self::tone(entry.event_type.as_deref()))
-            .child(entry.text().to_owned())
+            // One row of text is one shrinking column, like every other body:
+            // a long system sentence wraps instead of painting past the edge.
+            .child(div().flex_1().min_w_0().child(entry.text().to_owned()))
             .into_any_element()
     }
 }
@@ -254,6 +256,81 @@ mod tests {
                     *bounds.borrow_mut() = frames.first().copied();
                 })
         }
+    }
+
+    struct LineProbe {
+        bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    }
+
+    impl Render for LineProbe {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let entry = ChatEntry {
+                role: ChatRole::System,
+                kind: ChatEntryKind::Text,
+                event_type: Some("routing.decided".into()),
+                text: Some(
+                    "Routed to scripted / scripted/deterministic — the scripted adapter is \
+                     deterministic and does not use a model"
+                        .to_owned(),
+                ),
+                ..Default::default()
+            };
+            let bounds = self.bounds.clone();
+            let registry = WidgetRegistry::new(Fallback);
+            let links = autopilot_ui::markdown::LinkHandler::new(|_, _| {});
+            let write = WriteState::default();
+            let open_decisions = HashSet::new();
+            let expanded = HashSet::new();
+            let actions = ChatActions {
+                decide: Rc::new(|_, _, _, _| {}),
+                toggle: Rc::new(|_, _, _| {}),
+                answer: Rc::new(|_, _, _| {}),
+                open_images: Rc::new(|_, _, _, _| {}),
+                begin_config: Rc::new(|_, _, _| {}),
+            };
+            let clocks = HashMap::new();
+            let labels = RoleLabels::default();
+            let ctx = WidgetCx {
+                registry: &registry,
+                links: &links,
+                write: &write,
+                open_decisions: &open_decisions,
+                expanded: &expanded,
+                actions: &actions,
+                nested: false,
+                pinned: false,
+                clocks: &clocks,
+                labels: &labels,
+                selection: None,
+            };
+            div()
+                .w(px(360.))
+                .child(Line.render(&entry, &ctx, window, cx))
+                .on_children_prepainted(move |frames, _, _| {
+                    *bounds.borrow_mut() = frames.first().copied();
+                })
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_system_line_wraps_inside_the_transcript_column(cx: &mut TestAppContext) {
+        cx.update(autopilot_ui::init);
+        let bounds = Rc::new(RefCell::new(None));
+        let (_, cx) = cx.add_window_view(|_, _| LineProbe {
+            bounds: bounds.clone(),
+        });
+        cx.run_until_parked();
+        let bounds = bounds.borrow().expect("the system line was laid out");
+        assert!(
+            bounds.size.width <= px(360.),
+            "the system line grew past its column: {} wide",
+            bounds.size.width
+        );
+        assert!(
+            bounds.size.height > px(20.),
+            "the system line did not wrap: {} high",
+            bounds.size.height
+        );
     }
 
     #[gpui::test]
