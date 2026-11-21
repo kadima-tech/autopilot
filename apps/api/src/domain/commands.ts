@@ -167,7 +167,9 @@ import {
   boardStartRequiresApproval,
   projectTaskDesignBlock,
   projectTaskDesignBlockMessage,
-  projectWorkerLoad,
+  agentCapacity,
+  agentCapacityRefusal,
+  type AgentSlots,
 } from "./project-task-start";
 import { planningSettingsFrom, storedTaskWorker, taskWorkerRequest } from "./task-worker";
 import {
@@ -273,13 +275,6 @@ function runIsLive(status: unknown): boolean {
   return status === "leased" || status === "running";
 }
 
-function workerCapMessage(active: number, maxWorkers: number): string {
-  return (
-    `Project worker limit reached (${active} of ${maxWorkers} active). ` +
-    "Wait for running work to finish before starting this ticket."
-  );
-}
-
 interface RuntimeSink {
   cancelRun(runId: string): void;
   installSandbox(runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
@@ -302,6 +297,8 @@ interface RuntimeSink {
   releaseWorkspaces(workstreamIds: string[]): void;
   /** Ask for a dispatch pass. */
   wake(): void;
+  /** The connected computers' agent slots, when the runtime knows them. */
+  agentSlots?(): AgentSlots[];
 }
 
 type Row = Record<string, any>;
@@ -5091,15 +5088,8 @@ export class CommandService {
         return { started: false, state: "already_running", kind, message };
       }
 
-      const load = await projectWorkerLoad(this.db, projectId);
-      if (load.total >= settings.maxWorkers) {
-        return this.refuseProjectTaskStart(task, {
-          actorId,
-          trigger,
-          kind,
-          error: workerCapMessage(load.total, settings.maxWorkers),
-        });
-      }
+      const full = await this.capacityRefusal();
+      if (full) return this.refuseProjectTaskStart(task, { actorId, trigger, kind, error: full });
 
       const result = await startDesignTicket(this.db, { taskId }, this.designStageExecution());
       if (!result.ok) {
@@ -5138,15 +5128,8 @@ export class CommandService {
       return this.refuseProjectTaskStart(task, { actorId, trigger, kind, error: discoveryBlock });
     }
 
-    const load = await projectWorkerLoad(this.db, projectId);
-    if (load.total >= settings.maxWorkers) {
-      return this.refuseProjectTaskStart(task, {
-        actorId,
-        trigger,
-        kind,
-        error: workerCapMessage(load.total, settings.maxWorkers),
-      });
-    }
+    const full = await this.capacityRefusal();
+    if (full) return this.refuseProjectTaskStart(task, { actorId, trigger, kind, error: full });
 
     // The tracker the card came from, or the one that governs cards from no
     // tracker. With neither in effect the card is the board's own.
@@ -5263,12 +5246,20 @@ export class CommandService {
     };
   }
 
-  private async projectStartSettings(projectId: string): Promise<{ autonomy: string; maxWorkers: number }> {
+  private async projectStartSettings(projectId: string): Promise<{ autonomy: string }> {
     const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [projectId]);
     const parsed = PlanningSettingsSchema.safeParse(parseJson(project?.configuration).planning ?? {});
-    return parsed.success
-      ? { autonomy: parsed.data.autonomy, maxWorkers: parsed.data.maxWorkers }
-      : { autonomy: "review", maxWorkers: 2 };
+    return { autonomy: parsed.success ? parsed.data.autonomy : "review" };
+  }
+
+  /**
+   * Why another worker cannot start now, or null. The limit is the connected
+   * computers' agent slots, not a number per project.
+   */
+  async capacityRefusal(): Promise<string | null> {
+    const slots = this.hub?.agentSlots?.();
+    if (!slots) return null;
+    return agentCapacityRefusal(await agentCapacity(this.db, slots));
   }
 
   private async refuseProjectTaskStart(

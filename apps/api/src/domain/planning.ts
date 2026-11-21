@@ -1274,7 +1274,7 @@ export class PlanningService {
         try {
           outcome = await this.applyAction(actionId);
         } catch (err) {
-          // A worker limit, stale ticket or active worker refuses before the
+          // A full fleet, stale ticket or active worker refuses before the
           // row is claimed. Resolve the card and tell the PM why, instead of
           // leaving a pending proposal that could never start.
           outcome = { ok: false, error: await this.failUnstartedDelegation(c, t.id, actionId, input.action, input.reason, err) };
@@ -1292,7 +1292,7 @@ export class PlanningService {
    * path. Delegate autonomy may apply the proposal immediately; Review and
    * Board leave it pending for a human in the project's External agents
    * conversation. There is no separate MCP start path and no new privilege:
-   * the existing task/worker limit, active-work, stale-version and design
+   * the agent capacity, active-work, stale-version and design
    * checks stay exactly where they are.
    */
   async proposeExternalWork(input: {
@@ -2164,9 +2164,8 @@ export class PlanningService {
           await this.supersedeTaskDelegates(action.taskId,ALREADY_STARTED);
           throw new Error(ALREADY_STARTED);
         }
-        const settings=await this.settings(a.project_id);
-        const active=await this.db.one<Row>(`select count(*)::int as n from runs r join workstreams w on w.id=r.workstream_id where w.project_id=$1 and r.status in ('queued','leased','running','recovering','pending_approval')`,[a.project_id]);
-        if(Number(active?.n??0)>=settings.maxWorkers)throw new Error("Project worker limit reached. Wait for running work to finish.");
+        const full=await this.commands.capacityRefusal();
+        if(full)throw new Error(full);
       }
       const claimed=await this.db.one(`update planning_actions set status='applying' where id=$1 and status='pending' returning id`,[id]);
       if(!claimed)throw new Error("Action was already processed");

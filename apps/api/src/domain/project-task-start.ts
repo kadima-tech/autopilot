@@ -1,5 +1,6 @@
 import type { ProjectTaskDesignSkip } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { offeredCapabilities } from "./runtime-capabilities";
 
 type Row = Record<string, any>;
 
@@ -157,38 +158,68 @@ export async function projectRepoChoice(db: Db, projectId: string, requested?: s
   return match ? { ok: true, repoId: match.id } : { ok: false, reason: "unknown", repos };
 }
 
-export interface ProjectWorkerLoad {
-  engineering: number;
-  design: number;
-  total: number;
+/** One connected computer's agent slots, as the dispatcher sees them. */
+export interface AgentSlots {
+  runtimeId: string;
+  /** Its "Agents at once" limit (`agentsPerComputer`). */
+  max: number;
+  /** Turns leased to it right now: runs, PM turns and design stages. */
+  active: number;
+}
+
+/** The fleet's real capacity: every computer that can be leased work, and the work waiting for a slot. */
+export interface AgentCapacity {
+  computers: Array<AgentSlots & { name: string }>;
+  /** Runs and chat turns queued for a slot, across every project. */
+  queued: number;
 }
 
 /**
- * Active workers for a project, across engineering runs and design jobs.
+ * The capacity a new start would draw from.
  *
- * A design stage is real runtime work, so it consumes the same project worker
- * budget. Counting only runs would let a project exceed its cap by dragging
- * design tickets while engineering work is at the limit.
+ * The only concurrency limit is each computer's "Agents at once"; harnesses
+ * and accounts have none (`agentsPerComputer`). Queued work counts against it
+ * because it takes the next free slot before anything started now.
  */
-export async function projectWorkerLoad(db: Db, projectId: string): Promise<ProjectWorkerLoad> {
-  const [runs, designs] = await Promise.all([
-    db.one<Row>(
-      `select count(*)::int as n
-         from runs r join workstreams w on w.id = r.workstream_id
-        where w.project_id = $1
-          and r.status in ('queued','leased','running','recovering','pending_approval')`,
-      [projectId],
-    ),
-    db.one<Row>(
-      `select count(*)::int as n
-         from chat_turns e join design_reviews r on r.id = e.review_id
-        where r.project_id = $1 and e.status in ('queued','running')`,
-      [projectId],
-    ),
+export async function agentCapacity(db: Db, slots: AgentSlots[]): Promise<AgentCapacity> {
+  if (slots.length === 0) return { computers: [], queued: 0 };
+  const runtimes = await db.rows<Row>(`select id, name, capabilities from runtimes where id = any($1::text[])`, [
+    slots.map((slot) => slot.runtimeId),
   ]);
-  const engineering = Number(runs?.n ?? 0);
-  const design = Number(designs?.n ?? 0);
-  return { engineering, design, total: engineering + design };
+  // Only work a connected computer could take competes for its slots; work
+  // the dispatcher holds for another reason (`waiting`) takes none.
+  const adapters = [...new Set(runtimes.flatMap((row) => (offeredCapabilities(row.capabilities).adapters as string[] | undefined) ?? []))];
+  const queued = await db.one<Row>(
+    `select (select count(*) from runs where status in ('queued','recovering') and waiting is null and adapter = any($1::text[]))::int
+          + (select count(*) from chat_turns where status = 'queued' and waiting is null and adapter = any($1::text[]))::int as n`,
+    [adapters],
+  );
+  const nameOf = new Map(runtimes.map((row) => [String(row.id), String(row.name ?? "")]));
+  return {
+    computers: slots.map((slot) => ({ ...slot, name: nameOf.get(slot.runtimeId) || slot.runtimeId })),
+    queued: Number(queued?.n ?? 0),
+  };
+}
+
+/**
+ * Why a new worker cannot start now, or null when a slot is free.
+ *
+ * Only a genuinely full fleet refuses. With no computer connected nothing is
+ * refused: the work queues and starts when one connects, as it always has.
+ */
+export function agentCapacityRefusal(capacity: AgentCapacity): string | null {
+  const { computers, queued } = capacity;
+  if (computers.length === 0) return null;
+  const limit = computers.reduce((sum, computer) => sum + computer.max, 0);
+  const running = computers.reduce((sum, computer) => sum + Math.min(computer.active, computer.max), 0);
+  if (running + queued < limit) return null;
+  const each = computers.map((computer) => `${computer.name} runs ${Math.min(computer.active, computer.max)} of ${computer.max}`).join(", ");
+  const waiting = queued > 0 ? ` and ${queued} more ${queued === 1 ? "is" : "are"} queued` : "";
+  return (
+    `Every agent slot is in use: ${each} agents at once${waiting}. ` +
+    "Harness accounts are not the limit. " +
+    "A slot frees up as soon as running work finishes; start this work then, or raise Agents at once in Settings → Computers."
+  );
 }
 
 /**

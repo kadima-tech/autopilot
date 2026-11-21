@@ -35,6 +35,7 @@ import { mergeModelCatalogWithLastKnown } from "./model-selection";
 import type { MemoryService } from "./memory";
 import type { GitGrant } from "./git-http";
 import type { RepoManager } from "./repo-manager";
+import type { AgentSlots } from "./project-task-start";
 import type { EventStore, StreamMessage } from "./store";
 
 type Row = Record<string, any>;
@@ -144,6 +145,11 @@ interface SocketEntry {
   incarnation: string | null;
   /** Only an approved device key is admitted to lease dispatch. */
   approved: boolean;
+}
+
+/** An approved, connected worker in a mode that takes leases. */
+function leasable(entry: SocketEntry): boolean {
+  return entry.approved && entry.ws.readyState === WebSocket.OPEN && (entry.mode === "shared" || entry.mode === "git");
 }
 
 function advertisedTransports(capabilities: Record<string, unknown> | null | undefined): WorkspaceTransport[] {
@@ -337,6 +343,13 @@ export class WorkerHub {
       void this.tick();
     }, delayMs);
     this.timer.unref?.();
+  }
+
+  /** Every computer that can be leased work now, with its slots: the fleet's real capacity. */
+  agentSlots(): AgentSlots[] {
+    return [...this.sockets.values()]
+      .filter(leasable)
+      .map((entry) => ({ runtimeId: entry.runtimeId, max: entry.max, active: entry.active }));
   }
 
   cancelPlanningRun(runId: string, runtimeId: string | null) {
@@ -1123,13 +1136,7 @@ export class WorkerHub {
    * a loop until the queue or the fleet is empty.
    */
   private async dispatch(): Promise<boolean> {
-    const open = [...this.sockets.values()].filter(
-      (entry) =>
-        entry.approved &&
-        entry.ws.readyState === WebSocket.OPEN &&
-        (entry.mode === "shared" || entry.mode === "git") &&
-        entry.active < entry.max,
-    );
+    const open = [...this.sockets.values()].filter((entry) => leasable(entry) && entry.active < entry.max);
     if (open.length === 0) return false;
 
     // Resolve each worker's adapters once, not once per candidate turn.
@@ -1139,9 +1146,7 @@ export class WorkerHub {
       slots.push({ entry, adapters: (offeredCapabilities(runtime?.capabilities).adapters as string[]) ?? [], drained: false });
     }
 
-    const leasing = [...this.sockets.values()].filter(
-      (entry) => entry.approved && entry.ws.readyState === WebSocket.OPEN && (entry.mode === "shared" || entry.mode === "git"),
-    );
+    const leasing = [...this.sockets.values()].filter(leasable);
     const pushesToForge = (entry: SocketEntry) => entry.mode === "git" && entry.forgeWorkspace;
     const fleet = { forge: leasing.some(pushesToForge), mirror: leasing.some((entry) => !pushesToForge(entry)) };
 

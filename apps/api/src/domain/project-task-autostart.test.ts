@@ -9,6 +9,7 @@ import { parseCommand } from "@autopilot/contracts";
 import type { Db } from "../db";
 import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
+import { connectComputers } from "./agent-slots.fixture";
 import { getProjectTaskView } from "./project-tasks";
 import { startBuiltinPlugins } from "../plugins/testing";
 import { RepoManager } from "./repo-manager";
@@ -583,31 +584,67 @@ test("a cancelled ticket refuses instead of starting", async (t) => {
   );
 });
 
-test("a full worker cap refuses the drop with the current limit", async (t) => {
-  const f = await startFixture(t, { maxWorkers: 1 });
-  await f.db.rows(
-    `insert into workstreams (id, project_id, title, branch, status)
-     values ('ws_running','proj_1','Running work','agent/running','running')`,
+async function seedRunningWork(f: StartFixture, count: number) {
+  for (let i = 0; i < count; i += 1) {
+    await f.db.rows(
+      `insert into workstreams (id, project_id, title, branch, status)
+       values ($1,'proj_1','Running work',$2,'running')`,
+      [`ws_running_${i}`, `agent/running-${i}`],
+    );
+    await f.db.rows(`insert into tasks (id, workstream_id, title) values ($1,$2,'Running work')`, [`task_running_${i}`, `ws_running_${i}`]);
+    await f.db.rows(
+      `insert into runs (id, task_id, workstream_id, adapter, status) values ($1,$2,$3,'codex','running')`,
+      [`run_running_${i}`, `task_running_${i}`, `ws_running_${i}`],
+    );
+  }
+}
+
+test("a project starts more workers than its old cap while its computers have free slots", async (t) => {
+  // The old project cap was maxWorkers; a saved value no longer limits the project.
+  const f = await startFixture(t, { maxWorkers: 2 });
+  await seedRunningWork(f, 4);
+  await connectComputers(f.db, f.commands, [{ id: "rt_studio", name: "Studio", max: 10, active: 4 }]);
+
+  const result = await drop(f.commands);
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.result?.started, true, String(result.result?.startError ?? ""));
+  assert.equal(
+    Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from runs where status = 'running'`))?.n ?? 0),
+    4,
+    "the running work is untouched",
   );
-  await f.db.rows(
-    `insert into tasks (id, workstream_id, title) values ('task_running','ws_running','Running work')`,
-  );
-  await f.db.rows(
-    `insert into runs (id, task_id, workstream_id, adapter, status)
-     values ('run_running','task_running','ws_running','codex','running')`,
-  );
+});
+
+test("a full fleet refuses the drop once, naming the computer and its limit", async (t) => {
+  const f = await startFixture(t, { maxWorkers: 8 });
+  await seedRunningWork(f, 1);
+  await connectComputers(f.db, f.commands, [{ id: "rt_studio", name: "Studio", max: 1, active: 1 }]);
 
   const result = await drop(f.commands);
 
   assert.equal(result.ok, true, result.error);
   assert.equal(result.result?.started, false);
   assert.equal(result.result?.startState, "refused");
-  assert.match(String(result.result?.startError ?? ""), /worker limit reached \(1 of 1 active\)/i);
+  const error = String(result.result?.startError ?? "");
+  assert.match(error, /Studio runs 1 of 1 agents at once/);
+  assert.match(error, /frees up as soon as running work finishes/);
+  assert.doesNotMatch(error, /project worker limit/i);
   assert.equal(
     Number((await f.db.one<Record<string, any>>(`select count(*)::int as n from workstreams`))?.n ?? 0),
     1,
     "the running workstream is untouched and no new one was created",
   );
+});
+
+test("with no computer connected the drop still queues, as before", async (t) => {
+  const f = await startFixture(t);
+  await connectComputers(f.db, f.commands, []);
+
+  const result = await drop(f.commands);
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.result?.started, true, String(result.result?.startError ?? ""));
 });
 
 test("project autonomy requiring approval creates exactly one pending approval", async (t) => {
