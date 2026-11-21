@@ -1523,8 +1523,9 @@ export const CommandPayloads = {
   /** Re-enable the design pass of a skipped ticket: the block returns. */
   "projectTask.reenableDesign": z.object({ taskId: Id }),
   /**
-   * A human decides an open discovery: split the ticket (as suggested or
-   * adjusted) or accept the risk and continue. The agent never decides this.
+   * Resolve an open discovery: split the ticket (as suggested or adjusted) or
+   * accept the risk and continue. The PM or the ticket's decision form sends
+   * it; the engineering agent never does.
    */
   "projectTask.decideDiscovery": DiscoveryDecisionSchema,
   /**

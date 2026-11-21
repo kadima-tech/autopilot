@@ -45,6 +45,7 @@ function actionDescription(row: Row): string {
     action.kind === "create_task" ? `create the ticket "${clip(action.title, 100)}"`
     : action.kind === "update_task" ? `update ${ticket}`
     : action.kind === "delegate" ? `start a worker on ${ticket}`
+    : action.kind === "decide_discovery" ? `resolve the open discovery on ${ticket}`
     : action.kind === "refine_note" ? `turn a note into the ticket "${clip(action.title, 100)}"`
     : String(action.kind ?? "make a change").replaceAll("_", " ");
   const reason = clip(row.reason, 120);

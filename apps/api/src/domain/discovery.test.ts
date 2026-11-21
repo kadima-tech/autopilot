@@ -207,6 +207,13 @@ test("the user splits as adjusted: ordinary unstarted tickets, a recorded decisi
   await f.record({ recommendation: "split", inspected, risks: ["Duplicate delivery"], packages });
   const workstreamsBefore = Number((await f.db.one<Row>(`select count(*)::int as n from workstreams`))?.n);
 
+  // The discovery run is still finishing: the decision waits for it rather
+  // than archiving a workstream out from under a live run.
+  const busy = await f.decide({ decision: "split", packages });
+  assert.equal(busy.ok, false);
+  assert.match(busy.error ?? "", /still finishing/);
+  await f.db.rows(`update runs set status = 'completed' where id = 'run_1'`);
+
   const adjusted = [
     { title: "Make delivery idempotent first", risk: packages[0]!.risk },
     { title: "Cut over to the queue", risk: packages[1]!.risk },
@@ -230,9 +237,11 @@ test("the user splits as adjusted: ordinary unstarted tickets, a recorded decisi
   assert.match(String(created[0]?.objective), /Risk this package removes/);
   // No worker was started for the original or the packages.
   assert.equal(Number((await f.db.one<Row>(`select count(*)::int as n from workstreams`))?.n), workstreamsBefore);
-  // The open decision is closed everywhere: attention cleared, event in the conversation.
+  // The open decision is closed everywhere: attention cleared, event in the conversation,
+  // and the discovery-only workstream archived so it no longer owns the ticket.
   assert.equal((await f.projection()).attentions.length, 0);
   assert.ok((await f.store.forWorkstream("ws_1")).some((event) => event.type === "discovery.decided"));
+  assert.equal((await f.db.one<Row>(`select archived from workstreams where id = 'ws_1'`))?.archived, true);
   // Decided once.
   assert.equal((await f.decide({ decision: "split" })).ok, false);
 });
@@ -249,6 +258,7 @@ test("the discovery decision needs two or more packages for a split and refuses 
       payload: { taskId: "ptask_1", decision: "split", packages: [{ title: "  ", risk: "r" }] },
     } as any),
   );
+  await f.db.rows(`update runs set status = 'completed' where id = 'run_1'`);
   const one = await f.decide({ decision: "split", packages: packages.slice(0, 1) });
   assert.equal(one.ok, false);
   assert.match(one.error ?? "", /at least two/);

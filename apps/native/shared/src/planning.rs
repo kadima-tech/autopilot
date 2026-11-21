@@ -795,9 +795,43 @@ pub fn action_target(input: &Value, tasks: &[(String, String)], fallback: &str) 
 /// An action's own name, without falling back to a task id: its title, or
 /// the workstream it acts on.
 pub fn action_subject(input: &Value) -> Option<String> {
-    [text_at(input, "title"), text_at(input, "workstreamTitle"), text_at(input, "workstreamId")]
-        .into_iter()
-        .find(|text| !text.is_empty())
+    [
+        text_at(input, "title"),
+        text_at(input, "taskTitle"),
+        text_at(input, "workstreamTitle"),
+        text_at(input, "workstreamId"),
+    ]
+    .into_iter()
+    .find(|text| !text.is_empty())
+}
+
+/// One work package a `decide_discovery` proposal would create.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveryActionPackage {
+    pub title: String,
+    pub risk: String,
+}
+
+/// The packages a `decide_discovery` proposal carries, in order. Empty for an
+/// accepted risk.
+pub fn discovery_action_packages(input: &Value) -> Vec<DiscoveryActionPackage> {
+    array(input, "packages")
+        .iter()
+        .map(|package| DiscoveryActionPackage {
+            title: text_at(package, "title"),
+            risk: text_at(package, "risk"),
+        })
+        .collect()
+}
+
+/// What a `decide_discovery` proposal does, in one line under the card title.
+pub fn discovery_action_line(input: &Value) -> String {
+    if text_at(input, "decision") == "split" {
+        "Splits this ticket into the work packages below; they stay unstarted.".to_owned()
+    } else {
+        "Accepts the risks discovery named and continues this ticket through the normal start path."
+            .to_owned()
+    }
 }
 
 /// The kind tag (`create task`, `delegate`…).
@@ -812,6 +846,8 @@ pub fn apply_label(action: &Value) -> &'static str {
         "delegate" => "Approve worker start",
         "archive_workstream" => "Archive workstream",
         "message_workstream" => "Send reply",
+        "decide_discovery" if text_at(input, "decision") == "split" => "Split ticket",
+        "decide_discovery" => "Accept risk & continue",
         "refine_note" if text_at(input, "intent") == "update" => "Update ticket",
         "refine_note" => "Create ticket",
         _ => "Apply change",
@@ -829,6 +865,10 @@ fn action_label(input: &Value, target: &str) -> String {
         "delegate" => format!("Start worker for {target}"),
         "archive_workstream" => format!("Archive workstream: {target}"),
         "message_workstream" => format!("Reply in workstream: {target}"),
+        "decide_discovery" if text_at(input, "decision") == "split" => {
+            format!("Split ticket: {target}")
+        }
+        "decide_discovery" => format!("Accept discovery risk: {target}"),
         "refine_note" if text_at(input, "intent") == "update" => {
             format!("Update ticket from note: {target}")
         }
@@ -1347,6 +1387,51 @@ mod tests {
         let tasks = [("t1".to_owned(), "First task".to_owned())];
         assert_eq!(action_target(&task, &tasks, "task"), "First task");
         assert_eq!(action_target(&json!({}), &tasks, "task"), "task");
+    }
+
+    #[test]
+    fn discovery_decisions_name_the_ticket_and_list_their_packages() {
+        let accept = json!({
+            "action": {
+                "kind": "decide_discovery",
+                "taskId": "t1",
+                "taskTitle": "Move webhooks to the queue",
+                "decision": "accept_risk"
+            }
+        });
+        assert_eq!(action_title(&accept), "Move webhooks to the queue");
+        assert_eq!(apply_label(&accept), "Accept risk & continue");
+        assert_eq!(action_kind(&accept), "decide discovery");
+        assert_eq!(
+            outcome_title("action.result", &json!({ "ok": true, "action": accept["action"] })),
+            "Applied · Accept discovery risk: Move webhooks to the queue"
+        );
+        assert!(discovery_action_packages(&accept["action"]).is_empty());
+        assert!(discovery_action_line(&accept["action"]).contains("Accepts the risks"));
+
+        let split = json!({
+            "action": {
+                "kind": "decide_discovery",
+                "taskId": "t1",
+                "taskTitle": "Move webhooks to the queue",
+                "decision": "split",
+                "packages": [
+                    { "title": "Make delivery idempotent", "risk": "Prevents duplicates." },
+                    { "title": "Route through the queue", "risk": "Gives a rollback path." }
+                ]
+            }
+        });
+        assert_eq!(apply_label(&split), "Split ticket");
+        assert_eq!(
+            action_title(&split),
+            "Move webhooks to the queue",
+            "the ticket title the control plane recorded wins over the id"
+        );
+        let packages = discovery_action_packages(&split["action"]);
+        assert_eq!(packages.len(), 2);
+        assert_eq!(packages[1].title, "Route through the queue");
+        assert_eq!(packages[1].risk, "Gives a rollback path.");
+        assert!(discovery_action_line(&split["action"]).contains("stay unstarted"));
     }
 
     #[test]

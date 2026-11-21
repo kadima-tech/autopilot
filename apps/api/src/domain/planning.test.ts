@@ -583,3 +583,66 @@ test('the PM archives and replies in its project workstreams through the action 
   await assert.rejects(f.service.tool(f.token,{tool:'action',input:{requestKey:'empty',reason:'x',action:{kind:'message_workstream',workstreamId:'ws-ask',text:''}}}));
  });
 });
+
+test('the PM resolves an open discovery through a decision action and closes its discovery workstream', async t => {
+ const f=await fixture();t.after(f.close);
+ await f.db.rows(`insert into repos(id,project_id,name,mirror_path,sort_order) values('r1','p1','api','/tmp/p1.git',0)`);
+ const discovery={
+  status:'split_proposed',inspected:['Webhook dispatcher'],couldNotInspect:[],risks:['Duplicate webhooks on replay'],
+  summary:'Two independent risks.',recommendation:'split',missingAccess:null,
+  packages:[{title:'Make delivery idempotent',risk:'Prevents duplicate webhooks.'},{title:'Route through the queue',risk:'Gives a rollback path.'}],
+  decision:null,workstreamId:'ws_disc',updatedAt:new Date().toISOString(),
+ };
+ await f.db.rows(`update project_tasks set discovery=$1::jsonb where id='task1'`,[JSON.stringify(discovery)]);
+ await f.db.rows(`insert into workstreams(id,project_id,project_task_id,title,branch,status) values('ws_disc','p1','task1','Discovery: First task','agent/discovery','needs_action')`);
+ await f.db.rows(`insert into tasks(id,workstream_id,title) values('t_disc','ws_disc','Discovery')`);
+ await f.db.rows(`insert into runs(id,task_id,workstream_id,adapter,status) values('run_disc','t_disc','ws_disc','codex','completed')`);
+
+ const context=(await f.service.tool(f.token,{tool:'context'})).result as any;
+ const task=context.tasks.find((entry:any)=>entry.id==='task1');
+ assert.equal(task.discovery.status,'split_proposed','the PM sees the open discovery and its packages');
+ assert.equal(task.discovery.packages.length,2);
+ assert.equal(context.workstreams.find((entry:any)=>entry.id==='ws_disc').projectTaskId,'task1');
+
+ const proposed=await f.service.tool(f.token,action('resolve-discovery',{kind:'decide_discovery',taskId:'task1',decision:'accept_risk'}));
+ const id=(proposed.result as any).actionId;
+ assert.equal((proposed.result as any).status,'pending','review autonomy leaves the decision on a card');
+ const stored=await f.db.one<any>(`select action from planning_actions where id=$1`,[id]);
+ assert.equal(stored.action.taskTitle,'First task');
+ assert.equal((await f.db.one<any>(`select archived from workstreams where id='ws_disc'`))?.archived,false);
+
+ const applied=await f.service.applyAction(id) as {ok:boolean;error?:string;result?:any};
+ assert.equal(applied.ok,true,applied.error);
+ assert.equal((await f.db.one<any>(`select discovery from project_tasks where id='task1'`))?.discovery.status,'risk_accepted');
+ assert.equal((await f.db.one<any>(`select archived from workstreams where id='ws_disc'`))?.archived,true,'the discovery workstream is closed');
+ const started=await f.db.rows<any>(`select id,status from workstreams where project_task_id='task1' and id <> 'ws_disc'`);
+ assert.equal(started.length,1,'accepting the risk starts exactly one new workstream');
+ assert.equal(started[0].status,'needs_action','review autonomy parks the new worker on its approval');
+});
+
+test('the PM splits an open discovery into the packages it names, and a block is not a decision', async t => {
+ const f=await fixture();t.after(f.close);
+ await f.db.rows(`insert into project_tasks(id,project_id,title,status) values('task3','p1','Second task','planned')`);
+ const discovery={
+  status:'split_proposed',inspected:['Queue configuration'],couldNotInspect:[],risks:['Harder rollback'],
+  summary:'Split it.',recommendation:'split',missingAccess:null,
+  packages:[{title:'Suggested one',risk:'First risk.'},{title:'Suggested two',risk:'Second risk.'}],
+  decision:null,workstreamId:null,updatedAt:new Date().toISOString(),
+ };
+ await f.db.rows(`update project_tasks set discovery=$1::jsonb where id='task3'`,[JSON.stringify(discovery)]);
+ const adjusted=[{title:'Cut over first',risk:'Keeps the old path during cutover.'},{title:'Remove the old path',risk:'Finishes the migration.'}];
+ const proposed=await f.service.tool(f.token,action('split-discovery',{kind:'decide_discovery',taskId:'task3',decision:'split',packages:adjusted}));
+ const applied=await f.service.applyAction((proposed.result as any).actionId) as {ok:boolean;error?:string};
+ assert.equal(applied.ok,true,applied.error);
+ assert.equal((await f.db.one<any>(`select discovery from project_tasks where id='task3'`))?.discovery.status,'split_recorded');
+ const created=await f.db.rows<any>(`select title,status from project_tasks where project_id='p1' and id not in ('task1','task3') order by title`);
+ assert.deepEqual(created.map((row)=>row.title),['Cut over first','Remove the old path']);
+ assert.ok(created.every((row)=>row.status==='backlog'),'packages are ordinary unstarted tickets');
+
+ await f.db.rows(`update project_tasks set discovery=$1::jsonb where id='task3'`,[JSON.stringify({...discovery,status:'blocked',recommendation:null,missingAccess:'Staging queue access'})]);
+ await assert.rejects(
+  f.service.tool(f.token,action('blocked-discovery',{kind:'decide_discovery',taskId:'task3',decision:'accept_risk'})),
+  /missing access/i,
+  'a block is answered by supplying access, not by a decision',
+ );
+});

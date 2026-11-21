@@ -118,14 +118,14 @@ pub struct DiscoveryRecorded {
     pub message: String,
 }
 
-/// What a human decided on an open discovery.
+/// What resolved an open discovery (the PM or a human on the ticket).
 #[contract]
 pub enum DiscoveryDecisionKind {
     Split,
     AcceptRisk,
 }
 
-/// A human decided an open discovery: split it or accept the risk.
+/// An open discovery was resolved: split it or accept the risk.
 #[contract]
 pub struct DiscoveryDecided {
     #[contract(id)]

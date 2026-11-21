@@ -19,6 +19,7 @@ import { CHAT_SPECS, HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { agentStreamRows } from "./chat/agent-stream";
 import { loadHarnessFallbackOrder } from "./app-settings";
 import { findProjectTaskRow, getProjectTaskView, listProjectTaskViews } from "./project-tasks";
+import { discoveryDecisionBlock, discoveryFromRow, discoverySplitProblem } from "./discovery";
 import { projectRepoChoice } from "./project-task-start";
 import { storedTaskWorker } from "./task-worker";
 import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
@@ -865,7 +866,7 @@ export class PlanningService {
     const recentPlanning = await this.db.rows<Row>(`select e.type,e.payload from events e join planning_conversations c on c.id=e.chat_id where e.chat_surface in ('planning','breakout') and c.project_id=$1 and e.type in ('user.message','action.result',$2) order by e.seq desc limit 30`,[projectId,PM_REPORT_EVENT]);
     const pendingActions = await this.db.rows<Row>(`select a.id,a.action,a.reason,a.created_at from planning_actions a join planning_conversations c on c.id=a.conversation_id where c.project_id=$1 and a.status='pending' order by a.created_at desc limit 20`,[projectId]);
     const memoryCandidates = this.memory ? await this.memory.listCandidates(projectId, "pending", 10) : [];
-    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions,latestRun:w.latestRun?{status:w.latestRun.status,summary:w.latestRun.summary?.slice(0,WORKSTREAM_REPLY_EXCERPT)??null,error:w.latestRun.error?.slice(0,1000)??null}:null})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
+    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:JSON.stringify(event.payload).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,discovery:task.discovery,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions,latestRun:w.latestRun?{status:w.latestRun.status,summary:w.latestRun.summary?.slice(0,WORKSTREAM_REPLY_EXCERPT)??null,error:w.latestRun.error?.slice(0,1000)??null}:null})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
   }
   /**
    * A PM/breakout turn's bounded memory selection. The query is the latest
@@ -1137,6 +1138,15 @@ export class PlanningService {
       task=await this.taskInProject(input.action.taskId,t.project_id);
       // Store the internal id so every later check keys on it.
       input.action.taskId=String(task.id);
+    }
+    if(input.action.kind==="decide_discovery") {
+      const blocked=discoveryDecisionBlock(discoveryFromRow(task!));
+      if(blocked) throw new Error(blocked);
+      if(input.action.decision==="split" && input.action.packages.length) {
+        const problem=discoverySplitProblem(input.action.packages);
+        if(problem) throw new Error(problem);
+      }
+      input.action.taskTitle=String(task!.title??task!.id).slice(0,300);
     }
     if(input.action.kind==="delegate") input.action.repoId=await this.delegationRepo(String(t.project_id),input.action.repoId);
     if(input.action.kind==="delegate") return await this.proposeDelegation(t,c,input,task!);
@@ -2185,6 +2195,7 @@ export class PlanningService {
       let command:any;
       if(action.kind==="archive_workstream") command={type:"workstream.archive",payload:{workstreamId:action.workstreamId}};
       else if(action.kind==="message_workstream") command={type:"workstream.message",payload:{workstreamId:action.workstreamId,text:action.text}};
+      else if(action.kind==="decide_discovery") command={type:"projectTask.decideDiscovery",payload:{taskId:action.taskId,decision:action.decision,packages:action.packages}};
       else if(action.kind==="create_task") {
         const objective=action.designDecision&&action.designReason
           ? withDesignDecision(action.objective,action.designDecision,action.designReason)

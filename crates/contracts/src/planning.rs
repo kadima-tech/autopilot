@@ -6,7 +6,9 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
+use crate::commands::DiscoveryPackageInput;
 use crate::domain::{InitialTaskStatus, ProjectNoteStatus, ProjectTaskStatus, Risk};
+use crate::events::DiscoveryDecisionKind;
 use crate::schema::{Issue, PathSegment};
 use crate::views::ProjectNoteTicketLink;
 use crate::{contract, view};
@@ -265,6 +267,21 @@ pub struct MessageWorkstreamAction {
     pub text: String,
 }
 
+/// Resolve an open discovery: split the ticket (as suggested or adjusted) or
+/// accept the risk and continue. `task_title` is filled by the control plane
+/// when it is proposed, so the approval card names the ticket.
+#[contract]
+pub struct DecideDiscoveryAction {
+    #[contract(id)]
+    pub task_id: String,
+    pub decision: DiscoveryDecisionKind,
+    /// For a split: the packages to create. Empty means the suggested ones.
+    #[contract(max = 8, default)]
+    pub packages: Vec<DiscoveryPackageInput>,
+    #[contract(max = 300)]
+    pub task_title: Option<String>,
+}
+
 /// An action the PM proposes; nothing is applied until it is approved.
 #[contract(tag = "kind", refine = validate_design_decision)]
 pub enum PlanningActionInput {
@@ -282,6 +299,8 @@ pub enum PlanningActionInput {
     ArchiveWorkstream(ArchiveWorkstreamAction),
     #[contract(rename = "message_workstream")]
     MessageWorkstream(MessageWorkstreamAction),
+    #[contract(rename = "decide_discovery")]
+    DecideDiscovery(DecideDiscoveryAction),
     #[contract(rename = "refine_note")]
     RefineNote(RefineNoteAction),
 }
