@@ -220,7 +220,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     name: "propose_work",
     title: "Propose or start eligible work",
     description:
-      "Ask Autopilot to start work on an eligible ticket. Requires the work:propose scope. The proposal follows the project's existing autonomy: Delegate may start it through the same gate as the PM, while Review and Board leave it pending for a human approval. It cannot bypass a worker limit, an active worker, a cancelled ticket or a stale proposal.",
+      "Ask Autopilot to start work on an eligible ticket. Requires the work:propose scope. The proposal follows the project's existing autonomy: Delegate may start it through the same gate as the PM, while Review and Board leave it pending for a human approval. It cannot bypass the agent capacity limit, an active worker, a cancelled ticket or a stale proposal.",
     inputSchema: {
       type: OBJECT,
       properties: {

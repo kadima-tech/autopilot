@@ -8,6 +8,10 @@ export const PlanningSettingsSchema = z.object({
   adapter: z.string().max(80).optional(),
   model: z.string().max(160).optional(),
   instructions: z.string().max(6000).optional(),
+  /**
+   * No longer enforced: a project may use every agent slot its computers offer
+   * ("Agents at once"). Kept so saved settings still parse and round-trip.
+   */
   maxWorkers: z.number().int().min(1).max(8).default(2),
   /** Continue a run that stopped on a usage limit once the limit resets. Off: it stays paused for a manual resume. */
   autoContinue: z.boolean().default(true),

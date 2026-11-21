@@ -23,11 +23,14 @@ async function fixture() {
   // command implementation's repository/worktree work is covered by its own
   // tests. The assertion that matters is which command reached it and under
   // which actor.
+  // What the fleet's capacity check answers; null while a slot is free.
+  const capacity = { refusal: null as string | null };
   const commands = {
     execute: async (command: CommandInput, actor: string) => {
       executed.push({ command, actor });
       return { ok: true, result: { workstreamId: "ws1", taskId: "task1", runId: "run1" } };
     },
+    capacityRefusal: async () => capacity.refusal,
   } as unknown as CommandService;
   const planning = new PlanningService(db, store, commands, "/tmp/autopilot-mcp-tests", "http://localhost");
   await planning.saveSettings("p1", { autonomy: "review", maxWorkers: 2 });
@@ -41,6 +44,7 @@ async function fixture() {
     token: created.token,
     client: created.client,
     executed,
+    capacity,
     close: () => db.close(),
   };
 }
@@ -488,7 +492,7 @@ test("MCP audit and call log never contain the bearer token", async (t) => {
   assert.doesNotMatch(JSON.stringify(clients), new RegExp(f.token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 });
 
-test("MCP resolves a worker-limit refusal instead of leaving an actionable proposal", async (t) => {
+test("MCP resolves a full-fleet refusal instead of leaving an actionable proposal", async (t) => {
   const f = await fixture();
   t.after(f.close);
   await f.db.rows(
@@ -496,8 +500,9 @@ test("MCP resolves a worker-limit refusal instead of leaving an actionable propo
       where client_id = $1 and project_id = 'p1'`,
     [f.client.id],
   );
-  await f.planning.saveSettings("p1", { autonomy: "delegate", maxWorkers: 1 });
-  // Capacity is already consumed by unrelated work in the same project.
+  await f.planning.saveSettings("p1", { autonomy: "delegate", maxWorkers: 8 });
+  // Every agent slot is already consumed by unrelated work.
+  f.capacity.refusal = "Every agent slot is in use: Studio runs 1 of 1 agents at once.";
   await f.db.rows(
     `insert into workstreams(id,project_id,title,branch,status)
      values('ws-other','p1','Other work','agent/other','running')`,
@@ -511,15 +516,15 @@ test("MCP resolves a worker-limit refusal instead of leaving an actionable propo
   const refused = await tool(f.mcp, f.token, "propose_work", {
     taskId: "task1",
     requestKey: "over-limit",
-    reason: "This must hit the existing worker limit.",
+    reason: "This must hit the agent capacity limit.",
   });
   assert.equal(refused.isError, true);
-  assert.match(refused.content[0]!.text, /worker limit/i);
+  assert.match(refused.content[0]!.text, /Studio runs 1 of 1 agents at once/);
   const action = await f.db.one<any>(
     `select status, result from planning_actions order by created_at desc limit 1`,
   );
   assert.equal(action?.status, "failed");
-  assert.match(String(action?.result?.error ?? ""), /worker limit/i);
+  assert.match(String(action?.result?.error ?? ""), /Studio runs 1 of 1 agents at once/);
   const newWork = await f.db.one<any>(
     `select count(*)::int as n from runs where workstream_id <> 'ws-other'`,
   );

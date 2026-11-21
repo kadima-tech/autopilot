@@ -5,6 +5,7 @@ import { configureAccount, openMemoryDb, seedAccounts } from "../db/testing";
 import { PlanningService } from "./planning";
 import { EventStore } from "./store";
 import { CommandService } from "./commands";
+import { connectComputers } from "./agent-slots.fixture";
 import { MemoryService } from "./memory";
 
 async function fixture() {
@@ -105,14 +106,32 @@ test('PM focus, isolation, action policy, lifecycle and stale proposals',async t
  });
 });
 
-test('worker limits are enforced even for an approved delegation',async t=>{
- const f=await fixture();t.after(f.close);
- await f.service.saveSettings('p1',{autonomy:'review',maxWorkers:1});
+/** A delegation proposal with one unrelated run already holding a slot. */
+async function delegationWithRunningWork(f:Awaited<ReturnType<typeof fixture>>,maxWorkers:number){
+ await f.service.saveSettings('p1',{autonomy:'review',maxWorkers});
  const result=await f.service.tool(f.token,action('delegate',{kind:'delegate',taskId:'task1',objective:'Investigate'}));
  await f.db.rows(`insert into workstreams(id,project_id,title,branch) values('ws','p1','Running','agent/test')`);
  await f.db.rows(`insert into tasks(id,workstream_id,title) values('task','ws','Running')`);
  await f.db.rows(`insert into runs(id,task_id,workstream_id,adapter,status) values('run','task','ws','codex','running')`);
- await assert.rejects(f.service.applyAction((result.result as any).actionId),/worker limit/);
+ return String((result.result as any).actionId);
+}
+
+test('a full fleet refuses even an approved delegation, naming the computer',async t=>{
+ const f=await fixture();t.after(f.close);
+ const actionId=await delegationWithRunningWork(f,8);
+ await connectComputers(f.db,f.commands,[{id:'rt_mini',name:'Mini',max:1,active:1}]);
+ await assert.rejects(f.service.applyAction(actionId),/Mini runs 1 of 1 agents at once/);
+});
+
+test('an approved delegation starts beyond the old project cap while slots are free',async t=>{
+ const f=await fixture();t.after(f.close);
+ const actionId=await delegationWithRunningWork(f,1);
+ await connectComputers(f.db,f.commands,[{id:'rt_mini',name:'Mini',max:10,active:1}]);
+ // The capacity check admits it and the start reaches task.create; this
+ // fixture has no repository, which is the only thing that stops it.
+ const applied=await f.service.applyAction(actionId) as {ok:boolean;error?:string};
+ assert.match(String(applied.error??""),/no repository/);
+ assert.doesNotMatch(String(applied.error??""),/agent slot|worker limit/i);
 });
 
 

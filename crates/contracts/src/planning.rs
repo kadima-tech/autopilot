@@ -33,6 +33,8 @@ pub struct PlanningSettings {
     pub model: Option<String>,
     #[contract(max = 6000)]
     pub instructions: Option<String>,
+    /// No longer enforced: a project may use every agent slot its computers
+    /// offer ("Agents at once"). Kept so saved settings still parse.
     #[contract(min = 1, max = 8, default = 2)]
     pub max_workers: i64,
     #[contract(default = true)]
