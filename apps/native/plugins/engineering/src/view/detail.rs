@@ -855,10 +855,20 @@ impl EngineeringScreen {
                 body = body.child(self.render_context_withheld(context));
                 body
             }
+            Err(ContextAbsent::DesignMissing) => body
+                .child(section_head(
+                    "Pinned design",
+                    Some("The design this run needed was not supplied"),
+                ))
+                .child(Banner::error(
+                    snapshot.design_missing.clone().unwrap_or_default(),
+                ))
+                .child(Banner::neutral(ContextAbsent::DesignMissing.message()))
+                .child(self.render_ticket(snapshot, true, ticket, &project_id, cx)),
             Err(absent) => {
                 let banner = match absent {
                     ContextAbsent::Missing => Banner::warning(absent.message()),
-                    ContextAbsent::NoRun | ContextAbsent::Pending => Banner::neutral(absent.message()),
+                    _ => Banner::neutral(absent.message()),
                 };
                 body.child(banner).child(self.render_ticket(snapshot, true, ticket, &project_id, cx))
             }
@@ -1205,19 +1215,22 @@ impl EngineeringScreen {
                 .map(|link| link.id.clone())
                 .or_else(|| ticket.is_design().then(|| ticket.task_id.clone()))
         });
+        // The title is often a sentence: it wraps on its own line so the
+        // version stays readable at the 900px minimum width.
         out = out
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(design.title.clone()),
+            )
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(design.title.clone()),
-                    )
                     .child(Tag::new(format!("v{}", design.version)))
                     .child(Tag::new(design.format.clone()))
                     .child(Tag::new(design.mode.clone())),

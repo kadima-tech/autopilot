@@ -10,7 +10,7 @@ import {
 import type { Db } from "../../../db";
 import { attachmentMetadata, attachmentPayloads, runInputAttachmentIds } from "../../attachments";
 import type { CommandService } from "../../commands";
-import { buildWorkerKickoffTask } from "../../design-handoff";
+import { buildWorkerKickoffTask, DesignMissingError } from "../../design-handoff";
 import { profilePayload } from "../../harness-profiles";
 import { leaseCredentialFor, runtimeVaultAccess } from "../../harness-credentials";
 import { leaseProjectFiles, localSeedFor } from "../../project-vault";
@@ -89,11 +89,12 @@ export async function failUnleasedRun(
   run: Row,
   error: string,
   shown = error,
+  code: string | null = null,
 ): Promise<void> {
   const failed = await db.one<Row>(
-    `update runs set status = 'failed', error = $2, finished_at = now()
+    `update runs set status = 'failed', error = $2, error_code = $3, finished_at = now()
       where id = $1 and status not in ('completed','failed','cancelled') returning id`,
-    [run.id, error],
+    [run.id, error, code],
   );
   if (failed) await store.append(run.workstream_id, [{ type: "run.failed", payload: { runId: run.id, error: shown } }], "system");
 }
@@ -562,7 +563,9 @@ export class WorkstreamTurnSource implements TurnSource {
       } catch (err) {
         this.leases.delete(run.id);
         const error = err instanceof Error ? err.message : String(err);
-        await failUnleasedRun(this.db, this.store, run, error, `lease failed: ${error}`);
+        // A design-gated run without its design is a named state, not a lease fault.
+        if (err instanceof DesignMissingError) await failUnleasedRun(this.db, this.store, run, error, error, err.code);
+        else await failUnleasedRun(this.db, this.store, run, error, `lease failed: ${error}`);
       } finally {
         this.inFlight.delete(run.id);
       }
@@ -964,6 +967,13 @@ export class WorkstreamTurnSource implements TurnSource {
       };
     });
 
+    // Captured before the design handoff, so a run stopped for a missing
+    // design still records the ticket it was given.
+    await captureRunTaskSnapshot(this.db, {
+      runId: String(run.id),
+      projectTaskId: run.ws_project_task_id ?? null,
+      attachments: attachmentSnapshot,
+    });
     // A ticket with an approved design carries a reference to the one pinned
     // artifact, materialised in the worktree the harness already reads. A
     // broken reference throws here, before a lease exists, so the run fails
@@ -980,11 +990,6 @@ export class WorkstreamTurnSource implements TurnSource {
       },
       { includeBody: Boolean(gitLease) },
     );
-    await captureRunTaskSnapshot(this.db, {
-      runId: String(run.id),
-      projectTaskId: run.ws_project_task_id ?? null,
-      attachments: attachmentSnapshot,
-    });
     // The project's own instructions (toolchains, how to run, test and
     // screenshot it, and its rules) reach every engineering run.
     const playbook = projectPlaybook(projectConfiguration);

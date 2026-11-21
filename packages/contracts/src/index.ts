@@ -2773,6 +2773,11 @@ export interface WorkstreamTaskSnapshot {
   context: RunContextSnapshot | null;
   /** `captured`, `pending` (not leased yet), `missing` (predates capture) or `none`. */
   contextState: RunContextState;
+  /**
+   * Why the run was stopped before it started: the ticket is design-gated and
+   * its design is missing, unpinned or unreadable (`design_missing`). Null otherwise.
+   */
+  designMissing: string | null;
 }
 
 /**

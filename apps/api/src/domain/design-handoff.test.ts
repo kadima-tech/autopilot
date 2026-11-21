@@ -4,7 +4,15 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { Db } from "../db";
-import { buildWorkerKickoffTask, pinnedSpecMarker } from "./design-handoff";
+import {
+  DESIGN_MISSING,
+  DesignMissingError,
+  buildWorkerKickoffTask,
+  designReferenceLine,
+  pinnedSpecMarker,
+  withDesignReference,
+  type DesignMissingKind,
+} from "./design-handoff";
 import { openMemoryDb } from "../db/testing";
 
 async function seed(db: Db): Promise<void> {
@@ -208,4 +216,101 @@ test("a written spec travels with the visual mock of the option the reviewer cho
   );
   assert.equal(mock?.relativePath, relative);
   assert.equal(mock?.body, "<button>Voice</button>");
+});
+
+/** The kick-off refuses with the named missing-design state of `kind`. */
+async function refusesWith(db: Db, taskId: string, kind: DesignMissingKind, message: RegExp): Promise<void> {
+  const worktree = await mkdtemp(path.join(os.tmpdir(), "autopilot-design-handoff-"));
+  try {
+    await assert.rejects(
+      () => buildWorkerKickoffTask(db, taskId, worktree, { objective: "Build it from the ticket text." }),
+      (err: unknown) => {
+        assert.ok(err instanceof DesignMissingError, `expected the missing-design state, got ${String(err)}`);
+        assert.equal(err.code, DESIGN_MISSING);
+        assert.equal(err.kind, kind);
+        assert.match(err.message, /^Missing design: /);
+        assert.match(err.message, message);
+        return true;
+      },
+    );
+    assert.deepEqual(await readdir(worktree), [], "nothing is materialised for a run that does not start");
+  } finally {
+    await rm(worktree, { recursive: true, force: true });
+  }
+}
+
+test("a removed pinned design stops the run with the missing-design state", async (t) => {
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
+  await seed(db);
+  await db.rows(`delete from design_versions where id = 'dver_spec'`);
+  await refusesWith(db, "ptask_feature", "unreadable", /dver_spec.*could not be read/s);
+});
+
+test("a corrupted pinned artifact stops the run with the missing-design state", async (t) => {
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
+  await seed(db);
+  await db.rows(`update design_versions set artifact = $1::jsonb where id = 'dver_spec'`, [
+    JSON.stringify({ kind: "spec", format: "markdown", title: "Checkout review spec", body: "   " }),
+  ]);
+  await refusesWith(db, "ptask_feature", "unreadable", /has no readable body/);
+  await db.rows(`update design_versions set artifact = $1::jsonb where id = 'dver_spec'`, [
+    JSON.stringify({ kind: "spec", format: "image", title: "Checkout review spec", body: "x" }),
+  ]);
+  await refusesWith(db, "ptask_feature", "unreadable", /format is not readable by a worker/);
+});
+
+test("an unpinned design stops a design-gated run instead of starting it from the ticket text", async (t) => {
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
+  await seed(db);
+  // The design ticket exists and its review was approved, but nothing was pinned.
+  await db.rows(
+    `insert into project_tasks (id, project_id, title, objective, status, sort_order, kind, design_for_task_id)
+     values ('ptask_design','proj_1','Design: checkout','Design it.','done',2,'design','ptask_feature')`,
+  );
+  await db.rows(
+    `update project_tasks set design_spec_version_id = null, design_spec_review_id = null where id = 'ptask_feature'`,
+  );
+  await db.rows(`update design_reviews set pinned_spec_version_id = null, project_task_id = 'ptask_design' where id = 'dreview_1'`);
+  await refusesWith(db, "ptask_feature", "unpinned", /gated on design "Design: checkout".*no approved, pinned spec/s);
+
+  // A pinned reference to a review that lost its pin is unpinned too.
+  await db.rows(`update project_tasks set design_spec_review_id = 'dreview_1' where id = 'ptask_feature'`);
+  await refusesWith(db, "ptask_feature", "unpinned", /no approved pinned spec version attached/);
+  await db.rows(`update project_tasks set design_spec_review_id = null where id = 'ptask_feature'`);
+
+  // Skipping the design pass, or cancelling the design ticket, is the explicit way to lift the gate.
+  const worktree = await mkdtemp(path.join(os.tmpdir(), "autopilot-design-handoff-"));
+  t.after(async () => rm(worktree, { recursive: true, force: true }));
+  await db.rows(
+    `update project_tasks set design_skipped_at = now(), design_skipped_by = 'u', design_skip_reason = 'copy only' where id = 'ptask_feature'`,
+  );
+  assert.equal((await buildWorkerKickoffTask(db, "ptask_feature", worktree, { objective: "x" })).design, undefined);
+  await db.rows(`update project_tasks set design_skipped_at = null where id = 'ptask_feature'`);
+  await db.rows(`update project_tasks set status = 'cancelled' where id = 'ptask_design'`);
+  assert.equal((await buildWorkerKickoffTask(db, "ptask_feature", worktree, { objective: "x" })).design, undefined);
+});
+
+test("a ticket marked Needs design with no design at all stops with the missing-design state", async (t) => {
+  const db = await openMemoryDb();
+  t.after(async () => db.close());
+  await seed(db);
+  await db.rows(`update project_tasks set needs_design = true where id = 'ptask_plain'`);
+  await refusesWith(db, "ptask_plain", "missing", /marked Needs design, but no design exists/);
+});
+
+test("a delivered change names the pinned design version the run was supplied", () => {
+  const design = { reviewId: "dreview_1", versionId: "dver_spec", version: 2, title: "Checkout review spec" };
+  const line = designReferenceLine(design);
+  assert.equal(
+    line,
+    'Design: built from pinned design `dver_spec` (version 2 of review `dreview_1`, "Checkout review spec")',
+  );
+  const change = { title: "Checkout", body: "What changed.", draft: false };
+  assert.equal(withDesignReference(change, design).body, `What changed.\n\n${line}`);
+  assert.equal(withDesignReference(change, null), change, "no design, no line");
+  const stale = { ...change, body: "What changed.\nDesign: built from pinned design `dver_old` (version 1)" };
+  assert.equal(withDesignReference(stale, design).body, `What changed.\n\n${line}`, "a stale claim is replaced");
 });

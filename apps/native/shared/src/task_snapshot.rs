@@ -469,6 +469,10 @@ pub struct WorkstreamTaskSnapshot {
     /// `captured`, `pending`, `missing` or `none`, from the server.
     #[serde(deserialize_with = "de::string")]
     pub context_state: String,
+    /// Why the run was stopped before it started: its ticket is design-gated
+    /// and the design was missing, unpinned or unreadable.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub design_missing: Option<String>,
 }
 
 /// What the tab says when there is no ticket to show.
@@ -505,6 +509,8 @@ pub enum ContextAbsent {
     Pending,
     /// The run started before context snapshots were recorded.
     Missing,
+    /// The run was stopped before it started because its design was missing.
+    DesignMissing,
 }
 
 impl ContextAbsent {
@@ -516,6 +522,9 @@ impl ContextAbsent {
             }
             ContextAbsent::Missing => {
                 "No run-context snapshot for this run. It started before run-context snapshots were recorded, so the material it received cannot be shown."
+            }
+            ContextAbsent::DesignMissing => {
+                "The run was stopped before a worker started, so it was given nothing to build from the ticket text alone."
             }
         }
     }
@@ -542,6 +551,9 @@ impl WorkstreamTaskSnapshot {
     pub fn context_shown(&self) -> Result<&RunContextSnapshot, ContextAbsent> {
         if let Some(context) = &self.context {
             return Ok(context);
+        }
+        if self.design_missing.is_some() {
+            return Err(ContextAbsent::DesignMissing);
         }
         match self.context_state.as_str() {
             "pending" => Err(ContextAbsent::Pending),
@@ -865,6 +877,19 @@ mod tests {
         assert_eq!(legacy.context_shown().unwrap_err(), ContextAbsent::Pending);
         let none = read(json!({ "contextState": "none" }));
         assert_eq!(none.context_shown().unwrap_err(), ContextAbsent::NoRun);
+    }
+
+    #[test]
+    fn a_run_stopped_for_its_design_says_so_instead_of_predating_capture() {
+        let stopped = read(json!({
+            "runStatus": "failed", "contextState": "missing",
+            "designMissing": "Missing design: this ticket is marked Needs design, but no design exists for it."
+        }));
+        assert_eq!(stopped.context_shown().unwrap_err(), ContextAbsent::DesignMissing);
+        assert!(stopped.design_missing.as_deref().unwrap().starts_with("Missing design:"));
+        let older = read(json!({ "runStatus": "failed", "contextState": "missing" }));
+        assert_eq!(older.design_missing, None);
+        assert_eq!(older.context_shown().unwrap_err(), ContextAbsent::Missing);
     }
 
     #[test]
