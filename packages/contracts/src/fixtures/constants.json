@@ -1503,6 +1503,10 @@
     "design": [
       "designs"
     ],
+    "canvas": [
+      "canvases",
+      "flows"
+    ],
     "projects": [
       "project list",
       "portfolio"

@@ -2338,7 +2338,7 @@ pub fn idempotency_key() -> String {
 }
 
 /// Percent-encode a path segment. Ids are opaque strings from the API.
-pub(crate) fn encode(segment: &str) -> String {
+pub fn encode(segment: &str) -> String {
     let mut out = String::with_capacity(segment.len());
     for byte in segment.bytes() {
         match byte {

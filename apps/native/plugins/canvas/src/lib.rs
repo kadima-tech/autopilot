@@ -1,0 +1,932 @@
+//! The Canvas view: the project's design canvas, which the user and the
+//! design agent edit with the same operations. Rooms hold the app as it is
+//! and the directions proposed for new features; frames are screens whose
+//! actions link into flows. The view lays them out on an infinite canvas
+//! (`board`), edits the selection in the inspector (`inspector`), and plays
+//! a room's flow, shows a room full screen and compares versions in
+//! overlays (`overlays`). The rules and payloads are in `model`; the
+//! document lives in the plugin's server half (`plugins/canvas`).
+
+mod board;
+mod chrome;
+mod inspector;
+mod model;
+mod overlays;
+mod plugin;
+mod sheet;
+
+pub use plugin::CanvasPlugin;
+
+use autopilot_chat::{chat_view, ApiChatSource, ChatView, WidgetRegistry};
+use autopilot_kit::planning_chat::PlanningBackend;
+use autopilot_kit::screen::{self, Coalesced, ScreenEvent};
+use autopilot_shared::api::{encode as path, ApiClient, ApiResult};
+use autopilot_shared::images::image_source;
+use autopilot_shared::planning::PlanningConversation;
+use autopilot_shared::stream::StreamMessage;
+use autopilot_shared::viewport::{Rect, Viewport, ZoomRange};
+use autopilot_ui::images::{self, Picture};
+use autopilot_ui::markdown::LinkHandler;
+use autopilot_ui::TextInput;
+use gpui::{
+    prelude::*, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
+    Subscription, Window,
+};
+use model::{
+    Canvas, CanvasPage, InspectorTab, Layer, Representation, VersionPage, KEYS_HINT, STALE, ZOOM,
+};
+use serde_json::{json, Value};
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// The intent that opens the Canvas view on a project.
+pub const CANVAS_OPEN: &str = "canvas.open";
+
+/// One undoable edit: the versions on either side of it.
+#[derive(Debug, Clone)]
+struct Step {
+    before: u64,
+    after: u64,
+    title: String,
+}
+
+/// A pointer drag on the canvas.
+#[derive(Debug, Clone)]
+enum Drag {
+    Pan {
+        from: (f64, f64),
+        pan: (f64, f64),
+        moved: bool,
+    },
+    Frame {
+        id: String,
+        from: (f64, f64),
+        origin: (f64, f64),
+        moved: bool,
+    },
+}
+
+/// What is open over the canvas.
+#[derive(Debug, Clone)]
+enum Overlay {
+    /// A room's frames at a readable size.
+    Focus(String),
+    /// Playing a room's flow from one frame; `dead_end` after an unlinked action.
+    Play {
+        room: String,
+        frame: String,
+        dead_end: bool,
+    },
+    /// Two versions side by side.
+    History { before: u64, after: u64 },
+    /// The agent's pending change against the canvas.
+    Compare,
+}
+
+/// The design agent's conversation, open in the Agent tab.
+struct AgentChat {
+    conversation_id: String,
+    chat: Entity<ChatView<ApiChatSource>>,
+}
+
+/// The inspector's fields; each applies on Enter.
+struct Fields {
+    label: Entity<TextInput>,
+    x: Entity<TextInput>,
+    y: Entity<TextInput>,
+    note: Entity<TextInput>,
+    combine: Entity<TextInput>,
+}
+
+pub struct CanvasScreen {
+    client: ApiClient,
+    links: LinkHandler,
+    registry: Rc<WidgetRegistry>,
+    focus: FocusHandle,
+    project: Option<String>,
+    project_name: String,
+    page: Option<CanvasPage>,
+    reads: Coalesced,
+    error: Option<String>,
+    status: String,
+    busy: bool,
+    selected: Option<String>,
+    /// Frames shift-clicked for combining, in the order picked.
+    picked: Vec<String>,
+    layer: Layer,
+    repr: Representation,
+    tab: InspectorTab,
+    hand: bool,
+    space: bool,
+    viewport: Viewport,
+    /// The canvas's bounds as last painted, for zooming at the pointer and Fit.
+    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Fit once the first document and the first layout are both in.
+    fitted: bool,
+    drag: Option<Drag>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
+    overlay: Option<Overlay>,
+    /// Versions read for the comparison; `None` while one is loading.
+    versions: HashMap<u64, Option<Canvas>>,
+    images: HashMap<String, Picture>,
+    fields: Fields,
+    agent: Option<AgentChat>,
+    starting_agent: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<ScreenEvent> for CanvasScreen {}
+
+impl CanvasScreen {
+    pub fn new(
+        client: ApiClient,
+        links: LinkHandler,
+        registry: Rc<WidgetRegistry>,
+        repr: Representation,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let field = |placeholder: &str, cx: &mut Context<Self>| {
+            let placeholder = placeholder.to_owned();
+            cx.new(|cx| TextInput::new(placeholder, cx))
+        };
+        let fields = Fields {
+            label: field("Label · Enter to apply", cx),
+            x: field("X", cx),
+            y: field("Y", cx),
+            note: field("Add a note", cx),
+            combine: field("New direction's name", cx),
+        };
+        let subscriptions = vec![
+            Self::on_submit(&fields.label, cx, Self::apply_label),
+            Self::on_submit(&fields.x, cx, Self::apply_position),
+            Self::on_submit(&fields.y, cx, Self::apply_position),
+            Self::on_submit(&fields.note, cx, Self::apply_note),
+            Self::on_submit(&fields.combine, cx, Self::combine_picked),
+        ];
+        Self {
+            client,
+            links,
+            registry,
+            focus: cx.focus_handle(),
+            project: None,
+            project_name: String::new(),
+            page: None,
+            reads: Coalesced::default(),
+            error: None,
+            status: "All rooms visible".to_owned(),
+            busy: false,
+            selected: None,
+            picked: Vec::new(),
+            layer: Layer::Heading,
+            repr,
+            tab: InspectorTab::Inspect,
+            hand: false,
+            space: false,
+            viewport: Viewport::default(),
+            bounds: Rc::default(),
+            fitted: false,
+            drag: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            overlay: None,
+            versions: HashMap::new(),
+            images: HashMap::new(),
+            fields,
+            agent: None,
+            starting_agent: false,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn on_submit(
+        input: &Entity<TextInput>,
+        cx: &mut Context<Self>,
+        apply: fn(&mut Self, &mut Context<Self>),
+    ) -> Subscription {
+        cx.subscribe(
+            input,
+            move |this, _, _: &autopilot_ui::text_input::InputEvent, cx| apply(this, cx),
+        )
+    }
+
+    pub fn repr(&self) -> Representation {
+        self.repr
+    }
+
+    fn canvas(&self) -> Option<&Canvas> {
+        self.page.as_ref().map(|page| &page.canvas)
+    }
+
+    fn selected_frame(&self) -> Option<&model::Frame> {
+        self.canvas()?.frame(self.selected.as_deref()?)
+    }
+
+    /* Loading -------------------------------------------------------------- */
+
+    pub fn set_project(&mut self, project: Option<String>, name: String, cx: &mut Context<Self>) {
+        self.project_name = name;
+        if self.project == project {
+            return;
+        }
+        self.project = project;
+        self.page = None;
+        self.selected = None;
+        self.picked.clear();
+        self.undo.clear();
+        self.redo.clear();
+        self.overlay = None;
+        self.versions.clear();
+        self.agent = None;
+        self.fitted = false;
+        self.error = None;
+        self.load(cx);
+    }
+
+    pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
+        if let Some(agent) = &self.agent {
+            let source = agent.chat.read(cx).source().clone();
+            source.update(cx, |source, cx| source.on_stream(message, cx));
+        }
+        if matches!(message, StreamMessage::Other(kind) if kind == "canvas") {
+            self.load(cx);
+        }
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        if !self.reads.start() {
+            return;
+        }
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.get_json::<CanvasPage>(&format!("/api/canvas/{}", path(&project))),
+            move |this, result, cx| {
+                match result {
+                    Ok(page) => this.show(page, cx),
+                    Err(error) => this.error = Some(error.panel_message("canvas")),
+                }
+                if this.reads.finish() {
+                    this.load(cx);
+                }
+            },
+        );
+    }
+
+    fn show(&mut self, page: CanvasPage, cx: &mut Context<Self>) {
+        // Mid-drag, the dragged frame keeps where the pointer has it.
+        let dragged = match &self.drag {
+            Some(Drag::Frame { id, .. }) => self
+                .selected_frame()
+                .filter(|frame| frame.id == *id)
+                .map(|frame| (frame.id.clone(), frame.x, frame.y)),
+            _ => None,
+        };
+        let conversation = page.links.conversation_id.clone();
+        self.page = Some(page);
+        if let (Some((id, x, y)), Some(page)) = (dragged, self.page.as_mut()) {
+            if let Some(frame) = page.canvas.frames.iter_mut().find(|frame| frame.id == id) {
+                (frame.x, frame.y) = (x, y);
+            }
+        }
+        if self.selected_frame().is_none() {
+            self.selected = None;
+        }
+        let ids: Vec<String> = self
+            .canvas()
+            .map(|c| c.frames.iter().map(|f| f.id.clone()).collect())
+            .unwrap_or_default();
+        self.picked.retain(|id| ids.contains(id));
+        self.error = None;
+        self.sync_fields(cx);
+        self.load_images(cx);
+        if let Some(id) = conversation {
+            self.open_agent(id, cx);
+        }
+    }
+
+    /// Image frames' pictures, read once per source.
+    fn load_images(&mut self, cx: &mut Context<Self>) {
+        let wanted: Vec<String> = self
+            .canvas()
+            .map(|canvas| {
+                canvas
+                    .frames
+                    .iter()
+                    .filter(|frame| frame.kind == "image" && !frame.image.is_empty())
+                    .map(|frame| frame.image.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for url in wanted {
+            if self.images.contains_key(&url) {
+                continue;
+            }
+            let Some(source) = image_source(&url) else {
+                self.images.insert(
+                    url,
+                    Picture::Failed("The image link is not supported.".into()),
+                );
+                continue;
+            };
+            self.images.insert(url.clone(), Picture::Loading);
+            screen::fetch(
+                &self.client,
+                cx,
+                move |client| client.image_bytes(&source),
+                move |this, result, _| {
+                    let picture = match result {
+                        Ok(bytes) => images::decode(bytes),
+                        Err(error) => Picture::Failed(error.message().into()),
+                    };
+                    this.images.insert(url, picture);
+                },
+            );
+        }
+    }
+
+    /// The inspector's fields show the selection.
+    fn sync_fields(&mut self, cx: &mut Context<Self>) {
+        let (label, x, y, note) = match self.selected_frame() {
+            Some(frame) => (
+                frame.text(self.layer).to_owned(),
+                format!("{}", frame.x.round()),
+                format!("{}", frame.y.round()),
+                frame.note.clone(),
+            ),
+            None => Default::default(),
+        };
+        let set = |input: &Entity<TextInput>, text: String, cx: &mut Context<Self>| {
+            input.update(cx, |input, cx| {
+                if input.text() != text {
+                    input.set_text(text, cx);
+                }
+            });
+        };
+        set(&self.fields.label, label, cx);
+        set(&self.fields.x, x, cx);
+        set(&self.fields.y, y, cx);
+        set(&self.fields.note, note, cx);
+    }
+
+    /* Writes ----------------------------------------------------------------- */
+
+    /// Send one batch of operations as the user's edit; it becomes undoable.
+    fn edit(&mut self, ops: Vec<Value>, title: Option<String>, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let before = self.canvas().map_or(0, |canvas| canvas.revision);
+        let body = model::ops_body(ops, title.as_deref());
+        self.write(
+            move |client| {
+                client.send_json("POST", &format!("/api/canvas/{}/ops", path(&project)), body)
+            },
+            move |this, canvas, _| {
+                let label = title.unwrap_or_else(|| "Edited the canvas".to_owned());
+                this.undo.push(Step {
+                    before,
+                    after: canvas.revision,
+                    title: label.clone(),
+                });
+                this.redo.clear();
+                this.status = label;
+            },
+            cx,
+        );
+    }
+
+    /// One write at a time. The answer's canvas replaces the shown one at
+    /// once; the stream hint that follows re-reads the rest of the page.
+    fn write(
+        &mut self,
+        request: impl FnOnce(ApiClient) -> ApiResult<Value> + Send + 'static,
+        done: impl FnOnce(&mut Self, &Canvas, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        screen::fetch(&self.client, cx, request, move |this, result, cx| {
+            this.busy = false;
+            match result.map(|value| serde_json::from_value::<Canvas>(value["canvas"].clone())) {
+                Ok(Ok(canvas)) => {
+                    this.error = None;
+                    done(this, &canvas, cx);
+                    if let Some(page) = this.page.as_mut() {
+                        let stamps: HashMap<String, String> = page
+                            .canvas
+                            .rooms
+                            .iter()
+                            .map(|room| (room.id.clone(), room.stamp.clone()))
+                            .collect();
+                        page.canvas = canvas;
+                        for room in page.canvas.rooms.iter_mut() {
+                            room.stamp = stamps.get(&room.id).cloned().unwrap_or_default();
+                        }
+                    }
+                    this.sync_fields(cx);
+                }
+                Ok(Err(error)) => this.error = Some(error.to_string()),
+                Err(error) => {
+                    let message = error.message();
+                    this.error = Some(if message.contains("Refresh the proposal") {
+                        STALE.to_owned()
+                    } else {
+                        message
+                    });
+                }
+            }
+            this.load(cx);
+        });
+    }
+
+    fn restore(
+        &mut self,
+        revision: u64,
+        title: String,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, u64) + 'static,
+    ) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let body = json!({ "revision": revision, "title": title });
+        self.write(
+            move |client| {
+                client.send_json(
+                    "POST",
+                    &format!("/api/canvas/{}/restore", path(&project)),
+                    body,
+                )
+            },
+            move |this, canvas, _| {
+                this.status = title;
+                then(this, canvas.revision);
+            },
+            cx,
+        );
+    }
+
+    fn undo(&mut self, cx: &mut Context<Self>) {
+        let Some(step) = self.undo.pop() else {
+            return;
+        };
+        let title = format!("Undid: {}", step.title);
+        self.restore(step.before, title, cx, move |this, _| this.redo.push(step));
+    }
+
+    fn redo(&mut self, cx: &mut Context<Self>) {
+        let Some(step) = self.redo.pop() else {
+            return;
+        };
+        let title = format!("Redid: {}", step.title);
+        self.restore(step.after, title, cx, move |this, _| this.undo.push(step));
+    }
+
+    /// Apply, refresh or dismiss the agent's pending change.
+    fn decide(&mut self, decision: &'static str, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        self.write(
+            move |client| {
+                client.send_json(
+                    "POST",
+                    &format!("/api/canvas/{}/pending/{decision}", path(&project)),
+                    json!({}),
+                )
+            },
+            move |this, _, _| {
+                this.status = match decision {
+                    "accept" => "Applied the agent's change".to_owned(),
+                    "refresh" => "Review refreshed. Compare before applying.".to_owned(),
+                    _ => "Agent proposal dismissed".to_owned(),
+                };
+                if decision == "refresh" {
+                    this.overlay = Some(Overlay::Compare);
+                } else if matches!(this.overlay, Some(Overlay::Compare)) {
+                    this.overlay = None;
+                }
+            },
+            cx,
+        );
+    }
+
+    /* Edits from the inspector and the toolbar ----------------------------------- */
+
+    fn apply_label(&mut self, cx: &mut Context<Self>) {
+        let text = self.fields.label.read(cx).text().trim().to_owned();
+        let Some(frame) = self.selected_frame() else {
+            return;
+        };
+        if text.is_empty() || frame.text(self.layer) == text {
+            return;
+        }
+        let ops = vec![model::set_text(&frame.id, self.layer, &text)];
+        let title = format!(
+            "Edited {} on {}",
+            self.layer.label().to_lowercase(),
+            frame.name
+        );
+        self.edit(ops, Some(title), cx);
+    }
+
+    fn apply_position(&mut self, cx: &mut Context<Self>) {
+        let parse = |input: &Entity<TextInput>, cx: &Context<Self>| {
+            input.read(cx).text().trim().parse::<f64>().ok()
+        };
+        let (Some(x), Some(y)) = (parse(&self.fields.x, cx), parse(&self.fields.y, cx)) else {
+            self.error = Some("X and Y are numbers.".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(frame) = self.selected_frame() else {
+            return;
+        };
+        let ops = vec![model::move_to(&frame.id, x, y)];
+        let title = format!("Moved {}", frame.name);
+        self.edit(ops, Some(title), cx);
+    }
+
+    fn apply_note(&mut self, cx: &mut Context<Self>) {
+        let note = self.fields.note.read(cx).text().trim().to_owned();
+        let Some(frame) = self.selected_frame() else {
+            return;
+        };
+        if frame.note == note {
+            return;
+        }
+        let ops = vec![model::set_note(&frame.id, &note)];
+        let title = if note.is_empty() {
+            "Removed annotation"
+        } else {
+            "Updated annotation"
+        };
+        self.edit(ops, Some(title.to_owned()), cx);
+    }
+
+    fn link_selected(&mut self, to: Option<String>, cx: &mut Context<Self>) {
+        let Some(frame) = self.selected_frame() else {
+            return;
+        };
+        let ops = vec![model::link(&frame.id, to.as_deref())];
+        self.edit(ops, Some("Updated action destination".to_owned()), cx);
+    }
+
+    fn set_style(&mut self, local: bool, cx: &mut Context<Self>) {
+        let Some(frame) = self.selected_frame() else {
+            return;
+        };
+        let ops = vec![model::set_style(&frame.id, local)];
+        let title = format!("Updated pattern on {}", frame.name);
+        self.edit(ops, Some(title), cx);
+    }
+
+    /// ＋ Frame: after the selection's room's last frame, else into the first
+    /// room, else into a new room.
+    fn add_frame(&mut self, cx: &mut Context<Self>) {
+        let room = self
+            .selected_frame()
+            .map(|frame| frame.room.clone())
+            .or_else(|| self.canvas()?.rooms.first().map(|room| room.id.clone()));
+        let (ops, title) = match room {
+            Some(room) => {
+                let name = self
+                    .canvas()
+                    .and_then(|c| c.room(&room))
+                    .map(|r| r.title.clone())
+                    .unwrap_or_default();
+                (
+                    vec![model::add_frame(&room)],
+                    format!("Added frame to {name}"),
+                )
+            }
+            None => {
+                let id = format!("room_{}", unique());
+                let mut room = model::add_room("Untitled flow");
+                room["id"] = json!(id);
+                (vec![room, model::add_frame(&id)], "Added a room".to_owned())
+            }
+        };
+        self.tab = InspectorTab::Inspect;
+        self.fitted = false;
+        self.edit(ops, Some(title), cx);
+    }
+
+    fn remove_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(frame) = self.selected_frame() else {
+            return;
+        };
+        let ops = vec![model::remove_frame(&frame.id)];
+        let title = format!("Removed {}", frame.name);
+        self.selected = None;
+        self.edit(ops, Some(title), cx);
+    }
+
+    fn make_current(&mut self, room: String, cx: &mut Context<Self>) {
+        let title = self.room_title(&room);
+        self.overlay = None;
+        self.edit(
+            vec![model::make_current(&room)],
+            Some(format!("Made {title} current")),
+            cx,
+        );
+    }
+
+    fn merge_room(&mut self, room: String, cx: &mut Context<Self>) {
+        let title = self.room_title(&room);
+        self.overlay = None;
+        self.fitted = false;
+        self.edit(
+            vec![model::merge(&room)],
+            Some(format!("Added {title} to the app")),
+            cx,
+        );
+    }
+
+    fn combine_picked(&mut self, cx: &mut Context<Self>) {
+        let name = self.fields.combine.read(cx).text().trim().to_owned();
+        if self.picked.is_empty() {
+            return;
+        }
+        let name = if name.is_empty() {
+            "Combined direction".to_owned()
+        } else {
+            name
+        };
+        let ops = vec![model::combine(&self.picked, &name)];
+        self.picked.clear();
+        self.fields.combine.update(cx, |input, cx| input.clear(cx));
+        self.fitted = false;
+        self.edit(ops, Some(format!("Combined frames into {name}")), cx);
+    }
+
+    fn room_title(&self, room: &str) -> String {
+        self.canvas()
+            .and_then(|canvas| canvas.room(room))
+            .map(|room| format!("{} · {}", room.stamp, room.title))
+            .unwrap_or_default()
+    }
+
+    /* Selection --------------------------------------------------------------- */
+
+    fn select(&mut self, id: String, layer: Option<Layer>, extend: bool, cx: &mut Context<Self>) {
+        if extend {
+            if let Some(ix) = self.picked.iter().position(|picked| *picked == id) {
+                self.picked.remove(ix);
+            } else {
+                self.picked.push(id.clone());
+            }
+            self.status = format!(
+                "{} frame{} picked to combine",
+                self.picked.len(),
+                if self.picked.len() == 1 { "" } else { "s" }
+            );
+            cx.notify();
+            return;
+        }
+        self.selected = Some(id);
+        if let Some(layer) = layer {
+            self.layer = layer;
+        }
+        self.tab = InspectorTab::Inspect;
+        if let (Some(canvas), Some(frame)) = (self.canvas(), self.selected_frame()) {
+            self.status = model::selected_status(canvas, frame);
+        }
+        self.sync_fields(cx);
+        cx.notify();
+    }
+
+    /// Select a frame and bring it to the middle of the canvas.
+    fn locate(&mut self, id: String, cx: &mut Context<Self>) {
+        self.overlay = None;
+        if let Some(frame) = self.canvas().and_then(|canvas| canvas.frame(&id)) {
+            let (w, h) = self.view_size();
+            self.viewport = self.viewport.centred_on(
+                frame.x + model::FRAME_W / 2.,
+                frame.y + model::FRAME_H / 2.,
+                w,
+                h,
+            );
+        }
+        self.select(id, None, false, cx);
+    }
+
+    fn set_layer(&mut self, layer: Layer, window: &mut Window, cx: &mut Context<Self>) {
+        self.layer = layer;
+        self.sync_fields(cx);
+        self.fields.label.read(cx).focus_handle(cx).focus(window);
+        cx.notify();
+    }
+
+    fn set_tab(&mut self, tab: InspectorTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab = tab;
+        if tab == InspectorTab::Agent {
+            self.ensure_agent(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn set_repr(&mut self, repr: Representation, cx: &mut Context<Self>) {
+        self.repr = repr;
+        self.status = match repr {
+            Representation::Design => "Design view · Same screens and links",
+            Representation::Wireframe => "Wireframe view · Same screens and links",
+        }
+        .to_owned();
+        cx.emit(ScreenEvent::Changed);
+        cx.notify();
+    }
+
+    /* Viewport ---------------------------------------------------------------- */
+
+    fn view_size(&self) -> (f64, f64) {
+        self.bounds
+            .get()
+            .map(|bounds| {
+                (
+                    f32::from(bounds.size.width) as f64,
+                    f32::from(bounds.size.height) as f64,
+                )
+            })
+            .unwrap_or((900., 600.))
+    }
+
+    fn fit(&mut self, cx: &mut Context<Self>) {
+        let (w, h) = self.view_size();
+        let content = self
+            .canvas()
+            .and_then(Canvas::bounds)
+            .unwrap_or(Rect::new(0., 0., w, h));
+        self.viewport = Viewport::fit(content, w, h - 30., 18., ZoomRange { max: 1.28, ..ZOOM });
+        self.viewport.pan.1 -= 4.;
+        cx.notify();
+    }
+
+    fn zoom_by(&mut self, factor: f64, anchor: Option<(f64, f64)>, cx: &mut Context<Self>) {
+        let (w, h) = self.view_size();
+        let anchor = anchor.unwrap_or((w / 2., h / 2.));
+        self.viewport
+            .zoom_at(self.viewport.zoom * factor, anchor, ZOOM);
+        cx.notify();
+    }
+
+    /* The design agent ------------------------------------------------------ */
+
+    /// Open the canvas's agent conversation, starting it the first time.
+    fn ensure_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(agent) = &self.agent {
+            agent.chat.read(cx).focus_composer(window, cx);
+            return;
+        }
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        if self.starting_agent {
+            return;
+        }
+        self.starting_agent = true;
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| {
+                client.send_json(
+                    "POST",
+                    &format!("/api/canvas/{}/agent", path(&project)),
+                    json!({}),
+                )
+            },
+            |this, result, cx| {
+                this.starting_agent = false;
+                match result {
+                    Ok(value) => {
+                        if let Some(id) = value["conversationId"].as_str() {
+                            this.open_agent(id.to_owned(), cx);
+                        }
+                    }
+                    Err(error) => this.error = Some(error.message()),
+                }
+            },
+        );
+    }
+
+    fn open_agent(&mut self, conversation_id: String, cx: &mut Context<Self>) {
+        if self
+            .agent
+            .as_ref()
+            .is_some_and(|agent| agent.conversation_id == conversation_id)
+        {
+            return;
+        }
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let conversation = PlanningConversation {
+            id: conversation_id.clone(),
+            project_id: project,
+            title: "Design canvas".to_owned(),
+            kind: "breakout".to_owned(),
+            ..Default::default()
+        };
+        let backend =
+            Arc::new(PlanningBackend::new(conversation).working("Design agent is working…"));
+        let client = self.client.clone();
+        let source = cx.new(|cx| ApiChatSource::new(client, backend, cx));
+        let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
+        self.agent = Some(AgentChat {
+            conversation_id,
+            chat,
+        });
+        cx.notify();
+    }
+
+    /// The first pass: an engineering run maps the app as it is into the app room.
+    fn discover(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| {
+                client.send_json(
+                    "POST",
+                    &format!("/api/canvas/{}/discover", path(&project)),
+                    json!({}),
+                )
+            },
+            |this, result, cx| {
+                this.busy = false;
+                match result {
+                    Ok(value) => {
+                        this.status =
+                            "Mapping the app: an engineering run is reading the code".to_owned();
+                        if let Some(id) = value["workstreamId"].as_str() {
+                            cx.emit(ScreenEvent::OpenWorkstream(id.to_owned()));
+                        }
+                    }
+                    Err(error) => this.error = Some(error.message()),
+                }
+                this.load(cx);
+            },
+        );
+    }
+
+    fn open_workstream(&mut self, id: String, cx: &mut Context<Self>) {
+        cx.emit(ScreenEvent::OpenWorkstream(id));
+    }
+
+    /// Fetch a version for the history comparison, once.
+    fn load_version(&mut self, revision: u64, cx: &mut Context<Self>) {
+        if self.versions.contains_key(&revision) {
+            return;
+        }
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        self.versions.insert(revision, None);
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| {
+                client.get_json::<VersionPage>(&format!(
+                    "/api/canvas/{}/versions/{revision}",
+                    path(&project)
+                ))
+            },
+            move |this, result, _| match result {
+                Ok(page) => {
+                    this.versions.insert(revision, Some(page.version));
+                }
+                Err(error) => {
+                    this.versions.remove(&revision);
+                    this.error = Some(error.message());
+                }
+            },
+        );
+    }
+
+    fn footer_hint(&self) -> &'static str {
+        KEYS_HINT
+    }
+}
+
+/// A short id for a room made on this computer.
+fn unique() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or_default();
+    format!("{nanos:x}")
+}

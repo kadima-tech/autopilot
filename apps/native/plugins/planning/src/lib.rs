@@ -6,7 +6,6 @@
 //! `/api/chat/{planning|breakout}/:id`; sends, decisions, breakouts and the
 //! autonomy policy use the routes the web's `PlanningWorkspace` uses.
 
-mod backend;
 mod board;
 mod conversations;
 mod header;

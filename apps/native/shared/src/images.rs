@@ -92,6 +92,21 @@ pub enum ImageSource {
     Api(String),
     /// An absolute URL, read without credentials.
     Remote(String),
+    /// A `data:` URI's own bytes (a generated image carried inline).
+    Inline(Vec<u8>),
+}
+
+/// The bytes of a base64 `data:image/…` URI.
+fn data_uri_bytes(url: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let rest = url.strip_prefix("data:image/")?;
+    let (meta, data) = rest.split_once(',')?;
+    if !meta.ends_with(";base64") {
+        return None;
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(data.trim())
+        .ok()
 }
 
 pub fn image_source(url: &str) -> Option<ImageSource> {
@@ -100,6 +115,8 @@ pub fn image_source(url: &str) -> Option<ImageSource> {
         Some(ImageSource::Api(url.to_owned()))
     } else if url.starts_with("https://") || url.starts_with("http://") {
         Some(ImageSource::Remote(url.to_owned()))
+    } else if url.starts_with("data:") {
+        data_uri_bytes(url).map(ImageSource::Inline)
     } else {
         None
     }
@@ -125,12 +142,16 @@ impl ApiClient {
     /// An image's bytes, capped at 32 MB.
     pub fn image_bytes(&self, source: &ImageSource) -> ApiResult<Vec<u8>> {
         use std::io::Read;
+        if let ImageSource::Inline(bytes) = source {
+            return Ok(bytes.clone());
+        }
         let agent = ureq::AgentBuilder::new()
             .timeout(std::time::Duration::from_secs(30))
             .build();
         let request = match source {
             ImageSource::Api(path) => self.request_on(&agent, "GET", path),
             ImageSource::Remote(url) => agent.get(url),
+            ImageSource::Inline(_) => unreachable!("answered above"),
         };
         let response = request.call().map_err(|error| match error {
             ureq::Error::Status(401, _) => ApiError::Unauthorized {
@@ -479,6 +500,16 @@ mod tests {
             image_source(&attachment_path("a")),
             Some(ImageSource::Api("/api/attachments/a".into()))
         );
+    }
+
+    #[test]
+    fn a_base64_data_uri_carries_its_own_bytes() {
+        assert_eq!(
+            image_source("data:image/png;base64,iVBORw0KGgo="),
+            Some(ImageSource::Inline(b"\x89PNG\r\n\x1a\n".to_vec()))
+        );
+        assert_eq!(image_source("data:image/svg+xml,<svg/>"), None, "only base64 is read");
+        assert_eq!(image_source("data:text/html;base64,PGI+"), None);
     }
 
     #[test]

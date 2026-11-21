@@ -107,6 +107,7 @@ export const VOICE_VIEW_SYNONYMS: Record<string, readonly string[]> = {
   engineering: ["work", "workstreams"],
   planning: ["plan", "pm", "project manager"],
   design: ["designs"],
+  canvas: ["canvases", "flows"],
   projects: ["project list", "portfolio"],
 };
 
