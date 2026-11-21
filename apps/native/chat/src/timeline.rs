@@ -81,7 +81,9 @@ fn status_line(line: &StatusLine) -> gpui::Div {
                     )
                 }),
         )
-        .child(small(div()).pl(px(21.)).child(line.detail.clone()))
+        .when(!line.detail.is_empty(), |el| {
+            el.child(small(div()).pl(px(21.)).child(line.detail.clone()))
+        })
 }
 
 /// A transcript with nothing in it: the status line says whether it is

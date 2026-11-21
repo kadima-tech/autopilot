@@ -40,8 +40,6 @@ impl TurnPhase {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnStatus {
     pub phase: TurnPhase,
-    /// The most recent meaningful activity of the turn, if any.
-    pub recent: Option<String>,
     /// When the turn's first entry was recorded.
     pub started_at: Option<String>,
     /// When the turn's newest entry was recorded, inside a burst included.
@@ -76,15 +74,6 @@ pub fn turn_status(
         .filter(|entry| entry.turn_id.as_deref() == Some(turn.id.as_str()))
         .collect();
     let started_at = own.first().map(|entry| entry.created_at.clone());
-    let recent = own.iter().rev().find_map(|entry| {
-        let activity = entry.activity.as_ref()?;
-        let line = if activity.live || activity.summary.is_empty() {
-            &activity.label
-        } else {
-            &activity.summary
-        };
-        (!line.trim().is_empty()).then(|| line.trim().to_owned())
-    });
     let evidence_at = own
         .iter()
         .flat_map(|entry| {
@@ -101,7 +90,6 @@ pub fn turn_status(
         .unwrap_or_default();
     Some(TurnStatus {
         phase,
-        recent,
         started_at,
         evidence_at,
         retained,
@@ -120,7 +108,7 @@ pub fn transcript_shows_error(entries: &[ChatEntry], error: &str) -> bool {
 }
 
 /// Seconds without new evidence after which a working turn is reported as
-/// observed rather than described.
+/// silent.
 const SILENT_AFTER: i64 = 120;
 
 /// What the line under the transcript reports: a turn's phase, or that the
@@ -144,8 +132,6 @@ pub struct StatusFacts {
     pub started: Option<i64>,
     pub evidence: Option<i64>,
     pub retained: String,
-    /// What the turn is doing: its latest activity, else the surface's line.
-    pub description: Option<String>,
     /// Why a queued turn has not started, when the control plane says.
     pub queue_reason: Option<String>,
 }
@@ -172,18 +158,14 @@ impl StatusFacts {
             started: None,
             evidence: None,
             retained: String::new(),
-            description: None,
             queue_reason: None,
         }
     }
 
-    /// `surface_line` is what the surface says a running turn is doing, used
-    /// until the turn has activity of its own.
     pub fn of(
         status: &TurnStatus,
         refreshing: bool,
         errored: bool,
-        surface_line: Option<&str>,
         queue_reason: Option<&str>,
     ) -> Self {
         let kind = if refreshing {
@@ -199,7 +181,6 @@ impl StatusFacts {
             started: seconds(&status.started_at),
             evidence: seconds(&status.evidence_at),
             retained: status.retained.clone(),
-            description: sentence(status.recent.as_deref()).or_else(|| sentence(surface_line)),
             queue_reason: sentence(queue_reason),
         }
     }
@@ -227,6 +208,9 @@ impl StatusFacts {
         }
     }
 
+    /// Empty while evidence is fresh: the in-flight activity above the line
+    /// already says what the turn is doing and how recently. Only what the
+    /// transcript cannot show is said here: no evidence yet, or a silence.
     fn working_detail(&self, now: i64) -> String {
         let Some(age) = self.evidence.map(|at| (now - at).max(0)) else {
             return "Execution observed · no evidence recorded yet".to_owned();
@@ -234,8 +218,7 @@ impl StatusFacts {
         if age >= SILENT_AFTER {
             return format!("Execution observed · last evidence {age}s ago · no newer description");
         }
-        let description = self.description.as_deref().unwrap_or("Execution observed");
-        format!("{description} · last evidence {age}s ago")
+        String::new()
     }
 
     fn turn_line(&self, phase: TurnPhase, now: i64) -> (String, String) {
@@ -402,7 +385,6 @@ mod tests {
         let entries = [entry("2026-01-01T00:00:00Z", "Ran tests", true)];
         let status = turn_status(&turn("running"), &entries, false).unwrap();
         assert_eq!(status.phase, TurnPhase::Working);
-        assert_eq!(status.recent.as_deref(), Some("Ran tests"));
         assert_eq!(status.started_at.as_deref(), Some("2026-01-01T00:00:00Z"));
         assert_eq!(status.evidence_at.as_deref(), Some("2026-01-01T00:00:00Z"));
         assert_eq!(status.retained, "");
@@ -417,7 +399,7 @@ mod tests {
         let status = turn_status(&turn("failed"), &entries, false).unwrap();
         assert!(!status.phase.is_live());
         assert_eq!(status.retained, "1m 5s");
-        assert!(!StatusFacts::of(&status, false, false, None, None).ticks());
+        assert!(!StatusFacts::of(&status, false, false, None).ticks());
     }
 
     #[test]
@@ -437,7 +419,6 @@ mod tests {
         let mut other = entry("2026-01-01T00:00:00Z", "old", false);
         other.turn_id = Some("t0".into());
         let status = turn_status(&turn("running"), &[other], false).unwrap();
-        assert_eq!(status.recent, None);
         assert_eq!(status.started_at, None);
         assert_eq!(status.evidence_at, None);
     }
@@ -450,7 +431,6 @@ mod tests {
             started: Some(START),
             evidence: Some(START + 72),
             retained: "1m 24s".into(),
-            description: Some("Inspected activity rendering".into()),
             queue_reason: None,
         }
     }
@@ -469,11 +449,7 @@ mod tests {
         };
         assert_eq!(
             line(Turn(TurnPhase::Working), now),
-            text(
-                "Working",
-                "1m 24s elapsed",
-                "Inspected activity rendering · last evidence 12s ago"
-            )
+            text("Working", "1m 24s elapsed", "")
         );
         assert_eq!(
             line(Turn(TurnPhase::Queued), now),
@@ -559,22 +535,14 @@ mod tests {
     }
 
     #[test]
-    fn last_evidence_ages_with_the_clock_and_goes_silent() {
+    fn a_working_turn_repeats_nothing_the_activity_shows_until_it_goes_silent() {
         let working = facts(StatusKind::Turn(TurnPhase::Working));
-        assert_eq!(
-            working.line(START + 72 + 119).detail,
-            "Inspected activity rendering · last evidence 119s ago"
-        );
+        assert_eq!(working.line(START + 72 + 119).detail, "");
         assert_eq!(
             working.line(START + 72 + 132).detail,
             "Execution observed · last evidence 132s ago · no newer description"
         );
         let mut bare = working.clone();
-        bare.description = None;
-        assert_eq!(
-            bare.line(START + 84).detail,
-            "Execution observed · last evidence 12s ago"
-        );
         bare.evidence = None;
         assert_eq!(
             bare.line(START + 84).detail,
@@ -588,7 +556,7 @@ mod tests {
         let entries = [entry("2026-01-01T00:00:00Z", "", true)];
         let status = turn_status(&turn("running"), &entries, false).unwrap();
         let kind =
-            |refreshing, errored| StatusFacts::of(&status, refreshing, errored, None, None).kind;
+            |refreshing, errored| StatusFacts::of(&status, refreshing, errored, None).kind;
         assert_eq!(kind(false, false), StatusKind::Turn(TurnPhase::Working));
         assert_eq!(
             kind(false, true),
@@ -597,20 +565,10 @@ mod tests {
         assert_eq!(kind(true, true), StatusKind::Restoring);
         let done = turn_status(&turn("completed"), &entries, false).unwrap();
         assert_eq!(
-            StatusFacts::of(&done, false, true, None, None).kind,
+            StatusFacts::of(&done, false, true, None).kind,
             StatusKind::Turn(TurnPhase::Completed)
         );
-        let facts = StatusFacts::of(
-            &status,
-            false,
-            false,
-            Some("Project manager is working…"),
-            Some("Waiting for runtime capacity…"),
-        );
-        assert_eq!(
-            facts.description.as_deref(),
-            Some("Project manager is working")
-        );
+        let facts = StatusFacts::of(&status, false, false, Some("Waiting for runtime capacity…"));
         assert_eq!(facts.started, Some(START));
         let mut queued = facts.clone();
         queued.kind = StatusKind::Turn(TurnPhase::Queued);
