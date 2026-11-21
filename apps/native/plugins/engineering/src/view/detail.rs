@@ -870,7 +870,21 @@ impl EngineeringScreen {
                     ContextAbsent::Missing => Banner::warning(absent.message()),
                     _ => Banner::neutral(absent.message()),
                 };
-                body.child(banner).child(self.render_ticket(snapshot, true, ticket, &project_id, cx))
+                // Billing is decided when the run is created, before its
+                // context is captured: every run states how it pays.
+                let billing = (absent != ContextAbsent::NoRun)
+                    .then_some(ws.latest_run.as_ref())
+                    .flatten()
+                    .map(|run| {
+                        billing_fact(
+                            run.billing
+                                .as_ref()
+                                .map(|b| (b.label.as_str(), b.mode.as_str(), b.source.as_str())),
+                        )
+                    });
+                body.child(banner)
+                    .children(billing)
+                    .child(self.render_ticket(snapshot, true, ticket, &project_id, cx))
             }
         };
 
@@ -1563,19 +1577,12 @@ impl EngineeringScreen {
             hint("Presence, scope and revocation only. No credential value is ever stored or shown.")
                 .into_any_element(),
         ];
-        if let Some(billing) = &credentials.billing {
-            out.push(fact(
-                "Billing",
-                div()
-                    .child(format!("{} · {} ({})", billing.label, billing.mode, billing.source))
-                    .into_any_element(),
-            ));
-        } else {
-            out.push(fact(
-                "Billing",
-                div().child("No billing mode was recorded.").into_any_element(),
-            ));
-        }
+        out.push(billing_fact(
+            credentials
+                .billing
+                .as_ref()
+                .map(|b| (b.label.as_str(), b.mode.as_str(), b.source.as_str())),
+        ));
         out.push(match &credentials.harness {
             Some(harness) if harness.present => fact(
                 "Harness credential",
@@ -2080,6 +2087,15 @@ impl EngineeringScreen {
 }
 
 /// One label/value fact row in the shipped detail layout.
+/// How a run pays: its label, mode and where the decision came from.
+fn billing_fact(billing: Option<(&str, &str, &str)>) -> AnyElement {
+    let value = match billing {
+        Some((label, mode, source)) => format!("{label} · {mode} ({source})"),
+        None => "No billing mode was recorded.".to_owned(),
+    };
+    fact("Billing", div().child(value).into_any_element())
+}
+
 fn fact(label: impl Into<SharedString>, value: impl IntoElement) -> AnyElement {
     let base = theme().base;
     div()

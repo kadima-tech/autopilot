@@ -330,11 +330,6 @@ pub trait View {
         None
     }
 
-    /// Short labels for the top bar, such as how the current run is billed.
-    fn tags(&self, _cx: &App) -> Vec<String> {
-        Vec::new()
-    }
-
     /// What the view has on show, for a bug report.
     fn shown(&self, _cx: &App) -> Option<Shown> {
         None
