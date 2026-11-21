@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 1,
+  "id": "autopilot.canvas",
+  "name": "Design canvas",
+  "version": "1.0.0",
+  "description": "A canvas the user and the design agent edit together: the app as it is, and proposed directions for new features.",
+  "source": {
+    "kind": "builtin"
+  },
+  "permissions": [],
+  "server": {
+    "entry": "server.ts",
+    "api": 1
+  },
+  "contributes": [
+    {
+      "id": "view",
+      "kind": "view",
+      "title": "Canvas",
+      "handles": ["canvas.open"]
+    }
+  ]
+}

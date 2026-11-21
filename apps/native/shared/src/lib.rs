@@ -97,6 +97,7 @@ pub mod vault_store;
 pub mod vendor_login;
 pub mod verify;
 pub mod view_state;
+pub mod viewport;
 pub mod visual_evidence;
 pub mod voice;
 pub mod window_capture;

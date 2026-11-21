@@ -9,6 +9,7 @@
 use super::RoutingPanel;
 use autopilot_shared::present::plural;
 use autopilot_shared::routing::{Node, NodeKind, Policy};
+use autopilot_shared::viewport::{Viewport, ZoomRange};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{hint_text, Button, Select};
 use gpui::{
@@ -20,6 +21,7 @@ const VIEW_W: f32 = 940.;
 const VIEW_H: f32 = 520.;
 const NODE_W: f64 = 210.;
 const NODE_H: f64 = 132.;
+const ZOOM: ZoomRange = ZoomRange { min: 0.4, max: 1.6 };
 
 #[derive(Debug, Clone)]
 struct NodeDrag {
@@ -109,7 +111,7 @@ fn summary(node: &Node, kind: Option<&NodeKind>) -> String {
 
 impl RoutingPanel {
     fn pan_by(&mut self, dx: f64, dy: f64, cx: &mut Context<Self>) {
-        self.pan = (self.pan.0 + dx, self.pan.1 + dy);
+        self.viewport.pan_by(dx, dy);
         cx.notify();
     }
 
@@ -119,13 +121,16 @@ impl RoutingPanel {
         };
         let zoom = policy.fit_zoom(VIEW_W as f64 - 60.0, VIEW_H as f64 - 60.0);
         let (min_x, min_y, _, _) = policy.bounds();
-        self.zoom = zoom;
-        self.pan = (30.0 - min_x * zoom, 30.0 - min_y * zoom);
+        self.viewport = Viewport {
+            zoom,
+            pan: (30.0 - min_x * zoom, 30.0 - min_y * zoom),
+        };
         cx.notify();
     }
 
     fn zoom_to(&mut self, zoom: f64, cx: &mut Context<Self>) {
-        self.zoom = zoom.clamp(0.4, 1.6);
+        let centre = (VIEW_W as f64 / 2.0, VIEW_H as f64 / 2.0);
+        self.viewport.zoom_at(zoom, centre, ZOOM);
         cx.notify();
     }
 
@@ -171,8 +176,8 @@ impl RoutingPanel {
             return div().into_any_element();
         };
         let kinds = self.kinds.clone();
-        let zoom = self.zoom;
-        let pan = self.pan;
+        let view = self.viewport;
+        let zoom = view.zoom;
         let selected = self.selected_node.clone();
         let edges = Self::edge_geometry(&policy, &kinds);
         let edge_targets: Vec<String> = policy
@@ -211,14 +216,14 @@ impl RoutingPanel {
                 .child(div().w(px(170.)).child(kind_select))
                 .child(Button::new("routing-zoom-out", "−").on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
-                        let zoom = this.zoom - 0.1;
+                        let zoom = this.viewport.zoom - 0.1;
                         this.zoom_to(zoom, cx)
                     },
                 )))
                 .child(hint_text(format!("{}%", (zoom * 100.0).round() as i32)))
                 .child(Button::new("routing-zoom-in", "+").on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
-                        let zoom = this.zoom + 0.1;
+                        let zoom = this.viewport.zoom + 0.1;
                         this.zoom_to(zoom, cx)
                     },
                 )))
@@ -249,15 +254,13 @@ impl RoutingPanel {
         let canvas_edges = gpui::canvas(
             |_, _, _| (),
             move |bounds, _, window, _| {
+                let at = |x: f64, y: f64| {
+                    let (sx, sy) = view.to_screen(x, y);
+                    point(bounds.left() + px(sx as f32), bounds.top() + px(sy as f32))
+                };
                 for (x1, y1, x2, y2, _) in &paint_edges {
-                    let start = point(
-                        bounds.left() + px((*x1 * zoom + pan.0) as f32),
-                        bounds.top() + px((*y1 * zoom + pan.1) as f32),
-                    );
-                    let end = point(
-                        bounds.left() + px((*x2 * zoom + pan.0) as f32),
-                        bounds.top() + px((*y2 * zoom + pan.1) as f32),
-                    );
+                    let start = at(*x1, *y1);
+                    let end = at(*x2, *y2);
                     let mid = point(
                         px((f32::from(start.x) + f32::from(end.x)) / 2.0),
                         px((f32::from(start.y) + f32::from(end.y)) / 2.0),
@@ -287,15 +290,11 @@ impl RoutingPanel {
             .on_drag_move::<NodeDrag>(cx.listener(
                 |this, event: &DragMoveEvent<NodeDrag>, _, cx| {
                     let drag = event.drag(cx);
-                    let zoom = this.zoom.max(0.4);
                     let local_x = f32::from(event.event.position.x - event.bounds.left()) as f64;
                     let local_y = f32::from(event.event.position.y - event.bounds.top()) as f64;
+                    let (x, y) = this.viewport.to_world(local_x, local_y);
                     if let Some(policy) = this.draft.as_mut() {
-                        policy.set_position(
-                            &drag.node_id,
-                            local_x / zoom - drag.offset_x,
-                            local_y / zoom - drag.offset_y,
-                        );
+                        policy.set_position(&drag.node_id, x - drag.offset_x, y - drag.offset_y);
                     }
                     this.reset_reports();
                     cx.notify();
@@ -337,8 +336,7 @@ impl RoutingPanel {
         for node in &policy.nodes {
             let kind = kinds.iter().find(|kind| kind.id == node.kind);
             let is_selected = selected.as_deref() == Some(node.id.as_str());
-            let left = node.position.x * zoom + pan.0;
-            let top = node.position.y * zoom + pan.1;
+            let (left, top) = view.to_screen(node.position.x, node.position.y);
             let width = NODE_W * zoom;
             let height = node_height(node) * zoom;
             let label = node.label.clone();
@@ -469,8 +467,8 @@ impl RoutingPanel {
             viewport = viewport.child(
                 div()
                     .absolute()
-                    .left(px((mid_x * zoom + pan.0) as f32))
-                    .top(px((mid_y * zoom + pan.1) as f32))
+                    .left(px(view.to_screen(mid_x, mid_y).0 as f32))
+                    .top(px(view.to_screen(mid_x, mid_y).1 as f32))
                     .px(px(3.))
                     .rounded(px(3.))
                     .bg(color(base.panel))

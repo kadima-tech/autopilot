@@ -1,0 +1,183 @@
+import type { PluginStorage } from "@autopilot/plugin-api";
+import {
+  agentAppliesDirectly,
+  applyOps,
+  CanvasError,
+  CanvasOps,
+  describeOps,
+  HISTORY_LIMIT,
+  readCanvas,
+  versionOf,
+  type Author,
+  type CanvasDoc,
+  type CanvasOp,
+  type CanvasVersion,
+} from "./canvas";
+
+const DOCS = "canvas";
+const HISTORY = "history";
+const LINKS = "links";
+
+/** What a version list entry carries; the frames are read one version at a time. */
+export interface VersionSummary {
+  revision: number;
+  title: string;
+  author: Author;
+  at: string;
+}
+
+/** The agent conversation and the discovery workstream a project's canvas has started. */
+export interface CanvasLinks {
+  conversationId: string | null;
+  discoveryWorkstreamId: string | null;
+}
+
+export type ApplyOutcome = { canvas: CanvasDoc; state: "applied" } | { canvas: CanvasDoc; state: "pending"; summary: string };
+
+/** Stale is its own error so a route can say "refresh" rather than "invalid". */
+export class StaleChangeError extends CanvasError {}
+
+export const STALE_MESSAGE = "The canvas changed. Refresh the proposal before applying.";
+
+/**
+ * The canvas documents and their versions, in the plugin's own storage. Writes
+ * for one project run one at a time, so two batches never read the same
+ * revision and both write.
+ */
+export class CanvasStore {
+  private queues = new Map<string, Promise<unknown>>();
+
+  constructor(
+    private storage: PluginStorage,
+    private changed: (projectId: string) => void = () => {},
+    private now: () => string = () => new Date().toISOString(),
+  ) {}
+
+  async read(projectId: string): Promise<CanvasDoc> {
+    return readCanvas(projectId, await this.storage.get(DOCS, projectId));
+  }
+
+  async versions(projectId: string): Promise<CanvasVersion[]> {
+    const value = await this.storage.get(HISTORY, projectId);
+    return Array.isArray(value) ? (value as CanvasVersion[]) : [];
+  }
+
+  async history(projectId: string): Promise<VersionSummary[]> {
+    return (await this.versions(projectId)).map(({ revision, title, author, at }) => ({ revision, title, author, at }));
+  }
+
+  async version(projectId: string, revision: number): Promise<CanvasVersion | null> {
+    return (await this.versions(projectId)).find((version) => version.revision === revision) ?? null;
+  }
+
+  async links(projectId: string): Promise<CanvasLinks> {
+    const value = (await this.storage.get(LINKS, projectId)) as Partial<CanvasLinks> | null;
+    return { conversationId: value?.conversationId ?? null, discoveryWorkstreamId: value?.discoveryWorkstreamId ?? null };
+  }
+
+  async setLinks(projectId: string, patch: Partial<CanvasLinks>): Promise<CanvasLinks> {
+    return this.serial(projectId, async () => {
+      const next = { ...(await this.links(projectId)), ...patch };
+      await this.storage.put(LINKS, projectId, next);
+      this.changed(projectId);
+      return next;
+    });
+  }
+
+  /** The document with its pending change applied, for comparing before accepting. */
+  async preview(doc: CanvasDoc): Promise<CanvasDoc | null> {
+    if (!doc.pending) return null;
+    try {
+      return applyOps(doc, doc.pending.ops, "agent");
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Apply a batch. A user's batch, and an agent's that stays inside its own
+   * open proposals, becomes a new version. Any other agent batch is checked
+   * against the document and kept as the pending change (replacing an
+   * earlier one) for the user to apply or dismiss.
+   */
+  async apply(projectId: string, input: unknown, author: Author, title?: string): Promise<ApplyOutcome> {
+    const ops = CanvasOps.parse(input);
+    return this.serial(projectId, async () => {
+      const doc = await this.read(projectId);
+      const summary = title?.trim() || describeOps(doc, ops);
+      if (author === "agent" && !agentAppliesDirectly(doc, ops)) {
+        applyOps(doc, ops, author); // refuse a batch that would not apply now
+        const pending = { id: `change_${doc.revision}_${Date.now().toString(36)}`, summary, ops, baseRevision: doc.revision, createdAt: this.now() };
+        const next = { ...doc, pending, updatedAt: this.now() };
+        await this.storage.put(DOCS, projectId, next);
+        this.changed(projectId);
+        return { canvas: next, state: "pending", summary };
+      }
+      return { canvas: await this.commit(doc, applyOps(doc, ops, author), summary, author), state: "applied" };
+    });
+  }
+
+  /** Put an earlier version back as a new one; history is never rewritten. */
+  async restore(projectId: string, revision: number, title?: string): Promise<CanvasDoc> {
+    return this.serial(projectId, async () => {
+      const doc = await this.read(projectId);
+      const version = await this.version(projectId, revision);
+      if (!version) throw new CanvasError(`Version ${revision} is no longer kept.`);
+      return this.commit(doc, { ...doc, rooms: version.rooms, frames: version.frames }, title?.trim() || `Restored version ${revision}`, "user");
+    });
+  }
+
+  async decide(projectId: string, decision: "accept" | "dismiss" | "refresh"): Promise<CanvasDoc> {
+    return this.serial(projectId, async () => {
+      const doc = await this.read(projectId);
+      const pending = doc.pending;
+      if (!pending) throw new CanvasError("There is no agent change waiting for review.");
+      if (decision === "dismiss") {
+        const next = { ...doc, pending: null, updatedAt: this.now() };
+        await this.storage.put(DOCS, projectId, next);
+        this.changed(projectId);
+        return next;
+      }
+      if (decision === "refresh") {
+        try {
+          applyOps(doc, pending.ops, "agent");
+        } catch (err) {
+          throw new CanvasError(`The proposal no longer applies: ${err instanceof Error ? err.message : String(err)} Dismiss it and ask the agent again.`);
+        }
+        const next = { ...doc, pending: { ...pending, baseRevision: doc.revision }, updatedAt: this.now() };
+        await this.storage.put(DOCS, projectId, next);
+        this.changed(projectId);
+        return next;
+      }
+      if (pending.baseRevision !== doc.revision) throw new StaleChangeError(STALE_MESSAGE);
+      const applied = applyOps(doc, pending.ops, "agent");
+      return this.commit(doc, { ...applied, pending: null }, `${pending.summary} · accepted`, "agent");
+    });
+  }
+
+  private async commit(before: CanvasDoc, after: CanvasDoc, title: string, author: Author): Promise<CanvasDoc> {
+    const at = this.now();
+    const next: CanvasDoc = { ...after, revision: before.revision + 1, updatedAt: at };
+    const history = await this.versions(before.projectId);
+    // The first edit also keeps where the canvas started, so it can be undone.
+    if (!history.length) history.push(versionOf(before, before.revision === 0 ? "Empty canvas" : "Before history was kept", "user", at));
+    history.push(versionOf(next, title, author, at));
+    await this.storage.put(HISTORY, before.projectId, history.slice(-HISTORY_LIMIT));
+    await this.storage.put(DOCS, before.projectId, next);
+    this.changed(before.projectId);
+    return next;
+  }
+
+  private serial<T>(projectId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.queues.get(projectId) ?? Promise.resolve();
+    const run = previous.then(work, work);
+    const settled = run.catch(() => undefined);
+    this.queues.set(projectId, settled);
+    void settled.then(() => {
+      if (this.queues.get(projectId) === settled) this.queues.delete(projectId);
+    });
+    return run;
+  }
+}
+
+export type { CanvasOp };

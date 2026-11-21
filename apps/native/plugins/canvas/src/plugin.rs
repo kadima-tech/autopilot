@@ -1,0 +1,94 @@
+//! The Canvas view as the host sees it.
+
+use super::model::Representation;
+use super::{board, CanvasScreen, CANVAS_OPEN};
+use autopilot_kit::screen;
+use autopilot_plugin::{Intent, Plugin, Registrar, View, Workspace};
+use autopilot_shared::layout::contribution_ref;
+use autopilot_shared::stream::StreamMessage;
+use gpui::{AnyView, App, Context, Entity, Window};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const PLUGIN: &str = "autopilot.canvas";
+/// The slot other plugins add chat widgets to the design agent's chat through.
+const CHAT_SLOT: &str = "chat";
+
+/// What the view remembers about this window.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct CanvasState {
+    wireframe: bool,
+}
+
+pub struct CanvasPlugin;
+
+impl Plugin for CanvasPlugin {
+    fn id(&self) -> &'static str {
+        PLUGIN
+    }
+
+    fn register(&self, registrar: &mut Registrar) {
+        registrar.bindings(board::bindings());
+        registrar.view("view", |context, _, cx| {
+            let saved: CanvasState = context.saved();
+            let (client, links) = (context.client.clone(), context.links.clone());
+            let chat = context.chat_slot(&contribution_ref(PLUGIN, CHAT_SLOT));
+            let screen = screen::mount(&context, cx, sync, |cx| {
+                let registry = chat.build(autopilot_chat::widgets::builtins(), cx);
+                let repr = if saved.wireframe {
+                    Representation::Wireframe
+                } else {
+                    Representation::Design
+                };
+                CanvasScreen::new(client, links, registry, repr, cx)
+            });
+            Box::new(CanvasView {
+                screen,
+                workspace: context.workspace,
+            })
+        });
+    }
+}
+
+fn sync(screen: &mut CanvasScreen, app: &Workspace, cx: &mut Context<CanvasScreen>) {
+    let project = app.scope.project_id().map(str::to_owned);
+    let name = app
+        .scope_project()
+        .map(|project| project.name.clone())
+        .unwrap_or_default();
+    screen.set_project(project, name, cx);
+}
+
+struct CanvasView {
+    screen: Entity<CanvasScreen>,
+    workspace: Entity<Workspace>,
+}
+
+impl View for CanvasView {
+    fn element(&self) -> AnyView {
+        self.screen.clone().into()
+    }
+
+    fn on_stream(&self, message: &StreamMessage, cx: &mut App) {
+        if screen::is_hint(message) {
+            self.screen
+                .update(cx, |screen, cx| screen.on_stream(message, cx));
+        }
+    }
+
+    fn state(&self, cx: &App) -> Value {
+        serde_json::to_value(CanvasState {
+            wireframe: self.screen.read(cx).repr() == Representation::Wireframe,
+        })
+        .unwrap_or_default()
+    }
+
+    fn handle(&self, intent: &Intent, _: &mut Window, cx: &mut App) -> bool {
+        // The host has already scoped the window to the intent's project.
+        screen::act(&self.screen, &self.workspace, cx, sync, |_, cx| {
+            cx.notify();
+            intent.name == CANVAS_OPEN
+        })
+    }
+}

@@ -209,6 +209,7 @@ stay registered and answer 404 until it is turned on again.
 | `plugins/gitlab` | The GitLab forge |
 | `plugins/harness-claude`, `-codex`, `-opencode`, `-antigravity`, `-grok`, `-dsh` | One harness each: its definition, the worker module that runs it, its adapter and its own helpers |
 | `plugins/harness-detect` | The coding agents that are recognised on a computer but not driven |
+| `plugins/canvas` | The design canvas (`autopilot.canvas`): one document per project in its own storage, its routes (`/api/canvas/:projectId…`), the `read` and `apply` tools the agents edit it with, and the design agent's instructions. Its client half is `apps/native/plugins/canvas`, the Canvas view, which is off the default layout and added (or swapped for Design) in Settings → Layout |
 
 **Extension points so far.**
 

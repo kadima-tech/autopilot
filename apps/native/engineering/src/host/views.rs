@@ -16,6 +16,7 @@ pub fn plugins(extra: &[Box<dyn Plugin>]) -> (Registry, Vec<KeyBinding>) {
     let mut registry = Registry::default();
     registry.install(&autopilot_plugin_engineering::EngineeringPlugin);
     registry.install(&autopilot_plugin_design::DesignPlugin);
+    registry.install(&autopilot_plugin_canvas::CanvasPlugin);
     registry.install(&autopilot_plugin_planning::PlanningPlugin);
     registry.install(&autopilot_plugin_projects::ProjectsPlugin);
     registry.install(&autopilot_plugin_settings::SettingsPlugin);

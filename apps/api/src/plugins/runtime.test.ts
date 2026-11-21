@@ -102,7 +102,11 @@ test("turning a plugin off withdraws its tools; uninstalling it removes its data
   assert.deepEqual(runtime.serverStatus("test.probe"), { state: "off" });
   await assert.rejects(runtime.callTool("test.probe.count", {}, caller), /not running/);
   const resolved = await resolveLeaseToolGrants(db, { projectId: "proj_1", role: "engineering", endpoints: {}, apiBaseUrl: "http://control.test" });
-  assert.equal(resolved.grants.length, 0, "a granted tool whose plugin is off is not advertised");
+  assert.deepEqual(
+    resolved.grants.filter((grant) => grant.id.startsWith("test.probe.")),
+    [],
+    "a granted tool whose plugin is off is not advertised",
+  );
 
   await setPluginEnabled(db, "test.probe", true);
   await runtime.reload();

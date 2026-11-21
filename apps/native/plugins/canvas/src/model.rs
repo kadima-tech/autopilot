@@ -1,0 +1,750 @@
+//! The design canvas as the app reads it, and the rules the view draws by:
+//! where a room's outline goes, how a link between two frames is routed,
+//! what a play-through follows, and the operation payloads every edit sends.
+//! No GPUI here, so all of it is tested.
+//!
+//! The document and its operations are the plugin's contract with its server
+//! half (`plugins/canvas/canvas.ts`); this is the lenient read side of it.
+
+use autopilot_shared::de;
+use autopilot_shared::viewport::{Rect, ZoomRange};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+/// A frame's footprint on the canvas: its tag line over the sheet. The
+/// server lays frames out on the same grid (`FRAME_WIDTH`, `FRAME_HEIGHT`).
+pub const FRAME_W: f64 = 204.;
+pub const FRAME_H: f64 = 180.;
+/// The tag line above a frame's sheet.
+pub const TAG_H: f64 = 26.;
+/// Room outlines sit this far outside their frames, with room for the legend on top.
+pub const ROOM_PAD: f64 = 22.;
+pub const ROOM_LEGEND: f64 = 52.;
+pub const ZOOM: ZoomRange = ZoomRange {
+    min: 0.12,
+    max: 3.0,
+};
+/// Zoom steps for the HUD and the keyboard.
+pub const ZOOM_IN: f64 = 1.22;
+pub const ZOOM_OUT: f64 = 0.82;
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Room {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
+    #[serde(deserialize_with = "de::string")]
+    pub brief: String,
+    /// `app` or `proposal`.
+    #[serde(deserialize_with = "de::string")]
+    pub role: String,
+    #[serde(deserialize_with = "de::string")]
+    pub feature: String,
+    #[serde(deserialize_with = "de::flag")]
+    pub current: bool,
+    #[serde(deserialize_with = "de::flag")]
+    pub merged: bool,
+    #[serde(deserialize_with = "de::string")]
+    pub author: String,
+    /// "App", or the direction's letter among its feature's.
+    #[serde(deserialize_with = "de::string")]
+    pub stamp: String,
+}
+
+impl Room {
+    pub fn is_app(&self) -> bool {
+        self.role == "app"
+    }
+
+    /// The legend's state after the title.
+    pub fn state(&self) -> &'static str {
+        if self.is_app() {
+            "• The app as it is"
+        } else if self.merged {
+            "• Added to the app"
+        } else if self.current {
+            "• Current"
+        } else {
+            "• Alternative"
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Frame {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub room: String,
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
+    #[serde(deserialize_with = "de::string")]
+    pub heading: String,
+    #[serde(deserialize_with = "de::string")]
+    pub detail: String,
+    #[serde(deserialize_with = "de::string")]
+    pub action: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub next: Option<String>,
+    #[serde(deserialize_with = "de::float")]
+    pub x: f64,
+    #[serde(deserialize_with = "de::float")]
+    pub y: f64,
+    #[serde(deserialize_with = "de::string")]
+    pub note: String,
+    /// `project` or `local`.
+    #[serde(deserialize_with = "de::string")]
+    pub style: String,
+    /// `screen`, `html` or `image`.
+    #[serde(deserialize_with = "de::string")]
+    pub kind: String,
+    #[serde(deserialize_with = "de::string")]
+    pub html: String,
+    #[serde(deserialize_with = "de::string")]
+    pub image: String,
+    #[serde(deserialize_with = "de::string")]
+    pub author: String,
+}
+
+impl Frame {
+    pub fn next(&self) -> Option<&str> {
+        self.next.as_deref().filter(|id| !id.is_empty())
+    }
+
+    pub fn is_local(&self) -> bool {
+        self.style == "local"
+    }
+
+    pub fn rect(&self) -> Rect {
+        Rect::new(self.x, self.y, self.x + FRAME_W, self.y + FRAME_H)
+    }
+
+    /// What the field `layer` currently says.
+    pub fn text(&self, layer: Layer) -> &str {
+        match layer {
+            Layer::Heading => &self.heading,
+            Layer::Action => &self.action,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Pending {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub summary: String,
+    pub base_revision: u64,
+}
+
+/// The rooms and frames of the canvas, a pending change's preview or an old version.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Canvas {
+    pub revision: u64,
+    pub rooms: Vec<Room>,
+    pub frames: Vec<Frame>,
+    pub pending: Option<Pending>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VersionSummary {
+    pub revision: u64,
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
+    #[serde(deserialize_with = "de::string")]
+    pub author: String,
+    #[serde(deserialize_with = "de::string")]
+    pub at: String,
+}
+
+impl VersionSummary {
+    /// "4 · Agent · Added directions"
+    pub fn label(&self) -> String {
+        let who = if self.author == "agent" {
+            "Agent"
+        } else {
+            "You"
+        };
+        format!("{} · {who} · {}", self.revision, self.title)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Links {
+    pub conversation_id: Option<String>,
+    pub discovery_workstream_id: Option<String>,
+}
+
+/// `GET /api/canvas/:projectId`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CanvasPage {
+    pub canvas: Canvas,
+    pub preview: Option<Canvas>,
+    pub history: Vec<VersionSummary>,
+    pub links: Links,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct VersionPage {
+    pub version: Canvas,
+}
+
+impl Canvas {
+    pub fn frame(&self, id: &str) -> Option<&Frame> {
+        self.frames.iter().find(|frame| frame.id == id)
+    }
+
+    pub fn room(&self, id: &str) -> Option<&Room> {
+        self.rooms.iter().find(|room| room.id == id)
+    }
+
+    pub fn members<'a>(&'a self, room: &str) -> impl Iterator<Item = &'a Frame> + 'a {
+        let room = room.to_owned();
+        self.frames.iter().filter(move |frame| frame.room == room)
+    }
+
+    pub fn app_room(&self) -> Option<&Room> {
+        self.rooms.iter().find(|room| room.is_app())
+    }
+
+    /// A room's outline: around its frames, with the legend's band on top.
+    pub fn room_rect(&self, room: &str) -> Option<Rect> {
+        let frames = Rect::bounding(self.members(room).map(Frame::rect))?;
+        Some(Rect::new(
+            frames.min_x - ROOM_PAD,
+            frames.min_y - ROOM_LEGEND,
+            frames.max_x + ROOM_PAD,
+            frames.max_y + ROOM_PAD,
+        ))
+    }
+
+    /// Everything on the canvas, outlines included.
+    pub fn bounds(&self) -> Option<Rect> {
+        Rect::bounding(
+            self.rooms
+                .iter()
+                .filter_map(|room| self.room_rect(&room.id)),
+        )
+    }
+
+    /// Where a room's flow starts: the frame nothing else in the room links
+    /// to, else its top-left frame.
+    pub fn entry(&self, room: &str) -> Option<&Frame> {
+        let members: Vec<&Frame> = self.members(room).collect();
+        fn top_left(a: &&&Frame, b: &&&Frame) -> std::cmp::Ordering {
+            (a.y, a.x)
+                .partial_cmp(&(b.y, b.x))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }
+        let unlinked = members
+            .iter()
+            .filter(|frame| {
+                !members
+                    .iter()
+                    .any(|other| other.id != frame.id && other.next() == Some(frame.id.as_str()))
+            })
+            .min_by(top_left);
+        unlinked
+            .or_else(|| members.iter().min_by(top_left))
+            .copied()
+    }
+
+    /// Frames an action in `frame` may link to: the others in its room.
+    pub fn destinations(&self, frame: &Frame) -> Vec<&Frame> {
+        self.members(&frame.room)
+            .filter(|other| other.id != frame.id)
+            .collect()
+    }
+
+    /// One line per frame, for comparing two versions as text.
+    pub fn rows(&self) -> String {
+        let mut lines = Vec::new();
+        for room in &self.rooms {
+            lines.push(format!("{} · {} {}", room.stamp, room.title, room.state()));
+            for frame in self.members(&room.id) {
+                let to = frame
+                    .next()
+                    .and_then(|id| self.frame(id))
+                    .map_or("Unlinked", |next| next.name.as_str());
+                let mut line = format!(
+                    "  {} · {} → {} · {} · {}, {}",
+                    frame.name,
+                    frame.heading,
+                    to,
+                    if frame.action.is_empty() {
+                        "No action"
+                    } else {
+                        &frame.action
+                    },
+                    frame.x.round(),
+                    frame.y.round()
+                );
+                if frame.kind != "screen" && !frame.kind.is_empty() {
+                    line.push_str(&format!(" · {}", frame.kind));
+                }
+                if frame.is_local() {
+                    line.push_str(" · local style");
+                }
+                if !frame.note.is_empty() {
+                    line.push_str(&format!(" · Note: {}", frame.note));
+                }
+                lines.push(line);
+            }
+        }
+        if lines.is_empty() {
+            "Empty canvas".to_owned()
+        } else {
+            lines.join("\n")
+        }
+    }
+}
+
+/// Which text of a frame the inspector edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Layer {
+    #[default]
+    Heading,
+    Action,
+}
+
+impl Layer {
+    pub fn key(self) -> &'static str {
+        match self {
+            Layer::Heading => "heading",
+            Layer::Action => "action",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Layer::Heading => "Heading",
+            Layer::Action => "Action",
+        }
+    }
+}
+
+/// The two tabs over the same frames and links.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Representation {
+    #[default]
+    Design,
+    Wireframe,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InspectorTab {
+    #[default]
+    Inspect,
+    Patterns,
+    Agent,
+}
+
+impl InspectorTab {
+    pub const ALL: [InspectorTab; 3] = [Self::Inspect, Self::Patterns, Self::Agent];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Inspect => "Inspect",
+            Self::Patterns => "Patterns",
+            Self::Agent => "Agent",
+        }
+    }
+}
+
+/// One piece of a link's path, in world coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Segment {
+    Line((f64, f64)),
+    Cubic {
+        ctrl_a: (f64, f64),
+        ctrl_b: (f64, f64),
+        to: (f64, f64),
+    },
+}
+
+/// How a link from one frame's action to another frame is drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Connector {
+    pub start: (f64, f64),
+    pub segments: Vec<Segment>,
+    /// A link back to the room's entry is dashed, under the frames.
+    pub restart: bool,
+    pub label_at: (f64, f64),
+}
+
+#[cfg(test)]
+impl Connector {
+    pub fn end(&self) -> (f64, f64) {
+        match self.segments.last() {
+            Some(Segment::Line(to)) | Some(Segment::Cubic { to, .. }) => *to,
+            None => self.start,
+        }
+    }
+}
+
+/// Route a link: from the action's side to the target's side as a curve, a
+/// straight drop to a frame right below, or under both frames back to the
+/// room's entry.
+pub fn connector(from: &Frame, to: &Frame, restart: bool) -> Connector {
+    let (fx, fy, tx, ty) = (from.x, from.y, to.x, to.y);
+    let centre = FRAME_W / 2.;
+    // A frame straight above or below: a straight line between the facing
+    // edges, dashed when it returns to the entry.
+    let vertical = (ty - fy).abs() > 180. && (tx - fx).abs() < 60.;
+    if vertical {
+        let (start, end) = if ty > fy {
+            ((fx + centre, fy + FRAME_H), (tx + centre, ty + 4.))
+        } else {
+            ((fx + centre, fy), (tx + centre, ty + FRAME_H))
+        };
+        return Connector {
+            start,
+            segments: vec![Segment::Line(end)],
+            restart,
+            label_at: (start.0, (start.1 + end.1) / 2.),
+        };
+    }
+    if restart {
+        let start = (fx + centre, fy + FRAME_H);
+        let end = (tx + centre, ty + FRAME_H);
+        let floor = start.1.max(end.1) + 19.;
+        return Connector {
+            start,
+            segments: vec![
+                Segment::Line((start.0, floor)),
+                Segment::Line((end.0, floor)),
+                Segment::Line(end),
+            ],
+            restart,
+            label_at: ((start.0 + end.0) / 2., floor - 4.),
+        };
+    }
+    let backwards = tx < fx - 100.;
+    let start = if backwards {
+        (fx, fy + 157.)
+    } else {
+        (fx + FRAME_W, fy + 157.)
+    };
+    let end = if backwards {
+        (tx + FRAME_W, ty + 99.)
+    } else {
+        (tx, ty + 99.)
+    };
+    let direction = if backwards { -1. } else { 1. };
+    let bend = (end.0 - start.0).abs().mul_add(0.46, 0.).max(24.);
+    Connector {
+        start,
+        segments: vec![Segment::Cubic {
+            ctrl_a: (start.0 + bend * direction, start.1),
+            ctrl_b: (end.0 - bend * direction, end.1),
+            to: end,
+        }],
+        restart,
+        label_at: ((start.0 + end.0) / 2., (start.1 + end.1) / 2. - 8.),
+    }
+}
+
+/// Every link on the canvas, with the action label it carries.
+pub fn connectors(canvas: &Canvas) -> Vec<(Connector, String, bool)> {
+    canvas
+        .frames
+        .iter()
+        .filter_map(|frame| {
+            let target = canvas.frame(frame.next()?)?;
+            let restart = canvas.entry(&target.room).map(|entry| entry.id.as_str())
+                == Some(target.id.as_str())
+                && frame.id != target.id
+                && target.x <= frame.x;
+            let alternative = canvas
+                .room(&frame.room)
+                .is_some_and(|room| !room.is_app() && room.stamp != "A");
+            Some((
+                connector(frame, target, restart),
+                frame.action.clone(),
+                alternative,
+            ))
+        })
+        .collect()
+}
+
+/// Where a play-through goes when the frame's action is followed.
+pub fn advance<'a>(canvas: &'a Canvas, frame: &str) -> Option<&'a Frame> {
+    canvas.frame(canvas.frame(frame)?.next()?)
+}
+
+/* Operation payloads: the one way every edit is worded. -------------------- */
+
+pub fn set_text(frame: &str, layer: Layer, text: &str) -> Value {
+    json!({ "op": "frame.update", "frame": frame, layer.key(): text })
+}
+
+pub fn set_note(frame: &str, note: &str) -> Value {
+    json!({ "op": "frame.update", "frame": frame, "note": note })
+}
+
+pub fn set_style(frame: &str, local: bool) -> Value {
+    json!({ "op": "frame.update", "frame": frame, "style": if local { "local" } else { "project" } })
+}
+
+pub fn move_to(frame: &str, x: f64, y: f64) -> Value {
+    json!({ "op": "frame.update", "frame": frame, "x": x.round(), "y": y.round() })
+}
+
+pub fn link(frame: &str, to: Option<&str>) -> Value {
+    json!({ "op": "frame.update", "frame": frame, "next": to })
+}
+
+/// A new frame in `room`; the server places it after the room's last.
+pub fn add_frame(room: &str) -> Value {
+    json!({ "op": "frame.add", "room": room, "name": "New screen", "heading": "New screen", "action": "Continue" })
+}
+
+/// The first room of an empty canvas, to draw in before any agent has.
+pub fn add_room(title: &str) -> Value {
+    json!({ "op": "room.add", "title": title, "feature": title })
+}
+
+pub fn remove_frame(frame: &str) -> Value {
+    json!({ "op": "frame.remove", "frame": frame })
+}
+
+pub fn make_current(room: &str) -> Value {
+    json!({ "op": "room.current", "room": room })
+}
+
+pub fn merge(room: &str) -> Value {
+    json!({ "op": "room.merge", "room": room })
+}
+
+pub fn combine(frames: &[String], title: &str) -> Value {
+    json!({ "op": "rooms.combine", "title": title, "frames": frames })
+}
+
+/// `POST /api/canvas/:projectId/ops`.
+pub fn ops_body(ops: Vec<Value>, title: Option<&str>) -> Value {
+    match title {
+        Some(title) => json!({ "ops": ops, "title": title }),
+        None => json!({ "ops": ops }),
+    }
+}
+
+/* Wording ------------------------------------------------------------------ */
+
+pub const EMPTY_TITLE: &str = "Start the canvas";
+pub const EMPTY_BODY: &str = "Map the app as it is today, or ask the design agent for directions on a new feature. You and the agent edit the same canvas.";
+pub const DISCOVER: &str = "Map the current app";
+pub const DISCOVER_HINT: &str =
+    "An engineering run reads the code and replicates its screens and flows into the app room.";
+pub const NO_PROJECT: &str = "Choose a project to open its canvas.";
+pub const SELECT_HINT: &str = "Select a frame or add one to start.";
+pub const KEYS_HINT: &str = "Space drag to pan · Scroll to zoom · 0 to fit";
+pub const STALE: &str = "The canvas changed. Refresh the proposal before applying.";
+pub const NO_LINK: &str = "This action has no linked screen.";
+pub const COMBINE_HINT: &str =
+    "Shift-click frames in any rooms to combine them into a new direction.";
+
+/// The status line after selecting a frame.
+pub fn selected_status(canvas: &Canvas, frame: &Frame) -> String {
+    let room = canvas.room(&frame.room);
+    format!(
+        "{} selected · {}",
+        frame.name,
+        room.map_or("", |room| room.stamp.as_str())
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(id: &str, room: &str, x: f64, y: f64, next: Option<&str>) -> Frame {
+        Frame {
+            id: id.into(),
+            room: room.into(),
+            name: id.to_uppercase(),
+            heading: format!("{id} heading"),
+            action: format!("go {id}"),
+            next: next.map(str::to_owned),
+            x,
+            y,
+            kind: "screen".into(),
+            style: "project".into(),
+            ..Default::default()
+        }
+    }
+
+    fn sample() -> Canvas {
+        Canvas {
+            revision: 3,
+            rooms: vec![
+                Room {
+                    id: "a".into(),
+                    title: "Quick invite".into(),
+                    role: "proposal".into(),
+                    current: true,
+                    stamp: "A".into(),
+                    ..Default::default()
+                },
+                Room {
+                    id: "b".into(),
+                    title: "Roles first".into(),
+                    role: "proposal".into(),
+                    stamp: "B".into(),
+                    ..Default::default()
+                },
+            ],
+            frames: vec![
+                frame("start", "a", 55., 123., Some("invite")),
+                frame("invite", "a", 310., 123., Some("done")),
+                frame("done", "a", 310., 386., Some("start")),
+                frame("roles", "b", 555., 123., None),
+            ],
+            pending: None,
+        }
+    }
+
+    #[test]
+    fn the_page_reads_leniently() {
+        let page: CanvasPage = serde_json::from_value(json!({
+            "canvas": { "revision": 2, "rooms": [{ "id": "a", "title": "A", "role": "app", "stamp": "App", "extra": 1 }],
+              "frames": [{ "id": "f", "room": "a", "name": "Home", "x": 10, "y": 20, "next": null, "kind": "html", "html": "<p>" }],
+              "pending": { "id": "c", "summary": "Edited Home", "baseRevision": 2, "ops": [] } },
+            "preview": null,
+            "history": [{ "revision": 1, "title": "Mapped", "author": "agent", "at": "now" }],
+            "links": { "conversationId": "pconv_1", "discoveryWorkstreamId": null }
+        }))
+        .unwrap();
+        assert_eq!(page.canvas.frames[0].kind, "html");
+        assert_eq!(page.canvas.frames[0].next(), None);
+        assert_eq!(page.canvas.pending.as_ref().unwrap().base_revision, 2);
+        assert_eq!(page.history[0].label(), "1 · Agent · Mapped");
+        assert_eq!(page.links.conversation_id.as_deref(), Some("pconv_1"));
+        assert_eq!(page.canvas.rooms[0].state(), "• The app as it is");
+    }
+
+    #[test]
+    fn a_room_outline_wraps_its_frames_with_the_legend_on_top() {
+        let canvas = sample();
+        let rect = canvas.room_rect("a").unwrap();
+        assert_eq!(rect, Rect::new(33., 71., 536., 588.));
+        assert!(canvas.room_rect("nope").is_none());
+        assert_eq!(canvas.bounds().unwrap().max_x, 555. + FRAME_W + ROOM_PAD);
+    }
+
+    #[test]
+    fn the_entry_is_the_frame_nothing_links_to_else_the_top_left() {
+        let mut canvas = sample();
+        // a loops start → invite → done → start: nothing is unlinked, so top-left wins.
+        assert_eq!(canvas.entry("a").unwrap().id, "start");
+        canvas.frames[2].next = None;
+        assert_eq!(canvas.entry("a").unwrap().id, "start");
+        assert_eq!(canvas.entry("b").unwrap().id, "roles");
+        assert!(canvas.entry("none").is_none());
+    }
+
+    #[test]
+    fn links_route_by_where_the_target_is() {
+        let canvas = sample();
+        let routes = connectors(&canvas);
+        assert_eq!(routes.len(), 3);
+        // start → invite: a forward curve from the right edge to the left edge.
+        let (forward, label, alternative) = &routes[0];
+        assert_eq!(forward.start, (55. + FRAME_W, 123. + 157.));
+        assert_eq!(forward.end(), (310., 123. + 99.));
+        assert!(matches!(forward.segments[0], Segment::Cubic { .. }));
+        assert_eq!(label, "go start");
+        assert!(!alternative);
+        // invite → done is straight below.
+        assert_eq!(
+            routes[1].0.segments,
+            vec![Segment::Line((310. + FRAME_W / 2., 386. + 4.))]
+        );
+        // done → start returns to the entry: dashed, under both.
+        let restart = &routes[2].0;
+        assert!(restart.restart);
+        assert_eq!(restart.segments.len(), 3);
+        assert_eq!(restart.label_at.1, 386. + FRAME_H + 19. - 4.);
+    }
+
+    #[test]
+    fn a_return_to_a_frame_straight_above_runs_between_the_facing_edges() {
+        let route = connector(
+            &frame("b", "a", 0., 400., None),
+            &frame("a", "a", 0., 0., None),
+            true,
+        );
+        assert!(route.restart);
+        assert_eq!(route.start, (FRAME_W / 2., 400.));
+        assert_eq!(route.end(), (FRAME_W / 2., FRAME_H));
+    }
+
+    #[test]
+    fn a_link_back_to_the_left_leaves_from_the_left_edge() {
+        let route = connector(
+            &frame("b", "a", 500., 0., None),
+            &frame("a", "a", 0., 0., None),
+            false,
+        );
+        assert_eq!(route.start, (500., 157.));
+        assert_eq!(route.end(), (FRAME_W, 99.));
+    }
+
+    #[test]
+    fn playing_follows_each_action_link() {
+        let canvas = sample();
+        assert_eq!(advance(&canvas, "start").unwrap().id, "invite");
+        assert!(advance(&canvas, "roles").is_none());
+        assert!(advance(&canvas, "ghost").is_none());
+    }
+
+    #[test]
+    fn destinations_stay_inside_the_room() {
+        let canvas = sample();
+        let ids: Vec<_> = canvas
+            .destinations(&canvas.frames[0])
+            .iter()
+            .map(|f| f.id.clone())
+            .collect();
+        assert_eq!(ids, ["invite", "done"]);
+    }
+
+    #[test]
+    fn rows_read_as_a_comparable_text() {
+        let rows = sample().rows();
+        assert!(rows.starts_with(
+            "A · Quick invite • Current\n  START · start heading → INVITE · go start · 55, 123"
+        ));
+        assert_eq!(Canvas::default().rows(), "Empty canvas");
+    }
+
+    #[test]
+    fn edits_are_worded_as_operations() {
+        assert_eq!(
+            set_text("f", Layer::Action, "Send"),
+            json!({ "op": "frame.update", "frame": "f", "action": "Send" })
+        );
+        assert_eq!(
+            link("f", None),
+            json!({ "op": "frame.update", "frame": "f", "next": null })
+        );
+        assert_eq!(
+            move_to("f", 10.4, 20.6),
+            json!({ "op": "frame.update", "frame": "f", "x": 10.0, "y": 21.0 })
+        );
+        assert_eq!(set_style("f", true)["style"], "local");
+        assert_eq!(
+            ops_body(vec![remove_frame("f")], Some("Removed")),
+            json!({ "ops": [{ "op": "frame.remove", "frame": "f" }], "title": "Removed" })
+        );
+        assert_eq!(combine(&["a".into()], "Mix")["frames"], json!(["a"]));
+    }
+}

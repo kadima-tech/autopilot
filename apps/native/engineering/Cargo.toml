@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 autopilot-kit = { path = "../kit" }
 autopilot-plugin = { path = "../plugin" }
+autopilot-plugin-canvas = { path = "../plugins/canvas" }
 autopilot-plugin-design = { path = "../plugins/design" }
 autopilot-plugin-engineering = { path = "../plugins/engineering" }
 autopilot-plugin-github = { path = "../plugins/github" }
