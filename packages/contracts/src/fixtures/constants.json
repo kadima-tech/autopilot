@@ -107,6 +107,13 @@
           "handles": []
         },
         {
+          "id": "ci",
+          "kind": "tab",
+          "title": "CI",
+          "slot": "autopilot.engineering/detail",
+          "handles": []
+        },
+        {
           "id": "all-work",
           "kind": "command",
           "title": "All Work",
@@ -577,7 +584,8 @@
         "autopilot.engineering/activity",
         "autopilot.engineering/task",
         "autopilot.engineering/changes",
-        "autopilot.engineering/memory"
+        "autopilot.engineering/memory",
+        "autopilot.engineering/ci"
       ],
       "autopilot.design/tabs": [
         "autopilot.design/conversation",

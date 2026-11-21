@@ -9,24 +9,36 @@ function forge(id: string, label: string, ci: CiSource, matches: string): RepoPr
   return { id, label, ciLabel: `${label} CI`, ci, matchesRemote: (host: string) => host.includes(matches) } as unknown as RepoProvider;
 }
 
+const run = (id: string, sha: string, status: "passed" | "failed" | "running", conclusion: string | null = null) => ({
+  id,
+  name: "Checks",
+  number: Number(id),
+  sha,
+  status,
+  conclusion,
+  startedAt: "2026-11-20T02:19:00Z",
+  durationSeconds: 166,
+  url: null,
+  trigger: "branch" as const,
+});
+
+let reads = 0;
 const passing: CiSource = {
-  async snapshot(target, branch) {
+  async head(target, branch) {
     return {
-      denied: ["PR #3"],
-      scopes: [
-        {
-          kind: "default",
-          branch,
-          sha: "c840ae1",
-          status: "failed",
-          checks: [{ name: `${target} / test`, status: "failed", startedAt: null, durationSeconds: 161, runId: "804", url: null }],
-        },
-      ],
+      branch,
+      sha: "a017fe2",
+      status: "passed",
+      checks: [{ name: `${target} / test`, status: "passed", startedAt: null, durationSeconds: 161, runId: "615", url: null }],
     };
   },
-  async logs(_target, runId) {
-    if (runId === "locked") throw new CiError("logs_denied", "Run logs need additional permission.");
-    return { text: "Job exited with status 1", url: null };
+  async runs(target, branch, change) {
+    reads += 1;
+    if (branch === "main") throw new Error("the default branch is never read for a workstream");
+    return [run("582", "9fa23c1", "running"), run("581", "9fa23c1", "failed", "timed_out"), run("580", `${target}:${change}`, "passed")];
+  },
+  async run(_target, runId) {
+    return { run: run(runId, "9fa23c1", "failed"), jobs: [] };
   },
 };
 
@@ -39,17 +51,19 @@ async function fixture(t: { after(fn: () => void): void }, remote: string | null
   setForges([forge("alpha", "Alpha", passing, "alpha"), forge("beta", "Beta", { ...passing, defaultTarget: (s) => `beta/${s}` }, "beta")]);
   await db.rows(`insert into projects(id,name,slug) values('p1','One','one')`);
   await db.rows(`insert into repos (id, project_id, name, mirror_path, remote_url) values ('r1','p1','app','/tmp/none',$1)`, [remote]);
-  await db.rows(`insert into workstreams (id, project_id, title, branch, repo_id) values ('ws1','p1','W','agent/w','r1')`);
+  await db.rows(`insert into workstreams (id, project_id, title, branch, repo_id, pr_number) values ('ws1','p1','W','agent/w','r1',412)`);
   return new RepositoryCi(db);
 }
 
-test("with no assignment CI is read from the provider that hosts the code", async (t) => {
+test("a workstream's CI is its own branch's runs and its change request's, never the default branch's", async (t) => {
   const ci = await fixture(t, "https://alpha.example/acme/app.git");
   const view = await ci.view("ws1");
   assert.equal(view.state, "ok");
   assert.deepEqual(view.source, { provider: "alpha", label: "Alpha CI", target: "acme/app", assigned: false });
-  assert.equal(view.scopes[0]?.checks[0]?.name, "acme/app / test");
-  assert.deepEqual(view.denied, ["PR #3"]);
+  assert.equal(view.branch, "agent/w");
+  assert.equal(view.change, 412);
+  assert.deepEqual(view.runs.map((r) => r.id), ["582", "581", "580"]);
+  assert.equal(view.runs[2]?.sha, "acme/app:412");
   assert.ok(view.verifiedAt);
   assert.deepEqual(view.providers.map((p) => p.id), ["alpha", "beta"]);
 });
@@ -69,26 +83,33 @@ test("a repository nobody reports CI for is unconfigured, with no results", asyn
   const ci = await fixture(t, "https://elsewhere.example/acme/app.git");
   const view = await ci.view("ws1");
   assert.equal(view.state, "unconfigured");
-  assert.deepEqual(view.scopes, []);
+  assert.deepEqual(view.runs, []);
   assert.equal(view.verifiedAt, null);
 });
 
 test("a provider that cannot answer is a named state, never results", async (t) => {
   const ci = await fixture(t, "https://alpha.example/acme/app.git");
-  setForges([
-    forge("alpha", "Alpha", {
-      async snapshot() {
-        throw new CiError("no_connection", "Alpha is not connected.");
-      },
-      async logs() {
-        throw new Error("unused");
-      },
-    }, "alpha"),
-  ]);
+  const refusing = (failure: "no_connection" | "denied") => ({
+    ...passing,
+    async runs(): Promise<never> {
+      throw new CiError(failure, `Alpha said ${failure}.`);
+    },
+  });
+  setForges([forge("alpha", "Alpha", refusing("no_connection"), "alpha")]);
   const view = await ci.view("ws1");
   assert.equal(view.state, "connection_required");
-  assert.equal(view.message, "Alpha is not connected.");
-  assert.deepEqual(view.scopes, []);
+  assert.equal(view.message, "Alpha said no_connection.");
+  assert.deepEqual(view.runs, []);
+  setForges([forge("alpha", "Alpha", refusing("denied"), "alpha")]);
+  assert.equal((await ci.view("ws1")).state, "denied");
+});
+
+test("a workstream with no branch yet reads no runs", async (t) => {
+  const ci = await fixture(t, "https://alpha.example/acme/app.git");
+  reads = 0;
+  await ci["db"].rows(`update workstreams set branch = '' where id = 'ws1'`);
+  const view = await ci.view("ws1");
+  assert.deepEqual([view.state, view.branch, view.runs.length, reads], ["ok", "", 0, 0]);
 });
 
 test("assigning needs a provider that reports CI and a target", async (t) => {
@@ -97,8 +118,26 @@ test("assigning needs a provider that reports CI and a target", async (t) => {
   await assert.rejects(ci.assign("ws1", "beta", "  "), /CI target/);
 });
 
-test("logs come through the assigned provider and say when they are not permitted", async (t) => {
+test("a run opens through the assigned provider", async (t) => {
   const ci = await fixture(t, "https://alpha.example/acme/app.git");
-  assert.equal((await ci.logs("ws1", "804")).text, "Job exited with status 1");
-  await assert.rejects(ci.logs("ws1", "locked"), (err: unknown) => err instanceof CiError && err.failure === "logs_denied");
+  assert.equal((await ci.run("ws1", "581")).run.id, "581");
+});
+
+test("the selector's summary rolls up the newest commit's runs and reuses a fresh read", async (t) => {
+  const ci = await fixture(t, "https://alpha.example/acme/app.git");
+  reads = 0;
+  const [summary] = await ci.summaries(["ws1", "ws1", " "]);
+  assert.deepEqual([summary?.workstreamId, summary?.state, summary?.status, summary?.conclusion], ["ws1", "ok", "failed", "timed_out"]);
+  assert.ok(summary?.verifiedAt);
+  await ci.summaries(["ws1"]);
+  assert.equal(reads, 1);
+  const [missing] = await ci.summaries(["nope"]);
+  assert.deepEqual([missing?.state, missing?.status], ["error", null]);
+});
+
+test("a project shows each repository's default-branch head", async (t) => {
+  const ci = await fixture(t, "https://alpha.example/acme/app.git");
+  const [repo] = await ci.project("p1");
+  assert.deepEqual([repo?.repositoryId, repo?.branch, repo?.state, repo?.scope?.sha], ["r1", "main", "ok", "a017fe2"]);
+  assert.deepEqual(await ci.project("unknown"), []);
 });

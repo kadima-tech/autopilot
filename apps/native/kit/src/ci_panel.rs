@@ -1,130 +1,184 @@
-//! Live CI for the repository of the work on screen: the header's entry point
-//! and the dialog it opens (checks for the default branch and each open
-//! change, the CI source, and one run's logs). It reads and renders whatever
-//! `GET /api/workstreams/:id/ci` says, so every provider shares this one
-//! layout; the wording and rules live in `autopilot_shared::ci`.
+//! The workstream's CI tab: it lists the runs of the branch the work builds against and of
+//! its change request, and opens any run's full execution log with its jobs,
+//! steps and timestamps and the failing step called out. The default branch's
+//! CI is never here; it belongs to the project (`crate::project_ci`). It
+//! reads `GET /api/workstreams/:id/ci` and `…/ci/runs/:id`, so every provider
+//! shares this one layout; the wording and rules live in
+//! `autopilot_shared::ci`. Read-only: it re-runs, cancels and merges nothing.
 
+use crate::marks::state_label;
 use crate::screen;
 use crate::WriteStatus;
-use autopilot_shared::api::{ApiClient, ApiError};
-use autopilot_shared::ci::{self, CiLogs, CiScope, CiView, Display};
-use autopilot_ui::theme::{color, text, theme};
+use autopilot_shared::api::{ApiClient, ApiError, Workstream};
+use autopilot_shared::ci::{self, BranchCiView, CiJob, CiRun, CiRunDetail, CiSummary, Display};
+use autopilot_shared::present::{self, glyph, workstream_forge, Forge};
+use autopilot_ui::theme::{color, text, theme, MONO_FONT};
 use autopilot_ui::{
-    code_block, hint_text, mono, Banner, Button, Dialog, Disclosure, EmptyNote, Field, Pill,
-    Select, TextInput,
+    code_frame, hint_text, Banner, Button, Dialog, Disclosure, EmptyNote, Field, Select,
+    SelectableList, TextInput,
 };
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FontWeight,
-    SharedString, Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    FontWeight, SharedString, Window,
 };
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 pub enum CiEvent {
     /// The user asked for Provider connections.
     OpenConnections,
+    /// A read answered: the workstream's CI in one word, for the selector and the next-step button.
+    Read(CiSummary),
 }
 
 impl EventEmitter<CiEvent> for CiPanel {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Page {
-    Checks,
-    Source,
-    Logs,
-}
+/// Height of one run in the list: its name and commit over two lines.
+const RUN_ROW: f32 = 52.;
 
-/// A run's log: loading, the text, or why there is none.
-enum Logs {
+/// A run's detail: loading, read, or why it could not be.
+enum RunState {
     Loading,
-    Text(CiLogs),
+    // Boxed: a run's jobs and logs dwarf the other states.
+    Ready(Box<CiRunDetail>),
     Denied,
     Failed(String),
 }
 
+/// The workstream the inspector reads: its branch and change request.
+#[derive(Default)]
+struct Subject {
+    id: String,
+    branch: String,
+    change: Option<i64>,
+    forge: Option<Forge>,
+}
+
 pub struct CiPanel {
     client: ApiClient,
-    workstream_id: String,
-    open: bool,
-    page: Page,
+    subject: Subject,
     /// The last read the server answered. Kept across a failed refresh so it
     /// can be shown as stale, never as live.
-    view: Option<CiView>,
+    view: Option<BranchCiView>,
     loading: bool,
     refresh_error: Option<String>,
     /// Which read the answer in flight belongs to.
     epoch: u64,
-    /// Scopes the user flipped from how they start: the default branch open, changes closed.
+    /// The run whose log is open.
+    selected: Option<String>,
+    run: Option<RunState>,
+    /// Jobs the user opened or closed from how they start (the failing one open).
     flipped: BTreeSet<usize>,
+    runs_focus: FocusHandle,
+    /// The CI source dialog.
+    source_open: bool,
     provider_ix: usize,
     target: Entity<TextInput>,
     saving: WriteStatus,
-    log_heading: String,
-    log_url: Option<String>,
-    logs: Option<Logs>,
 }
 
 impl CiPanel {
     pub fn new(client: ApiClient, cx: &mut Context<Self>) -> Self {
         Self {
             client,
-            workstream_id: String::new(),
-            open: false,
-            page: Page::Checks,
+            subject: Subject::default(),
             view: None,
             loading: false,
             refresh_error: None,
             epoch: 0,
+            selected: None,
+            run: None,
             flipped: BTreeSet::new(),
+            runs_focus: cx.focus_handle(),
+            source_open: false,
             provider_ix: 0,
             target: cx.new(|cx| TextInput::new("group/project", cx)),
             saving: WriteStatus::default(),
-            log_heading: String::new(),
-            log_url: None,
-            logs: None,
         }
     }
 
-    /// Point the panel at a workstream's repository. Other work starts clean
-    /// and reads its CI; the same work keeps what it has.
-    pub fn show(&mut self, workstream_id: &str, cx: &mut Context<Self>) {
-        if self.workstream_id == workstream_id {
+    /// Point the tab at a workstream. Other work starts clean; the same work
+    /// keeps what it has, read again when its branch or change request moved.
+    pub fn show(&mut self, ws: &Workstream, cx: &mut Context<Self>) {
+        let same = self.subject.id == ws.id;
+        let moved =
+            same && (self.subject.branch != ws.branch || self.subject.change != ws.pr_number);
+        self.subject = Subject {
+            id: ws.id.clone(),
+            branch: ws.branch.clone(),
+            change: ws.pr_number,
+            forge: Some(workstream_forge(ws)),
+        };
+        if same && !moved {
             return;
         }
-        self.workstream_id = workstream_id.to_owned();
-        self.open = false;
-        self.page = Page::Checks;
-        self.view = None;
-        self.refresh_error = None;
-        self.flipped.clear();
-        self.logs = None;
-        self.saving = WriteStatus::default();
-        self.refresh(cx);
+        if !same {
+            self.view = None;
+            self.refresh_error = None;
+            self.selected = None;
+            self.run = None;
+            self.source_open = false;
+            self.saving = WriteStatus::default();
+        }
+        if moved && self.view.is_some() {
+            self.refresh(cx);
+        }
     }
 
-    pub fn is_open(&self) -> bool {
-        self.open
+    /// The tab is on screen: read the CI if nothing has been read for this work yet.
+    pub fn visit(&mut self, cx: &mut Context<Self>) {
+        if self.view.is_none() && !self.loading && self.refresh_error.is_none() {
+            self.refresh(cx);
+        }
     }
 
-    pub fn open(&mut self, cx: &mut Context<Self>) {
-        self.open = true;
-        self.page = Page::Checks;
-        self.refresh(cx);
+    /// Show a read the caller already has, as if the server had just answered
+    /// it, with `run` as the open run's detail (`None` while it loads). A
+    /// fixture renders every state through this; nothing is fetched.
+    pub fn show_read(
+        &mut self,
+        ws: &Workstream,
+        view: Option<BranchCiView>,
+        run: Option<Result<CiRunDetail, ApiError>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.subject = Subject {
+            id: ws.id.clone(),
+            branch: ws.branch.clone(),
+            change: ws.pr_number,
+            forge: Some(workstream_forge(ws)),
+        };
+        self.loading = view.is_none();
+        self.selected = match &run {
+            Some(Ok(detail)) => Some(detail.run.id.clone()),
+            _ => view
+                .as_ref()
+                .and_then(|v| v.runs.first())
+                .map(|run| run.id.clone()),
+        };
+        self.view = view;
+        self.run = run.map(|result| match result {
+            Ok(detail) => RunState::Ready(Box::new(detail)),
+            Err(ApiError::Status { status: 403, .. }) => RunState::Denied,
+            Err(error) => RunState::Failed(error.message()),
+        });
+        cx.notify();
     }
 
     /// Read the CI again. The old answer stays on screen, marked stale if the
     /// read fails, and is replaced when a new one arrives.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.workstream_id.is_empty() {
+        if self.subject.id.is_empty() {
             return;
         }
         self.epoch += 1;
         let epoch = self.epoch;
         self.loading = true;
-        let id = self.workstream_id.clone();
+        let id = self.subject.id.clone();
         screen::fetch(
             &self.client,
             cx,
-            move |client| client.repository_ci(&id),
+            move |client| client.branch_ci(&id),
             move |this, result, cx| {
                 if this.epoch != epoch {
                     return;
@@ -142,85 +196,53 @@ impl CiPanel {
         cx.notify();
     }
 
-    fn take(&mut self, view: CiView, cx: &mut Context<Self>) {
-        if let Some(ix) = self.provider_index(&view) {
-            self.provider_ix = ix;
-        }
+    fn take(&mut self, view: BranchCiView, cx: &mut Context<Self>) {
         if let Some(source) = &view.source {
-            self.target.update(cx, |input, cx| input.set_text(source.target.clone(), cx));
+            if let Some(ix) = view.providers.iter().position(|p| p.id == source.provider) {
+                self.provider_ix = ix;
+            }
+            self.target
+                .update(cx, |input, cx| input.set_text(source.target.clone(), cx));
         }
+        cx.emit(CiEvent::Read(view.summary(&self.subject.id)));
+        // The open run stays open while it is still listed; else the newest opens.
+        let keep = self
+            .selected
+            .as_ref()
+            .filter(|id| view.runs.iter().any(|run| &run.id == *id))
+            .cloned();
+        let first = view.runs.first().map(|run| run.id.clone());
         self.view = Some(view);
-    }
-
-    fn provider_index(&self, view: &CiView) -> Option<usize> {
-        let source = view.source.as_ref()?;
-        view.providers.iter().position(|p| p.id == source.provider)
-    }
-
-    fn display(&self) -> Display {
-        ci::display(self.view.as_ref(), self.loading, self.refresh_error.as_deref())
-    }
-
-    /// The default branch's live state for the entry point, or the line that says none is known.
-    fn overview(&self) -> (String, u32) {
-        let base = theme().base;
-        let display = self.display();
-        match self.view.as_ref().and_then(|view| ci::overview(view, &display)) {
-            Some((text, tone)) => (text, theme().tone(tone)),
-            None => (ci::UNAVAILABLE_OVERVIEW.to_owned(), base.dim),
+        match keep.or(first) {
+            Some(id) if Some(&id) != self.selected.as_ref() || self.run.is_none() => {
+                self.select(id, cx)
+            }
+            Some(_) => {}
+            None => {
+                self.selected = None;
+                self.run = None;
+            }
         }
     }
 
-    /// The header's entry point: "Repository CI ● main failed".
-    pub fn entry(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (text, tone) = self.overview();
-        div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .child(
-                Button::new("repository-ci", "Repository CI")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open(cx))),
-            )
-            .child(
-                div()
-                    .id("repository-ci-overview")
-                    .text_size(text::small())
-                    .text_color(color(tone))
-                    .child(text),
-            )
-            .into_any_element()
-    }
-
-    fn close(&mut self, cx: &mut Context<Self>) {
-        self.open = false;
-        cx.notify();
-    }
-
-    fn back(&mut self, cx: &mut Context<Self>) {
-        self.page = Page::Checks;
-        self.saving = WriteStatus::default();
-        cx.notify();
-    }
-
-    fn open_logs(&mut self, scope: &CiScope, run_id: String, name: &str, cx: &mut Context<Self>) {
-        self.page = Page::Logs;
-        self.log_heading = format!("{} · {} · {name}", scope.heading(), scope.short_sha());
-        self.log_url = None;
-        self.logs = Some(Logs::Loading);
-        let id = self.workstream_id.clone();
+    fn select(&mut self, run_id: String, cx: &mut Context<Self>) {
+        self.selected = Some(run_id.clone());
+        self.run = Some(RunState::Loading);
+        self.flipped.clear();
+        let id = self.subject.id.clone();
+        let wanted = run_id.clone();
         screen::fetch(
             &self.client,
             cx,
-            move |client| client.ci_logs(&id, &run_id),
-            |this, result, _| {
-                this.logs = Some(match result {
-                    Ok(logs) => {
-                        this.log_url = logs.url.clone();
-                        Logs::Text(logs)
-                    }
-                    Err(ApiError::Status { status: 403, .. }) => Logs::Denied,
-                    Err(error) => Logs::Failed(error.message()),
+            move |client| client.ci_run(&id, &run_id),
+            move |this, result, _| {
+                if this.selected.as_deref() != Some(wanted.as_str()) {
+                    return;
+                }
+                this.run = Some(match result {
+                    Ok(detail) => RunState::Ready(Box::new(detail)),
+                    Err(ApiError::Status { status: 403, .. }) => RunState::Denied,
+                    Err(error) => RunState::Failed(error.message()),
                 });
             },
         );
@@ -242,7 +264,7 @@ impl CiPanel {
         let target = self.target.read(cx).text().trim().to_owned();
         self.saving.start();
         self.epoch += 1;
-        let id = self.workstream_id.clone();
+        let id = self.subject.id.clone();
         screen::fetch(
             &self.client,
             cx,
@@ -252,8 +274,8 @@ impl CiPanel {
                 match result {
                     Ok(view) => {
                         this.refresh_error = None;
+                        this.source_open = false;
                         this.take(view, cx);
-                        this.page = Page::Checks;
                     }
                     Err(error) => this.saving.error = Some(error.message()),
                 }
@@ -262,78 +284,308 @@ impl CiPanel {
         cx.notify();
     }
 
-    fn run_row(
-        &self,
-        scope_ix: usize,
-        scope: &CiScope,
-        check_ix: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let base = theme().base;
-        let check = &scope.checks[check_ix];
-        let status = check.status();
-        let open = check.openable().then(|| {
-            let (scope, run_id, name) = (scope.clone(), check.run_id.clone().unwrap_or_default(), check.name.clone());
-            Button::new(
-                SharedString::from(format!("ci-run-{scope_ix}-{check_ix}")),
-                "Run & logs",
-            )
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.open_logs(&scope, run_id.clone(), &name, cx)
-            }))
-        });
-        div()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .py(px(4.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(check.name.clone()),
-            )
-            .child(Pill::new(status.pill(), status.label()))
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(text::small())
-                    .text_color(color(base.dim))
-                    .child(check.timing()),
-            )
-            .children(open)
-            .into_any_element()
+    fn display(&self) -> Display {
+        ci::display(
+            self.view.as_ref(),
+            self.loading,
+            self.refresh_error.as_deref(),
+            &self.subject.branch,
+            present::now_seconds(),
+        )
     }
 
-    fn scope_block(&self, ix: usize, scope: &CiScope, cx: &mut Context<Self>) -> AnyElement {
+    /// "agent/ci-scope · PR #412 · GitHub Actions · Read 02:21": what is read, from where, and when.
+    fn scope_line(&self) -> AnyElement {
         let base = theme().base;
-        let status = scope.status();
-        let summary = div()
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(number) = self.subject.change {
+            parts.push(
+                self.subject
+                    .forge
+                    .unwrap_or(Forge::Other)
+                    .change_ref(number),
+            );
+        }
+        if let Some(source) = self.view.as_ref().and_then(|view| view.source.as_ref()) {
+            parts.push(source.label.clone());
+        }
+        parts.push(ci::freshness(
+            self.view.as_ref().and_then(|v| v.verified_at.as_deref()),
+        ));
+        div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(6.))
-            .child(scope.heading())
-            .child(mono(scope.short_sha().to_owned()))
+            .text_size(text::small())
+            .text_color(color(base.dim))
             .child(
                 div()
-                    .text_color(color(theme().tone(status.tone())))
-                    .child(scope.summary()),
+                    .font_family(MONO_FONT)
+                    .text_color(color(base.text))
+                    .child(if self.subject.branch.is_empty() {
+                        "No branch yet".to_owned()
+                    } else {
+                        self.subject.branch.clone()
+                    }),
+            )
+            .children(
+                parts
+                    .into_iter()
+                    .map(|part| div().child(format!("· {part}"))),
+            )
+            .into_any_element()
+    }
+
+    fn source_button(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("ci-source", "CI source").on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
+                this.source_open = true;
+                cx.notify();
+            },
+        ))
+    }
+
+    fn connections_button(&self, id: &'static str, cx: &mut Context<Self>) -> Button {
+        Button::new(id, "Provider connections").on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
+                this.source_open = false;
+                cx.emit(CiEvent::OpenConnections);
+                cx.notify();
+            },
+        ))
+    }
+
+    /// The run list: name and commit, then status, duration and when it ran.
+    fn run_list(&self, runs: &[CiRun], cx: &mut Context<Self>) -> AnyElement {
+        let base = theme().base;
+        let rows: Rc<Vec<CiRun>> = Rc::new(runs.to_vec());
+        let ids: Vec<String> = runs.iter().map(|run| run.id.clone()).collect();
+        let selected = self
+            .selected
+            .as_ref()
+            .and_then(|id| runs.iter().position(|run| &run.id == id));
+        let list = SelectableList::new("ci-runs", runs.len(), move |ix, _, _| {
+            let run = &rows[ix];
+            let mark = run.mark();
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px(px(12.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(run.title()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(4.))
+                                .text_size(text::small())
+                                .text_color(color(base.dim))
+                                .child(
+                                    div()
+                                        .font_family(MONO_FONT)
+                                        .child(run.short_sha().to_owned()),
+                                )
+                                .child(format!("· {}", run.origin())),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .items_end()
+                        .gap(px(3.))
+                        .child(state_label(&mark))
+                        .child(
+                            div()
+                                .text_size(text::small())
+                                .text_color(color(base.dim))
+                                .child(run.timing()),
+                        ),
+                )
+                .into_any_element()
+        })
+        .row_height(px(RUN_ROW))
+        .selected(selected)
+        .track_focus(&self.runs_focus)
+        .on_select(cx.listener(move |this, ix: &usize, _, cx| {
+            if let Some(id) = ids.get(*ix) {
+                this.select(id.clone(), cx);
+            }
+        }));
+        div()
+            .id("ci-run-list")
+            .track_focus(&self.runs_focus)
+            .flex_none()
+            .h(px(RUN_ROW * runs.len() as f32))
+            .rounded(theme().radius())
+            .border_1()
+            .border_color(color(base.line))
+            .overflow_hidden()
+            .bg(color(base.panel))
+            .flex()
+            .flex_col()
+            .child(list)
+            .into_any_element()
+    }
+
+    /// The selected run's full execution log.
+    fn run_log(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let base = theme().base;
+        let run = self
+            .view
+            .as_ref()?
+            .runs
+            .iter()
+            .find(|run| Some(&run.id) == self.selected.as_ref())?
+            .clone();
+        let mark = run.mark();
+        let mut out = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .p(px(12.))
+            .rounded(theme().radius())
+            .border_1()
+            .border_color(color(base.line))
+            .bg(color(base.panel))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("{} · Full execution log", run.title())),
+                    )
+                    .child(state_label(&mark)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(text::small())
+                    .text_color(color(base.dim))
+                    .child(
+                        div()
+                            .font_family(MONO_FONT)
+                            .child(run.short_sha().to_owned()),
+                    )
+                    .child(format!("· {} · {}", run.origin(), run.timing()))
+                    .children(run.url.clone().map(|url| {
+                        Button::new("ci-run-open", "Open on provider")
+                            .accent()
+                            .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                                cx.open_url(&url)
+                            })
+                    })),
             );
-        let open = (ix == 0) != self.flipped.contains(&ix);
-        let rows: Vec<AnyElement> = if scope.checks.is_empty() {
-            vec![div()
-                .py(px(4.))
-                .text_color(color(base.dim))
-                .child("No checks reported for this commit.")
-                .into_any_element()]
-        } else {
-            (0..scope.checks.len())
-                .map(|check_ix| self.run_row(ix, scope, check_ix, cx))
-                .collect()
+        out = match &self.run {
+            None | Some(RunState::Loading) => {
+                out.child(EmptyNote::new("Loading the run's log…").compact())
+            }
+            Some(RunState::Denied) => out.child(Banner::warning(ci::LOG_DENIED)),
+            Some(RunState::Failed(error)) => out.child(Banner::error(error.clone())),
+            Some(RunState::Ready(detail)) if detail.jobs.is_empty() => {
+                out.child(EmptyNote::new(ci::NO_JOBS).compact())
+            }
+            Some(RunState::Ready(detail)) => {
+                let first = detail.first_open();
+                out.children(detail.jobs.iter().enumerate().map(|(ix, job)| {
+                    let open = (ix == first) != self.flipped.contains(&ix);
+                    self.job(ix, job, open, cx)
+                }))
+            }
         };
-        Disclosure::new(SharedString::from(format!("ci-scope-{ix}")), summary)
+        Some(out.into_any_element())
+    }
+
+    fn job(&self, ix: usize, job: &CiJob, open: bool, cx: &mut Context<Self>) -> AnyElement {
+        let base = theme().base;
+        let mark = job.mark();
+        let summary = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .text_color(color(theme().tone(mark.tone)))
+                    .child(mark.glyph),
+            )
+            .child(job.heading())
+            .child(
+                div()
+                    .text_size(text::small())
+                    .text_color(color(base.dim))
+                    .child(job.when()),
+            );
+        let failing = job.failing_step();
+        let steps =
+            job.steps.iter().enumerate().map(|(step_ix, step)| {
+                let mark = step.status().mark(step.conclusion.as_deref());
+                let at = step
+                    .started_at
+                    .as_deref()
+                    .map(present::clock_seconds)
+                    .unwrap_or_default();
+                let is_failing = failing == Some(step_ix);
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(text::small())
+                    .when(is_failing, |row| {
+                        row.text_color(color(base.red))
+                            .font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .child(
+                        div()
+                            .w(px(12.))
+                            .text_color(color(theme().tone(mark.tone)))
+                            .child(mark.glyph),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(step.name.clone()))
+                    .when(is_failing, |row| row.child("Failing step"))
+                    .child(div().flex_none().text_color(color(base.faint)).child(
+                        if at.is_empty() {
+                            mark.label.clone()
+                        } else {
+                            format!("{} · {at}", mark.label)
+                        },
+                    ))
+            });
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .pt(px(4.))
+            .children(steps)
+            .child(match (job.log_note(), &job.log) {
+                (None, Some(log)) => log_block(ix, log),
+                (Some(note), _) => Banner::warning(note).into_any_element(),
+                (None, None) => Banner::warning(ci::LOG_MISSING).into_any_element(),
+            });
+        let mut disclosure = Disclosure::new(SharedString::from(format!("ci-job-{ix}")), summary)
             .open(open)
             .on_toggle(cx.listener(move |this, _: &bool, _, cx| {
                 if !this.flipped.remove(&ix) {
@@ -341,84 +593,69 @@ impl CiPanel {
                 }
                 cx.notify();
             }))
-            .child(div().flex().flex_col().pl(px(16.)).children(rows))
-            .into_any_element()
+            .child(body);
+        if job.status() == ci::CheckStatus::Failed {
+            disclosure = disclosure.tone(base.red);
+        }
+        disclosure.into_any_element()
     }
 
-    fn checks_body(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let base = theme().base;
-        let display = self.display();
-        let view = self.view.as_ref();
+    fn body(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
-        let source = view
-            .and_then(|view| view.source.as_ref())
-            .map(|source| format!("{} · {}", source.label, source.target))
-            .unwrap_or_else(|| "No CI source".to_owned());
-        out.push(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(8.))
-                .text_size(text::small())
-                .text_color(color(base.dim))
-                .child(source)
-                .child("·")
-                .child(ci::freshness(view, &display))
-                .into_any_element(),
-        );
-        match &display {
-            Display::Loading => out.push(hint_text("Loading checks for the configured source…").into_any_element()),
-            Display::Unconfigured(message) | Display::Denied(message) | Display::Error(message) => {
-                out.push(Banner::warning(message.clone()).into_any_element())
-            }
-            Display::ConnectionRequired(message) => out.push(
-                Banner::error(message.clone())
-                    .action(
-                        Button::new("ci-connections", "Provider connections").on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
-                                cx.emit(CiEvent::OpenConnections);
-                                this.close(cx);
-                            },
-                        )),
-                    )
+        match self.display() {
+            Display::Loading => out.push(EmptyNote::new(ci::LOADING).into_any_element()),
+            Display::Unresolved => out.push(EmptyNote::new(ci::UNRESOLVED).into_any_element()),
+            Display::Unconfigured(message) => out.push(
+                Banner::neutral(message)
+                    .action(self.source_button(cx))
                     .into_any_element(),
             ),
+            Display::ConnectionRequired(message) => out.push(
+                Banner::warning(message)
+                    .action(self.connections_button("ci-connections", cx))
+                    .into_any_element(),
+            ),
+            Display::Denied(message) => out.push(Banner::warning(message).into_any_element()),
+            Display::Error(message) => out.push(Banner::error(message).into_any_element()),
             Display::Empty => out.push(EmptyNote::new(ci::EMPTY).into_any_element()),
             Display::Results { stale } => {
-                if let Some(view) = view {
-                    if *stale {
-                        out.push(Banner::error(ci::stale_note(view)).into_any_element());
-                    }
-                    if let Some(note) = ci::denied_note(view) {
-                        out.push(Banner::warning(note).into_any_element());
-                    }
-                    for (ix, scope) in view.scopes.iter().enumerate() {
-                        out.push(self.scope_block(ix, scope, cx));
-                    }
+                let now = present::now_seconds();
+                if stale {
+                    let at = self.view.as_ref().and_then(|v| v.verified_at.as_deref());
+                    out.push(Banner::warning(ci::stale_note(at, now)).into_any_element());
                 }
+                if let Some(view) = &self.view {
+                    let runs = view.runs.clone();
+                    out.push(self.run_list(&runs, cx));
+                }
+                out.extend(self.run_log(cx));
             }
         }
         out
     }
 
-    fn source_body(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn source_dialog(&self, cx: &mut Context<Self>) -> AnyElement {
         let providers = self
             .view
             .as_ref()
-            .map(|view| view.providers.clone())
+            .map(|v| v.providers.clone())
             .unwrap_or_default();
-        let repository = self.view.as_ref().map(|v| v.repository.clone()).unwrap_or_default();
+        let repository = self
+            .view
+            .as_ref()
+            .map(|v| v.repository.clone())
+            .unwrap_or_default();
         let host = self.view.as_ref().and_then(|v| v.host.clone());
         let ids = providers.clone();
-        let mut out: Vec<AnyElement> = vec![hint_text(match host {
+        let mut body: Vec<AnyElement> = vec![hint_text(match host {
             Some(host) => format!("{repository} · {host} repository"),
             None => repository,
         })
         .into_any_element()];
         if providers.is_empty() {
-            out.push(Banner::warning("No connected provider reports CI.").into_any_element());
+            body.push(Banner::warning("No connected provider reports CI.").into_any_element());
         } else {
-            out.push(
+            body.push(
                 Field::new(
                     "Connected provider",
                     Select::new("ci-provider")
@@ -428,118 +665,133 @@ impl CiPanel {
                             this.provider_ix = *ix;
                             if let Some(choice) = ids.get(*ix) {
                                 let target = choice.default_target.clone();
-                                this.target.update(cx, |input, cx| input.set_text(target, cx));
+                                this.target
+                                    .update(cx, |input, cx| input.set_text(target, cx));
                             }
                             cx.notify();
                         })),
                 )
                 .into_any_element(),
             );
-            out.push(Field::new("CI target", self.target.clone()).into_any_element());
+            body.push(Field::new("CI target", self.target.clone()).into_any_element());
         }
-        out.extend(self.saving.banners());
-        out.push(
+        body.extend(self.saving.banners());
+        body.push(
             div()
-                .child(Button::new("ci-source-connections", "Provider connections").on_click(
-                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                        cx.emit(CiEvent::OpenConnections);
-                        this.close(cx);
-                    }),
-                ))
+                .child(self.connections_button("ci-source-connections", cx))
                 .into_any_element(),
         );
-        out
+        Dialog::new("ci-source-dialog", ci::SOURCE_TITLE)
+            .on_close(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.source_open = false;
+                cx.notify();
+            }))
+            .child(div().flex().flex_col().gap(px(10.)).children(body))
+            .footer(
+                Button::new("ci-source-back", "Cancel").on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.source_open = false;
+                        this.saving = WriteStatus::default();
+                        cx.notify();
+                    },
+                )),
+            )
+            .footer(
+                Button::new("ci-source-save", "Save assignment")
+                    .primary()
+                    .pending(self.saving.busy)
+                    .pending_label("Saving…")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save_source(cx))),
+            )
+            .into_any_element()
     }
+}
 
-    fn logs_body(&self) -> Vec<AnyElement> {
-        let mut out: Vec<AnyElement> = vec![hint_text(self.log_heading.clone()).into_any_element()];
-        match &self.logs {
-            None | Some(Logs::Loading) => out.push(hint_text("Loading the run's log…").into_any_element()),
-            Some(Logs::Denied) => out.push(Banner::warning(ci::LOGS_DENIED).into_any_element()),
-            Some(Logs::Failed(error)) => out.push(Banner::error(error.clone()).into_any_element()),
-            Some(Logs::Text(logs)) => out.push(
-                code_block(if logs.text.trim().is_empty() {
-                    "This run has no log output.".to_owned()
-                } else {
-                    logs.text.clone()
-                })
-                .into_any_element(),
-            ),
-        }
-        out
+/// A job's log as recorded, a line at a time, with the provider's timestamps
+/// and the lines that report the failure called out. A long log shows its end.
+fn log_block(job_ix: usize, log: &str) -> AnyElement {
+    let base = theme().base;
+    let lines = ci::log_lines(log);
+    if lines.is_empty() {
+        return EmptyNote::new("This job wrote no log output.")
+            .compact()
+            .into_any_element();
     }
+    let skipped = lines.len().saturating_sub(ci::LOG_LINES);
+    let rows = lines.into_iter().skip(skipped).map(|line| {
+        div()
+            .flex()
+            .gap(px(10.))
+            .px(px(10.))
+            .when(line.failing, |row| {
+                row.bg(color(base.panel_2)).text_color(color(base.red))
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(62.))
+                    .text_color(color(base.faint))
+                    .child(line.time.unwrap_or_default()),
+            )
+            .child(div().flex_1().min_w_0().child(if line.failing {
+                format!("{} {}", glyph::PROBLEM, line.text)
+            } else {
+                line.text
+            }))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .when(skipped > 0, |el| {
+            el.child(hint_text(format!(
+                "Showing the last {} lines; {skipped} earlier lines are on the provider.",
+                ci::LOG_LINES
+            )))
+        })
+        .child(
+            div()
+                .id(SharedString::from(format!("ci-log-{job_ix}")))
+                .max_h(px(320.))
+                .overflow_y_scroll()
+                .child(
+                    code_frame()
+                        .py(px(8.))
+                        .text_size(text::small())
+                        .children(rows),
+                ),
+        )
+        .into_any_element()
 }
 
 impl Render for CiPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.open {
-            return div().into_any_element();
-        }
-        let (title, body) = match self.page {
-            Page::Checks => (ci::TITLE, self.checks_body(cx)),
-            Page::Source => (ci::SOURCE_TITLE, self.source_body(cx)),
-            Page::Logs => (ci::LOGS_TITLE, self.logs_body()),
-        };
-        let mut dialog = Dialog::new("repository-ci-dialog", title)
-            .wide()
-            .on_close(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)))
+        let head = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .text_size(text::body())
-                    .children(body),
-            );
-        match self.page {
-            Page::Checks => {
-                dialog = dialog
-                    .footer(
-                        Button::new("ci-source", "CI source").on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
-                                this.page = Page::Source;
-                                cx.notify();
-                            },
-                        )),
-                    )
-                    .footer(
-                        Button::new("ci-refresh", "Refresh")
-                            .pending(self.loading)
-                            .pending_label("Reading…")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
-                    )
-                    .footer(
-                        Button::new("ci-close", "Close")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
-                    );
-            }
-            Page::Source => {
-                dialog = dialog
-                    .footer(
-                        Button::new("ci-source-back", "Cancel")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.back(cx))),
-                    )
-                    .footer(
-                        Button::new("ci-source-save", "Save assignment")
-                            .primary()
-                            .pending(self.saving.busy)
-                            .pending_label("Saving…")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save_source(cx))),
-                    );
-            }
-            Page::Logs => {
-                if let Some(url) = self.log_url.clone() {
-                    dialog = dialog.footer(
-                        Button::new("ci-run-open", "Open on provider")
-                            .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| cx.open_url(&url)),
-                    );
-                }
-                dialog = dialog.footer(
-                    Button::new("ci-logs-back", "Back to checks")
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.back(cx))),
-                );
-            }
-        }
-        dialog.into_any_element()
+                    .flex_1()
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(ci::TITLE),
+            )
+            .child(
+                Button::new("ci-refresh", "Refresh")
+                    .pending(self.loading)
+                    .pending_label("Reading…")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
+            )
+            .child(self.source_button(cx));
+        let body = self.body(cx);
+        let dialog = self.source_open.then(|| self.source_dialog(cx));
+        screen::tab_body("ci-tab")
+            .text_size(text::body())
+            .child(head)
+            .child(self.scope_line())
+            .children(body)
+            .children(dialog)
     }
 }

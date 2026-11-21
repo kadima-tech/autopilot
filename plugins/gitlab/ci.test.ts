@@ -30,27 +30,69 @@ function fakeGitLab(t: { after(fn: () => void): void }, answer: (path: string) =
   }) as typeof fetch;
 }
 
-test("GitLab reads the default branch pipeline and each open merge request's", async (t) => {
+test("GitLab reads the default branch's latest pipeline", async (t) => {
   fakeGitLab(t, (path) => {
     if (path.includes("/pipelines?ref=main")) return { body: [{ id: 10, sha: "aaa" }] };
-    if (path.includes("/merge_requests?state=opened")) return { body: [{ iid: 4, title: "Four", sha: "bbb", source_branch: "four" }, { iid: 5, title: "Five", sha: "ccc", source_branch: "five" }] };
-    if (path.includes("/merge_requests/4/pipelines")) return { body: [{ id: 11, sha: "bbb" }] };
-    if (path.includes("/merge_requests/5/pipelines")) return { status: 403, body: {} };
-    return { body: [{ id: 1, name: "test", stage: "ci", status: "success", duration: 31 }] };
+    if (path.includes("/pipelines/10/jobs")) return { body: [{ id: 1, name: "test", stage: "ci", status: "success", duration: 31 }] };
+    return { status: 500, body: {} };
   });
-  const snapshot = await gitlabCi(() => "https://gitlab.test", async () => "t").snapshot("acme/app", "main");
-  assert.deepEqual(snapshot.scopes.map((s) => [s.kind, s.number, s.status]), [["default", undefined, "passed"], ["change", 4, "passed"]]);
-  assert.deepEqual(snapshot.denied, ["MR !5"]);
+  const head = await gitlabCi(() => "https://gitlab.test", async () => "t").head("acme/app", "main");
+  assert.deepEqual([head.sha, head.status, head.checks[0]?.name], ["aaa", "passed", "ci / test"]);
 });
 
 test("a branch GitLab has no pipeline for is an empty scope, not a failure", async (t) => {
-  fakeGitLab(t, (path) => ({ body: path.includes("merge_requests") ? [] : [] }));
-  const snapshot = await gitlabCi(() => "https://gitlab.test", async () => "t").snapshot("acme/app", "main");
-  assert.equal(snapshot.scopes[0]?.checks.length, 0);
+  fakeGitLab(t, () => ({ body: [] }));
+  const head = await gitlabCi(() => "https://gitlab.test", async () => "t").head("acme/app", "main");
+  assert.deepEqual([head.status, head.checks.length], ["skipped", 0]);
 });
 
-test("GitLab logs not permitted, and a missing token, are named", async (t) => {
-  fakeGitLab(t, () => ({ status: 403, body: {} }));
-  await assert.rejects(gitlabCi(() => "https://gitlab.test", async () => "t").logs("acme/app", "1"), (e: unknown) => e instanceof CiError && e.failure === "logs_denied");
-  await assert.rejects(gitlabCi(() => "https://gitlab.test", async () => null).snapshot("a/b", "main"), (e: unknown) => e instanceof CiError && e.failure === "no_connection");
+test("a branch's runs include its merge request's pipelines once, newest first", async (t) => {
+  fakeGitLab(t, (path) => {
+    if (path.includes("/pipelines?ref=feature")) {
+      return { body: [{ id: 20, iid: 7, sha: "bbb", status: "success", source: "push", created_at: "2026-11-20T02:00:00Z", updated_at: "2026-11-20T02:03:00Z" }] };
+    }
+    if (path.includes("/merge_requests/4/pipelines")) {
+      return {
+        body: [
+          { id: 21, iid: 8, sha: "ccc", status: "failed", source: "merge_request_event", created_at: "2026-11-20T02:10:00Z", updated_at: "2026-11-20T02:12:00Z" },
+          { id: 20, iid: 7, sha: "bbb", status: "success", source: "push", created_at: "2026-11-20T02:00:00Z" },
+        ],
+      };
+    }
+    return { status: 500, body: {} };
+  });
+  const runs = await gitlabCi(() => "https://gitlab.test", async () => "t").runs("acme/app", "feature", 4);
+  assert.deepEqual(runs.map((r) => [r.id, r.number, r.status, r.conclusion, r.trigger, r.durationSeconds]), [
+    ["21", 8, "failed", "failed", "change", 120],
+    ["20", 7, "passed", null, "branch", 180],
+  ]);
+});
+
+test("a pipeline's jobs carry their traces; an erased or refused one says why", async (t) => {
+  fakeGitLab(t, (path) => {
+    if (path.endsWith("/pipelines/21")) return { body: { id: 21, iid: 8, sha: "ccc", status: "failed", source: "push", duration: 120 } };
+    if (path.includes("/pipelines/21/jobs")) {
+      return {
+        body: [
+          { id: 1, name: "build", stage: "build", status: "success" },
+          { id: 2, name: "test", stage: "test", status: "failed" },
+          { id: 3, name: "old", stage: "test", status: "success", erased_at: "2026-11-01T00:00:00Z" },
+        ],
+      };
+    }
+    if (path.endsWith("/jobs/1/trace")) return { body: "$ make" };
+    if (path.endsWith("/jobs/2/trace")) return { status: 403, body: {} };
+    return { status: 500, body: {} };
+  });
+  const detail = await gitlabCi(() => "https://gitlab.test", async () => "t").run("acme/app", "21");
+  assert.equal(detail.run.durationSeconds, 120);
+  assert.deepEqual(detail.jobs.map((j) => [j.name, j.status, j.logState, j.log]), [
+    ["build / build", "passed", "ok", "$ make"],
+    ["test / test", "failed", "denied", null],
+    ["test / old", "passed", "expired", null],
+  ]);
+});
+
+test("a missing GitLab token is named", async () => {
+  await assert.rejects(gitlabCi(() => "https://gitlab.test", async () => null).runs("a/b", "main", null), (e: unknown) => e instanceof CiError && e.failure === "no_connection");
 });

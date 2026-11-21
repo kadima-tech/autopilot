@@ -22,6 +22,7 @@ use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::{Host, ViewContext, Workspace};
 use autopilot_shared::api::{ApiClient, Workstream};
+use autopilot_shared::ci::CiSummary;
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::layout::contribution_ref;
 use autopilot_shared::present;
@@ -48,15 +49,18 @@ enum Tab {
     Memory,
     /// Run the tests, run the app and take a screenshot from the playbook.
     Verify,
+    /// The runs and logs of the branch the work builds against.
+    Ci,
 }
 
 impl Tab {
-    const ALL: [Tab; 5] = [
+    const ALL: [Tab; 6] = [
         Tab::Activity,
         Tab::Task,
         Tab::Changes,
         Tab::Memory,
         Tab::Verify,
+        Tab::Ci,
     ];
 
     fn key(self) -> &'static str {
@@ -66,6 +70,7 @@ impl Tab {
             Tab::Changes => "changes",
             Tab::Memory => "memory",
             Tab::Verify => "verify",
+            Tab::Ci => "ci",
         }
     }
 
@@ -76,6 +81,7 @@ impl Tab {
             Tab::Changes => "Changes",
             Tab::Memory => "Memory",
             Tab::Verify => "Check",
+            Tab::Ci => "CI",
         }
     }
 
@@ -121,9 +127,13 @@ pub struct EngineeringScreen {
     others: OtherTabs,
     /// The Check tab: the playbook's tests, run and screenshot for the selected work.
     verify: Entity<VerifyPanel>,
-    /// The repository's live CI: the header's entry point and its dialog.
+    /// The CI tab: the selected work's branch runs and their logs.
     ci: Entity<CiPanel>,
     _ci: Subscription,
+    /// Each listed workstream's CI in one word, for its row and the header.
+    ci_summaries: BTreeMap<String, CiSummary>,
+    /// A summary read is in flight; another waits for it.
+    ci_reading: bool,
     /// The run, build and test steps beside Activity, shown while the work
     /// waits in review or the merge queue (`verify::shows_steps`).
     inspector: Entity<VerifyInspector>,
@@ -146,8 +156,14 @@ impl EngineeringScreen {
         let verify = cx.new(|_| VerifyPanel::new(context.client.clone()));
         let ci = cx.new(|cx| CiPanel::new(context.client.clone(), cx));
         let host = context.host.clone();
-        let ci_events = cx.subscribe(&ci, move |this, _, event: &CiEvent, _| match event {
-            CiEvent::OpenConnections => this.open_connections(&host),
+        let ci_events = cx.subscribe(&ci, move |this, _, event: &CiEvent, cx| {
+            match event {
+                CiEvent::OpenConnections => this.open_connections(&host),
+                CiEvent::Read(summary) => {
+                    this.ci_summaries.insert(summary.workstream_id.clone(), summary.clone());
+                }
+            }
+            cx.notify();
         });
         let inspector = cx.new(|_| VerifyInspector::new(context.client.clone()));
         let mut screen = Self {
@@ -155,6 +171,8 @@ impl EngineeringScreen {
             verify,
             ci,
             _ci: ci_events,
+            ci_summaries: BTreeMap::new(),
+            ci_reading: false,
             inspector,
             client: context.client,
             links: context.links,
@@ -191,6 +209,7 @@ impl EngineeringScreen {
         if screen.app.loaded {
             screen.restore_selection(cx);
         }
+        screen.poll_ci_summaries(cx);
         screen
     }
 
@@ -232,6 +251,5 @@ impl Render for EngineeringScreen {
             .child(self.render_detail(cx))
             .children(self.fork.as_ref().map(|(dialog, _)| dialog.clone()))
             .children(viewer)
-            .child(self.ci.clone())
     }
 }

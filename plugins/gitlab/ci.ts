@@ -1,14 +1,17 @@
 import {
+  BRANCH_RUNS,
   CiError,
   ciFailureForStatus,
+  logStateForStatus,
   rollupStatus,
+  RUN_LOG_JOBS,
+  runSeconds,
   type CiCheck,
   type CiCheckStatus,
-  type CiScope,
+  type CiJob,
+  type CiRun,
   type CiSource,
 } from "../../apps/api/src/domain/providers/ci";
-
-const OPEN_CHANGES = 10;
 
 interface Job {
   id?: number;
@@ -18,6 +21,27 @@ interface Job {
   started_at?: string | null;
   duration?: number | null;
   web_url?: string | null;
+  finished_at?: string | null;
+  erased_at?: string | null;
+}
+
+interface Pipeline {
+  id?: number;
+  iid?: number | null;
+  name?: string | null;
+  sha?: string;
+  status?: string;
+  source?: string;
+  created_at?: string | null;
+  started_at?: string | null;
+  updated_at?: string | null;
+  finished_at?: string | null;
+  duration?: number | null;
+  web_url?: string | null;
+}
+
+function jobName(job: Job): string {
+  return job.stage && job.name ? `${job.stage} / ${job.name}` : String(job.name ?? "job");
 }
 
 /** A GitLab job or pipeline status as a check status. */
@@ -40,15 +64,37 @@ export function gitlabCheckStatus(status: string | undefined): CiCheckStatus {
   }
 }
 
+/** A conclusion worth naming beside the status; GitLab's statuses are already the words it shows. */
+function conclusionWord(status: string | undefined): string | null {
+  return status && ["failed", "canceled", "skipped", "manual"].includes(status) ? status : null;
+}
+
+export function gitlabRun(pipeline: Pipeline, now = Date.now()): CiRun {
+  const status = gitlabCheckStatus(pipeline.status);
+  const startedAt = pipeline.started_at ?? pipeline.created_at ?? null;
+  const took = pipeline.duration == null ? null : Math.round(pipeline.duration);
+  return {
+    id: String(pipeline.id ?? ""),
+    name: pipeline.name || "Pipeline",
+    number: pipeline.iid ?? pipeline.id ?? null,
+    sha: String(pipeline.sha ?? ""),
+    status,
+    conclusion: conclusionWord(pipeline.status),
+    startedAt,
+    durationSeconds: status === "running" ? runSeconds(status, startedAt, null, now) : (took ?? runSeconds(status, startedAt, pipeline.finished_at ?? pipeline.updated_at, now)),
+    url: pipeline.web_url ?? null,
+    trigger: pipeline.source === "merge_request_event" ? "change" : "branch",
+  };
+}
+
 export function gitlabCheck(job: Job, now = Date.now()): CiCheck {
   const status = gitlabCheckStatus(job.status);
   const startedAt = job.started_at ?? null;
-  const live = status === "running" && startedAt ? Math.max(0, Math.round((now - Date.parse(startedAt)) / 1000)) : null;
   return {
-    name: job.stage && job.name ? `${job.stage} / ${job.name}` : String(job.name ?? "job"),
+    name: jobName(job),
     status,
     startedAt,
-    durationSeconds: live ?? (job.duration == null ? null : Math.round(job.duration)),
+    durationSeconds: status === "running" ? runSeconds(status, startedAt, null, now) : job.duration == null ? null : Math.round(job.duration),
     runId: job.id ? String(job.id) : null,
     url: job.web_url ?? null,
   };
@@ -79,51 +125,62 @@ export function gitlabCi(baseUrl: () => string, token: () => Promise<string | nu
     return (await res.json()) as T;
   };
 
-  const scopeFor = async (project: string, pipeline: { id: number; sha: string } | undefined, base: Omit<CiScope, "sha" | "status" | "checks">, sha: string): Promise<CiScope> => {
-    if (!pipeline) return { ...base, sha, status: "skipped", checks: [] };
-    const jobs = await json<Job[]>(`/projects/${project}/pipelines/${pipeline.id}/jobs?per_page=100`);
-    const checks = jobs.map((job) => gitlabCheck(job));
-    return { ...base, sha: pipeline.sha || sha, status: rollupStatus(checks), checks };
+  /** A job's trace; one that cannot be read says why instead of failing the run. */
+  const jobLog = async (project: string, job: Job): Promise<Pick<CiJob, "log" | "logState">> => {
+    if (job.erased_at) return { log: null, logState: "expired" };
+    const res = await get(`/projects/${project}/jobs/${encodeURIComponent(String(job.id))}/trace`);
+    if (!res.ok) return { log: null, logState: logStateForStatus(res.status) };
+    return { log: await res.text(), logState: "ok" };
   };
 
   return {
     defaultTarget: (slug) => slug,
-    async snapshot(target, defaultBranch) {
+    async head(target, defaultBranch) {
       const project = encodeURIComponent(target);
-      const scopes: CiScope[] = [];
-      const denied: string[] = [];
-      const latest = await json<Array<{ id: number; sha: string }>>(
-        `/projects/${project}/pipelines?ref=${encodeURIComponent(defaultBranch)}&per_page=1`,
-      );
-      scopes.push(await scopeFor(project, latest[0], { kind: "default", branch: defaultBranch }, latest[0]?.sha ?? ""));
-      const requests = await json<Array<{ iid: number; title: string; sha: string; source_branch: string }>>(
-        `/projects/${project}/merge_requests?state=opened&per_page=${OPEN_CHANGES}`,
-      );
-      for (const request of requests) {
-        try {
-          const pipelines = await json<Array<{ id: number; sha: string }>>(
-            `/projects/${project}/merge_requests/${request.iid}/pipelines?per_page=1`,
-          );
-          scopes.push(
-            await scopeFor(project, pipelines[0], { kind: "change", number: request.iid, reference: `MR !${request.iid}`, title: request.title, branch: request.source_branch }, request.sha),
-          );
-        } catch (err) {
-          if (!(err instanceof CiError) || err.failure !== "denied") throw err;
-          denied.push(`MR !${request.iid}`);
-        }
-      }
-      return { scopes, denied };
+      const latest = await json<Pipeline[]>(`/projects/${project}/pipelines?ref=${encodeURIComponent(defaultBranch)}&per_page=1`);
+      const pipeline = latest[0];
+      if (!pipeline?.id) return { branch: defaultBranch, sha: "", status: "skipped", checks: [] };
+      const jobs = await json<Job[]>(`/projects/${project}/pipelines/${pipeline.id}/jobs?per_page=100`);
+      const checks = jobs.map((job) => gitlabCheck(job));
+      return { branch: defaultBranch, sha: String(pipeline.sha ?? ""), status: rollupStatus(checks), checks };
     },
-    async logs(target, runId) {
+    // A merge request's own pipelines run on its merge ref, not the branch, so they are read beside the branch's.
+    async runs(target, branch, change) {
       const project = encodeURIComponent(target);
-      const job = encodeURIComponent(runId);
-      const res = await get(`/projects/${project}/jobs/${job}/trace`);
-      if (res.status === 403 || res.status === 404) {
-        throw new CiError("logs_denied", "Run logs need additional permission or are no longer kept.");
+      const reads = [json<Pipeline[]>(`/projects/${project}/pipelines?ref=${encodeURIComponent(branch)}&per_page=${BRANCH_RUNS}`)];
+      if (change != null) reads.push(json<Pipeline[]>(`/projects/${project}/merge_requests/${change}/pipelines?per_page=${BRANCH_RUNS}`));
+      const seen = new Map<string, CiRun>();
+      for (const pipeline of (await Promise.all(reads)).flat()) {
+        const run = gitlabRun(pipeline);
+        if (!seen.has(run.id)) seen.set(run.id, run);
       }
-      if (!res.ok) throw new CiError(ciFailureForStatus(res.status), `GitLab answered HTTP ${res.status}.`);
-      const meta = await json<Job>(`/projects/${project}/jobs/${job}`).catch(() => null);
-      return { text: await res.text(), url: meta?.web_url ?? null };
+      return [...seen.values()]
+        .sort((a, b) => Date.parse(b.startedAt ?? "") - Date.parse(a.startedAt ?? "") || Number(b.id) - Number(a.id))
+        .slice(0, BRANCH_RUNS);
+    },
+    async run(target, runId) {
+      const project = encodeURIComponent(target);
+      const id = encodeURIComponent(runId);
+      const run = gitlabRun(await json<Pipeline>(`/projects/${project}/pipelines/${id}`));
+      const list = await json<Job[]>(`/projects/${project}/pipelines/${id}/jobs?per_page=100`);
+      const jobs = await Promise.all(
+        list.map(async (job, ix): Promise<CiJob> => {
+          const log = ix < RUN_LOG_JOBS ? await jobLog(project, job) : { log: null, logState: "missing" as const };
+          return {
+            id: String(job.id ?? ix),
+            name: jobName(job),
+            status: gitlabCheckStatus(job.status),
+            conclusion: conclusionWord(job.status),
+            startedAt: job.started_at ?? null,
+            completedAt: job.finished_at ?? null,
+            url: job.web_url ?? null,
+            // GitLab has no steps inside a job: the job is the step.
+            steps: [],
+            ...log,
+          };
+        }),
+      );
+      return { run, jobs };
     },
   };
 }

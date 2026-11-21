@@ -70,6 +70,10 @@ pub struct Theme {
     pub button_plain: ButtonColors,
     pub button_primary: ButtonColors,
     pub button_danger: ButtonColors,
+    /// A step that is safe to take now: merge a ready change.
+    pub button_success: ButtonColors,
+    /// A step that needs care first: fix conflicts, wait for CI.
+    pub button_warning: ButtonColors,
     pub code: CodeColors,
     pub diff: DiffColors,
     /// `.project-stage-filter:hover` and `.project-card:hover` borders.
@@ -127,6 +131,20 @@ pub const DARK_THEME: Theme = Theme {
         fg: 0xffb3a6,
         hover_bg: 0x2e1718,
         pressed_bg: 0x38191b,
+    },
+    button_success: ButtonColors {
+        bg: DARK.green,
+        border: DARK.green,
+        fg: DARK.bg,
+        hover_bg: 0x56c766,
+        pressed_bg: 0x34a145,
+    },
+    button_warning: ButtonColors {
+        bg: 0x2a2112,
+        border: 0x4d3b1c,
+        fg: 0xf0c674,
+        hover_bg: 0x332816,
+        pressed_bg: 0x3d301a,
     },
     code: CodeColors {
         block_fg: 0xc9cdd4,

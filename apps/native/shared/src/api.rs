@@ -1592,10 +1592,10 @@ impl ApiClient {
         self.read(self.request_on(&self.agent, "GET", path).call())
     }
 
-    /// The live CI of the repository a workstream works in, as its assigned
-    /// provider reports it now. Never served from the read cache: a stale
-    /// answer must not pass for a live one.
-    pub fn repository_ci(&self, workstream_id: &str) -> ApiResult<crate::ci::CiView> {
+    /// The runs of a workstream's own branch and change request, as the
+    /// repository's CI provider reports them now. Never served from the read
+    /// cache: a stale answer must not pass for a live one.
+    pub fn branch_ci(&self, workstream_id: &str) -> ApiResult<crate::ci::BranchCiView> {
         let path = format!("/api/workstreams/{}/ci", encode(workstream_id));
         self.read_fresh(&path)
     }
@@ -1605,7 +1605,7 @@ impl ApiClient {
         &self,
         workstream_id: &str,
         source: Option<(&str, &str)>,
-    ) -> ApiResult<crate::ci::CiView> {
+    ) -> ApiResult<crate::ci::BranchCiView> {
         let body = match source {
             Some((provider, target)) => serde_json::json!({ "provider": provider, "target": target }),
             None => serde_json::json!({ "provider": null, "target": null }),
@@ -1618,13 +1618,24 @@ impl ApiClient {
         serde_json::from_value(value).map_err(|error| ApiError::Decode(error.to_string()))
     }
 
-    /// One CI run's log.
-    pub fn ci_logs(&self, workstream_id: &str, run_id: &str) -> ApiResult<crate::ci::CiLogs> {
+    /// One run's jobs, steps and logs.
+    pub fn ci_run(&self, workstream_id: &str, run_id: &str) -> ApiResult<crate::ci::CiRunDetail> {
         self.read_fresh(&format!(
-            "/api/workstreams/{}/ci/logs?runId={}",
+            "/api/workstreams/{}/ci/runs/{}",
             encode(workstream_id),
             encode(run_id)
         ))
+    }
+
+    /// Each listed workstream's branch CI in one word.
+    pub fn ci_summaries(&self, workstream_ids: &[String]) -> ApiResult<crate::ci::CiSummaries> {
+        let ids: Vec<String> = workstream_ids.iter().map(|id| encode(id)).collect();
+        self.read_fresh(&format!("/api/ci/summary?workstreams={}", ids.join(",")))
+    }
+
+    /// The default branch's CI of each repository a project owns.
+    pub fn project_ci(&self, project_id: &str) -> ApiResult<crate::ci::ProjectCi> {
+        self.read_fresh(&format!("/api/projects/{}/ci", encode(project_id)))
     }
 
     pub fn workstream_diff(&self, id: &str) -> ApiResult<Diff> {

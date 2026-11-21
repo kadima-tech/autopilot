@@ -8,10 +8,10 @@ use autopilot_kit::screen;
 use autopilot_kit::screen::section_head;
 use autopilot_chat::{ApiChatSource, ChatView};
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
+use autopilot_shared::branch::{BranchState, ButtonTone};
 use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, Workstream};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::memory::WorkerMemoryContext;
-use autopilot_shared::usage::harness_model_label;
 use autopilot_shared::verify;
 use autopilot_shared::task_snapshot::{
     ContextAbsent, RunContextSnapshot, SnapshotAttachment, Target, TaskSnapshot, WorkstreamTaskSnapshot,
@@ -19,7 +19,7 @@ use autopilot_shared::task_snapshot::{
 use autopilot_plugin::{intents, Intent};
 use autopilot_ui::images::{self, thumbnail};
 use autopilot_ui::markdown;
-use autopilot_shared::present::{self, diff_file_entries, keep_diff_file, parse_patch, ParsedDiff};
+use autopilot_shared::present::{diff_file_entries, keep_diff_file, parse_patch, ParsedDiff};
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, theme};
 use autopilot_ui::{
@@ -219,6 +219,10 @@ impl EngineeringScreen {
             cx.notify();
             return;
         }
+        if action.kind == ActionKind::ViewCi {
+            self.set_tab(Tab::Ci, cx);
+            return;
+        }
         let noun = actions::change_noun(ws.pr_provider.as_deref());
         match Command::for_action(action.kind, &ws, noun) {
             Some(command) => self.run_command("primary", command, cx),
@@ -243,7 +247,17 @@ impl EngineeringScreen {
             detail.and_then(|d| d.change.as_ref()),
             detail.and_then(|d| d.change_error.as_deref()),
         );
-        actions::primary_action(&context)
+        self.branch_state(ws).action(actions::primary_action(&context))
+    }
+
+    /// Where the branch stands: the detail's own change read when it has one, and the CI summary.
+    pub(super) fn branch_state(&self, ws: &Workstream) -> BranchState {
+        let change = self
+            .detail
+            .as_ref()
+            .filter(|d| d.workstream_id == ws.id)
+            .and_then(|d| d.change.as_ref());
+        BranchState::of(ws, change, self.ci_summaries.get(&ws.id))
     }
 
     pub(super) fn load_diff(&mut self, cx: &mut Context<Self>) {
@@ -329,6 +343,9 @@ impl EngineeringScreen {
         if tab == Tab::Task {
             self.load_task(cx);
         }
+        if tab == Tab::Ci {
+            self.ci.update(cx, |ci, cx| ci.refresh(cx));
+        }
         if tab == Tab::Memory {
             let needs = self
                 .detail
@@ -350,69 +367,7 @@ impl EngineeringScreen {
         ws: &Workstream,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let harness = ws
-            .latest_run
-            .as_ref()
-            .filter(|run| !run.adapter.is_empty())
-            .map(|run| harness_model_label(&run.adapter, run.model.as_deref()));
-        let mut sub = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .text_size(px(12.))
-            .text_color(color(theme().base.dim))
-            .child(Pill::new(
-                ws.status.clone(),
-                present::status_label(&ws.status).to_owned(),
-            ))
-            .when(ws.archived, |el| {
-                el.child(Pill::new("archived", "Archived"))
-            })
-            .child(mono(ws.branch.clone()))
-            .when_some(harness, |el, harness| el.child(mono(harness)))
-            .when_some(
-                ws.latest_run.as_ref().and_then(|run| run.base_label()),
-                |el, label| el.child(mono(label)),
-            );
-        if let Some(session) = present::session_label(ws) {
-            sub = sub.child(session);
-        }
-        if ws.stats.files_changed > 0 {
-            sub = sub.child(
-                div()
-                    .flex()
-                    .gap(px(4.))
-                    .child(format!("{} files", ws.stats.files_changed))
-                    .child(
-                        div()
-                            .text_color(color(theme().base.green))
-                            .child(format!("+{}", ws.stats.additions)),
-                    )
-                    .child(
-                        div()
-                            .text_color(color(theme().base.red))
-                            .child(format!("−{}", ws.stats.deletions)),
-                    ),
-            );
-        }
-        let tests = ws.stats.tests_passed + ws.stats.tests_failed;
-        if tests > 0 {
-            let failed = if ws.stats.tests_failed > 0 {
-                format!(", {} failed", ws.stats.tests_failed)
-            } else {
-                String::new()
-            };
-            sub = sub.child(format!("{} passed{failed}", ws.stats.tests_passed));
-        }
-        if let Some(number) = ws.pr_number {
-            sub = sub.child(
-                div()
-                    .text_color(color(theme().base.accent))
-                    .child(format!("PR #{number}")),
-            );
-        }
-
+        let base = theme().base;
         div()
             .flex_none()
             .flex()
@@ -421,58 +376,69 @@ impl EngineeringScreen {
             .px(px(20.))
             .pt(px(12.))
             .border_b_1()
-            .border_color(color(theme().base.line))
+            .border_color(color(base.line))
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(8.))
+                    .flex_wrap()
+                    .items_start()
+                    .justify_between()
+                    .gap(px(10.))
                     .child(
                         div()
-                            .min_w_0()
+                            .flex_1()
+                            .min_w(px(240.))
                             .flex()
-                            .flex_col()
-                            .gap(px(6.))
+                            .items_center()
+                            .gap(px(8.))
                             .child(
                                 div()
                                     .text_size(px(16.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(ws.title.clone()),
                             )
-                            .child(sub),
+                            .when(ws.archived, |el| el.child(Pill::new("archived", "Archived"))),
                     )
                     .child(self.render_head_actions(ws, cx)),
             )
             .children(self.render_action_status())
             .children(self.render_stopped_banner(ws, cx))
-            .child({
-                let tabs = self.tabs();
-                let selected = match self.others.selected() {
-                    Some(ix) => tabs.len() + ix,
-                    None => tabs
-                        .iter()
-                        .position(|tab| *tab == self.current_tab())
-                        .unwrap_or(0),
-                };
-                Tabs::new("detail-tabs")
-                    .items(
-                        tabs.iter()
-                            .map(|tab| tab.label().to_owned())
-                            .chain(self.others.titles()),
-                    )
-                    .selected(selected)
-                    .on_select(cx.listener(move |this, ix: &usize, window, cx| {
-                        match tabs.get(*ix) {
-                            Some(tab) => this.set_tab(*tab, cx),
-                            None => {
-                                this.others.open(*ix - tabs.len(), window, cx);
-                                cx.notify();
-                            }
-                        }
-                    }))
-            })
+            .child(self.render_view_strip(cx))
     }
 
+    /// The detail's tabs, as the layout orders them, then other plugins' tabs.
+    fn render_view_strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let tabs = self.tabs();
+        let selected = match self.others.selected() {
+            Some(ix) => tabs.len() + ix,
+            None => tabs
+                .iter()
+                .position(|tab| *tab == self.current_tab())
+                .unwrap_or(0),
+        };
+        Tabs::new("detail-tabs")
+            .items(
+                tabs.iter()
+                    .map(|tab| tab.label().to_owned())
+                    .chain(self.others.titles()),
+            )
+            .selected(selected)
+            .on_select(cx.listener(move |this, ix: &usize, window, cx| {
+                match tabs.get(*ix) {
+                    Some(tab) => this.set_tab(*tab, cx),
+                    None => {
+                        this.others.open(*ix - tabs.len(), window, cx);
+                        cx.notify();
+                    }
+                }
+            }))
+    }
+
+    /// One calm trailing group: the next step first, coloured by where the
+    /// branch stands (green ready to merge, amber conflicts, red CI failing)
+    /// with that state on hover, the secondary actions plain, and a
+    /// destructive one last in the danger style. The header says the state
+    /// nowhere else.
     pub(super) fn render_head_actions(
         &self,
         ws: &Workstream,
@@ -480,40 +446,49 @@ impl EngineeringScreen {
     ) -> impl IntoElement {
         let busy = self.detail.as_ref().and_then(|d| d.busy.clone());
         let idle = busy.is_none();
-        let primary = self.primary_action(ws).map(|action| {
+        let action = self.primary_action(ws);
+        let destructive = action.as_ref().is_some_and(|a| a.kind == ActionKind::Cancel);
+        let state = self.branch_state(ws);
+        let primary = action.map(|action| {
             let pending = busy.as_deref() == Some("primary");
-            let variant = match action.kind {
-                ActionKind::Cancel => ButtonVariant::Plain,
-                _ => ButtonVariant::Primary,
+            let variant = match state.tone(action.kind) {
+                ButtonTone::Plain => ButtonVariant::Plain,
+                ButtonTone::Primary => ButtonVariant::Primary,
+                ButtonTone::Success => ButtonVariant::Success,
+                ButtonTone::Warning => ButtonVariant::Warning,
+                ButtonTone::Danger => ButtonVariant::Danger,
             };
             Button::new("primary-action", action.label.clone())
                 .variant(variant)
+                .when_some(action.title.clone(), |button, title| button.tooltip_text(title))
                 .pending(pending)
                 .disabled(!idle || action.disabled)
                 // Clicking a disabled action explains why, like the web's banner.
                 .explains_when_disabled()
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.primary(cx)))
+                .into_any_element()
         });
         let archived = ws.archived;
         let archive_label = if archived { "Restore" } else { "Archive" };
         let id = ws.id.clone();
+        let archive = Button::new("archive", archive_label)
+            .pending(busy.as_deref() == Some("archive"))
+            .disabled(!idle)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.run_command("archive", Command::archive(&id, !archived), cx)
+            }));
+        let (lead, last) = if destructive { (None, primary) } else { (primary, None) };
         div()
+            .flex_none()
             .flex()
             .flex_wrap()
-            .w_full()
+            .items_center()
             .justify_end()
             .gap(px(6.))
-            .children(primary)
-            .child(
-                Button::new("archive", archive_label)
-                    .pending(busy.as_deref() == Some("archive"))
-                    .disabled(!idle)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.run_command("archive", Command::archive(&id, !archived), cx)
-                    })),
-            )
-            .child(self.ci.update(cx, |ci, cx| ci.entry(cx)))
+            .children(lead)
+            .child(archive)
             .children(self.render_fork_button(ws, cx))
+            .children(last)
     }
 
     /// Pending, refused and confirmed writes, under the header.
@@ -2048,6 +2023,10 @@ impl EngineeringScreen {
             (None, Tab::Task) => self.render_task(detail, &ws, cx),
             (None, Tab::Changes) => self.render_changes(detail, cx),
             (None, Tab::Memory) => self.render_memory(detail),
+            (None, Tab::Ci) => {
+                self.ci.update(cx, |ci, cx| ci.visit(cx));
+                self.ci.clone().into_any_element()
+            }
             (None, Tab::Verify) => {
                 let project = self.app.project(&ws.project_id).cloned();
                 self.verify
@@ -2057,6 +2036,7 @@ impl EngineeringScreen {
                     .into_any_element()
             }
         };
+        self.ci.update(cx, |ci, cx| ci.show(&ws, cx));
         let beside = verify::shows_steps(&ws.status)
             && self.current_tab() == Tab::Activity
             && self.others.element().is_none();

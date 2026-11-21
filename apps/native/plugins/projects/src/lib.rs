@@ -67,6 +67,8 @@ pub struct ProjectsScreen {
     /// The Head of Product: its one surface, kept alive across pages so its
     /// conversation and routing survive.
     supervisor: Entity<SupervisorScreen>,
+    /// The open project's default-branch CI, on its Overview.
+    default_ci: Entity<autopilot_kit::project_ci::ProjectCiPanel>,
     projects: Vec<Project>,
     workstreams: Vec<Workstream>,
     harnesses: Vec<Harness>,
@@ -144,11 +146,13 @@ impl ProjectsScreen {
         .detach();
         let query = cx.new(|cx| TextInput::new("Find a project or repository…", cx));
         let observe = cx.observe(&query, |_, _, cx| cx.notify());
+        let default_ci = cx.new(|_| autopilot_kit::project_ci::ProjectCiPanel::new(client.clone()));
         let mut screen = Self {
             client,
             pm_group_open: true,
             home,
             supervisor,
+            default_ci,
             projects: Vec::new(),
             workstreams: Vec::new(),
             harnesses: Vec::new(),
@@ -452,6 +456,7 @@ impl ProjectsScreen {
                     }
                 },
                 dot: None,
+                ..Default::default()
             })
             .collect();
         let owner = cx.entity().downgrade();
@@ -484,6 +489,7 @@ impl ProjectsScreen {
                 title: project.name.clone().into(),
                 sub: project_line(project).into(),
                 dot: None,
+                ..Default::default()
             })
             .collect();
         let ids: Vec<String> = self.projects.iter().map(|p| p.id.clone()).collect();

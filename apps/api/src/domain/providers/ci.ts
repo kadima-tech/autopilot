@@ -4,7 +4,8 @@
  * A forge that can report CI implements `CiSource` on its `RepoProvider`
  * (`ci`). The control plane and every client read it through the registry and
  * never branch on a provider's name, so a new CI system adds an implementation,
- * not a second layout.
+ * not a second layout. Everything here is read-only: nothing re-runs, cancels
+ * or merges.
  */
 
 export type CiCheckStatus = "passed" | "failed" | "running" | "pending" | "cancelled" | "skipped";
@@ -16,39 +17,72 @@ export interface CiCheck {
   startedAt: string | null;
   /** How long it ran, or has run so far; null when the provider does not say. */
   durationSeconds: number | null;
-  /** The provider's id for the run, used to fetch logs. Null when there is nothing to open. */
+  /** The provider's id for the run. Null when there is nothing to open. */
   runId: string | null;
   /** The run on the provider's own site. */
   url: string | null;
 }
 
-/** The checks of one commit: the default branch's head, or an open change request's. */
+/** The checks of one commit: the head of a repository's default branch. */
 export interface CiScope {
-  kind: "default" | "change";
-  /** The change request's number; absent for the default branch. */
-  number?: number;
-  /** What the provider calls it ("PR #397", "MR !5"); absent for the default branch. */
-  reference?: string;
-  title?: string;
   branch: string;
   sha: string;
   status: CiCheckStatus;
   checks: CiCheck[];
 }
 
-export interface CiSnapshot {
-  scopes: CiScope[];
-  /** Scopes the provider refused to read (no permission), by label; the rest are still shown. */
-  denied: string[];
+/** One CI run (a workflow run, a pipeline) of a branch or of its change request. */
+export interface CiRun {
+  /** The provider's id for the run, used to open it. */
+  id: string;
+  /** The workflow or pipeline name. */
+  name: string;
+  /** The number the provider shows for it ("#582"); null when it has none. */
+  number: number | null;
+  sha: string;
+  status: CiCheckStatus;
+  /** The provider's own conclusion word ("timed_out", "failure"); null while it runs. */
+  conclusion: string | null;
+  startedAt: string | null;
+  /** How long it ran, or has run so far; null when the provider does not say. */
+  durationSeconds: number | null;
+  url: string | null;
+  /** What started it: a push to the branch, or its change request. */
+  trigger: "branch" | "change";
 }
 
-export interface CiRunLogs {
-  text: string;
+/** Whether a job's log is shown, or why not: it expired, reading it is not permitted, or the provider gave none. */
+export type CiLogState = "ok" | "expired" | "denied" | "missing";
+
+export interface CiStep {
+  name: string;
+  status: CiCheckStatus;
+  conclusion: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+}
+
+/** One job of a run, with its steps (when the provider has them) and its log. */
+export interface CiJob {
+  id: string;
+  name: string;
+  status: CiCheckStatus;
+  conclusion: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
   url: string | null;
+  steps: CiStep[];
+  log: string | null;
+  logState: CiLogState;
+}
+
+export interface CiRunDetail {
+  run: CiRun;
+  jobs: CiJob[];
 }
 
 /** Why a provider could not answer, so a client says so instead of showing stale or empty results. */
-export type CiFailure = "no_connection" | "denied" | "logs_denied" | "refused";
+export type CiFailure = "no_connection" | "denied" | "refused";
 
 export class CiError extends Error {
   constructor(
@@ -63,11 +97,18 @@ export class CiError extends Error {
 export interface CiSource {
   /** Where a repository's CI lives on this provider when none is assigned: its own slug, say. */
   defaultTarget?(repoSlug: string): string;
-  /** The default branch and the open change requests' checks. Throws `CiError`. */
-  snapshot(target: string, defaultBranch: string): Promise<CiSnapshot>;
-  /** One run's log. Throws `CiError`. */
-  logs(target: string, runId: string): Promise<CiRunLogs>;
+  /** The checks of the default branch's head commit. Throws `CiError`. */
+  head(target: string, defaultBranch: string): Promise<CiScope>;
+  /** A branch's runs, and its change request's when `change` names one, newest first. Throws `CiError`. */
+  runs(target: string, branch: string, change: number | null): Promise<CiRun[]>;
+  /** One run's jobs, steps and logs. A log that cannot be read says why in its `logState`. Throws `CiError`. */
+  run(target: string, runId: string): Promise<CiRunDetail>;
 }
+
+/** How many runs a branch shows: enough to see what changed, few enough to read at a glance. */
+export const BRANCH_RUNS = 20;
+/** Jobs of one run whose logs are read; a larger run's other jobs say their log was not read. */
+export const RUN_LOG_JOBS = 30;
 
 /** Newest-relevant status of a set: any failure fails it, then running, then pending. */
 export function rollupStatus(checks: Array<{ status: CiCheckStatus }>): CiCheckStatus {
@@ -88,9 +129,32 @@ export function secondsBetween(start: string | null | undefined, end: string | n
   return Number.isFinite(from) && Number.isFinite(to) && to >= from ? Math.round((to - from) / 1000) : null;
 }
 
+/** Seconds a run has taken: a finished one from start to end, a running one from start to `now`. */
+export function runSeconds(status: CiCheckStatus, start: string | null | undefined, end: string | null | undefined, now = Date.now()): number | null {
+  if (!start) return null;
+  if (status === "running") {
+    const from = Date.parse(start);
+    return Number.isFinite(from) ? Math.max(0, Math.round((now - from) / 1000)) : null;
+  }
+  return secondsBetween(start, end);
+}
+
 /** Turns a provider's HTTP refusal into the failure a client can name. */
 export function ciFailureForStatus(status: number): CiFailure {
   if (status === 401) return "no_connection";
   if (status === 403 || status === 404) return "denied";
   return "refused";
+}
+
+/** A job log's state from the provider's HTTP answer: 410 expired, 401/403 not permitted, anything else absent. */
+export function logStateForStatus(status: number): CiLogState {
+  if (status === 410) return "expired";
+  if (status === 401 || status === 403) return "denied";
+  return "missing";
+}
+
+/** The runs of the newest commit a branch has runs for, rolled up: what the branch's CI says now. */
+export function latestCommitRuns(runs: CiRun[]): CiRun[] {
+  const sha = runs[0]?.sha;
+  return sha ? runs.filter((run) => run.sha === sha) : [];
 }

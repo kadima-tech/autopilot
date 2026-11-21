@@ -87,6 +87,8 @@ pub enum ActionKind {
     MarkReady,
     FixConflicts,
     OpenChange,
+    /// Open the branch's CI: what a merge becomes while CI fails. Sends no command.
+    ViewCi,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -446,6 +448,7 @@ impl Command {
                 id,
                 format!("Could not open the {noun}."),
             ),
+            ActionKind::ViewCi => return None,
         })
     }
 }

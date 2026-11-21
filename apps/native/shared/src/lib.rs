@@ -57,6 +57,7 @@ pub mod actions;
 pub mod api;
 pub mod attachments;
 pub mod attention;
+pub mod branch;
 pub mod broker;
 pub mod ci;
 pub mod bug_report;
