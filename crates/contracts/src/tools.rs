@@ -15,6 +15,7 @@ pub enum ToolRole {
     Engineering,
     Design,
     Integration,
+    Canvas,
 }
 
 pub const TOOL_ROLES: &[&str] = ToolRole::WIRE;
@@ -27,6 +28,7 @@ impl ToolRole {
             ToolRole::Engineering => "Engineering worker",
             ToolRole::Design => "Design agent",
             ToolRole::Integration => "Integration",
+            ToolRole::Canvas => "Canvas agent",
         }
     }
 }

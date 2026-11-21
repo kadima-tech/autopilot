@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
-use autopilot_contracts::chat::{ChatSurface, ChatWorkspace};
+use autopilot_contracts::chat::{ChatSession, ChatSurface, ChatWorkspace};
 use autopilot_contracts::events::cap_event_payload;
 use autopilot_contracts::git_access::{open_forge_git_access, ForgeGitAccess};
 use autopilot_contracts::planning::{wrap_planning_context, PLANNING_CONTEXT_MAX_LINE_LENGTH};
@@ -386,7 +386,8 @@ async fn turn(
     if transport == WorkspaceTransport::Git {
         let config = &shared.git;
         if chat.workspace == ChatWorkspace::Scratch {
-            worktree = scratch_path(config, chat.surface.as_str(), &lease.workstream_id, &lease.run_id);
+            let turn = (chat.session != Some(ChatSession::HarnessResume)).then_some(lease.run_id.as_str());
+            worktree = scratch_path(config, chat.surface.as_str(), &lease.workstream_id, turn);
         } else {
             let git = lease.git.as_ref().ok_or_else(|| anyhow!("control plane did not provide a git workspace"))?;
             let forge = lease_forge(git);

@@ -105,8 +105,15 @@ fn segment(value: &str) -> String {
     }
 }
 
-pub fn scratch_path(config: &GitTransport, surface: &str, chat_id: &str, turn_id: &str) -> PathBuf {
-    config.data_dir.join("scratch").join(segment(surface)).join(segment(chat_id)).join(segment(turn_id))
+/// A turn's scratch directory. A turn that resumes its chat's harness session
+/// (`turn_id` None) uses one directory for the whole chat, because a harness
+/// keeps a session with the directory it ran in.
+pub fn scratch_path(config: &GitTransport, surface: &str, chat_id: &str, turn_id: Option<&str>) -> PathBuf {
+    let chat = config.data_dir.join("scratch").join(segment(surface)).join(segment(chat_id));
+    match turn_id {
+        Some(turn) => chat.join(segment(turn)),
+        None => chat.join("session"),
+    }
 }
 
 fn repo_cache_path(config: &GitTransport, repo_id: &str) -> PathBuf {
@@ -1115,6 +1122,15 @@ mod tests {
     use super::*;
     use crate::forge_access::testing::{access, FakeControlPlane};
     use crate::forge_access::ForgeAccessRenewal;
+
+    #[test]
+    fn a_resumed_chat_keeps_one_scratch_directory() {
+        let config = GitTransport { data_dir: PathBuf::from("/data"), control_base: String::new() };
+        let first = scratch_path(&config, "canvas", "pconv_1", None);
+        assert_eq!(first, PathBuf::from("/data/scratch/canvas/pconv_1/session"));
+        assert_eq!(scratch_path(&config, "canvas", "pconv_1", None), first);
+        assert_eq!(scratch_path(&config, "breakout", "pconv_2", Some("turn_1")), PathBuf::from("/data/scratch/breakout/pconv_2/turn_1"));
+    }
 
     #[test]
     fn the_control_base_comes_from_the_worker_url() {

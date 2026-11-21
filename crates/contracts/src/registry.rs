@@ -208,6 +208,7 @@ constants! {
     "AUTO_APPROVE_TOOLS_KEY" => tool_approval::AUTO_APPROVE_TOOLS_KEY,
     "BILLING_MODES" => credential_broker::BillingMode::WIRE,
     "BREAKOUT_RULES" => prompt_parts::breakout_rules(),
+    "CANVAS_RULES" => prompt_parts::canvas_rules(),
     "BREAKOUT_TOOLS" => prompt_parts::breakout_tools(),
     "BROKER_ERROR_CODES" => credential_broker::BrokerErrorCode::WIRE,
     "BROKER_REFRESH_AAD" => credential_broker::BROKER_REFRESH_AAD,

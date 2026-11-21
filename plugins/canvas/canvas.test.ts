@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PluginStorage } from "@autopilot/plugin-api";
-import { canvasTools, readable } from "./agent";
+import { AGENT_INSTRUCTIONS, canvasTools, readable, type ScreenRenderer } from "./agent";
 import { agentAppliesDirectly, applyOps, CanvasError, describeOps, emptyCanvas, nextSlot, roomStamp, type CanvasOp } from "./canvas";
 import { CanvasStore, StaleChangeError } from "./store";
 
@@ -179,8 +179,8 @@ test("an agent batch that would not apply is refused rather than kept", async ()
 
 test("the tools read and change the same document, answering with a state the agent can act on", async () => {
   const store = new CanvasStore(memoryStorage());
-  const [read, apply] = canvasTools(() => store);
-  const context = { projectId: "p1", role: "breakout", workstreamId: null, storage: memoryStorage(), log() {} };
+  const [read, apply] = canvasTools(() => store, noRenderer);
+  const context = { projectId: "p1", role: "canvas", workstreamId: null, storage: memoryStorage(), log() {} };
   assert.deepEqual(await apply!.handler({ title: "Directions", ops: [{ op: "room.add", id: "a", title: "A", feature: "F" }, { op: "frame.add", id: "a1", room: "a", name: "One", html: "<p>x</p>".repeat(400) }] }, context), { state: "applied", revision: 1 });
   const shown = (await read!.handler({}, context)) as ReturnType<typeof readable>;
   assert.equal(shown.frames[0]!.kind, "html");
@@ -189,4 +189,54 @@ test("the tools read and change the same document, answering with a state the ag
   assert.equal(pending.state, "pending");
   assert.match(String(((await apply!.handler({ ops: [{ op: "nope" }] }, context)) as { error: string }).error), /not valid/);
   assert.match(String(((await apply!.handler({ ops: [{ op: "frame.remove", frame: "zz" }] }, context)) as { error: string }).error), /no frame/);
+});
+
+const noRenderer: ScreenRenderer = async () => {
+  throw new Error("No screenshot command");
+};
+const toolContext = { projectId: "p1", role: "canvas", workstreamId: null, storage: memoryStorage(), log() {} };
+
+test("the canvas tools and instructions belong to the canvas agent alone", () => {
+  assert.equal(AGENT_INSTRUCTIONS.role, "canvas");
+  for (const tool of canvasTools(() => new CanvasStore(memoryStorage()), noRenderer)) assert.deepEqual(tool.roles, ["canvas"], tool.id);
+});
+
+test("waiting agent changes on the same revision accumulate, so several rendered screens are applied together", async () => {
+  const store = new CanvasStore(memoryStorage());
+  await store.apply("p1", app, "user");
+  await store.apply("p1", [{ op: "frame.update", frame: "home", heading: "One" }], "agent", "First");
+  await store.apply("p1", [{ op: "frame.update", frame: "signin", heading: "Two" }], "agent", "Second");
+  const waiting = await store.read("p1");
+  assert.equal(waiting.pending!.ops.length, 2);
+  assert.equal(waiting.pending!.summary, "First; Second");
+  const accepted = await store.decide("p1", "accept");
+  assert.deepEqual(accepted.frames.map((frame) => frame.heading), ["One", "Two"]);
+});
+
+test("capture renders a screen into an image frame, reviewed like any agent change", async () => {
+  const store = new CanvasStore(memoryStorage());
+  await store.apply("p1", app, "user");
+  const png = Buffer.from("89504e470d0a1a0a", "hex");
+  const asked: string[] = [];
+  const capture = canvasTools(() => store, async (projectId, screen) => {
+    asked.push(`${projectId}:${screen}`);
+    return png;
+  }).find((tool) => tool.id === "capture")!;
+
+  const added = (await capture.handler({ screen: "settings", frame: { id: "settings", room: "app", name: "Settings" } }, toolContext)) as { state: string };
+  assert.equal(added.state, "pending", "the app room is the user's to apply");
+  assert.deepEqual(asked, ["p1:settings"]);
+  const preview = (await store.preview(await store.read("p1")))!;
+  const frame = preview.frames.find((candidate) => candidate.id === "settings")!;
+  assert.deepEqual([frame.kind, frame.name, frame.image], ["image", "Settings", `data:image/png;base64,${png.toString("base64")}`]);
+
+  await store.decide("p1", "accept");
+  await capture.handler({ screen: "home", frame: { id: "home" } }, toolContext);
+  const updated = (await store.preview(await store.read("p1")))!.frames.find((candidate) => candidate.id === "home")!;
+  assert.equal(updated.kind, "image", "an existing frame is updated in place");
+
+  assert.match(String(((await capture.handler({ screen: "x", frame: { id: "new" } }, toolContext)) as { error: string }).error), /name the room/);
+  assert.match(String(((await capture.handler({ frame: { id: "a" } }, toolContext)) as { error: string }).error), /not valid/);
+  const failing = canvasTools(() => store, noRenderer).find((tool) => tool.id === "capture")!;
+  assert.deepEqual(await failing.handler({ screen: "x", frame: { id: "home" } }, toolContext), { error: "No screenshot command" });
 });

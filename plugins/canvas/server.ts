@@ -1,5 +1,10 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { playbookScreenCapture, pngSizeError } from "../../apps/api/src/domain/design-grounding";
+import type { Db } from "../../apps/api/src/db";
 import { defineTrustedPlugin } from "../../apps/api/src/plugins/trusted";
-import { AGENT_INSTRUCTIONS, canvasTools } from "./agent";
+import { AGENT_INSTRUCTIONS, canvasTools, type ScreenRenderer } from "./agent";
 import { registerCanvasRoutes } from "./routes";
 import { CanvasStore } from "./store";
 
@@ -16,7 +21,7 @@ export default defineTrustedPlugin({
       events.bus.emit("message", { kind: "canvas", projectId });
     });
     current = store;
-    for (const tool of canvasTools(started)) host.tools.register(tool);
+    for (const tool of canvasTools(started, playbookRenderer(db), (message) => host.log(message))) host.tools.register(tool);
     host.agents?.extend(AGENT_INSTRUCTIONS);
   },
   // Registered once per process, before the plugin may have started; they
@@ -31,4 +36,24 @@ let current: CanvasStore | undefined;
 function started(): CanvasStore {
   if (!current) throw new Error("The design canvas has not started.");
   return current;
+}
+
+/** A screen of the product, rendered by the project's playbook capture command in its checkout. */
+function playbookRenderer(db: Db): ScreenRenderer {
+  return async (projectId, screen) => {
+    const found = await playbookScreenCapture(db, projectId);
+    if (!found) throw new Error("This project's playbook has no screenshot command, so its screens cannot be rendered. Ask the user to add one (autopilot playbook set capture), or work from screenshots they attach.");
+    if (!found.capture) throw new Error(found.missing ?? "The project's screenshot command cannot run here.");
+    const dir = await mkdtemp(path.join(os.tmpdir(), "autopilot-canvas-"));
+    try {
+      const outFile = path.join(dir, "screen.png");
+      await found.capture.capture({ url: screen, outFile, width: 1440, height: 900 });
+      const png = await readFile(outFile);
+      const problem = pngSizeError(png);
+      if (problem) throw new Error(problem);
+      return png;
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  };
 }

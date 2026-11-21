@@ -18,7 +18,7 @@ import type { SealedBoxEnvelope } from "./harness-credentials";
 export const WORKER_PROTOCOL_VERSION = 2;
 
 /** The lease purposes protocol v1 knew; a workstream run has none. */
-export type LeasePurpose = "planning" | "breakout" | "design" | "supervisor";
+export type LeasePurpose = "planning" | "breakout" | "design" | "supervisor" | "canvas";
 
 /** What a worker needs to run one chat turn, independent of the surface it belongs to. */
 export interface LeaseChat {
@@ -34,6 +34,12 @@ export interface LeaseChat {
   /** What plugins add to this agent's instructions, one entry per plugin. Absent when none do. */
   instructions?: string[];
   workspace: "git-worktree" | "scratch";
+  /**
+   * `harness-resume`: the conversation continues one harness session, so a
+   * scratch workspace is kept per chat rather than per turn (a harness keeps a
+   * session with the directory it ran in). Absent: each turn starts fresh.
+   */
+  session?: "harness-resume";
   /**
    * The lease's task objective is written to `file` in the workspace, and the
    * harness gets `objective` instead, with `{path}` replaced by the file's path.
@@ -155,6 +161,8 @@ const PLANNING_CONTEXT_OBJECTIVE =
   "Read {path} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
 const BREAKOUT_CONTEXT_OBJECTIVE =
   "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel, propose new tickets and work the refinement sessions this breakout holds; plan, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
+const CANVAS_CONTEXT_OBJECTIVE =
+  "Read {path} for the design canvas as it is now, the attached images and the conversation. Respond to the latest user message, working on the canvas with the canvas tools.";
 const DESIGN_CONTEXT_OBJECTIVE =
   "Read {path} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.";
 
@@ -199,6 +207,15 @@ const SURFACE_LEASES: Record<ChatSurface, Omit<LeaseChat, "toolGrants" | "prompt
     tools: ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note", "planning.memory"],
     workspace: "scratch",
     contextFile: { file: "project-context.txt", objective: BREAKOUT_CONTEXT_OBJECTIVE },
+    activity: "intent-only",
+  },
+  canvas: {
+    surface: "canvas",
+    promptParts: ["role.canvas"],
+    tools: [],
+    workspace: "scratch",
+    session: "harness-resume",
+    contextFile: { file: "canvas-context.txt", objective: CANVAS_CONTEXT_OBJECTIVE },
     activity: "intent-only",
   },
   design: {
@@ -295,7 +312,8 @@ export function chatForLease(lease: {
 
 export type LeaseMessageKind = "heartbeat" | "event" | "complete";
 
-const LEGACY_PREFIX: Record<ChatSurface, string> = { workstream: "", planning: "planning.", breakout: "planning.", design: "design.", supervisor: "supervisor." };
+// A canvas turn shares the planning turn store, so a v1 message about one is a planning message.
+const LEGACY_PREFIX: Record<ChatSurface, string> = { workstream: "", planning: "planning.", breakout: "planning.", canvas: "planning.", design: "design.", supervisor: "supervisor." };
 
 /** The `type` (and, for v2, `surface`) a worker puts on a lease message for a control plane speaking `protocol`. */
 export function leaseMessageHeader(kind: LeaseMessageKind, surface: ChatSurface, protocol: number): { type: string; surface?: ChatSurface } {
@@ -317,6 +335,6 @@ export function readLeaseMessage(msg: { type?: unknown; surface?: unknown }): { 
   const kind = match[2] as LeaseMessageKind;
   if (match[1]) return { kind, surface: match[1] as ChatSurface, protocol: 1 };
   if (msg.surface === undefined) return { kind, surface: "workstream", protocol: 1 };
-  const surface = ["workstream", "planning", "breakout", "design", "supervisor"].includes(String(msg.surface)) ? (msg.surface as ChatSurface) : null;
+  const surface = ["workstream", "planning", "breakout", "design", "supervisor", "canvas"].includes(String(msg.surface)) ? (msg.surface as ChatSurface) : null;
   return { kind, surface, protocol: 2 };
 }

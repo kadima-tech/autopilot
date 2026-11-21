@@ -135,6 +135,8 @@ pub struct CanvasScreen {
     fields: Fields,
     agent: Option<AgentChat>,
     starting_agent: bool,
+    /// A request to send once the agent's conversation is open.
+    agent_request: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -146,6 +148,7 @@ impl CanvasScreen {
         links: LinkHandler,
         registry: Rc<WidgetRegistry>,
         repr: Representation,
+        tab: InspectorTab,
         cx: &mut Context<Self>,
     ) -> Self {
         let field = |placeholder: &str, cx: &mut Context<Self>| {
@@ -182,7 +185,7 @@ impl CanvasScreen {
             picked: Vec::new(),
             layer: Layer::Heading,
             repr,
-            tab: InspectorTab::Inspect,
+            tab,
             hand: false,
             space: false,
             viewport: Viewport::default(),
@@ -197,6 +200,7 @@ impl CanvasScreen {
             fields,
             agent: None,
             starting_agent: false,
+            agent_request: None,
             _subscriptions: subscriptions,
         }
     }
@@ -214,6 +218,11 @@ impl CanvasScreen {
 
     pub fn repr(&self) -> Representation {
         self.repr
+    }
+
+    /// The inspector tab the window remembers.
+    pub fn tab(&self) -> InspectorTab {
+        self.tab
     }
 
     fn canvas(&self) -> Option<&Canvas> {
@@ -811,7 +820,10 @@ impl CanvasScreen {
                             this.open_agent(id.to_owned(), cx);
                         }
                     }
-                    Err(error) => this.error = Some(error.message()),
+                    Err(error) => {
+                        this.agent_request = None;
+                        this.error = Some(error.message());
+                    }
                 }
             },
         );
@@ -832,7 +844,7 @@ impl CanvasScreen {
             id: conversation_id.clone(),
             project_id: project,
             title: "Design canvas".to_owned(),
-            kind: "breakout".to_owned(),
+            kind: "canvas".to_owned(),
             ..Default::default()
         };
         let backend =
@@ -840,6 +852,9 @@ impl CanvasScreen {
         let client = self.client.clone();
         let source = cx.new(|cx| ApiChatSource::new(client, backend, cx));
         let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
+        if let Some(text) = self.agent_request.take() {
+            chat.update(cx, |chat, cx| chat.send_text(text, cx));
+        }
         self.agent = Some(AgentChat {
             conversation_id,
             chat,
@@ -847,44 +862,21 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    /// The first pass: an engineering run maps the app as it is into the app room.
-    fn discover(&mut self, cx: &mut Context<Self>) {
-        let Some(project) = self.project.clone() else {
-            return;
-        };
-        if self.busy {
-            return;
-        }
-        self.busy = true;
-        screen::fetch(
-            &self.client,
-            cx,
-            move |client| {
-                client.send_json(
-                    "POST",
-                    &format!("/api/canvas/{}/discover", path(&project)),
-                    json!({}),
-                )
-            },
-            |this, result, cx| {
-                this.busy = false;
-                match result {
-                    Ok(value) => {
-                        this.status =
-                            "Mapping the app: an engineering run is reading the code".to_owned();
-                        if let Some(id) = value["workstreamId"].as_str() {
-                            cx.emit(ScreenEvent::OpenWorkstream(id.to_owned()));
-                        }
-                    }
-                    Err(error) => this.error = Some(error.message()),
-                }
-                this.load(cx);
-            },
-        );
+    /// The first pass: ask the design agent to map the app as it is into the app room.
+    fn discover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_tab(InspectorTab::Agent, window, cx);
+        self.ask_agent(model::DISCOVER_REQUEST.to_owned(), window, cx);
     }
 
-    fn open_workstream(&mut self, id: String, cx: &mut Context<Self>) {
-        cx.emit(ScreenEvent::OpenWorkstream(id));
+    /// Send a request to the design agent, opening its conversation first when needed.
+    fn ask_agent(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.agent {
+            Some(agent) => agent.chat.update(cx, |chat, cx| chat.send_text(text, cx)),
+            None => {
+                self.agent_request = Some(text);
+                self.ensure_agent(window, cx);
+            }
+        }
     }
 
     /// Fetch a version for the history comparison, once.

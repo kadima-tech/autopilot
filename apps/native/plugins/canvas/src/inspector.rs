@@ -351,9 +351,6 @@ impl CanvasScreen {
         let has_app = page
             .as_ref()
             .is_some_and(|page| page.canvas.app_room().is_some());
-        let discovery = page
-            .as_ref()
-            .and_then(|page| page.links.discovery_workstream_id.clone());
         let map = section()
             .child(heading("The app"))
             .child(muted(if has_app {
@@ -369,19 +366,10 @@ impl CanvasScreen {
                     .when(!has_app, |el| {
                         el.child(
                             Button::new("canvas-agent-discover", DISCOVER)
-                                .pending(self.busy)
-                                .on_click(
-                                    cx.listener(|this, _: &ClickEvent, _, cx| this.discover(cx)),
-                                ),
-                        )
-                    })
-                    .when_some(discovery, |el, id| {
-                        el.child(
-                            Button::new("canvas-open-discovery", "Open the mapping run").on_click(
-                                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.open_workstream(id.clone(), cx)
-                                }),
-                            ),
+                                .pending(self.starting_agent)
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.discover(window, cx)
+                                })),
                         )
                     }),
             );

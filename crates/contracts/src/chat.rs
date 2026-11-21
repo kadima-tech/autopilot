@@ -27,6 +27,7 @@ pub enum ChatSurface {
     Breakout,
     Design,
     Supervisor,
+    Canvas,
 }
 
 #[contract]

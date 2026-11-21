@@ -1001,6 +1001,8 @@ create table if not exists planning_conversations (
 create index if not exists planning_conversations_project on planning_conversations(project_id, updated_at);
 create unique index if not exists planning_conversations_external_idx
   on planning_conversations(project_id) where kind = 'mcp';
+create unique index if not exists planning_conversations_canvas_idx
+  on planning_conversations(project_id) where kind = 'canvas';
 create table if not exists planning_actions (
  id text primary key, conversation_id text not null references planning_conversations(id) on delete cascade,
  -- A chat_turns id. No foreign key, so a downgraded build that writes
@@ -1430,8 +1432,8 @@ create table if not exists chat_turns (
   started_at       timestamptz,
   finished_at      timestamptz,
   unique (surface, chat_id, request_key),
-  check (surface in ('planning','breakout','design','supervisor')),
-  check ((surface = 'supervisor' and conversation_id is null and review_id is null) or (surface = 'design' and review_id = chat_id) or (surface in ('planning','breakout') and conversation_id = chat_id))
+  check (surface in ('planning','breakout','canvas','design','supervisor')),
+  check ((surface = 'supervisor' and conversation_id is null and review_id is null) or (surface = 'design' and review_id = chat_id) or (surface in ('planning','breakout','canvas') and conversation_id = chat_id))
 );
 create unique index if not exists chat_turns_one_active_idx on chat_turns (surface, chat_id) where status in ('queued','running');
 create index if not exists chat_turns_queue_idx on chat_turns (status, created_at);
@@ -1936,6 +1938,8 @@ export const MIGRATIONS: string[] = [
   `alter table planning_conversations add column if not exists kind text not null default 'pm'`,
   `create unique index if not exists planning_conversations_external_idx
      on planning_conversations(project_id) where kind = 'mcp'`,
+  `create unique index if not exists planning_conversations_canvas_idx
+     on planning_conversations(project_id) where kind = 'canvas'`,
   `alter table planning_actions add column if not exists actor_kind text`,
   `alter table planning_actions add column if not exists actor_id text`,
   `alter table planning_actions add column if not exists actor_name text`,
@@ -2227,11 +2231,12 @@ export const MIGRATIONS: string[] = [
   // authenticated operator's portfolio, rather than an invented project.
   `alter table chat_turns drop constraint if exists chat_turns_surface_check`,
   `alter table chat_turns drop constraint if exists chat_turns_check`,
-  `alter table chat_turns add constraint chat_turns_surface_check check (surface in ('planning','breakout','design','supervisor'))`,
+  // The design canvas's agent is a planning-store conversation of its own surface.
+  `alter table chat_turns add constraint chat_turns_surface_check check (surface in ('planning','breakout','canvas','design','supervisor'))`,
   `alter table chat_turns add constraint chat_turns_check check (
      (surface='supervisor' and conversation_id is null and review_id is null) or
      (surface='design' and review_id=chat_id) or
-     (surface in ('planning','breakout') and conversation_id=chat_id))`,
+     (surface in ('planning','breakout','canvas') and conversation_id=chat_id))`,
   // Every turn of every chat, for readers that do not care which surface
   // stored it. Workstream turns are runs; their lease is fenced in memory.
   `alter table chat_turns add column if not exists waiting text`,

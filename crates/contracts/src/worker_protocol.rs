@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde::Serialize;
 
-use crate::chat::{ChatActivityMode, ChatOutputKind, ChatOutputSpec, ChatSurface, ChatWorkspace, ToolGrantId};
+use crate::chat::{ChatActivityMode, ChatOutputKind, ChatOutputSpec, ChatSession, ChatSurface, ChatWorkspace, ToolGrantId};
 use crate::prompt_parts::PromptPartId;
 use crate::harness_credentials::SealedBoxEnvelope;
 use crate::tools::LeaseToolGrant;
@@ -24,6 +24,7 @@ pub enum LeasePurpose {
     Breakout,
     Design,
     Supervisor,
+    Canvas,
 }
 
 /// The lease's task objective is written to `file`; the harness gets
@@ -46,6 +47,10 @@ pub struct LeaseChat {
     #[contract(optional)]
     pub instructions: Option<Vec<String>>,
     pub workspace: ChatWorkspace,
+    /// `harness-resume`: the chat continues one harness session, so its scratch
+    /// workspace is kept per chat rather than per turn. Absent: each turn starts fresh.
+    #[contract(optional)]
+    pub session: Option<ChatSession>,
     #[contract(optional)]
     pub context_file: Option<LeaseContextFile>,
     #[contract(optional)]
@@ -172,6 +177,7 @@ impl LeaseToolUrls {
 
 const PLANNING_CONTEXT_OBJECTIVE: &str = "Read {path} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
 const BREAKOUT_CONTEXT_OBJECTIVE: &str = "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel, propose new tickets and work the refinement sessions this breakout holds; plan, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
+const CANVAS_CONTEXT_OBJECTIVE: &str = "Read {path} for the design canvas as it is now, the attached images and the conversation. Respond to the latest user message, working on the canvas with the canvas tools.";
 const DESIGN_CONTEXT_OBJECTIVE: &str =
     "Read {path} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.";
 
@@ -179,6 +185,7 @@ struct SurfaceLease {
     prompt_parts: &'static [PromptPartId],
     tools: &'static [ToolGrantId],
     workspace: ChatWorkspace,
+    session: Option<ChatSession>,
     context_file: Option<(&'static str, &'static str)>,
     output: Option<(&'static str, usize)>,
     activity: ChatActivityMode,
@@ -192,6 +199,7 @@ fn surface_lease(surface: ChatSurface) -> SurfaceLease {
             prompt_parts: &[P::RoleSupervisor],
             tools: &[],
             workspace: ChatWorkspace::Scratch,
+            session: None,
             context_file: Some((
                 "portfolio-context.txt",
                 "Answer the user's question using only the authorized portfolio context and transcript below.",
@@ -203,6 +211,7 @@ fn surface_lease(surface: ChatSurface) -> SurfaceLease {
             prompt_parts: &[P::RulesWorktree, P::DesignHandoff, P::ToolPr, P::ToolImage],
             tools: &[T::PrOpen, T::ImageAdd, T::MemoryPropose],
             workspace: ChatWorkspace::GitWorktree,
+            session: None,
             context_file: None,
             output: None,
             activity: ChatActivityMode::Full,
@@ -220,6 +229,7 @@ fn surface_lease(surface: ChatSurface) -> SurfaceLease {
                 T::PlanningMemory,
             ],
             workspace: ChatWorkspace::Scratch,
+            session: None,
             context_file: Some(("project-context.txt", PLANNING_CONTEXT_OBJECTIVE)),
             output: None,
             activity: ChatActivityMode::IntentOnly,
@@ -228,7 +238,17 @@ fn surface_lease(surface: ChatSurface) -> SurfaceLease {
             prompt_parts: &[P::RoleBreakout, P::ToolPlanningBreakout],
             tools: &[T::PlanningContext, T::PlanningFocus, T::PlanningAction, T::PlanningRefine, T::PlanningNote, T::PlanningMemory],
             workspace: ChatWorkspace::Scratch,
+            session: None,
             context_file: Some(("project-context.txt", BREAKOUT_CONTEXT_OBJECTIVE)),
+            output: None,
+            activity: ChatActivityMode::IntentOnly,
+        },
+        ChatSurface::Canvas => SurfaceLease {
+            prompt_parts: &[P::RoleCanvas],
+            tools: &[],
+            workspace: ChatWorkspace::Scratch,
+            session: Some(ChatSession::HarnessResume),
+            context_file: Some(("canvas-context.txt", CANVAS_CONTEXT_OBJECTIVE)),
             output: None,
             activity: ChatActivityMode::IntentOnly,
         },
@@ -236,6 +256,7 @@ fn surface_lease(surface: ChatSurface) -> SurfaceLease {
             prompt_parts: &[P::RoleDesign],
             tools: &[],
             workspace: ChatWorkspace::Scratch,
+            session: None,
             context_file: Some(("design-context.txt", DESIGN_CONTEXT_OBJECTIVE)),
             output: Some(("design-artifact.json", 3 * 1024 * 1024)),
             activity: ChatActivityMode::ProgressOnly,
@@ -309,6 +330,7 @@ pub fn lease_chat(surface: ChatSurface, options: &LeaseChatOptions) -> LeaseChat
         tool_grants,
         instructions: options.instructions.clone().filter(|instructions| !instructions.is_empty()),
         workspace: lease.workspace,
+        session: lease.session,
         context_file: lease.context_file.map(|(file, objective)| LeaseContextFile { file: file.into(), objective: objective.into() }),
         output: lease.output.map(|(file, max_bytes)| ChatOutputSpec { kind: ChatOutputKind::JsonFile, file: file.into(), max_bytes }),
         activity: lease.activity,
@@ -322,6 +344,7 @@ pub fn surface_for_purpose(purpose: Option<LeasePurpose>) -> ChatSurface {
         Some(LeasePurpose::Breakout) => ChatSurface::Breakout,
         Some(LeasePurpose::Design) => ChatSurface::Design,
         Some(LeasePurpose::Supervisor) => ChatSurface::Supervisor,
+        Some(LeasePurpose::Canvas) => ChatSurface::Canvas,
     }
 }
 
@@ -332,6 +355,7 @@ pub fn purpose_for_surface(surface: ChatSurface) -> Option<LeasePurpose> {
         ChatSurface::Breakout => Some(LeasePurpose::Breakout),
         ChatSurface::Design => Some(LeasePurpose::Design),
         ChatSurface::Supervisor => Some(LeasePurpose::Supervisor),
+        ChatSurface::Canvas => Some(LeasePurpose::Canvas),
     }
 }
 
@@ -362,7 +386,8 @@ pub struct LeaseMessageHeader {
 fn legacy_prefix(surface: ChatSurface) -> &'static str {
     match surface {
         ChatSurface::Workstream => "",
-        ChatSurface::Planning | ChatSurface::Breakout => "planning.",
+        // A canvas turn shares the planning turn store, so a v1 message about one is a planning message.
+        ChatSurface::Planning | ChatSurface::Breakout | ChatSurface::Canvas => "planning.",
         ChatSurface::Design => "design.",
         ChatSurface::Supervisor => "supervisor.",
     }

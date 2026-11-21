@@ -223,7 +223,8 @@ export function refinementTicketObjective(input: {
     : objective;
 }
 /** Who originated a planning surface. MCP conversations are visible approval surfaces, not a second PM. */
-export type PlanningConversationKind = "pm" | "mcp" | "breakout";
+/** `canvas` is the design canvas's own agent: a project conversation outside the PM's threads. */
+export type PlanningConversationKind = "pm" | "mcp" | "breakout" | "canvas";
 export interface PlanningConversation { id: string; projectId: string; title: string; updatedAt: string; kind?: PlanningConversationKind }
 
 /**

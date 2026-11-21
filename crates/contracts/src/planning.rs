@@ -360,6 +360,8 @@ pub enum PlanningConversationKind {
     Pm,
     Mcp,
     Breakout,
+    /// The design canvas's own agent: a project conversation outside the PM's threads.
+    Canvas,
 }
 
 #[view]

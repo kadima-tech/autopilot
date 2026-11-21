@@ -90,9 +90,9 @@ impl GrantDialog {
         if self.scope_kind() == tools::SCOPE_PROJECT {
             self.project_id.clone()
         } else {
-            tools::ROLES
-                .get(self.role_ix)
-                .map(|(key, _)| (*key).to_owned())
+            tools::roles()
+                .nth(self.role_ix)
+                .map(|(key, _)| key.to_owned())
                 .unwrap_or_else(|| "engineering".to_owned())
         }
     }
@@ -101,9 +101,9 @@ impl GrantDialog {
         if self.scope_kind() == tools::SCOPE_PROJECT {
             "This project".to_owned()
         } else {
-            tools::ROLES
-                .get(self.role_ix)
-                .map(|(_, label)| (*label).to_owned())
+            tools::roles()
+                .nth(self.role_ix)
+                .map(|(_, label)| label.to_owned())
                 .unwrap_or_else(|| "Engineering worker".to_owned())
         }
     }
@@ -186,10 +186,7 @@ impl Render for GrantDialog {
                     .collect()
             })
             .unwrap_or_default();
-        let roles: Vec<String> = tools::ROLES
-            .iter()
-            .map(|(_, label)| (*label).to_owned())
-            .collect();
+        let roles: Vec<String> = tools::roles().map(|(_, label)| label.to_owned()).collect();
         let busy = self.status.busy;
         let executable = tool.map(|tool| tool.executable).unwrap_or(true);
         let scope_options = vec!["Agent role".to_owned(), "This project".to_owned()];

@@ -1,14 +1,18 @@
 import type { AgentExtension, PluginTool } from "@autopilot/plugin-api";
 import { z } from "zod";
-import { CanvasError, type CanvasDoc } from "./canvas";
+import { CanvasError, MAX_IMAGE, type CanvasDoc, type CanvasOp } from "./canvas";
 import type { CanvasStore } from "./store";
 
 export const PLUGIN_ID = "autopilot.canvas";
 export const READ_TOOL = `${PLUGIN_ID}.read`;
 export const APPLY_TOOL = `${PLUGIN_ID}.apply`;
+export const CAPTURE_TOOL = `${PLUGIN_ID}.capture`;
 
-/** The breakout the canvas opens for its design agent; the title is how the agent knows it is that one. */
+/** The title of the canvas agent's conversation. */
 export const AGENT_TITLE = "Design canvas";
+
+/** How long a capture call waits for the screenshot before it finishes in the background. */
+export const CAPTURE_WAIT_MS = 45_000;
 
 /** How much of a frame's HTML the read tool returns; the agent sends whole pages back through apply. */
 const HTML_PREVIEW = 1_500;
@@ -26,32 +30,14 @@ const OPERATIONS = [
   "frame.remove {frame}",
 ].join("; ");
 
-export const DISCOVERY_TITLE = "Map the app onto the design canvas";
-
-/** The discovery pass's objective: replicate the product as it is into the canvas's app room. */
-export function discoveryObjective(): string {
-  return [
-    "Build the project's design canvas from the product as it is today. This task changes no files: the canvas is the output, so make no commits and do not open a pull request.",
-    `1. Read the canvas with \`autopilot tool ${READ_TOOL} '{}'\`. If it has an app room, extend it rather than starting again.`,
-    "2. Discover the product's screens and how a user moves between them: read the routes, views and navigation in the code, and run or screenshot the app where the project playbook says how.",
-    `3. Write one batch with \`autopilot tool ${APPLY_TOOL} '<json>'\`: a room.add with role "app" and id "app", then one frame.add per screen (name = the screen's name, heading and detail = what it shows, action = its primary action, next = the frame that action leads to). Lay the frames out left to right in the order a user meets them, one row per area of the app. Give every frame an id so the links can name it.`,
-    "4. Where the look matters, give a frame kind \"html\" and a self-contained HTML page (inline CSS, no external requests) that replicates the screen.",
-    "5. Finish with a short summary of the screens and flows you mapped and anything you could not reach.",
-  ].join("\n");
-}
-
-/** What the canvas breakout is asked to focus on when it opens. */
-export function agentProblem(projectName: string): string {
-  return `Design ${projectName} together with the user on the project's design canvas. Use the ${PLUGIN_ID} tools to read and change the canvas; the user edits the same canvas in the Canvas view.`;
-}
-
-/** What the design agent is told, on top of the breakout's own rules. */
+/** What the canvas agent is told, on top of the platform's canvas agent rules. */
 export const AGENT_INSTRUCTIONS: AgentExtension = {
-  role: "breakout",
+  role: "canvas",
   instructions: [
-    `When this breakout's title is "${AGENT_TITLE}", you are the project's design agent and the design canvas is your shared workspace with the user. Read it first with ${READ_TOOL}; change it only with ${APPLY_TOOL}.`,
+    `The design canvas is your shared workspace with the user. Read it first with ${READ_TOOL}; change it only with ${APPLY_TOOL}. Rooms with role "app" hold the product as it is; "proposal" rooms are directions for a feature.`,
+    `Rendering the app: when the app room is missing screens, or the user asks to see the product as it is, render them with ${CAPTURE_TOOL}, one screen per call, into frames of the app room (create it with room.add id "app", role "app" first). Lay frames out left to right in the order a user meets them, one row per area, and link them with next. Where the look matters for a direction, replicate the screen as an HTML frame (a self-contained page, inline CSS, no external requests).`,
     "Design shotgun: for a new feature or a request with more than one reasonable answer, propose two to four distinct directions, each its own proposal room with the same feature name, a one-line brief and linked frames for the flow. Give rooms and frames ids so links can name them. Your new proposal rooms appear at once as alternatives; changes to the app room or to rooms the user owns or has made current wait for the user to apply them, so say what you proposed and let them choose.",
-    "When the user picks a direction or asks to combine frames from several, use room.current, rooms.combine and room.merge as they ask. Use HTML frames (self-contained pages, inline CSS) for screens whose look matters, and image frames with a URL or data URI for generated images.",
+    "When the user picks a direction or asks to combine frames from several, use room.current, rooms.combine and room.merge as they ask. Use image frames with a URL or data URI for generated images, and open the images the user attaches when they are references for a screen.",
   ].join(" "),
 };
 
@@ -69,9 +55,50 @@ export function readable(doc: CanvasDoc) {
   };
 }
 
-const ROLES: PluginTool["roles"] = ["breakout", "pm", "engineering"];
+/** Only the canvas agent works on the canvas; a role's grants can be widened in the tool library. */
+const ROLES: PluginTool["roles"] = ["canvas"];
 
-export function canvasTools(store: () => CanvasStore): PluginTool[] {
+/** Renders one screen of the project's product to a PNG; throws a sentence the agent can act on. */
+export type ScreenRenderer = (projectId: string, screen: string) => Promise<Buffer>;
+
+const CaptureInput = z.object({
+  screen: z.string().trim().min(1, "Name the screen (its route or name) to render").max(200),
+  frame: z.object({
+    id: z.string().trim().min(1).max(64),
+    room: z.string().trim().min(1).max(64).optional(),
+    name: z.string().trim().min(1).max(120).optional(),
+    x: z.number().finite().optional(),
+    y: z.number().finite().optional(),
+    note: z.string().max(2000).optional(),
+  }),
+  title: z.string().max(200).optional(),
+});
+
+/** Apply an agent's batch and say what happened in the words the tools return. */
+async function applyAsAgent(store: CanvasStore, projectId: string, ops: unknown, title?: string) {
+  try {
+    const outcome = await store.apply(projectId, ops, "agent", title);
+    return outcome.state === "pending"
+      ? { state: "pending", revision: outcome.canvas.revision, summary: outcome.summary, note: "Waiting for the user to apply it in the Canvas view." }
+      : { state: "applied", revision: outcome.canvas.revision };
+  } catch (err) {
+    if (err instanceof CanvasError) return { error: err.message };
+    if (err instanceof z.ZodError) return { error: `The operations are not valid: ${err.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}` };
+    throw err;
+  }
+}
+
+/** The op that puts a rendered screen into its frame: an update when the frame exists, else a new image frame. */
+export function captureOp(doc: CanvasDoc, frame: z.infer<typeof CaptureInput>["frame"], screen: string, image: string): CanvasOp {
+  const placed = { ...(frame.x === undefined ? {} : { x: frame.x }), ...(frame.y === undefined ? {} : { y: frame.y }), ...(frame.note === undefined ? {} : { note: frame.note }) };
+  if (doc.frames.some((existing) => existing.id === frame.id)) {
+    return { op: "frame.update", frame: frame.id, kind: "image", image, ...(frame.name ? { name: frame.name } : {}), ...placed };
+  }
+  if (!frame.room) throw new CanvasError(`There is no frame "${frame.id}" yet; name the room to add it to.`);
+  return { op: "frame.add", id: frame.id, room: frame.room, name: frame.name ?? screen, kind: "image", image, ...placed };
+}
+
+export function canvasTools(store: () => CanvasStore, render: ScreenRenderer, log: (message: string) => void = () => {}): PluginTool[] {
   return [
     {
       id: "read",
@@ -98,16 +125,39 @@ export function canvasTools(store: () => CanvasStore): PluginTool[] {
       roles: ROLES,
       async handler(input, context) {
         const body = (input ?? {}) as { ops?: unknown; title?: unknown };
-        try {
-          const outcome = await store().apply(context.projectId, body.ops, "agent", typeof body.title === "string" ? body.title : undefined);
-          return outcome.state === "pending"
-            ? { state: "pending", revision: outcome.canvas.revision, summary: outcome.summary, note: "Waiting for the user to apply it in the Canvas view." }
-            : { state: "applied", revision: outcome.canvas.revision };
-        } catch (err) {
-          if (err instanceof CanvasError) return { error: err.message };
-          if (err instanceof z.ZodError) return { error: `The operations are not valid: ${err.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}` };
-          throw err;
-        }
+        return applyAsAgent(store(), context.projectId, body.ops, typeof body.title === "string" ? body.title : undefined);
+      },
+    },
+    {
+      id: "capture",
+      name: "Render a screen of the app",
+      description: "Screenshot one screen of the project's product with its playbook's capture command and put it in an image frame on the canvas.",
+      usage: `autopilot tool ${CAPTURE_TOOL} '{"screen":"<route or screen name>","frame":{"id":"<frame id>","room":"app","name":"<screen name>","x"?:0,"y"?:0}}' — renders the screen and puts it in that frame (an existing frame is updated, otherwise one is added to the room), reviewed like any apply. Returns the apply result, {state:"rendering"} when the screen is still rendering (it lands in the frame when done; read the canvas later), or {error}.`,
+      permission: "design:write",
+      parameters: [
+        { name: "screen", type: "string", description: "The screen to render: its route or name, as the playbook's capture command takes it.", required: true },
+        { name: "frame", type: "object", description: "The frame the screenshot goes in: id, and room and name for a new one; x and y optional.", required: true },
+        { name: "title", type: "string", description: "One line for history.", required: false },
+      ],
+      roles: ROLES,
+      async handler(input, context) {
+        const parsed = CaptureInput.safeParse(input ?? {});
+        if (!parsed.success) return { error: `The capture is not valid: ${parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}` };
+        const { screen, frame, title } = parsed.data;
+        const projectId = context.projectId;
+        const work = (async () => {
+          const png = await render(projectId, screen);
+          const image = `data:image/png;base64,${png.toString("base64")}`;
+          if (image.length > MAX_IMAGE) throw new CanvasError(`The screenshot of "${screen}" is ${Math.round(png.length / 1024)} KB, larger than an image frame holds.`);
+          const op = captureOp(await store().read(projectId), frame, screen, image);
+          return applyAsAgent(store(), projectId, [op], title ?? `Rendered ${screen}`);
+        })().catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }));
+        const waited = await Promise.race([work, new Promise<null>((resolve) => setTimeout(resolve, CAPTURE_WAIT_MS, null).unref?.())]);
+        if (waited) return waited;
+        void work.then((result) => {
+          if ("error" in result) log(`Rendering "${screen}" for the canvas failed: ${result.error}`);
+        });
+        return { state: "rendering", frame: frame.id, note: `"${screen}" is still rendering; it lands in frame "${frame.id}" when done. Read the canvas later to see it.` };
       },
     },
   ];

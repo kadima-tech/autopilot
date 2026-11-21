@@ -790,6 +790,17 @@ export async function registerPluginTools(db: Db, tools: PluginToolEntry[]): Pro
       if (String(existing.handler ?? "") !== tool.key) {
         await db.rows(`update tool_definitions set handler = $2 where id = $1`, [existing.id, tool.key]);
       }
+      // A role the plugin asks for that has never had a grant row (a role new
+      // since the tool was added) is granted; a revoked grant keeps its row,
+      // so it stays revoked.
+      for (const role of tool.roles) {
+        await db.rows(
+          `insert into tool_grants (id, tool_id, version, scope_kind, scope_id, granted_by)
+           select $1,$2,1,'role',$3,$4
+            where not exists (select 1 from tool_grants where tool_id = $2 and scope_kind = 'role' and scope_id = $3)`,
+          [newId("toolg"), existing.id, role, `plugin:${tool.pluginId}`],
+        );
+      }
       continue;
     }
     const id = definitionIdForKey(tool.key);

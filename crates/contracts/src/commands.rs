@@ -54,6 +54,7 @@ pub enum ChatRefSurface {
     Planning,
     Breakout,
     Design,
+    Canvas,
 }
 
 /// A chat reference in a command; mirrors `ChatRef` without the supervisor.
