@@ -3,7 +3,7 @@
 //! own entries. Nothing here invents progress: a turn that stopped reports
 //! its stopped state, however quiet its last minutes were.
 
-use super::{ChatEntry, ChatTurnState};
+use super::{ChatEntry, ChatRole, ChatTurnState};
 use crate::present::{format_duration, format_elapsed, parse_iso_seconds};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +44,9 @@ pub struct TurnStatus {
     pub started_at: Option<String>,
     /// When the turn's newest entry was recorded, inside a burst included.
     pub evidence_at: Option<String>,
+    /// The agent has recorded something for the turn: more than the user's
+    /// own message.
+    pub observed: bool,
     /// From the first entry to the newest: what the transcript retains of
     /// the turn's duration.
     pub retained: String,
@@ -92,6 +95,7 @@ pub fn turn_status(
         phase,
         started_at,
         evidence_at,
+        observed: own.iter().any(|entry| entry.role != ChatRole::User),
         retained,
     })
 }
@@ -106,10 +110,6 @@ pub fn transcript_shows_error(entries: &[ChatEntry], error: &str) -> bool {
     });
     !error.is_empty() && shown.is_some_and(|shown| shown.trim() == error)
 }
-
-/// Seconds without new evidence after which a working turn is reported as
-/// silent.
-const SILENT_AFTER: i64 = 120;
 
 /// What the line under the transcript reports: a turn's phase, or that the
 /// phase is not known.
@@ -130,7 +130,8 @@ pub enum StatusKind {
 pub struct StatusFacts {
     pub kind: StatusKind,
     pub started: Option<i64>,
-    pub evidence: Option<i64>,
+    /// See [`TurnStatus::observed`].
+    pub observed: bool,
     pub retained: String,
     /// Why a queued turn has not started, when the control plane says.
     pub queue_reason: Option<String>,
@@ -156,7 +157,7 @@ impl StatusFacts {
         Self {
             kind,
             started: None,
-            evidence: None,
+            observed: false,
             retained: String::new(),
             queue_reason: None,
         }
@@ -179,7 +180,7 @@ impl StatusFacts {
         Self {
             kind,
             started: seconds(&status.started_at),
-            evidence: seconds(&status.evidence_at),
+            observed: status.observed,
             retained: status.retained.clone(),
             queue_reason: sentence(queue_reason),
         }
@@ -208,19 +209,6 @@ impl StatusFacts {
         }
     }
 
-    /// Empty while evidence is fresh: the in-flight activity above the line
-    /// already says what the turn is doing and how recently. Only what the
-    /// transcript cannot show is said here: no evidence yet, or a silence.
-    fn working_detail(&self, now: i64) -> String {
-        let Some(age) = self.evidence.map(|at| (now - at).max(0)) else {
-            return "Execution observed · no evidence recorded yet".to_owned();
-        };
-        if age >= SILENT_AFTER {
-            return format!("Execution observed · last evidence {age}s ago · no newer description");
-        }
-        String::new()
-    }
-
     fn turn_line(&self, phase: TurnPhase, now: i64) -> (String, String) {
         match phase {
             TurnPhase::Queued => (
@@ -232,7 +220,8 @@ impl StatusFacts {
                     None => "Acknowledged in queue · execution not observed".to_owned(),
                 },
             ),
-            TurnPhase::Working => (self.elapsed(now, "elapsed"), self.working_detail(now)),
+            // The in-flight activity above says what the turn is doing.
+            TurnPhase::Working => (self.elapsed(now, "elapsed"), String::new()),
             TurnPhase::Waiting => (
                 self.retained_clock(),
                 "Input requested · use the existing reply composer".to_owned(),
@@ -258,6 +247,12 @@ impl StatusFacts {
 
     pub fn line(&self, now: i64) -> StatusLine {
         let (label, running, (clock, detail)) = match self.kind {
+            // Running, but nothing recorded yet to show above the line.
+            StatusKind::Turn(TurnPhase::Working) if !self.observed => (
+                "Waiting",
+                true,
+                self.turn_line(TurnPhase::Working, now),
+            ),
             StatusKind::Turn(phase) => (
                 phase.label(),
                 phase == TurnPhase::Working,
@@ -415,6 +410,18 @@ mod tests {
     }
 
     #[test]
+    fn only_the_agent_s_entries_make_a_turn_observed() {
+        let mut request = entry("2026-01-01T00:00:00Z", "", false);
+        request.role = ChatRole::User;
+        request.activity = None;
+        let status = turn_status(&turn("running"), &[request.clone()], false).unwrap();
+        assert!(!status.observed);
+        let reply = entry("2026-01-01T00:00:05Z", "Bash", true);
+        let status = turn_status(&turn("running"), &[request, reply], false).unwrap();
+        assert!(status.observed);
+    }
+
+    #[test]
     fn other_turns_entries_are_ignored() {
         let mut other = entry("2026-01-01T00:00:00Z", "old", false);
         other.turn_id = Some("t0".into());
@@ -429,7 +436,7 @@ mod tests {
         StatusFacts {
             kind,
             started: Some(START),
-            evidence: Some(START + 72),
+            observed: true,
             retained: "1m 24s".into(),
             queue_reason: None,
         }
@@ -535,18 +542,20 @@ mod tests {
     }
 
     #[test]
-    fn a_working_turn_repeats_nothing_the_activity_shows_until_it_goes_silent() {
+    fn a_running_turn_is_one_line_working_once_it_has_activity() {
         let working = facts(StatusKind::Turn(TurnPhase::Working));
-        assert_eq!(working.line(START + 72 + 119).detail, "");
+        let line = working.line(START + 72 + 600);
         assert_eq!(
-            working.line(START + 72 + 132).detail,
-            "Execution observed · last evidence 132s ago · no newer description"
+            (line.label, line.detail.as_str(), line.running),
+            ("Working", "", true),
+            "however long the silence, nothing is repeated under the label"
         );
-        let mut bare = working.clone();
-        bare.evidence = None;
+        let mut waiting = working.clone();
+        waiting.observed = false;
+        let line = waiting.line(START + 84);
         assert_eq!(
-            bare.line(START + 84).detail,
-            "Execution observed · no evidence recorded yet"
+            (line.label, line.clock.as_str(), line.detail.as_str(), line.running),
+            ("Waiting", "1m 24s elapsed", "", true)
         );
         assert!(working.ticks());
     }
