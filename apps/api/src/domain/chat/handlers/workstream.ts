@@ -1,4 +1,10 @@
-import { chatEntriesFromEvents, workstreamProjection, type ChatRef, type ChatTurnState } from "@autopilot/contracts";
+import {
+  chatEntriesFromEvents,
+  WORKSTREAM_ACTIVITY_TYPES,
+  workstreamProjection,
+  type ChatRef,
+  type ChatTurnState,
+} from "@autopilot/contracts";
 import type { Db } from "../../../db";
 import type { CommandService } from "../../commands";
 import type { EventStore } from "../../store";
@@ -35,7 +41,11 @@ export class WorkstreamChatHandler implements ChatHandler {
   }
 
   async project(ref: ChatRef, page: { before?: number; limit: number; turn: ChatTurnState | null }) {
-    const stored = await this.store.readChat(ref, { before: page.before, limit: page.limit });
+    const stored = await this.store.readChat(ref, {
+      before: page.before,
+      limit: page.limit,
+      alignActivity: WORKSTREAM_ACTIVITY_TYPES,
+    });
     return {
       entries: chatEntriesFromEvents(workstreamProjection, stored.events, { live: page.turn?.status === "running" }),
       hasOlder: stored.hasMore,

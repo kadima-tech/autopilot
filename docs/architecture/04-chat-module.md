@@ -119,6 +119,13 @@ The core also folds tool calls and keeps bursts whole:
   `turn.status` row) does not split the burst around it; if it belongs to the
   burst's turn it still ends the burst's duration.
 
+A projected page also never begins inside an activity burst: `readChat` takes
+the surface's activity types and grows a page back to the burst's first row.
+Projecting from the middle would make every page add another collapsible group
+for the same burst as older history is loaded. The native source keeps entries
+that slide out of the newest page, so a refresh only appends; `Load older` is
+the only action that adds entries above them.
+
 #### Tool calls
 
 The `tool.call` event payload is

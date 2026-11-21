@@ -183,36 +183,37 @@ impl RequestKeys {
 pub struct Pages {
     older: Vec<ChatEntry>,
     latest: Vec<ChatEntry>,
-    older_has_more: Option<bool>,
-    latest_has_more: bool,
+    /// A page that had nothing older than it has been seen, so every row from
+    /// the start of the chat is in the transcript.
+    reached_start: bool,
 }
 
 impl Pages {
-    /// Replace the newest page. With older pages loaded, stored entries that
-    /// slid out of it move to the older ones so nothing between them is lost.
+    /// Replace the newest page. Every entry that slid out of it is kept in
+    /// front of the newest page: a refresh must not hide history the client
+    /// already shows. Pagination only goes further back, so a page leaves the
+    /// transcript once the user has seen it only when its key is refreshed.
     pub fn set_latest(&mut self, entries: Vec<ChatEntry>, has_older: bool) {
-        if self.older_has_more.is_some() {
-            let kept: HashSet<&str> = entries.iter().map(|e| e.key.as_str()).collect();
-            let slid: Vec<ChatEntry> = self
-                .latest
-                .iter()
-                .filter(|e| e.seq.is_some() && !kept.contains(e.key.as_str()))
-                .cloned()
-                .collect();
-            self.older.extend(slid);
-        }
+        let kept: HashSet<&str> = entries.iter().map(|e| e.key.as_str()).collect();
+        let slid: Vec<ChatEntry> = self
+            .latest
+            .iter()
+            .filter(|e| e.seq.is_some() && !kept.contains(e.key.as_str()))
+            .cloned()
+            .collect();
+        self.older.extend(slid);
         self.latest = entries;
-        self.latest_has_more = has_older;
+        self.reached_start |= !has_older;
     }
 
     pub fn push_older(&mut self, mut entries: Vec<ChatEntry>, has_older: bool) {
         entries.append(&mut self.older);
         self.older = entries;
-        self.older_has_more = Some(has_older);
+        self.reached_start |= !has_older;
     }
 
     pub fn has_older(&self) -> bool {
-        self.older_has_more.unwrap_or(self.latest_has_more)
+        !self.reached_start
     }
 
     /// The seq the next older page ends before.
@@ -228,10 +229,12 @@ impl Pages {
     /// older ones).
     pub fn entries(&self) -> Vec<ChatEntry> {
         let latest: HashSet<&str> = self.latest.iter().map(|e| e.key.as_str()).collect();
+        let mut seen = HashSet::new();
         self.older
             .iter()
             .filter(|entry| !latest.contains(entry.key.as_str()))
             .chain(&self.latest)
+            .filter(|entry| seen.insert(entry.key.as_str()))
             .cloned()
             .collect()
     }
@@ -718,6 +721,27 @@ mod tests {
 
     fn keys(entries: &[ChatEntry]) -> Vec<&str> {
         entries.iter().map(|e| e.key.as_str()).collect()
+    }
+
+    #[test]
+    fn a_refresh_keeps_entries_that_slid_out_of_the_newest_page() {
+        let mut pages = Pages::default();
+        pages.set_latest(vec![entry("e1", Some(1)), entry("e2", Some(2))], true);
+        pages.set_latest(vec![entry("e2", Some(2)), entry("e3", Some(3))], true);
+        assert_eq!(keys(&pages.entries()), ["e1", "e2", "e3"]);
+        pages.set_latest(vec![entry("e3", Some(3)), entry("e4", Some(4))], false);
+        assert_eq!(keys(&pages.entries()), ["e1", "e2", "e3", "e4"]);
+        assert!(!pages.has_older(), "nothing older is left to load");
+    }
+
+    #[test]
+    fn a_loaded_older_page_goes_in_front_of_the_retained_entries() {
+        let mut pages = Pages::default();
+        pages.set_latest(vec![entry("e3", Some(3)), entry("e4", Some(4))], true);
+        pages.set_latest(vec![entry("e4", Some(4)), entry("e5", Some(5))], true);
+        pages.push_older(vec![entry("e1", Some(1)), entry("e2", Some(2))], false);
+        assert_eq!(keys(&pages.entries()), ["e1", "e2", "e3", "e4", "e5"]);
+        assert_eq!(pages.oldest_seq(), Some(1));
     }
 
     #[test]

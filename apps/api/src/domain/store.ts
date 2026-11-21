@@ -257,10 +257,21 @@ export class EventStore {
   /**
    * A bounded page of one chat, oldest first. `before` pages towards older
    * history (the newest page when omitted); `after` reads forward to resume.
+   *
+   * `alignActivity` keeps a page from starting inside an activity burst: when
+   * its oldest row is one of those types, the page grows back to the burst's
+   * first row. A page projected from the middle of a burst would otherwise
+   * become another collapsible group, so the same burst would appear once per
+   * page as older history is loaded.
    */
   async readChat(
     ref: ChatRef,
-    options: { before?: number | null; after?: number | null; limit?: number } = {},
+    options: {
+      before?: number | null;
+      after?: number | null;
+      limit?: number;
+      alignActivity?: ReadonlySet<string>;
+    } = {},
   ): Promise<ChatPage> {
     const limit = Math.max(1, Math.min(2000, Math.trunc(options.limit ?? 500)));
     if (options.after !== undefined && options.after !== null) {
@@ -278,8 +289,47 @@ export class EventStore {
         order by seq desc limit $4`,
       [ref.surface, ref.id, options.before ?? null, limit + 1],
     );
-    const hasMore = rows.length > limit;
-    return { events: (hasMore ? rows.slice(0, limit) : rows).reverse().map(mapChatRow), hasMore };
+    let page = (rows.length > limit ? rows.slice(0, limit) : rows).reverse();
+    let hasMore = rows.length > limit;
+    if (options.alignActivity?.size && page.length > 0 && options.alignActivity.has(String(page[0]!.type))) {
+      const aligned = await this.activityBurstStart(ref, Number(page[0]!.seq), options.alignActivity);
+      page = [...aligned.events, ...page];
+      hasMore = aligned.hasMore;
+    }
+    return { events: page.map(mapChatRow), hasMore };
+  }
+
+  /**
+   * Rows of the activity burst that ends just before `before`, oldest first.
+   * `hasMore` says whether a row older than the burst remains.
+   */
+  private async activityBurstStart(
+    ref: ChatRef,
+    before: number,
+    activity: ReadonlySet<string>,
+  ): Promise<{ events: Record<string, any>[]; hasMore: boolean }> {
+    const CHUNK = 500;
+    const events: Record<string, any>[] = [];
+    let cursor = before;
+    for (;;) {
+      const rows = await this.db.rows<Record<string, any>>(
+        `select ${CHAT_COLUMNS} from events
+          where chat_surface = $1 and chat_id = $2 and seq < $3
+          order by seq desc limit $4`,
+        [ref.surface, ref.id, cursor, CHUNK + 1],
+      );
+      let next = 0;
+      while (next < rows.length && activity.has(String(rows[next]!.type))) next += 1;
+      if (next < rows.length) {
+        // The first non-activity row is older than the burst and stays for the
+        // next page; everything after it belongs to the burst.
+        events.push(...rows.slice(0, next));
+        return { events: events.reverse(), hasMore: true };
+      }
+      events.push(...rows);
+      if (rows.length <= CHUNK) return { events: events.reverse(), hasMore: false };
+      cursor = Number(rows[rows.length - 1]!.seq);
+    }
   }
 
   /**

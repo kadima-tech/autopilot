@@ -139,6 +139,31 @@ test("a workstream's trailing activity is live while a worker holds the run", as
   assert.notEqual((await activity()).live, true);
 });
 
+test("a workstream page keeps an activity burst whole across pagination", async (t) => {
+  const { store, app } = await fixture(t);
+  await store.append("ws1", [
+    { type: "user.message", payload: { runId: "run1", text: "Fix the bug", attachments: [] } },
+    ...Array.from({ length: 5 }, (_, i) => ({
+      type: "run.progress" as const,
+      payload: { runId: "run1", message: `step ${i + 1}` },
+    })),
+  ]);
+
+  // The newest page starts inside the burst; it grows back to the first action
+  // so the transcript shows one group instead of one per page.
+  const newest = (await app.inject({ method: "GET", url: "/api/chat/workstream/ws1?limit=2" })).json();
+  assert.deepEqual(newest.entries.map((entry: any) => entry.kind), ["activity"]);
+  assert.equal(newest.entries[0].activity.events, 5);
+  assert.equal(newest.hasOlder, true);
+
+  const older = (await app.inject({
+    method: "GET",
+    url: `/api/chat/workstream/ws1?limit=2&before=${newest.entries[0].seq}`,
+  })).json();
+  assert.deepEqual(older.entries.map((entry: any) => [entry.kind, entry.text]), [["text", "Fix the bug"]]);
+  assert.equal(older.hasOlder, false);
+});
+
 test("GET /api/chat returns projected entries per surface and rejects unknown chats", async (t) => {
   const { store, planning, app } = await fixture(t);
   await store.append("ws1", [
