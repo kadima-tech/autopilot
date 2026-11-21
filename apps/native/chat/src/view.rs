@@ -1163,9 +1163,6 @@ impl<S: ChatSource> Render for ChatView<S> {
                 }
             }))
             .child(timeline)
-            .on_children_prepainted(|frames, _, _| {
-                eprintln!("[layout] chat children: {:?}", frames);
-            })
             .children(jump)
             .when(!pinned.is_empty(), |el| {
                 el.child(

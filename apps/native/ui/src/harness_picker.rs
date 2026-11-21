@@ -410,8 +410,31 @@ impl HarnessPicker {
     }
 
     fn model_control(&self) -> AnyElement {
+        let inline = self.layout == Layout::Inline;
         match &self.view.model {
-            ModelPart::Hint(hint) => hint_text(hint.clone()).into_any_element(),
+            ModelPart::Hint(hint) => {
+                if inline {
+                    // The composer's quiet row is one line: show the model's
+                    // short name, clipped if the row is tight. The full hint
+                    // belongs under a labelled field, where it can wrap.
+                    let label = if self.view.model_label.is_empty() {
+                        hint.clone()
+                    } else {
+                        self.view.model_label.clone()
+                    };
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(text::small())
+                        .text_color(color(theme().base.faint))
+                        .child(label)
+                        .into_any_element()
+                } else {
+                    hint_text(hint.clone()).into_any_element()
+                }
+            }
             ModelPart::Select {
                 labels,
                 values,
@@ -509,15 +532,21 @@ impl RenderOnce for HarnessPicker {
                     .items_center()
                     .gap(INLINE_GAP)
                     .min_w_0()
+                    // Both controls stay at their content's size, with a
+                    // readable floor: a zero-width model control wraps its
+                    // label one character per line and turns the composer into
+                    // a full-height panel.
                     .child(
                         div()
-                            .min_w_0()
+                            .flex_none()
+                            .min_w(px(120.))
                             .max_w(INLINE_MAX)
                             .child(self.instance_select()),
                     )
                     .child(
                         div()
-                            .min_w_0()
+                            .flex_none()
+                            .min_w(px(120.))
                             .max_w(INLINE_MAX)
                             .child(self.model_control()),
                     )
@@ -525,5 +554,63 @@ impl RenderOnce for HarnessPicker {
                 div().flex().min_w_0().child(row).into_any_element()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Bounds, Pixels, TestAppContext};
+    use std::cell::RefCell;
+
+    struct Probe {
+        bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    }
+
+    impl Render for Probe {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let view = PickerView {
+                instance_labels: vec!["Scripted (deterministic)".to_owned()],
+                instance_short_labels: vec!["Scripted (deterministic)".to_owned()],
+                instance_choices: vec![InstanceChoice::Scripted],
+                instance_selected: Some(0),
+                instance_label: "Scripted (deterministic)".to_owned(),
+                adapter: "scripted".to_owned(),
+                model: ModelPart::Hint(
+                    "The scripted adapter is deterministic and does not use a model.".to_owned(),
+                ),
+                model_label: "deterministic".to_owned(),
+                notes: Vec::new(),
+                refresh: None,
+                blocking: None,
+                advisory: None,
+            };
+            let bounds = self.bounds.clone();
+            div()
+                .w(px(158.))
+                .child(HarnessPicker::new("inline-picker", view).inline())
+                .on_children_prepainted(move |frames, _, _| {
+                    *bounds.borrow_mut() = frames.first().copied();
+                })
+        }
+    }
+
+    /// The composer's quiet pair is one line. A hint used to take the model
+    /// control to zero width, wrap the sentence one character per line and
+    /// stretch the composer over the transcript.
+    #[gpui::test]
+    fn an_inline_hint_keeps_the_composer_row_one_line(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let bounds = Rc::new(RefCell::new(None));
+        let (_, cx) = cx.add_window_view(|_, _| Probe {
+            bounds: bounds.clone(),
+        });
+        cx.run_until_parked();
+        let bounds = bounds.borrow().expect("the picker was laid out");
+        assert!(
+            bounds.size.height <= px(60.),
+            "the inline picker grew to {} high",
+            bounds.size.height
+        );
     }
 }
