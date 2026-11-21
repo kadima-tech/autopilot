@@ -19,9 +19,9 @@ type Row = Record<string, any>;
  *
  * The record lives on the ticket (`project_tasks.discovery`), so the board, the
  * ticket page and the run conversation read one state. The agent writes it
- * with `autopilot discovery record`; only a human decides an open one. Nothing
- * here starts, splits or implements anything: the callers do, after the
- * checks below.
+ * with `autopilot discovery record`; the PM (or the ticket's own decision form)
+ * resolves an open one, never the engineering agent. Nothing here starts,
+ * splits or implements anything: the callers do, after the checks below.
  */
 
 /** Only engineering (feature) tickets are discovered; design tickets run in Design. */
@@ -271,6 +271,28 @@ export type DiscoveryDecisionResult =
   | { ok: false; error: string };
 
 /**
+ * Why an open discovery cannot be decided, or null when it can.
+ *
+ * Only a split waiting on the user is a decision; a block is answered by
+ * supplying the access, and a settled discovery is already recorded.
+ */
+export function discoveryDecisionBlock(discovery: ProjectTaskDiscovery | null): string | null {
+  if (!discovery) return "This ticket has no discovery to decide.";
+  if (discovery.status === "blocked") {
+    return "Discovery is blocked on missing access, so there is nothing to decide yet. Supply the access and start the ticket again.";
+  }
+  if (discovery.status !== "split_proposed") {
+    return `There is no split decision open on this ticket (${discovery.label}).`;
+  }
+  return null;
+}
+
+/** Why the packages of a split decision are not usable, or null when they are. */
+export function discoverySplitProblem(packages: DiscoveryPackage[]): string | null {
+  return packages.length < 2 ? "A split needs at least two work packages." : null;
+}
+
+/**
  * A human decides an open split recommendation.
  *
  * `split` creates the packages as ordinary backlog tickets through
@@ -287,23 +309,17 @@ export async function decideDiscovery(
   const task = await db.one<Row>(`select * from project_tasks where id = $1`, [input.taskId]);
   if (!task) return { ok: false, error: "Unknown planning task" };
   const current = discoveryFromRow(task);
-  if (!current) return { ok: false, error: "This ticket has no discovery to decide." };
-  if (current.status !== "split_proposed") {
-    return {
-      ok: false,
-      error:
-        current.status === "blocked"
-          ? "Discovery is blocked on missing access, so there is nothing to decide yet. Supply the access and start the ticket again."
-          : `There is no split decision open on this ticket (${current.label}).`,
-    };
-  }
+  const blocked = discoveryDecisionBlock(current);
+  if (blocked) return { ok: false, error: blocked };
+  const discovery = current!;
   const decidedAt = new Date().toISOString();
   let decision: ProjectTaskDiscoveryDecision;
   let status: DiscoveryStatus;
-  let packages = current.packages;
+  let packages = discovery.packages;
   if (input.decision === "split") {
-    packages = input.packages.length ? input.packages : current.packages;
-    if (packages.length < 2) return { ok: false, error: "A split needs at least two work packages." };
+    packages = input.packages.length ? input.packages : discovery.packages;
+    const problem = discoverySplitProblem(packages);
+    if (problem) return { ok: false, error: problem };
     const createdTaskIds: string[] = [];
     for (const pkg of packages) {
       const id = await createPackage(task, pkg);
@@ -313,12 +329,12 @@ export async function decideDiscovery(
     decision = { kind: "split", decidedBy: actorId, decidedAt, accepted: [], packages, createdTaskIds };
     status = "split_recorded";
   } else {
-    const accepted = [...new Set([...current.risks, ...current.packages.map((pkg) => pkg.risk)])];
+    const accepted = [...new Set([...discovery.risks, ...discovery.packages.map((pkg) => pkg.risk)])];
     decision = { kind: "accept_risk", decidedBy: actorId, decidedAt, accepted, packages: [], createdTaskIds: [] };
     status = "risk_accepted";
   }
-  const discovery: ProjectTaskDiscovery = {
-    ...current,
+  const next: ProjectTaskDiscovery = {
+    ...discovery,
     status,
     packages,
     decision,
@@ -326,10 +342,10 @@ export async function decideDiscovery(
     label: DISCOVERY_STATE_LABELS[status],
     open: DISCOVERY_OPEN_STATUSES.includes(status),
   };
-  await save(db, String(task.id), discovery);
+  await save(db, String(task.id), next);
   const message =
     input.decision === "split"
       ? `Split recorded by ${actorId}. Created ${packages.map((pkg) => pkg.title).join(" and ")}. The packages remain unstarted.`
       : `Risk accepted by ${actorId}: ${decision.accepted.join("; ") || "no specific risk named"}. Continuing implementation.`;
-  return { ok: true, discovery, message, workstreamId: current.workstreamId, kind: input.decision };
+  return { ok: true, discovery: next, message, workstreamId: discovery.workstreamId, kind: input.decision };
 }

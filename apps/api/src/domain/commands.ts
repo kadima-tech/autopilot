@@ -1414,12 +1414,34 @@ export class CommandService {
    * and starts nothing. Accepting the risk continues into implementation
    * through the board's own start path, so worker-start approval, the worker
    * cap and the design gate still apply; it never bypasses them.
+   *
+   * The discovery workstream is closed once the decision is recorded: it only
+   * exists to inspect the ticket, and leaving it open keeps the ticket owned by
+   * a finished run (which would refuse the accepted risk's new worker). A live
+   * discovery run is never archived under the user; the decision waits for it.
    */
   private async decideProjectTaskDiscovery(
     payload: CommandPayload<"projectTask.decideDiscovery">,
     actorId: string,
   ): Promise<CommandResult> {
-    const decided = await decideDiscovery(this.db, payload, actorId, async (task, pkg) => {
+    const task = await this.db.one<Row>(`select * from project_tasks where id = $1`, [payload.taskId]);
+    const current = task ? discoveryFromRow(task) : null;
+    if (current?.status === "split_proposed" && current.workstreamId) {
+      const live = await this.db.one<Row>(
+        `select 1 as ok from runs where workstream_id = $1 and status in ('queued','leased','running','recovering') limit 1`,
+        [current.workstreamId],
+      );
+      if (live) {
+        return {
+          ok: false,
+          error: "The discovery run is still finishing. Decide once it stops; nothing is implemented in the meantime.",
+        };
+      }
+    }
+    // The ticket receipt names who decided in words; the event keeps the
+    // acting conversation in its actor for the audit trail.
+    const decidedBy = actorId.startsWith("planning:") ? "Project manager" : actorId;
+    const decided = await decideDiscovery(this.db, payload, decidedBy, async (task, pkg) => {
       const created = await this.createProjectTask({
         projectId: String(task.project_id),
         title: pkg.title,
@@ -1442,6 +1464,13 @@ export class CommandService {
         ],
         actorId,
       );
+      // Close the discovery workstream. It carries no implementation work and
+      // the branch is kept; this is the same reversible archive the workstream
+      // header offers.
+      const ws = await this.db.one<Row>(`select archived from workstreams where id = $1`, [decided.workstreamId]);
+      if (ws && ws.archived !== true) {
+        await this.setArchived(decided.workstreamId, true, actorId, "closed after its discovery decision");
+      }
     }
     this.boardChanged();
     this.projectsChanged();
@@ -3395,7 +3424,12 @@ export class CommandService {
    * control plane's (`releaseWorkstream`) and every `git` transport worker's
    * (`workspaces.release`). A restored workstream's next run re-creates them.
    */
-  private async setArchived(workstreamId: string, archived: boolean, actorId: string): Promise<CommandResult> {
+  private async setArchived(
+    workstreamId: string,
+    archived: boolean,
+    actorId: string,
+    archiveReason = "archived by user",
+  ): Promise<CommandResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
     if (archived) await this.releaseCheckouts(ws);
@@ -3405,7 +3439,7 @@ export class CommandService {
       [
         {
           type: archived ? "workstream.archived" : "workstream.unarchived",
-          payload: { reason: archived ? "archived by user" : "restored by user" },
+          payload: { reason: archived ? archiveReason : "restored by user" },
         },
       ],
       actorId,

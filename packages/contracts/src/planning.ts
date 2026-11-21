@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ProjectNoteStatus, ProjectNoteTicketLink } from "./index";
+import { DISCOVERY_PACKAGES_MAX, DiscoveryPackageSchema } from "./discovery";
 
 export const PlanningSettingsSchema = z.object({
   autonomy: z.enum(["review", "board", "delegate"]).default("review"),
@@ -123,6 +124,20 @@ const PlanningActionBase = z.discriminatedUnion("kind", [
    * approval; those stay with the user.
    */
   z.object({ kind: z.literal("message_workstream"), workstreamId: z.string().min(1), workstreamTitle: z.string().max(300).optional(), text: z.string().trim().min(1).max(30000) }),
+  /**
+   * Resolve an open discovery on one of the project's tickets: split it into
+   * the packages (as suggested or adjusted), or accept the risk and continue.
+   * `taskTitle` is filled by the control plane when the action is proposed, so
+   * the approval card names the ticket.
+   */
+  z.object({
+    kind: z.literal("decide_discovery"),
+    taskId: z.string().min(1),
+    decision: z.enum(["split", "accept_risk"]),
+    /** For a split: the packages to create. Empty means the suggested ones. */
+    packages: z.array(DiscoveryPackageSchema).max(DISCOVERY_PACKAGES_MAX).default([]),
+    taskTitle: z.string().max(300).optional(),
+  }),
   /**
    * One high-level ticket proposed from one rough note in a refinement session.
    *

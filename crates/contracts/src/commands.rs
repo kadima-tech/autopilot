@@ -544,7 +544,8 @@ pub struct DiscoveryPackageInput {
     pub risk: String,
 }
 
-/// A human decides an open discovery: split the ticket or accept the risk.
+/// Resolve an open discovery: split the ticket or accept the risk. The PM or
+/// the ticket's decision form sends it; the engineering agent never does.
 #[contract]
 pub struct ProjectTaskDecideDiscovery {
     #[contract(id)]

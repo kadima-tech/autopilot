@@ -7,8 +7,9 @@ use autopilot_kit::cards::{self, card, decide, hint, row, title};
 use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::de::text_at;
 use autopilot_shared::planning::{
-    action_kind, action_title, apply_label, draft_parts, outcome_title, pending_proposals,
-    revision_line, PlanningTarget, APPLY, DISMISS, OPEN,
+    action_kind, action_title, apply_label, discovery_action_line, discovery_action_packages,
+    draft_parts, outcome_title, pending_proposals, revision_line, PlanningTarget, APPLY, DISMISS,
+    OPEN,
 };
 use autopilot_shared::present::Tone;
 use autopilot_ui::markdown;
@@ -61,10 +62,12 @@ impl ChatWidget for Action {
         let task_id = text_at(input, "taskId");
         let known_task = ctx.links.task(&task_id);
         let task_title = known_task.as_ref().map(|task| task.label().to_owned());
+        let recorded_task = text_at(input, "taskTitle");
         let heading = if text_at(input, "title").is_empty() && !task_id.is_empty() {
             ctx.links
                 .task_text(&task_id)
                 .or_else(|| task_title.clone())
+                .or_else(|| (!recorded_task.is_empty()).then_some(recorded_task))
                 .unwrap_or_else(|| task_id.clone())
         } else {
             action_title(action)
@@ -103,6 +106,25 @@ impl ChatWidget for Action {
                     &format!("action-reply-{}", entry.key),
                     ctx.links,
                 )))
+            })
+            .when(text_at(input, "kind") == "decide_discovery", |el| {
+                // The decision and, for a split, the packages it creates.
+                el.child(hint(discovery_action_line(input))).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .children(discovery_action_packages(input).into_iter().map(
+                            |package| {
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(title(package.title))
+                                    .child(cards::dim(package.risk))
+                            },
+                        )),
+                )
             })
             .when(text_at(input, "kind") == "refine_note", |el| {
                 el.child(hint(
