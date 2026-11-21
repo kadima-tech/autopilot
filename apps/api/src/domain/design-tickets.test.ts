@@ -8,9 +8,9 @@ import {
   clearDesignTicket,
   designWorkStarted,
   ensureDesignTicket,
-  findDesignTicketForFeature,
   migrateLegacyDesignReviews,
 } from "./design-tickets";
+import { findDesignTicketForFeature } from "./project-task-start";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import { EventStore } from "./store";
 import { DesignAgentService } from "./design-agent";

@@ -75,6 +75,16 @@ export function designSkipFromRow(row: Row): ProjectTaskDesignSkip | null {
   };
 }
 
+/** The design ticket linked to a feature ticket: the first one created, cancelled or not. */
+export async function findDesignTicketForFeature(db: Db, featureTaskId: string): Promise<Row | null> {
+  return db.one<Row>(
+    `select * from project_tasks
+      where kind = 'design' and design_for_task_id = $1
+      order by created_at asc limit 1`,
+    [featureTaskId],
+  );
+}
+
 export interface ProjectTaskDesignBlock {
   designTaskId: string;
   designTaskTitle: string;
@@ -98,13 +108,7 @@ export async function projectTaskDesignBlock(
   if (task.design_spec_version_id != null && String(task.design_spec_version_id).trim()) return null;
   if (designSkipFromRow(task)) return null;
 
-  const design = await db.one<Row>(
-    `select * from project_tasks
-      where kind = 'design' and design_for_task_id = $1
-      order by created_at asc
-      limit 1`,
-    [String(task.id)],
-  );
+  const design = await findDesignTicketForFeature(db, String(task.id));
   if (!design) return null;
   if (String(design.status) === "cancelled") return null;
 

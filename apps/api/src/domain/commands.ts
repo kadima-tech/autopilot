@@ -84,6 +84,8 @@ import {
 } from "./conductor";
 import { approvalGatesRun, continuationRequiresApproval, requiresExecutionApproval } from "./approvals";
 import { resolveChangeRequest, type ChangeRequestSource } from "./change-request";
+import { withDesignReference } from "./design-handoff";
+import { runSuppliedDesign } from "./run-task-snapshot";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
 import {
   getVault,
@@ -3393,7 +3395,9 @@ export class CommandService {
       branch: ws.branch,
       stats,
     };
-    let draft = resolveChangeRequest(source, payload);
+    // The design this run was supplied is stamped from its record, before the
+    // ticket's closing phrase, which stays the last line.
+    let draft = withDesignReference(resolveChangeRequest(source, payload), runSuppliedDesign(run));
     // Pair the PR with its planning ticket. The title/body carry the ticket
     // reference and the provider-native closing phrase, so a merge closes a
     // GitHub issue or moves a Linear ticket to its completed state. Partial

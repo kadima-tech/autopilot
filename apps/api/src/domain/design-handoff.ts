@@ -4,6 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { DesignArtifactFormat, DesignHandoffReference, DesignOutputMode } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { designSkipFromRow, findDesignTicketForFeature } from "./project-task-start";
 
 const run = promisify(execFile);
 const SCRATCH_PATTERN = ".autopilot/";
@@ -57,6 +58,60 @@ function safeSegment(value: string): string {
   );
 }
 
+/** The run state a design-gated ticket ends in when its design cannot be handed over. */
+export const DESIGN_MISSING = "design_missing";
+
+/** No design exists, one exists but nothing is pinned, or the pinned artifact cannot be read. */
+export type DesignMissingKind = "missing" | "unpinned" | "unreadable";
+
+/**
+ * Thrown at kick-off instead of starting a design-gated run without its design.
+ *
+ * The lease is never granted, so the worker never builds from the ticket text
+ * alone; the run is recorded with `DESIGN_MISSING` and this message.
+ */
+export class DesignMissingError extends Error {
+  readonly code = DESIGN_MISSING;
+  constructor(
+    readonly kind: DesignMissingKind,
+    detail: string,
+  ) {
+    super(`Missing design: ${detail}`);
+    this.name = "DesignMissingError";
+  }
+}
+
+const RECOVERY =
+  "Re-attach the approved pinned spec from its design ticket, or clear Needs design, before starting a worker.";
+
+/**
+ * Why a ticket with no resolvable pin still may not start, or null when it is
+ * not design-gated.
+ *
+ * Gated: a live design ticket is linked, or Needs design is set with no design
+ * ticket at all. A cancelled design ticket or a recorded skip is the explicit
+ * way to lift the gate, as on the board.
+ */
+async function unpinnedGate(db: Db, ticket: Row): Promise<DesignMissingError | null> {
+  if (String(ticket.kind ?? "feature") === "design") return null;
+  if (designSkipFromRow(ticket)) return null;
+  const design = await findDesignTicketForFeature(db, String(ticket.id));
+  if (design && String(design.status) === "cancelled") return null;
+  if (design) {
+    return new DesignMissingError(
+      "unpinned",
+      `this ticket is gated on design "${String(design.title)}" (\`${String(design.id)}\`), which has no approved, pinned spec. ` +
+        "Approve the design and pin its spec, or skip the design pass, before starting a worker.",
+    );
+  }
+  if (ticket.needs_design !== true) return null;
+  return new DesignMissingError(
+    "missing",
+    "this ticket is marked Needs design, but no design exists for it. " +
+      "Create and pin its design, or clear Needs design, before starting a worker.",
+  );
+}
+
 /**
  * A reference that looks attached but cannot be read must stop the run.
  *
@@ -68,16 +123,17 @@ function unreadableReference(
   versionId: string | null,
   reviewId: string | null,
   detail: string,
-): Error {
+  kind: DesignMissingKind = "unreadable",
+): DesignMissingError {
   const reference = [
     versionId ? `version \`${versionId}\`` : null,
     reviewId ? `design review \`${reviewId}\`` : null,
   ]
     .filter(Boolean)
     .join(" from ");
-  return new Error(
-    `This ticket has a pinned design reference${reference ? ` (${reference})` : ""}, but ${detail} ` +
-      "Re-attach the approved pinned spec from its design ticket, or clear Needs design, before starting a worker.",
+  return new DesignMissingError(
+    kind,
+    `this ticket has a pinned design reference${reference ? ` (${reference})` : ""}, but ${detail} ${RECOVERY}`,
   );
 }
 
@@ -121,11 +177,7 @@ async function resolvePinnedDesign(
   db: Db,
   projectTaskId: string,
 ): Promise<ResolvedPinnedDesign | null> {
-  const ticket = await db.one<Row>(
-    `select id, project_id, objective, design_spec_version_id, design_spec_review_id
-       from project_tasks where id = $1`,
-    [projectTaskId],
-  );
+  const ticket = await db.one<Row>(`select * from project_tasks where id = $1`, [projectTaskId]);
   if (!ticket) return null;
 
   // A ticket synced back from a tracker keeps the marker in its text but not
@@ -164,7 +216,11 @@ async function resolvePinnedDesign(
         order by updated_at desc limit 1`,
       [projectTaskId],
     );
-    if (!review) return null;
+    if (!review) {
+      const gate = await unpinnedGate(db, ticket);
+      if (gate) throw gate;
+      return null;
+    }
     versionId = String(review.pinned_spec_version_id);
   } else {
     if (declaredReviewId) {
@@ -182,6 +238,7 @@ async function resolvePinnedDesign(
           null,
           declaredReviewId,
           "the design review has no approved pinned spec version attached.",
+          "unpinned",
         );
       }
       versionId = String(pinned);
@@ -213,6 +270,7 @@ async function resolvePinnedDesign(
       versionId,
       String(review.id),
       "the design review has no approved pinned spec version attached.",
+      "unpinned",
     );
   }
   if (pinned !== versionId) {
@@ -220,6 +278,7 @@ async function resolvePinnedDesign(
       versionId,
       String(review.id),
       `the referenced version is not the review's pinned version (\`${pinned}\`).`,
+      "unpinned",
     );
   }
   if (String(version.status) !== "approved") {
@@ -227,6 +286,7 @@ async function resolvePinnedDesign(
       versionId,
       String(review.id),
       `version ${Number(version.version ?? 0)} has not been approved and pinned (status: ${String(version.status)}).`,
+      "unpinned",
     );
   }
   if (String(version.stage) !== "spec") {
@@ -405,4 +465,35 @@ export async function buildWorkerKickoffTask<T extends { objective: string }>(
 ): Promise<T & { design?: DesignHandoffReference }> {
   const design = await prepareDesignHandoff(db, projectTaskId, worktree, options);
   return design ? { ...task, design } : task;
+}
+
+/** The identity of the design a run was supplied. */
+export interface SuppliedDesign {
+  reviewId: string;
+  versionId: string;
+  version: number;
+  title: string;
+}
+
+const DESIGN_REFERENCE_LINE = /^design: built from pinned design\s/i;
+
+/** The line a delivered change carries so the design it was built from can be checked against the run's record. */
+export function designReferenceLine(design: SuppliedDesign): string {
+  return `Design: built from pinned design \`${design.versionId}\` (version ${design.version} of review \`${design.reviewId}\`, "${design.title}")`;
+}
+
+/**
+ * Stamp the design the run was supplied into its change request.
+ *
+ * The platform writes the line, from the run's own record, so the claim does
+ * not depend on the agent remembering to make it. A stale line is replaced.
+ */
+export function withDesignReference<T extends { body: string }>(change: T, design: SuppliedDesign | null): T {
+  if (!design) return change;
+  const body = change.body
+    .split(/\r?\n/)
+    .filter((line) => !DESIGN_REFERENCE_LINE.test(line.trim()))
+    .join("\n")
+    .trimEnd();
+  return { ...change, body: [body, designReferenceLine(design)].filter(Boolean).join("\n\n") };
 }

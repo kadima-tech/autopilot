@@ -11,7 +11,7 @@ import {
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { pinnedSpecMarker } from "./design-handoff";
-import { projectTaskDesignBlock } from "./project-task-start";
+import { findDesignTicketForFeature, projectTaskDesignBlock } from "./project-task-start";
 import { newId } from "./ids";
 
 type Row = Record<string, any>;
@@ -154,15 +154,6 @@ async function nextOrder(db: Db, status: string): Promise<number> {
     [status],
   );
   return Number(row?.next ?? 0);
-}
-
-export async function findDesignTicketForFeature(db: Db, featureTaskId: string): Promise<Row | null> {
-  return db.one<Row>(
-    `select * from project_tasks
-      where kind = 'design' and design_for_task_id = $1
-      order by created_at asc limit 1`,
-    [featureTaskId],
-  );
 }
 
 async function reviewForDesignTicket(db: Db, designTaskId: string): Promise<Row | null> {
