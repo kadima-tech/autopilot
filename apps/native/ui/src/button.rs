@@ -15,6 +15,10 @@ pub enum ButtonVariant {
     Plain,
     Primary,
     Danger,
+    /// Safe to take now (merge a ready change).
+    Success,
+    /// Needs care first (fix conflicts, wait for checks).
+    Warning,
 }
 
 impl ButtonVariant {
@@ -24,6 +28,8 @@ impl ButtonVariant {
             ButtonVariant::Plain => theme.button_plain,
             ButtonVariant::Primary => theme.button_primary,
             ButtonVariant::Danger => theme.button_danger,
+            ButtonVariant::Success => theme.button_success,
+            ButtonVariant::Warning => theme.button_warning,
         }
     }
 }
@@ -185,7 +191,7 @@ impl RenderOnce for Button {
                 colors.fg
             }))
             .text_size(text::control())
-            .font_weight(if self.variant == ButtonVariant::Primary {
+            .font_weight(if matches!(self.variant, ButtonVariant::Primary | ButtonVariant::Success) {
                 FontWeight::SEMIBOLD
             } else {
                 FontWeight::NORMAL

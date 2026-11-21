@@ -281,25 +281,12 @@ pub mod glyph {
     pub const NONE: &str = "○";
 }
 
-/// A workstream's work state as a [`StateMark`].
-pub fn work_mark(status: &str) -> StateMark {
-    let glyph = match status {
-        "done" => glyph::DONE,
-        "failed" | "needs_action" => glyph::PROBLEM,
-        "running" | "in_progress" | "queued" => glyph::ACTIVE,
-        "ready_for_review" | "ready_to_merge" => glyph::REVIEW,
-        "cancelled" => glyph::BLOCKED,
-        _ => glyph::NONE,
-    };
-    StateMark::new(glyph, status_label(status), workstream_tone(status))
-}
-
-/// Where a repository is hosted, for its mark.
+/// Where a branch's change request lives, for how it is named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Forge {
     GitHub,
     GitLab,
-    /// A local mirror, or a host Autopilot has no mark for.
+    /// A local mirror, or a forge Autopilot has no name for.
     Other,
 }
 
@@ -313,14 +300,6 @@ impl Forge {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::GitHub => "GitHub",
-            Self::GitLab => "GitLab",
-            Self::Other => "Local branch",
-        }
-    }
-
     /// "PR #412" / "MR !77": how the forge names a change request.
     pub fn change_ref(self, number: i64) -> String {
         match self {
@@ -331,14 +310,9 @@ impl Forge {
     }
 }
 
-/// The forge a workstream's branch lives on: its change request's provider, else its repository's.
+/// The forge a workstream's change request lives on: its own provider, else its repository's.
 pub fn workstream_forge(ws: &Workstream) -> Forge {
     Forge::of(ws.pr_provider.as_deref().or(ws.repo_provider.as_deref()))
-}
-
-/// A branch name short enough for a header strip: the last path segment, at most 28 characters.
-pub fn short_branch(branch: &str) -> String {
-    short(branch.rsplit('/').next().unwrap_or(branch), 28)
 }
 
 pub fn clock_at_offset(utc_seconds: i64, offset_seconds: i64) -> String {

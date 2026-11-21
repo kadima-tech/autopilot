@@ -1,9 +1,8 @@
-//! The branch CI inspector beside a workstream's conversation, rendered from
-//! fixtures: a branch's runs and one run's full execution log, or one of the
+//! A workstream's CI tab, rendered from fixtures: a branch's runs and one run's full execution log, or one of the
 //! states that has none. Nothing is fetched; a live read needs a connected
 //! CI provider.
 //!
-//!   cargo run -p autopilot-kit --example ci_inspector [-- --state runs] [--capture out.png]
+//!   cargo run -p autopilot-kit --example ci_tab [-- --state runs] [--capture out.png]
 //!
 //! `--state` is one of runs (default), loading, unresolved, unconfigured,
 //! connection, empty, denied, stale, expired, logdenied, missing.
@@ -16,9 +15,9 @@ use autopilot_shared::bug_report::iso_from_millis;
 use autopilot_shared::ci::{BranchCiView, CiJob, CiRun, CiRunDetail, CiSource, CiStep};
 use autopilot_shared::present::now_seconds;
 use autopilot_ui::harness;
-use autopilot_ui::theme::{color, text, theme, UI_FONT};
+use autopilot_ui::theme::{color, theme, UI_FONT};
 use gpui::{
-    div, prelude::*, px, relative, size, App, Application, Bounds, Context, Entity,
+    div, prelude::*, px, size, App, Application, Bounds, Context, Entity,
     TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 
@@ -214,26 +213,10 @@ impl Render for Root {
         div()
             .size_full()
             .flex()
+            .flex_col()
             .bg(color(base.bg))
             .text_color(color(base.text))
             .font_family(UI_FONT)
-            .child(
-                div()
-                    .w(relative(0.32))
-                    .min_w(px(220.))
-                    .flex_none()
-                    .p(px(20.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .text_size(text::body())
-                    .child(div().text_size(px(16.)).child("Conversation"))
-                    .child(
-                        div()
-                            .text_color(color(base.dim))
-                            .child("The workstream's activity stays in view while CI is open."),
-                    ),
-            )
             .child(self.0.clone())
     }
 }
@@ -252,7 +235,7 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some("Branch CI".into()),
+                title: Some("CI".into()),
                 ..Default::default()
             }),
             ..Default::default()

@@ -3,16 +3,15 @@
 //! workstream never repeats it; its own branch's runs are in
 //! `crate::ci_panel`. Reads `GET /api/projects/:id/ci`. Read-only.
 
-use crate::marks::{forge_mark, state_label};
+use crate::marks::state_label;
 use crate::panel::{empty, panel};
 use crate::screen;
 use autopilot_shared::api::{ApiClient, Project};
 use autopilot_shared::ci::{self, DefaultBranchCi, ProjectCi};
-use autopilot_shared::present::{self, Forge};
+use autopilot_shared::present;
 use autopilot_ui::theme::{color, text, theme, MONO_FONT};
 use autopilot_ui::Button;
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, Window};
-use std::collections::BTreeMap;
 
 enum Load {
     Idle,
@@ -24,8 +23,6 @@ enum Load {
 pub struct ProjectCiPanel {
     client: ApiClient,
     project_id: String,
-    /// Where each repository is hosted, for its mark.
-    forges: BTreeMap<String, Forge>,
     load: Load,
     /// A refresh in flight while the last answer stays on screen.
     refreshing: bool,
@@ -39,7 +36,6 @@ impl ProjectCiPanel {
         Self {
             client,
             project_id: String::new(),
-            forges: BTreeMap::new(),
             load: Load::Idle,
             refreshing: false,
             refresh_error: None,
@@ -49,11 +45,6 @@ impl ProjectCiPanel {
 
     /// Point the panel at a project; another project reads its own CI.
     pub fn show(&mut self, project: &Project, cx: &mut Context<Self>) {
-        self.forges = project
-            .repositories
-            .iter()
-            .map(|repo| (repo.id.clone(), Forge::of(Some(repo.provider.as_str()))))
-            .collect();
         if self.project_id != project.id {
             self.project_id = project.id.clone();
             self.load = Load::Idle;
@@ -103,11 +94,6 @@ impl ProjectCiPanel {
         .then(|| present::age_words(repo.verified_at.as_deref().unwrap_or_default(), now))
         .filter(|age| !age.is_empty());
         let mark = repo.mark(stale);
-        let forge = self
-            .forges
-            .get(&repo.repository_id)
-            .copied()
-            .unwrap_or(Forge::Other);
         let mut facts: Vec<AnyElement> = vec![div()
             .font_family(MONO_FONT)
             .child(repo.branch.clone())
@@ -144,7 +130,6 @@ impl ProjectCiPanel {
             .items_center()
             .gap(px(10.))
             .py(px(6.))
-            .child(forge_mark(forge, 14.))
             .child(
                 div()
                     .flex_1()

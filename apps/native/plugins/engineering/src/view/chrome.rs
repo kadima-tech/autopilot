@@ -7,9 +7,10 @@ use autopilot_kit::sidebar::Sidebar;
 use autopilot_kit::sidebar::{Group, Row};
 use autopilot_plugin::HostRequest;
 use autopilot_shared::api::Workstream;
+use autopilot_shared::branch::BranchState;
 use autopilot_shared::present::{
-    self, project_filter, sidebar_groups, work_mark, workstream_forge, GroupKey, ProjectFilters,
-    SidebarGroup, SidebarRow, StateMark, Tone,
+    self, project_filter, sidebar_groups, GroupKey, ProjectFilters, SidebarGroup, SidebarRow,
+    StateMark, Tone,
 };
 use autopilot_shared::ci;
 use autopilot_ui::list;
@@ -204,43 +205,32 @@ impl EngineeringScreen {
 }
 
 impl EngineeringScreen {
-    /// One selector row: the forge mark, a short identity, and the work and
-    /// CI state as glyphs. The branch and ids show when the row is selected;
-    /// the full status, on hover.
+    /// One selector row: where its branch stands as the leading glyph
+    /// (merge conflicts, ready to merge, CI failing, no branch…), then the
+    /// workstream's title and a short line. The state's words and the full
+    /// status are on hover.
     fn row(&self, key: GroupKey, row: &SidebarRow<'_>, project: &dyn Fn(&str) -> String) -> Row {
         let ws = row.workstream;
-        let mut work = work_mark(&ws.status);
+        let mut state = BranchState::of(ws, None, self.ci_summaries.get(&ws.id)).mark();
         if let Some(item) = row.attention {
-            work.tone = if item.severity == "urgent" { Tone::Red } else { Tone::Amber };
+            state.tone = if item.severity == "urgent" { Tone::Red } else { Tone::Amber };
         }
-        let ci = self.ci_mark(&ws.id);
-        let forge = workstream_forge(ws);
-        let identity = present::short_branch(&ws.branch);
-        let selected_sub = match ws.pr_number {
-            Some(number) => format!("{identity} · {}", forge.change_ref(number)),
-            None => identity,
-        };
         let short = match key {
             GroupKey::NeedsAction => ws.title.clone(),
             _ => project(&ws.project_id),
         };
-        let detail = [
-            work.label.clone(),
-            format!("CI: {}", ci.label),
-            row.sub(key, project),
-            ws.branch.clone(),
-        ]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
+        // The CI's own words, with the read's age when it is old, so a stale result never reads as live.
+        let detail = format!(
+            "{} · CI: {} · {}",
+            state.label,
+            self.ci_mark(&ws.id).label,
+            row.sub(key, project)
+        );
         Row {
             title: row.title().to_owned().into(),
             sub: short.into(),
             dot: None,
-            forge: Some(forge),
-            marks: vec![work, ci],
-            selected_sub: Some(selected_sub.into()),
+            state: Some(state),
             detail: Some(detail.into()),
         }
     }

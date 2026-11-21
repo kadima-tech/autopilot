@@ -2,9 +2,9 @@
 //! Rows are plain data so the component holds no borrow of the screen's
 //! state.
 
-use crate::marks::{forge_mark, state_glyph};
+use crate::marks::state_glyph;
 use autopilot_shared::present::palette::{NEW_TASK, SEARCH_PLACEHOLDER};
-use autopilot_shared::present::{Forge, GroupKey, StateMark};
+use autopilot_shared::present::{GroupKey, StateMark};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
     tooltip, Button, Collapsible, CountTone, DotTone, EmptyNote, Panel, SearchField, SelectableList,
@@ -20,15 +20,10 @@ pub struct Row {
     pub title: SharedString,
     pub sub: SharedString,
     pub dot: Option<DotTone>,
-    /// Where the row's branch lives, drawn before the title in place of the dot.
-    pub forge: Option<Forge>,
-    /// States at a glance after the title (work, then CI), each a glyph whose
-    /// label is in [`Row::detail`].
-    pub marks: Vec<StateMark>,
-    /// The second line while the row is selected (the branch and its ids),
-    /// in place of `sub`.
-    pub selected_sub: Option<SharedString>,
-    /// Everything the row leaves out, on hover: branch, ids, the full status.
+    /// A state drawn as its glyph before the title, in place of the dot;
+    /// its label is in [`Row::detail`].
+    pub state: Option<StateMark>,
+    /// What the row leaves out, on hover: the state and the full status.
     pub detail: Option<SharedString>,
 }
 
@@ -165,12 +160,14 @@ impl Sidebar {
 
 fn render_row(ix: usize, row: &Row, selected: bool) -> AnyElement {
     let base = theme().base;
-    let sub = match (&row.selected_sub, selected) {
-        (Some(sub), true) => sub.clone(),
-        _ => row.sub.clone(),
-    };
-    let lead: AnyElement = match row.forge {
-        Some(forge) => forge_mark(forge, 13.).into_any_element(),
+    let lead: AnyElement = match &row.state {
+        Some(state) => div()
+            .flex_none()
+            .w(px(14.))
+            .flex()
+            .justify_center()
+            .child(state_glyph(state).text_size(text::body()))
+            .into_any_element(),
         None => div()
             .flex_none()
             .w(px(8.))
@@ -210,19 +207,9 @@ fn render_row(ix: usize, row: &Row, selected: bool) -> AnyElement {
                         .text_ellipsis()
                         .text_size(text::small())
                         .text_color(color(if selected { base.dim } else { base.faint }))
-                        .child(sub),
+                        .child(row.sub.clone()),
                 ),
         )
-        .when(!row.marks.is_empty(), |el| {
-            el.child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .children(row.marks.iter().map(state_glyph)),
-            )
-        })
         .into_any_element()
 }
 

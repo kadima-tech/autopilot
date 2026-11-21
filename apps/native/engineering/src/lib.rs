@@ -128,27 +128,21 @@ fn default_state() -> Option<PathBuf> {
     Some(autopilot_shared::local_plugins::support_dir()?.join("state.json"))
 }
 
-/// The few icons the native app draws from SVG: the bug reporter's and the
-/// forge marks (`autopilot_kit::marks`).
+/// The few icons the native app draws from SVG.
 struct Assets;
-
-const ICONS: [(&str, &[u8]); 4] = [
-    (bug_report::ICON, include_bytes!("../assets/icons/bug.svg")),
-    (autopilot_kit::marks::GITHUB_ICON, include_bytes!("../assets/icons/github.svg")),
-    (autopilot_kit::marks::GITLAB_ICON, include_bytes!("../assets/icons/gitlab.svg")),
-    (autopilot_kit::marks::BRANCH_ICON, include_bytes!("../assets/icons/branch.svg")),
-];
 
 impl gpui::AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
-        Ok(ICONS
-            .iter()
-            .find(|(name, _)| *name == path)
-            .map(|(_, bytes)| std::borrow::Cow::Borrowed(*bytes)))
+        Ok(match path {
+            bug_report::ICON => Some(std::borrow::Cow::Borrowed(include_bytes!(
+                "../assets/icons/bug.svg"
+            ))),
+            _ => None,
+        })
     }
 
     fn list(&self, _path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
-        Ok(ICONS.iter().map(|(name, _)| (*name).into()).collect())
+        Ok(vec![bug_report::ICON.into()])
     }
 }
 

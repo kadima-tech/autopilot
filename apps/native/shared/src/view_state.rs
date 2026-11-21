@@ -17,8 +17,6 @@ pub struct EngineeringState {
     /// Sidebar groups the user opened or closed, by key (`ready`,
     /// `archived`…). Missing keys use the default.
     pub groups: BTreeMap<String, bool>,
-    /// The branch CI inspector is open beside the detail.
-    pub ci_open: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,7 +84,6 @@ pub fn parse(text: &str) -> Option<ViewState> {
             workstream_id: legacy.workstream_id,
             tab: legacy.tab,
             groups: legacy.groups,
-            ci_open: false,
         })
         .ok()?,
     );

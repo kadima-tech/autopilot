@@ -1,5 +1,4 @@
-//! The workstream's branch CI: a right-hand inspector, opened from the view
-//! strip, that lists the runs of the branch the work builds against and of
+//! The workstream's CI tab: it lists the runs of the branch the work builds against and of
 //! its change request, and opens any run's full execution log with its jobs,
 //! steps and timestamps and the failing step called out. The default branch's
 //! CI is never here; it belongs to the project (`crate::project_ci`). It
@@ -28,10 +27,8 @@ use std::rc::Rc;
 pub enum CiEvent {
     /// The user asked for Provider connections.
     OpenConnections,
-    /// A read answered: the workstream's CI in one word, for the header and selector.
+    /// A read answered: the workstream's CI in one word, for the selector and the next-step button.
     Read(CiSummary),
-    /// The inspector closed; focus goes back to what opened it.
-    Closed,
 }
 
 impl EventEmitter<CiEvent> for CiPanel {}
@@ -60,7 +57,6 @@ struct Subject {
 pub struct CiPanel {
     client: ApiClient,
     subject: Subject,
-    open: bool,
     /// The last read the server answered. Kept across a failed refresh so it
     /// can be shown as stale, never as live.
     view: Option<BranchCiView>,
@@ -86,7 +82,6 @@ impl CiPanel {
         Self {
             client,
             subject: Subject::default(),
-            open: false,
             view: None,
             loading: false,
             refresh_error: None,
@@ -102,9 +97,8 @@ impl CiPanel {
         }
     }
 
-    /// Point the inspector at a workstream. Other work starts clean (the
-    /// inspector stays open or closed, like a tab); the same work keeps what
-    /// it has, with its branch and change request brought up to date.
+    /// Point the tab at a workstream. Other work starts clean; the same work
+    /// keeps what it has, read again when its branch or change request moved.
     pub fn show(&mut self, ws: &Workstream, cx: &mut Context<Self>) {
         let same = self.subject.id == ws.id;
         let moved =
@@ -126,13 +120,16 @@ impl CiPanel {
             self.source_open = false;
             self.saving = WriteStatus::default();
         }
-        if self.open || moved {
+        if moved && self.view.is_some() {
             self.refresh(cx);
         }
     }
 
-    pub fn is_open(&self) -> bool {
-        self.open
+    /// The tab is on screen: read the CI if nothing has been read for this work yet.
+    pub fn visit(&mut self, cx: &mut Context<Self>) {
+        if self.view.is_none() && !self.loading && self.refresh_error.is_none() {
+            self.refresh(cx);
+        }
     }
 
     /// Show a read the caller already has, as if the server had just answered
@@ -151,7 +148,6 @@ impl CiPanel {
             change: ws.pr_number,
             forge: Some(workstream_forge(ws)),
         };
-        self.open = true;
         self.loading = view.is_none();
         self.selected = match &run {
             Some(Ok(detail)) => Some(detail.run.id.clone()),
@@ -166,27 +162,6 @@ impl CiPanel {
             Err(ApiError::Status { status: 403, .. }) => RunState::Denied,
             Err(error) => RunState::Failed(error.message()),
         });
-        cx.notify();
-    }
-
-    /// Open as the saved view state left it; the first workstream shown reads its CI.
-    pub fn restore(&mut self, open: bool) {
-        self.open = open;
-    }
-
-    /// Open or close the inspector, as the view strip's CI entry does.
-    pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        if self.open {
-            self.close(cx);
-        } else {
-            self.open = true;
-            self.refresh(cx);
-        }
-    }
-
-    fn close(&mut self, cx: &mut Context<Self>) {
-        self.open = false;
-        cx.emit(CiEvent::Closed);
         cx.notify();
     }
 
@@ -791,10 +766,6 @@ fn log_block(job_ix: usize, log: &str) -> AnyElement {
 
 impl Render for CiPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.open {
-            return div().into_any_element();
-        }
-        let base = theme().base;
         let head = div()
             .flex()
             .flex_wrap()
@@ -813,32 +784,14 @@ impl Render for CiPanel {
                     .pending_label("Reading…")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
             )
-            .child(self.source_button(cx))
-            .child(
-                Button::new("ci-close", "Close")
-                    .tooltip_text("Close the CI inspector")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
-            );
+            .child(self.source_button(cx));
         let body = self.body(cx);
         let dialog = self.source_open.then(|| self.source_dialog(cx));
-        div()
-            .id("ci-inspector")
-            .flex_1()
-            .min_w(px(320.))
-            .h_full()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .p(px(14.))
-            .border_l_1()
-            .border_color(color(base.line))
-            .bg(color(base.bg))
+        screen::tab_body("ci-tab")
             .text_size(text::body())
             .child(head)
             .child(self.scope_line())
             .children(body)
             .children(dialog)
-            .into_any_element()
     }
 }
