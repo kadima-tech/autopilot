@@ -147,7 +147,6 @@ pub fn render(
     div()
         .id("chat-timeline")
         .flex_1()
-        .w_full()
         .min_h_0()
         .min_w_0()
         .overflow_y_scroll()
