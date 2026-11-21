@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import Fastify from "fastify";
 import { HARNESS_DEFINITIONS, PluginManifest, setHarnessDefinitions } from "@autopilot/contracts";
 import type { AppUpdater } from "../domain/app-update";
 import { CommandService } from "../domain/commands";
@@ -137,6 +138,27 @@ test("a plugin that cannot start is reported as failed and does not stop the oth
   assert.equal(status?.state, "failed");
   assert.ok(status?.error);
   runtime.stop();
+  await db.close();
+});
+
+test("a built-in plugin turned on after the server started answers on its routes", async () => {
+  const db = await openMemoryDb();
+  const app = Fastify();
+  const runtime = new PluginRuntime(db, { dataDir: "/nonexistent", log: () => {}, store: new EventStore(db), app });
+  assert.ok((await setPluginEnabled(db, "autopilot.canvas", false)).ok);
+  await runtime.reload();
+  await app.ready();
+  const read = () => app.inject({ method: "GET", url: "/api/canvas/proj_missing" });
+  const off = await read();
+  assert.equal(off.statusCode, 404);
+  assert.equal(off.json().error, "The plugin that serves this is turned off.");
+
+  assert.ok((await setPluginEnabled(db, "autopilot.canvas", true)).ok);
+  await runtime.reload();
+  const on = await read();
+  assert.equal(on.json().error, "Project not found", "the canvas's own route answers, not the server's bare Not Found");
+  runtime.stop();
+  await app.close();
   await db.close();
 });
 
