@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
 use autopilot_contracts::chat::{ChatSurface, ChatWorkspace};
+use autopilot_contracts::domain::PushRefusalKind;
 use autopilot_contracts::events::cap_event_payload;
 use autopilot_contracts::git_access::{open_forge_git_access, ForgeGitAccess};
 use autopilot_contracts::planning::{wrap_planning_context, PLANNING_CONTEXT_MAX_LINE_LENGTH};
@@ -37,8 +38,8 @@ use crate::project_files::restore_project_files;
 use crate::state::Shared;
 use crate::vault::{credential_rejected_message, decrypt_lease_credential, looks_like_credential_rejection, Redactor};
 use crate::workspace::{
-    control_url, lease_forge, local_only_head, materialise_design, prepare_git_worktree, prepare_shared_checkout, push_git_worktree, rebase_control_url,
-    rebase_tool_grants, rebase_tools, scratch_path, uncommit_turn, GitPushReport, PreparedGitWorktree,
+    control_url, lease_forge, local_only_head, materialise_design, prepare_git_worktree, prepare_shared_checkout, push_git_worktree, push_retryable,
+    rebase_control_url, rebase_tool_grants, rebase_tools, scratch_path, uncommit_turn, GitPushReport, PreparedGitWorktree, PushRefused,
 };
 
 /// Where one run's events, usage and logs go; every path is redacted.
@@ -210,6 +211,9 @@ fn report_fields(fields: &mut Value, report: GitPushReport) {
     if let Some(head) = report.unpushed_head {
         fields["unpushedHead"] = json!(head);
     }
+    if let Some(kind) = report.refused {
+        fields["pushRefused"] = json!({ "kind": kind, "retryable": push_retryable(kind) });
+    }
 }
 
 /// The vault key this runtime holds, or why it has none (when it knows).
@@ -236,13 +240,22 @@ fn turn_failure_message(err: &anyhow::Error, adapter: &str, credential: Option<&
     }
 }
 
+/// Why the forge refused a push, when that is what failed.
+fn push_refusal(err: &anyhow::Error) -> Option<PushRefusalKind> {
+    err.downcast_ref::<PushRefused>().map(|refused| refused.kind)
+}
+
 /// What became of commits that did not reach the remote.
-fn kept_here(computer: &str) -> String {
-    format!("Nothing is lost: the commits stay in this workstream's checkout on {computer}, and its next run there pushes them.")
+fn kept_here(computer: &str, refusal: Option<PushRefusalKind>) -> String {
+    if refusal.is_some_and(|kind| !push_retryable(kind)) {
+        format!("Nothing is lost: the commits stay in this workstream's checkout on {computer}. Pushing them again would be refused the same way, so the workstream waits until that is fixed and the push is retried.")
+    } else {
+        format!("Nothing is lost: the commits stay in this workstream's checkout on {computer}, and its next run there pushes them.")
+    }
 }
 
 fn push_failure_message(err: &anyhow::Error, computer: &str) -> String {
-    format!("The work is committed on {computer} but was not pushed. {} {}", autopilot_worker_kit::error_text(err), kept_here(computer))
+    format!("The work is committed on {computer} but was not pushed. {} {}", autopilot_worker_kit::error_text(err), kept_here(computer, push_refusal(err)))
 }
 
 /// Run one lease to its `complete` message. `keep_work` is set when the
@@ -312,7 +325,10 @@ async fn run_lease_with(
             let forge = matches!(lease.git, Some(LeaseGit::Forge(_)));
             let dropped = aborted && forge && !keep_work.load(Ordering::SeqCst);
             let (mut message, report) = match failure {
-                Failure::Push(err) => (push_failure_message(&err, &shared.name), GitPushReport { unpushed_head: unpushed_head(&lease, &git).await, ..Default::default() }),
+                Failure::Push(err) => (
+                    push_failure_message(&err, &shared.name),
+                    GitPushReport { unpushed_head: unpushed_head(&lease, &git).await, refused: push_refusal(&err), ..Default::default() },
+                ),
                 Failure::Turn(err) => {
                     let mut message = turn_failure_message(&err, &lease.adapter, git.harness_credential.as_ref());
                     if dropped {
@@ -328,10 +344,15 @@ async fn run_lease_with(
                             Ok(report) => report,
                             Err(push_error) => {
                                 let unpushed_head = unpushed_head(&lease, &git).await;
+                                let refused = push_refusal(&push_error);
                                 if unpushed_head.is_some() {
-                                    message = format!("{message}\nWhat this run committed was not pushed either. {} {}", autopilot_worker_kit::error_text(&push_error), kept_here(&shared.name));
+                                    message = format!(
+                                        "{message}\nWhat this run committed was not pushed either. {} {}",
+                                        autopilot_worker_kit::error_text(&push_error),
+                                        kept_here(&shared.name, refused)
+                                    );
                                 }
-                                GitPushReport { unpushed_head, ..Default::default() }
+                                GitPushReport { unpushed_head, refused, ..Default::default() }
                             }
                         };
                         (message, report)
@@ -583,7 +604,7 @@ async fn turn(
 /// that never reached the remote, so it does not take the work for missing.
 fn unpushed_work_note(count: usize, branch: &str) -> String {
     format!(
-        "Workspace note: this checkout already holds {} from an earlier run of this workstream that could not be pushed when that run ended. That work is on `{branch}` here, in `git log`: build on it and do not redo it. The platform pushes it together with this run's changes.",
+        "Workspace note: this checkout already holds {} from an earlier run of this workstream that could not be pushed when that run ended. That work is on `{branch}` here, in `git log`: build on it and do not redo it. When this run ends, the platform pushes it together with this run's changes.",
         crate::workspace::plural(count)
     )
 }
@@ -729,7 +750,8 @@ mod tests {
         assert_eq!(complete["status"], "failed");
         assert!(error.starts_with("The work is committed on Mac Studio but was not pushed. Could not push ws/feature to "), "{error}");
         assert!(error.contains("Authentication failed for 'the forge'"), "{error}");
-        assert!(error.ends_with("Nothing is lost: the commits stay in this workstream's checkout on Mac Studio, and its next run there pushes them."), "{error}");
+        assert!(error.ends_with("Pushing them again would be refused the same way, so the workstream waits until that is fixed and the push is retried."), "{error}");
+        assert_eq!(complete["pushRefused"], json!({ "kind": "credential", "retryable": false }));
         assert!(!error.contains("credential rejected") && !error.contains("CLAUDE_CODE_OAUTH_TOKEN"), "{error}");
         let unpushed = complete["unpushedHead"].as_str().unwrap().to_owned();
         assert!(complete.get("headSha").is_none());

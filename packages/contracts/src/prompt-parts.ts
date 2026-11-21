@@ -121,7 +121,8 @@ Run this once, as the final step:
 
     autopilot pr open --title "<concise title>" --body "<what changed and why>"
 
-The platform commits the work and opens the pull request when this run finishes.
+The platform commits the work, pushes it and opens the pull request when this run finishes.
+If the push or the pull request fails, the next run is told why.
 Do not push, and do not create the pull request with gh/glab — the platform owns git.`;
 
 /**

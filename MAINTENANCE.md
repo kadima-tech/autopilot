@@ -2,6 +2,17 @@
 
 ## Maintenance Log
 
+### 2026-11-22 — A push the forge refuses for good no longer repeats on every run
+
+- **Why:** workstream `ws_bafadf79e2` changed `.github/workflows/images.yml`. GitHub refused the push because the OAuth connection had only the `repo` scope, the worker reported it as "needs push rights … its next run there pushes them", and the follow-up run pushed again and failed the same way. The agent, resuming its session, reported the work as committed and the pull request as on its way.
+- **Changed:** the worker classifies a refused push (`branch_moved`, `credential`, `workflow_scope`, `rule`, `other`) and reports `pushRefused` in `complete`. A refusal that would repeat is stored on the hold (`workstreams.unpushed_refused`, `refused` on `workstream.unpushed.held`): no run is leased, and the attention offers **Try the push again** (`workstream.unpushed.retry`) and **Discard**. The GitHub OAuth connection now requests `repo workflow`. Every follow-up run starts with how the previous run ended (`apps/api/src/domain/run-brief.ts`), and the pull-request prompt no longer promises a PR. At boot, runs the table records as ended get their missing ending event (`run-reconcile.ts`), so a steering interrupt cut off by a restart no longer leaves a workstream "running".
+- **After deploy:** reconnect GitHub in the app so the connection gets the `workflow` scope (an existing token keeps the scopes it was granted), then press **Try the push again** on any workstream that shows "The forge refused the push". `select id, unpushed_refused from workstreams where unpushed_refused is not null;` lists them.
+
+### 2026-11-21 — The API image was missing the canvas plugin's dependencies
+
+- **Why:** "Map the current app" answered "Not Found" on the cluster. The API log showed `[plugin autopilot.canvas] routes not served: Cannot find package 'zod'`: the Dockerfile's `deps` stage listed each plugin's `package.json` by hand and `plugins/canvas` had never been added.
+- **Changed:** a `manifests` stage gathers every `packages/*/package.json` and `plugins/*/package.json` before `pnpm install`, and the smoke test fails when the API logs that a built-in plugin's routes are not served or it failed to start.
+
 ### 2026-11-20 — Moved the tool library and MCP settings routes to the Rust server
 
 - **Moved:** the 8 `/api/tools*` routes and 8 MCP settings routes (`GET /api/mcp`, clients, grants, the call log) to `apps/server`, held to the TypeScript handlers by `tests/parity.rs`, now one boot for every group. `POST /api/mcp` stays in TypeScript.
@@ -230,5 +241,12 @@
 - **How:** run `pnpm --filter @autopilot/contracts fixtures`, then `pnpm contracts:test`. The conformance test names every schema with no Rust counterpart and every case Rust answers differently; the constants test does the same for exported constants, and the prompts test for composed prompts. Port until all three pass, and `pnpm contracts:clippy` is clean. A new zod feature (as `z.looseObject` and keyed `z.record` were) goes into `crates/contracts/src/schema.rs`; probe zod for its exact messages first.
 - **Watch:** if the generator throws "no conformance sample for regex", add a sample for the new pattern in `packages/contracts/scripts/conformance.ts`.
 - **Recurs:** with every contract change until the API is in Rust (the worker is, since 2026-11-18).
+
+### A forge push fails and the workstream stalls
+
+- **Trigger:** a run ends with "The work is committed on <computer> but was not pushed" (seen 2026-11-19 with an expired token, 2026-11-22 with a missing `workflow` scope).
+- **Diagnose:** the run's error carries git's own words; `select id, unpushed_runtime_id, unpushed_sha, unpushed_refused from workstreams where unpushed_runtime_id is not null;` shows who holds what and whether the refusal blocks runs. The commits are on the branch in `<worker data dir>/worktrees/<workstream>/home`.
+- **Fix:** a refusal kind of `credential` or `workflow_scope` means reconnecting the forge with the right scopes; `rule` means a protected branch, hook or repository rule on the forge. Then **Try the push again**. Never discard while the holding computer still exists, or the work is lost to the workstream.
+- **Recurs:** whenever forge credentials, scopes or repository rules change. A refusal the worker classifies as `other` that keeps repeating is a new kind to add to `push_refusal` in `apps/worker/src/workspace.rs`.
 
 Other candidates to watch: harness CLI upgrades in the worker image (a changed stream format is a change in that harness's crate under `apps/worker/plugins`), token rotation, and bumping `gpui` (re-check the pinned helper crates and `docs/architecture/03-native-surfaces.md`).

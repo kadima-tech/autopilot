@@ -713,7 +713,9 @@ function workstreamLine(row: ChatEventRow): string {
     case "workstream.unarchived":
       return "Restored to the lists";
     case "workstream.unpushed.held":
-      return `Unpushed commits are held on ${str(p.runtimeName)}`;
+      return p.refused && typeof p.refused === "object"
+        ? `The forge refused the push; the commits are held on ${str(p.runtimeName)}`
+        : `Unpushed commits are held on ${str(p.runtimeName)}`;
     case "workstream.unpushed.cleared":
       return p.reason === "discarded" ? `Unpushed commits on ${str(p.runtimeName)} were discarded` : "Unpushed commits were pushed";
     default:

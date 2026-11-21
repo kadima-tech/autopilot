@@ -13,6 +13,8 @@ use gpui::{div, prelude::*, AnyElement, App, ClickEvent, SharedString, Window};
 pub const RETRY: &str = "retry";
 /// The decision that gives up the commits one computer holds unpushed.
 pub const DISCARD_UNPUSHED: &str = "discard";
+/// The decision that pushes commits the forge refused once more.
+pub const PUSH_UNPUSHED: &str = "push";
 /// The engineering widget for a pinned attention item that is not an approval.
 pub const ATTENTION: &str = "attention";
 
@@ -113,20 +115,11 @@ impl ChatWidget for Attention {
                     .disabled(ctx.write.busy())
                     .on_click(move |_: &ClickEvent, window, cx| decide(&run, RETRY, window, cx)),
             )
+        } else if action == PUSH_UNPUSHED && ctx.is_open(&workstream) {
+            card.action(workstream_decision(ctx, &id, &workstream, PUSH_UNPUSHED, "Try the push again").primary())
+                .action(workstream_decision(ctx, &id, &workstream, DISCARD_UNPUSHED, "Discard the unpushed commits"))
         } else if action == DISCARD_UNPUSHED && ctx.is_open(&workstream) {
-            let key = decide_key(&workstream, DISCARD_UNPUSHED);
-            let decide = ctx.actions.decide.clone();
-            card.action(
-                Button::new(
-                    SharedString::from(format!("discard:{id}")),
-                    "Discard the unpushed commits",
-                )
-                .pending(ctx.write.is_pending(&key))
-                .disabled(ctx.write.busy())
-                .on_click(move |_: &ClickEvent, window, cx| {
-                    decide(&workstream, DISCARD_UNPUSHED, window, cx)
-                }),
-            )
+            card.action(workstream_decision(ctx, &id, &workstream, DISCARD_UNPUSHED, "Discard the unpushed commits"))
         } else if action == "answer" || kind == "clarification" {
             let answer = ctx.actions.answer.clone();
             card.action(
@@ -139,4 +132,15 @@ impl ChatWidget for Attention {
         };
         card.into_any_element()
     }
+}
+
+/// A button that sends `decision` for the workstream an attention item belongs to.
+fn workstream_decision(ctx: &WidgetCx, id: &str, workstream: &str, decision: &'static str, label: &'static str) -> Button {
+    let key = decide_key(workstream, decision);
+    let decide = ctx.actions.decide.clone();
+    let workstream = workstream.to_owned();
+    Button::new(SharedString::from(format!("{decision}:{id}")), label)
+        .pending(ctx.write.is_pending(&key))
+        .disabled(ctx.write.busy())
+        .on_click(move |_: &ClickEvent, window, cx| decide(&workstream, decision, window, cx))
 }

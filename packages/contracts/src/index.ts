@@ -356,7 +356,11 @@ export const RunStatus = z.enum([
 export type RunStatus = z.infer<typeof RunStatus>;
 
 export const Severity = z.enum(["urgent", "normal", "low"]);
-export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", "merge", "discard"]);
+
+/** Why a forge refused a push: the branch moved, the credential, a GitHub Actions workflow change without that scope, a branch rule or hook, or anything else. */
+export const PushRefusalKind = z.enum(["branch_moved", "credential", "workflow_scope", "rule", "other"]);
+export type PushRefusalKind = z.infer<typeof PushRefusalKind>;
+export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", "merge", "discard", "push"]);
 
 /* ------------------------------------------------------------------ */
 /* Attachments                                                         */
@@ -846,6 +850,8 @@ export const EventPayloads = {
     runtimeId: Id,
     runtimeName: z.string(),
     sha: z.string(),
+    /** Set when the forge refused the push in a way that pushing again would repeat: runs wait until the user retries. */
+    refused: z.object({ kind: PushRefusalKind }).optional(),
   }),
   /** The held commits were pushed, or the user gave them up. */
   "workstream.unpushed.cleared": z.object({
@@ -1156,6 +1162,8 @@ export const CommandPayloads = {
   "workstream.unarchive": z.object({ workstreamId: Id }),
   /** Give up the commits one computer holds unpushed, so the next run may start elsewhere from what the remote has. */
   "workstream.unpushed.discard": z.object({ workstreamId: Id }),
+  /** Push commits the forge refused once more, after the cause was fixed (e.g. the credential's scope). */
+  "workstream.unpushed.retry": z.object({ workstreamId: Id }),
   "workstream.openChange": z.object({
     workstreamId: Id,
     provider: z.string().optional(),
@@ -1996,7 +2004,7 @@ export interface AttentionItem {
   severity: "urgent" | "normal" | "low";
   title: string;
   detail: string;
-  action: "approve" | "answer" | "inspect" | "retry" | "merge" | "discard";
+  action: z.infer<typeof AttentionAction>;
   approvalId?: string;
   /**
    * The approval's own action (`tool` when a harness asks before a tool call)
@@ -4050,6 +4058,8 @@ export type WorkerLeaseMessageV2 =
        * this runtime, which keeps them for the workstream's next run.
        */
       unpushedHead?: string;
+      /** Why the forge refused the push, and whether pushing again unchanged can succeed. */
+      pushRefused?: { kind: PushRefusalKind; retryable: boolean };
       /** What the harness reported it consumed; absent when the protocol predates tracking. */
       usage?: ReportedRunUsage;
     };

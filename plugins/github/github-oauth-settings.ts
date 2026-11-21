@@ -7,7 +7,8 @@
  */
 
 const DEFAULT_OAUTH_BASE_URL = "https://github.com";
-const DEFAULT_OAUTH_SCOPE = "repo";
+// `workflow` lets runs push changes under `.github/workflows/`; GitHub refuses those pushes without it.
+const DEFAULT_OAUTH_SCOPE = "repo workflow";
 
 export interface GithubOAuthSettings {
   clientId: string;

@@ -1,6 +1,8 @@
 # Workstream state: one source of truth
 
-> **Status:** proposed for review. No implementation has started.
+> **Status:** Phase 0 implemented on 2026-11-22. Not done from it: flagging
+> GitHub connections made before the `workflow` scope was requested (the
+> refused-push attention names the fix instead). Phases 1–5 not started.
 >
 > **Trigger:** workstream `ws_bafadf79e2` ("App locks up when volume disappears
 > for a moment"). The agent reported the work as committed and the pull request
@@ -110,8 +112,11 @@ Each phase ships on its own and leaves the system consistent.
    previous run's ending (push result, PR state, open attention items). The PR
    prompt becomes conditional: the platform *attempts* to push and open the
    PR, and the next run is told whether it did.
-5. **Close the steering gap (D8).** Append `run.cancelled` when steering
-   cancels a run, and let the completion add its detail to that event's run.
+5. **Close the steering gap (D8).** At boot, before projections are rebuilt,
+   every run the table records as ended but whose timeline has no ending
+   event gets one (`reconcileEndedRuns`). Steering keeps leaving the event to
+   the worker's completion, so a normal interrupt still shows one
+   cancellation with the real reason.
 
 Done when: replaying `ws_bafadf79e2`'s scenario in a test produces one push
 attempt, a "reconnect with workflow scope" attention, no second run, and a

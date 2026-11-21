@@ -5,7 +5,7 @@
 use serde_json::{Map, Value};
 
 use crate::attachments::{AttachmentRef, ImageOutput};
-use crate::domain::{Risk, Severity, WorkstreamStatus};
+use crate::domain::{PushRefusalKind, Risk, Severity, WorkstreamStatus};
 use crate::visual_evidence::VisualEvidence;
 use crate::{contract, payloads};
 
@@ -543,6 +543,12 @@ pub struct WorkstreamUnpushedHeld {
     pub runtime_id: String,
     pub runtime_name: String,
     pub sha: String,
+    pub refused: Option<UnpushedRefused>,
+}
+
+#[contract]
+pub struct UnpushedRefused {
+    pub kind: PushRefusalKind,
 }
 
 #[contract]

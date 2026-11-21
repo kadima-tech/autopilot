@@ -22,11 +22,13 @@ import {
   decideWorkspaceClaim,
   fixedWorkspaceMode,
   FORGE_ACCESS_PATH,
+  unpushedRefusedWaitReason,
   unpushedWaitReason,
   workspaceWaitReason,
   type WorkspaceMode,
 } from "../../forge-workspace";
 import { providerForRemote, remoteHost, sealedForgeAccess } from "../../providers";
+import { previousRunBrief } from "../../run-brief";
 import { pinLeaseTools, resolveLeaseToolGrants } from "../../tools";
 import { sameToken, type GitGrant } from "../../git-http";
 import { baseRefFor, type RepoManager } from "../../repo-manager";
@@ -330,6 +332,7 @@ export class WorkstreamTurnSource implements TurnSource {
       changedPaths: msg.changedPaths,
       mergesCleanly: msg.mergesCleanly,
       unpushedHead: msg.unpushedHead,
+      pushRefused: msg.pushRefused,
     });
     this.store.bus.emit("message", { kind: "runtime" });
     return { surface: "workstream", id: lease.workstreamId };
@@ -481,7 +484,7 @@ export class WorkstreamTurnSource implements TurnSource {
     // a tree the other is still writing.
     const candidates = await this.db.rows<Row>(
       `select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
-              w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id,
+              w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id, w.unpushed_refused,
               w.project_task_id as ws_project_task_id, t.title as task_title,
               t.objective as task_objective, t.risk as task_risk, t.routing as task_routing
          from runs r
@@ -520,6 +523,11 @@ export class WorkstreamTurnSource implements TurnSource {
         if (decideUnpushedClaim(holder, runtimeId) === "wait") {
           const computer = await this.db.one<Row>(`select name, status from runtimes where id = $1`, [holder]);
           await this.noteWaiting(run, unpushedWaitReason(String(computer?.name ?? holder), computer?.status === "online"));
+          continue;
+        }
+        if (holder && run.unpushed_refused) {
+          const computer = await this.db.one<Row>(`select name from runtimes where id = $1`, [holder]);
+          await this.noteWaiting(run, unpushedRefusedWaitReason(String(computer?.name ?? holder), run.unpushed_refused));
           continue;
         }
         const profileId = run.profile_id ? String(run.profile_id) : null;
@@ -988,6 +996,7 @@ export class WorkstreamTurnSource implements TurnSource {
     // screenshot it, and its rules) reach every engineering run.
     const playbook = projectPlaybook(projectConfiguration);
     task.objective += playbookPrompt(playbook, playbookRecords(projectConfiguration));
+    task.objective += await previousRunBrief(this.db, String(wsId), String(run.id));
     // Recording is offered only to a run that can do it.
     if (granted.has("playbook.record")) task.objective += playbookRecordPrompt(playbook);
     // An engineering ticket starts with discovery: the agent inspects before it

@@ -421,7 +421,7 @@ async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut 
         Ok(data) if as_json => ToolOutcome::print(vec![data.to_string()]),
         Ok(data) => {
             let mut lines = vec![result_text(&data, "message")
-                .unwrap_or_else(|| "Pull request recorded. Autopilot will open it when the run finishes.".to_owned())];
+                .unwrap_or_else(|| "Pull request recorded. Autopilot pushes the branch and opens it when the run finishes.".to_owned())];
             lines.extend(result_text(&data, "url"));
             ToolOutcome::print(lines)
         }

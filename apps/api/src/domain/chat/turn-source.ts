@@ -2,6 +2,7 @@ import type {
   ChatRef,
   ChatSurface,
   ControlToWorker,
+  PushRefusalKind,
   ReportedRunUsage,
   WorkspaceDiffStat,
   WorkspaceTransport,
@@ -34,6 +35,8 @@ export interface LeaseCompleteMessage extends LeaseFence {
   mergesCleanly?: boolean | null;
   /** The worker's local head when it holds commits that did not reach the remote. */
   unpushedHead?: string;
+  /** Why the forge refused the push, and whether pushing again unchanged can succeed. */
+  pushRefused?: { kind: PushRefusalKind; retryable: boolean };
   /** What the harness reported it consumed. */
   usage?: ReportedRunUsage;
 }

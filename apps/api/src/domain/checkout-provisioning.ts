@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { LeaseGitForgeWorkspace, LeaseGitMirror, SealedBoxEnvelope, WorkspaceCheckout } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { fixedWorkspaceMode, type UnpushedWork, type WorkspaceMode } from "./forge-workspace";
+import { fixedWorkspaceMode, unpushedWorkOf, type UnpushedWork, type WorkspaceMode } from "./forge-workspace";
 import { sameToken, type GitGrant } from "./git-http";
 import { baseRefFor, type RepoManager } from "./repo-manager";
 
@@ -339,7 +339,7 @@ type Row = Record<string, any>;
 export async function loadCheckoutRequest(db: Db, repos: RepoManager, workstreamId: string): Promise<CheckoutRequest | null> {
   const ws = await db.one<Row>(
     `select w.id, w.branch, w.base_branch, w.workspace_mode, w.repo_ready, w.head_sha, w.repo_id,
-            w.unpushed_runtime_id, w.unpushed_sha, r.remote_url,
+            w.unpushed_runtime_id, w.unpushed_sha, w.unpushed_refused, r.remote_url,
             (select runtime_id from runs where workstream_id = w.id and runtime_id is not null
               order by created_at desc limit 1) as last_runtime_id
        from workstreams w left join repos r on r.id = w.repo_id where w.id = $1`,
@@ -363,8 +363,7 @@ export async function loadCheckoutRequest(db: Db, repos: RepoManager, workstream
       }
     }
   }
-  const unpushed: UnpushedWork | null =
-    ws.unpushed_runtime_id && ws.unpushed_sha ? { runtimeId: String(ws.unpushed_runtime_id), sha: String(ws.unpushed_sha) } : null;
+  const unpushed: UnpushedWork | null = unpushedWorkOf(ws);
   const ids = [ws.last_runtime_id, unpushed?.runtimeId].filter((id): id is string => typeof id === "string" && id.length > 0);
   const names: Record<string, string> = {};
   for (const row of ids.length ? await db.rows<Row>(`select id, name from runtimes where id = any($1)`, [ids]) : []) {

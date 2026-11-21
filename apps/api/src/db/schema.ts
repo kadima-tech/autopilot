@@ -1591,6 +1591,8 @@ export const MIGRATIONS: string[] = [
   // did not reach the remote, and their head. Its runs go only to that runtime.
   `alter table workstreams add column if not exists unpushed_runtime_id text`,
   `alter table workstreams add column if not exists unpushed_sha text`,
+  // Set when the forge refused those commits in a way pushing again would repeat.
+  `alter table workstreams add column if not exists unpushed_refused text`,
   // A workstream can execute one planning task. The FK is nullable because
   // imported/standalone workstreams were never planned on the board.
   `alter table workstreams add column if not exists project_task_id text references project_tasks(id) on delete set null`,
