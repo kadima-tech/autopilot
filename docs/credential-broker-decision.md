@@ -21,7 +21,7 @@ credits run. The interaction was open. The two shapes and their tradeoffs:
 | Shape | What the user sees | Strengths | Costs / risks |
 | --- | --- | --- | --- |
 | **Per-run confirmation** | A dialog or inline choice on the task before the run starts: Subscription or API credits, with the account and plan. | The most explicit; a subscription spend can never be inherited from an old project setting; easy to keep "credits" as the safe default. | Adds a stop to every run start (or every run whose project has no recent answer); needs a "remember for this project" escape hatch or it becomes click fatigue; the answer must be persisted on the run, not only in the client. |
-| **Labelled project/profile setting** | A labelled `How runs pay` select in the project Harnesses tab (and the resolved label on every run and in the top bar). | One decision covers a project; no interruption; the run still records the resolved mode before spending; a visible label makes it auditable. | A stale project setting can silently apply to a new task; changing it affects future runs only; the label must be prominent enough that it is not "silent". |
+| **Labelled project/profile setting** | A labelled `How runs pay` select in the project Harnesses tab (and the resolved label on every run, shown in the run inspector). | One decision covers a project; no interruption; the run still records the resolved mode before spending; a visible label makes it auditable. | A stale project setting can silently apply to a new task; changing it affects future runs only; the label must be prominent enough that it is not "silent". |
 
 **Provisional implementation (this PR):** labelled project setting.
 
@@ -91,8 +91,8 @@ requested or printed. The code and tests use fake tokens only.
   `GROK_AUTH_EXPIRED=1` is set.
 - Codex subscription runs use the app-server path; `codex exec` remains the
   credits path and is not pointed at the broker.
-- The native app includes a labelled project billing selector, a top-bar billing
-  chip, a broker account panel, a visible `needs_reconnect` banner, a reconnect
+- The native app includes a labelled project billing selector, the run's billing
+  in the run inspector (Run tab, also before the run starts), a broker account panel, a visible `needs_reconnect` banner, a reconnect
   dialog, and a "Record live billing test" action.
 
 ### Still needs a live account (do not claim as proven)
@@ -152,8 +152,8 @@ requested or printed. The code and tests use fake tokens only.
 ## Design language
 
 No new visual pattern was introduced: the broker lives in the existing Settings
-panel, tag, banner and dialog patterns, and the billing label is the existing
-top-bar tag. `DESIGN.md` is therefore unchanged. The new *security* pattern
+panel, tag, banner and dialog patterns, and the billing label is an existing
+fact row in the run inspector (it was a top-bar tag until the header cleanup). `DESIGN.md` is therefore unchanged. The new *security* pattern
 (the control plane holding the sealed-to-it vault key while minting) is recorded
 above, not in the visual design guide.
 

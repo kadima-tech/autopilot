@@ -10,7 +10,7 @@ use autopilot_shared::harness::HarnessPolicy;
 use autopilot_shared::present::{close_guard, runtimes_online, ProjectScope};
 use autopilot_shared::usage::ActiveHarness;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Button, Dialog, Tag};
+use autopilot_ui::{Button, Dialog};
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, IntoElement, SharedString, Window,
 };
@@ -131,7 +131,7 @@ impl AppWindow {
         let close = cx.entity().downgrade();
         let switcher = self.switcher.clone();
         let view = cx.entity().downgrade();
-        let mut bar = TopBar::new(
+        TopBar::new(
             tabs,
             selected,
             views,
@@ -153,11 +153,8 @@ impl AppWindow {
                 }),
             },
         )
-        .switcher(self.switcher.clone());
-        for tag in self.active_view().map(|view| view.tags(cx)).unwrap_or_default() {
-            bar = bar.trailing(Tag::new(tag));
-        }
-        bar.trailing(self.capture_trigger(cx))
+        .switcher(self.switcher.clone())
+        .trailing(self.capture_trigger(cx))
     }
 
     /// Close a tab, or hold the close back when the project has running or
