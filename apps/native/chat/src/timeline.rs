@@ -145,8 +145,11 @@ pub fn render(
     div()
         .id("chat-timeline")
         .flex_1()
+        .w_full()
         .min_h_0()
+        .min_w_0()
         .overflow_y_scroll()
+        .overflow_x_hidden()
         .track_scroll(scroll)
         .px(px(20.))
         .py(px(12.))
@@ -253,6 +256,8 @@ fn decision_stack(
 
 fn row(clock: &str, body: AnyElement) -> AnyElement {
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .gap(px(10.))
         .child(
@@ -265,7 +270,9 @@ fn row(clock: &str, body: AnyElement) -> AnyElement {
                 .text_color(color(theme().base.faint))
                 .child(clock.to_owned()),
         )
-        .child(body)
+        // Every widget's body is a shrinking column beside the clock: one
+        // long line (Markdown, a diff, a command) can never widen the row.
+        .child(div().flex_1().min_w_0().child(body))
         .into_any_element()
 }
 
