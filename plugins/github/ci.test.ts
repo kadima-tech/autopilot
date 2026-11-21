@@ -57,10 +57,96 @@ test("a branch's runs come from its own workflow runs, a pull request's marked a
       },
     };
   });
-  const runs = await githubCi(async () => "token").runs("acme/app", "agent/ci scope", 412);
+  const runs = await githubCi(async () => "token").runs("acme/app", "agent/ci scope", null);
   assert.equal(asked, "/repos/acme/app/actions/runs?branch=agent%2Fci%20scope&per_page=20");
   assert.deepEqual(runs.map((r) => [r.id, r.status, r.conclusion, r.trigger]), [["582", "running", null, "branch"], ["579", "failed", "timed_out", "change"]]);
   assert.equal(runs[1]?.durationSeconds, 600);
+});
+
+test("a branch run that already covers the change request does not read the pull request", async (t) => {
+  const asked: string[] = [];
+  fakeGitHub(t, (path) => {
+    asked.push(path);
+    return {
+      body: {
+        workflow_runs: [
+          { id: 579, name: "Test", run_number: 579, head_sha: "9fa23c1", status: "completed", conclusion: "success", event: "pull_request", run_started_at: "2026-11-20T02:05:00Z" },
+        ],
+      },
+    };
+  });
+  const runs = await githubCi(async () => "token").runs("acme/app", "agent/ci scope", 412);
+  assert.deepEqual(runs.map((r) => [r.id, r.trigger]), [["579", "change"]]);
+  assert.ok(!asked.some((path) => path.includes("/pulls/")));
+});
+
+test("a change request's run is pulled in when the branch index misses it", async (t) => {
+  const asked: string[] = [];
+  fakeGitHub(t, (path) => {
+    asked.push(path);
+    if (path === "/repos/acme/app/pulls/412") return { body: { head: { ref: "agent/ci scope", sha: "9fa23c1" } } };
+    if (path.startsWith("/repos/acme/app/actions/runs?branch=")) return { body: { workflow_runs: [] } };
+    if (path.startsWith("/repos/acme/app/actions/runs?head_sha=9fa23c1")) {
+      return {
+        body: {
+          workflow_runs: [
+            { id: 579, name: "Test", run_number: 579, head_sha: "9fa23c1", status: "completed", conclusion: "failure", event: "pull_request", run_started_at: "2026-11-20T02:05:00Z" },
+          ],
+        },
+      };
+    }
+    return { status: 500, body: {} };
+  });
+  const runs = await githubCi(async () => "token").runs("acme/app", "agent/ci scope", 412);
+  assert.deepEqual(runs.map((r) => [r.id, r.trigger]), [["579", "change"]]);
+  assert.ok(asked.includes("/repos/acme/app/actions/runs?head_sha=9fa23c1&per_page=20"));
+});
+
+test("a change request opened from another head branch is read beside the branch's runs", async (t) => {
+  const asked: string[] = [];
+  fakeGitHub(t, (path) => {
+    asked.push(path);
+    if (path === "/repos/acme/app/pulls/412") return { body: { head: { ref: "agent/old", sha: "b37d5f0" } } };
+    if (path.includes("branch=agent%2Fci%20scope")) return { body: { workflow_runs: [] } };
+    if (path.includes("branch=agent%2Fold")) {
+      return {
+        body: {
+          workflow_runs: [
+            { id: 582, name: "Lint", run_number: 582, head_sha: "9fa23c1", status: "in_progress", event: "push", run_started_at: "2026-11-20T02:21:00Z" },
+          ],
+        },
+      };
+    }
+    if (path.includes("head_sha=b37d5f0")) {
+      return {
+        body: {
+          workflow_runs: [
+            { id: 581, name: "Test", run_number: 581, head_sha: "b37d5f0", status: "completed", conclusion: "success", event: "pull_request", run_started_at: "2026-11-20T02:05:00Z" },
+          ],
+        },
+      };
+    }
+    return { status: 500, body: {} };
+  });
+  const runs = await githubCi(async () => "token").runs("acme/app", "agent/ci scope", 412);
+  assert.deepEqual(runs.map((r) => [r.id, r.trigger]), [["582", "branch"], ["581", "change"]]);
+  assert.ok(asked.some((path) => path.includes("branch=agent%2Fold")));
+  assert.ok(asked.some((path) => path.includes("head_sha=b37d5f0")));
+});
+
+test("a branch's runs still show when the change request cannot be read", async (t) => {
+  fakeGitHub(t, (path) => {
+    if (path === "/repos/acme/app/pulls/412") return { status: 403, body: {} };
+    return {
+      body: {
+        workflow_runs: [
+          { id: 582, name: "Lint", run_number: 582, head_sha: "9fa23c1", status: "in_progress", event: "push", run_started_at: "2026-11-20T02:21:00Z" },
+        ],
+      },
+    };
+  });
+  const runs = await githubCi(async () => "token").runs("acme/app", "agent/ci scope", 412);
+  assert.deepEqual(runs.map((r) => r.id), ["582"]);
 });
 
 test("a run's detail has its jobs and steps, and a log that cannot be read says why", async (t) => {

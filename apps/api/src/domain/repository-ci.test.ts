@@ -135,6 +135,20 @@ test("the selector's summary rolls up the newest commit's runs and reuses a fres
   assert.deepEqual([missing?.state, missing?.status], ["error", null]);
 });
 
+test("the selector's summary covers every workstream it was asked for, not only the first batch", async (t) => {
+  const ci = await fixture(t, "https://alpha.example/acme/app.git");
+  for (let i = 1; i <= 55; i += 1) {
+    await ci["db"].rows(
+      `insert into workstreams (id, project_id, title, branch, repo_id, pr_number) values ($1,'p1','W',$2,'r1',412)`,
+      [`ws_extra_${i}`, `agent/w${i}`],
+    );
+  }
+  const ids = ["ws1", ...Array.from({ length: 55 }, (_, i) => `ws_extra_${i + 1}`)];
+  const summaries = await ci.summaries(ids);
+  assert.deepEqual(summaries.map((summary) => summary.workstreamId), ids);
+  assert.ok(summaries.every((summary) => summary.state === "ok"));
+});
+
 test("a project shows each repository's default-branch head", async (t) => {
   const ci = await fixture(t, "https://alpha.example/acme/app.git");
   const [repo] = await ci.project("p1");

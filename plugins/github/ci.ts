@@ -69,6 +69,10 @@ interface WorkflowStep {
   completed_at?: string | null;
 }
 
+interface PullRequest {
+  head?: { ref?: string | null; sha?: string | null } | null;
+}
+
 interface WorkflowJob extends CheckRun {
   steps?: WorkflowStep[];
 }
@@ -151,12 +155,42 @@ export function githubCi(token: () => Promise<string | null>): CiSource {
       const checks = (body.check_runs ?? []).map((run) => githubCheck(run));
       return { branch: defaultBranch, sha: head.sha, status: rollupStatus(checks), checks };
     },
-    // A pull request's runs are on its head branch, so one read covers the branch and its change request.
-    async runs(target, branch) {
-      const body = await json<{ workflow_runs?: WorkflowRun[] }>(
-        `/repos/${target}/actions/runs?branch=${encodeURIComponent(branch)}&per_page=${BRANCH_RUNS}`,
-      );
-      return (body.workflow_runs ?? []).map((run) => githubRun(run));
+    // A pull request's runs normally appear under its head branch, so the
+    // branch read usually covers them. When it does not (GitHub's branch index
+    // can lag a new run, or the change request is opened from another head
+    // branch), read the change request's own head by branch and by commit, and
+    // merge the answers.
+    async runs(target, branch, change) {
+      const list = async (query: string): Promise<CiRun[]> => {
+        const body = await json<{ workflow_runs?: WorkflowRun[] }>(
+          `/repos/${target}/actions/runs?${query}&per_page=${BRANCH_RUNS}`,
+        );
+        return (body.workflow_runs ?? []).map((run) => githubRun(run));
+      };
+      const seen = new Map<string, CiRun>();
+      const add = (runs: CiRun[]) => {
+        for (const run of runs) if (!seen.has(run.id)) seen.set(run.id, run);
+      };
+      const branchRuns = await list(`branch=${encodeURIComponent(branch)}`);
+      add(branchRuns);
+      const newest = branchRuns[0]?.sha;
+      const covered = branchRuns.some((run) => run.trigger === "change" && run.sha === newest);
+      if (change != null && !covered) {
+        try {
+          const head = (await json<PullRequest>(`/repos/${target}/pulls/${change}`)).head ?? null;
+          if (head?.ref && head.ref !== branch) add(await list(`branch=${encodeURIComponent(head.ref)}`));
+          if (head?.sha) add(await list(`head_sha=${encodeURIComponent(head.sha)}`));
+        } catch {
+          // The branch's own runs are still worth showing when the change
+          // request cannot be read (rate limit, deleted PR, narrower token).
+        }
+      }
+      return [...seen.values()]
+        .sort(
+          (a, b) =>
+            Date.parse(b.startedAt ?? "") - Date.parse(a.startedAt ?? "") || Number(b.id) - Number(a.id),
+        )
+        .slice(0, BRANCH_RUNS);
     },
     async run(target, runId) {
       const id = encodeURIComponent(runId);

@@ -76,7 +76,9 @@ export interface CiSummary {
 /** How long a summary is reused before the provider is asked again. */
 const SUMMARY_TTL_MS = 60_000;
 /** The most workstreams one summary read covers. */
-export const SUMMARY_LIMIT = 50;
+export const SUMMARY_LIMIT = 500;
+/** How many provider reads one summary read runs at once. */
+const SUMMARY_BATCH = 50;
 
 const UNCONFIGURED = "CI is not configured for this repository. Choose a provider and target in CI source.";
 
@@ -184,19 +186,24 @@ export class RepositoryCi {
    */
   async summaries(workstreamIds: string[]): Promise<CiSummary[]> {
     const ids = [...new Set(workstreamIds.map((id) => id.trim()).filter(Boolean))].slice(0, SUMMARY_LIMIT);
-    return Promise.all(
-      ids.map(async (id) => {
-        const cached = this.cache.get(id);
-        if (cached && Date.now() - cached.at < SUMMARY_TTL_MS) return cached.summary;
-        try {
-          await this.view(id);
-          return this.cache.get(id)!.summary;
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          return { workstreamId: id, state: "error" as const, status: null, conclusion: null, verifiedAt: null, message };
-        }
-      }),
-    );
+    const read = async (id: string): Promise<CiSummary> => {
+      const cached = this.cache.get(id);
+      if (cached && Date.now() - cached.at < SUMMARY_TTL_MS) return cached.summary;
+      try {
+        await this.view(id);
+        return this.cache.get(id)!.summary;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { workstreamId: id, state: "error" as const, status: null, conclusion: null, verifiedAt: null, message };
+      }
+    };
+    // Read in batches so a full selector does not fan out to every provider at
+    // once, and do not drop the workstreams after the first batch.
+    const summaries: CiSummary[] = [];
+    for (let start = 0; start < ids.length; start += SUMMARY_BATCH) {
+      summaries.push(...(await Promise.all(ids.slice(start, start + SUMMARY_BATCH).map(read))));
+    }
+    return summaries;
   }
 
   /** One run's jobs, steps and logs, through the repository's CI source. */
