@@ -243,6 +243,28 @@ pub struct CreateRepositoryAction {
     pub description: Option<String>,
 }
 
+/// Archive one of the project's workstreams, as its header's Archive does.
+/// `workstream_title` is filled by the control plane when it is proposed.
+#[contract]
+pub struct ArchiveWorkstreamAction {
+    #[contract(id)]
+    pub workstream_id: String,
+    #[contract(max = 300)]
+    pub workstream_title: Option<String>,
+}
+
+/// Reply in one of the project's workstreams, delivered like a typed message.
+/// It never resolves a tool approval.
+#[contract]
+pub struct MessageWorkstreamAction {
+    #[contract(id)]
+    pub workstream_id: String,
+    #[contract(max = 300)]
+    pub workstream_title: Option<String>,
+    #[contract(trim, min = 1, max = 30000)]
+    pub text: String,
+}
+
 /// An action the PM proposes; nothing is applied until it is approved.
 #[contract(tag = "kind", refine = validate_design_decision)]
 pub enum PlanningActionInput {
@@ -256,6 +278,10 @@ pub enum PlanningActionInput {
     AddRepository(AddRepositoryAction),
     #[contract(rename = "create_repository")]
     CreateRepository(CreateRepositoryAction),
+    #[contract(rename = "archive_workstream")]
+    ArchiveWorkstream(ArchiveWorkstreamAction),
+    #[contract(rename = "message_workstream")]
+    MessageWorkstream(MessageWorkstreamAction),
     #[contract(rename = "refine_note")]
     RefineNote(RefineNoteAction),
 }

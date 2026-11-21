@@ -335,16 +335,7 @@ pub fn history_entry(
     };
     let operation = match input {
         Some(input) => {
-            let target = match (text_at(input, "title"), text_at(input, "taskId")) {
-                (title, _) if !title.is_empty() => title,
-                (_, task) if !task.is_empty() => tasks
-                    .iter()
-                    .find(|(id, _)| *id == task)
-                    .map(|(_, title)| title.clone())
-                    .unwrap_or(task),
-                _ => "task".to_owned(),
-            };
-            action_label(input, &target)
+            action_label(input, &action_target(input, tasks, "task"))
         }
         None => "Project change".to_owned(),
     };
@@ -781,12 +772,32 @@ pub fn revision_line(revision: &Value) -> String {
 
 /// A proposal card's title, as the web's `ActionList` picks it.
 pub fn action_title(action: &Value) -> String {
-    let input = &action["action"];
-    match (text_at(input, "title"), text_at(input, "taskId")) {
-        (title, _) if !title.is_empty() => title,
-        (_, task) if !task.is_empty() => task,
-        _ => "Project change".to_owned(),
+    action_target(&action["action"], &[], "Project change")
+}
+
+/// What an action input names: its own title, the workstream title the
+/// control plane recorded on a workstream action, then its task (by title
+/// when `tasks` knows it), else `fallback`.
+pub fn action_target(input: &Value, tasks: &[(String, String)], fallback: &str) -> String {
+    if let Some(subject) = action_subject(input) {
+        return subject;
     }
+    match text_at(input, "taskId") {
+        task if task.is_empty() => fallback.to_owned(),
+        task => tasks
+            .iter()
+            .find(|(id, _)| *id == task)
+            .map(|(_, title)| title.clone())
+            .unwrap_or(task),
+    }
+}
+
+/// An action's own name, without falling back to a task id: its title, or
+/// the workstream it acts on.
+pub fn action_subject(input: &Value) -> Option<String> {
+    [text_at(input, "title"), text_at(input, "workstreamTitle"), text_at(input, "workstreamId")]
+        .into_iter()
+        .find(|text| !text.is_empty())
 }
 
 /// The kind tag (`create task`, `delegate`…).
@@ -799,6 +810,8 @@ pub fn apply_label(action: &Value) -> &'static str {
     let input = &action["action"];
     match text_at(input, "kind").as_str() {
         "delegate" => "Approve worker start",
+        "archive_workstream" => "Archive workstream",
+        "message_workstream" => "Send reply",
         "refine_note" if text_at(input, "intent") == "update" => "Update ticket",
         "refine_note" => "Create ticket",
         _ => "Apply change",
@@ -814,6 +827,8 @@ fn action_label(input: &Value, target: &str) -> String {
         "update_task" if text_at(input, "status") == "cancelled" => format!("Cancel task: {target}"),
         "update_task" => format!("Update task: {target}"),
         "delegate" => format!("Start worker for {target}"),
+        "archive_workstream" => format!("Archive workstream: {target}"),
+        "message_workstream" => format!("Reply in workstream: {target}"),
         "refine_note" if text_at(input, "intent") == "update" => {
             format!("Update ticket from note: {target}")
         }
@@ -833,12 +848,7 @@ fn action_label(input: &Value, target: &str) -> String {
 pub fn outcome_title(event_type: &str, payload: &Value) -> String {
     let operation = match payload.get("action") {
         Some(input) if input.is_object() => {
-            let target = match (text_at(input, "title"), text_at(input, "taskId")) {
-                (title, _) if !title.is_empty() => title,
-                (_, task) if !task.is_empty() => task,
-                _ => "task".to_owned(),
-            };
-            action_label(input, &target)
+            action_label(input, &action_target(input, &[], "task"))
         }
         _ => "Project change".to_owned(),
     };
@@ -1314,6 +1324,29 @@ mod tests {
             ),
             "Dismissed · Cancel task: t"
         );
+    }
+
+    #[test]
+    fn workstream_actions_name_the_workstream() {
+        let archive = json!({ "action": { "kind": "archive_workstream", "workstreamId": "ws_1", "workstreamTitle": "Empty discovery" } });
+        assert_eq!(action_title(&archive), "Empty discovery");
+        assert_eq!(apply_label(&archive), "Archive workstream");
+        assert_eq!(action_kind(&archive), "archive workstream");
+        let reply = json!({ "action": { "kind": "message_workstream", "workstreamId": "ws_2", "text": "Yes" } });
+        assert_eq!(action_title(&reply), "ws_2", "an untitled proposal falls back to the id");
+        assert_eq!(apply_label(&reply), "Send reply");
+        assert_eq!(
+            outcome_title("action.result", &json!({ "ok": true, "action": reply["action"] })),
+            "Applied · Reply in workstream: ws_2"
+        );
+        assert_eq!(
+            action_target(&archive["action"], &[], "task"),
+            "Empty discovery"
+        );
+        let task = json!({ "kind": "update_task", "taskId": "t1" });
+        let tasks = [("t1".to_owned(), "First task".to_owned())];
+        assert_eq!(action_target(&task, &tasks, "task"), "First task");
+        assert_eq!(action_target(&json!({}), &tasks, "task"), "task");
     }
 
     #[test]

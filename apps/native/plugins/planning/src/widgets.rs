@@ -96,6 +96,14 @@ impl ChatWidget for Action {
             .when(!text_at(input, "outcome").is_empty(), |el| {
                 el.child(cards::dim(text_at(input, "outcome")))
             })
+            .when(text_at(input, "kind") == "message_workstream", |el| {
+                // The reply exactly as the worker will receive it.
+                el.child(div().flex().flex_col().gap(px(6.)).children(markdown::render(
+                    &text_at(input, "text"),
+                    &format!("action-reply-{}", entry.key),
+                    ctx.links,
+                )))
+            })
             .when(text_at(input, "kind") == "refine_note", |el| {
                 el.child(hint(
                     "Pending only: no ticket exists until you approve this proposal.",

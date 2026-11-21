@@ -111,6 +111,19 @@ const PlanningActionBase = z.discriminatedUnion("kind", [
   /** Create a new repository on the connected forge account, then link it. */
   z.object({ kind: z.literal("create_repository"), forge: z.string().trim().min(1).max(80), owner: z.string().trim().min(1).max(100).optional(), name: z.string().trim().min(1).max(100), visibility: RepositoryVisibilitySchema, description: z.string().trim().min(1).max(350).optional() }),
   /**
+   * Archive one of the project's workstreams, as its header's Archive does.
+   * Archiving is reversible and keeps the branch. `workstreamTitle` is filled
+   * by the control plane when the action is proposed, so the card names it.
+   */
+  z.object({ kind: z.literal("archive_workstream"), workstreamId: z.string().min(1), workstreamTitle: z.string().max(300).optional() }),
+  /**
+   * Reply in one of the project's workstreams: answer the worker's question or
+   * send it a follow-up. It is delivered like a message typed in that
+   * workstream (queued behind a running turn). It never resolves a tool
+   * approval; those stay with the user.
+   */
+  z.object({ kind: z.literal("message_workstream"), workstreamId: z.string().min(1), workstreamTitle: z.string().max(300).optional(), text: z.string().trim().min(1).max(30000) }),
+  /**
    * One high-level ticket proposed from one rough note in a refinement session.
    *
    * `intent: "update"` is what a promoted note offers on re-refinement: it

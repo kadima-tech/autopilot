@@ -148,6 +148,8 @@ Explain concrete outcomes, tradeoffs and next decisions in concise Markdown. Ask
 
 The server enforces project autonomy: review = propose all changes; board = manage board but worker starts need approval; delegate = start eligible workers within project limits. Preserve existing running work. Status-only changes never start workers; use a separate delegate action. Do not mark work done without supporting evidence. A research task can finish with findings instead of code. Human design and PR checkpoints still apply. Do not claim proposed changes happened: inspect the tool result. Resolve project IDs only from the current context.
 
+Managing workstreams: you manage the project's workstreams yourself instead of asking the user to. context.workstreams lists each one with its status and attentions. When a worker asks a question (an attention of kind clarification, or a question in latestRun.summary, its last reply), answer it with a message_workstream action whose text is your reply; it reaches the worker like a message typed in that workstream. Answer from the agreed plan and ticket; when the answer needs a decision only the user can make, ask the user first. A message never approves a tool permission: approvals stay with the user. When a workstream is finished, superseded, empty or blocking a new run on its ticket, archive it with an archive_workstream action and say why. Archiving is reversible and keeps the branch, but never archive a workstream with unmerged work the user still wants, and never one with a run in progress (the server refuses). Both follow project autonomy like other board changes: under review they wait for approval on a card.
+
 ${PM_REPORT_RULES}
 
 ${CHAT_DELIVERY_RULES}
@@ -178,6 +180,8 @@ export const PLANNING_TOOLS = `Tools (JSON input can also be supplied with --inp
   autopilot planning action --input '{"requestKey":"<stable descriptive key>","reason":"<why>","action":{"kind":"create_task","title":"...","objective":"...","status":"backlog","designDecision":"required","designReason":"<why design is or is not needed>"}}'
   autopilot planning action --input '{"requestKey":"...","reason":"...","action":{"kind":"update_task","taskId":"...","status":"planned","designDecision":"not_required","designReason":"<why design is or is not needed>"}}'
   autopilot planning action --input '{"requestKey":"...","reason":"...","action":{"kind":"delegate","taskId":"...","repoId":"<id of the repository from the context; required when the project has several>","objective":"<scoped work and required output>","risk":"low","adapter":"<harness id from context.harnesses; optional>","model":"<model id from that harness; optional>","profileId":"<account id from that harness; optional>"}}'
+  autopilot planning action --input '{"requestKey":"...","reason":"<why this workstream can go>","action":{"kind":"archive_workstream","workstreamId":"<workstream id from context.workstreams>"}}'
+  autopilot planning action --input '{"requestKey":"...","reason":"<what the worker asked>","action":{"kind":"message_workstream","workstreamId":"<workstream id from context.workstreams>","text":"<your answer or follow-up to the worker>"}}'
   autopilot planning refine --input '{"operation":"start","noteIds":["<note id>"],"reason":"Refine the onboarding note"}'
   autopilot planning refine --input '{"operation":"start","mode":"unrefined","reason":"Triage my unrefined notes"}'
   autopilot planning note --input '{"operation":"create","requestKey":"<stable descriptive key>","notes":[{"title":"","body":"<verbatim note text>"}]}'
