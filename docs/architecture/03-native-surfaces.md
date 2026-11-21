@@ -132,7 +132,7 @@ does not style primitives itself. Each built-in screen is a plugin: its
 | `present` | Status labels and `workstream_tone` (the web's `statusTone`), `harness_tone` (a harness's dot from its install status), `short` (the one rule for a label cut to one line: whitespace collapsed, at most `max` characters ending in "…"), `plural` / `count_noun`, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`), the explicit open-project set (`OpenProjects`, persisted tab order, switcher rows and search), the close guard (`close_guard`, `CloseGuard`) and overflow split (`tab_layout`), the harness login command and runtime status (`login_command`, `runtimes_online`) and `palette`: the command palette's items, filter (trimmed, case-insensitive substring, twelve rows) and active row (`palette_items`, `filter_palette`, `step_active`, a port of `CommandPalette.tsx`) |
 | `markdown` | Agent Markdown as a block/span tree for native layout; a `ptask_…` id in prose is its own span carrying the id (never in code or an existing link) |
 | `task_refs` | Task references: `find` (the id scanner), `TaskDirectory` (the visible tasks by id, rebuilt on every `board` / `projects` event) and `Resolved` (title, `loading task…` or `unavailable task`; the id is never the label) |
-| `usage` | Recorded run usage and harness health: the status bar's compact allowance and the popover's wording, `HarnessHealth` and its `tone`, `ActiveHarness::allowance` (the active instance's plan/windows) and `account_tone` (an account's dot) |
+| `usage` | Recorded run usage and harness health: the status bar's compact allowance and the popover's wording, the workstream header's all-runs usage line, `HarnessHealth` and its `tone`, `ActiveHarness::allowance` (the active instance's plan/windows) and `account_tone` (an account's dot) |
 | `actions` | Which write action a workstream offers (`workspaceAction`) and the `/api/commands` payloads |
 
 Nothing outside `apps/native` depends on these crates.
@@ -411,9 +411,10 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     pressing it opens the anchored "Harness & usage" popover with one row per
     harness × account/credential instance (named by the account title, not its
     email; shared accounts appear once, an instance that reports nothing says
-    so). Percentage rows pair a labelled bar with the percentage; a
-    credit-metered harness shows how much money is left. The project's
-    recorded usage follows. The window is captured before the dialog opens
+    so; a harness with no account says "No account is connected.", and a
+    stale reading says its age in amber). Percentage rows pair a labelled bar
+    with the percentage; a credit-metered harness shows how much money is left.
+    The window is captured before the dialog opens
     (`harness::capture_png`, scaled down until it fits the API's 8 MB
     limit), the dialog shows the screenshot and the context, and "File bug"
     posts `/api/bug-reports` with the PNG as a data URL. The context is the
@@ -426,8 +427,8 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     sections the user opened or closed are kept in the per-user `--state`
     file with the workstream and tab. Opening and closing tabs is navigation
     only: no project, sync, permission or worker state changes.
-- Detail: title, status, branch, harness/model, diffstat, tests, PR number,
-  objective, attention items, and tabs:
+- Detail: title, status, branch, harness/model, usage recorded over its runs,
+  diffstat, tests, PR number, objective, attention items, and tabs:
   - **Activity**: the workstream's chat (see the chat module above): the
     transcript (first `task.created` as the prompt, runs of tool calls,
     thinking and progress folded into one expandable activity row), pinned

@@ -166,6 +166,7 @@ impl EngineeringScreen {
         let source = cx.new(|cx| ApiChatSource::new(client, backend.clone(), cx));
         let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
         self.detail = Some(Detail::new(id.clone(), chat, backend));
+        self.load_usage(cx);
         match self.current_tab() {
             Tab::Changes => self.load_diff(cx),
             Tab::Memory => self.load_memory_context(cx),
@@ -200,6 +201,9 @@ impl EngineeringScreen {
             if tab == Tab::Changes {
                 self.load_diff(cx);
             }
+        }
+        if event.kind.starts_with("run.") {
+            self.load_usage(cx);
         }
     }
 }

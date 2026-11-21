@@ -5,7 +5,6 @@
 use super::{AppWindow, PendingClose};
 use crate::shell::{OpenTab, StatusBar, TopBar, TopBarActions};
 use crate::usage::{UsageEvent, UsagePanel};
-use autopilot_plugin::{intents, Intent};
 use autopilot_shared::harness::HarnessPolicy;
 use autopilot_shared::present::{close_guard, runtimes_online, ProjectScope};
 use autopilot_shared::usage::ActiveHarness;
@@ -46,14 +45,10 @@ impl AppWindow {
         self.switcher
             .update(cx, |switcher, cx| switcher.set_data(projects, open, cx));
 
-        // The status bar and its inspector share one reading of the scope,
-        // detected harnesses and the harness/model the current run used.
-        let project = app.scope.project_id().map(str::to_owned);
-        let project_name = app.scope_project().map(|project| project.name.clone());
-        let active = self.active_harness(cx);
-        self.usage.update(cx, |usage, cx| {
-            usage.set_context(project, project_name, app.harnesses, active, cx)
-        });
+        // The status bar and its inspector share one reading of the detected
+        // harnesses; recorded run usage lives on each workstream.
+        self.usage
+            .update(cx, |usage, cx| usage.set_context(app.harnesses, cx));
     }
 
     /// The harness the current context runs (or will run) with: what the view
@@ -88,16 +83,6 @@ impl AppWindow {
         cx: &mut Context<Self>,
     ) {
         match event {
-            UsageEvent::Settings { project_id } => {
-                let intent = match project_id {
-                    Some(id) => Intent::new(intents::PROJECT_SETTINGS_OPEN)
-                        .with("id", id.clone())
-                        .in_project(id.clone()),
-                    None => Intent::new(intents::PROJECT_CLOSE),
-                };
-                self.host().intent(intent);
-                self.usage.update(cx, |usage, cx| usage.close(cx));
-            }
             UsageEvent::Refresh => {
                 self.load_machines(cx);
                 self.usage.update(cx, |usage, cx| usage.refresh(cx));
