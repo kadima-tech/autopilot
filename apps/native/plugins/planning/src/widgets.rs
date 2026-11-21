@@ -1,9 +1,9 @@
 //! The planning chat's widgets: proposal and outcome cards, refinement
 //! sessions, breakout cards and focus links, over the shared chat registry.
 
-use autopilot_kit::cards::{self, card, decide, hint, row, title};
 use autopilot_chat::widgets::{builtins, detail, tone_line};
 use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
+use autopilot_kit::cards::{self, card, decide, hint, row, title};
 use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::de::text_at;
 use autopilot_shared::planning::{
@@ -11,9 +11,10 @@ use autopilot_shared::planning::{
     revision_line, PlanningTarget, APPLY, DISMISS, OPEN,
 };
 use autopilot_shared::present::Tone;
+use autopilot_ui::markdown;
 use autopilot_ui::theme::{color, theme};
 use autopilot_ui::{Pill, Tag};
-use gpui::{div, prelude::*, px, AnyElement, App, Window};
+use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
 use serde_json::Value;
 
 /// The Planning chats' own widgets.
@@ -40,7 +41,9 @@ impl ChatWidget for Action {
         let data = entry.widget_data();
         if data.text("kind") != "proposal" {
             let event = entry.event_type.as_deref().unwrap_or("");
-            let outcome = outcome_title(event, &data.data["payload"]);
+            let outcome = ctx
+                .links
+                .task_labels(&outcome_title(event, &data.data["payload"]));
             let failed = event == "action.result"
                 && data.data["payload"].get("ok") != Some(&Value::Bool(true));
             return tone_line(if failed { Tone::Red } else { Tone::Faint })
@@ -55,6 +58,17 @@ impl ChatWidget for Action {
         .key();
         let input = &action["action"];
         let status = text_at(action, "status");
+        let task_id = text_at(input, "taskId");
+        let known_task = ctx.links.task(&task_id);
+        let task_title = known_task.as_ref().map(|task| task.label().to_owned());
+        let heading = if text_at(input, "title").is_empty() && !task_id.is_empty() {
+            ctx.links
+                .task_text(&task_id)
+                .or_else(|| task_title.clone())
+                .unwrap_or_else(|| task_id.clone())
+        } else {
+            action_title(action)
+        };
         let error = Some(text_at(&action["result"], "error")).filter(|e| !e.is_empty());
         card()
             .child(
@@ -63,7 +77,19 @@ impl ChatWidget for Action {
                     .child(div().flex_1())
                     .child(hint(status.clone())),
             )
-            .child(title(action_title(action)))
+            .child(
+                if !task_id.is_empty() && task_title.is_some() && ctx.links.can_open_task() {
+                    let links = ctx.links.clone();
+                    let id = task_id.clone();
+                    markdown::link(
+                        SharedString::from(format!("action-task-{}", entry.key)),
+                        heading,
+                        move |_, cx| links.open_task(&id, cx),
+                    )
+                } else {
+                    title(heading).into_any_element()
+                },
+            )
             .when(!text_at(action, "reason").is_empty(), |el| {
                 el.child(cards::dim(text_at(action, "reason")))
             })
@@ -176,6 +202,29 @@ impl ChatWidget for Refinement {
                         }
                     )))
                 })
+                .children(note["producedTickets"].as_array().into_iter().flatten().map(|ticket| {
+                    let id = text_at(ticket, "id");
+                    let resolved = ctx.links.task(&id);
+                    let label = match text_at(ticket, "title") {
+                        title if !title.is_empty() => title,
+                        _ => resolved
+                            .as_ref()
+                            .map(|task| task.label().to_owned())
+                            .unwrap_or_else(|| id.clone()),
+                    };
+                    let links = ctx.links.clone();
+                    let target = id.clone();
+                    let ticket = if !id.is_empty() && ctx.links.can_open_task() {
+                        markdown::link(
+                            SharedString::from(format!("produced-{}-{id}", entry.key)),
+                            label,
+                            move |_, cx| links.open_task(&target, cx),
+                        )
+                    } else {
+                        hint(label).into_any_element()
+                    };
+                    row().child(hint("Produced ticket")).child(ticket)
+                }))
                 .when(proposals.is_empty(), |el| {
                     el.child(hint("No proposal yet for this note."))
                 })
@@ -221,6 +270,7 @@ impl ChatWidget for Refinement {
                             }))
                         })
                         .children(revisions.iter().map(|revision| hint(revision_line(revision))))
+                        .children(proposal_task_link(entry, proposal, ctx))
                         .when(status == "pending" && ctx.is_open(&target), |el| {
                             el.child(cards::buttons(vec![
                                 decide(ctx, &target, APPLY, "Approve proposal")
@@ -456,21 +506,105 @@ impl ChatWidget for Focus {
         "planning.focus"
     }
 
-    fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
         let data = entry.widget_data();
-        let reason = text_at(&data.data["focus"], "reason");
-        tone_line(Tone::Accent)
-            .child(format!(
-                "↗ {}",
-                if reason.is_empty() {
-                    "Highlighted context".to_owned()
-                } else {
-                    reason
+        let focus = &data.data["focus"];
+        let reason = text_at(focus, "reason");
+        let reason = if reason.is_empty() {
+            "Highlighted context".to_owned()
+        } else {
+            reason
+        };
+        let panel = text_at(focus, "panel");
+        let task_id = text_at(focus, "taskId");
+        let workstream_id = text_at(focus, "workstreamId");
+        let (place, target) = match panel.as_str() {
+            "board" if ctx.links.can_open_board() => {
+                let links = ctx.links.clone();
+                (
+                    focus_place(&panel),
+                    Some((
+                        markdown::link(
+                            SharedString::from(format!("focus-board-{}", entry.key)),
+                            reason.clone(),
+                            move |_, cx| links.open_board(cx),
+                        ),
+                        String::new(),
+                    )),
+                )
+            }
+            "task" if !task_id.is_empty() => {
+                let task = ctx.links.task(&task_id);
+                match task {
+                    Some(task) if ctx.links.can_open_task() => {
+                        let links = ctx.links.clone();
+                        let label = task.label().to_owned();
+                        let id = task_id.clone();
+                        (
+                            focus_place(&panel),
+                            Some((
+                                markdown::link(
+                                    SharedString::from(format!("focus-task-{}", entry.key)),
+                                    reason.clone(),
+                                    move |_, cx| links.open_task(&id, cx),
+                                ),
+                                label,
+                            )),
+                        )
+                    }
+                    _ => (focus_place(&panel), None),
                 }
-            ))
-            .child(detail(focus_place(&text_at(&data.data["focus"], "panel"))))
-            .into_any_element()
+            }
+            "workers" if !workstream_id.is_empty() && ctx.links.can_open_workstream() => {
+                let links = ctx.links.clone();
+                let id = workstream_id.clone();
+                (
+                    focus_place(&panel),
+                    Some((
+                        markdown::link(
+                            SharedString::from(format!("focus-workers-{}", entry.key)),
+                            reason.clone(),
+                            move |_, cx| links.open_workstream(&id, cx),
+                        ),
+                        String::new(),
+                    )),
+                )
+            }
+            _ => (focus_place(&panel), None),
+        };
+        let row = match target {
+            Some((link, task_title)) => {
+                let mut row = tone_line(Tone::Accent).child("↗").child(link);
+                if !task_title.is_empty() {
+                    row = row.child(detail(task_title));
+                }
+                row.child(detail(place))
+            }
+            None => tone_line(Tone::Normal).child(reason).child(detail(place)),
+        };
+        row.into_any_element()
     }
+}
+
+/// The ticket a proposal will create or update, when it already exists.
+fn proposal_task_link(entry: &ChatEntry, proposal: &Value, ctx: &WidgetCx) -> Option<AnyElement> {
+    let task_id = text_at(proposal, "taskId");
+    if task_id.is_empty() || !ctx.links.can_open_task() {
+        return None;
+    }
+    let task = ctx.links.task(&task_id)?;
+    let links = ctx.links.clone();
+    let id = task_id.clone();
+    Some(
+        row()
+            .child(hint("Ticket"))
+            .child(markdown::link(
+                SharedString::from(format!("proposal-task-{}-{task_id}", entry.key)),
+                task.label().to_owned(),
+                move |_, cx| links.open_task(&id, cx),
+            ))
+            .into_any_element(),
+    )
 }
 
 /// Where a focused item lives in this app. A pending decision is the

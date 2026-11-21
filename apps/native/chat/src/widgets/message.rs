@@ -34,19 +34,25 @@ impl ChatWidget for Prompt {
         let mut blocks: Vec<AnyElement> = Vec::new();
         for (block_ix, block) in layout.blocks.iter().enumerate() {
             match block {
-                PromptBlock::Markdown(text) => blocks.extend(markdown::render(
+                PromptBlock::Markdown(text) => blocks.extend(markdown::render_message(
                     text,
                     &format!("{id}-{block_ix}"),
+                    &entry.key,
                     ctx.links,
+                    ctx.selection,
                 )),
                 PromptBlock::Inline(parts) => {
                     let mut row = Vec::new();
                     for (part_ix, part) in parts.iter().enumerate() {
                         let part_id = format!("{id}-{block_ix}-{part_ix}");
                         match part {
-                            Inline::Text(text) => {
-                                row.extend(markdown::render(text, &part_id, ctx.links))
-                            }
+                            Inline::Text(text) => row.extend(markdown::render_message(
+                                text,
+                                &part_id,
+                                &entry.key,
+                                ctx.links,
+                                ctx.selection,
+                            )),
                             Inline::Mention { name, image } => {
                                 row.push(mention_chip(&part_id, name, *image, &images, ctx, cx))
                             }
@@ -122,10 +128,12 @@ impl ChatWidget for Answer {
             .flex_col()
             .gap(px(8.))
             .line_height(px(19.))
-            .children(markdown::render(
+            .children(markdown::render_message(
                 entry.text(),
                 &entry.markdown_id(),
+                &entry.key,
                 ctx.links,
+                ctx.selection,
             ));
         labelled(entry, ctx).child(prose).into_any_element()
     }
@@ -186,8 +194,8 @@ impl ChatWidget for Thinking {
 mod tests {
     use super::*;
     use crate::registry::{ChatActions, ChatWidget, WidgetCx, WidgetRegistry};
-    use crate::write::WriteState;
     use crate::widgets::Fallback;
+    use crate::write::WriteState;
     use autopilot_shared::chat::{ChatEntryKind, ChatRole, RoleLabels};
     use gpui::{px, Bounds, Pixels, TestAppContext};
     use std::cell::RefCell;
@@ -225,6 +233,7 @@ mod tests {
                 pinned: false,
                 clocks: &clocks,
                 labels: &labels,
+                selection: None,
             };
             // A fenced block with one long, space-separated line. The line must
             // wrap inside the prose column instead of running off the transcript.
@@ -245,6 +254,52 @@ mod tests {
                     *bounds.borrow_mut() = frames.first().copied();
                 })
         }
+    }
+
+    #[gpui::test]
+    fn link_callbacks_receive_only_real_targets(cx: &mut TestAppContext) {
+        use autopilot_shared::design::ProjectTask;
+        use autopilot_shared::task_refs::TaskDirectory;
+        use autopilot_ui::markdown::LinkHandler;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let mut tasks = TaskDirectory::default();
+        tasks.set(&[ProjectTask {
+            id: "ptask_known".into(),
+            title: "Ship it".into(),
+            ..Default::default()
+        }]);
+        let seen = opened.clone();
+        let task_seen = opened.clone();
+        let board_seen = opened.clone();
+        let workstream_seen = opened.clone();
+        let links = LinkHandler::new(move |url, _| seen.borrow_mut().push(format!("url:{url}")))
+            .with_tasks(Rc::new(RefCell::new(tasks)), move |id, _| {
+                task_seen.borrow_mut().push(format!("task:{id}"));
+            })
+            .with_destinations(
+                move |_| board_seen.borrow_mut().push("board".to_owned()),
+                move |id, _| workstream_seen.borrow_mut().push(format!("ws:{id}")),
+            );
+        cx.update(|cx| {
+            links.open_url("file:///etc/passwd", cx);
+            links.open_url("https://example.com/pull/4", cx);
+            links.open_task("ptask_missing", cx);
+            links.open_task("ptask_known", cx);
+            links.open_board(cx);
+            links.open_workstream("ws_1", cx);
+        });
+        assert_eq!(
+            opened.borrow().as_slice(),
+            [
+                "url:https://example.com/pull/4",
+                "task:ptask_known",
+                "board",
+                "ws:ws_1",
+            ]
+        );
     }
 
     /// A code block in an agent message is part of the transcript column: a

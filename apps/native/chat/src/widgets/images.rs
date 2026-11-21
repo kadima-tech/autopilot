@@ -257,6 +257,7 @@ mod tests {
                 pinned: false,
                 clocks: &clocks,
                 labels: &labels,
+                selection: None,
             };
             let tile = self.tile.clone();
             div().w(px(400.)).flex().flex_col().child(
