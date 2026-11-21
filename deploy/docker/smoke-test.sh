@@ -45,6 +45,9 @@ for _ in $(seq 1 60); do
 done
 [ "$(status http://127.0.0.1:3001/api/health)" = 200 ] || fail "health never returned 200"
 
+echo "== every built-in plugin's module loads"
+if docker logs "$RUN-api" 2>&1 | grep -E "routes not served|failed to start"; then fail "a built-in plugin did not load"; fi
+
 echo "== auth is enforced"
 [ "$(status http://127.0.0.1:3001/api/snapshot)" = 401 ] || fail "unauthenticated snapshot was not 401"
 [ "$(status -H "Authorization: Bearer $TOKEN" http://127.0.0.1:3001/api/snapshot)" = 200 ] || fail "authenticated snapshot was not 200"
