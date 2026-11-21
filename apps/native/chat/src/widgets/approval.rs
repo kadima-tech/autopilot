@@ -10,6 +10,7 @@
 use super::{detail, tone_line, AttentionCard};
 use crate::registry::{ChatWidget, WidgetCx};
 use crate::write::decide_key;
+use autopilot_shared::actions::Command;
 use autopilot_shared::chat::{ChatEntry, ChatWidgetData};
 use autopilot_shared::present::Tone;
 use autopilot_ui::Button;
@@ -21,6 +22,19 @@ pub const DENY: &str = "deny";
 pub const ALWAYS_ALLOW: &str = "always";
 /// Approve and switch the project to auto-approve every tool call.
 pub const AUTO_APPROVE: &str = "auto";
+
+/// The command a decision on an approval card sends. Every chat that shows
+/// approval cards (a workstream's, a design review's) decides them with it;
+/// `None` for a decision that is not an approval's.
+pub fn approval_command(approval_id: &str, decision: &str) -> Option<Command> {
+    match decision {
+        APPROVE => Some(Command::resolve_approval(approval_id, true)),
+        ALWAYS_ALLOW => Some(Command::always_allow(approval_id)),
+        AUTO_APPROVE => Some(Command::auto_approve(approval_id)),
+        DENY => Some(Command::resolve_approval(approval_id, false)),
+        _ => None,
+    }
+}
 
 pub struct Approval;
 

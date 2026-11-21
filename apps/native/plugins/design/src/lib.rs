@@ -26,7 +26,8 @@ use autopilot_chat::{
 };
 use autopilot_shared::api::Project;
 use autopilot_shared::api::{run_command, ApiClient, ApiResult};
-use autopilot_shared::chat::{ChatRef, ChatSurface, ChatView as ChatPage, ComposerSpec};
+use autopilot_chat::widgets::approval_command;
+use autopilot_shared::chat::{open_approvals, ChatRef, ChatSurface, ChatView as ChatPage, ComposerSpec};
 use autopilot_shared::design::questions::answer_entry;
 use autopilot_shared::design::{
     design_composer, design_groups, design_tasks, empty_note, message_payload, next_step,
@@ -48,7 +49,7 @@ use gpui::{
 use new_design::{NewDesignDialog, NewDesignEvent};
 use questions::{QuestionForm, SendAnswers, Slot};
 use session::NextRequestDialog;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::ChatSlot;
 use autopilot_shared::layout::WorkspaceConfig;
@@ -59,6 +60,8 @@ pub struct DesignBackend {
     review_id: String,
     /// The review record each refresh read, for the screen's tabs.
     latest: Mutex<Option<DesignReview>>,
+    /// The design run's tool approvals still waiting, as the last refresh saw them.
+    approvals: Mutex<HashSet<String>>,
 }
 
 impl DesignBackend {
@@ -91,7 +94,7 @@ impl ChatBackend for DesignBackend {
         "Working on the next output…"
     }
 
-    fn extras(&self, client: &ApiClient, _: &ChatPage) -> ApiResult<Extras> {
+    fn extras(&self, client: &ApiClient, page: &ChatPage) -> ApiResult<Extras> {
         let review = client.design_review(&self.review_id)?;
         let step = next_step(&review);
         let status = review.active().map(|job| {
@@ -106,12 +109,16 @@ impl ChatBackend for DesignBackend {
             format!("Design agent · {stage} · {doing}")
         });
         let questions = review.open_questions().map(|job| answer_entry(&job.id));
+        // A design run's tool call waits on the same approval card as an engineering run's.
+        let approvals = open_approvals(&page.entries, page.turn.as_ref());
+        let approval_ids: HashSet<String> = approvals.iter().map(|entry| entry.widget_data().text("approvalId")).collect();
         let extras = Extras {
             scope_key: None,
             locked: review.handed_off(),
-            open_decisions: step.iter().map(|step| step.target.clone()).collect(),
-            pinned: questions
+            open_decisions: step.iter().map(|step| step.target.clone()).chain(approval_ids.iter().cloned()).collect(),
+            pinned: approvals
                 .into_iter()
+                .chain(questions)
                 .chain(step.iter().map(|step| step.entry()))
                 .collect(),
             status,
@@ -119,6 +126,9 @@ impl ChatBackend for DesignBackend {
         };
         if let Ok(mut latest) = self.latest.lock() {
             *latest = Some(review);
+        }
+        if let Ok(mut open) = self.approvals.lock() {
+            *open = approval_ids;
         }
         Ok(extras)
     }
@@ -135,7 +145,11 @@ impl ChatBackend for DesignBackend {
         command(client, "design.message.send", payload)
     }
 
-    fn decide(&self, client: &ApiClient, target: &str, _: &str) -> Outcome {
+    fn decide(&self, client: &ApiClient, target: &str, decision: &str) -> Outcome {
+        let approval = self.approvals.lock().is_ok_and(|open| open.contains(target));
+        if let Some(command) = approval.then(|| approval_command(target, decision)).flatten() {
+            return command.run(client).map(|_| None);
+        }
         let review = client
             .design_review(&self.review_id)
             .map_err(|error| error.message())?;
@@ -449,6 +463,7 @@ impl DesignScreen {
         let backend = Arc::new(DesignBackend {
             review_id: review_id.clone(),
             latest: Mutex::new(None),
+            approvals: Mutex::default(),
         });
         let client = self.client.clone();
         let chat_backend: Arc<dyn ChatBackend> = backend.clone();

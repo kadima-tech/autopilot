@@ -369,6 +369,15 @@ async function insertRepository(db: Db, repo: Row): Promise<void> {
   if (repo.local_checkout) await saveLocalSource(db, String(repo.id), repo.local_checkout);
 }
 
+/** The run asking for a tool approval and where its conversation is: a workstream, or a design review. */
+interface ToolApprovalRequester {
+  runId: string;
+  projectId: string;
+  workstreamId: string | null;
+  reviewId: string | null;
+  taskId: string | null;
+}
+
 /** The note on a tool call that switching auto-approve on released. */
 const AUTO_APPROVED_NOTE = "auto-approved";
 
@@ -1129,6 +1138,57 @@ export class CommandService {
   }
 
   /**
+   * Who a run token belongs to when a harness asks for a tool approval: an
+   * engineering run on its workstream, or a design turn on its review (the
+   * token is on the turn, like a planning turn's). Both read the same project
+   * policy and the same `approvals` rows; only where the card is shown differs.
+   */
+  private async toolApprovalRequester(
+    rawToken: string | undefined,
+    finishedError: string,
+  ): Promise<{ ok: true; requester: ToolApprovalRequester } | { ok: false; error: string }> {
+    const access = await this.activeRunForToken(rawToken, finishedError);
+    if (access.ok) {
+      const { run, ws } = access;
+      return {
+        ok: true,
+        requester: { runId: String(run.id), projectId: String(ws.project_id), workstreamId: String(ws.id), reviewId: null, taskId: run.task_id ?? null },
+      };
+    }
+    const token = String(rawToken ?? "").trim();
+    const turn = token
+      ? await this.db.one<Row>(
+          `select t.id, t.chat_id, t.status, r.project_id from chat_turns t join design_reviews r on r.id = t.chat_id
+            where t.surface = 'design' and t.token = $1 order by t.created_at desc limit 1`,
+          [token],
+        )
+      : null;
+    if (!turn) return access;
+    if (turn.status !== "running") return { ok: false, error: finishedError };
+    return {
+      ok: true,
+      requester: { runId: String(turn.id), projectId: String(turn.project_id), workstreamId: null, reviewId: String(turn.chat_id), taskId: null },
+    };
+  }
+
+  /** Record approval events where the asking run's conversation is: its workstream, or its design review. */
+  private async appendApprovalEvents(
+    where: { workstreamId: string | null; reviewId: string | null; runId: string | null },
+    events: EventInput[],
+    actorId: string,
+  ): Promise<void> {
+    if (where.workstreamId) {
+      await this.store.append(where.workstreamId, events, actorId);
+      return;
+    }
+    if (!where.reviewId) return;
+    for (const event of events) {
+      await this.store.appendChat({ surface: "design", id: where.reviewId }, where.runId, event.type, event.payload as Record<string, unknown>, { actorId });
+    }
+    this.store.bus.emit("message", { kind: "design" });
+  }
+
+  /**
    * A harness asks whether it may run a tool call (a shell command, a fetch).
    *
    * Calls covered by the project's policy (`toolApprovalPolicy`: the default
@@ -1146,9 +1206,9 @@ export class CommandService {
     tool?: unknown;
     input?: unknown;
   }): Promise<CommandResult> {
-    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot run tools");
+    const access = await this.toolApprovalRequester(input.token, "The run has already finished; it cannot run tools");
     if (!access.ok) return access;
-    const { run, ws } = access;
+    const { requester } = access;
 
     const tool = typeof input.tool === "string" ? input.tool.trim().slice(0, 120) : "";
     if (!tool) return { ok: false, error: "A tool name is required" };
@@ -1159,8 +1219,8 @@ export class CommandService {
     const subject = toolApprovalSubject(tool, toolInput);
     const allow = { ok: true, result: { decision: "allow" satisfies ToolApprovalDecision } } as const;
 
-    const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [String(ws.project_id)]);
-    const policy = await toolApprovalPolicy(this.db, String(ws.project_id), await effectiveConfiguration(this.db, project?.configuration));
+    const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [requester.projectId]);
+    const policy = await toolApprovalPolicy(this.db, requester.projectId, await effectiveConfiguration(this.db, project?.configuration));
     if (policy.autoApprove) return allow;
     if (toolApprovalAllowed(subject, policy.rules.map((entry) => entry.rule))) return allow;
 
@@ -1172,7 +1232,7 @@ export class CommandService {
           where run_id = $1 and action = 'tool' and scope->>'rule' = $2
             and not (status = 'approved' and note is not distinct from $3)
           order by (status = 'pending') desc, requested_at desc limit 1`,
-        [run.id, subject.rule, AUTO_APPROVED_NOTE],
+        [requester.runId, subject.rule, AUTO_APPROVED_NOTE],
       );
       if (earlier?.status === "pending") {
         return { ok: true, result: { decision: "pending" satisfies ToolApprovalDecision, approvalId: String(earlier.id) } };
@@ -1192,18 +1252,18 @@ export class CommandService {
     const approvalId = newId("apv");
     const scope = { tool, rule: subject.rule, input: toolInput };
     await this.db.rows(
-      `insert into approvals (id, workstream_id, task_id, run_id, action, scope, status)
-       values ($1,$2,$3,$4,'tool',$5::jsonb,'pending')`,
-      [approvalId, ws.id, run.task_id ?? null, run.id, JSON.stringify(scope)],
+      `insert into approvals (id, workstream_id, review_id, task_id, run_id, action, scope, status)
+       values ($1,$2,$3,$4,$5,'tool',$6::jsonb,'pending')`,
+      [approvalId, requester.workstreamId, requester.reviewId, requester.taskId, requester.runId, JSON.stringify(scope)],
     );
-    await this.store.append(
-      String(ws.id),
+    await this.appendApprovalEvents(
+      requester,
       [
         {
           type: "approval.requested",
           payload: {
             approvalId,
-            runId: String(run.id),
+            runId: requester.runId,
             action: "tool",
             title: subject.summary,
             detail: `${subject.detail}\n\n${toolApprovalReach(subject.rule)}`,
@@ -1260,11 +1320,11 @@ export class CommandService {
 
   /** The decision on a tool approval, for the harness hook that is waiting on it. */
   async toolApprovalStatus(input: { token?: string; approvalId?: string }): Promise<CommandResult> {
-    const access = await this.activeRunForToken(input.token, "The run has already finished");
+    const access = await this.toolApprovalRequester(input.token, "The run has already finished");
     if (!access.ok) return access;
     const approval = await this.db.one<Row>(
       `select status, note, scope->>'rule' as rule from approvals where id = $1 and run_id = $2 and action = 'tool'`,
-      [String(input.approvalId ?? ""), access.run.id],
+      [String(input.approvalId ?? ""), access.requester.runId],
     );
     if (!approval) return { ok: false, error: "Unknown approval" };
     const decision: ToolApprovalDecision =
@@ -3188,20 +3248,20 @@ export class CommandService {
       if (decision !== "approved" || approval.action !== "tool") {
         return { ok: false, error: "Only an approved tool call can switch on auto-approve" };
       }
-      const ws = await this.db.one<Row>(`select project_id from workstreams where id = $1`, [approval.workstream_id]);
-      if (!ws) return { ok: false, error: "Unknown workstream" };
+      const projectId = await this.approvalProjectId(approval);
+      if (!projectId) return { ok: false, error: "Unknown workstream" };
       const result = await this.resolveApproval(approvalId, decision, note, actorId);
       if (!result.ok) return result;
-      await this.setProjectAutoApprove(String(ws.project_id));
-      await this.releasePendingToolApprovals(String(ws.project_id), actorId);
+      await this.setProjectAutoApprove(projectId);
+      await this.releasePendingToolApprovals(projectId, actorId);
       return result;
     }
 
     if (approval.action === "tool") {
-      const toolRun = await this.db.one<Row>(`select status from runs where id = $1`, [approval.run_id]);
-      if (!toolRun || !runIsLive(toolRun.status)) {
-        return { ok: false, error: "The run that asked has already finished" };
-      }
+      const live = approval.review_id
+        ? (await this.db.one<Row>(`select status from chat_turns where id = $1`, [approval.run_id]))?.status === "running"
+        : runIsLive((await this.db.one<Row>(`select status from runs where id = $1`, [approval.run_id]))?.status);
+      if (!live) return { ok: false, error: "The run that asked has already finished" };
     }
     const scope = (typeof approval.scope === "string" ? JSON.parse(approval.scope) : approval.scope) ?? {};
     const rule = remember && decision === "approved" && approval.action === "tool" && typeof scope.rule === "string"
@@ -3211,12 +3271,14 @@ export class CommandService {
       return { ok: false, error: "This approval cannot be remembered" };
     }
     if (rule) {
-      await this.db.rows(
-        `insert into tool_approval_rules (project_id, rule, created_by)
-         select project_id, $2, $3 from workstreams where id = $1
-         on conflict (project_id, rule) do nothing`,
-        [approval.workstream_id, rule, actorId],
-      );
+      const projectId = await this.approvalProjectId(approval);
+      if (projectId) {
+        await this.db.rows(
+          `insert into tool_approval_rules (project_id, rule, created_by) values ($1, $2, $3)
+           on conflict (project_id, rule) do nothing`,
+          [projectId, rule, actorId],
+        );
+      }
     }
 
     // Identity and write approvals (and their follow-ups) belong to the access
@@ -3271,9 +3333,21 @@ export class CommandService {
       }
     }
 
-    await this.store.append(approval.workstream_id, events, actorId);
+    await this.appendApprovalEvents(
+      { workstreamId: approval.workstream_id ?? null, reviewId: approval.review_id ?? null, runId: approval.run_id ?? null },
+      events,
+      actorId,
+    );
     if (accessAction) await resolveAccessApproval(accessCtx, approval, decision, actorId);
     return { ok: true };
+  }
+
+  /** The project an approval's run belongs to, through its workstream or its design review. */
+  private async approvalProjectId(approval: Row): Promise<string | null> {
+    const owner = approval.review_id
+      ? await this.db.one<Row>(`select project_id from design_reviews where id = $1`, [approval.review_id])
+      : await this.db.one<Row>(`select project_id from workstreams where id = $1`, [approval.workstream_id]);
+    return owner?.project_id ? String(owner.project_id) : null;
   }
 
   /** Switch a project's tool calls to auto-approve, keeping the rest of its configuration. */
@@ -3300,8 +3374,10 @@ export class CommandService {
    */
   private async releasePendingToolApprovals(projectId: string, actorId: string): Promise<void> {
     const pending = await this.db.rows<Row>(
-      `select a.id from approvals a join workstreams w on w.id = a.workstream_id
-        where w.project_id = $1 and a.action = 'tool' and a.status = 'pending'
+      `select a.id from approvals a
+         left join workstreams w on w.id = a.workstream_id
+         left join design_reviews r on r.id = a.review_id
+        where coalesce(w.project_id, r.project_id) = $1 and a.action = 'tool' and a.status = 'pending'
         order by a.requested_at`,
       [projectId],
     );

@@ -109,7 +109,7 @@ async function main() {
   const planning = new PlanningService(db, store, commands, DATA_DIR, apiBaseUrl, memory);
   const pmReports = new PmReporter(db, store);
   pmReports.start();
-  const design = new DesignAgentService(db, store, DATA_DIR);
+  const design = new DesignAgentService(db, store, DATA_DIR, apiBaseUrl);
   commands.attachDesignExecution(design.execution);
   const supervisor = new SupervisorService(db, store, planning, () => chat, DATA_DIR,
     (turnId,runtimeId) => hub.cancelPlanningRun(turnId,runtimeId));

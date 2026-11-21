@@ -20,6 +20,7 @@ pub mod workstream;
 use crate::de;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::fmt;
 
 pub use config::{
@@ -464,6 +465,34 @@ impl ChatEntry {
     }
 }
 
+/// The approval cards in a transcript still waiting for a decision: each
+/// `approval.requested` whose `approval.resolved` is not in the transcript.
+/// A tool approval only means something while its harness waits on it, so it
+/// is open only while the turn that asked is `running` (as a workstream's
+/// projection drops it when its run ends). A chat whose server sends no list
+/// of open approvals (design) pins these.
+pub fn open_approvals(entries: &[ChatEntry], turn: Option<&ChatTurnState>) -> Vec<ChatEntry> {
+    let waiting = |entry: &ChatEntry| {
+        entry.widget_data().text("action") != "tool"
+            || turn.is_some_and(|turn| turn.status == "running" && entry.turn_id.as_deref() == Some(turn.id.as_str()))
+    };
+    let id = |entry: &ChatEntry| entry.widget_data().text("approvalId");
+    let is = |entry: &ChatEntry, kind: &str| {
+        entry.event_type.as_deref() == Some(kind)
+            && entry.widget.as_ref().is_some_and(|w| w.kind == WidgetKind::Approval)
+    };
+    let resolved: HashSet<String> = entries.iter().filter(|e| is(e, "approval.resolved")).map(id).collect();
+    entries
+        .iter()
+        .filter(|entry| is(entry, "approval.requested"))
+        .filter(|entry| {
+            let id = id(entry);
+            !id.is_empty() && !resolved.contains(&id) && waiting(entry)
+        })
+        .cloned()
+        .collect()
+}
+
 /// Whether an entry is a PM report that asks the user to decide something.
 /// These are the "decision logs" the transcript stacks.
 pub fn is_decision_report(entry: &ChatEntry) -> bool {
@@ -552,6 +581,40 @@ mod tests {
             data: json!({ "a": 1 }),
         });
         assert_eq!(entry.widget_data().text("a"), "1");
+    }
+
+    #[test]
+    fn an_approval_stays_open_until_its_decision_is_in_the_transcript() {
+        let approval = |key: &str, event: &str, id: &str| ChatEntry {
+            key: key.into(),
+            event_type: Some(event.into()),
+            turn_id: Some("t1".into()),
+            widget: Some(ChatWidgetData {
+                kind: WidgetKind::Approval,
+                data: json!({ "approvalId": id, "action": "tool" }),
+            }),
+            ..Default::default()
+        };
+        let turn = |status: &str| ChatTurnState {
+            id: "t1".into(),
+            status: status.into(),
+            ..Default::default()
+        };
+        let entries = vec![
+            approval("1", "approval.requested", "apv_a"),
+            approval("2", "approval.requested", "apv_b"),
+            approval("3", "approval.resolved", "apv_a"),
+        ];
+        let running = turn("running");
+        let open: Vec<String> = open_approvals(&entries, Some(&running))
+            .iter()
+            .map(|e| e.key.clone())
+            .collect();
+        assert_eq!(open, vec!["2".to_owned()]);
+        assert!(open_approvals(&entries[2..], Some(&running)).is_empty());
+        // The turn that asked has ended: nothing waits on its tool approval any more.
+        assert!(open_approvals(&entries, Some(&turn("failed"))).is_empty());
+        assert!(open_approvals(&entries, None).is_empty());
     }
 
     #[test]
