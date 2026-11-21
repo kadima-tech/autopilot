@@ -56,10 +56,14 @@ migration step.
   binary with `--api`. On macOS it first wraps the binary in
   `target/<profile>/Autopilot.app` (bundle id `tech.kadima.autopilot.native`,
   ad-hoc signed), because macOS delivers notifications only to a process with
-  a bundle identifier. `--release` builds the release binary; other arguments
-  pass through (`pnpm native -- --screen projects`). `AUTOPILOT_API_URL`
-  (plus `AUTOPILOT_API_TOKEN`) points it at a remote control plane instead and
-  starts nothing.
+  a bundle identifier. When the checkout is on a different filesystem from
+  the app's support directory (an external development drive), it copies that
+  bundle to `<support>/app/Autopilot.app` and runs the copy, so the checkout
+  volume can disappear without taking the app's executable with it; the
+  app's state was already in the support directory. `--release` builds the
+  release binary; other arguments pass through (`pnpm native -- --screen
+  projects`). `AUTOPILOT_API_URL` (plus `AUTOPILOT_API_TOKEN`) points it at a
+  remote control plane instead and starts nothing.
 - **A normal app.** The binary has a Dock icon, ⌘-Tab entry and its own menu
   bar (Autopilot → Quit, File → Capture a Note… (⌘⇧M, see Capture below) and
   Import Projects… (⌘I: the Projects screen's Conductor import, from any

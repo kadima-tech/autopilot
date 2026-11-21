@@ -50,7 +50,10 @@ refuses to bind anywhere else without a token.
 
 `pnpm native` builds the native Rust app (GPUI) with Cargo and runs it against
 the local API. It attaches to a running stack or starts `scripts/dev.mjs`
-itself. `AUTOPILOT_API_URL` (plus `AUTOPILOT_API_TOKEN`) points it at a remote
+itself. When the checkout is on an external drive, it first copies the built
+app bundle to the app's support directory on the internal disk and launches
+that copy, so the drive dropping out does not freeze the running app.
+`AUTOPILOT_API_URL` (plus `AUTOPILOT_API_TOKEN`) points it at a remote
 control plane instead. Rust 1.90+ is required; the app is macOS-focused today.
 
 The native app is the only client. Engineering, Planning, Design and Projects,

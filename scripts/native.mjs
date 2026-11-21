@@ -3,7 +3,10 @@
 // On macOS the binary runs from a development app bundle, because
 // notifications are only delivered to a process with a bundle identifier.
 // The bundle is signed ad hoc, so every rebuild is a new app to macOS: it
-// asks again for the microphone and speech recognition (voice mode).
+// asks again for the microphone and speech recognition (voice mode). When
+// the checkout is on another filesystem from the app's support directory, the
+// launcher runs a copy of the bundle from that directory instead, so an
+// external development volume dropping out cannot freeze the running app.
 // Nothing here touches the Tauri shell.
 //
 // Installed plugins approved on this computer are built into the app
@@ -20,7 +23,8 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { PLUGIN_BUILD_BINARY, syncPlugins } from "./plugins.mjs";
+import { appExecutable, localAppBundle, stageAppBundle } from "./app-bundle.mjs";
+import { PLUGIN_BUILD_BINARY, supportDir, syncPlugins } from "./plugins.mjs";
 import { workerBinary } from "./rust-binaries.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -157,20 +161,36 @@ const INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 `;
 
-/** Wrap the binary in target/<profile>/Autopilot.app and return the bundled executable. */
+/** Wrap the binary in target/<profile>/Autopilot.app and launch the copy on the internal disk when needed. */
 function bundle(binary) {
   const app = path.join(path.dirname(binary), "Autopilot.app");
-  const macos = path.join(app, "Contents/MacOS");
   const resources = path.join(app, "Contents/Resources");
-  fs.mkdirSync(macos, { recursive: true });
+  fs.mkdirSync(path.dirname(appExecutable(app)), { recursive: true });
   fs.mkdirSync(resources, { recursive: true });
   fs.writeFileSync(path.join(app, "Contents/Info.plist"), INFO_PLIST);
   fs.copyFileSync(path.join(root, "apps/native/engineering/assets/icon.icns"), path.join(resources, "icon.icns"));
-  const executable = path.join(macos, "autopilot-engineering");
-  fs.copyFileSync(binary, executable);
+  fs.copyFileSync(binary, appExecutable(app));
   const signed = spawnSync("codesign", ["--force", "--sign", "-", app], { stdio: "inherit" });
   if (signed.status !== 0) throw new Error("could not sign the development bundle");
-  return executable;
+
+  // The app's state is already on the internal disk; keep its executable there
+  // too when the build is on an external volume whose disappearance used to
+  // freeze the running process.
+  const staged = stageAppBundle(app, localAppBundle(supportDir()), {
+    log: (message) => console.log(`[native] ${message}`),
+  });
+  if (!staged.staged) return staged.executable;
+  const verified = spawnSync("codesign", ["--verify", staged.bundle], { stdio: ["ignore", "ignore", "pipe"] });
+  if (verified.status !== 0) {
+    const detail = verified.stderr?.toString().trim();
+    console.error(`[native] the staged app's signature did not survive the copy${detail ? `: ${detail}` : ""}; signing it again`);
+    const resigned = spawnSync("codesign", ["--force", "--sign", "-", staged.bundle], { stdio: "inherit" });
+    if (resigned.status !== 0) {
+      console.error("[native] could not sign the staged app; running the build from its own volume");
+      return appExecutable(app);
+    }
+  }
+  return staged.executable;
 }
 
 let app = null;
