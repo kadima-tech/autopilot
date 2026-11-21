@@ -654,6 +654,90 @@ pub struct DesignGateDecisionView {
     pub created_at: String,
 }
 
+/* ------------------------------------------------------------------ */
+/* The editable design canvas                                          */
+/* ------------------------------------------------------------------ */
+
+/// One playable alternative on the canvas.
+#[view]
+pub struct DesignCanvasRoom {
+    pub id: String,
+    /// The short legend stamp (`A`, `B`, …).
+    pub label: String,
+    pub name: String,
+    /// The design option this room was drawn from, when generated.
+    pub source: Option<String>,
+}
+
+/// One screen in a room: a heading, an action and a destination frame.
+#[view]
+pub struct DesignCanvasFrame {
+    pub id: String,
+    pub room: String,
+    /// The frame tag (workspace, invite team, …).
+    pub name: String,
+    /// World coordinates on the infinite canvas.
+    pub x: f64,
+    pub y: f64,
+    pub title: String,
+    pub action: String,
+    pub body: String,
+    /// The frame this action leads to, or null when unlinked.
+    pub next: Option<String>,
+    pub note: String,
+    /// Who wrote the annotation; empty when there is none.
+    pub note_author: String,
+    /// `system` project styling or a `local` override.
+    pub style: String,
+    /// The agent option/frame this was drawn from, when generated.
+    pub source: Option<String>,
+}
+
+/// The whole editable canvas; the latest version is the current document.
+#[view]
+pub struct DesignCanvasDocument {
+    pub revision: i64,
+    pub rooms: Vec<DesignCanvasRoom>,
+    pub frames: Vec<DesignCanvasFrame>,
+    pub current_room: String,
+    /// The design stage version this document was last derived from.
+    pub base_version_id: Option<String>,
+}
+
+/// One attributable snapshot of the canvas.
+#[view]
+pub struct DesignCanvasVersionView {
+    pub id: String,
+    pub review_id: String,
+    pub version: i64,
+    pub title: String,
+    pub author: String,
+    /// `user` or `agent`.
+    pub author_kind: String,
+    pub document: DesignCanvasDocument,
+    pub restored_from: Option<String>,
+    pub created_at: String,
+}
+
+/// A newer agent output offered to the canvas before the user accepts it.
+#[view]
+pub struct DesignCanvasProposalView {
+    pub source_version_id: String,
+    pub stage: DesignStage,
+    pub version: i64,
+    pub title: String,
+    pub document: DesignCanvasDocument,
+}
+
+#[view]
+pub struct DesignCanvasView {
+    pub document: DesignCanvasDocument,
+    pub versions: Vec<DesignCanvasVersionView>,
+    pub proposal: Option<DesignCanvasProposalView>,
+    /// True while no version has been recorded; the document is still the seed.
+    pub seeded: bool,
+}
+
 #[view]
 pub struct DesignReviewSummary {
     pub id: String,

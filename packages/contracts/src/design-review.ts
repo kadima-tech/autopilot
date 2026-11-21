@@ -528,6 +528,90 @@ export interface DesignGateDecisionView {
   createdAt: string;
 }
 
+/* ------------------------------------------------------------------ */
+/* The editable design canvas                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One alternative on the canvas. A room groups the frames of one design
+ * direction (or of a screen the user added) and is playable on its own.
+ */
+export interface DesignCanvasRoom {
+  id: string;
+  /** The short legend stamp (`A`, `B`, …). */
+  label: string;
+  name: string;
+  /** The design option this room was drawn from, when it was generated. */
+  source: string | null;
+}
+
+/** One screen in a room: a heading, an action and a destination frame. */
+export interface DesignCanvasFrame {
+  id: string;
+  room: string;
+  /** The frame tag (workspace, invite team, …). */
+  name: string;
+  /** World coordinates on the infinite canvas. */
+  x: number;
+  y: number;
+  title: string;
+  action: string;
+  body: string;
+  /** The frame this action leads to, or null when it is unlinked. */
+  next: string | null;
+  note: string;
+  /** Who wrote the annotation; empty when there is none. */
+  noteAuthor: string;
+  /** Project styling, or a local override. */
+  style: "system" | "local";
+  /** The agent option/frame this was drawn from, when it was generated. */
+  source: string | null;
+}
+
+/** The whole editable canvas. The latest version is the current document. */
+export interface DesignCanvasDocument {
+  revision: number;
+  rooms: DesignCanvasRoom[];
+  frames: DesignCanvasFrame[];
+  currentRoom: string;
+  /**
+   * The design stage version this document was last derived from. A newer
+   * directions version becomes a reviewable proposal, never a silent rewrite.
+   */
+  baseVersionId: string | null;
+}
+
+/** One attributable snapshot of the canvas: a user edit, an agent accept or a restore. */
+export interface DesignCanvasVersionView {
+  id: string;
+  reviewId: string;
+  version: number;
+  title: string;
+  author: string;
+  authorKind: "user" | "agent";
+  document: DesignCanvasDocument;
+  restoredFrom: string | null;
+  createdAt: string;
+}
+
+/** A newer agent output offered to the canvas, before the user accepts it. */
+export interface DesignCanvasProposalView {
+  sourceVersionId: string;
+  stage: DesignStage;
+  version: number;
+  title: string;
+  document: DesignCanvasDocument;
+}
+
+export interface DesignCanvasView {
+  /** The current document: the newest version, or the seed before any edit. */
+  document: DesignCanvasDocument;
+  versions: DesignCanvasVersionView[];
+  proposal: DesignCanvasProposalView | null;
+  /** True while no version has been recorded; the document is still the seed. */
+  seeded: boolean;
+}
+
 export interface DesignReviewSummary {
   id: string;
   projectId: string;
@@ -570,6 +654,8 @@ export interface DesignReviewView extends DesignReviewSummary {
   executions?: DesignExecutionView[];
   /** A chronological transcript derived from the immutable review record. */
   conversation?: DesignConversationEntry[];
+  /** The editable canvas beside the stage versions; one document, one history. */
+  canvas?: DesignCanvasView;
   createdAt: string;
 }
 
