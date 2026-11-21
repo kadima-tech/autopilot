@@ -9,7 +9,7 @@
 //! `--pm` gives the composer a project manager's bottom row: the harness
 //! picker, the autonomy policy and the tool-approval choice.
 //!
-//! `--state` is one of working, silent, queued, waiting, access, completed,
+//! `--state` is one of working, started, queued, waiting, access, completed,
 //! failed, interrupted, recovering, resumed, unavailable, restoring, empty,
 //! loading, error. `access` pins an environment write approval.
 
@@ -298,7 +298,6 @@ fn model(state: &str) -> ChatViewModel {
         };
     }
     let (status, newest) = match state {
-        "silent" => ("running", 132),
         "queued" => ("queued", 12),
         "waiting" | "access" => ("pending_approval", 12),
         "completed" => ("completed", 0),
@@ -340,6 +339,10 @@ fn model(state: &str) -> ChatViewModel {
         ),
         burst,
     ];
+    // Running, with nothing from the agent yet: only the request.
+    if state == "started" {
+        entries.truncate(1);
+    }
     // The recovery states show the interruption and the resume in the same
     // transcript, which is the evidence the control plane records.
     if matches!(state, "recovering" | "resumed") {

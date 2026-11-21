@@ -285,7 +285,6 @@ impl<S: ChatSource> ChatView<S> {
                 status,
                 view.refreshing,
                 view.error.is_some(),
-                view.status.as_deref(),
                 view.turn.as_ref().and_then(|turn| turn.waiting.as_deref()),
             ))
         });
