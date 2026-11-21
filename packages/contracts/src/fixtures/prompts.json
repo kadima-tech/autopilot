@@ -673,7 +673,6 @@
     "maxBytes": 3145728
    },
    "activity": "progress-only",
-   "unattendedCommands": true,
    "promptParts": [
     "role.design"
    ],

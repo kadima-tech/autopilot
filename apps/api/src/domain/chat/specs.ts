@@ -290,7 +290,7 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
     harness: { allowOpenShell: false, allowPerTurnOverride: true, qualify: "design-mode", inheritFromPreviousTurn: false },
     tools: [],
     prompt: ["role.design"],
-    widgets: ["design.brief", "design.stage", "design.question", "design.gate", "design.options", "run.progress", "error"],
+    widgets: ["design.brief", "design.stage", "design.question", "design.gate", "design.options", "approval", "run.progress", "error"],
     composer: {
       attachments: true,
       queueWhileRunning: false,

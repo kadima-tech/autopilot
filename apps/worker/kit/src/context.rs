@@ -65,10 +65,6 @@ pub struct AdapterContext {
     pub run_id: String,
     /// A scratch directory has no repository: harness state lives in it and nothing is committed.
     pub workspace_kind: ChatWorkspace,
-    /// Commands in the workspace need no approval (the lease chat's
-    /// `unattended_commands`; design runs). A harness with its own command
-    /// gate opens it for shell commands only; every other gate stays.
-    pub unattended_commands: bool,
     /// The run's prompt, composed from the lease's prompt parts.
     pub prompt: ComposedPrompt,
     /// Workstream this run belongs to; harness state is scoped to it.

@@ -51,12 +51,6 @@ pub struct LeaseChat {
     #[contract(optional)]
     pub output: Option<ChatOutputSpec>,
     pub activity: ChatActivityMode,
-    /// Commands the harness runs in the workspace need no approval. Only a
-    /// surface whose workspace is a throwaway scratch directory and whose
-    /// result is a file it must write sets it (design); absent everywhere
-    /// else, so engineering runs keep their approval gate.
-    #[contract(optional)]
-    pub unattended_commands: Option<bool>,
 }
 
 /// How a runtime reaches a lease's workspace.
@@ -188,7 +182,6 @@ struct SurfaceLease {
     context_file: Option<(&'static str, &'static str)>,
     output: Option<(&'static str, usize)>,
     activity: ChatActivityMode,
-    unattended_commands: bool,
 }
 
 fn surface_lease(surface: ChatSurface) -> SurfaceLease {
@@ -205,7 +198,6 @@ fn surface_lease(surface: ChatSurface) -> SurfaceLease {
             )),
             output: None,
             activity: ChatActivityMode::IntentOnly,
-            unattended_commands: false,
         },
         ChatSurface::Workstream => SurfaceLease {
             prompt_parts: &[P::RulesWorktree, P::DesignHandoff, P::ToolPr, P::ToolImage],
@@ -214,7 +206,6 @@ fn surface_lease(surface: ChatSurface) -> SurfaceLease {
             context_file: None,
             output: None,
             activity: ChatActivityMode::Full,
-            unattended_commands: false,
         },
         ChatSurface::Planning => SurfaceLease {
             prompt_parts: &[P::RolePm, P::ToolPlanningPm],
@@ -232,7 +223,6 @@ fn surface_lease(surface: ChatSurface) -> SurfaceLease {
             context_file: Some(("project-context.txt", PLANNING_CONTEXT_OBJECTIVE)),
             output: None,
             activity: ChatActivityMode::IntentOnly,
-            unattended_commands: false,
         },
         ChatSurface::Breakout => SurfaceLease {
             prompt_parts: &[P::RoleBreakout, P::ToolPlanningBreakout],
@@ -241,7 +231,6 @@ fn surface_lease(surface: ChatSurface) -> SurfaceLease {
             context_file: Some(("project-context.txt", BREAKOUT_CONTEXT_OBJECTIVE)),
             output: None,
             activity: ChatActivityMode::IntentOnly,
-            unattended_commands: false,
         },
         ChatSurface::Design => SurfaceLease {
             prompt_parts: &[P::RoleDesign],
@@ -250,7 +239,6 @@ fn surface_lease(surface: ChatSurface) -> SurfaceLease {
             context_file: Some(("design-context.txt", DESIGN_CONTEXT_OBJECTIVE)),
             output: Some(("design-artifact.json", 3 * 1024 * 1024)),
             activity: ChatActivityMode::ProgressOnly,
-            unattended_commands: true,
         },
     }
 }
@@ -324,7 +312,6 @@ pub fn lease_chat(surface: ChatSurface, options: &LeaseChatOptions) -> LeaseChat
         context_file: lease.context_file.map(|(file, objective)| LeaseContextFile { file: file.into(), objective: objective.into() }),
         output: lease.output.map(|(file, max_bytes)| ChatOutputSpec { kind: ChatOutputKind::JsonFile, file: file.into(), max_bytes }),
         activity: lease.activity,
-        unattended_commands: lease.unattended_commands.then_some(true),
     }
 }
 

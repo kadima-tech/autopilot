@@ -108,12 +108,14 @@ rejected before dispatch. Generated-image mode remains unavailable until a
 harness actually supports it. HTML previews run in sandboxed frames with external
 network requests disabled.
 
-A design lease's `chat` sets `unattendedCommands`: the agent may run the scripts
-that build `design-artifact.json` in its scratch directory without approval,
-because nobody is there to give it. A harness with its own command gate opens
-that gate for shell commands only (Claude Code gets a `Bash` allow rule); web and
-MCP calls stay gated, and the run keeps its isolated home and credentials.
-Engineering, planning, breakout and supervisor leases do not set it.
+Tool calls in a design run go through the same approval flow as an engineering
+run. The design lease carries a run token (on its `chat_turns` row) and the
+approval endpoint, with no tool verbs. A gated call, such as the script that
+builds `design-artifact.json`, is allowed by the project's auto-approve, the
+default rules, the playbook commands or "always allow". Anything else becomes an
+`approvals` row owned by the review (`review_id`, no workstream) and an
+`approval.requested` card pinned in the design conversation. Approve, Always
+allow, Auto-approve all and Deny there use `approval.resolve`, as in a workstream.
 
 Legacy project-level reviews still migrate idempotently to linked design tickets.
 The old review read routes remain compatible. The deterministic compiler remains

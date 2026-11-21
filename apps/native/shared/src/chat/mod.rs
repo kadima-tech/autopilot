@@ -20,6 +20,7 @@ pub mod workstream;
 use crate::de;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::fmt;
 
 pub use config::{
@@ -464,6 +465,27 @@ impl ChatEntry {
     }
 }
 
+/// The approval cards in a transcript still waiting for a decision: each
+/// `approval.requested` whose `approval.resolved` is not in the transcript.
+/// A chat whose server sends no list of open approvals (design) pins these.
+pub fn open_approvals(entries: &[ChatEntry]) -> Vec<ChatEntry> {
+    let id = |entry: &ChatEntry| entry.widget_data().text("approvalId");
+    let is = |entry: &ChatEntry, kind: &str| {
+        entry.event_type.as_deref() == Some(kind)
+            && entry.widget.as_ref().is_some_and(|w| w.kind == WidgetKind::Approval)
+    };
+    let resolved: HashSet<String> = entries.iter().filter(|e| is(e, "approval.resolved")).map(id).collect();
+    entries
+        .iter()
+        .filter(|entry| is(entry, "approval.requested"))
+        .filter(|entry| {
+            let id = id(entry);
+            !id.is_empty() && !resolved.contains(&id)
+        })
+        .cloned()
+        .collect()
+}
+
 /// Whether an entry is a PM report that asks the user to decide something.
 /// These are the "decision logs" the transcript stacks.
 pub fn is_decision_report(entry: &ChatEntry) -> bool {
@@ -552,6 +574,27 @@ mod tests {
             data: json!({ "a": 1 }),
         });
         assert_eq!(entry.widget_data().text("a"), "1");
+    }
+
+    #[test]
+    fn an_approval_stays_open_until_its_decision_is_in_the_transcript() {
+        let approval = |key: &str, event: &str, id: &str| ChatEntry {
+            key: key.into(),
+            event_type: Some(event.into()),
+            widget: Some(ChatWidgetData {
+                kind: WidgetKind::Approval,
+                data: json!({ "approvalId": id }),
+            }),
+            ..Default::default()
+        };
+        let entries = vec![
+            approval("1", "approval.requested", "apv_a"),
+            approval("2", "approval.requested", "apv_b"),
+            approval("3", "approval.resolved", "apv_a"),
+        ];
+        let open: Vec<String> = open_approvals(&entries).iter().map(|e| e.key.clone()).collect();
+        assert_eq!(open, vec!["2".to_owned()]);
+        assert!(open_approvals(&entries[2..]).is_empty());
     }
 
     #[test]

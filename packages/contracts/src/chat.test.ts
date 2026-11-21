@@ -517,6 +517,18 @@ test("a design review with a stored stream places the record entries among the a
   );
 });
 
+test("a design run's tool approval is the shared approval card", () => {
+  const rows = [
+    { seq: 1, type: "approval.requested", payload: { approvalId: "apv_1", action: "tool", title: "Run python3" }, createdAt: at(4), turnId: "exec_3" },
+    { seq: 2, type: "approval.resolved", payload: { approvalId: "apv_1", decision: "approved" }, createdAt: at(4), turnId: "exec_3" },
+  ];
+  const approvals = chatEntriesFromDesignEvents(review, rows).filter((entry) => entry.widget?.type === "approval");
+  assert.deepEqual(approvals.map((entry) => [entry.key, (entry.widget?.data as { approvalId?: string }).approvalId]), [
+    ["event-1", "apv_1"],
+    ["event-2", "apv_1"],
+  ]);
+});
+
 test("a configuration request shows masked presence and folds later writes", () => {
   const request = {
     id: "cfg_1",

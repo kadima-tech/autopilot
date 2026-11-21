@@ -1,4 +1,5 @@
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { CHAT_AGENT_STREAM_TYPES, projectHarnessAccount, projectHarnessPolicy, type ChatStoredEvent, type ControlToWorker, type DesignQuestion, type WorkerToControl, leaseChat } from "@autopilot/contracts";
 import { parseHarnessQuestions } from "./design-artifact-errors";
 import type { Db } from "../db";
@@ -30,7 +31,12 @@ export class DesignAgentService {
   private active = new ActiveTurns();
   readonly execution: DesignStageExecution = { enqueue: (request) => this.enqueue(request) };
 
-  constructor(private db: Db, private store: EventStore, private dataDir: string) {}
+  /**
+   * `apiUrl` is where a design run's harness asks before a gated tool call
+   * (`/api/agent/tools/approval`), the same approval flow engineering runs
+   * use. Without it a design run has no approval endpoint.
+   */
+  constructor(private db: Db, private store: EventStore, private dataDir: string, private apiUrl?: string) {}
   get activeCount() { return this.active.size; }
   activeForRuntime(id: string) { return this.active.forRuntime(id); }
   private changed() { this.store.bus.emit("message", { kind: "design" }); this.store.bus.emit("message", { kind: "board" }); }
@@ -107,7 +113,9 @@ export class DesignAgentService {
         continue;
       }
       const leaseId = newId("designlease");
-      const claimed = await claimTurn(this.db, job.id, runtimeId, leaseId, { progress: "Designing…" });
+      // The run token authorises this turn's tool approvals, as an engineering lease's does.
+      const token = randomBytes(32).toString("hex");
+      const claimed = await claimTurn(this.db, job.id, runtimeId, leaseId, { token, progress: "Designing…" });
       if (!claimed) continue;
       this.active.set(job.id, runtimeId);
       try {
@@ -146,6 +154,12 @@ export class DesignAgentService {
           billing: billed.billing,
           ...(billed.broker ? { broker: billed.broker } : {}),
           resumeSessionId: null,
+          // No tool verbs: only the approval endpoint, so a gated tool call
+          // (a script that builds the artifact) asks the reviewer, or passes
+          // under the project's auto-approve and rules, as in engineering.
+          tools: this.apiUrl
+            ? { openChangeUrl: null, imageUrl: "", approvalUrl: `${this.apiUrl}/api/agent/tools/approval`, token }
+            : null,
           task: { title: `Design: ${job.stage}`, objective: `${object(job.request).objective}\n${grounded.note}${earlierNote}${playbookPrompt(projectPlaybook(projectConfiguration))}`, risk: "low", attachments },
           workspace: { path: path.resolve(this.dataDir, "design", job.review_id, job.id), branch: "", baseBranch: "", baseRef: "", repoPath: "" },
         };

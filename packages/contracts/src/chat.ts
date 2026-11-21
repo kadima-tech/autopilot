@@ -721,6 +721,11 @@ function workstreamLine(row: ChatEventRow): string {
   }
 }
 
+/** An approval card or its decision: an engineering run's, or a design run's tool call. */
+function approvalEntries(row: ChatEventRow): ChatEntry[] {
+  return [widgetEntry(row, "system", "approval", row.payload)];
+}
+
 function workstreamEntries(row: ChatEventRow, state: WorkstreamState): ChatEntry[] {
   const p = row.payload;
   switch (row.type) {
@@ -777,7 +782,7 @@ function workstreamEntries(row: ChatEventRow, state: WorkstreamState): ChatEntry
       return [widgetEntry(row, "system", "run.status", { status: "cancelled", reason: str(p.reason), payload: p })];
     case "approval.requested":
     case "approval.resolved":
-      return [widgetEntry(row, "system", "approval", p)];
+      return approvalEntries(row);
     case "change.requested":
     case "change.opened":
     case "change.ready":
@@ -1121,6 +1126,9 @@ function designStreamEntries(row: ChatEventRow): ChatEntry[] {
       return [textEntry(row, "user", str(p.text), p.attachments)];
     case "agent.message":
       return [textEntry(row, "agent", str(p.text))];
+    case "approval.requested":
+    case "approval.resolved":
+      return approvalEntries(row);
     default:
       return activityEntries(row);
   }

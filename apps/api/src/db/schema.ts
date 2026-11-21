@@ -2330,6 +2330,10 @@ export const MIGRATIONS: string[] = [
      provides    jsonb not null,
      updated_at  timestamptz not null default now()
    )`,
+  // A design run asks for tool approvals like an engineering run; its
+  // approval belongs to the design review instead of a workstream.
+  `alter table approvals alter column workstream_id drop not null`,
+  `alter table approvals add column if not exists review_id text references design_reviews(id) on delete cascade`,
 ];
 
 /**

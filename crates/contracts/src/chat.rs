@@ -1011,7 +1011,7 @@ fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEn
         "run.paused" => run_status(row, "paused", ("reason", json!(s(p.get("reason"))))),
         "run.continued" => run_status(row, "continued", ("reason", json!(s(p.get("reason"))))),
         "run.cancelled" => run_status(row, "cancelled", ("reason", json!(s(p.get("reason"))))),
-        "approval.requested" | "approval.resolved" => widget_entry(row, ChatRole::System, WidgetKind::Approval, payload_value(row), None),
+        "approval.requested" | "approval.resolved" => approval_entry(row),
         "change.requested" | "change.opened" | "change.ready" | "change.failed" => {
             widget_entry(row, ChatRole::System, WidgetKind::Change, payload_value(row), None)
         }
@@ -1519,6 +1519,11 @@ fn chat_role(role: DesignConversationRole) -> ChatRole {
     }
 }
 
+/// An approval card or its decision: an engineering run's, or a design run's tool call.
+fn approval_entry(row: &ChatEventRow) -> ChatEntry {
+    widget_entry(row, ChatRole::System, WidgetKind::Approval, payload_value(row), None)
+}
+
 /// The design agent stream folded the same way as other surfaces.
 struct DesignStreamProjection;
 
@@ -1536,6 +1541,7 @@ impl ChatProjection for DesignStreamProjection {
         match row.kind.as_str() {
             "user.message" => vec![text_entry(row, ChatRole::User, s(p.get("text")), p.get("attachments"))],
             "agent.message" => vec![text_entry(row, ChatRole::Agent, s(p.get("text")), None)],
+            "approval.requested" | "approval.resolved" => vec![approval_entry(row)],
             _ => activity_entries(row),
         }
     }
@@ -1694,6 +1700,18 @@ mod tests {
         assert_eq!(activity.latest, "a.rs +2 −1");
         assert_eq!(activity.duration, "1m 4s");
         assert_eq!(activity.entries.len(), 3);
+    }
+
+    #[test]
+    fn a_design_runs_tool_approval_is_the_shared_approval_card() {
+        let rows = vec![
+            row(1, "approval.requested", json!({ "approvalId": "apv_1", "action": "tool", "title": "Run python3" }), "2026-11-21T10:00:00Z", Some("t1")),
+            row(2, "approval.resolved", json!({ "approvalId": "apv_1", "decision": "approved" }), "2026-11-21T10:00:05Z", Some("t1")),
+        ];
+        let entries = chat_entries_from_events(&DesignStreamProjection, &rows, false);
+        let kinds: Vec<_> = entries.iter().map(|entry| entry.widget.as_ref().map(|w| w.kind.clone())).collect();
+        assert_eq!(kinds, vec![Some(WidgetKind::Approval), Some(WidgetKind::Approval)]);
+        assert_eq!(entries[0].widget.as_ref().unwrap().data["approvalId"], "apv_1");
     }
 
     #[test]
