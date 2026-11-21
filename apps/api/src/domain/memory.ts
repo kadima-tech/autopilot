@@ -57,9 +57,30 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+/** Words that say nothing about which claim is relevant, including chat filler. */
+const QUERY_STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "into", "when", "where", "what", "which", "who", "why", "how",
+  "our", "your", "you", "are", "was", "were", "has", "have", "had", "not", "but", "its", "their", "them", "then",
+  "than", "all", "any", "can", "could", "should", "would", "will", "about", "over", "under", "also", "just", "like",
+  "want", "need", "please", "let", "lets", "get", "got", "make", "made", "use", "using", "one", "now", "did", "does",
+  "done", "yes", "okay", "thanks", "think", "know", "there", "here", "some", "more", "very", "much", "out", "too",
+]);
+
+/** The distinguishing words of a query, at most `MAX_QUERY_TERMS`, in order. */
+const MAX_QUERY_TERMS = 24;
 function queryTerms(query: string): string[] {
-  const stop = new Set(["the", "and", "for", "with", "that", "this", "from", "into", "when", "where", "what", "how", "our", "your", "are", "was", "were", "has", "have", "had", "not", "but", "its", "their", "them", "then", "than", "all", "any", "can", "could", "should", "would", "about", "over", "under"]);
-  return [...new Set(query.toLowerCase().split(/[^a-z0-9]+/).filter((term) => term.length > 2 && !stop.has(term)))].slice(0, 8);
+  return [...new Set(query.toLowerCase().split(/[^a-z0-9]+/).filter((term) => term.length > 2 && !QUERY_STOP_WORDS.has(term)))].slice(0, MAX_QUERY_TERMS);
+}
+
+/**
+ * The full-text query. Any distinguishing word may match (OR): a whole user
+ * message or a ticket objective is the query for recall, and ANDing every word
+ * of it would only ever recall a claim that repeats the message. Ranking puts
+ * the claims that match the most words first.
+ */
+function fullTextQuery(text: string): string {
+  const terms = queryTerms(text);
+  return terms.length > 0 ? terms.join(" or ") : text;
 }
 
 function ageDays(iso: string): number {
@@ -220,7 +241,7 @@ export class MemoryService {
     // the array without referencing it would leave PostgreSQL unable to infer
     // the parameter's type, which fails the whole read (for example an empty
     // query that otherwise skips the LIKE filter).
-    const params: unknown[] = [projectId, text, status, tag, author];
+    const params: unknown[] = [projectId, fullTextQuery(text), status, tag, author];
     const conditions = [
       VISIBILITY,
       `($3 = 'all' or m.status = $3)`,
@@ -287,9 +308,15 @@ export class MemoryService {
       total,
       limit,
       offset,
-      state: total === 0 ? (text ? "no-match" : "empty") : "ok",
+      state: total > 0 ? "ok" : (await this.hasAnyMemory(projectId)) ? "no-match" : "empty",
       index: await this.ensureIndexState(projectId),
     };
+  }
+
+  /** Whether the project can see any memory at all, in any status. */
+  private async hasAnyMemory(projectId: string): Promise<boolean> {
+    const row = await this.db.one<Row>(`select 1 as found from memories m where ${VISIBILITY} limit 1`, [projectId]);
+    return row != null;
   }
 
   async get(projectId: string, memoryId: string): Promise<MemoryDetail> {
@@ -328,7 +355,12 @@ export class MemoryService {
     audience: "pm" | "worker",
   ): Promise<{ selection: MemorySelection }> {
     const limits = MEMORY_LIMITS[audience];
-    const result = await this.search(projectId, { query: query.slice(0, 400), status: "active", limit: MEMORY_LIMITS.search.maxResults });
+    // Recall is selective: with nothing distinguishing to match, nothing is
+    // relevant, so the turn or run starts with no memory rather than a dump of
+    // the most important claims.
+    const result = queryTerms(query).length === 0
+      ? { items: [] as MemoryItem[] }
+      : await this.search(projectId, { query: query.slice(0, 400), status: "active", limit: MEMORY_LIMITS.search.maxResults });
     const items: MemoryItem[] = [];
     let note = renderMemorySelection([], audience);
     for (const item of result.items) {
@@ -380,14 +412,8 @@ export class MemoryService {
     query: string;
     selection: MemorySelection;
   }): Promise<MemorySelection> {
-    const existing = await this.db.one<Row>(
-      `select snapshot from memory_injections where subject_kind=$1 and subject_id=$2`,
-      [input.subjectKind, input.subjectId],
-    );
-    if (existing) {
-      const snapshot = object(existing.snapshot);
-      if (snapshot.selection) return snapshot.selection as MemorySelection;
-    }
+    const existing = await this.injection(input.subjectKind, input.subjectId);
+    if (existing) return existing;
     await this.db.rows(
       `insert into memory_injections(id,project_id,subject_kind,subject_id,surface,query,memory_ids,snapshot,token_estimate)
        values($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9)
@@ -404,12 +430,17 @@ export class MemoryService {
         input.selection.tokenEstimate,
       ],
     );
-    const stored = await this.db.one<Row>(
+    return (await this.injection(input.subjectKind, input.subjectId)) ?? input.selection;
+  }
+
+  /** The selection a PM turn or worker run started with, if one was recorded. */
+  async injection(subjectKind: "pm_turn" | "worker_run", subjectId: string): Promise<MemorySelection | null> {
+    const row = await this.db.one<Row>(
       `select snapshot from memory_injections where subject_kind=$1 and subject_id=$2`,
-      [input.subjectKind, input.subjectId],
+      [subjectKind, subjectId],
     );
-    const snapshot = object(stored?.snapshot);
-    return (snapshot.selection ?? input.selection) as MemorySelection;
+    const selection = object(row?.snapshot).selection;
+    return selection ? (selection as MemorySelection) : null;
   }
 
   async workerContextForWorkstream(workstreamId: string): Promise<WorkerMemoryContext | null> {

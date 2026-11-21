@@ -259,7 +259,7 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
   planning: {
     surface: "planning",
     harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
-    tools: ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config"],
+    tools: ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory"],
     prompt: ["role.pm", "tool.planning.pm"],
     widgets: ["planning.action", "planning.refinement", "planning.breakout", "planning.focus", "config.request", "pm.report", "run.progress", "tool.call", "error"],
     composer: planningComposer,
@@ -270,7 +270,7 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
   breakout: {
     surface: "breakout",
     harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
-    tools: ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note"],
+    tools: ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note", "planning.memory"],
     prompt: ["role.breakout", "tool.planning.breakout"],
     widgets: ["planning.action", "planning.breakout", "planning.focus", "run.progress", "tool.call", "error"],
     composer: {

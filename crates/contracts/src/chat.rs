@@ -56,6 +56,8 @@ pub enum ToolGrantId {
     PlanningNote,
     #[contract(rename = "planning.config")]
     PlanningConfig,
+    #[contract(rename = "planning.memory")]
+    PlanningMemory,
     #[contract(rename = "memory.propose")]
     MemoryPropose,
 }

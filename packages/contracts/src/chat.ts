@@ -34,6 +34,7 @@ export type ToolGrantId =
   | "planning.refine"
   | "planning.note"
   | "planning.config"
+  | "planning.memory"
   | "memory.propose";
 
 export type { PromptPartId };

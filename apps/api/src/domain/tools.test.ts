@@ -34,7 +34,7 @@ test("the seeded catalog keeps the tools each role already had", async (t) => {
   t.after(f.close);
 
   const tools = await listToolDefinitions(f.db);
-  assert.equal(tools.length, 12);
+  assert.equal(tools.length, 13);
   const pr = byKey(tools, "pr.open");
   assert.equal(pr.currentVersion, 1);
   assert.equal(pr.executable, true);
@@ -59,6 +59,14 @@ test("the seeded catalog keeps the tools each role already had", async (t) => {
   assert.deepEqual(
     config.grants.filter((grant) => !grant.revokedAt).map((grant) => `${grant.scopeKind}:${grant.scopeId}`),
     ["role:pm"],
+  );
+
+  // The PM writes memory and a breakout searches it; workers only propose.
+  const recall = byKey(tools, "planning.memory");
+  assert.equal(recall.executable, true);
+  assert.deepEqual(
+    recall.grants.filter((grant) => !grant.revokedAt).map((grant) => `${grant.scopeKind}:${grant.scopeId}`).sort(),
+    ["role:breakout", "role:pm"],
   );
 
   const memory = byKey(tools, "memory.propose");

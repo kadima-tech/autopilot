@@ -217,6 +217,7 @@ fn surface_lease(surface: ChatSurface) -> SurfaceLease {
                 T::PlanningRefine,
                 T::PlanningNote,
                 T::PlanningConfig,
+                T::PlanningMemory,
             ],
             workspace: ChatWorkspace::Scratch,
             context_file: Some(("project-context.txt", PLANNING_CONTEXT_OBJECTIVE)),
@@ -225,7 +226,7 @@ fn surface_lease(surface: ChatSurface) -> SurfaceLease {
         },
         ChatSurface::Breakout => SurfaceLease {
             prompt_parts: &[P::RoleBreakout, P::ToolPlanningBreakout],
-            tools: &[T::PlanningContext, T::PlanningFocus, T::PlanningAction, T::PlanningRefine, T::PlanningNote],
+            tools: &[T::PlanningContext, T::PlanningFocus, T::PlanningAction, T::PlanningRefine, T::PlanningNote, T::PlanningMemory],
             workspace: ChatWorkspace::Scratch,
             context_file: Some(("project-context.txt", BREAKOUT_CONTEXT_OBJECTIVE)),
             output: None,

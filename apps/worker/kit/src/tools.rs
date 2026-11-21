@@ -205,7 +205,7 @@ async fn set_mode(path: &Path, mode: u32) {
 /* The command itself                                                  */
 /* ------------------------------------------------------------------ */
 
-const PLANNING_TOOLS: [&str; 7] = ["context", "focus", "action", "plan", "refine", "note", "config"];
+const PLANNING_TOOLS: [&str; 8] = ["context", "focus", "action", "plan", "refine", "note", "config", "memory"];
 
 const USAGE: &str = "usage:
   autopilot pr open --title \"...\" [--body \"...\"] [--body-file FILE] [--draft]
@@ -214,7 +214,7 @@ const USAGE: &str = "usage:
   autopilot screenshot <file> [--caption \"...\"]
   autopilot discovery record [--input JSON | --input-file FILE]
   autopilot playbook set <toolchains|run|runFake|runReal|build|test|capture> --command \"...\" [--note \"...\"]
-  autopilot planning context|focus|action|plan|refine|note|config [--input JSON | --input-file FILE]
+  autopilot planning context|focus|action|plan|refine|note|config|memory [--input JSON | --input-file FILE]
   autopilot tool <key> [JSON | --input-file FILE]";
 
 /// How the command ended: what to print and the exit code.
@@ -293,7 +293,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         }
         ["planning", rest @ ..] => {
             let Some(tool) = rest.first().filter(|tool| PLANNING_TOOLS.contains(tool)) else {
-                return ToolOutcome::usage("planning supports context, focus, action, plan, refine, note and config");
+                return ToolOutcome::usage("planning supports context, focus, action, plan, refine, note, config and memory");
             };
             (format!("planning.{tool}"), rest, Verb::Planning)
         }
@@ -769,6 +769,31 @@ mod tests {
         let answer: Value = serde_json::from_str(&outcome.stdout[0]).unwrap();
         assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
         assert_eq!(answer["hookSpecificOutput"]["permissionDecisionReason"], "Missing grant: `pnpm add` for this project.");
+    }
+
+    #[tokio::test]
+    async fn the_pm_memory_tool_reaches_the_planning_endpoint() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/api/planning/tools", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            let read = stream.read(&mut buf).unwrap();
+            let request = String::from_utf8_lossy(&buf[..read]).to_string();
+            let body = json!({ "ok": true, "result": { "memoryIds": ["mem_1"] } }).to_string();
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            request
+        });
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), json!({ "grants": { "planning.memory": url }, "token": "t" }).to_string()).unwrap();
+        let args = ["planning", "memory", "--input", r#"{"operation":"search","query":"release day"}"#].map(String::from).to_vec();
+        let outcome = run_tool_command(args, Some(dir.path()), &mut std::io::empty()).await;
+        let request = server.join().unwrap();
+        assert_eq!(outcome.code, 0, "{:?}", outcome.stderr);
+        assert!(outcome.stdout[0].contains("mem_1"));
+        assert!(request.contains(r#""tool":"memory""#), "{request}");
+        assert!(request.contains(r#""query":"release day""#), "{request}");
     }
 
     #[tokio::test]

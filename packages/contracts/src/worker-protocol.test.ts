@@ -25,8 +25,8 @@ test("a conflict-fix run adds its rules right after the worktree rules", () => {
 test("a breakout can refine a session it holds but not plan or configure; the PM can do both", () => {
   const tools = { openChangeUrl: null, imageUrl: "", planningUrl: "http://api/planning/tools" };
   const ids = (surface: "planning" | "breakout") => leaseChat(surface, { tools }).toolGrants.map((grant) => grant.id);
-  assert.deepEqual(ids("planning"), ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config"]);
-  assert.deepEqual(ids("breakout"), ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note"]);
+  assert.deepEqual(ids("planning"), ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory"]);
+  assert.deepEqual(ids("breakout"), ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note", "planning.memory"]);
   assert.equal(leaseChat("planning", { tools }).contextFile?.file, "project-context.txt");
 });
 
