@@ -157,9 +157,9 @@ export class DesignAgentService {
           // No tool verbs: only the approval endpoint, so a gated tool call
           // (a script that builds the artifact) asks the reviewer, or passes
           // under the project's auto-approve and rules, as in engineering.
-          tools: this.apiUrl
-            ? { openChangeUrl: null, imageUrl: "", approvalUrl: `${this.apiUrl}/api/agent/tools/approval`, token }
-            : null,
+          ...(this.apiUrl
+            ? { tools: { openChangeUrl: null, imageUrl: "", approvalUrl: `${this.apiUrl}/api/agent/tools/approval`, token } }
+            : {}),
           task: { title: `Design: ${job.stage}`, objective: `${object(job.request).objective}\n${grounded.note}${earlierNote}${playbookPrompt(projectPlaybook(projectConfiguration))}`, risk: "low", attachments },
           workspace: { path: path.resolve(this.dataDir, "design", job.review_id, job.id), branch: "", baseBranch: "", baseRef: "", repoPath: "" },
         };

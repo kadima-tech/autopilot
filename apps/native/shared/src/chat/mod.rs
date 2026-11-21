@@ -467,8 +467,15 @@ impl ChatEntry {
 
 /// The approval cards in a transcript still waiting for a decision: each
 /// `approval.requested` whose `approval.resolved` is not in the transcript.
-/// A chat whose server sends no list of open approvals (design) pins these.
-pub fn open_approvals(entries: &[ChatEntry]) -> Vec<ChatEntry> {
+/// A tool approval only means something while its harness waits on it, so it
+/// is open only while the turn that asked is `running` (as a workstream's
+/// projection drops it when its run ends). A chat whose server sends no list
+/// of open approvals (design) pins these.
+pub fn open_approvals(entries: &[ChatEntry], turn: Option<&ChatTurnState>) -> Vec<ChatEntry> {
+    let waiting = |entry: &ChatEntry| {
+        entry.widget_data().text("action") != "tool"
+            || turn.is_some_and(|turn| turn.status == "running" && entry.turn_id.as_deref() == Some(turn.id.as_str()))
+    };
     let id = |entry: &ChatEntry| entry.widget_data().text("approvalId");
     let is = |entry: &ChatEntry, kind: &str| {
         entry.event_type.as_deref() == Some(kind)
@@ -480,7 +487,7 @@ pub fn open_approvals(entries: &[ChatEntry]) -> Vec<ChatEntry> {
         .filter(|entry| is(entry, "approval.requested"))
         .filter(|entry| {
             let id = id(entry);
-            !id.is_empty() && !resolved.contains(&id)
+            !id.is_empty() && !resolved.contains(&id) && waiting(entry)
         })
         .cloned()
         .collect()
@@ -581,10 +588,16 @@ mod tests {
         let approval = |key: &str, event: &str, id: &str| ChatEntry {
             key: key.into(),
             event_type: Some(event.into()),
+            turn_id: Some("t1".into()),
             widget: Some(ChatWidgetData {
                 kind: WidgetKind::Approval,
-                data: json!({ "approvalId": id }),
+                data: json!({ "approvalId": id, "action": "tool" }),
             }),
+            ..Default::default()
+        };
+        let turn = |status: &str| ChatTurnState {
+            id: "t1".into(),
+            status: status.into(),
             ..Default::default()
         };
         let entries = vec![
@@ -592,9 +605,16 @@ mod tests {
             approval("2", "approval.requested", "apv_b"),
             approval("3", "approval.resolved", "apv_a"),
         ];
-        let open: Vec<String> = open_approvals(&entries).iter().map(|e| e.key.clone()).collect();
+        let running = turn("running");
+        let open: Vec<String> = open_approvals(&entries, Some(&running))
+            .iter()
+            .map(|e| e.key.clone())
+            .collect();
         assert_eq!(open, vec!["2".to_owned()]);
-        assert!(open_approvals(&entries[2..]).is_empty());
+        assert!(open_approvals(&entries[2..], Some(&running)).is_empty());
+        // The turn that asked has ended: nothing waits on its tool approval any more.
+        assert!(open_approvals(&entries, Some(&turn("failed"))).is_empty());
+        assert!(open_approvals(&entries, None).is_empty());
     }
 
     #[test]

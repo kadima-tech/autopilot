@@ -1709,7 +1709,7 @@ mod tests {
             row(2, "approval.resolved", json!({ "approvalId": "apv_1", "decision": "approved" }), "2026-11-21T10:00:05Z", Some("t1")),
         ];
         let entries = chat_entries_from_events(&DesignStreamProjection, &rows, false);
-        let kinds: Vec<_> = entries.iter().map(|entry| entry.widget.as_ref().map(|w| w.kind.clone())).collect();
+        let kinds: Vec<_> = entries.iter().map(|entry| entry.widget.as_ref().map(|w| w.kind)).collect();
         assert_eq!(kinds, vec![Some(WidgetKind::Approval), Some(WidgetKind::Approval)]);
         assert_eq!(entries[0].widget.as_ref().unwrap().data["approvalId"], "apv_1");
     }

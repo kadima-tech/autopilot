@@ -144,7 +144,8 @@ test("design: a busy review refuses a reply, stop cancels the stage without bloc
   assert.notEqual((await f.db.one(`select status from design_reviews where id = 'dr1'`))?.status, "blocked");
 
   await assert.rejects(f.engine.decide(ref, { widget: "design.gate", targetId: "nope", decision: "approved" }), /not found/);
-  await assert.rejects(f.engine.decide(ref, { widget: "approval", targetId: "x", decision: "approved" }), /no approval decisions/);
+  // A design run's tool approvals are decided here, but only this review's.
+  await assert.rejects(f.engine.decide(ref, { widget: "approval", targetId: "x", decision: "approved" }), /Approval not found in this design/);
   await assert.rejects(f.engine.send(ref, { text: "x", requestKey: "img", attachments: [{}] }), /not a supported image type/);
   const view = await f.engine.view(ref);
   assert.equal(view.turn?.status, "cancelled");

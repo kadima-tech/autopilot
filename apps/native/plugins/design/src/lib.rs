@@ -110,7 +110,7 @@ impl ChatBackend for DesignBackend {
         });
         let questions = review.open_questions().map(|job| answer_entry(&job.id));
         // A design run's tool call waits on the same approval card as an engineering run's.
-        let approvals = open_approvals(&page.entries);
+        let approvals = open_approvals(&page.entries, page.turn.as_ref());
         let approval_ids: HashSet<String> = approvals.iter().map(|entry| entry.widget_data().text("approvalId")).collect();
         let extras = Extras {
             scope_key: None,
