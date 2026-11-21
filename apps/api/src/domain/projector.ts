@@ -5,6 +5,10 @@ import type { Db } from "../db";
 import { unpushedAttentionDetail } from "./forge-workspace";
 import { loadWorkstreamView } from "./views";
 
+
+/** What a pause that waits for a person asks of them; the pause itself says the rest. */
+export const PAUSE_ATTENTION_DETAIL = "Nothing continues this run by itself. Resume it when you are ready.";
+
 export interface DerivedAttention {
   dedupeKey: string;
   kind: AttentionItem["kind"];
@@ -91,7 +95,7 @@ export function project(events: StoredEvent[]): Projection {
   const stalledReason = new Map<string, string>();
   const interruptedReason = new Map<string, string>();
   // A usage-limit pause that nothing will continue by itself needs the user.
-  const pauses = new Map<string, { reason: string; autoContinue: boolean }>();
+  const pauses = new Map<string, { limit: string; autoContinue: boolean }>();
   const files = new Map<string, { additions: number; deletions: number }>();
   const commits = new Set<string>();
   // The branch measured against its base when a run finished. Per-file events
@@ -189,7 +193,7 @@ export function project(events: StoredEvent[]): Projection {
         break;
       case "run.paused":
         endRun(p.runId, "paused");
-        pauses.set(p.runId, { reason: String(p.reason ?? ""), autoContinue: p.autoContinue === true });
+        pauses.set(p.runId, { limit: String(p.limit ?? "").trim(), autoContinue: p.autoContinue === true });
         break;
       case "run.continued":
         // The paused run is done; its continuation is a new run with its own events.
@@ -310,12 +314,14 @@ export function project(events: StoredEvent[]): Projection {
       const pause = pauses.get(lastId);
       // Waiting for the limit to reset is not something the user has to do.
       if (pause?.autoContinue) continue;
+      // The paused line in the transcript already says what ran out, when it
+      // resets and why it waits; the attention is only the decision it leaves.
       failures.push({
         dedupeKey,
         kind: "failure",
         severity: "normal",
-        title: "Run paused on a usage limit",
-        detail: pause?.reason || "The run is paused until its usage limit resets. Resume it when it has.",
+        title: `Run paused on the ${pause?.limit || "usage limit"}`,
+        detail: PAUSE_ATTENTION_DETAIL,
         action: "retry",
         runId: lastId,
       });

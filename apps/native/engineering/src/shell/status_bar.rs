@@ -37,7 +37,8 @@ pub struct HarnessSegment {
     /// The visual meters: percentages as bars, balances as money left.
     pub meters: Vec<AllowanceMeter>,
     pub allowance_tone: Tone,
-    pub stale: bool,
+    /// The age of a reading that could not be refreshed (`read 12m ago`).
+    pub stale: Option<String>,
 }
 
 impl HarnessSegment {
@@ -60,9 +61,7 @@ impl HarnessSegment {
 
     fn tooltip(&self) -> String {
         let mut parts = vec![self.text(), self.allowance.clone()];
-        if self.stale {
-            parts.push("stale".to_owned());
-        }
+        parts.extend(self.stale.clone());
         if !self.detail.trim().is_empty() {
             parts.push(self.detail.clone());
         }
@@ -274,12 +273,12 @@ impl RenderOnce for StatusBar {
                 })
                 .child(div().flex_none().text_color(color(base.faint)).child("·"))
                 .child(allowance_el)
-                .when(stale, |el| {
+                .when_some(stale, |el, stale| {
                     el.child(
                         div()
                             .flex_none()
                             .text_color(color(base.amber))
-                            .child("stale"),
+                            .child(stale),
                     )
                 });
             div()
@@ -408,7 +407,7 @@ mod tests {
             compact: "no usage reported".to_owned(),
             meters: Vec::new(),
             allowance_tone: Tone::Green,
-            stale: false,
+            stale: None,
         }
     }
 
@@ -439,9 +438,9 @@ mod tests {
     #[test]
     fn a_stale_reading_is_marked_in_the_line_and_the_tooltip() {
         let mut segment = segment();
-        segment.stale = true;
+        segment.stale = Some("read 12m ago".into());
         segment.allowance_tone = Tone::Amber;
-        assert!(segment.tooltip().contains("stale"));
+        assert!(segment.tooltip().contains("read 12m ago"));
     }
 
     #[test]

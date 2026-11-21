@@ -84,7 +84,7 @@ export const STEER_REASON = "Interrupted: the user sent a message to change cour
 /** A pending request older than this was abandoned by a crashed process. */
 const PENDING_STALE_MS = 120_000;
 
-function turnState(row: Row | null): ChatTurnState | null {
+export function turnState(row: Row | null): ChatTurnState | null {
   if (!row) return null;
   return {
     id: String(row.id),
@@ -93,7 +93,9 @@ function turnState(row: Row | null): ChatTurnState | null {
     adapter: String(row.adapter ?? ""),
     model: String(row.model ?? ""),
     profileId: row.profile_id ? String(row.profile_id) : null,
-    error: row.error ?? null,
+    // A paused run says why in its pause line (limit, reset, next step); the
+    // harness's raw failure text behind it is not a second message.
+    error: row.status === "paused" ? null : (row.error ?? null),
     ...(row.status === "queued" && row.waiting ? { waiting: String(row.waiting) } : {}),
   };
 }

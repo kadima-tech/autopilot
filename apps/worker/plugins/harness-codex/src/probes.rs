@@ -7,7 +7,7 @@ use autopilot_worker_kit::binaries::harness_binary;
 use autopilot_worker_kit::json::{num, parse_json_output, text};
 use autopilot_worker_kit::models::{error_catalog, ok_catalog, parse_provider_models, sanitize_detail, ModelProbe};
 use autopilot_worker_kit::paths::home_dir;
-use autopilot_worker_kit::usage::{allowance_of, array_of, bool_of, empty_usage, fetch_usage_json, iso, percent, unavailable, usage_error, window_label};
+use autopilot_worker_kit::usage::{allowance_of, array_of, bool_of, empty_usage, fetch_usage_json, iso, percent, unavailable, usage_failure, window_label};
 use serde_json::Value;
 
 use crate::auth::read_codex_auth;
@@ -145,9 +145,7 @@ async fn fetch_codex_usage(access_token: &str, account_id: Option<&str>, fallbac
     }
     let result = fetch_usage_json(USAGE_URL, &headers).await;
     if result.error.is_some() {
-        let mut usage = empty_usage(&usage_error("Codex", &result), HarnessUsageStatus::Error);
-        usage.fetched_at = Some(autopilot_contracts::js::now_iso());
-        return usage;
+        return usage_failure("Codex", &result);
     }
     parse_codex_usage(&result.body, fallback_plan)
 }

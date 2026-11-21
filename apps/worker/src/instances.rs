@@ -12,46 +12,93 @@ use std::time::{Duration, Instant};
 
 use autopilot_contracts::harness::{DetectedHarness, HarnessConfigCandidate, HarnessConfigCandidateKind, HarnessInstance, HarnessUsage, HarnessUsageStatus};
 use autopilot_worker_kit::paths::{home_dir, same_path};
-use autopilot_worker_kit::usage::{empty_usage, unavailable};
+use autopilot_worker_kit::usage::{empty_usage, read_noting_rate_limit, unavailable, RateLimitNote};
 
 use crate::detect::config_layout;
 use crate::registry::harness;
 
 const USAGE_CACHE: Duration = Duration::from_secs(5 * 60);
 const MISSING_CACHE: Duration = Duration::from_secs(60);
+/// The longest a failing provider is left alone between reads.
+const BACKOFF_CAP: Duration = Duration::from_secs(30 * 60);
+/// The longest a provider's own `Retry-After` is honoured.
+const RETRY_AFTER_CAP: Duration = Duration::from_secs(60 * 60);
 
-static CACHE: Mutex<Option<HashMap<String, (Instant, HarnessUsage)>>> = Mutex::new(None);
+struct Cached {
+    at: Instant,
+    /// How long this entry answers before the provider is asked again.
+    ttl: Duration,
+    /// Failed reads in a row; each one doubles the wait.
+    failures: u32,
+    rate_limited: bool,
+    usage: HarnessUsage,
+}
 
-/// One allowance read through the shared cache. A good reading is stable for
-/// the provider's cooldown; a missing sign-in should recover quickly once the
-/// user logs in. A failed refresh keeps the last good numbers, marked stale:
-/// blanking a meter is worse than showing yesterday's value with a warning.
+static CACHE: Mutex<Option<HashMap<String, Cached>>> = Mutex::new(None);
+
+/// How long a read answers before the provider is asked again.
+///
+/// A good reading is stable for the provider's cooldown, and a missing
+/// sign-in is asked again soon so a new login shows up quickly. A failed or
+/// rate-limited read backs off: the wait doubles with every failure in a row,
+/// from the cooldown when a last-known reading is kept, and is never shorter
+/// than the `Retry-After` the provider sent.
+fn next_read_in(usage: &HarnessUsage, failures: u32, kept_reading: bool, rate_limit: RateLimitNote) -> Duration {
+    let failing = rate_limit.is_some() || usage.status == HarnessUsageStatus::Error;
+    if !failing {
+        return if usage.status == HarnessUsageStatus::Ok { USAGE_CACHE } else { MISSING_CACHE };
+    }
+    let base = if kept_reading { USAGE_CACHE } else { MISSING_CACHE };
+    let backoff = base.saturating_mul(1 << failures.saturating_sub(1).min(16)).min(BACKOFF_CAP);
+    let asked = rate_limit.flatten().unwrap_or_default().min(RETRY_AFTER_CAP);
+    backoff.max(asked)
+}
+
+/// One allowance read through the shared cache, so each account costs at
+/// most one provider call per wait however often the runtime rescans. A
+/// failed refresh keeps the last good numbers, marked stale with the time
+/// they were read: blanking a meter is worse than showing an older value
+/// with its age.
 pub async fn cached_usage<F>(key: &str, probe: F) -> HarnessUsage
 where
     F: std::future::Future<Output = anyhow::Result<HarnessUsage>>,
 {
-    let cached = CACHE.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(HashMap::new).get(key).cloned();
-    if let Some((at, usage)) = cached.as_ref() {
-        let ttl = if usage.status == HarnessUsageStatus::Ok { USAGE_CACHE } else { MISSING_CACHE };
-        if at.elapsed() < ttl {
-            return usage.clone();
+    let previous = {
+        let mut cache = CACHE.lock().unwrap_or_else(|p| p.into_inner());
+        let cached = cache.get_or_insert_with(HashMap::new).get(key);
+        if let Some(cached) = cached.filter(|cached| cached.at.elapsed() < cached.ttl) {
+            return cached.usage.clone();
         }
-    }
-    let mut usage = match probe.await {
-        Ok(usage) => usage,
-        Err(err) => empty_usage(&format!("Usage probe failed: {err:#}"), HarnessUsageStatus::Error),
+        cached.map(|cached| (cached.failures, cached.usage.clone()))
     };
-    if let Some((_, previous)) = cached.as_ref().filter(|_| usage.status != HarnessUsageStatus::Ok) {
-        usage = HarnessUsage { stale: true, detail: usage.detail, ..previous.clone() };
+    let (read, rate_limit) = read_noting_rate_limit(probe).await;
+    let mut usage = read.unwrap_or_else(|err| empty_usage(&format!("Usage probe failed: {err:#}"), HarnessUsageStatus::Error));
+    let failed = usage.status != HarnessUsageStatus::Ok;
+    let failures = match &previous {
+        Some((failures, _)) if failed && (rate_limit.is_some() || usage.status == HarnessUsageStatus::Error) => failures + 1,
+        _ if failed && (rate_limit.is_some() || usage.status == HarnessUsageStatus::Error) => 1,
+        _ => 0,
+    };
+    // Only a real reading is kept; an earlier failure has nothing worth showing.
+    let last = previous.map(|(_, last)| last).filter(|last| failed && last.status == HarnessUsageStatus::Ok);
+    let kept = last.is_some();
+    if let Some(last) = last {
+        usage = HarnessUsage { stale: true, detail: usage.detail, ..last };
     }
-    CACHE.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(HashMap::new).insert(key.to_owned(), (Instant::now(), usage.clone()));
+    let ttl = next_read_in(&usage, failures, kept, rate_limit);
+    let entry = Cached { at: Instant::now(), ttl, failures, rate_limited: rate_limit.is_some(), usage: usage.clone() };
+    CACHE.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(HashMap::new).insert(key.to_owned(), entry);
     usage
 }
 
-/// Drop a cached allowance, so the next read asks the provider again.
+/// Drop a cached allowance, so the next read asks the provider again. A
+/// provider that is rate limiting is still waited out: asking sooner only
+/// earns another refusal.
 pub fn forget_usage(key: &str) {
     if let Some(cache) = CACHE.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
-        cache.remove(key);
+        if cache.get(key).is_some_and(|cached| !cached.rate_limited || cached.at.elapsed() >= cached.ttl) {
+            cache.remove(key);
+        }
     }
 }
 
@@ -210,5 +257,111 @@ mod tests {
         assert_eq!(variant_name(Some(&default), Some(Path::new("/Users/me/.claude/"))), "Default");
         assert_eq!(variant_name(Some(&default), Some(Path::new("/Users/me/.claude-work"))), "work");
         assert_eq!(variant_name(Some(&default), Some(Path::new("/elsewhere/cfg"))), "cfg");
+    }
+
+    fn reading(percent: f64) -> HarnessUsage {
+        HarnessUsage {
+            status: HarnessUsageStatus::Ok,
+            windows: vec![autopilot_contracts::harness::HarnessUsageWindow {
+                key: "five_hour".into(),
+                label: "5-hour window".into(),
+                used_percent: Some(percent),
+                resets_at: None,
+                window_seconds: Some(18000.0),
+                remaining: None,
+                limit: None,
+                unit: None,
+                unlimited: None,
+            }],
+            fetched_at: Some("2026-11-21T10:00:00.000Z".into()),
+            ..unavailable("")
+        }
+    }
+
+    fn rate_limited(retry_after: Option<&str>) -> HarnessUsage {
+        let result = autopilot_worker_kit::http::FetchJsonResult {
+            status: 429,
+            body: serde_json::Value::Null,
+            retry_after: retry_after.map(str::to_owned),
+            error: Some("HTTP 429".into()),
+        };
+        autopilot_worker_kit::usage::usage_failure("Claude", &result)
+    }
+
+    fn expire(key: &str) {
+        if let Some(cached) = CACHE.lock().unwrap().as_mut().and_then(|cache| cache.get_mut(key)) {
+            cached.ttl = Duration::ZERO;
+        }
+    }
+
+    fn ttl(key: &str) -> Duration {
+        CACHE.lock().unwrap().as_ref().and_then(|cache| cache.get(key)).map(|cached| cached.ttl).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_rate_limited_refresh_keeps_the_last_reading_with_its_age_and_backs_off() {
+        let key = "test:rate-limited";
+        let calls = std::sync::atomic::AtomicU32::new(0);
+        // The reading is made inside the read, as a probe makes it.
+        let read = |make: fn() -> HarnessUsage| {
+            let calls = &calls;
+            async move {
+                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(make())
+            }
+        };
+        assert_eq!(cached_usage(key, read(|| reading(42.0))).await.windows[0].used_percent, Some(42.0));
+
+        expire(key);
+        let kept = cached_usage(key, read(|| rate_limited(Some("900")))).await;
+        assert!(kept.stale, "{kept:?}");
+        assert_eq!(kept.status, HarnessUsageStatus::Ok);
+        assert_eq!(kept.windows[0].used_percent, Some(42.0));
+        // The age is the original reading's, never the failed refresh's.
+        assert_eq!(kept.fetched_at.as_deref(), Some("2026-11-21T10:00:00.000Z"));
+        assert!(kept.detail.as_deref().unwrap().contains("rate limiting"));
+        assert_eq!(ttl(key), Duration::from_secs(900), "the provider's Retry-After wins over the first backoff");
+
+        // A rescan, a poll or a vault update inside the wait does not ask again.
+        for _ in 0..5 {
+            forget_usage(key);
+            assert!(cached_usage(key, read(|| reading(99.0))).await.stale);
+        }
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        // Every further refusal doubles the wait, up to the cap.
+        expire(key);
+        cached_usage(key, read(|| rate_limited(None))).await;
+        assert_eq!(ttl(key), USAGE_CACHE * 2);
+        for _ in 0..8 {
+            expire(key);
+            cached_usage(key, read(|| rate_limited(None))).await;
+        }
+        assert_eq!(ttl(key), BACKOFF_CAP);
+
+        // The first good read clears the backoff and the stale mark.
+        expire(key);
+        let fresh = cached_usage(key, read(|| reading(50.0))).await;
+        assert!(!fresh.stale);
+        assert_eq!(ttl(key), USAGE_CACHE);
+    }
+
+    #[tokio::test]
+    async fn a_first_rate_limited_read_is_unavailable_not_an_error() {
+        let key = "test:first-rate-limited";
+        let usage = cached_usage(key, async { Ok(rate_limited(None)) }).await;
+        assert_eq!(usage.status, HarnessUsageStatus::Unavailable);
+        assert!(!usage.stale && usage.windows.is_empty());
+        assert_eq!(ttl(key), MISSING_CACHE);
+        expire(key);
+        cached_usage(key, async { Ok(rate_limited(None)) }).await;
+        assert_eq!(ttl(key), MISSING_CACHE * 2);
+    }
+
+    #[test]
+    fn a_missing_sign_in_is_asked_again_soon_without_backoff() {
+        let missing = unavailable("Not signed in.");
+        assert_eq!(next_read_in(&missing, 0, false, None), MISSING_CACHE);
+        assert_eq!(next_read_in(&reading(1.0), 0, false, None), USAGE_CACHE);
     }
 }

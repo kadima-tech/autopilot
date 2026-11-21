@@ -7,7 +7,7 @@ use super::{detail, tone_line};
 use crate::registry::{ChatWidget, WidgetCx};
 use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::images::image_outputs;
-use autopilot_shared::present::{plural, summary_line, Tone};
+use autopilot_shared::present::{lead_with_reason, plural, summary_line, Tone};
 use gpui::{div, prelude::*, AnyElement, App, Window};
 
 pub struct RunStatus;
@@ -34,13 +34,7 @@ impl ChatWidget for RunStatus {
                 .trim()
                 .to_owned()
         };
-        let with_reason = |lead: &str, reason: String| {
-            if reason.is_empty() {
-                lead.to_owned()
-            } else {
-                format!("{lead} · {reason}")
-            }
-        };
+        let with_reason = |lead: &str, reason: String| lead_with_reason(lead, &reason);
         let row = match data.text("status").as_str() {
             "completed" => {
                 let summary = payload("summary");

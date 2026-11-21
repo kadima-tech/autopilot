@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { chatEntriesFromWorkstreamEvents } from "@autopilot/contracts";
 import { CommandService } from "./commands";
+import { PAUSE_ATTENTION_DETAIL } from "./projector";
+import { turnState } from "./chat/engine";
 import { SUPERSEDED_PAUSE_REASON } from "./run-pause";
 import { MAX_AUTO_CONTINUES, RESET_GRACE_MS } from "./usage-limit";
 import { EventStore } from "./store";
@@ -30,7 +33,7 @@ async function fixture(t: test.TestContext, planning: Record<string, unknown> = 
     );
   const run = (id: string) => db.one<Row>(`select * from runs where id = $1`, [id]);
   const latest = async () => (await db.one<Row>(`select * from runs order by attempt desc limit 1`))!;
-  return { db, commands, events, run, latest };
+  return { db, commands, events, run, latest, store };
 }
 
 const later = (hours: number) => new Date(Date.now() + hours * 3_600_000);
@@ -252,4 +255,34 @@ test("a pause overtaken before superseding existed is closed at the first sweep 
   assert.equal((await f.events("run.paused")).length, 1, "not rescheduled");
   assert.deepEqual(await f.events("run.cancelled"), [{ runId: "run_1", reason: SUPERSEDED_PAUSE_REASON }]);
   assert.equal((await f.db.rows(`select id from runs`)).length, 2);
+});
+
+test("one limit hit is one message: repeated polls before the reset add none", async (t) => {
+  for (const autoContinue of [true, false]) {
+    const f = await fixture(t, { autoContinue });
+    const resets = new Date(Date.now() + 3_600_000).toISOString();
+    await f.commands.completeRun("run_1", "failed", "", `${LIMIT}, resets ${resets}`);
+    const before = await f.store.forWorkstream("ws_1");
+    // The dispatcher polls on every tick; none of them is a new limit event.
+    for (let poll = 0; poll < 5; poll += 1) assert.equal(await f.commands.continuePausedRuns(), 0);
+    const after = await f.store.forWorkstream("ws_1");
+    assert.equal(after.length, before.length, `autoContinue ${autoContinue}: a poll appended an event`);
+
+    const paused = chatEntriesFromWorkstreamEvents(after).filter((entry) => {
+      const data = entry.widget?.data as { status?: string } | undefined;
+      return data?.status === "paused";
+    });
+    assert.equal(paused.length, 1);
+    const reason = String((paused[0]!.widget!.data as { reason: string }).reason);
+    // The one message names the limit, its reset and what happens next.
+    assert.match(reason, /^Paused on the 5-hour limit \(resets \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\)\. /);
+    assert.match(reason, autoContinue ? /Continues automatically at / : /waits for you to resume it\.$/);
+
+    // The turn under the transcript does not repeat the harness's raw failure text.
+    assert.equal(turnState((await f.run("run_1"))!)!.error, null);
+
+    // A pause that waits for the user leaves one decision, which does not restate the pause.
+    const attention = await f.db.rows<Row>(`select title, detail from attention_items where run_id = 'run_1'`);
+    assert.deepEqual(attention, autoContinue ? [] : [{ title: "Run paused on the 5-hour limit", detail: PAUSE_ATTENTION_DETAIL }]);
+  }
 });

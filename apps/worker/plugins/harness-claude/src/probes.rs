@@ -15,7 +15,7 @@ use autopilot_worker_kit::env::process_env;
 use autopilot_worker_kit::json::{num, read_json_file, text};
 use autopilot_worker_kit::models::{dedupe, from_id, model_id, ok_catalog, parse_provider_models, ModelProbe};
 use autopilot_worker_kit::paths::{home_dir, same_path};
-use autopilot_worker_kit::usage::{allowance_of, bool_of, empty_usage, fetch_usage_json, percent, percent_window, unavailable, usage_error};
+use autopilot_worker_kit::usage::{allowance_of, bool_of, empty_usage, fetch_usage_json, percent, percent_window, unavailable, usage_failure};
 use autopilot_worker_kit::Env;
 use regex::Regex;
 use serde_json::{json, Value};
@@ -138,7 +138,7 @@ pub async fn usage(instance: &HarnessInstance) -> HarnessUsage {
     }
     let result = fetch_claude_usage(&credentials.access_token).await;
     if result.error.is_some() {
-        return with_plan(empty_usage(&usage_error("Claude", &result), HarnessUsageStatus::Error), &credentials);
+        return with_plan(usage_failure("Claude", &result), &credentials);
     }
     parse_claude_usage(&result.body, credentials.subscription_type.as_deref(), credentials.rate_limit_tier.as_deref())
 }
@@ -233,9 +233,7 @@ pub async fn credential_usage(credential: &autopilot_worker_kit::harness::UsageC
             return Some(from_headers);
         }
     }
-    let mut usage = empty_usage(&usage_error("Claude", &result), HarnessUsageStatus::Error);
-    usage.fetched_at = Some(autopilot_contracts::js::now_iso());
-    Some(usage)
+    Some(usage_failure("Claude", &result))
 }
 
 /// A model's name with its version. An older Claude Code names only the
