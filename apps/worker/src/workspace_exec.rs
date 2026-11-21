@@ -2,10 +2,11 @@
 //! without a shell.
 //!
 //! The checkout is the path the control plane named (a shared data
-//! directory) or this runtime's own worktree. `{out}` is a PNG to write and
-//! `{route}` the screen, for a capture. A missing checkout, a command that
-//! cannot start and a non-zero exit are all answered, never raised, so the
-//! reviewer sees why.
+//! directory), this runtime's own worktree, or one prepared for the request
+//! when the control plane sent a `checkout` (see `checkout.rs`). `{out}` is a
+//! PNG to write and `{route}` the screen, for a capture. A missing checkout, a
+//! command that cannot start and a non-zero exit are all answered, never
+//! raised, so the reviewer sees why; `checkout` in the answer says which.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -13,7 +14,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use autopilot_contracts::command_line::{fill_command_placeholders, split_command_line};
-use autopilot_contracts::worker::{ExecScreenshot, WorkspaceExec, WorkspaceExecResult};
+use autopilot_contracts::worker::{ExecCheckout, ExecScreenshot, WorkspaceExec, WorkspaceExecResult};
 use base64::Engine;
 use tokio::io::AsyncReadExt;
 
@@ -31,9 +32,10 @@ fn tail(text: &str) -> String {
 }
 
 fn answer(request_id: &str, ok: bool, detail: impl Into<String>, output: Option<String>, screenshot: Option<ExecScreenshot>) -> WorkspaceExecResult {
-    WorkspaceExecResult { request_id: request_id.to_owned(), ok, detail: detail.into(), output, screenshot }
+    WorkspaceExecResult { request_id: request_id.to_owned(), ok, detail: detail.into(), output, screenshot, checkout: None }
 }
 
+/// The command in the checkout this runtime already has.
 pub async fn exec_in_workspace(request: &WorkspaceExec, transport: &GitTransport, limit: Duration) -> WorkspaceExecResult {
     let id = &request.request_id;
     let cwd = request
@@ -43,8 +45,50 @@ pub async fn exec_in_workspace(request: &WorkspaceExec, transport: &GitTransport
         .filter(|path| path.exists())
         .unwrap_or_else(|| workstream_home(transport, &request.workstream_id));
     if !cwd.exists() {
-        return answer(id, false, "This computer has no checkout of the workstream. Run the work here first, or use the computer that ran it.", None, None);
+        let mut missing = answer(id, false, "This computer has no checkout of the workstream, and the control plane did not ask it to prepare one.", None, None);
+        missing.checkout = Some(ExecCheckout::NoCheckout);
+        return missing;
     }
+    let mut result = exec_in(request, &cwd, limit).await;
+    result.checkout = Some(ExecCheckout::Existing);
+    result
+}
+
+/// What a request runs with beyond the request itself.
+pub struct ExecContext<'a> {
+    pub transport: &'a GitTransport,
+    /// Opens the forge credential sealed to this runtime.
+    pub secret_key: &'a str,
+    /// A run on this runtime is working in the workstream's checkout now.
+    pub busy: bool,
+    pub on_progress: &'a (dyn Fn(&str) + Sync),
+}
+
+/// Prepare the checkout when the request carries one, then run the command in it.
+pub async fn exec_with_checkout(request: &WorkspaceExec, ctx: &ExecContext<'_>, limit: Duration) -> WorkspaceExecResult {
+    let Some(checkout) = request.checkout.as_ref() else { return exec_in_workspace(request, ctx.transport, limit).await };
+    let id = &request.request_id;
+    let refused = |state: ExecCheckout, detail: String| {
+        let mut result = answer(id, false, detail, None, None);
+        result.checkout = Some(state);
+        result
+    };
+    if ctx.busy {
+        return refused(ExecCheckout::Busy, "A run on this computer is working in this workstream's checkout; nothing was prepared or run.".into());
+    }
+    match crate::checkout::prepare(ctx.transport, &request.workstream_id, checkout, ctx.secret_key, ctx.on_progress).await {
+        Ok(path) => {
+            let mut result = exec_in(request, &path, limit).await;
+            result.checkout = Some(ExecCheckout::Prepared);
+            result
+        }
+        Err(refusal) => refused(refusal.state, refusal.detail),
+    }
+}
+
+/// Run the request's command in `cwd`.
+async fn exec_in(request: &WorkspaceExec, cwd: &std::path::Path, limit: Duration) -> WorkspaceExecResult {
+    let id = &request.request_id;
     let capture = request.action == "capture";
     let dir = capture.then(|| {
         let mut suffix = [0u8; 6];
@@ -60,7 +104,7 @@ pub async fn exec_in_workspace(request: &WorkspaceExec, transport: &GitTransport
         ("route".to_owned(), request.route.clone().unwrap_or_default()),
     ]);
     let argv = fill_command_placeholders(&split_command_line(&request.command), &values);
-    let result = run(id, &argv, &cwd, request.detached, limit, out.as_deref(), request.route.as_deref()).await;
+    let result = run(id, &argv, cwd, request.detached, limit, out.as_deref(), request.route.as_deref()).await;
     if let Some(dir) = dir {
         let _ = tokio::fs::remove_dir_all(dir).await;
     }
@@ -144,8 +188,8 @@ async fn run(
 }
 
 /// Run a request with the standard time limit.
-pub async fn handle(request: &WorkspaceExec, transport: &GitTransport) -> WorkspaceExecResult {
-    exec_in_workspace(request, transport, RUN_LIMIT).await
+pub async fn handle(request: &WorkspaceExec, ctx: &ExecContext<'_>) -> WorkspaceExecResult {
+    exec_with_checkout(request, ctx, RUN_LIMIT).await
 }
 
 #[cfg(test)]
@@ -161,6 +205,7 @@ mod tests {
             workspace,
             route: Some("/settings".into()),
             detached: false,
+            checkout: None,
         }
     }
 
@@ -201,5 +246,58 @@ mod tests {
         assert!(!captured.ok);
         assert!(captured.detail.starts_with("The screenshot was not attached: it is blank ("), "{}", captured.detail);
         assert!(captured.screenshot.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_checkout_is_prepared_before_the_command_runs_and_a_busy_one_is_left_alone() {
+        use crate::workspace::testing::{commit, forge};
+        use autopilot_contracts::worker::WorkspaceCheckout;
+        use autopilot_contracts::worker_protocol::{LeaseGit, LeaseGitMirror};
+        use autopilot_worker_kit::git::git;
+        let root = tempfile::tempdir().unwrap();
+        let (remote, _) = forge(root.path()).await;
+        let elsewhere = root.path().join("elsewhere");
+        git(root.path(), &["clone", "--quiet", &remote.display().to_string(), &elsewhere.display().to_string()]).await.unwrap();
+        git(&elsewhere, &["checkout", "--quiet", "-b", "agent/w"]).await.unwrap();
+        commit(&elsewhere, "marker.txt", "from the branch").await;
+        git(&elsewhere, &["push", "--quiet", "origin", "agent/w"]).await.unwrap();
+        let tip = git(&elsewhere, &["rev-parse", "HEAD"]).await.unwrap();
+
+        let transport = GitTransport { data_dir: root.path().join("data"), control_base: String::new() };
+        let mut asked = request("cat marker.txt", "test", None);
+        asked.checkout = Some(WorkspaceCheckout {
+            lease_id: "co_1".into(),
+            ttl_ms: 60_000,
+            base_branch: "main".into(),
+            expected_head: Some(tip.clone()),
+            git: LeaseGit::Mirror(LeaseGitMirror {
+                mode: None,
+                url: remote.display().to_string(),
+                repo_id: "repo_1".into(),
+                branch: "agent/w".into(),
+                head_sha: tip,
+                base_ref: Some("refs/heads/main".into()),
+                push_ref: "refs/autopilot/verify/co_1".into(),
+                token: "read-only".into(),
+                forge: None,
+                local_seed: None,
+                keep: None,
+            }),
+        });
+        let quiet = |_: &str| {};
+        let busy = ExecContext { transport: &transport, secret_key: "", busy: true, on_progress: &quiet };
+        let refused = exec_with_checkout(&asked, &busy, RUN_LIMIT).await;
+        assert_eq!((refused.ok, refused.checkout), (false, Some(ExecCheckout::Busy)));
+        assert!(!workstream_home(&transport, "ws_1").exists());
+
+        let ctx = ExecContext { busy: false, ..busy };
+        let ran = exec_with_checkout(&asked, &ctx, RUN_LIMIT).await;
+        assert!(ran.ok, "{}", ran.detail);
+        assert_eq!(ran.checkout, Some(ExecCheckout::Prepared));
+        assert_eq!(ran.output.as_deref(), Some("from the branch"));
+
+        // Afterwards this runtime has the checkout, and a request without one runs there.
+        let again = exec_with_checkout(&request("cat marker.txt", "test", None), &ctx, RUN_LIMIT).await;
+        assert_eq!((again.ok, again.checkout), (true, Some(ExecCheckout::Existing)));
     }
 }

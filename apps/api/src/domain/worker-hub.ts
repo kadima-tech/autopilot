@@ -15,7 +15,9 @@ import type {
   HarnessModelCatalog,
   ReportedRunUsage,
   SealedBoxEnvelope as ControlToWorkerVaultKey,
+  ExecCheckout,
   WorkerToControl,
+  WorkspaceCheckout,
   WorkspaceTransport,
 } from "@autopilot/contracts";
 import { WORKER_PROTOCOL_VERSION, agentsPerComputer, readLeaseMessage, type WorkerPluginPackage } from "@autopilot/contracts";
@@ -34,6 +36,7 @@ import { StaleLeaseError } from "./lease-fence";
 import { mergeModelCatalogWithLastKnown } from "./model-selection";
 import type { MemoryService } from "./memory";
 import type { GitGrant } from "./git-http";
+import { CheckoutLeases, WORKSPACE_EXEC_TIMEOUT_MS, type VerifyRuntime } from "./checkout-provisioning";
 import type { RepoManager } from "./repo-manager";
 import type { AgentSlots } from "./project-task-start";
 import type { EventStore, StreamMessage } from "./store";
@@ -113,10 +116,10 @@ type RuntimeRequestResult = {
   /** What a `workspace.exec` printed, and the PNG a capture wrote. */
   output?: string;
   screenshot?: { name: string; mimeType: string; data: string };
+  /** Where a `workspace.exec` ran, or why not; absent from an older worker. */
+  checkout?: ExecCheckout;
 };
 
-/** How long a playbook command may run before the request gives up; the worker kills it first. */
-export const WORKSPACE_EXEC_TIMEOUT_MS = 15 * 60 * 1000;
 
 /** A request sent to one runtime, waiting for its `*.result` message. */
 interface RuntimeRequestWaiter {
@@ -125,6 +128,8 @@ interface RuntimeRequestWaiter {
   doing: string;
   resolve: (result: RuntimeRequestResult) => void;
   timer: NodeJS.Timeout;
+  /** Told each progress line the runtime sends before its result. */
+  onProgress?: (detail: string) => void;
 }
 
 /** null until the runtime answers the workspace probe. */
@@ -140,6 +145,8 @@ interface SocketEntry {
   transports: WorkspaceTransport[];
   /** It advertised `capabilities.forgeWorkspace`: it can be leased a branch that lives on the forge. */
   forgeWorkspace: boolean;
+  /** It advertised `capabilities.checkoutOnDemand`: it can prepare a checkout for `workspace.exec`. */
+  checkoutOnDemand: boolean;
   protocol: number;
   /** The worker process behind this socket; a restart gets a new id. */
   incarnation: string | null;
@@ -211,6 +218,8 @@ export class WorkerHub {
   private cursor = 0;
   /** Requests to one runtime (installs, model refreshes) by request id. */
   private runtimeRequests = new Map<string, RuntimeRequestWaiter>();
+  /** Checkout leases for Verify steps prepared on a runtime that never ran the work. */
+  readonly checkoutLeases = new CheckoutLeases();
   private timer: NodeJS.Timeout | null = null;
   private sweepTimer: NodeJS.Timeout | null = null;
   private ticking = false;
@@ -285,7 +294,30 @@ export class WorkerHub {
 
   /** Authorise a request to the git endpoint by its lease token. */
   authorizeGit(token: string, repoId: string): GitGrant | null {
-    return this.workstream.authorizeGit(token, repoId);
+    return this.workstream.authorizeGit(token, repoId) ?? this.checkoutLeases.authorizeGit(token, repoId);
+  }
+
+  /** The approved, connected runtimes a Verify step can run on. */
+  async verifyRuntimes(): Promise<VerifyRuntime[]> {
+    const open = [...this.sockets.values()].filter(
+      (entry) => entry.approved && entry.ws.readyState === WebSocket.OPEN && (entry.mode === "shared" || entry.mode === "git"),
+    );
+    if (!open.length) return [];
+    const rows = await this.db.rows<Row>(`select id, name, public_key from runtimes where id = any($1)`, [open.map((entry) => entry.runtimeId)]);
+    const byId = new Map(rows.map((row) => [String(row.id), row]));
+    // The local runtime first: it is the computer the app and `pnpm dev` start.
+    const ordered = [...open].sort((a, b) => Number(b.runtimeId === "rt_local") - Number(a.runtimeId === "rt_local"));
+    return ordered.map((entry) => {
+      const row = byId.get(entry.runtimeId);
+      return {
+        runtimeId: entry.runtimeId,
+        name: String(row?.name ?? entry.runtimeId),
+        transport: entry.mode === "git" ? "git" : "shared",
+        forgeWorkspace: entry.forgeWorkspace,
+        checkoutOnDemand: entry.checkoutOnDemand,
+        publicKey: row?.public_key ? String(row.public_key) : null,
+      };
+    });
   }
 
   /**
@@ -456,6 +488,9 @@ export class WorkerHub {
     route?: string;
     /** Bound one capture to the run step that asked for it. */
     timeoutMs?: number;
+    /** Prepare the checkout first; only for a runtime that advertised `checkoutOnDemand`. */
+    checkout?: WorkspaceCheckout;
+    onProgress?: (detail: string) => void;
   }): Promise<RuntimeRequestResult> {
     const target = input.runtimeId ? this.sockets.get(input.runtimeId) : undefined;
     const shared = target ? target.mode !== "git" : true;
@@ -467,6 +502,7 @@ export class WorkerHub {
       nobody: "No runtime is online, so there is no checkout to run this in.",
       timeoutMs,
       timeoutDetail: `The runtime did not finish the command within ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+      ...(input.onProgress ? { onProgress: input.onProgress } : {}),
       message: (requestId) => ({
         type: "workspace.exec",
         requestId,
@@ -476,6 +512,7 @@ export class WorkerHub {
         detached: input.action !== "test" && input.action !== "capture",
         ...(shared && input.workspace ? { workspace: input.workspace } : {}),
         ...(input.route ? { route: input.route } : {}),
+        ...(input.checkout ? { checkout: input.checkout } : {}),
       }),
     });
   }
@@ -492,6 +529,7 @@ export class WorkerHub {
     nobody: string;
     timeoutMs: number;
     timeoutDetail: string;
+    onProgress?: (detail: string) => void;
     message: (requestId: string) => ControlToWorker;
   }): Promise<RuntimeRequestResult> {
     const open = [...this.sockets.values()].filter((entry) => entry.ws.readyState === WebSocket.OPEN);
@@ -513,7 +551,13 @@ export class WorkerHub {
         resolve({ ok: false, detail: options.timeoutDetail });
       }, options.timeoutMs);
       timer.unref?.();
-      this.runtimeRequests.set(requestId, { runtimeId: target.runtimeId, doing: options.doing, resolve, timer });
+      this.runtimeRequests.set(requestId, {
+        runtimeId: target.runtimeId,
+        doing: options.doing,
+        resolve,
+        timer,
+        ...(options.onProgress ? { onProgress: options.onProgress } : {}),
+      });
       try {
         this.send(target.ws, options.message(requestId));
       } catch (err) {
@@ -634,6 +678,7 @@ export class WorkerHub {
             mode: existing?.ws === ws ? existing.mode : this.workspaceProbe === null ? "shared" : null,
             transports: advertisedTransports(msg.capabilities as Record<string, unknown>),
             forgeWorkspace: msg.capabilities?.forgeWorkspace === true,
+            checkoutOnDemand: msg.capabilities?.checkoutOnDemand === true,
             protocol,
             incarnation:
               typeof msg.incarnation === "string" && msg.incarnation.trim()
@@ -754,7 +799,14 @@ export class WorkerHub {
             detail: String(msg.detail ?? ""),
             ...(typeof msg.output === "string" ? { output: msg.output } : {}),
             ...(msg.screenshot ? { screenshot: msg.screenshot } : {}),
+            ...(typeof msg.checkout === "string" ? { checkout: msg.checkout } : {}),
           });
+          return;
+        }
+
+        if (msg.type === "workspace.exec.progress") {
+          const pending = this.runtimeRequests.get(msg.requestId);
+          if (pending?.runtimeId === runtimeId) pending.onProgress?.(String(msg.detail ?? ""));
           return;
         }
 
@@ -795,6 +847,7 @@ export class WorkerHub {
         clearTimeout(pending.timer);
         pending.resolve({ ok: false, detail: `The runtime disconnected while ${pending.doing}.` });
       }
+      for (const lease of this.checkoutLeases.heldBy(runtimeId)) this.checkoutLeases.end(lease.id);
       await this.db.rows(`update runtimes set status='offline' where id = $1`, [runtimeId]);
       // A dropped socket is not a dead worker: sockets blip, and a reconnecting
       // worker is usually still running its adapters. Keep the leases and let the

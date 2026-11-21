@@ -9,6 +9,7 @@
 
 mod attachments;
 mod catalog;
+mod checkout;
 mod config;
 mod control;
 mod detect;

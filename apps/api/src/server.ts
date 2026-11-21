@@ -196,7 +196,7 @@ async function main() {
   await app.register(cors, { origin: auth.apiToken ? false : true, exposedHeaders: ["x-idempotency-key"] });
   registerAuth(app, auth);
   registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub, environments });
-  registerVerifyRoutes(app, { db, repos, stepRuns });
+  registerVerifyRoutes(app, { db, repos, stepRuns, verifyActivity: commands.verifyActivity });
   registerMemoryRoutes(app, memory);
   registerPlanningRoutes(app, planning, chat);
   registerSupervisorRoutes(app, supervisor, chat);
