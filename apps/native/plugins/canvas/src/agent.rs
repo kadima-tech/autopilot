@@ -98,6 +98,9 @@ impl CanvasScreen {
     /// The agent's pending change, to apply, refresh or dismiss, and the
     /// comparison; `compare` adds the Compare button when nothing is pending.
     fn render_review(&mut self, key: &'static str, compare: bool, cx: &mut Context<Self>) -> Div {
+        if self.draft().is_some() {
+            return self.render_draft(key, cx);
+        }
         let pending = self.canvas().and_then(|canvas| canvas.pending.clone());
         let stale = pending
             .as_ref()

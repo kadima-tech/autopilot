@@ -101,6 +101,8 @@ export interface PendingChange {
   /** The revision the change was made against; applying it on a later one needs a refresh first. */
   baseRevision: number;
   createdAt: string;
+  /** Who made it: the agent, or the user's draft of direct edits. Older changes are the agent's. */
+  author?: Author;
 }
 
 export interface CanvasDoc {

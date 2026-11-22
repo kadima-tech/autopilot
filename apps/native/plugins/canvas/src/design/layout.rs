@@ -394,6 +394,63 @@ pub fn rect_of(root: &Node, laid: &Boxed, id: &str) -> Option<Rect> {
     found
 }
 
+/// Where dragging an element by `delta` (design points) puts it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Moved {
+    /// In a free box: its new offset in the parent.
+    Offset { x: f64, y: f64 },
+    /// In a column or a row: its new place among its siblings.
+    Reorder { parent: String, index: usize },
+}
+
+/// What a drag of `id` by `delta` does: a free box's child is offset, a
+/// column's or row's child is dropped where its centre has been carried
+/// among its siblings. Nothing for the root, or a drag that changes nothing.
+pub fn plan_move(root: &Node, laid: &Boxed, id: &str, delta: (f64, f64)) -> Option<Moved> {
+    let mut plan = None;
+    visit(root, laid, &mut |v| {
+        if v.node.id != id {
+            return;
+        }
+        let Some((parent, _)) = v.ancestors.last() else {
+            return;
+        };
+        plan = match parent.layout {
+            Layout::Free => {
+                let (x, y) = (
+                    (v.node.x + delta.0).round(),
+                    (v.node.y + delta.1).round(),
+                );
+                ((x, y) != (v.node.x, v.node.y)).then_some(Moved::Offset { x, y })
+            }
+            flow => {
+                let row = flow == Layout::Row;
+                let centre = |r: &Rect| if row { (r.min_x + r.max_x) / 2. } else { (r.min_y + r.max_y) / 2. };
+                let carried = centre(&v.rect) + if row { delta.0 } else { delta.1 };
+                let siblings = &parent.children;
+                let current = siblings.iter().position(|c| c.id == id);
+                let mut before = 0;
+                let mut rects = Vec::new();
+                visit(root, laid, &mut |w| {
+                    if w.node.id != id && siblings.iter().any(|c| c.id == w.node.id) {
+                        rects.push(centre(&w.rect));
+                    }
+                });
+                for c in rects {
+                    if c < carried {
+                        before += 1;
+                    }
+                }
+                (current != Some(before)).then(|| Moved::Reorder {
+                    parent: parent.id.clone(),
+                    index: before,
+                })
+            }
+        };
+    });
+    plan
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::super::tests::tokens;
@@ -553,5 +610,44 @@ pub(crate) mod tests {
             json!({ "type": "box", "width": 390, "height": "hug", "children": [{ "type": "box", "height": 2000 }] }),
         );
         assert_eq!((page.w, page.h), (390., 2000.));
+    }
+
+    #[test]
+    fn dragging_an_element_offsets_it_in_a_free_box_and_reorders_it_in_a_flow() {
+        let (root, laid) = lay(json!({
+            "id": "free", "type": "box", "layout": "free", "width": 200, "height": 200,
+            "children": [ { "id": "a", "type": "box", "x": 10, "y": 20, "width": 30, "height": 30 } ]
+        }));
+        assert_eq!(
+            plan_move(&root, &laid, "a", (5.4, -3.)),
+            Some(Moved::Offset { x: 15., y: 17. })
+        );
+        assert_eq!(plan_move(&root, &laid, "a", (0.2, 0.)), None);
+        assert_eq!(plan_move(&root, &laid, "free", (50., 0.)), None, "the screen stays put");
+
+        let (root, laid) = lay(json!({
+            "id": "col", "type": "box", "width": 100, "height": 200, "gap": 10,
+            "children": [
+                { "id": "a", "type": "box", "height": 20 },
+                { "id": "b", "type": "box", "height": 20 },
+                { "id": "c", "type": "box", "height": 20 }
+            ]
+        }));
+        let reorder = |id: &str, dy: f64| plan_move(&root, &laid, id, (0., dy));
+        assert_eq!(reorder("a", 70.), Some(Moved::Reorder { parent: "col".into(), index: 2 }));
+        assert_eq!(reorder("c", -70.), Some(Moved::Reorder { parent: "col".into(), index: 0 }));
+        assert_eq!(reorder("b", 10.), None, "carried a little, it keeps its place");
+
+        let (root, laid) = lay(json!({
+            "id": "row", "type": "box", "layout": "row", "width": 200, "height": 40,
+            "children": [
+                { "id": "a", "type": "box", "width": 40 },
+                { "id": "b", "type": "box", "width": 40 }
+            ]
+        }));
+        assert_eq!(
+            plan_move(&root, &laid, "a", (60., 0.)),
+            Some(Moved::Reorder { parent: "row".into(), index: 1 })
+        );
     }
 }

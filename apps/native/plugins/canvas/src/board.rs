@@ -3,7 +3,8 @@
 //! HUD, and the pointer and keyboard input that pan, zoom, select and move.
 
 use super::model::{self, connectors, Canvas, Segment, FRAME_H, FRAME_W, TAG_H, ZOOM_IN, ZOOM_OUT};
-use super::sheet::{self, palette, Mode, SheetArt, SheetSpec};
+use super::sheet::{self, palette, Mode, Pick, SheetArt, SheetSpec};
+use super::design;
 use super::{CanvasScreen, Drag, Overlay};
 use autopilot_ui::theme::{color, text, theme, translucent};
 use autopilot_ui::{Button, EmptyNote};
@@ -28,7 +29,8 @@ gpui::actions!(
         PanRight,
         PanUp,
         PanDown,
-        CloseOverlay
+        CloseOverlay,
+        RemoveElement
     ]
 );
 
@@ -59,6 +61,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("up", PanUp, context),
         KeyBinding::new("down", PanDown, context),
         KeyBinding::new("escape", CloseOverlay, context),
+        KeyBinding::new("backspace", RemoveElement, context),
+        KeyBinding::new("delete", RemoveElement, context),
     ]
 }
 
@@ -126,6 +130,52 @@ impl CanvasScreen {
         self.select(id, None, false, cx);
     }
 
+    /// Start carrying the element just clicked on the selected design frame.
+    pub(super) fn begin_node_drag(&mut self, frame: String, node: String, at: Point<Pixels>) {
+        self.drag = Some(Drag::Node {
+            frame,
+            node,
+            from: (f(at.x), f(at.y)),
+            moved: false,
+        });
+    }
+
+    /// Let go of a carried element: it is offset or reordered, as a draft edit.
+    fn drop_node(
+        &mut self,
+        frame: &str,
+        node: &str,
+        from: (f64, f64),
+        to: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(frame) = self.canvas().and_then(|canvas| canvas.frame(frame)) else {
+            return;
+        };
+        let (Some(design), Some(laid)) = (frame.design.as_ref(), self.laid_out(frame, window))
+        else {
+            return;
+        };
+        // The sheet fits the screen into the frame, so a screen point is
+        // `fit` times a design point at this zoom.
+        let zoom = self.viewport.zoom;
+        let fit = ((FRAME_W * zoom) / laid.w.max(1.)).min(((FRAME_H - TAG_H) * zoom) / laid.h.max(1.));
+        let delta = ((f(to.x) - from.0) / fit, (f(to.y) - from.1) / fit);
+        let ops = match design::layout::plan_move(&design.root, &laid, node, delta) {
+            Some(design::layout::Moved::Offset { x, y }) => {
+                vec![design::update_many(&frame.id, node, serde_json::json!({ "x": x, "y": y }))]
+            }
+            Some(design::layout::Moved::Reorder { parent, index }) => {
+                vec![design::move_to(&frame.id, node, &parent, index)]
+            }
+            None => return,
+        };
+        let label = design.root.find(node).map_or_else(String::new, |n| n.label());
+        let title = format!("Moved {label} on {}", frame.name);
+        self.edit(ops, Some(title), cx);
+    }
+
     fn drag_to(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if event.pressed_button != Some(MouseButton::Left) {
             return;
@@ -136,7 +186,9 @@ impl CanvasScreen {
             return;
         };
         let (from, moved) = match drag {
-            Drag::Pan { from, moved, .. } | Drag::Frame { from, moved, .. } => (*from, moved),
+            Drag::Pan { from, moved, .. }
+            | Drag::Frame { from, moved, .. }
+            | Drag::Node { from, moved, .. } => (*from, moved),
         };
         let delta = (at.0 - from.0, at.1 - from.1);
         if !*moved && delta.0.hypot(delta.1) < DRAG_SLOP {
@@ -145,6 +197,7 @@ impl CanvasScreen {
         *moved = true;
         match drag.clone() {
             Drag::Pan { pan, .. } => self.viewport.pan = (pan.0 + delta.0, pan.1 + delta.1),
+            Drag::Node { .. } => {}
             Drag::Frame { id, origin, .. } => {
                 if let Some(frame) = self
                     .page
@@ -159,19 +212,27 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    fn end_drag(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn end_drag(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else {
             return;
         };
-        if let Drag::Frame {
-            id, moved: true, ..
-        } = drag
-        {
-            if let Some(frame) = self.canvas().and_then(|canvas| canvas.frame(&id)) {
-                let ops = vec![model::move_to(&frame.id, frame.x, frame.y)];
-                let title = format!("Moved {}", frame.name);
-                self.edit(ops, Some(title), cx);
+        match drag {
+            Drag::Frame {
+                id, moved: true, ..
+            } => {
+                if let Some(frame) = self.canvas().and_then(|canvas| canvas.frame(&id)) {
+                    let ops = vec![model::move_to(&frame.id, frame.x, frame.y)];
+                    let title = format!("Moved {}", frame.name);
+                    self.edit(ops, Some(title), cx);
+                }
             }
+            Drag::Node {
+                frame,
+                node,
+                from,
+                moved: true,
+            } => self.drop_node(&frame, &node, from, event.position, window, cx),
+            _ => {}
         }
         cx.notify();
     }
@@ -365,6 +426,7 @@ impl CanvasScreen {
             .on_action(cx.listener(|this, _: &PanRight, _, cx| this.pan_key(-PAN_STEP, 0., cx)))
             .on_action(cx.listener(|this, _: &PanUp, _, cx| this.pan_key(0., PAN_STEP, cx)))
             .on_action(cx.listener(|this, _: &PanDown, _, cx| this.pan_key(0., -PAN_STEP, cx)))
+            .on_action(cx.listener(|this, _: &RemoveElement, _, cx| this.remove_node(cx)))
             .on_action(cx.listener(|this, _: &CloseOverlay, _, cx| {
                 this.overlay = None;
                 cx.notify()
@@ -540,7 +602,14 @@ impl CanvasScreen {
                     entity.update(cx, |this, cx| {
                         // A click on a design starts on the canvas, not in a field.
                         this.focus.focus(window);
-                        this.select(id, Some(pick), shift, cx)
+                        let node = match &pick {
+                            Pick::Node(node) if !shift => Some(node.clone()),
+                            _ => None,
+                        };
+                        this.select(id.clone(), Some(pick), shift, cx);
+                        if let Some(node) = node {
+                            this.begin_node_drag(id, node, window.mouse_position());
+                        }
                     });
                 })
             };

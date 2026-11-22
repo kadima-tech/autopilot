@@ -87,7 +87,7 @@ export class CanvasStore {
   async preview(doc: CanvasDoc): Promise<CanvasDoc | null> {
     if (!doc.pending) return null;
     try {
-      return applyOps(doc, doc.pending.ops, "agent");
+      return applyOps(doc, doc.pending.ops, doc.pending.author ?? "agent");
     } catch {
       return null;
     }
@@ -101,18 +101,21 @@ export class CanvasStore {
    * revision (an agent rendering several screens proposes them together) and
    * replaces one the canvas has moved past.
    */
-  async apply(projectId: string, input: unknown, author: Author, title?: string): Promise<ApplyOutcome> {
+  async apply(projectId: string, input: unknown, author: Author, title?: string, draft = false): Promise<ApplyOutcome> {
     const ops = CanvasOps.parse(input);
     return this.serial(projectId, async () => {
       const doc = await this.read(projectId);
       const summary = title?.trim() || describeOps(doc, ops);
-      if (author === "agent" && !agentAppliesDirectly(doc, ops)) {
-        const earlier = doc.pending?.baseRevision === doc.revision ? doc.pending : null;
+      if (draft || (author === "agent" && !agentAppliesDirectly(doc, ops))) {
+        if (doc.pending && (doc.pending.author ?? "agent") !== author && doc.pending.baseRevision === doc.revision) {
+          throw new CanvasError(draft ? "The agent has a change waiting. Apply or dismiss it before drafting edits." : "Your draft is waiting. Commit or discard it before the agent edits.");
+        }
+        const earlier = doc.pending?.baseRevision === doc.revision && (doc.pending.author ?? "agent") === author ? doc.pending : null;
         const combined = earlier ? [...earlier.ops, ...ops] : ops;
         applyOps(doc, combined, author); // refuse a batch that would not apply now
         const pending = earlier
           ? { ...earlier, summary: `${earlier.summary}; ${summary}`.slice(0, 500), ops: combined }
-          : { id: `change_${doc.revision}_${Date.now().toString(36)}`, summary, ops, baseRevision: doc.revision, createdAt: this.now() };
+          : { id: `change_${doc.revision}_${Date.now().toString(36)}`, summary, ops, baseRevision: doc.revision, createdAt: this.now(), author };
         const next = { ...doc, pending, updatedAt: this.now() };
         await this.storage.put(DOCS, projectId, next);
         this.changed(projectId);
@@ -155,8 +158,9 @@ export class CanvasStore {
         return next;
       }
       if (pending.baseRevision !== doc.revision) throw new StaleChangeError(STALE_MESSAGE);
-      const applied = applyOps(doc, pending.ops, "agent");
-      return this.commit(doc, { ...applied, pending: null }, `${pending.summary} · accepted`, "agent");
+      const by = pending.author ?? "agent";
+      const applied = applyOps(doc, pending.ops, by);
+      return this.commit(doc, { ...applied, pending: null }, `${pending.summary} · ${by === "user" ? "committed" : "accepted"}`, by);
     });
   }
 

@@ -8,7 +8,7 @@ import { StaleChangeError, type CanvasStore } from "./store";
 
 type Params = { projectId: string };
 
-const OpsBody = z.object({ ops: z.unknown(), title: z.string().max(200).optional() });
+const OpsBody = z.object({ ops: z.unknown(), title: z.string().max(200).optional(), draft: z.boolean().optional() });
 const RestoreBody = z.object({ revision: z.number().int().min(0), title: z.string().max(200).optional() });
 
 /** Rooms as the app shows them: each with its stamp ("App", or the direction's letter). */
@@ -76,7 +76,7 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
     respond(reply, async () => {
       await project(req.params.projectId);
       const body = OpsBody.parse(req.body ?? {});
-      const outcome = await store().apply(req.params.projectId, body.ops, "user", body.title);
+      const outcome = await store().apply(req.params.projectId, body.ops, "user", body.title, body.draft);
       return { ok: true, canvas: outcome.canvas };
     }),
   );

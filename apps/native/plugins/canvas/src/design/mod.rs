@@ -616,6 +616,11 @@ pub fn update(frame: &str, node: &str, key: &str, value: Value) -> Value {
     json!({ "op": "node.update", "frame": frame, "node": node, "set": { key: value } })
 }
 
+/// Several properties of one element in one operation.
+pub fn update_many(frame: &str, node: &str, set: Value) -> Value {
+    json!({ "op": "node.update", "frame": frame, "node": node, "set": set })
+}
+
 pub fn add(frame: &str, parent: &str, node: Value, index: Option<usize>) -> Value {
     let mut op = json!({ "op": "node.add", "frame": frame, "parent": parent, "node": node });
     if let Some(index) = index {

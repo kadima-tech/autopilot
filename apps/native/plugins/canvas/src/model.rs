@@ -146,6 +146,16 @@ pub struct Pending {
     #[serde(deserialize_with = "de::string")]
     pub summary: String,
     pub base_revision: u64,
+    /// `user` for a draft of direct edits; the agent's otherwise.
+    #[serde(deserialize_with = "de::string")]
+    pub author: String,
+}
+
+impl Pending {
+    /// The user's own direct edits, kept apart until committed or discarded.
+    pub fn is_draft(&self) -> bool {
+        self.author == "user"
+    }
 }
 
 /// The rooms and frames of the canvas, a pending change's preview or an old version.
@@ -566,12 +576,49 @@ pub fn combine(frames: &[String], title: &str) -> Value {
     json!({ "op": "rooms.combine", "title": title, "frames": frames })
 }
 
-/// `POST /api/canvas/:projectId/ops`.
-pub fn ops_body(ops: Vec<Value>, title: Option<&str>) -> Value {
-    match title {
-        Some(title) => json!({ "ops": ops, "title": title }),
-        None => json!({ "ops": ops }),
+/// `POST /api/canvas/:projectId/ops`; a `draft` is kept as the user's draft
+/// proposal instead of becoming a version.
+pub fn ops_body(ops: Vec<Value>, title: Option<&str>, draft: bool) -> Value {
+    let mut body = json!({ "ops": ops });
+    if let Some(title) = title {
+        body["title"] = json!(title);
     }
+    if draft {
+        body["draft"] = json!(true);
+    }
+    body
+}
+
+/// Whether a batch edits the elements of a design frame, which the user
+/// collects in a draft rather than committing one edit at a time.
+pub fn edits_elements(ops: &[Value]) -> bool {
+    ops.iter().any(|op| {
+        op["op"]
+            .as_str()
+            .is_some_and(|name| name.starts_with("node."))
+    })
+}
+
+/// The title of the task a committed draft creates.
+pub fn draft_task_title(summary: &str) -> String {
+    let title: String = format!("Update designed screens: {summary}")
+        .chars()
+        .take(120)
+        .collect();
+    title
+}
+
+/// `task.create` for a committed draft: the edits, so the workstream builds
+/// what the user changed on the canvas.
+pub fn draft_task(project_id: &str, summary: &str) -> Value {
+    json!({
+        "projectId": project_id,
+        "title": draft_task_title(summary),
+        "objective": format!(
+            "The designed screens on the project's canvas were edited directly and the draft was committed.\n\nChanges: {summary}.\n\nRead the canvas for the committed screens and bring the app in line with them."
+        ),
+        "risk": "low",
+    })
 }
 
 /* Wording ------------------------------------------------------------------ */
@@ -587,6 +634,7 @@ pub const NO_PROJECT: &str = "Choose a project to open its canvas.";
 pub const SELECT_HINT: &str = "Select a frame or add one to start.";
 pub const ELEMENT_HINT: &str = "Click an element on the canvas or in the layers to edit it.";
 pub const STALE: &str = "The canvas changed. Refresh the proposal before applying.";
+pub const DRAFT_HINT: &str = "Commit creates a task for a workstream; Discard drops these edits.";
 pub const NO_LINK: &str = "This action has no linked screen.";
 pub const COMBINE_HINT: &str =
     "Shift-click frames in any rooms to combine them into a new direction.";
@@ -780,9 +828,26 @@ mod tests {
         );
         assert_eq!(set_style("f", true)["style"], "local");
         assert_eq!(
-            ops_body(vec![remove_frame("f")], Some("Removed")),
+            ops_body(vec![remove_frame("f")], Some("Removed"), false),
             json!({ "ops": [{ "op": "frame.remove", "frame": "f" }], "title": "Removed" })
         );
         assert_eq!(combine(&["a".into()], "Mix")["frames"], json!(["a"]));
+    }
+
+    #[test]
+    fn element_edits_are_drafted_and_a_committed_draft_becomes_a_task() {
+        let node_edit = vec![json!({ "op": "node.remove", "frame": "f", "node": "n" })];
+        assert!(edits_elements(&node_edit));
+        assert!(!edits_elements(&[move_to("f", 1., 2.)]));
+        assert_eq!(ops_body(node_edit, None, true)["draft"], json!(true));
+        assert!(ops_body(vec![], None, false).get("draft").is_none());
+
+        let task = draft_task("p1", "Removed Text from Home");
+        assert_eq!(task["projectId"], "p1");
+        assert_eq!(task["title"], "Update designed screens: Removed Text from Home");
+        assert!(task["objective"].as_str().unwrap().contains("Removed Text from Home"));
+        assert!(draft_task_title(&"x".repeat(500)).chars().count() == 120);
+        let pending: Pending = serde_json::from_value(json!({ "author": "user" })).unwrap();
+        assert!(pending.is_draft() && !Pending::default().is_draft());
     }
 }

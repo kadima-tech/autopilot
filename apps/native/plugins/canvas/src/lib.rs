@@ -14,6 +14,7 @@ mod artboard;
 mod board;
 mod chrome;
 mod design;
+mod draft;
 mod elements;
 mod inspector;
 mod model;
@@ -74,6 +75,13 @@ enum Drag {
         id: String,
         from: (f64, f64),
         origin: (f64, f64),
+        moved: bool,
+    },
+    /// An element of the selected design frame, carried to a new place.
+    Node {
+        frame: String,
+        node: String,
+        from: (f64, f64),
         moved: bool,
     },
 }
@@ -369,6 +377,16 @@ impl CanvasScreen {
             self.layouts.borrow_mut().clear();
         }
         self.page = Some(page);
+        // A draft is shown as if applied: its preview stands in for the canvas.
+        if let Some(page) = self.page.as_mut() {
+            if page.canvas.pending.as_ref().is_some_and(model::Pending::is_draft) {
+                if let Some(preview) = page.preview.take() {
+                    let pending = page.canvas.pending.take();
+                    page.canvas = preview;
+                    page.canvas.pending = pending;
+                }
+            }
+        }
         if let (Some((id, x, y)), Some(page)) = (dragged, self.page.as_mut()) {
             if let Some(frame) = page.canvas.frames.iter_mut().find(|frame| frame.id == id) {
                 (frame.x, frame.y) = (x, y);
@@ -490,12 +508,18 @@ impl CanvasScreen {
             return;
         };
         let before = self.canvas().map_or(0, |canvas| canvas.revision);
-        let body = model::ops_body(ops, title.as_deref());
+        // Element edits join the user's draft, and so does everything after
+        // them until it is committed or discarded.
+        let draft = self.draft().is_some() || model::edits_elements(&ops);
+        let body = model::ops_body(ops, title.as_deref(), draft);
         self.write(
             move |client| {
                 client.send_json("POST", &format!("/api/canvas/{}/ops", path(&project)), body)
             },
             move |this, canvas, _| {
+                if draft {
+                    return;
+                }
                 this.undo.push(Step {
                     before,
                     after: canvas.revision,
@@ -525,7 +549,9 @@ impl CanvasScreen {
                 Ok(Ok(canvas)) => {
                     this.error = None;
                     done(this, &canvas, cx);
-                    if let Some(page) = this.page.as_mut() {
+                    let drafting = canvas.pending.as_ref().is_some_and(model::Pending::is_draft);
+                    // A draft's canvas is the preview the next read brings.
+                    if let Some(page) = this.page.as_mut().filter(|_| !drafting) {
                         let stamps: HashMap<String, String> = page
                             .canvas
                             .rooms
@@ -578,6 +604,9 @@ impl CanvasScreen {
     }
 
     fn undo(&mut self, cx: &mut Context<Self>) {
+        if self.draft().is_some() {
+            return;
+        }
         let Some(step) = self.undo.pop() else {
             return;
         };
@@ -586,6 +615,9 @@ impl CanvasScreen {
     }
 
     fn redo(&mut self, cx: &mut Context<Self>) {
+        if self.draft().is_some() {
+            return;
+        }
         let Some(step) = self.redo.pop() else {
             return;
         };
