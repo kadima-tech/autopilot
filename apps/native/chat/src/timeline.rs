@@ -145,12 +145,6 @@ pub fn render(
         )
     });
     div()
-        .on_children_prepainted(|frames, _, _| {
-            eprintln!("[rows] {}", frames.len());
-            for frame in frames {
-                eprintln!("[row] {:?}", frame);
-            }
-        })
         .id("chat-timeline")
         .flex_1()
         .w_full()

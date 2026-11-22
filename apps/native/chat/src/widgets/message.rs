@@ -81,22 +81,18 @@ impl ChatWidget for Prompt {
                 .child(delivery.line(&entry.created_at))
         });
         let panel = div()
-            .flex_none()
             .w_full()
             .min_w_0()
             .px(px(12.))
             .py(px(8.))
             .rounded(theme().radius())
-            .bg(gpui::rgb(0xff0000))
+            .bg(color(base.panel_2))
             .border_1()
             .border_color(color(base.line))
             .flex()
             .flex_col()
             .gap(px(6.))
             .line_height(px(19.))
-            .on_children_prepainted(|frames, _, _| {
-                eprintln!("[prompt-blocks] {:?}", frames);
-            })
             .children(blocks)
             .children(row)
             .children(delivery);
@@ -108,14 +104,18 @@ impl ChatWidget for Prompt {
 fn labelled(entry: &ChatEntry, ctx: &WidgetCx) -> gpui::Div {
     let label = ctx.labels.label(entry).filter(|_| !ctx.nested);
     div()
+        .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
+        // A message column is as tall as its message. The default `stretch`
+        // lets a long prompt's panel take the transcript's content height,
+        // painting its background behind every later message; start-aligning
+        // the column keeps the panel at its own content and the panel's
+        // `w_full` keeps it the full width.
+        .items_start()
         .gap(px(6.))
         .children(label.map(role_label))
-        .on_children_prepainted(|frames, _, _| {
-            eprintln!("[labelled] {:?}", frames);
-        })
 }
 
 /// The agent's prose, as Markdown.
@@ -382,6 +382,165 @@ mod tests {
                 "board",
                 "ws:ws_1",
             ]
+        );
+    }
+
+    /// One render context for the message tests: the built-in registry, no
+    /// links, no writes and the default role labels.
+    struct Fixture {
+        registry: WidgetRegistry,
+        links: autopilot_ui::markdown::LinkHandler,
+        write: WriteState,
+        open_decisions: HashSet<String>,
+        expanded: HashSet<String>,
+        actions: ChatActions,
+        clocks: HashMap<String, gpui::Entity<crate::clock::ActivityClock>>,
+        labels: RoleLabels,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            Self {
+                registry: WidgetRegistry::new(Fallback),
+                links: autopilot_ui::markdown::LinkHandler::new(|_, _| {}),
+                write: WriteState::default(),
+                open_decisions: HashSet::new(),
+                expanded: HashSet::new(),
+                actions: ChatActions {
+                    decide: Rc::new(|_, _, _, _| {}),
+                    toggle: Rc::new(|_, _, _| {}),
+                    answer: Rc::new(|_, _, _| {}),
+                    open_images: Rc::new(|_, _, _, _| {}),
+                    begin_config: Rc::new(|_, _, _| {}),
+                },
+                clocks: HashMap::new(),
+                labels: RoleLabels::default(),
+            }
+        }
+
+        fn ctx(&self) -> WidgetCx<'_> {
+            WidgetCx {
+                registry: &self.registry,
+                links: &self.links,
+                write: &self.write,
+                open_decisions: &self.open_decisions,
+                expanded: &self.expanded,
+                actions: &self.actions,
+                nested: false,
+                pinned: false,
+                clocks: &self.clocks,
+                labels: &self.labels,
+                selection: None,
+            }
+        }
+    }
+
+    /// The message column must start-align the panel. With the default
+    /// stretch alignment a long prompt's panel takes the transcript's content
+    /// height and paints its gray behind every later message. The reproducer
+    /// is the long Markdown prompt in `examples/transcript.rs`.
+    #[test]
+    fn a_message_column_start_aligns_its_panel() {
+        let fixture = Fixture::new();
+        let entry = ChatEntry {
+            key: "u1".into(),
+            role: ChatRole::User,
+            kind: ChatEntryKind::Text,
+            text: Some("A long request.\n\n```\ncode\n```".into()),
+            ..Default::default()
+        };
+        let mut column = labelled(&entry, &fixture.ctx());
+        assert_eq!(
+            column.style().align_items,
+            Some(gpui::AlignItems::FlexStart),
+            "a message column must not stretch its panel"
+        );
+    }
+
+    /// A user message followed by agent Markdown and fenced code: the prompt
+    /// panel stays inside its message and the answer starts below it.
+    #[gpui::test]
+    fn a_prompt_panel_stays_on_its_own_message(cx: &mut TestAppContext) {
+        struct PanelProbe {
+            fixture: Fixture,
+            frames: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+        }
+
+        impl Render for PanelProbe {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let ctx = self.fixture.ctx();
+                let prompt = ChatEntry {
+                    key: "u1".into(),
+                    role: ChatRole::User,
+                    kind: ChatEntryKind::Text,
+                    text: Some(
+                        concat!(
+                            "Make ongoing work clear.\n\n",
+                            "### Original objective\n\n",
+                            "Deliver [the pull request](https://example.com/pr/436) from the ",
+                            "transcript: every reference works and Markdown stays inside its own ",
+                            "message.\n\n",
+                            "### What the agent reported\n\n",
+                            "- The previous run left the branch `agent/gh-436` targeting main.\n",
+                            "- The fenced code in this request belongs to the user.\n\n",
+                            "```\ncode that belongs to the user\n```",
+                        )
+                        .into(),
+                    ),
+                    ..Default::default()
+                };
+                let answer = ChatEntry {
+                    key: "a1".into(),
+                    role: ChatRole::Agent,
+                    kind: ChatEntryKind::Text,
+                    text: Some(
+                        concat!(
+                            "I'll start with discovery: reading the guide and the chat code.\n\n",
+                            "### Findings\n\n",
+                            "1. The transcript is one row per entry.\n",
+                            "2. Each message owns its background.\n\n",
+                            "```rust\nfn main() {\n",
+                            "    println!(\"the code stays in the answer\");\n}\n```\n\n",
+                            "Next I'll write the regression test.",
+                        )
+                        .into(),
+                    ),
+                    ..Default::default()
+                };
+                let frames = self.frames.clone();
+                div()
+                    .w(px(800.))
+                    .flex()
+                    .flex_col()
+                    .child(Prompt.render(&prompt, &ctx, window, cx))
+                    .child(Answer.render(&answer, &ctx, window, cx))
+                    .on_children_prepainted(move |bounds, _, _| {
+                        *frames.borrow_mut() = bounds.to_vec();
+                    })
+            }
+        }
+
+        cx.update(autopilot_ui::init);
+        let frames = Rc::new(RefCell::new(Vec::new()));
+        let (_, cx) = cx.add_window_view(|_, _| PanelProbe {
+            fixture: Fixture::new(),
+            frames: frames.clone(),
+        });
+        cx.run_until_parked();
+        let frames = frames.borrow();
+        let [prompt, answer] = frames.as_slice() else {
+            panic!("expected the prompt and the answer, got {frames:?}");
+        };
+        assert!(
+            prompt.size.height < px(400.),
+            "the prompt panel took more than its message: {} high",
+            prompt.size.height
+        );
+        assert!(
+            answer.origin.y >= prompt.origin.y + prompt.size.height,
+            "the answer starts inside the prompt panel: prompt ends at {}, answer starts at {}",
+            prompt.origin.y + prompt.size.height,
+            answer.origin.y
         );
     }
 
