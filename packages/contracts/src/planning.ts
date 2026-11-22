@@ -86,6 +86,12 @@ function validateDesignDecision(
 export const RepositoryVisibilitySchema = z.enum(["private", "public"]);
 export type RepositoryVisibility = z.infer<typeof RepositoryVisibilitySchema>;
 
+/**
+ * The workstream a PM workstream action names. `workstreamTitle` is filled by
+ * the control plane when the action is proposed, so the approval card names it.
+ */
+const WorkstreamTarget = { workstreamId: z.string().min(1), workstreamTitle: z.string().max(300).optional() };
+
 const PlanningActionBase = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("create_task"), title: z.string().trim().min(1).max(300), objective: z.string().max(30000).default(""), status: z.enum(["backlog", "planned"]).default("backlog"), designDecision: DesignDecisionSchema.optional(), designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional() }),
   z.object({ kind: z.literal("update_task"), taskId: z.string().min(1), title: z.string().trim().min(1).max(300).optional(), objective: z.string().max(30000).optional(), status: z.enum(["backlog", "planned", "in_progress", "in_review", "done", "cancelled"]).optional(), designDecision: DesignDecisionSchema.optional(), designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional() }),
@@ -116,14 +122,35 @@ const PlanningActionBase = z.discriminatedUnion("kind", [
    * Archiving is reversible and keeps the branch. `workstreamTitle` is filled
    * by the control plane when the action is proposed, so the card names it.
    */
-  z.object({ kind: z.literal("archive_workstream"), workstreamId: z.string().min(1), workstreamTitle: z.string().max(300).optional() }),
+  z.object({ kind: z.literal("archive_workstream"), ...WorkstreamTarget }),
+  /** Restore an archived workstream, as the archive list's Unarchive does. */
+  z.object({ kind: z.literal("unarchive_workstream"), ...WorkstreamTarget }),
+  /** Stop the workstream's run in progress, as its Cancel does. The branch and the work so far stay. */
+  z.object({ kind: z.literal("stop_workstream"), ...WorkstreamTarget }),
+  /** Retry or resume the workstream's failed, cancelled, stalled or paused run, as its Retry does. */
+  z.object({ kind: z.literal("retry_workstream"), ...WorkstreamTarget }),
+  /**
+   * Continue in a new workstream seeded with this one's transcript, as its
+   * "Continue in new workstream" does; the source is archived. The harness,
+   * model or account may change, often the point of starting over; omitted
+   * keeps the last run's.
+   */
+  z.object({
+    kind: z.literal("fork_workstream"),
+    ...WorkstreamTarget,
+    adapter: z.string().trim().min(1).max(80).optional(),
+    model: z.string().trim().min(1).max(160).optional(),
+    profileId: z.string().trim().min(1).max(120).optional(),
+  }),
+  /** Start a follow-up run that brings the latest base in and resolves the change request's conflicts. */
+  z.object({ kind: z.literal("fix_workstream_conflicts"), ...WorkstreamTarget }),
   /**
    * Reply in one of the project's workstreams: answer the worker's question or
    * send it a follow-up. It is delivered like a message typed in that
    * workstream (queued behind a running turn). It never resolves a tool
    * approval; those stay with the user.
    */
-  z.object({ kind: z.literal("message_workstream"), workstreamId: z.string().min(1), workstreamTitle: z.string().max(300).optional(), text: z.string().trim().min(1).max(30000) }),
+  z.object({ kind: z.literal("message_workstream"), ...WorkstreamTarget, text: z.string().trim().min(1).max(30000) }),
   /**
    * Resolve an open discovery on one of the project's tickets: split it into
    * the packages (as suggested or adjusted), or accept the risk and continue.

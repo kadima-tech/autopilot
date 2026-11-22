@@ -134,10 +134,35 @@ function refineRequestKey(action: PlanningActionInput): string {
 }
 
 /** The editable parts of a draft; the source note and intent never change. */
-type WorkstreamAction = Extract<PlanningActionInput, { kind: "archive_workstream" | "message_workstream" }>;
+/**
+ * The PM's workstream controls: each is the command behind one of the
+ * workstream header's manual controls, aimed at one of the project's
+ * workstreams. Merge and mark-ready are not here: PR checkpoints stay human.
+ */
+const WORKSTREAM_ACTIONS = {
+  archive_workstream: { startsWorker: false },
+  unarchive_workstream: { startsWorker: false },
+  stop_workstream: { startsWorker: false },
+  retry_workstream: { startsWorker: true },
+  fork_workstream: { startsWorker: true },
+  fix_workstream_conflicts: { startsWorker: true },
+  message_workstream: { startsWorker: false },
+} as const satisfies Partial<Record<PlanningActionInput["kind"], { startsWorker: boolean }>>;
+type WorkstreamAction = Extract<PlanningActionInput, { kind: keyof typeof WORKSTREAM_ACTIONS }>;
 /** Actions that manage one of the project's workstreams rather than the board. */
-const isWorkstreamAction = (action: PlanningActionInput): action is WorkstreamAction =>
-  action.kind === "archive_workstream" || action.kind === "message_workstream";
+const isWorkstreamAction = (action: PlanningActionInput): action is WorkstreamAction => action.kind in WORKSTREAM_ACTIONS;
+/**
+ * A workstream action that starts a worker run (retry, continue in a new
+ * workstream, fix conflicts) follows the worker-start rules: only delegate
+ * autonomy applies it without approval, and the worker cap applies.
+ */
+const startsWorker = (action: PlanningActionInput) => isWorkstreamAction(action) && WORKSTREAM_ACTIONS[action.kind].startsWorker;
+/** Run statuses that hold a workstream's checkout: archiving, retrying or continuing waits for them. */
+const LIVE_RUN_STATUSES = `('queued','leased','running','recovering')`;
+/** What a stop can cancel: a live run, or one still waiting for its start approval. */
+const STOPPABLE_RUN_STATUSES = `('queued','leased','running','recovering','pending_approval')`;
+/** A latest run in one of these can be retried or resumed. */
+const RETRYABLE_RUN_STATUSES = new Set(["failed", "cancelled", "stalled", "paused"]);
 /** Repository actions act on a forge account, so they always wait for the user, whatever the project's autonomy. */
 const isRepositoryAction=(kind:string)=>kind==="add_repository"||kind==="create_repository";
 const refineDraft = RefineNoteProposalSchema.omit({ noteId: true, intent: true, targetTaskId: true });
@@ -891,6 +916,8 @@ export class PlanningService {
     await this.reconcileDelegations(projectId);
     const tasks = await listProjectTaskViews(this.db,[projectId]);
     const workstreams = (await listWorkstreamViews(this.db)).filter(w=>w.projectId===projectId&&!w.archived);
+    // The most recently archived few, so the PM can restore one (unarchive_workstream).
+    const archivedWorkstreams = await this.db.rows<Row>(`select id,title,project_task_id from workstreams where project_id=$1 and archived order by updated_at desc limit 20`,[projectId]);
     const settings = await this.settings(projectId);
     // The shipped catalog plus each account's shipped usage state. The PM can
     // name a task's harness/account/model from this list and can see which are
@@ -934,7 +961,7 @@ export class PlanningService {
     const recentPlanning = await this.db.rows<Row>(`select e.type,e.payload from events e join planning_conversations c on c.id=e.chat_id where e.chat_surface in ('planning','breakout') and c.project_id=$1 and e.type in ('user.message','action.result',$2) order by e.seq desc limit 30`,[projectId,PM_REPORT_EVENT]);
     const pendingActions = await this.db.rows<Row>(`select a.id,a.action,a.reason,a.created_at from planning_actions a join planning_conversations c on c.id=a.conversation_id where c.project_id=$1 and a.status='pending' order by a.created_at desc limit 20`,[projectId]);
     const memoryCandidates = this.memory ? await this.memory.listCandidates(projectId, "pending", 10) : [];
-    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:(event.type===PM_REPORT_EVENT&&typeof event.payload?.text==="string"?event.payload.text:JSON.stringify(event.payload)).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,counts:{tasks:countBy(tasks,"status"),workstreams:countBy(workstreams,"status"),notes:countBy(notes,"status")},tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,discovery:task.discovery,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions,latestRun:w.latestRun?{status:w.latestRun.status,summary:w.latestRun.summary?.slice(0,WORKSTREAM_REPLY_EXCERPT)??null,error:w.latestRun.error?.slice(0,1000)??null}:null})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
+    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:(event.type===PM_REPORT_EVENT&&typeof event.payload?.text==="string"?event.payload.text:JSON.stringify(event.payload)).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,counts:{tasks:countBy(tasks,"status"),workstreams:countBy(workstreams,"status"),notes:countBy(notes,"status")},tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,discovery:task.discovery,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions,latestRun:w.latestRun?{status:w.latestRun.status,adapter:w.latestRun.adapter,model:w.latestRun.model,summary:w.latestRun.summary?.slice(0,WORKSTREAM_REPLY_EXCERPT)??null,error:w.latestRun.error?.slice(0,1000)??null}:null})),archivedWorkstreams:archivedWorkstreams.map(w=>({id:w.id,projectTaskId:w.project_task_id??null,title:w.title})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
   }
   /**
    * A PM/breakout turn's bounded memory selection. The query is the latest
@@ -1269,7 +1296,7 @@ export class PlanningService {
     if(input.action.kind==="add_repository") input.action=await this.resolveRepositoryProposal(String(t.project_id),input.action);
     if(input.action.kind==="create_repository") this.requireRepositoryForge(input.action.forge);
     if(isWorkstreamAction(input.action)) {
-      const ws=await this.workstreamActionTarget(input.action,String(t.project_id));
+      const {ws}=await this.workstreamActionTarget(input.action,String(t.project_id));
       input.action.workstreamId=String(ws.id);
       input.action.workstreamTitle=String(ws.title??ws.id).slice(0,300);
     }
@@ -1296,7 +1323,7 @@ export class PlanningService {
     const settings=await this.settings(t.project_id);
     // A breakout proposal always waits for explicit human approval, even when
     // the project's PM autonomy would auto-apply a create_task.
-    const automatic=c.kind!=="breakout" && !isRepository && (settings.autonomy==="delegate" || settings.autonomy==="board");
+    const automatic=c.kind!=="breakout" && !isRepository && (settings.autonomy==="delegate" || (settings.autonomy==="board" && !startsWorker(input.action)));
     const outcome=automatic?await this.applyAction(actionId):null;
     if(!automatic) await this.event(c,t.id,"panel.focus",{panel:"decision",actionId,reason:input.reason});
     this.changed(t.project_id,c.id);
@@ -2328,12 +2355,23 @@ export class PlanningService {
         const full=await this.commands.capacityRefusal();
         if(full)throw new Error(full);
       }
-      // The workstream may have been archived or started a run since the proposal.
-      if(isWorkstreamAction(action)) await this.workstreamActionTarget(action,String(a.project_id));
+      // The workstream may have been archived or started a run since the
+      // proposal, so the target (and the run a stop or retry acts on) is
+      // resolved again now.
+      const target=isWorkstreamAction(action)?await this.workstreamActionTarget(action,String(a.project_id)):null;
+      if(startsWorker(action)) {
+        const full=await this.commands.capacityRefusal();
+        if(full)throw new Error(full);
+      }
       const claimed=await this.db.one(`update planning_actions set status='applying' where id=$1 and status='pending' returning id`,[id]);
       if(!claimed)throw new Error("Action was already processed");
       let command:any;
       if(action.kind==="archive_workstream") command={type:"workstream.archive",payload:{workstreamId:action.workstreamId}};
+      else if(action.kind==="unarchive_workstream") command={type:"workstream.unarchive",payload:{workstreamId:action.workstreamId}};
+      else if(action.kind==="stop_workstream") command={type:"run.cancel",payload:{runId:target!.runId}};
+      else if(action.kind==="retry_workstream") command={type:"task.retry",payload:{runId:target!.runId}};
+      else if(action.kind==="fork_workstream") command={type:"workstream.forkTranscript",payload:{workstreamId:action.workstreamId,archiveSource:true,...(action.adapter?{adapter:action.adapter,profileId:action.profileId??""}:{}),...(action.model?{model:action.model}:{})}};
+      else if(action.kind==="fix_workstream_conflicts") command={type:"workstream.fixConflicts",payload:{workstreamId:action.workstreamId}};
       else if(action.kind==="message_workstream") command={type:"workstream.message",payload:{workstreamId:action.workstreamId,text:action.text}};
       else if(action.kind==="decide_discovery") command={type:"projectTask.decideDiscovery",payload:{taskId:action.taskId,decision:action.decision,packages:action.packages}};
       else if(action.kind==="create_task") {
@@ -2416,19 +2454,41 @@ export class PlanningService {
     } finally {this.actionBusy.delete(id);}
   }
   /**
-   * The workstream a PM workstream action names, refused unless it belongs to
-   * the conversation's project and is not archived. Archiving also waits for
-   * a live run to end: the PM preserves running work, and an archive would
-   * leave the run going without its checkout being released.
+   * The workstream a PM workstream action names, and the run a stop or retry
+   * acts on. Refused unless it belongs to the conversation's project and is in
+   * a state the matching manual control is offered in: only an archived one
+   * can be unarchived and every other action needs it unarchived; archiving,
+   * retrying and continuing wait for a live run to end (the PM preserves
+   * running work, and an archive would leave the run going without its
+   * checkout being released); a stop needs a run to stop and a retry a latest
+   * run that failed, was cancelled, stalled or paused.
    */
-  private async workstreamActionTarget(action:WorkstreamAction,projectId:string):Promise<Row> {
+  private async workstreamActionTarget(action:WorkstreamAction,projectId:string):Promise<{ws:Row;runId:string}> {
     const ws=await this.db.one<Row>(`select id,title,archived from workstreams where id=$1 and project_id=$2`,[action.workstreamId,projectId]);
     if(!ws) throw new Error("Workstream does not belong to this project");
-    if(ws.archived) throw new Error("This workstream is already archived.");
-    if(action.kind==="archive_workstream" && await this.db.one(`select 1 as ok from runs where workstream_id=$1 and status in ('queued','leased','running','recovering') limit 1`,[ws.id])) {
-      throw new Error("This workstream has a run in progress. Let it finish or ask the user to stop it before archiving.");
+    if(action.kind==="unarchive_workstream") {
+      if(!ws.archived) throw new Error("This workstream is not archived.");
+      return {ws,runId:""};
     }
-    return ws;
+    if(ws.archived) throw new Error("This workstream is already archived.");
+    if(action.kind==="stop_workstream") {
+      const run=await this.db.one<Row>(`select id from runs where workstream_id=$1 and status in ${STOPPABLE_RUN_STATUSES} order by created_at desc limit 1`,[ws.id]);
+      if(!run) throw new Error("This workstream has no run in progress to stop.");
+      return {ws,runId:String(run.id)};
+    }
+    if(action.kind!=="message_workstream" && await this.db.one(`select 1 as ok from runs where workstream_id=$1 and status in ${LIVE_RUN_STATUSES} limit 1`,[ws.id])) {
+      throw new Error("This workstream has a run in progress. Let it finish or stop it first.");
+    }
+    if(action.kind==="retry_workstream") {
+      const run=await this.db.one<Row>(`select id,status from runs where workstream_id=$1 order by created_at desc limit 1`,[ws.id]);
+      if(!run || !RETRYABLE_RUN_STATUSES.has(String(run.status))) {
+        throw new Error(run
+          ? `The workstream's latest run is ${String(run.status).replace(/_/g," ")}, so there is nothing to retry. Send it a message to continue instead.`
+          : "This workstream has no run to retry.");
+      }
+      return {ws,runId:String(run.id)};
+    }
+    return {ws,runId:""};
   }
   private requireRepositoryForge(forge:string) {
     const catalog=getProvider(forge)?.repositories;

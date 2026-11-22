@@ -857,6 +857,11 @@ pub fn apply_label(action: &Value) -> &'static str {
     match text_at(input, "kind").as_str() {
         "delegate" => "Approve worker start",
         "archive_workstream" => "Archive workstream",
+        "unarchive_workstream" => "Unarchive workstream",
+        "stop_workstream" => "Stop run",
+        "retry_workstream" => "Retry run",
+        "fork_workstream" => "Continue in new workstream",
+        "fix_workstream_conflicts" => "Fix conflicts",
         "message_workstream" => "Send reply",
         "decide_discovery" if text_at(input, "decision") == "split" => "Split ticket",
         "decide_discovery" => "Accept risk & continue",
@@ -876,6 +881,11 @@ fn action_label(input: &Value, target: &str) -> String {
         "update_task" => format!("Update task: {target}"),
         "delegate" => format!("Start worker for {target}"),
         "archive_workstream" => format!("Archive workstream: {target}"),
+        "unarchive_workstream" => format!("Unarchive workstream: {target}"),
+        "stop_workstream" => format!("Stop the run in workstream: {target}"),
+        "retry_workstream" => format!("Retry the run in workstream: {target}"),
+        "fork_workstream" => format!("Continue in a new workstream: {target}"),
+        "fix_workstream_conflicts" => format!("Fix conflicts in workstream: {target}"),
         "message_workstream" => format!("Reply in workstream: {target}"),
         "decide_discovery" if text_at(input, "decision") == "split" => {
             format!("Split ticket: {target}")
@@ -1406,6 +1416,27 @@ mod tests {
         let tasks = [("t1".to_owned(), "First task".to_owned())];
         assert_eq!(action_target(&task, &tasks, "task"), "First task");
         assert_eq!(action_target(&json!({}), &tasks, "task"), "task");
+    }
+
+    #[test]
+    fn worker_controls_say_what_they_do_to_the_workstream() {
+        let cases = [
+            ("stop_workstream", "Stop run", "Stop the run in workstream: Export"),
+            ("retry_workstream", "Retry run", "Retry the run in workstream: Export"),
+            ("fork_workstream", "Continue in new workstream", "Continue in a new workstream: Export"),
+            ("fix_workstream_conflicts", "Fix conflicts", "Fix conflicts in workstream: Export"),
+            ("unarchive_workstream", "Unarchive workstream", "Unarchive workstream: Export"),
+        ];
+        for (kind, button, outcome) in cases {
+            let action = json!({ "action": { "kind": kind, "workstreamId": "ws_1", "workstreamTitle": "Export" } });
+            assert_eq!(apply_label(&action), button, "{kind}");
+            assert_eq!(action_title(&action), "Export", "{kind}");
+            assert_eq!(
+                outcome_title("action.result", &json!({ "ok": true, "action": action["action"] })),
+                format!("Applied · {outcome}"),
+                "{kind}"
+            );
+        }
     }
 
     #[test]
