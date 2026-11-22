@@ -19,6 +19,7 @@
 pub mod api_source;
 pub mod clock;
 pub mod composer;
+pub mod drafts;
 pub mod keymap;
 pub mod pending;
 pub mod registry;

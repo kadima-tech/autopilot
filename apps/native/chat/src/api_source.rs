@@ -673,6 +673,10 @@ impl ChatSource for ApiChatSource {
         &self.view
     }
 
+    fn draft_key(&self) -> Option<ChatRef> {
+        Some(self.chat())
+    }
+
     fn composer(&self) -> &ComposerSpec {
         &self.composer
     }

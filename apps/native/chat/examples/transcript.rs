@@ -9,6 +9,10 @@
 //! `--pm` gives the composer a project manager's bottom row: the harness
 //! picker, the autonomy policy and the tool-approval choice.
 //!
+//! `--returned-draft` writes a draft into the composer, drops that chat as a
+//! host does when the user opens another screen, and shows a new chat on the
+//! same conversation: the composer starts with the kept draft.
+//!
 //! `--state` is one of working, started, queued, waiting, access, completed,
 //! failed, interrupted, recovering, resumed, unavailable, restoring, empty,
 //! loading, error. `access` pins an environment write approval; `github` an
@@ -22,7 +26,7 @@ use autopilot_shared::api::{AccountState, Harness, HarnessModel, HarnessProfile,
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::bug_report::iso_from_millis;
 use autopilot_shared::chat::{
-    turn_status, workstream_composer, ChatActivity, ChatEntry, ChatEntryKind, ChatRole,
+    turn_status, workstream_composer, ChatActivity, ChatEntry, ChatEntryKind, ChatRef, ChatRole,
     ChatTurnState, ChatWidgetData, ComposerSpec, WidgetKind,
 };
 use autopilot_shared::design::ProjectTask;
@@ -124,6 +128,12 @@ impl ChatSource for Fixed {
     fn composer(&self) -> &ComposerSpec {
         &self.composer
     }
+    fn draft_key(&self) -> Option<ChatRef> {
+        Some(ChatRef {
+            id: "ws_fixture".into(),
+            ..Default::default()
+        })
+    }
     fn harness(&self, _: &App) -> Option<HarnessChoice> {
         let harnesses = self.fleet.as_ref()?;
         let (policy, spec) = (HarnessPolicy::default(), PickerSpec::chat());
@@ -158,6 +168,10 @@ impl ChatSource for Fixed {
     }
     fn load_older(&mut self, _: &mut Context<Self>) {}
 }
+
+/// The unsent text `--returned-draft` leaves in the composer.
+const RETURNED_DRAFT: &str = "Before you merge, also check the narrow layout — \
+I was halfway through writing this when I opened the board.";
 
 /// The app's root styling around the chat.
 struct Root(Entity<ChatView<Fixed>>);
@@ -442,6 +456,7 @@ fn main() {
     let mut width = 900.0;
     let mut height = 1180.0;
     let mut top = false;
+    let mut returned_draft = false;
     let capture = harness::fixture_flags(|arg, value| match arg {
         "--state" => state = value().unwrap_or_default(),
         "--collapsed" => collapsed = true,
@@ -450,6 +465,7 @@ fn main() {
         "--width" => width = value().and_then(|v| v.parse().ok()).unwrap_or(width),
         "--height" => height = value().and_then(|v| v.parse().ok()).unwrap_or(height),
         "--top" => top = true,
+        "--returned-draft" => returned_draft = true,
         _ => {}
     });
     Application::new().run(move |cx: &mut App| {
@@ -466,11 +482,26 @@ fn main() {
         let window = cx.open_window(
             harness::window_options(&capture, options),
             |window, cx| {
-                let source = cx.new(|_| Fixed {
-                    view: model(&state),
-                    composer: workstream_composer(),
-                    fleet: pm.then(fleet),
-                });
+                let fixed = |cx: &mut App| {
+                    cx.new(|_| Fixed {
+                        view: model(&state),
+                        composer: workstream_composer(),
+                        fleet: pm.then(fleet),
+                    })
+                };
+                if returned_draft {
+                    let source = fixed(cx);
+                    let earlier = chat_view(
+                        source,
+                        Rc::new(widgets::builtins()),
+                        LinkHandler::new(|_, _| {}),
+                        cx,
+                    );
+                    earlier.update(cx, |chat, cx| {
+                        chat.set_draft(RETURNED_DRAFT.to_owned(), window, cx)
+                    });
+                }
+                let source = fixed(cx);
                 let mut tasks = TaskDirectory::default();
                 tasks.set(&[ProjectTask {
                     id: "ptask_e6b7833df3".into(),

@@ -11,6 +11,7 @@
 
 pub mod activity;
 pub mod config;
+pub mod drafts;
 pub mod labels;
 pub mod pending;
 pub mod status;
@@ -30,6 +31,7 @@ pub use config::{
 pub use pending::{held_line, Delivery, DeliveryMode, PendingAction, PendingMessage};
 pub use autopilot_contracts::chat::latest_thinking_line;
 pub use activity::{activity_failed, group_title, running_calls};
+pub use drafts::Drafts;
 pub use labels::RoleLabels;
 pub use status::{
     transcript_shows_error, turn_status, StatusFacts, StatusKind, StatusLine, TurnPhase, TurnStatus,
@@ -51,7 +53,7 @@ pub enum ChatSurface {
     Unknown,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChatRef {
     pub surface: ChatSurface,
