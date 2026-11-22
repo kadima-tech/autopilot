@@ -11,3 +11,10 @@ export async function startBuiltinPlugins(db: Db): Promise<PluginRuntime> {
   await runtime.reload();
   return runtime;
 }
+
+/** A request a plugin's faked forge or tracker received: where, how, and the JSON it was sent. */
+export interface SentRequest {
+  url: string;
+  method: string;
+  body: unknown;
+}

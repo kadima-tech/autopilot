@@ -48,6 +48,13 @@ export interface MergeChangeRequestInput {
   sha?: string | null;
 }
 
+export interface CloseChangeRequestInput {
+  repo: RepoRef;
+  number: number;
+  /** Posted on the change request before it is closed, so the forge says why. */
+  comment?: string;
+}
+
 export interface MergeChangeRequestResult {
   merged: boolean;
   /**
@@ -201,6 +208,12 @@ export interface RepoProvider {
   markChangeRequestReady(input: { repo: RepoRef; number: number }): Promise<ChangeRequestStatus>;
   /** Merge through the provider. A local fast-forward is not a merge. */
   mergeChangeRequest(input: MergeChangeRequestInput): Promise<MergeChangeRequestResult>;
+  /**
+   * Close a change request without merging it, for work that was abandoned or
+   * superseded. Returns the forge's reading after the close. Optional: a
+   * provider without change requests has nothing to close.
+   */
+  closeChangeRequest?(input: CloseChangeRequestInput): Promise<ChangeRequestStatus>;
   /** What `head` adds to `base`, read from the forge so no clone is needed. Throws when either ref is missing there. */
   compare(remoteUrl: string, base: string, head: string): Promise<BranchComparison>;
   /**

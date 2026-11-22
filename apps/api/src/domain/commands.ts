@@ -86,7 +86,8 @@ import {
   syncConductorWorkspaces,
 } from "./conductor";
 import { approvalGatesRun, continuationRequiresApproval, requiresExecutionApproval } from "./approvals";
-import { resolveChangeRequest, type ChangeRequestSource } from "./change-request";
+import { archivedChangeComment, continuedChangeComment, resolveChangeRequest, type ChangeRequestSource } from "./change-request";
+import { closeSupersededChangeRequest } from "./change-sync";
 import { withDesignReference } from "./design-handoff";
 import { runSuppliedDesign } from "./run-task-snapshot";
 import { createProfile, deleteProfile, importProfile, listProfiles, profilePayload, updateSettings } from "./harness-profiles";
@@ -2999,6 +3000,7 @@ export class CommandService {
     // harness change would silently ask the new harness for something it cannot run.
     const model = requestedModel && adapter && !requestedModel.startsWith(`${adapter}/`) ? undefined : requestedModel;
 
+    const title = `Continue: ${String(ws.title).slice(0, 50)}`;
     const created = await this.createTask(
       {
         projectId: ws.project_id,
@@ -3009,7 +3011,7 @@ export class CommandService {
         // this link detached PR #57/#59 from their cards and left those tickets
         // stranded in In Progress even after the work merged.
         projectTaskId: ws.project_task_id ?? undefined,
-        title: `Continue: ${String(ws.title).slice(0, 50)}`,
+        title,
         objective: transcript,
         risk: "low",
         adapter,
@@ -3023,7 +3025,7 @@ export class CommandService {
     if (!created.ok) return created;
 
     if (archiveSource) {
-      await this.setArchived(workstreamId, true, actorId);
+      await this.setArchived(workstreamId, true, actorId, "archived by user", continuedChangeComment(title));
     }
 
     return {
@@ -3484,12 +3486,18 @@ export class CommandService {
    * archive. The checkouts are only a cache of the branch, so they go: the
    * control plane's (`releaseWorkstream`) and every `git` transport worker's
    * (`workspaces.release`). A restored workstream's next run re-creates them.
+   *
+   * An archived workstream's open change request is superseded work, so it is
+   * closed on the forge with `closeComment` saying why (#516). Restoring the
+   * workstream does not reopen it: the forge's reopen is one click there, and
+   * a change request the user closed by hand must stay closed.
    */
   private async setArchived(
     workstreamId: string,
     archived: boolean,
     actorId: string,
     archiveReason = "archived by user",
+    closeComment?: string,
   ): Promise<CommandResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
@@ -3505,8 +3513,30 @@ export class CommandService {
       ],
       actorId,
     );
+    const closedChange = archived
+      ? await this.closeArchivedChange(ws, closeComment ?? archivedChangeComment(String(ws.title ?? workstreamId)), actorId)
+      : null;
 
-    return { ok: true, result: { workstreamId, archived, branch: ws.branch } };
+    return {
+      ok: true,
+      result: { workstreamId, archived, branch: ws.branch, ...(closedChange ? { closedChange } : {}) },
+    };
+  }
+
+  /**
+   * Best-effort: the archive has already happened, so a forge that cannot be
+   * reached leaves the change request open and is logged, never an error.
+   */
+  private async closeArchivedChange(ws: Row, comment: string, actorId: string): Promise<{ number: number; url: string } | null> {
+    try {
+      const closed = await closeSupersededChangeRequest(this.db, this.store, ws, comment, actorId);
+      return closed ? { number: closed.number, url: closed.url } : null;
+    } catch (err) {
+      console.warn(
+        `[api] could not close the change request of archived workstream ${ws.id}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return null;
+    }
   }
 
   /**
