@@ -2672,16 +2672,15 @@ export class CommandService {
     if (run.status === "stalled") {
       const checkpoint = await readRunCheckpoint(this.db, runId);
       if (checkpoint?.parkedReason) {
-        const claimed = await this.db.one<Row>(
-          `update runs set status = 'queued', runtime_id = null, error = null, waiting = null, finished_at = null
-            where id = $1 and status = 'stalled' returning id`,
-          [runId],
-        );
-        if (!claimed) return { ok: false, error: "This run is no longer parked." };
-        await reopenParkedRun(this.db, runId);
-        await this.store.append(
-          run.workstream_id,
-          [
+        const { result: claimed } = await this.store.transact(String(run.workstream_id), actorId, async (tx, append) => {
+          const reopened = await tx.one<Row>(
+            `update runs set runtime_id = null, error = null, waiting = null, finished_at = null
+              where id = $1 and status = 'stalled' returning id`,
+            [runId],
+          );
+          if (!reopened) return false;
+          await reopenParkedRun(tx, runId);
+          append([
             { type: "attention.resolved", payload: { dedupeKey: `run-failed:${runId}`, by: actorId } },
             {
               type: "run.queued",
@@ -2693,9 +2692,10 @@ export class CommandService {
                 model: run.model ?? "",
               },
             },
-          ],
-          actorId,
-        );
+          ]);
+          return true;
+        });
+        if (!claimed) return { ok: false, error: "This run is no longer parked." };
         return { ok: true, result: { runId } };
       }
     }
@@ -2909,16 +2909,14 @@ export class CommandService {
   private async cancelRun(runId: string, actorId: string): Promise<CommandResult> {
     const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
     if (!run) return { ok: false, error: "Unknown run" };
-    await this.db.rows(
-      `update runs set status = 'cancelled', finished_at = now() where id = $1 and status not in ('completed','failed','cancelled')`,
-      [runId],
-    );
+    await this.store.transact(String(run.workstream_id), actorId, async (tx, append) => {
+      const cancelling = await tx.one<Row>(
+        `update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
+        [runId],
+      );
+      if (cancelling) append([{ type: "run.cancelled", payload: { runId, reason: "cancelled by user" } }]);
+    });
     this.hub?.cancelRun(runId);
-    await this.store.append(
-      run.workstream_id,
-      [{ type: "run.cancelled", payload: { runId, reason: "cancelled by user" } }],
-      actorId,
-    );
     return { ok: true };
   }
 
@@ -3103,15 +3101,18 @@ export class CommandService {
       // Steering now: stop this turn, keep the work it already produced, and let
       // the completion path start the follow-up with this message and images.
       //
-      // The cancellation event is deliberately not appended here: the worker's
-      // completion (or `reconcileEndedRuns` after a restart) owns that, so the
+      // Only the stop request is recorded here: the worker's completion (or
+      // `reconcileEndedRuns` after a restart) appends run.cancelled, so the
       // timeline shows one cancellation with the real reason instead of two.
       this.interrupted.add(String(latest.id));
       this.hub?.cancelRun(String(latest.id));
-      await this.db.rows(
-        `update runs set status = 'cancelled', finished_at = now() where id = $1 and status not in ('completed','failed','cancelled')`,
-        [latest.id],
-      );
+      await this.store.transact(workstreamId, actorId, async (tx, append) => {
+        const stopping = await tx.one<Row>(
+          `update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
+          [latest.id],
+        );
+        if (stopping) append([{ type: "run.stop.requested", payload: { runId: String(latest.id) } }]);
+      });
       return {
         ok: true,
         result: { interrupted: true, workstreamId, runId: latest.id, attachmentCount: attachments.length },
@@ -3400,7 +3401,6 @@ export class CommandService {
 
     if (gatesRun && run) {
       if (decision === "approved") {
-        await this.db.rows(`update runs set status = 'queued' where id = $1`, [approval.run_id]);
         events.push({
           type: "run.queued",
           payload: {
@@ -3414,7 +3414,7 @@ export class CommandService {
           },
         });
       } else {
-        await this.db.rows(`update runs set status = 'cancelled', finished_at = now() where id = $1`, [
+        await this.db.rows(`update runs set finished_at = now() where id = $1`, [
           approval.run_id,
         ]);
         events.push({ type: "run.cancelled", payload: { runId: approval.run_id, reason: "approval denied" } });
@@ -6750,14 +6750,13 @@ export class CommandService {
     await noteCredentialOutcome(this.db, run.profile_id, finalStatus, error);
 
     await this.db.rows(
-      `update runs set status = $2, summary = $3, error = $4, finished_at = now(),
-              input_tokens = $5, output_tokens = $6, cost_usd = $7, duration_ms = $8,
-              usage_source = $9, usage_detail = $10, usage_recorded_at = now(),
-              paused_until = $11
+      `update runs set summary = $2, error = $3, finished_at = now(),
+              input_tokens = $4, output_tokens = $5, cost_usd = $6, duration_ms = $7,
+              usage_source = $8, usage_detail = $9, usage_recorded_at = now(),
+              paused_until = $10
         where id = $1`,
       [
         runId,
-        pause ? "paused" : finalStatus,
         summary ?? "",
         error ?? integrationError ?? null,
         inputTokens,

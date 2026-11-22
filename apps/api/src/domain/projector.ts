@@ -46,6 +46,8 @@ export interface Projection {
   /** Opened review request, if any. Derived so a rebuild cannot lose the link. */
   changeRequest: { provider: string; number: number; url: string } | null;
   workspace: WorkspaceState;
+  /** Each run's status as the `runs` table stores it. */
+  runStatuses: Map<string, string>;
 }
 
 /** Where the workstream's branch is and what the forge last said about it. */
@@ -187,7 +189,11 @@ export function project(events: StoredEvent[]): Projection {
         endRun(p.runId, "failed");
         break;
       case "run.cancelled":
+      case "run.stop.requested":
         endRun(p.runId, "cancelled");
+        break;
+      case "run.status.baselined":
+        touchRun(p.runId, null, String(p.status));
         break;
       case "run.stalled":
         endRun(p.runId, "stalled");
@@ -195,7 +201,8 @@ export function project(events: StoredEvent[]): Projection {
         break;
       case "run.interrupted":
         // The same run waits for another worker: no new attempt, no attention.
-        touchRun(p.runId, null, "recovering");
+        // With the lease kept, the worker that holds it may carry on, so the run stays leased.
+        if (p.leaseKept !== true) touchRun(p.runId, null, "recovering");
         interruptedReason.set(p.runId, String(p.reason ?? "the run was interrupted"));
         break;
       case "run.resumed":
@@ -475,6 +482,8 @@ export function project(events: StoredEvent[]): Projection {
     attentions,
     changeRequest,
     workspace,
+    // A continued pause is still a paused run; its continuation is the next attempt.
+    runStatuses: new Map([...runs].map(([id, run]) => [id, run.status === "continued" ? "paused" : run.status])),
     stats: {
       ...stats,
       filesChanged: change.files,
@@ -570,6 +579,14 @@ async function writeProjection(tx: Db, workstreamId: string): Promise<void> {
       ws.workspaceMode,
     ],
   );
+  if (projection.runStatuses.size > 0) {
+    await tx.rows(
+      `update runs r set status = v.status
+         from (select unnest($2::text[]) as id, unnest($3::text[]) as status) v
+        where r.id = v.id and r.workstream_id = $1 and r.status is distinct from v.status`,
+      [workstreamId, [...projection.runStatuses.keys()], [...projection.runStatuses.values()]],
+    );
+  }
   await tx.rows(`delete from attention_items where workstream_id = $1`, [workstreamId]);
   for (const item of projection.attentions) {
     await tx.rows(

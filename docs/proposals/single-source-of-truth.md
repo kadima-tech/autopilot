@@ -1,9 +1,9 @@
 # Workstream state: one source of truth
 
-> **Status:** Phases 0 and 1, and step 2a of Phase 2, implemented on
+> **Status:** Phases 0 and 1, and steps 2a and 2b of Phase 2, implemented on
 > 2026-11-22. Not done from Phase 0: flagging GitHub connections made before
 > the `workflow` scope was requested (the refused-push attention names the fix
-> instead). Steps 2b–2d and Phases 3–5 not started.
+> instead). Steps 2c–2d and Phases 3–5 not started.
 >
 > **Trigger:** workstream `ws_bafadf79e2` ("App locks up when volume disappears
 > for a moment"). The agent reported the work as committed and the pull request
@@ -157,8 +157,18 @@ Shipped in four steps:
   create insert's `repo_ready = false` are named exceptions.
   `forge.head.observed` was not needed: nothing reads a forge head other than
   the one the worker pushed.
-- **2b: run status** through events (closes the gap where `runs` says
-  completed while the screenshot step delays `run.completed`).
+- **2b (done): run status.** `runs.status` is written only by the projector,
+  from the run map it already folded (open question 1, answered: the status
+  is projected; the other run columns stay direct writes, made in the same
+  transaction as the event through `EventStore.transact`). A continued pause
+  stays `paused`; `run.interrupted` with `leaseKept` (a restart where the
+  same worker may carry on) leaves the run leased; a steer or Stop records
+  `run.stop.requested` (cancelled now, `run.cancelled` from the completion).
+  `completeRun` no longer marks the run ended before the screenshot step, so
+  the sidebar, the chat and the claim gate agree until `run.completed`.
+  `run.status.baselined` covers runs whose stored status their events do not
+  reproduce (none in production on 2026-11-22). The guard test covers
+  `runs.status`.
 - **2c: lease transitions** as events, rebuilt at boot.
 - **2d: checkpoint safe points** from `git.pushed`.
 

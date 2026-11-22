@@ -451,6 +451,9 @@ pub struct RunInterrupted {
     pub steps_done: i64,
     #[contract(default)]
     pub steps_total: i64,
+    /// The worker still holds the lease and may carry on.
+    #[contract(default)]
+    pub lease_kept: bool,
 }
 
 #[contract]
@@ -522,6 +525,21 @@ pub struct RunCancelled {
     pub run_id: String,
     #[contract(default)]
     pub reason: String,
+}
+
+/// A steering message stopped the run; the worker's completion records how it ended.
+#[contract]
+pub struct RunStopRequested {
+    #[contract(id)]
+    pub run_id: String,
+}
+
+/// The run's stored status when it began to be derived from the log.
+#[contract]
+pub struct RunStatusBaselined {
+    #[contract(id)]
+    pub run_id: String,
+    pub status: String,
 }
 
 #[contract]
@@ -705,6 +723,8 @@ payloads! {
         "run.continued" => RunContinued(RunContinued),
         "user.message" => UserMessage(UserMessage),
         "run.cancelled" => RunCancelled(RunCancelled),
+        "run.stop.requested" => RunStopRequested(RunStopRequested),
+        "run.status.baselined" => RunStatusBaselined(RunStatusBaselined),
         "workstream.integrated" => WorkstreamIntegrated(WorkstreamIntegrated),
         "workstream.archived" => WorkstreamArchived(WorkstreamArchiveChange),
         "workstream.unarchived" => WorkstreamUnarchived(WorkstreamArchiveChange),

@@ -798,6 +798,8 @@ function workstreamEntries(row: ChatEventRow, state: WorkstreamState): ChatEntry
     case "workstream.workspace.prepared":
     case "workstream.workspace.failed":
     case "workstream.state.baselined":
+    case "run.stop.requested":
+    case "run.status.baselined":
       return [];
     default:
       return [textEntry(row, "system", workstreamLine(row))];

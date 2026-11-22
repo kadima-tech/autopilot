@@ -86,12 +86,14 @@ export async function failUnleasedRun(
   shown = error,
   code: string | null = null,
 ): Promise<void> {
-  const failed = await db.one<Row>(
-    `update runs set status = 'failed', error = $2, error_code = $3, finished_at = now()
-      where id = $1 and status not in ('completed','failed','cancelled') returning id`,
-    [run.id, error, code],
-  );
-  if (failed) await store.append(run.workstream_id, [{ type: "run.failed", payload: { runId: run.id, error: shown } }], "system");
+  await store.transact(String(run.workstream_id), "system", async (tx, append) => {
+    const failed = await tx.one<Row>(
+      `update runs set error = $2, error_code = $3, finished_at = now()
+        where id = $1 and status not in ('completed','failed','cancelled') returning id`,
+      [run.id, error, code],
+    );
+    if (failed) append([{ type: "run.failed", payload: { runId: run.id, error: shown } }]);
+  });
 }
 
 /**
@@ -122,13 +124,14 @@ export class WorkstreamTurnSource implements TurnSource {
     return this.leases.get(runId)?.runtimeId ?? null;
   }
 
-  private interruptedEvent(checkpoint: RunCheckpoint, reason: string, recoverable: boolean): EventInput {
+  private interruptedEvent(checkpoint: RunCheckpoint, reason: string, recoverable: boolean, leaseKept: boolean): EventInput {
     return {
       type: "run.interrupted",
       payload: {
         runId: checkpoint.runId,
         reason,
         recoverable,
+        leaseKept,
         recoveries: checkpoint.recoveries,
         maxRecoveries: MAX_RUN_RECOVERIES,
         branch: checkpoint.branch ?? "",
@@ -161,17 +164,17 @@ export class WorkstreamTurnSource implements TurnSource {
    * Record one interruption for this run and show it in the run's own log.
    * Returns the checkpoint plus whether automatic recovery is still allowed.
    */
-  private async noteInterruption(run: Row, reason: string): Promise<{ checkpoint: RunCheckpoint; recoverable: boolean }> {
+  private async noteInterruption(run: Row, reason: string, leaseKept = false): Promise<{ checkpoint: RunCheckpoint; recoverable: boolean }> {
     const checkpoint = await recordRunInterruption(this.db, run, reason);
     const recoverable = checkpoint.recoveries < MAX_RUN_RECOVERIES;
-    await this.store.append(String(run.workstream_id), [this.interruptedEvent(checkpoint, reason, recoverable)], "system");
+    await this.store.append(String(run.workstream_id), [this.interruptedEvent(checkpoint, reason, recoverable, leaseKept)], "system");
     return { checkpoint, recoverable };
   }
 
   /** The same run waits for another worker: no new task, branch or worktree. */
   private async requeueRun(run: Row): Promise<void> {
     await this.db.rows(
-      `update runs set status = 'recovering', runtime_id = null, error = null, waiting = null, finished_at = null
+      `update runs set runtime_id = null, error = null, waiting = null, finished_at = null
         where id = $1 and status not in ('completed','failed','cancelled')`,
       [run.id],
     );
@@ -180,13 +183,16 @@ export class WorkstreamTurnSource implements TurnSource {
   /** Recovery is bounded out: park with the named reason and one explicit resume. */
   private async parkRun(run: Row, checkpoint: RunCheckpoint, reason: string): Promise<void> {
     const parked = parkedReason(checkpoint, reason);
-    await this.db.rows(
-      `update runs set status = 'stalled', runtime_id = null, error = $2, waiting = null, finished_at = now()
-        where id = $1 and status not in ('completed','failed','cancelled')`,
-      [run.id, parked],
-    );
-    await parkRunCheckpoint(this.db, String(run.id), parked);
-    await this.store.append(String(run.workstream_id), [{ type: "run.stalled", payload: { runId: String(run.id), reason: parked } }], "system");
+    await this.store.transact(String(run.workstream_id), "system", async (tx, append) => {
+      const parking = await tx.one<Row>(
+        `update runs set runtime_id = null, error = $2, waiting = null, finished_at = now()
+          where id = $1 and status not in ('completed','failed','cancelled') returning id`,
+        [run.id, parked],
+      );
+      if (!parking) return;
+      await parkRunCheckpoint(tx, String(run.id), parked);
+      append([{ type: "run.stalled", payload: { runId: String(run.id), reason: parked } }]);
+    });
   }
 
   /** Make one run's lease unusable, then resume it or park it. */
@@ -395,10 +401,16 @@ export class WorkstreamTurnSource implements TurnSource {
   }
 
   async cancel(turnId: string) {
-    const run = await this.db.one<Row>(
-      `update runs set status = 'cancelled', finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
-      [turnId],
-    );
+    const row = await this.db.one<Row>(`select workstream_id from runs where id = $1`, [turnId]);
+    if (!row) return null;
+    const { result: run } = await this.store.transact(String(row.workstream_id), "user", async (tx, append) => {
+      const stopping = await tx.one<Row>(
+        `update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
+        [turnId],
+      );
+      if (stopping) append([{ type: "run.stop.requested", payload: { runId: turnId } }]);
+      return stopping;
+    });
     if (!run) return null;
     return { runtimeId: this.holder(turnId), released: false };
   }
@@ -428,7 +440,7 @@ export class WorkstreamTurnSource implements TurnSource {
         marked += 1;
         continue;
       }
-      await this.noteInterruption(run, reason);
+      await this.noteInterruption(run, reason, true);
       await this.db.rows(`update leases set expires_at = now() + interval '60 seconds' where id = $1`, [run.lease_id]);
       const git = run.lease_git ? this.leaseGit(run.lease_git) : undefined;
       this.leases.set(String(run.id), {
@@ -1114,7 +1126,7 @@ export class WorkstreamTurnSource implements TurnSource {
       },
     });
     await this.db.rows(
-      `update runs set status = 'leased', runtime_id = $2, branch = $3, worktree_path = $4, base_sha = $5,
+      `update runs set runtime_id = $2, branch = $3, worktree_path = $4, base_sha = $5,
               billing_mode = $6, billing_label = $7, billing_source = $8, broker_account_id = $9,
               started_at = coalesce(started_at, now()), finished_at = null, waiting = null, error = null
         where id = $1`,

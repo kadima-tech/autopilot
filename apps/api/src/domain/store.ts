@@ -176,7 +176,9 @@ export class EventStore {
   }
 
   async append(workstreamId: string, inputs: EventInput[], actorId = "local-user"): Promise<StoredEvent[]> {
-    return (await this.write(workstreamId, inputs, actorId, null))!;
+    // Agent output streams many rows a second and projects nothing, so it skips the lock.
+    const lock = inputs.some((input) => affectsProjection(input));
+    return (await this.transact(workstreamId, actorId, async (_tx, append) => append(inputs), { lock })).stored;
   }
 
   /**
@@ -190,34 +192,42 @@ export class EventStore {
     actorId: string,
     when: (tx: Db) => Promise<boolean>,
   ): Promise<StoredEvent[] | null> {
-    return this.write(workstreamId, inputs, actorId, when);
+    const done = await this.transact(workstreamId, actorId, async (tx, append) => {
+      if (!(await when(tx))) return false;
+      append(inputs);
+      return true;
+    });
+    return done.result ? done.stored : null;
   }
 
-  private async write(
+  /**
+   * One transaction under the workstream's lock: `fn` reads what it must,
+   * writes columns the projector does not own, and queues events with
+   * `append`; the events are then stored and projected before the commit, and
+   * published after it. The projection a client receives is the log as of
+   * this transaction, never an older fold written last.
+   */
+  async transact<T>(
     workstreamId: string,
-    inputs: EventInput[],
     actorId: string,
-    when: ((tx: Db) => Promise<boolean>) | null,
-  ): Promise<StoredEvent[] | null> {
-    const parsed = inputs.map((input) => ({
-      event: boundedEvent(input as EventInput),
-      createdAt: input.createdAt ?? null,
-    }));
-    const projects = parsed.some(({ event }) => affectsProjection(event));
-    // One transaction under the workstream's lock: the projection a client
-    // receives is the log as of this append, never an older fold written last.
+    fn: (tx: Db, append: (inputs: EventInput[]) => void) => Promise<T>,
+    options: { lock?: boolean } = {},
+  ): Promise<{ result: T; stored: StoredEvent[] }> {
     const written = await this.db.tx(async (tx) => {
-      if (projects || when) await lockWorkstream(tx, workstreamId);
-      if (when && !(await when(tx))) return null;
-      const stored = await insertWorkstreamEvents(tx, workstreamId, parsed, actorId);
-      return { stored, view: projects ? await refreshWorkstream(tx, workstreamId) : null };
+      if (options.lock !== false) await lockWorkstream(tx, workstreamId);
+      const queued: Array<{ event: EventInput; createdAt: string | null }> = [];
+      const result = await fn(tx, (inputs) => {
+        for (const input of inputs) queued.push({ event: boundedEvent(input as EventInput), createdAt: input.createdAt ?? null });
+      });
+      const stored = queued.length > 0 ? await insertWorkstreamEvents(tx, workstreamId, queued, actorId) : [];
+      const projects = queued.some(({ event }) => affectsProjection(event));
+      return { result, stored, view: projects ? await refreshWorkstream(tx, workstreamId) : null };
     });
-    if (!written) return null;
 
     for (const event of written.stored) this.bus.emit("message", { kind: "event", seq: event.seq, event } satisfies StreamMessage);
     if (written.view) this.bus.emit("message", { kind: "workstream", workstream: written.view } satisfies StreamMessage);
 
-    return written.stored;
+    return { result: written.result, stored: written.stored };
   }
 
   /** Append without touching the projection (used for batched internal flows). */

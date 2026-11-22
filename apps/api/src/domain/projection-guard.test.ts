@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { parseEvent } from "@autopilot/contracts";
 import { openMemoryDb } from "../db/testing";
 import { refreshWorkstream } from "./projector";
-import { baselineWorkstreamState } from "./state-baseline";
+import { baselineRunStatuses, baselineWorkstreamState } from "./state-baseline";
 import { EventStore } from "./store";
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -65,6 +65,74 @@ test("only the projector writes projected workstream columns", () => {
     }
   }
   assert.deepEqual(offenders, [], "append an event and let the projector write these instead");
+});
+
+test("only the projector writes a run's status", () => {
+  const offenders: string[] = [];
+  for (const file of sourceFiles(SRC)) {
+    const relative = path.relative(SRC, file);
+    if (relative === "domain/projector.ts") continue;
+    for (const match of readFileSync(file, "utf8").matchAll(/update\s+runs\b[^`]*/gi)) {
+      const assignments = match[0].split(/\bwhere\b/i)[0]!;
+      if (/[\s,]status\s*=/.test(assignments)) offenders.push(relative);
+    }
+  }
+  assert.deepEqual(offenders, [], "append the run event and let the projector write the status");
+});
+
+test("a run's status follows its events", async (t) => {
+  const db = await openMemoryDb();
+  t.after(() => db.close());
+  const store = new EventStore(db);
+  await db.rows(`insert into projects (id, name, slug) values ('proj_1', 'P', 'p')`);
+  await db.rows(`insert into workstreams (id, project_id, title, branch) values ('ws_1', 'proj_1', 'W', 'ws/w')`);
+  await db.rows(`insert into tasks (id, workstream_id, title) values ('task_1', 'ws_1', 'T')`);
+  for (const id of ["run_1", "run_2"]) {
+    await db.rows(`insert into runs (id, task_id, workstream_id, adapter, status) values ($1, 'task_1', 'ws_1', 'scripted', 'queued')`, [id]);
+  }
+  const status = async (id = "run_1") => (await db.one<{ status: string }>(`select status from runs where id = $1`, [id]))?.status;
+  const append = (type: string, payload: Record<string, unknown>) => store.append("ws_1", [parseEvent({ type, payload } as never)]);
+
+  await append("run.queued", { runId: "run_1", taskId: "task_1", attempt: 1, adapter: "scripted", model: "" });
+  await append("run.leased", { runId: "run_1", runtimeId: "rt", epoch: 1, branch: "ws/w", worktree: "" });
+  assert.equal(await status(), "leased");
+  await append("run.started", { runId: "run_1", adapter: "scripted", model: "" });
+  assert.equal(await status(), "running");
+  await append("run.interrupted", { runId: "run_1", reason: "restart", leaseKept: true });
+  assert.equal(await status(), "running", "the worker that kept the lease may carry on");
+  await append("run.interrupted", { runId: "run_1", reason: "lease expired" });
+  assert.equal(await status(), "recovering");
+  await append("run.resumed", { runId: "run_1", runtimeId: "rt", epoch: 2 });
+  assert.equal(await status(), "leased");
+  await append("run.stop.requested", { runId: "run_1" });
+  assert.equal(await status(), "cancelled", "a stop request ends the run before the worker reports");
+  await append("run.cancelled", { runId: "run_1", reason: "steered" });
+  assert.equal(await status(), "cancelled");
+
+  await append("run.queued", { runId: "run_2", taskId: "task_1", attempt: 2, adapter: "scripted", model: "" });
+  await append("run.paused", { runId: "run_2", reason: "limit", limit: "5-hour limit", autoContinue: true });
+  await append("run.continued", { runId: "run_2", nextRunId: "run_3" });
+  assert.equal(await status("run_2"), "paused", "a continued pause stays paused in the table");
+});
+
+test("the run baseline keeps a stored status its events do not reproduce, once", async (t) => {
+  const db = await openMemoryDb();
+  t.after(() => db.close());
+  const store = new EventStore(db);
+  await db.rows(`insert into projects (id, name, slug) values ('proj_1', 'P', 'p')`);
+  await db.rows(`insert into workstreams (id, project_id, title, branch) values ('ws_1', 'proj_1', 'W', 'ws/w')`);
+  await db.rows(`insert into tasks (id, workstream_id, title) values ('task_1', 'ws_1', 'T')`);
+  await db.rows(`insert into runs (id, task_id, workstream_id, adapter, status) values ('run_1', 'task_1', 'ws_1', 'scripted', 'queued')`);
+  await store.appendRaw("ws_1", [
+    parseEvent({ type: "run.queued", payload: { runId: "run_1", taskId: "task_1", attempt: 1, adapter: "scripted", model: "" } }),
+    parseEvent({ type: "run.started", payload: { runId: "run_1", adapter: "scripted", model: "" } }),
+  ]);
+  await db.rows(`update runs set status = 'stalled' where id = 'run_1'`);
+
+  assert.equal(await baselineRunStatuses(db, store), 1);
+  await refreshWorkstream(db, "ws_1");
+  assert.equal((await db.one<{ status: string }>(`select status from runs where id = 'run_1'`))?.status, "stalled");
+  assert.equal(await baselineRunStatuses(db, store), 0, "once per database");
 });
 
 test("the baseline records directly written state once, and a rebuild reproduces it", async (t) => {

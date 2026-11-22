@@ -802,6 +802,8 @@ export const EventPayloads = {
     /** Completed steps and the total the worker advertised, when it advertised them. */
     stepsDone: z.number().int().default(0),
     stepsTotal: z.number().int().default(0),
+    /** The worker still holds the lease and may carry on: the run stays leased until it resumes or the lease lapses. */
+    leaseKept: z.boolean().default(false),
   }),
   /** The same run was leased again after an interruption, on its existing branch and worktree. */
   "run.resumed": z.object({
@@ -844,6 +846,10 @@ export const EventPayloads = {
     attachments: z.array(AttachmentRef).default([]),
   }),
   "run.cancelled": z.object({ runId: Id, reason: z.string().default("") }),
+  /** A steering message stopped the run; the worker's completion records how it ended. */
+  "run.stop.requested": z.object({ runId: Id }),
+  /** The run's stored status when it began to be derived from the log. */
+  "run.status.baselined": z.object({ runId: Id, status: z.string() }),
   "workstream.integrated": z.object({
     branch: z.string(),
     sha: z.string().default(""),

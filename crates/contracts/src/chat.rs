@@ -972,7 +972,13 @@ fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEn
     // State the header already shows, not something that happened in the conversation.
     if matches!(
         kind,
-        "change.observed" | "workstream.workspace.chosen" | "workstream.workspace.prepared" | "workstream.workspace.failed" | "workstream.state.baselined"
+        "change.observed"
+            | "workstream.workspace.chosen"
+            | "workstream.workspace.prepared"
+            | "workstream.workspace.failed"
+            | "workstream.state.baselined"
+            | "run.stop.requested"
+            | "run.status.baselined"
     ) {
         return Vec::new();
     }
