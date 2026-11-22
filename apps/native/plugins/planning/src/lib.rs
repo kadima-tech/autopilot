@@ -553,7 +553,7 @@ impl PlanningScreen {
             &self.client,
             cx,
             move |client| client.project_notes(&request),
-            move |this, result, stage, _| {
+            move |this, result, stage, cx| {
                 if this.notes.key != project {
                     return;
                 }
@@ -566,7 +566,18 @@ impl PlanningScreen {
                     Ok(notes) => {
                         this.notes_selected
                             .retain(|id| notes.iter().any(|note| &note.id == id));
+                        // Like a notes app, the pane shows a note from the
+                        // start: the newest open one until another is picked.
+                        let first = notes
+                            .iter()
+                            .find(|note| note.is_open())
+                            .map(|note| note.id.clone());
                         this.notes.value = Some(notes);
+                        if this.note_open.key.is_empty() && !this.note_draft {
+                            if let Some(first) = first {
+                                this.open_note(first, cx);
+                            }
+                        }
                         this.notes.error = None;
                     }
                     Err(error) => this.notes.error = Some(error.to_string()),

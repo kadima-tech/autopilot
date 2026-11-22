@@ -369,7 +369,7 @@ impl PlanningScreen {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(self.notes_query.clone())
+            .child(div().flex().child(self.notes_query.clone()))
             .child(
                 Segmented::new("notes-filter")
                     .items(filters)
@@ -485,8 +485,8 @@ impl PlanningScreen {
                 self.note_error.as_ref().or(self.note_open.error.as_ref()),
                 |el, error| el.child(Banner::error(format!("Note: {error}"))),
             )
-            .child(self.note_title.clone())
-            .child(self.note_body.clone())
+            .child(div().flex().child(self.note_title.clone()))
+            .child(div().flex().child(self.note_body.clone()))
             .child(cards::dim(if opened.is_some() {
                 "Edit and save. A save from a copy someone else changed meanwhile is refused."
             } else {
