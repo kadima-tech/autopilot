@@ -81,6 +81,36 @@ jobs:
       - run: cargo test -p 'autopilot-worker*' -p autopilot-platform
       - run: cargo clippy -p 'autopilot-worker*' -p autopilot-platform --all-targets -- -D warnings
 
+  # The worker on Windows (docs/windows-runtime.md). A GitHub-hosted runner,
+  # because the build needs MSVC. The release build is uploaded for the
+  # Windows setup. The build and clippy gate; the test suite
+  # was written on macOS and Linux, so its Windows result is reported without
+  # failing the run until it is known to pass there.
+  worker-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p autopilot-worker --target x86_64-pc-windows-msvc
+      # What docs/windows-runtime.md installs on a Windows PC.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: autopilot-worker-windows-x64
+          path: |
+            target/x86_64-pc-windows-msvc/release/autopilot-worker.exe
+            deploy/windows/install-worker.ps1
+          retention-days: 30
+      - run: cargo clippy -p 'autopilot-worker*' -p autopilot-platform --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+      - run: cargo test -p 'autopilot-worker*' -p autopilot-platform --target x86_64-pc-windows-msvc
+        continue-on-error: true
+
   # The Rust control plane (apps/server). Its parity test starts the server,
   # which starts the TypeScript API behind it, and holds every route the
   # server owns to the TypeScript answer, so it needs Node and the install.
@@ -171,7 +201,7 @@ jobs:
 
   publish:
     if: github.event_name != 'pull_request'
-    needs: [check, contracts-rust, worker-rust, server-rust, api-tests, smoke]
+    needs: [check, contracts-rust, worker-rust, worker-windows, server-rust, api-tests, smoke]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # Publishes run one at a time per ref; a newer commit's publish replaces a
     # waiting older one, so `latest` always ends on the newest commit.

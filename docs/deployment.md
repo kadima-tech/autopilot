@@ -494,6 +494,8 @@ Steps:
 
 ## Connect from a Mac
 
+(A Windows PC joins as a runtime too: see [windows-runtime.md](windows-runtime.md).)
+
 | Goal | Command |
 |---|---|
 | Native app against the cluster | `AUTOPILOT_API_URL=https://<host> AUTOPILOT_API_TOKEN=<token> pnpm native` |

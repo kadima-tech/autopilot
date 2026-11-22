@@ -873,7 +873,6 @@ dependencies = [
  "autopilot-contracts",
  "autopilot-worker-kit",
  "futures",
- "libc",
  "serde_json",
  "tokio",
  "tokio-util",

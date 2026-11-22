@@ -9,6 +9,10 @@
 //! create (detached, no-keep) → upload worktree → exec harness → download → delete.
 //! The platform still owns the commit: only the working tree is synced back,
 //! and the host's `.git` is never overwritten.
+//!
+//! OpenShell has no Windows build: there only detection is reachable, and
+//! the run half below is compiled but unused.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};

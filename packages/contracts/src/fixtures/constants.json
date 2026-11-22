@@ -1776,6 +1776,11 @@
     "needs_project": "Needs a project",
     "failed": "Failed"
   },
+  "OS_LABELS": {
+    "darwin": "macOS",
+    "win32": "Windows",
+    "linux": "Linux"
+  },
   "PERMISSION_AGENTS_EXTEND": "agents:extend",
   "PERMISSION_WORKER_EXECUTE": "worker:execute",
   "PLANNING_CONTEXT_MAX_LINE_LENGTH": 2000,
@@ -1796,6 +1801,24 @@
     "breakout.returned",
     "pm.report"
   ],
+  "PLATFORM_ALIASES": {
+    "macos": "darwin",
+    "windows": "win32"
+  },
+  "PLATFORM_LIMITS": {
+    "win32": [
+      {
+        "id": "workspace-encryption",
+        "feature": "Encrypted workspace",
+        "reason": "Windows has no encrypted-volume tool the worker can use (macOS uses hdiutil, Linux gocryptfs), so checkouts are stored unencrypted. Turn on BitLocker for the drive that holds them."
+      },
+      {
+        "id": "openshell",
+        "feature": "OpenShell sandbox",
+        "reason": "NVIDIA OpenShell publishes no Windows build, so harnesses run with their own sandbox. Use a Linux or Apple Silicon runtime for sandboxed runs."
+      }
+    ]
+  },
   "PLUGIN_MANIFEST_FILE": "autopilot-plugin.json",
   "PM_HANDLED_OPERATIONS": [
     "report",

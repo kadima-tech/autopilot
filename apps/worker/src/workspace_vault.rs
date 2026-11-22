@@ -304,7 +304,9 @@ pub async fn open_workspace(
     };
     let Some(driver) = driver.filter(|_| available) else {
         if mode == EncryptionMode::Auto && !volume_exists {
-            log("no encrypted-volume tool is available (macOS: hdiutil; Linux: gocryptfs); checkouts are stored unencrypted");
+            let platform = autopilot_contracts::computers::process_platform(std::env::consts::OS);
+            log(&autopilot_contracts::computers::platform_limit_reason(&platform, "workspace-encryption")
+                .unwrap_or_else(|| "no encrypted-volume tool is available (macOS: hdiutil; Linux: gocryptfs); checkouts are stored unencrypted".into()));
             return Ok(plain());
         }
         bail!("an encrypted workspace needs hdiutil (macOS) or gocryptfs (Linux); install it or set AUTOPILOT_WORKSPACE_ENCRYPTION=off");

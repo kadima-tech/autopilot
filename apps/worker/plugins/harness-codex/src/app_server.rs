@@ -241,11 +241,7 @@ impl Connection {
                         fail_all(&pending, &format!("codex app-server exited with {code}: {tail}"));
                     }
                     _ = stop.cancelled() => {
-                        #[cfg(unix)]
-                        if let Some(pid) = child.id() {
-                            // SAFETY: signalling the child this task owns and has not reaped.
-                            unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM); }
-                        }
+                        autopilot_worker_kit::process::terminate(&mut child);
                         if tokio::time::timeout(Duration::from_secs(10), child.wait()).await.is_err() {
                             let _ = child.start_kill();
                         }

@@ -404,7 +404,7 @@ pub fn context(snapshot: Snapshot<'_>) -> Context {
             branch: clip(&version.branch, 300),
             started_at: clip(&version.started_at, 40),
             shell: "native",
-            desktop_platform: Some(platform().to_owned()),
+            desktop_platform: Some(autopilot_contracts::computers::process_platform(std::env::consts::OS)),
         },
         runtime: RuntimeInfo {
             connection: clip(snapshot.connection, 40),
@@ -440,17 +440,6 @@ pub fn context(snapshot: Snapshot<'_>) -> Context {
         },
         environment: snapshot.environment,
         errors: snapshot.errors.into_iter().take(MAX_ERRORS).collect(),
-    }
-}
-
-/// `process.platform` spelling, as the desktop shells report it.
-pub fn platform() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "darwin"
-    } else if cfg!(windows) {
-        "win32"
-    } else {
-        "linux"
     }
 }
 

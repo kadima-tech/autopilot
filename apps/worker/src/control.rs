@@ -89,7 +89,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
         token: config.token.clone(),
         name: shared.name.clone(),
         host: host_name(),
-        os: node_platform().into(),
+        os: autopilot_contracts::computers::process_platform(std::env::consts::OS),
         arch: node_arch().into(),
         machine_id: shared.machine_id.clone(),
         public_key: Some(shared.identity.public_key.clone()),
@@ -121,15 +121,6 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
 /// The host name as the OS reports it.
 pub fn host_name() -> String {
     autopilot_platform::machine::host_name().unwrap_or_else(|| "localhost".into())
-}
-
-/// `process.platform`, which the control plane already understands.
-fn node_platform() -> &'static str {
-    match std::env::consts::OS {
-        "macos" => "darwin",
-        "windows" => "win32",
-        other => other,
-    }
 }
 
 /// `process.arch`.

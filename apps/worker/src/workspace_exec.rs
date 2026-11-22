@@ -121,7 +121,13 @@ async fn run(
     route: Option<&str>,
 ) -> WorkspaceExecResult {
     let Some((bin, args)) = argv.split_first() else { return answer(id, false, "The playbook command is empty.", None, None) };
-    let mut command = tokio::process::Command::new(bin);
+    // Windows only adds `.exe` to a bare name; `pnpm` and `npm` are `.cmd` files there.
+    let program: PathBuf = if cfg!(windows) && !bin.contains(['/', '\\']) {
+        autopilot_worker_kit::binaries::which_all(bin, &[]).into_iter().next().unwrap_or_else(|| bin.into())
+    } else {
+        bin.into()
+    };
+    let mut command = tokio::process::Command::new(program);
     command.args(args).current_dir(cwd);
     if detached {
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());

@@ -74,24 +74,14 @@ pub const TOOLCHAIN_HOME_ENV: &str = "AUTOPILOT_TOOLCHAIN_HOME";
 /// are not already on PATH are added, after the inherited entries, so nothing
 /// the worker chose is shadowed.
 pub fn toolchain_path(base: &str, home: &Path) -> String {
-    let mut present: Vec<String> = Vec::new();
-    for dir in base.split(':').filter(|dir| !dir.is_empty()) {
-        if !present.iter().any(|known| known == dir) {
-            present.push(dir.to_owned());
-        }
-    }
+    let present: Vec<String> = crate::paths::split_path_list(base).map(str::to_owned).collect();
     let mut candidates: Vec<PathBuf> = Vec::new();
     if !home.as_os_str().is_empty() {
         candidates.extend([home.join(".cargo").join("bin"), home.join(".local").join("bin"), home.join("go").join("bin")]);
     }
     candidates.extend(["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/local/sbin"].map(PathBuf::from));
-    for dir in candidates {
-        let text = dir.display().to_string();
-        if dir.is_dir() && !present.contains(&text) {
-            present.push(text);
-        }
-    }
-    present.join(":")
+    let added = candidates.into_iter().filter(|dir| dir.is_dir()).map(|dir| dir.display().to_string());
+    crate::paths::join_path_list(present.into_iter().chain(added))
 }
 
 /// Where an agent installs a missing runtime or compiler: one directory per
@@ -110,7 +100,7 @@ async fn toolchain_env(ctx: &AdapterContext) -> anyhow::Result<(PathBuf, String)
         tokio::fs::create_dir_all(dir).await?;
     }
     let base = toolchain_path(&std::env::var("PATH").unwrap_or_default(), &crate::paths::home_dir());
-    let path = std::iter::once(base).chain(bins.iter().map(|dir| dir.display().to_string())).collect::<Vec<_>>().join(":");
+    let path = crate::paths::join_path_list(std::iter::once(base).chain(bins.iter().map(|dir| dir.display().to_string())));
     Ok((home, path))
 }
 
@@ -118,11 +108,18 @@ async fn toolchain_env(ctx: &AdapterContext) -> anyhow::Result<(PathBuf, String)
 /// the run's configuration lives.
 const TOOL_DIR_ENV: &str = "AUTOPILOT_TOOL_DIR";
 
+/// The `autopilot` command as a POSIX shell script. Git Bash on Windows runs
+/// a `#!` script by name too; its `pwd -W` gives `C:/…`, a directory the
+/// Windows worker can open, and the worker path is written with `/`.
 fn wrapper(worker: &Path) -> String {
-    format!(
-        "#!/bin/sh\n{TOOL_DIR_ENV}=\"$(cd \"$(dirname \"$0\")\" && pwd)\" exec {} tool \"$@\"\n",
-        shell_quote(&worker.display().to_string())
-    )
+    let (pwd, worker) = if cfg!(windows) { ("pwd -W", worker.display().to_string().replace('\\', "/")) } else { ("pwd", worker.display().to_string()) };
+    format!("#!/bin/sh\n{TOOL_DIR_ENV}=\"$(cd \"$(dirname \"$0\")\" && {pwd})\" exec {} tool \"$@\"\n", shell_quote(&worker))
+}
+
+/// `autopilot.cmd`: the same command for cmd.exe and PowerShell, which do
+/// not run a shell script. `%~dp0` is the script's own directory.
+fn cmd_wrapper(worker: &Path) -> String {
+    format!("@echo off\r\nset \"{TOOL_DIR_ENV}=%~dp0.\"\r\n\"{}\" tool %*\r\nexit /b %ERRORLEVEL%\r\n", worker.display())
 }
 
 /// `autopilot-worker tool <args>`: run the command, print its output and
@@ -168,6 +165,9 @@ pub async fn agent_tool_env(ctx: &AdapterContext) -> anyhow::Result<Env> {
     let command = bin_dir.join("autopilot");
     tokio::fs::write(&command, wrapper(&worker)).await?;
     set_mode(&command, 0o755).await;
+    if cfg!(windows) {
+        tokio::fs::write(bin_dir.join("autopilot.cmd"), cmd_wrapper(&worker)).await?;
+    }
 
     let config = ToolConfig {
         grants: grants.clone(),
@@ -182,7 +182,7 @@ pub async fn agent_tool_env(ctx: &AdapterContext) -> anyhow::Result<Env> {
 
     let grant = |id: &str| grants.get(id).cloned().unwrap_or_default();
     env.extend([
-        ("PATH".to_owned(), format!("{}:{base_path}", bin_dir.display())),
+        ("PATH".to_owned(), crate::paths::join_path_list([bin_dir.display().to_string(), base_path])),
         ("AUTOPILOT_TOOL_URL".to_owned(), grant("pr.open")),
         ("AUTOPILOT_IMAGE_URL".to_owned(), grant("image.add")),
         ("AUTOPILOT_MEMORY_URL".to_owned(), grant("memory.propose")),
@@ -811,11 +811,22 @@ mod tests {
     }
 
     #[test]
+    fn the_autopilot_command_runs_the_worker_from_a_posix_shell_and_from_cmd() {
+        let worker = Path::new(if cfg!(windows) { r"C:\Program Files\Autopilot\autopilot-worker.exe" } else { "/opt/autopilot/autopilot-worker" });
+        let sh = wrapper(worker);
+        assert!(sh.starts_with("#!/bin/sh\n") && sh.contains(" tool \"$@\""), "{sh}");
+        assert!(!sh.contains('\\'), "Git Bash gets forward slashes: {sh}");
+        let cmd = cmd_wrapper(worker);
+        assert!(cmd.contains("set \"AUTOPILOT_TOOL_DIR=%~dp0.\""), "{cmd}");
+        assert!(cmd.contains(&format!("\"{}\" tool %*", worker.display())), "{cmd}");
+    }
+
+    #[test]
     fn toolchain_dirs_follow_the_inherited_path_once() {
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(home.path().join(".cargo/bin")).unwrap();
-        let result = toolchain_path("/usr/bin:/bin", home.path());
-        let dirs: Vec<&str> = result.split(':').collect();
+        let result = toolchain_path(&crate::paths::join_path_list(["/usr/bin", "/bin"]), home.path());
+        let dirs: Vec<&str> = crate::paths::split_path_list(&result).collect();
         assert_eq!(&dirs[..2], ["/usr/bin", "/bin"]);
         assert!(dirs.contains(&home.path().join(".cargo/bin").to_str().unwrap()));
         assert!(!dirs.contains(&home.path().join("go/bin").to_str().unwrap()));

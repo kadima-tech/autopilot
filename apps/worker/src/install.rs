@@ -12,6 +12,7 @@ use autopilot_contracts::harnesses::harness_catalog;
 use autopilot_worker_kit::binaries::which_all;
 use autopilot_worker_kit::command::{self, CommandOptions};
 use autopilot_worker_kit::openshell::detect_openshell;
+use autopilot_worker_kit::paths::{join_path_list, split_path_list};
 use tokio::io::AsyncReadExt;
 
 /// npm can take a while on a cold cache; the control plane waits 10 minutes.
@@ -74,7 +75,9 @@ pub fn openshell_platform_support(os: &str, arch: &str) -> Outcome {
         "linux" => outcome(false, format!("NVIDIA OpenShell publishes no Linux build for {arch}. Use an amd64 or arm64 host.")),
         other => outcome(
             false,
-            format!("NVIDIA OpenShell is not supported on {other}. Install it on a Linux or Apple Silicon runtime, or point this runtime at a remote OpenShell gateway."),
+            autopilot_contracts::computers::platform_limit_reason(other, "openshell").unwrap_or_else(|| {
+                format!("NVIDIA OpenShell is not supported on {other}. Install it on a Linux or Apple Silicon runtime, or point this runtime at a remote OpenShell gateway.")
+            }),
         ),
     }
 }
@@ -101,12 +104,9 @@ pub fn sanitize_install_env(env: impl IntoIterator<Item = (String, String)>) -> 
         dirs.push(format!("{home}/.local/bin"));
         dirs.push(format!("{home}/.cargo/bin"));
     }
-    for dir in safe.get("PATH").cloned().unwrap_or_default().split(':').filter(|d| !d.is_empty()) {
-        if !dirs.iter().any(|known| known == dir) {
-            dirs.push(dir.to_owned());
-        }
-    }
-    safe.insert("PATH".into(), dirs.join(":"));
+    let inherited = safe.get("PATH").cloned().unwrap_or_default();
+    dirs.extend(split_path_list(&inherited).map(str::to_owned));
+    safe.insert("PATH".into(), join_path_list(dirs));
     safe
 }
 
@@ -228,20 +228,23 @@ mod tests {
         assert!(openshell_platform_support("macos", "aarch64").ok);
         assert!(!openshell_platform_support("macos", "x86_64").ok);
         assert!(openshell_platform_support("linux", "x86_64").ok);
-        assert!(!openshell_platform_support("windows", "x86_64").ok);
+        let windows = openshell_platform_support("windows", "x86_64");
+        assert!(!windows.ok);
+        assert!(windows.detail.contains("no Windows build"), "{}", windows.detail);
     }
 
     #[test]
     fn the_installer_never_sees_a_credential() {
         let env = sanitize_install_env([
             ("HOME".to_owned(), "/home/me".to_owned()),
-            ("PATH".to_owned(), "/usr/bin:/custom".to_owned()),
+            ("PATH".to_owned(), join_path_list(["/usr/bin", "/custom"])),
             ("ANTHROPIC_API_KEY".to_owned(), "sk".to_owned()),
             ("LC_TIME".to_owned(), "C".to_owned()),
         ]);
         assert!(!env.contains_key("ANTHROPIC_API_KEY"));
         assert_eq!(env["LC_TIME"], "C");
-        assert!(env["PATH"].starts_with("/opt/homebrew/bin:") && env["PATH"].ends_with(":/custom"));
+        let path: Vec<&str> = split_path_list(&env["PATH"]).collect();
+        assert_eq!((path[0], path[path.len() - 1]), ("/opt/homebrew/bin", "/custom"));
         assert_eq!(env["GIT_TERMINAL_PROMPT"], "0");
     }
 }
