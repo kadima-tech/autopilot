@@ -21,7 +21,7 @@ the problems showed up at run time.
 
 | Area | Before | Now |
 |---|---|---|
-| Build | Compiled; clippy failed on Windows from unused OpenShell code | Clean with `-D warnings` (`pnpm worker:check-windows`). A CI job that builds, lints and uploads the `.exe` is ready to apply (*Building for Windows*) |
+| Build | Compiled; clippy failed on Windows from unused OpenShell code | Clean with `-D warnings` (`pnpm worker:check-windows`). CI builds, lints and uploads the `.exe` on `windows-latest` (`worker-windows` job) |
 | `PATH` for harnesses and the `autopilot` tool | Split and joined with `:`, which breaks `C:\…` entries, so the harness had no usable `PATH` | `paths::split_path_list` / `join_path_list` use `;` on Windows |
 | Finding executables | Looked for a file named exactly `claude`, never `claude.exe` or `npm.cmd`, so every harness showed as missing | `which_all` resolves through `PATHEXT` and skips npm's extension-less shell shim, which Windows cannot start |
 | The `autopilot` command a run calls | A `#!/bin/sh` script only | Also `autopilot.cmd` for cmd and PowerShell; the shell script still works in Git Bash, which Claude Code's Bash tool uses |
@@ -134,25 +134,32 @@ If the TCP test fails, the control plane is not listening on the network
 
 ### 3. Get the worker
 
-There is no published Windows build yet, so build it on the PC:
+Either:
 
-```powershell
-winget install --id Rustlang.Rustup -e
-winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
-# Open a new PowerShell, then:
-git clone https://github.com/kadima-tech/autopilot.git C:\src\autopilot
-cd C:\src\autopilot
-cargo build --release -p autopilot-worker
-# The worker is target\release\autopilot-worker.exe
-```
+- **Download it from CI** (no compiler needed). The `worker-windows` job of
+  the *Images* workflow builds it on every push to `main` and every pull
+  request. Open the latest successful *Images* run on `main` in the
+  repository's **Actions** tab and download the
+  `autopilot-worker-windows-x64` artifact, or use the GitHub CLI:
 
-Once the `worker-windows` CI job is applied
-(`deploy/windows/worker-windows.ci.yml`, see *Building for Windows* below),
-you can skip the compiler instead: download the `autopilot-worker-windows-x64`
-artifact from the latest *Images* run on `main`
-(`gh run download --repo kadima-tech/autopilot -n autopilot-worker-windows-x64`).
-It holds `target\x86_64-pc-windows-msvc\release\autopilot-worker.exe` and
-`deploy\windows\install-worker.ps1`.
+  ```powershell
+  gh run download --repo kadima-tech/autopilot -n autopilot-worker-windows-x64 -D C:\src\autopilot-worker
+  cd C:\src\autopilot-worker
+  # It holds target\x86_64-pc-windows-msvc\release\autopilot-worker.exe
+  # and deploy\windows\install-worker.ps1.
+  ```
+
+- **Build it on the PC**:
+
+  ```powershell
+  winget install --id Rustlang.Rustup -e
+  winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+  # Open a new PowerShell, then:
+  git clone https://github.com/kadima-tech/autopilot.git C:\src\autopilot
+  cd C:\src\autopilot
+  cargo build --release -p autopilot-worker
+  # The worker is target\release\autopilot-worker.exe
+  ```
 
 See what the worker finds on this PC:
 
@@ -167,7 +174,8 @@ PowerShell and check `claude --version`.
 ### 4. Install it and keep it running
 
 ```powershell
-# From the checkout (or the unzipped artifact; use the .exe path it holds).
+# From the downloaded artifact or the checkout; give -Worker the .exe path you have
+# (artifact: .\target\x86_64-pc-windows-msvc\release\autopilot-worker.exe).
 Unblock-File .\deploy\windows\install-worker.ps1   # needed for a downloaded copy
 powershell -ExecutionPolicy Bypass -File .\deploy\windows\install-worker.ps1 `
   -Worker .\target\release\autopilot-worker.exe `
@@ -264,13 +272,10 @@ that needs approving again.
   (`rustup target add x86_64-pc-windows-msvc`) and clang. It type-checks and
   does not link: `ring`'s C files are compiled against stub headers, because
   the Windows SDK is not there.
-- **In CI**: `deploy/windows/worker-windows.ci.yml` is a `worker-windows` job
-  for `.github/workflows/images.yml` (GitHub-hosted `windows-latest`). It does
-  a release build and clippy, both gating, uploads the `.exe`, and runs the
-  test suite without failing on it. It is not applied yet: the agent's GitHub
-  credential has no `workflow` scope, so it cannot change workflow files.
-  Paste the job under `jobs:`, add `worker-windows` to `publish.needs`, and
-  push it yourself.
+- **In CI**: the `worker-windows` job in `.github/workflows/images.yml`
+  (GitHub-hosted `windows-latest`). It does a release build and clippy, both
+  gating, uploads the `.exe` as `autopilot-worker-windows-x64`, and runs the
+  test suite without failing on it. Publishing waits for it.
 - **On the PC**: `cargo build --release -p autopilot-worker` (step 3).
 
 ## Troubleshooting

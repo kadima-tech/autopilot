@@ -9,7 +9,7 @@
  * warnings` over the worker crates and the platform crate, so code that only
  * Windows compiles (`cfg(windows)`) is checked and Unix-only code does not
  * leave Windows warnings behind. It does not link: that needs MSVC, which
- * the `worker-windows` CI job (deploy/windows/worker-windows.ci.yml) has.
+ * the `worker-windows` job in .github/workflows/images.yml has.
  *
  * The one C dependency, `ring` (TLS), compiles a few C files in its build
  * script. Without the Windows SDK they are compiled by the system clang
