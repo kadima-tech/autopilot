@@ -14,13 +14,23 @@
 //! cover hides until the cover goes. Previews painted after it (inside the
 //! viewer) still show.
 //!
+//! A page drawn at a size that changes every frame (the canvas zooming)
+//! should be a [`still`] instead: an image of the page rendered once, which
+//! GPUI paints and scales in the same frame as everything around it.
+//!
 //! Off macOS, [`SUPPORTED`] is false and the element paints nothing; callers
 //! report the preview as unavailable.
 
 use gpui::{
-    App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
-    Pixels, Refineable, SharedString, Style, StyleRefinement, Styled, Window,
+    App, BackgroundExecutor, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, Pixels, Refineable, SharedString, Style, StyleRefinement, Styled,
+    Window,
 };
+use std::time::Duration;
+
+mod still;
+
+pub use still::{still, stills, Stills};
 
 pub const SUPPORTED: bool = cfg!(target_os = "macos");
 
@@ -39,15 +49,51 @@ pub struct ShownPreview {
 pub type Snapshot = std::rc::Rc<std::cell::RefCell<Option<Result<Vec<u8>, String>>>>;
 
 impl ShownPreview {
-    /// Whether the document is still loading.
-    pub fn loading(&self) -> bool {
-        self.view.loading()
+    /// WebKit's PNG of the preview once its document has loaded.
+    pub async fn png(&self, executor: &BackgroundExecutor) -> Result<Vec<u8>, String> {
+        rendered_png(&self.view, executor, Duration::ZERO).await
     }
+}
 
-    /// Ask WebKit for the preview's image; the answer arrives on a later
-    /// turn of the main thread.
-    pub fn snapshot(&self) -> Snapshot {
-        self.view.snapshot()
+/// How long a preview gets to finish loading, and then to answer.
+const RENDER_WAIT: Duration = Duration::from_secs(4);
+
+/// WebKit's PNG of `view`: once its document has loaded and `settle` more
+/// has passed (for late fonts and scripts), or why there is none.
+async fn rendered_png(
+    view: &native::View,
+    executor: &BackgroundExecutor,
+    settle: Duration,
+) -> Result<Vec<u8>, String> {
+    let tick = Duration::from_millis(100);
+    let mut waited = Duration::ZERO;
+    while view.loading() && waited < RENDER_WAIT {
+        executor.timer(tick).await;
+        waited += tick;
+    }
+    if view.loading() {
+        return Err(format!(
+            "its document was still loading after {} s",
+            RENDER_WAIT.as_secs()
+        ));
+    }
+    if !settle.is_zero() {
+        executor.timer(settle).await;
+    }
+    let snapshot = view.snapshot();
+    let mut waited = Duration::ZERO;
+    loop {
+        if let Some(answer) = snapshot.borrow_mut().take() {
+            return answer;
+        }
+        if waited >= RENDER_WAIT {
+            return Err(format!(
+                "WebKit did not answer the snapshot within {} s",
+                RENDER_WAIT.as_secs()
+            ));
+        }
+        executor.timer(tick).await;
+        waited += tick;
     }
 }
 
@@ -352,6 +398,8 @@ mod native {
 
         pub fn place(&self, _: Bounds<Pixels>, _: Bounds<Pixels>, _: bool) {}
 
+        pub fn stage(&self, _: f64, _: f64) {}
+
         pub fn loading(&self) -> bool {
             false
         }
@@ -554,6 +602,17 @@ mod native {
                 (cy + ch) - (by + bh)
             };
             self.web.setFrame(rect(bx - cx, web_y, bw, bh));
+            if !self.shown.replace(true) {
+                self.container.setHidden(false);
+            }
+        }
+
+        /// Lay the page out at `width` × `height` points outside the
+        /// window's visible area, shown to WebKit (so it renders) but to
+        /// no one else, for a [`super::still`].
+        pub fn stage(&self, width: f64, height: f64) {
+            self.container.setFrame(rect(-(width + 64.), 0., width, height));
+            self.web.setFrame(rect(0., 0., width, height));
             if !self.shown.replace(true) {
                 self.container.setHidden(false);
             }

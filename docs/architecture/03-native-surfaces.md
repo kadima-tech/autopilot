@@ -847,6 +847,15 @@ squeezed. The native view lives in the element's state, which GPUI drops
 the first frame the element is not drawn, so switching tab or screen,
 closing an overlay or the window removes it.
 
+- **Stills.** A live view trails its element by a frame and re-lays its page
+  out, in its own web process, whenever its size changes. Where a page is
+  drawn at a size that changes every frame (the Canvas while it zooms),
+  `web_preview::still` is used instead: WebKit lays the page out once, off
+  screen, at a fixed size (the Canvas uses the app's 1280×960 window), and
+  its snapshot is an ordinary GPUI image, painted in the same frame as its
+  frame and scaled by the GPU. Stills are cached by page, render three at a
+  time, and a slot keeps its previous still while a changed page renders.
+  The Canvas's full screen and Play still show the live page.
 - **Overlays.** A native view always draws above GPUI. Overlays mark
   themselves with `web_preview::cover()` (the dialog, a select's menu, the
   design gallery and viewer); a preview painted before the last cover hides

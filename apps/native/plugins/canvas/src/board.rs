@@ -37,6 +37,10 @@ const CONTEXT: &str = "CanvasBoard";
 const PAN_STEP: f64 = 55.;
 /// A press moves this far before it is a drag rather than a click.
 const DRAG_SLOP: f64 = 4.;
+/// The ground's dots sit this many world points apart, and never closer
+/// than the gap on screen.
+const GROUND_PITCH: f64 = 18.;
+const GROUND_MIN_GAP: f64 = 12.;
 
 /// The canvas's keys; plain keys only while the canvas, not a field, has focus.
 pub fn bindings() -> Vec<KeyBinding> {
@@ -203,24 +207,37 @@ impl CanvasScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let base = theme().base;
-        let view = self.viewport;
-        let zoom = view.zoom as f32;
-        let canvas_doc = self.canvas().cloned().unwrap_or_default();
         if !self.fitted && self.page.is_some() && self.bounds.get().is_some() {
             self.fitted = true;
             self.fit(cx);
         }
+        // The document is lent to the frame, not copied every frame: its
+        // HTML screens can be large.
+        let page = self.page.take();
+        let empty = Canvas::default();
+        let canvas_doc = page.as_ref().map_or(&empty, |page| &page.canvas);
+        let board = self.render_document(canvas_doc, page.is_some(), window, cx);
+        self.page = page;
+        board
+    }
+
+    fn render_document(
+        &mut self,
+        canvas_doc: &Canvas,
+        loaded: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let base = theme().base;
+        let view = self.viewport;
+        let zoom = view.zoom as f32;
 
         // The ground and the canvas's bounds, painted first.
         let bounds_cell = self.bounds.clone();
         let ground = canvas(
             move |bounds, _, _| bounds_cell.set(Some(bounds)),
             move |bounds: Bounds<Pixels>, _, window, _| {
-                let step = 18. * view.zoom;
-                if step < 8. {
-                    return;
-                }
+                let step = view.grid_step(GROUND_PITCH, GROUND_MIN_GAP);
                 let dot = color(ground::DOT);
                 let (w, h) = (f(bounds.size.width), f(bounds.size.height));
                 let mut x = view.pan.0.rem_euclid(step);
@@ -244,7 +261,7 @@ impl CanvasScreen {
         .inset_0();
 
         // Links, over the room outlines and under the frames.
-        let routes = connectors(&canvas_doc);
+        let routes = connectors(canvas_doc);
         let paint_routes = routes.clone();
         let wires = canvas(
             |_, _, _| (),
@@ -525,6 +542,7 @@ impl CanvasScreen {
             };
             let width = FRAME_W as f32 * zoom;
             let height = (FRAME_H - TAG_H) as f32 * zoom;
+            let still = sheet::still(frame, window, cx);
             let sheet = sheet::render(
                 SheetSpec {
                     frame,
@@ -535,7 +553,7 @@ impl CanvasScreen {
                     height,
                     mode: Mode::Edit,
                     picked: is_selected.then_some(self.layer),
-                    picture: self.images.get(&frame.image),
+                    picture: still.as_ref().or_else(|| self.images.get(&frame.image)),
                     key: &format!("canvas-{}", frame.id),
                 },
                 Some(on_element),
@@ -588,7 +606,7 @@ impl CanvasScreen {
             }
         }
 
-        if canvas_doc.rooms.is_empty() && self.page.is_some() {
+        if canvas_doc.rooms.is_empty() && loaded {
             board = board.child(self.render_empty(cx));
         }
 
@@ -606,7 +624,7 @@ impl CanvasScreen {
                     .bg(color(0x14171c))
                     .text_size(text::control())
                     .text_color(color(0xc9d0db))
-                    .child(where_label(&canvas_doc)),
+                    .child(where_label(canvas_doc)),
             )
             .child(self.render_hud(window, cx))
             .into_any_element()

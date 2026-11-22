@@ -3,12 +3,14 @@
 //! all from this one function. Design applies the room's styling, Wireframe
 //! strips it back for flow review; both keep the same elements.
 
-use super::model::{Frame, Layer, Representation, SCREEN_W};
+use super::model::{Frame, Layer, Representation, FRAME_H, FRAME_W, SCREEN_W, TAG_H};
 use autopilot_shared::design::preview::preview_document;
 use autopilot_ui::images::{picture_element, Picture};
 use autopilot_ui::theme::color;
 use autopilot_ui::web_preview::{self, web_preview};
-use gpui::{div, prelude::*, px, AnyElement, Div, FontWeight, SharedString, Stateful};
+use gpui::{
+    div, prelude::*, px, AnyElement, App, Div, FontWeight, SharedString, Stateful, Window,
+};
 
 /// The sheets are the product being designed, not the app's chrome, so they
 /// keep their own paper colours (as Design's previews keep `PAPER`).
@@ -118,23 +120,30 @@ pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
     };
 
     // An HTML screen is the page itself: no canvas card, head, heading or
-    // action drawn around it. Its fitter lays the app's 1280-wide document
-    // out and scales it to the frame, so the canvas's zoom magnifies the
-    // screen with it.
+    // action drawn around it. On the canvas it is the page's still (see
+    // [`still`]), so it is drawn in the same frame as its frame and scales
+    // with the zoom; full screen and Play show the live page, fitted by its
+    // own script.
     if frame.kind == "html" {
-        let body: AnyElement =
-            if !frame.html.is_empty() && width > 0. && height > 0. && web_preview::SUPPORTED {
-                web_preview(
-                    SharedString::from(format!("{key}-html")),
-                    fitted_document(&frame.html),
-                )
-                .size_full()
-                .into_any_element()
-            } else if frame.html.is_empty() {
-                well(look, scale, "No HTML page")
-            } else {
-                well(look, scale, "HTML page · open Full screen to view")
-            };
+        let body: AnyElement = if frame.html.is_empty() {
+            well(look, scale, "No HTML page")
+        } else if mode == Mode::Edit {
+            match picture {
+                Some(picture) => {
+                    picture_body(look, scale, picture, width, height, "Rendering screen…")
+                }
+                None => well(look, scale, "HTML page · open Full screen to view"),
+            }
+        } else if width > 0. && height > 0. && web_preview::SUPPORTED {
+            web_preview(
+                SharedString::from(format!("{key}-html")),
+                fitted_document(&frame.html),
+            )
+            .size_full()
+            .into_any_element()
+        } else {
+            well(look, scale, "HTML page · not available on this system")
+        };
         return div()
             .w(px(width))
             .h(px(height))
@@ -145,12 +154,9 @@ pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
 
     // An image screen is the picture itself.
     if frame.kind == "image" {
-        let body: AnyElement = match picture {
-            Some(picture @ Picture::Ready { .. }) => {
-                picture_element(picture, width, height).into_any_element()
-            }
-            Some(Picture::Failed(reason)) => well(look, scale, reason),
-            _ => well(look, scale, "Loading image…"),
+        let body = match picture {
+            Some(picture) => picture_body(look, scale, picture, width, height, "Loading image…"),
+            None => well(look, scale, "Loading image…"),
         };
         return div()
             .w(px(width))
@@ -215,11 +221,11 @@ pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
         .children(action)
 }
 
-/// The app's screens are written for a 1280×960 window. The canvas draws a
-/// frame at a fraction of that, so the page lays out at its design width and
-/// is scaled to fill the frame. The scale follows the frame, so the canvas's
-/// zoom magnifies the screen and its text instead of only revealing more of
-/// a full-size page.
+/// The app's screens are written for a 1280×960 window. The page lays out at
+/// its design width and is scaled to fill whatever shows it: exactly 1 for
+/// the canvas's still, which is rendered at that size, and the live view's
+/// size in full screen and Play, so the screen is magnified instead of
+/// revealing more of a full-size page.
 fn fitted_document(body: &str) -> String {
     let script = format!(
         r#"<script>(()=>{{const root=document.documentElement;const design=Math.max(1,{},root.scrollWidth,document.body.scrollWidth);root.style.width=design+"px";root.style.height=Math.max(1,document.body.scrollHeight)+"px";root.style.transformOrigin="0 0";const fit=()=>{{root.style.transform="scale("+(window.innerWidth/design)+")"}};fit();for(let n=1;n<=10;n++)setTimeout(fit,n*80);addEventListener("resize",fit);new ResizeObserver(fit).observe(root)}})();</script>"#,
@@ -231,6 +237,42 @@ fn fitted_document(body: &str) -> String {
         None => format!("{body}{script}"),
     };
     preview_document(&fitted)
+}
+
+/// A screen's picture filling `width` × `height`, or a note while it loads
+/// or when it failed.
+fn picture_body(
+    look: &palette::Sheet,
+    scale: f32,
+    picture: &Picture,
+    width: f32,
+    height: f32,
+    loading: &'static str,
+) -> AnyElement {
+    match picture {
+        Picture::Ready { .. } => picture_element(picture, width, height).into_any_element(),
+        Picture::Failed(reason) => well(look, scale, reason.clone()),
+        Picture::Loading => well(look, scale, loading),
+    }
+}
+
+/// The still an HTML frame shows on the canvas: its page laid out once at
+/// the app's window size ([`SCREEN_W`] wide, the frame's shape), so the
+/// zoom only scales the picture. `None` where WebKit is not available.
+pub fn still(frame: &Frame, window: &mut Window, cx: &mut App) -> Option<Picture> {
+    if frame.kind != "html" || frame.html.is_empty() || !web_preview::SUPPORTED {
+        return None;
+    }
+    let width = SCREEN_W as f32;
+    let height = (SCREEN_W * (FRAME_H - TAG_H) / FRAME_W) as f32;
+    Some(web_preview::still(
+        &SharedString::from(format!("canvas-still-{}", frame.id)),
+        &frame.html,
+        fitted_document,
+        (width, height),
+        window,
+        cx,
+    ))
 }
 
 fn well(look: &palette::Sheet, scale: f32, text: impl Into<SharedString>) -> AnyElement {

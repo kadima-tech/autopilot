@@ -27,6 +27,7 @@ use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::viewport::{Rect, Viewport, ZoomRange};
 use autopilot_ui::images::{self, Picture};
 use autopilot_ui::markdown::LinkHandler;
+use autopilot_ui::web_preview;
 use autopilot_ui::TextInput;
 use gpui::{
     prelude::*, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
@@ -165,6 +166,8 @@ impl CanvasScreen {
             Self::on_submit(&fields.y, cx, Self::apply_position),
             Self::on_submit(&fields.note, cx, Self::apply_note),
             Self::on_submit(&fields.combine, cx, Self::combine_picked),
+            // An HTML screen's still landing repaints its frame.
+            cx.observe(&web_preview::stills(cx), |_, _, cx| cx.notify()),
         ];
         Self {
             client,
