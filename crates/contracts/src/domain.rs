@@ -286,6 +286,13 @@ pub enum AttentionAction {
     Push,
 }
 
+/// Where a workstream's branch lives: on its forge, or in the control plane's mirror.
+#[contract]
+pub enum WorkspaceMode {
+    Mirror,
+    Forge,
+}
+
 /// Why a forge refused a push: the branch moved, the credential, a GitHub
 /// Actions workflow change without that scope, a branch rule or hook, or
 /// anything else.

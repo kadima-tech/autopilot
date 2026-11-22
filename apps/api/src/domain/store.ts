@@ -176,6 +176,29 @@ export class EventStore {
   }
 
   async append(workstreamId: string, inputs: EventInput[], actorId = "local-user"): Promise<StoredEvent[]> {
+    return (await this.write(workstreamId, inputs, actorId, null))!;
+  }
+
+  /**
+   * Append only if `when` holds, read under the workstream's lock so no other
+   * append can change the projection between the check and the write. Null
+   * when it did not hold.
+   */
+  async appendIf(
+    workstreamId: string,
+    inputs: EventInput[],
+    actorId: string,
+    when: (tx: Db) => Promise<boolean>,
+  ): Promise<StoredEvent[] | null> {
+    return this.write(workstreamId, inputs, actorId, when);
+  }
+
+  private async write(
+    workstreamId: string,
+    inputs: EventInput[],
+    actorId: string,
+    when: ((tx: Db) => Promise<boolean>) | null,
+  ): Promise<StoredEvent[] | null> {
     const parsed = inputs.map((input) => ({
       event: boundedEvent(input as EventInput),
       createdAt: input.createdAt ?? null,
@@ -183,16 +206,18 @@ export class EventStore {
     const projects = parsed.some(({ event }) => affectsProjection(event));
     // One transaction under the workstream's lock: the projection a client
     // receives is the log as of this append, never an older fold written last.
-    const { stored, view } = await this.db.tx(async (tx) => {
-      if (projects) await lockWorkstream(tx, workstreamId);
+    const written = await this.db.tx(async (tx) => {
+      if (projects || when) await lockWorkstream(tx, workstreamId);
+      if (when && !(await when(tx))) return null;
       const stored = await insertWorkstreamEvents(tx, workstreamId, parsed, actorId);
       return { stored, view: projects ? await refreshWorkstream(tx, workstreamId) : null };
     });
+    if (!written) return null;
 
-    for (const event of stored) this.bus.emit("message", { kind: "event", seq: event.seq, event } satisfies StreamMessage);
-    if (view) this.bus.emit("message", { kind: "workstream", workstream: view } satisfies StreamMessage);
+    for (const event of written.stored) this.bus.emit("message", { kind: "event", seq: event.seq, event } satisfies StreamMessage);
+    if (written.view) this.bus.emit("message", { kind: "workstream", workstream: written.view } satisfies StreamMessage);
 
-    return stored;
+    return written.stored;
   }
 
   /** Append without touching the projection (used for batched internal flows). */

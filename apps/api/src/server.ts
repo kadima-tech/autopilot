@@ -19,6 +19,7 @@ import { repairPromotedNotes } from "./domain/project-notes";
 import { RepoManager } from "./domain/repo-manager";
 import { rebuildAllWorkstreams } from "./domain/projector";
 import { reconcileEndedRuns } from "./domain/run-reconcile";
+import { baselineWorkstreamState } from "./domain/state-baseline";
 import { EventStore } from "./domain/store";
 import { TerminalManager } from "./domain/terminals";
 import { StepRunManager } from "./domain/step-runs";
@@ -158,6 +159,8 @@ async function main() {
   stage("rebuild workstream projections");
   const ended = await reconcileEndedRuns(db, store);
   if (ended > 0) console.log(`[api] recorded the end of ${ended} run(s) whose final event was missing`);
+  const baselined = await baselineWorkstreamState(db, store);
+  if (baselined > 0) console.log(`[api] recorded the stored state of ${baselined} workstream(s) as their baseline event`);
   const rebuilt = await rebuildAllWorkstreams(db);
   stage("start services");
   if (rebuilt > 0) console.log(`[api] reconciled ${rebuilt} workstream projection(s) from the event log`);

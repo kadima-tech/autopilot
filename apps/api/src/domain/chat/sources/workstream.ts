@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentToolAccess, ChatRef, EventInput, LeaseGit, LeaseGitForge, LeaseGitForgeWorkspace, LeaseGitMirror } from "@autopilot/contracts";
+import type { AgentToolAccess, ChatRef, EventInput, LeaseGit, LeaseGitForge, LeaseGitForgeWorkspace, LeaseGitMirror, WorkspaceMode } from "@autopilot/contracts";
 import {
   leaseChat,
   parseEvent,
@@ -25,7 +25,6 @@ import {
   unpushedRefusedWaitReason,
   unpushedWaitReason,
   workspaceWaitReason,
-  type WorkspaceMode,
 } from "../../forge-workspace";
 import { providerForRemote, remoteHost, sealedForgeAccess } from "../../providers";
 import { previousRunBrief } from "../../run-brief";
@@ -551,10 +550,11 @@ export class WorkstreamTurnSource implements TurnSource {
           await this.noteWaiting(run, options.fleet?.[claim.skip] ? null : workspaceWaitReason(claim.skip));
           continue;
         }
-        await this.db.rows(`update workstreams set workspace_mode = $2 where id = $1 and workspace_mode is null`, [
-          run.workstream_id,
-          claim.mode,
-        ]);
+        const workstreamId = String(run.workstream_id);
+        await this.store.appendIf(workstreamId, [{ type: "workstream.workspace.chosen", payload: { mode: claim.mode } }], "system", async (tx) => {
+          const current = await tx.one<Row>(`select workspace_mode from workstreams where id = $1`, [workstreamId]);
+          return current?.workspace_mode == null;
+        });
         if (claim.mode === "mirror" && run.repo_ready !== true) {
           // Cloning can take minutes: the run stays queued and the hub is woken when the mirror is ready.
           void this.commands.prepareWorkstream?.(String(run.workstream_id));

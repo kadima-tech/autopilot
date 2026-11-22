@@ -69,6 +69,7 @@ named! {
     "schema:bugReportRequestSchema" => crate::bug_report::BugReportRequest,
     "schema:AttentionAction" => crate::domain::AttentionAction,
     "schema:PushRefusalKind" => crate::domain::PushRefusalKind,
+    "schema:WorkspaceMode" => crate::domain::WorkspaceMode,
     "schema:ChatDecisionWidget" => crate::domain::ChatDecisionWidget,
     "schema:ChatDeliveryMode" => crate::domain::ChatDeliveryMode,
     "schema:NoteCaptureStatus" => crate::domain::NoteCaptureStatus,

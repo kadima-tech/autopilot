@@ -2,8 +2,8 @@ import type { ChangeRequestStatus } from "@autopilot/contracts";
 import { changeRequestNumber } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { parseRepoSlug, providerForRemote } from "./providers";
-import type { EventStore, StreamMessage } from "./store";
-import { loadWorkstreamView, parseStoredChange } from "./views";
+import type { EventStore } from "./store";
+import { parseStoredChange } from "./views";
 
 type Row = Record<string, any>;
 
@@ -193,27 +193,7 @@ export class ChangeRequestSync {
   private async persist(ws: Row, change: ChangeRequestStatus): Promise<void> {
     if (sameChangeRequest(parseStoredChange(ws.pr_status), change)) return;
 
-    const number = Number(change.number);
-    await this.db.rows(
-      `update workstreams
-          set pr_status = $2::jsonb,
-              pr_url = coalesce(nullif($3, ''), pr_url),
-              pr_number = coalesce($4, pr_number),
-              pr_provider = coalesce(nullif($5, ''), pr_provider)
-        where id = $1`,
-      [
-        ws.id,
-        JSON.stringify(change),
-        String(change.url ?? ""),
-        Number.isFinite(number) && number > 0 ? number : null,
-        String(change.provider ?? ""),
-      ],
-    );
-
-    const view = await loadWorkstreamView(this.db, ws.id);
-    if (view) {
-      this.store.bus.emit("message", { kind: "workstream", workstream: view } satisfies StreamMessage);
-    }
+    await this.store.append(String(ws.id), [{ type: "change.observed", payload: { status: { ...change } } }], "system");
   }
 
   private reportError(workstreamId: string, error: string): void {

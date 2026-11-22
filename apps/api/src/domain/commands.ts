@@ -1082,12 +1082,6 @@ export class CommandService {
   private async recordUnpushedWork(ws: Row, next: UnpushedWork | null, actorId = "worker"): Promise<void> {
     const current = unpushedWorkOf(ws);
     if (current?.runtimeId === next?.runtimeId && current?.sha === next?.sha && current?.refused === next?.refused) return;
-    await this.db.rows(`update workstreams set unpushed_runtime_id = $2, unpushed_sha = $3, unpushed_refused = $4 where id = $1`, [
-      ws.id,
-      next?.runtimeId ?? null,
-      next?.sha ?? null,
-      next?.refused ?? null,
-    ]);
     const event: EventInput = next
       ? {
           type: "workstream.unpushed.held",
@@ -1140,7 +1134,6 @@ export class CommandService {
     const held = unpushedWorkOf(ws);
     if (!held) return { ok: false, error: "No computer holds unpushed commits of this workstream" };
     const runtimeName = await this.runtimeName(held.runtimeId);
-    await this.db.rows(`update workstreams set unpushed_runtime_id = null, unpushed_sha = null, unpushed_refused = null where id = $1`, [workstreamId]);
     await this.db.rows(`update runs set waiting = null where workstream_id = $1 and status = 'queued'`, [workstreamId]);
     await this.store.append(
       workstreamId,
@@ -1972,8 +1965,8 @@ export class CommandService {
     if (running) return running;
     const work = this.prepareWorkstreamRepository(workstreamId)
       .then(
-        async () => {
-          await this.db.rows(`update workstreams set repo_ready = true where id = $1`, [workstreamId]);
+        async (branchBaseSha) => {
+          await this.store.append(workstreamId, [{ type: "workstream.workspace.prepared", payload: { branchBaseSha } }], "system");
           this.hub?.wake();
         },
         async (err) => {
@@ -1983,7 +1976,7 @@ export class CommandService {
             [workstreamId],
           );
           for (const run of queued) await failUnleasedRun(this.db, this.store, run, error);
-          await this.db.rows(`update workstreams set workspace_mode = null where id = $1 and not repo_ready`, [workstreamId]);
+          await this.store.append(workstreamId, [{ type: "workstream.workspace.failed", payload: { error } }], "system");
           if (queued.length === 0) console.warn(`[api] could not prepare the repository of ${workstreamId}: ${error}`);
         },
       )
@@ -2015,10 +2008,11 @@ export class CommandService {
   }
 
   /** Mirror, fresh base and branch ref; the checkout is added when a run is leased. */
-  private async prepareWorkstreamRepository(workstreamId: string): Promise<void> {
+  /** Prepare the mirror and the branch; returns a new branch's fork point. */
+  private async prepareWorkstreamRepository(workstreamId: string): Promise<string | null> {
     const ws = await this.db.one<Row>(`select repo_id, branch, base_branch from workstreams where id = $1`, [workstreamId]);
     const repo = ws?.repo_id ? await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]) : null;
-    if (!ws || !repo) return;
+    if (!ws || !repo) return null;
     // Imported Conductor projects point at the checkout that already has the
     // objects, so the first task does not re-download the repository.
     const sourcePath = repo.source_path && existsSync(repo.source_path) ? String(repo.source_path) : null;
@@ -2049,15 +2043,7 @@ export class CommandService {
     // new branch records its fork point, which the Changes panel diffs from.
     const existed = await this.repos.hasRef(repoPath, `refs/heads/${ws.branch}`);
     await this.repos.createBranch(repoPath, String(ws.branch), baseRef);
-    if (!existed) {
-      const fork = await this.repos.revParse(repoPath, baseRef).catch(() => null);
-      if (fork) {
-        await this.db.rows(
-          `update workstreams set branch_base_sha = coalesce(branch_base_sha, $2) where id = $1`,
-          [workstreamId, fork],
-        );
-      }
-    }
+    return existed ? null : await this.repos.revParse(repoPath, baseRef).catch(() => null);
   }
 
   /**
@@ -6224,10 +6210,7 @@ export class CommandService {
         mergeableState: "merged",
         ...(mergeCommitSha === undefined ? {} : { mergeCommitSha }),
       };
-      await this.db.rows(`update workstreams set pr_status = $2::jsonb where id = $1`, [
-        ws.id,
-        JSON.stringify(mergedStatus),
-      ]);
+      await this.store.append(ws.id, [{ type: "change.observed", payload: { status: { ...mergedStatus } } }], actorId);
     }
     await this.store.append(ws.id, [{ type: "workstream.integrated", payload: { branch: ws.base_branch, sha } }], actorId);
     if (await advanceProjectTaskForDelivery(this.db, ws.project_task_id, "done")) {
@@ -6273,10 +6256,7 @@ export class CommandService {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
 
-    await this.db.rows(`update workstreams set pr_status = $2::jsonb where id = $1`, [
-      ws.id,
-      JSON.stringify(change),
-    ]);
+    await this.store.append(ws.id, [{ type: "change.observed", payload: { status: { ...change } } }], actorId);
     await this.store.append(
       ws.id,
       [
@@ -6640,7 +6620,7 @@ export class CommandService {
     }
     // The worker pushed a forge workspace's branch itself and measured it; nothing below reads a repository for one.
     const forge = ws?.workspace_mode === "forge" ? forgeReport(reported) : null;
-    if (forge?.headSha) await this.db.rows(`update workstreams set head_sha = $2 where id = $1`, [ws!.id, forge.headSha]);
+    if (forge?.headSha) await this.store.append(ws!.id, [{ type: "git.pushed", payload: { runId, sha: forge.headSha } }], "worker");
     if (ws) {
       const next = unpushedAfterRun(unpushedWorkOf(ws), {
         runtimeId: run.runtime_id ? String(run.runtime_id) : null,

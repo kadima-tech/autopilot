@@ -1,15 +1,6 @@
-import { MAX_REPORTED_CHANGED_PATHS, type PushRefusalKind, type WorkspaceDiffStat, type WorkspaceTransport } from "@autopilot/contracts";
+import { MAX_REPORTED_CHANGED_PATHS, type PushRefusalKind, type WorkspaceDiffStat, type WorkspaceMode, type WorkspaceTransport } from "@autopilot/contracts";
 import type { BranchComparison } from "./providers/types";
 
-/**
- * Where a workstream's branch lives.
- *
- * forge: on the repository's forge. The worker fetches it from there and
- *   pushes it back; the control plane keeps the branch name and `head_sha`
- *   and never clones, checks out, packs or diffs the repository.
- * mirror: in the control plane's bare mirror, with a checkout beside it.
- */
-export type WorkspaceMode = "forge" | "mirror";
 
 /** A workstream's mode, or null while no runtime has claimed it. */
 export function fixedWorkspaceMode(ws: { workspace_mode?: unknown; repo_ready?: unknown }): WorkspaceMode | null {

@@ -1,8 +1,9 @@
 # Workstream state: one source of truth
 
-> **Status:** Phases 0 and 1 implemented on 2026-11-22. Not done from Phase 0:
-> flagging GitHub connections made before the `workflow` scope was requested
-> (the refused-push attention names the fix instead). Phases 2–5 not started.
+> **Status:** Phases 0 and 1, and step 2a of Phase 2, implemented on
+> 2026-11-22. Not done from Phase 0: flagging GitHub connections made before
+> the `workflow` scope was requested (the refused-push attention names the fix
+> instead). Steps 2b–2d and Phases 3–5 not started.
 >
 > **Trigger:** workstream `ws_bafadf79e2` ("App locks up when volume disappears
 > for a moment"). The agent reported the work as committed and the pull request
@@ -138,6 +139,30 @@ follow-up prompt that names the rejection.
   view without a new version, so Phase 4 clients must accept an equal version.
 
 ### Phase 2 — Everything through the log (D1, D3, D5)
+
+Shipped in four steps:
+
+- **2a (done): workstream columns.** `head_sha` (`git.pushed`), `pr_status`
+  (`change.observed`, appended only when the status changed), `unpushed_*`
+  (the existing `workstream.unpushed.held` / `.cleared`), `branch_base_sha`,
+  `repo_ready` and `workspace_mode` (`workstream.workspace.chosen` /
+  `.prepared` / `.failed`) are written only by the projector. The claim's
+  compare-and-set uses `EventStore.appendIf`, which checks under the
+  workstream lock. `repo_ready` is true unless the log has
+  `workstream.created`, as the column default always meant. A one-off
+  `workstream.state.baselined` event per workstream (marker
+  `migration.workstream_state_baselined` in `app_settings`) records what was
+  written directly before. `projection-guard.test.ts` fails if other code
+  writes a projected column; conductor adoption's `status`/`stats` and the
+  create insert's `repo_ready = false` are named exceptions.
+  `forge.head.observed` was not needed: nothing reads a forge head other than
+  the one the worker pushed.
+- **2b: run status** through events (closes the gap where `runs` says
+  completed while the screenshot step delays `run.completed`).
+- **2c: lease transitions** as events, rebuilt at boot.
+- **2d: checkpoint safe points** from `git.pushed`.
+
+The original plan:
 
 - New events: `git.pushed { sha }`, `git.push.rejected { kind, detail }`,
   `change.observed { status }` (replacing direct `pr_status` writes),

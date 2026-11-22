@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { AttentionItem, StoredEvent } from "@autopilot/contracts";
-import { PushRefusalKind, WorkstreamStatus } from "@autopilot/contracts";
+import { PushRefusalKind, WorkspaceMode, WorkstreamStatus } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { unpushedAttentionDetail, unpushedRefusedAttention } from "./forge-workspace";
 import { loadWorkstreamView } from "./views";
@@ -45,6 +45,17 @@ export interface Projection {
   stats: WorkstreamStats;
   /** Opened review request, if any. Derived so a rebuild cannot lose the link. */
   changeRequest: { provider: string; number: number; url: string } | null;
+  workspace: WorkspaceState;
+}
+
+/** Where the workstream's branch is and what the forge last said about it. */
+export interface WorkspaceState {
+  headSha: string | null;
+  prStatus: Record<string, unknown> | null;
+  unpushed: { runtimeId: string; runtimeName: string; sha: string; refused: PushRefusalKind | null } | null;
+  branchBaseSha: string | null;
+  repoReady: boolean;
+  workspaceMode: WorkspaceMode | null;
 }
 
 type ChangeTotals = { files: number; additions: number; deletions: number };
@@ -118,8 +129,8 @@ export function project(events: StoredEvent[]): Projection {
   // Review state is derived, not stored: a rebuilt projection must recover the
   // pull request it knows about, exactly like status and stats.
   let changeRequest: { provider: string; number: number; url: string } | null = null;
-  // Commits that never reached the remote and live in one computer's checkout.
-  let unpushed: { runtimeName: string; sha: string; refused: PushRefusalKind | null } | null = null;
+  // Ready unless Autopilot created the branch: adopted and older workstreams already have their checkout.
+  const workspace: WorkspaceState = { headSha: null, prStatus: null, unpushed: null, branchBaseSha: null, repoReady: true, workspaceMode: null };
 
   const touchRun = (runId: string, taskId: string | null, status: string) => {
     const existing = runs.get(runId);
@@ -259,16 +270,53 @@ export function project(events: StoredEvent[]): Projection {
           importedStats = p.stats as Partial<WorkstreamStats>;
         }
         break;
+      case "workstream.created":
+        workspace.repoReady = false;
+        break;
       case "workstream.unpushed.held":
-        unpushed = {
+        workspace.unpushed = {
+          runtimeId: String(p.runtimeId ?? ""),
           runtimeName: String(p.runtimeName ?? "another computer"),
           sha: String(p.sha ?? ""),
           refused: PushRefusalKind.safeParse((p.refused as { kind?: unknown } | undefined)?.kind).data ?? null,
         };
         break;
       case "workstream.unpushed.cleared":
-        unpushed = null;
+        workspace.unpushed = null;
         break;
+      case "workstream.workspace.chosen":
+        workspace.workspaceMode ??= WorkspaceMode.safeParse(p.mode).data ?? null;
+        break;
+      case "workstream.workspace.prepared":
+        workspace.repoReady = true;
+        workspace.branchBaseSha ??= typeof p.branchBaseSha === "string" && p.branchBaseSha ? p.branchBaseSha : null;
+        break;
+      case "workstream.workspace.failed":
+        if (!workspace.repoReady) workspace.workspaceMode = null;
+        break;
+      case "git.pushed":
+        if (typeof p.sha === "string" && p.sha) workspace.headSha = p.sha;
+        break;
+      case "change.observed":
+        workspace.prStatus = p.status && typeof p.status === "object" ? (p.status as Record<string, unknown>) : null;
+        break;
+      case "workstream.state.baselined": {
+        const held = p.unpushed as Record<string, unknown> | null | undefined;
+        workspace.headSha = typeof p.headSha === "string" ? p.headSha : null;
+        workspace.prStatus = p.prStatus && typeof p.prStatus === "object" ? (p.prStatus as Record<string, unknown>) : null;
+        workspace.unpushed = held
+          ? {
+              runtimeId: String(held.runtimeId ?? ""),
+              runtimeName: String(held.runtimeName ?? "another computer"),
+              sha: String(held.sha ?? ""),
+              refused: PushRefusalKind.safeParse(held.refused).data ?? null,
+            }
+          : null;
+        workspace.branchBaseSha = typeof p.branchBaseSha === "string" ? p.branchBaseSha : null;
+        workspace.repoReady = p.repoReady === true;
+        workspace.workspaceMode = WorkspaceMode.safeParse(p.workspaceMode).data ?? null;
+        break;
+      }
       case "workstream.archived":
         archived = true;
         archivedChanged = true;
@@ -352,6 +400,7 @@ export function project(events: StoredEvent[]): Projection {
   const some = (s: string) => list.some((r) => r.status === s);
 
   // While a run works, that computer is already bringing the commits along.
+  const unpushed = workspace.unpushed;
   const heldElsewhere: DerivedAttention[] =
     unpushed && !some("running") && !some("leased")
       ? [
@@ -425,6 +474,7 @@ export function project(events: StoredEvent[]): Projection {
     archivedChanged,
     attentions,
     changeRequest,
+    workspace,
     stats: {
       ...stats,
       filesChanged: change.files,
@@ -462,6 +512,15 @@ export async function refreshWorkstream(db: Db, workstreamId: string) {
   });
 }
 
+function observedChangeLink(status: Record<string, unknown> | null): { provider: string; number: number; url: string } | null {
+  if (!status) return null;
+  const url = typeof status.url === "string" ? status.url : "";
+  const number = Number(status.number);
+  const valid = Number.isFinite(number) && number > 0;
+  if (!url && !valid) return null;
+  return { url, number: valid ? number : 0, provider: typeof status.provider === "string" ? status.provider : "" };
+}
+
 async function writeProjection(tx: Db, workstreamId: string): Promise<void> {
   const events = await tx.rows<StoredEvent>(
     `select seq, workstream_id as "workstreamId", run_id as "runId", type, payload,
@@ -475,6 +534,9 @@ async function writeProjection(tx: Db, workstreamId: string): Promise<void> {
 
   const projection = project(events);
   const version = Number(events.at(-1)?.seq ?? 0);
+  const ws = projection.workspace;
+  // A link the forge reported without a change.opened event (adopted, or opened outside Autopilot).
+  const link = projection.changeRequest ?? observedChangeLink(ws.prStatus);
 
   await tx.rows(
     `update workstreams
@@ -483,18 +545,29 @@ async function writeProjection(tx: Db, workstreamId: string): Promise<void> {
             pr_number = coalesce($5, pr_number),
             pr_provider = coalesce($6, pr_provider),
             archived = case when $7 then $8 else archived end,
-            version = $9
+            version = $9,
+            head_sha = $10, pr_status = $11::jsonb,
+            unpushed_runtime_id = $12, unpushed_sha = $13, unpushed_refused = $14,
+            branch_base_sha = $15, repo_ready = $16, workspace_mode = $17
       where id = $1`,
     [
       workstreamId,
       projection.status,
       JSON.stringify(projection.stats),
-      projection.changeRequest?.url ?? null,
-      projection.changeRequest?.number ?? null,
-      projection.changeRequest?.provider ?? null,
+      link?.url || null,
+      link?.number || null,
+      link?.provider || null,
       projection.archivedChanged,
       projection.archived,
       version,
+      ws.headSha,
+      ws.prStatus ? JSON.stringify(ws.prStatus) : null,
+      ws.unpushed?.runtimeId ?? null,
+      ws.unpushed?.sha ?? null,
+      ws.unpushed?.refused ?? null,
+      ws.branchBaseSha,
+      ws.repoReady,
+      ws.workspaceMode,
     ],
   );
   await tx.rows(`delete from attention_items where workstream_id = $1`, [workstreamId]);
