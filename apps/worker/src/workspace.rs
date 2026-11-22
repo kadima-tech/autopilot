@@ -604,6 +604,7 @@ async fn fetch_from_forge(
             forge_git(repo, credential, Some((&label, on_progress)), &args).await.map_err(|err| anyhow::anyhow!("Could not fetch {from} from {url}: {err}"))
         }
     };
+    ensure_base_branch(repo, lease, credential, on_progress).await?;
     fetch(lease.base_branch.clone(), base.clone()).await?;
     let listed = forge(
         format!("look up {} on", lease.branch),
@@ -634,6 +635,47 @@ async fn fetch_from_forge(
         }
     }
     Ok((forge_head.clone(), Some(forge_head)))
+}
+
+/// Make sure the forge has the base branch a run starts from.
+///
+/// A repository with no commits has no base to fetch: the base branch is
+/// created with an empty-tree `Initial commit`, pushed with this run's own
+/// credential, so the run then continues exactly as on any repository and its
+/// work is pushed to its branch as usual. A repository that has commits but
+/// not the configured base fails here, before the harness starts, naming the
+/// next step.
+async fn ensure_base_branch(
+    repo: &Path,
+    lease: &LeaseGitForgeWorkspace,
+    credential: &ForgeCredential,
+    on_progress: &(dyn Fn(&str) + Sync),
+) -> anyhow::Result<()> {
+    let url = &lease.forge.url;
+    let base = &lease.base_branch;
+    let heads = forge_git(repo, credential, None, &["ls-remote", "--heads", url.as_str()].map(str::to_owned))
+        .await
+        .map_err(|err| anyhow::anyhow!("Could not list the branches of {url}: {err}"))?;
+    let names: Vec<&str> = heads.lines().filter_map(|line| line.split_whitespace().nth(1)).collect();
+    let name = crate::git_progress::remote_label(url);
+    if names.contains(&format!("refs/heads/{base}").as_str()) {
+        return Ok(());
+    }
+    if !names.is_empty() {
+        bail!("{name} has no branch {base}, which this project uses as its base, so the run did not start. Create {base} on the forge, or change the project's base branch to one of its branches.");
+    }
+    on_progress(&format!("{name} has no commits yet; creating {base} with an initial commit"));
+    let tree = git(repo, &["hash-object", "-w", "-t", "tree", "/dev/null"]).await?;
+    let identity = ["-c", "user.name=Autopilot", "-c", "user.email=autopilot@localhost"];
+    let mut args = identity.to_vec();
+    args.extend(["commit-tree", &tree, "-m", "Initial commit"]);
+    let commit = git(repo, &args).await?;
+    let target = format!("{commit}:refs/heads/{base}");
+    forge_git(repo, credential, None, &["push", "--quiet", url.as_str(), &target].map(str::to_owned)).await.map_err(|err| {
+        let kind = push_refusal(&err);
+        anyhow::Error::from(PushRefused { kind, message: format!("Could not create {base} in the empty repository {url}: {}.{}", err.to_string().trim_end_matches('.'), push_advice(kind)) })
+    })?;
+    Ok(())
 }
 
 async fn is_ancestor(cwd: &Path, ancestor: &str, descendant: &str) -> bool {
@@ -1226,6 +1268,43 @@ mod tests {
             "expectedHead": expected, "forge": { "url": url, "access": null }
         }))
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_empty_repository_gets_its_base_branch_and_then_works_like_any_other() {
+        let root = tempfile::tempdir().unwrap();
+        let empty = root.path().join("empty.git");
+        git(root.path(), &["init", "-q", "--bare", "-b", "main", &empty.display().to_string()]).await.unwrap();
+        let url = format!("file://{}", empty.display());
+        let config = GitTransport { data_dir: root.path().join("data"), control_base: "http://127.0.0.1:1".into() };
+        let quiet = |_: &str| {};
+        let quiet = &quiet as &(dyn Fn(&str) + Sync);
+        let lease = forge_lease(&url, None);
+
+        let first = prepare_git_worktree(&config, "ws_1", &lease, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        assert_eq!(git(&empty, &["log", "--format=%s", "main"]).await.unwrap(), "Initial commit");
+        commit(&first.path, "one.txt", "1\n").await;
+        let report = push_git_worktree(&first, &lease, None, &ForgeCredential::leased(None), false).await.unwrap();
+        assert_eq!(report.head_sha, forge_head(&empty).await);
+        assert!(report.head_sha.is_some());
+
+        let second = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, None), "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        assert_eq!(git(&empty, &["rev-list", "--count", "main"]).await.unwrap(), "1", "the second run does not create another initial commit");
+        assert!(second.path.exists());
+    }
+
+    #[tokio::test]
+    async fn a_missing_base_branch_fails_before_the_run_naming_the_branch_and_the_next_step() {
+        let root = tempfile::tempdir().unwrap();
+        let (forge, url) = forge(root.path()).await;
+        git(&forge, &["branch", "-m", "main", "trunk"]).await.unwrap();
+        let config = GitTransport { data_dir: root.path().join("data"), control_base: "http://127.0.0.1:1".into() };
+        let quiet = |_: &str| {};
+        let quiet = &quiet as &(dyn Fn(&str) + Sync);
+        let err = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, None), "main", &ForgeCredential::leased(None), quiet, quiet).await.err().unwrap();
+        let text = format!("{err:#}");
+        assert!(text.contains("forge") && text.contains("no branch main") && text.contains("base branch"), "{text}");
+        assert!(!config.data_dir.join("worktrees").exists() || !text.contains("couldn't find remote ref"));
     }
 
     #[tokio::test]
