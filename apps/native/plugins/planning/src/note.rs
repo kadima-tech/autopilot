@@ -1,15 +1,17 @@
-//! The Notes tab, laid out like a notes app: the list on the left (search,
-//! status filter, a checkbox per note for multi-select) and the note that is
-//! clicked open on the right, editable in place and saved back with the
-//! revision it was opened at. New notes start as a draft in the same pane.
+//! The Notes tab, laid out like a notes app. All controls sit at the top:
+//! the actions (refine or delete the ticked notes, new note), search and the
+//! status filter. Below a separator, the list (a checkbox per note for
+//! multi-select) and the clicked note, edited in place. Edits save on their
+//! own shortly after typing stops, guarded by the revision the note was read
+//! at; a new note is created once it has some text.
 
 use super::tabs::note;
 use super::{Busy, Loaded, PlanningScreen};
-use autopilot_kit::cards::{self, hint};
+use autopilot_kit::cards::hint;
 use autopilot_kit::screen::{self, section_head};
 use autopilot_shared::planning::{
-    note_bulk, note_delete_label, note_listing, note_status_label, NoteFilter, ProjectNote,
-    ProjectNoteBody,
+    note_bulk, note_delete_label, note_listing, note_status_label, NoteFilter, NoteListing,
+    ProjectNote, ProjectNoteBody,
 };
 use autopilot_shared::present::{now_seconds, relative_time};
 use autopilot_ui::choice::ChoiceBuilder;
@@ -17,9 +19,12 @@ use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Banner, Button, Checkbox, Count, Segmented, Tag};
 use gpui::prelude::*;
 use gpui::{div, px, AnyElement, ClickEvent, Context, Focusable, FontWeight, SharedString, Window};
+use std::time::Duration;
 
 /// The list pane's width; the open note takes the rest.
 const LIST_WIDTH: f32 = 340.;
+/// How long typing has to pause before an edit is saved.
+const SAVE_AFTER: Duration = Duration::from_millis(600);
 
 impl PlanningScreen {
     /// Read the note's whole body and show it in the editor pane.
@@ -30,6 +35,8 @@ impl PlanningScreen {
         if self.note_open.key == id && !self.note_draft {
             return;
         }
+        // An edit still waiting for its pause is saved before the pane moves on.
+        self.save_note(cx);
         self.note_draft = false;
         self.notes_confirm = None;
         self.note_open = Loaded {
@@ -49,7 +56,9 @@ impl PlanningScreen {
 
     /// Start a new note in the editor pane; it exists once it is saved.
     fn new_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_note(cx);
         self.note_open = Loaded::default();
+        self.note_sent = Default::default();
         self.note_draft = true;
         self.note_error = None;
         self.notes_confirm = None;
@@ -63,6 +72,7 @@ impl PlanningScreen {
 
     fn close_note(&mut self, cx: &mut Context<Self>) {
         self.note_open = Loaded::default();
+        self.note_sent = Default::default();
         self.note_draft = false;
         self.note_error = None;
         cx.notify();
@@ -70,9 +80,9 @@ impl PlanningScreen {
 
     fn apply_note(&mut self, result: Result<ProjectNoteBody, String>, cx: &mut Context<Self>) {
         self.note_open.loading = false;
-        self.note_busy = false;
         match result {
             Ok(opened) if opened.id == self.note_open.key => {
+                self.note_sent = (opened.title.clone(), opened.body.clone());
                 self.note_title
                     .update(cx, |input, cx| input.set_text(opened.title.clone(), cx));
                 self.note_body
@@ -92,22 +102,55 @@ impl PlanningScreen {
         self.load_notes(cx);
     }
 
-    /// Save the open note, or create the draft and open what was created.
+    /// The editor's title and body as typed.
+    fn note_fields(&self, cx: &Context<Self>) -> (String, String) {
+        (
+            self.note_title.read(cx).text().to_owned(),
+            self.note_body.read(cx).text().to_owned(),
+        )
+    }
+
+    /// A field changed: save once typing pauses. Opening a note fills the
+    /// fields too; that is not an edit, as nothing differs from what is saved.
+    pub(super) fn note_edited(&mut self, cx: &mut Context<Self>) {
+        let editing = self.note_draft || self.note_open.value.is_some();
+        if !editing || self.note_fields(cx) == self.note_sent {
+            return;
+        }
+        self.note_edits += 1;
+        let edit = self.note_edits;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_AFTER).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.note_edits == edit {
+                    this.save_note(cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Persist what differs from the last save: update the open note, or
+    /// create the draft once it has text. One save runs at a time; whatever
+    /// was typed meanwhile is saved when it answers.
     fn save_note(&mut self, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
             return;
         };
-        if self.note_busy {
+        let (title, body) = self.note_fields(cx);
+        if self.note_busy || (title.clone(), body.clone()) == self.note_sent {
             return;
         }
-        let title = self.note_title.read(cx).text().to_owned();
-        let body = self.note_body.read(cx).text().to_owned();
         let opened = self.note_open.value.clone();
-        if opened.is_none() && !self.note_draft {
-            return;
+        match &opened {
+            None if !self.note_draft => return,
+            None if title.trim().is_empty() && body.trim().is_empty() => return,
+            _ => {}
         }
         self.note_busy = true;
         self.note_error = None;
+        let sent = (title.clone(), body.clone());
         screen::fetch(
             &self.client,
             cx,
@@ -128,15 +171,24 @@ impl PlanningScreen {
                 client.project_note(&project, &id)
             },
             move |this, result, cx| {
-                match &result {
+                this.note_busy = false;
+                match result {
                     Err(error) => this.note_error = Some(error.message()),
                     Ok(saved) => {
-                        this.note_draft = false;
-                        this.note_open.key = saved.id.clone();
+                        // The fields keep what is typed; only the revision and
+                        // the record behind them move on.
+                        let created = this.note_draft && this.note_open.value.is_none();
+                        if created || this.note_open.key == saved.id {
+                            this.note_draft = false;
+                            this.note_open.key = saved.id.clone();
+                            this.note_open.value = Some(saved);
+                            this.note_sent = sent;
+                            this.save_note(cx);
+                        }
                         this.reload_notes(cx);
                     }
                 }
-                this.apply_note(result.map_err(|e| e.message()), cx);
+                cx.notify();
             },
         );
         cx.notify();
@@ -246,6 +298,32 @@ impl PlanningScreen {
             .child(Button::new("notes-new", "New note").primary().on_click(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.new_note(window, cx)),
             ));
+        let query = self.notes_query.read(cx).text().to_owned();
+        let listing = note_listing(notes, self.notes_filter, &query);
+        let filters = NoteFilter::ALL
+            .iter()
+            .zip(listing.counts)
+            .map(|(filter, count)| format!("{} {count}", filter.label()));
+        let find = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .child(self.notes_query.clone()),
+            )
+            .child(
+                Segmented::new("notes-filter")
+                    .items(filters)
+                    .selected(self.notes_filter.index())
+                    .on_select(cx.listener(|this, ix: &usize, _, cx| {
+                        this.notes_filter = NoteFilter::from_index(*ix);
+                        cx.notify();
+                    })),
+            );
         let body = div()
             .id("planning-notes")
             .flex_1()
@@ -255,35 +333,34 @@ impl PlanningScreen {
             .gap(px(10.))
             .px(px(20.))
             .py(px(14.))
-            .child(head);
-        let Some(notes) = &self.notes.value else {
+            .child(head)
+            .child(find);
+        if self.notes.value.is_none() {
             return body
                 .child(note(match &self.notes.error {
                     Some(error) => format!("Could not load notes: {error}"),
                     None => "Loading notes…".to_owned(),
                 }))
                 .into_any_element();
-        };
+        }
+        // The separator between the controls above and the notes below.
         body.child(
             div()
                 .flex_1()
                 .min_h_0()
                 .flex()
                 .gap(px(14.))
-                .child(self.render_note_list(notes, cx))
-                .child(self.render_note_pane(cx)),
+                .pt(px(10.))
+                .border_t_1()
+                .border_color(color(theme().base.line))
+                .child(self.render_note_list(listing, cx))
+                .child(self.render_note_pane()),
         )
         .into_any_element()
     }
 
-    fn render_note_list(&self, notes: &[ProjectNote], cx: &mut Context<Self>) -> AnyElement {
+    fn render_note_list(&self, listing: NoteListing, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
-        let query = self.notes_query.read(cx).text().to_owned();
-        let listing = note_listing(notes, self.notes_filter, &query);
-        let filters = NoteFilter::ALL
-            .iter()
-            .zip(listing.counts)
-            .map(|(filter, count)| format!("{} {count}", filter.label()));
         let now = now_seconds();
         let empty = listing.notes.is_empty().then_some(listing.empty);
         let rows = listing.notes.into_iter().map(|n| {
@@ -368,17 +445,6 @@ impl PlanningScreen {
             .min_h_0()
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .child(div().flex().child(self.notes_query.clone()))
-            .child(
-                Segmented::new("notes-filter")
-                    .items(filters)
-                    .selected(self.notes_filter.index())
-                    .on_select(cx.listener(|this, ix: &usize, _, cx| {
-                        this.notes_filter = NoteFilter::from_index(*ix);
-                        cx.notify();
-                    })),
-            )
             .child(
                 div()
                     .id("notes-list")
@@ -388,9 +454,6 @@ impl PlanningScreen {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .pt(px(4.))
-                    .border_t_1()
-                    .border_color(color(base.line))
                     .children(empty.map(note))
                     .children(rows),
             )
@@ -398,7 +461,9 @@ impl PlanningScreen {
     }
 
     /// The right-hand pane: the open note, the draft, or a prompt to pick one.
-    fn render_note_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// It has no buttons: edits save themselves, and refine and delete act
+    /// on the ticked notes from the controls above.
+    fn render_note_pane(&self) -> AnyElement {
         let base = theme().base;
         let pane = div()
             .id("notes-detail")
@@ -424,75 +489,35 @@ impl PlanningScreen {
                 }))
                 .into_any_element();
         }
-        let refining = self.busy == Some(Busy::Refinement);
         let now = now_seconds();
-        let mut toolbar = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(match opened {
-                Some(opened) => div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(Tag::new(note_status_label(&opened.status).to_owned()))
-                    .when_some(self.note_listed(&opened.id), |el, listed| {
-                        el.child(hint(format!(
-                            "Edited {}",
-                            relative_time(&listed.updated_at, now)
-                        )))
-                    })
-                    .into_any_element(),
-                None => hint("New note").into_any_element(),
-            })
-            .child(div().flex_1());
-        if let Some(opened) = opened {
-            let id = opened.id.clone();
-            let refinable = self.note_listed(&id).is_some_and(|n| n.is_refinable());
-            toolbar = toolbar
-                .when(refinable, |el| {
-                    let ids = vec![id.clone()];
-                    el.child(
-                        Button::new("note-refine", "Refine")
-                            .pending(refining)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.start_refinement(ids.clone(), cx)
-                            })),
-                    )
-                })
-                .child(self.delete_button("note-delete", vec![id], cx));
+        let saving = if self.note_busy {
+            "Saving…".to_owned()
         } else {
-            toolbar = toolbar.child(
-                Button::new("note-cancel", "Cancel")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_note(cx))),
-            );
-        }
-        toolbar = toolbar.child(
-            Button::new(
-                "note-save",
-                if opened.is_some() {
-                    "Save"
-                } else {
-                    "Create note"
-                },
-            )
-            .primary()
-            .pending(self.note_busy)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save_note(cx))),
-        );
-        pane.child(toolbar)
-            .when_some(
-                self.note_error.as_ref().or(self.note_open.error.as_ref()),
-                |el, error| el.child(Banner::error(format!("Note: {error}"))),
-            )
-            .child(div().flex().child(self.note_title.clone()))
-            .child(div().flex().child(self.note_body.clone()))
-            .child(cards::dim(if opened.is_some() {
-                "Edit and save. A save from a copy someone else changed meanwhile is refused."
-            } else {
-                "Leave the title empty and one is made from the first line."
-            }))
-            .into_any_element()
+            match opened.and_then(|opened| self.note_listed(&opened.id)) {
+                Some(listed) => format!("Saved {}", relative_time(&listed.updated_at, now)),
+                None if opened.is_none() => {
+                    "New note: it is saved once it has some text. An empty title is made from the first line.".to_owned()
+                }
+                None => String::new(),
+            }
+        };
+        pane.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .when_some(opened, |el, opened| {
+                    el.child(Tag::new(note_status_label(&opened.status).to_owned()))
+                })
+                .child(hint(saving)),
+        )
+        .when_some(
+            self.note_error.as_ref().or(self.note_open.error.as_ref()),
+            |el, error| el.child(Banner::error(format!("Note: {error}"))),
+        )
+        .child(div().flex().child(self.note_title.clone()))
+        .child(div().flex().child(self.note_body.clone()))
+        .into_any_element()
     }
 
     fn note_listed(&self, id: &str) -> Option<&ProjectNote> {

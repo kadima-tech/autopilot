@@ -118,6 +118,10 @@ pub struct PlanningScreen {
     notes_deleting: bool,
     /// The editor pane holds a new, not yet created note.
     note_draft: bool,
+    /// The title and body last saved (or read), so an edit is told from a fill.
+    note_sent: (String, String),
+    /// Counts edits; a pending save only runs if no edit came after it.
+    note_edits: u64,
     /// The note opened in full, keyed by its id, and its editable fields.
     note_open: Loaded<ProjectNoteBody>,
     note_title: Entity<TextInput>,
@@ -184,6 +188,10 @@ impl PlanningScreen {
         }
         let note_title = cx.new(|cx| TextInput::new("Title", cx));
         let note_body = cx.new(|cx| TextInput::new("Write the note…", cx).multiline(30));
+        for input in [&note_title, &note_body] {
+            cx.observe(input, |this, _, cx| this.note_edited(cx))
+                .detach();
+        }
         let memory_query = cx.new(|cx| TextInput::new("Search project memory…", cx));
         let notes_query = cx.new(|cx| TextInput::new("Search notes…", cx));
         cx.observe(&notes_query, |_, _, cx| cx.notify()).detach();
@@ -236,6 +244,8 @@ impl PlanningScreen {
             notes_confirm: None,
             notes_deleting: false,
             note_draft: false,
+            note_sent: Default::default(),
+            note_edits: 0,
             note_open: Loaded::default(),
             note_title,
             note_body,
