@@ -38,8 +38,75 @@ export interface ComputerView {
   harnesses: string[];
   /** Harnesses a worker here lacks but can install itself (`HarnessSpec.npmPackage`). */
   installable: InstallableHarness[];
+  /** Features this install offers that do not work on this computer's OS, with the reason. */
+  unavailable: PlatformLimit[];
   /** Every key on this computer, for the Details view and the batch actions. */
   keys: VaultDeviceView[];
+}
+
+/** Something that does not work on an operating system, and why. */
+export interface PlatformLimit {
+  /** Stable key the worker looks a reason up by. */
+  id: string;
+  /** What Settings calls it. */
+  feature: string;
+  reason: string;
+}
+
+/**
+ * Rust's OS names (`std::env::consts::OS`) that differ from `process.platform`:
+ * the worker reports the Node spelling, the native app has reported Rust's.
+ */
+export const PLATFORM_ALIASES: Readonly<Record<string, string>> = {
+  macos: "darwin",
+  windows: "win32",
+};
+
+/** `process.platform` for an OS name in either spelling. */
+export function processPlatform(os: string | null | undefined): string {
+  const value = (os ?? "").trim();
+  return PLATFORM_ALIASES[value] ?? value;
+}
+
+/** What Settings calls each `process.platform` a computer reports. */
+export const OS_LABELS: Readonly<Record<string, string>> = {
+  darwin: "macOS",
+  win32: "Windows",
+  linux: "Linux",
+};
+
+/**
+ * What does not work on each OS, keyed by `process.platform`. The worker logs
+ * the same reason when it starts without the feature, and Settings lists it
+ * on the computer.
+ */
+export const PLATFORM_LIMITS: Readonly<Record<string, readonly PlatformLimit[]>> = {
+  win32: [
+    {
+      id: "workspace-encryption",
+      feature: "Encrypted workspace",
+      reason:
+        "Windows has no encrypted-volume tool the worker can use (macOS uses hdiutil, Linux gocryptfs), so checkouts are stored unencrypted. Turn on BitLocker for the drive that holds them.",
+    },
+    {
+      id: "openshell",
+      feature: "OpenShell sandbox",
+      reason:
+        "NVIDIA OpenShell publishes no Windows build, so harnesses run with their own sandbox. Use a Linux or Apple Silicon runtime for sandboxed runs.",
+    },
+  ],
+};
+
+/** `Windows` for `win32`; an unknown platform is shown as reported. */
+export function osLabel(os: string | null | undefined): string | null {
+  const value = processPlatform(os);
+  if (!value) return null;
+  return OS_LABELS[value] ?? value;
+}
+
+/** The limits of a `process.platform`; none for an unknown or absent one. */
+export function platformLimits(os: string | null | undefined): PlatformLimit[] {
+  return [...(PLATFORM_LIMITS[processPlatform(os)] ?? [])];
 }
 
 export interface InstallableHarness {
@@ -159,6 +226,7 @@ export function groupComputers(
       approvalState: summaryState(members),
       harnesses,
       installable,
+      unavailable: platformLimits(describe.os),
       keys: members,
     });
   }

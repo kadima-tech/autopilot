@@ -8,6 +8,7 @@ volume under the worker's data directory, including a Mac acting as a worker.
 | --- | --- | --- |
 | macOS | AES-256 APFS sparsebundle (`workspace.vault.sparsebundle`) | `hdiutil` (built in) |
 | Linux | gocryptfs directory (`workspace.vault`) | `gocryptfs` and `fusermount` |
+| Windows | none: `auto` stores checkouts unencrypted and logs why, `on` refuses to start | BitLocker on the data drive instead ([windows-runtime.md](windows-runtime.md)) |
 
 It is mounted at `<dataDir>/workspace` while the worker runs and unmounted on
 SIGINT/SIGTERM. The passphrase is HKDF-SHA256 of the runtime's X25519 device key

@@ -40,8 +40,63 @@ pub struct ComputerView {
     /// Harnesses a worker here lacks but can install itself.
     #[contract(default)]
     pub installable: Vec<InstallableHarness>,
+    /// Features this install offers that do not work on this computer's OS, with the reason.
+    #[contract(default)]
+    pub unavailable: Vec<PlatformLimit>,
     #[contract(default)]
     pub keys: Vec<VaultDeviceView>,
+}
+
+/// Something that does not work on an operating system, and why.
+#[view(derive(Eq))]
+pub struct PlatformLimit {
+    /// Stable key the worker looks a reason up by.
+    pub id: String,
+    /// What Settings calls it.
+    pub feature: String,
+    pub reason: String,
+}
+
+/// Rust's OS names that differ from `process.platform` (`macos`, `windows`).
+pub fn platform_aliases() -> &'static BTreeMap<String, String> {
+    crate::constant_table!("PLATFORM_ALIASES", BTreeMap<String, String>)
+}
+
+/// `process.platform` for an OS name in either spelling: what a worker
+/// reports for `std::env::consts::OS`, and the key of the tables below.
+pub fn process_platform(os: &str) -> String {
+    let value = os.trim();
+    platform_aliases().get(value).cloned().unwrap_or_else(|| value.to_owned())
+}
+
+/// What Settings calls each `process.platform` a computer reports.
+pub fn os_labels() -> &'static BTreeMap<String, String> {
+    crate::constant_table!("OS_LABELS", BTreeMap<String, String>)
+}
+
+/// What does not work on each OS, keyed by `process.platform`; the table is
+/// `PLATFORM_LIMITS` in the generated constants.
+pub fn platform_limit_table() -> &'static BTreeMap<String, Vec<PlatformLimit>> {
+    crate::constant_table!("PLATFORM_LIMITS", BTreeMap<String, Vec<PlatformLimit>>)
+}
+
+/// `Windows` for `win32`; an unknown platform is shown as reported.
+pub fn os_label(os: Option<&str>) -> Option<String> {
+    let value = process_platform(os.unwrap_or_default());
+    if value.is_empty() {
+        return None;
+    }
+    Some(os_labels().get(&value).cloned().unwrap_or(value))
+}
+
+/// The limits of a `process.platform`; none for an unknown or absent one.
+pub fn platform_limits(os: Option<&str>) -> Vec<PlatformLimit> {
+    platform_limit_table().get(&process_platform(os.unwrap_or_default())).cloned().unwrap_or_default()
+}
+
+/// The reason one feature does not work on `os`, when it does not.
+pub fn platform_limit_reason(os: &str, id: &str) -> Option<String> {
+    platform_limit_table().get(&process_platform(os)).and_then(|limits| limits.iter().find(|limit| limit.id == id)).map(|limit| limit.reason.clone())
 }
 
 #[view(derive(Eq))]
@@ -69,7 +124,7 @@ pub struct RuntimeHarnessSummary {
 const MACHINE_ID_DOMAIN: &str = "autopilot-machine-v1:";
 
 /// `mach_` + the first 20 hex digits of SHA-256 over the normalised raw OS id
-/// (macOS `IOPlatformUUID`, Linux `/etc/machine-id`). The raw id never leaves
+/// (macOS `IOPlatformUUID`, Windows `MachineGuid`, Linux `/etc/machine-id`). The raw id never leaves
 /// the machine.
 pub fn machine_id_from_raw(raw: &str) -> Option<String> {
     let normalized = raw.trim().to_lowercase();
@@ -200,6 +255,7 @@ pub fn group_computers(keys: &[VaultDeviceView], harnesses_by_runtime: &BTreeMap
                 approval_state: summary_state(&members),
                 harnesses,
                 installable,
+                unavailable: platform_limits(describe.os.as_deref()),
                 keys: members,
             }
         })
@@ -232,6 +288,23 @@ pub fn agents_per_computer(setting: Option<&serde_json::Value>, capabilities: Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_windows_computer_names_its_os_and_what_does_not_work_there() {
+        assert_eq!(os_label(Some("win32")).as_deref(), Some("Windows"));
+        assert_eq!(os_label(Some("darwin")).as_deref(), Some("macOS"));
+        assert_eq!(os_label(Some("macos")).as_deref(), Some("macOS"));
+        assert_eq!(process_platform("windows"), "win32");
+        assert_eq!(process_platform("linux"), "linux");
+        assert_eq!(platform_limits(Some("windows")).len(), 2);
+        assert_eq!(os_label(Some("freebsd")).as_deref(), Some("freebsd"));
+        assert_eq!(os_label(Some(" ")), None);
+        let ids: Vec<String> = platform_limits(Some("win32")).into_iter().map(|limit| limit.id).collect();
+        assert_eq!(ids, ["workspace-encryption", "openshell"]);
+        assert!(platform_limit_reason("win32", "openshell").is_some_and(|reason| reason.contains("no Windows build")));
+        assert!(platform_limits(Some("darwin")).is_empty());
+        assert_eq!(platform_limit_reason("darwin", "openshell"), None);
+    }
 
     #[test]
     fn machine_ids_match_the_contract_vector() {

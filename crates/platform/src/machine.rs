@@ -21,6 +21,13 @@ pub fn parse_ioreg_platform_uuid(output: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
+/// Windows `MachineGuid` from `reg query HKLM\SOFTWARE\Microsoft\Cryptography /v MachineGuid`.
+pub fn parse_reg_machine_guid(output: &str) -> Option<String> {
+    let line = output.lines().find(|line| line.trim_start().starts_with("MachineGuid"))?;
+    let value = line.split("REG_SZ").nth(1)?.trim();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
 fn command_output(program: &str, args: &[&str]) -> Option<String> {
     let output = Command::new(program).args(args).output().ok()?;
     output
@@ -33,6 +40,10 @@ fn raw_machine_id() -> Option<String> {
     if cfg!(target_os = "macos") {
         return command_output("ioreg", &["-rd1", "-c", "IOPlatformExpertDevice"])
             .and_then(|output| parse_ioreg_platform_uuid(&output));
+    }
+    if cfg!(target_os = "windows") {
+        return command_output("reg", &["query", r"HKLM\SOFTWARE\Microsoft\Cryptography", "/v", "MachineGuid"])
+            .and_then(|output| parse_reg_machine_guid(&output));
     }
     ["/etc/machine-id", "/var/lib/dbus/machine-id"]
         .iter()
@@ -93,5 +104,15 @@ mod tests {
             Some("6F1C2A5E-0B9D-4C8E-9F3A-2D7E1B4C5A60")
         );
         assert_eq!(parse_ioreg_platform_uuid("nothing"), None);
+    }
+
+    #[test]
+    fn the_machine_guid_is_read_from_reg_output() {
+        let output = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography\r\n    MachineGuid    REG_SZ    6f1c2a5e-0b9d-4c8e-9f3a-2d7e1b4c5a60\r\n\r\n";
+        assert_eq!(
+            parse_reg_machine_guid(output).as_deref(),
+            Some("6f1c2a5e-0b9d-4c8e-9f3a-2d7e1b4c5a60")
+        );
+        assert_eq!(parse_reg_machine_guid("ERROR: The system was unable to find the specified registry key or value."), None);
     }
 }

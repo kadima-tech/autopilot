@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { groupComputers, machineIdFromRaw, shortHostName } from "./computers";
+import { groupComputers, machineIdFromRaw, osLabel, platformLimits, shortHostName } from "./computers";
 import type { VaultDeviceView } from "./vault-settings";
 
 function key(overrides: Partial<VaultDeviceView>): VaultDeviceView {
@@ -68,6 +68,20 @@ test("the app and the worker on one machine are one computer, named by the perso
   assert.deepEqual(macbook.harnesses, ["Claude Code", "Codex CLI"]);
   assert.deepEqual(macbook.installable, []);
   assert.deepEqual(computers[0]!.installable, [{ harnessId: "codex", name: "Codex CLI", runtimeId: "rt_mac_studio" }]);
+});
+
+test("a Windows computer names its OS and lists what does not work there, with the reason", () => {
+  assert.equal(osLabel("win32"), "Windows");
+  assert.equal(osLabel("darwin"), "macOS");
+  assert.equal(osLabel("macos"), "macOS", "the native app reports Rust's spelling");
+  assert.equal(platformLimits("windows").length, 2);
+  assert.equal(osLabel("freebsd"), "freebsd");
+  assert.equal(osLabel(""), null);
+  const [windows] = groupComputers([key({ id: "rt_pc", name: "Gaming PC", os: "win32", machineId: "mach_w" })]);
+  assert.deepEqual(windows!.unavailable.map((limit) => limit.id), ["workspace-encryption", "openshell"]);
+  assert.ok(windows!.unavailable.every((limit) => limit.reason.length > 20));
+  assert.deepEqual(platformLimits("darwin"), []);
+  assert.deepEqual(groupComputers([key({ os: "darwin" })])[0]!.unavailable, []);
 });
 
 test("a key from an older client without a machine id joins its machine by host name", () => {

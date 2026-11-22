@@ -14,6 +14,7 @@ use autopilot_worker_kit::git::finalize_run;
 use autopilot_worker_kit::homes::{isolated_home, link_into, Link};
 use autopilot_worker_kit::json::str_of;
 use autopilot_worker_kit::openshell::openshell_enabled;
+use autopilot_worker_kit::process::fits_command_line;
 use autopilot_worker_kit::profile::apply_profile;
 use autopilot_worker_kit::run::{cache_home, credential_env, extra_args, harness_exit, harness_model, list_setting, run_harness, setting, vault_credential, HarnessRun};
 use autopilot_worker_kit::tools::agent_tool_env;
@@ -132,6 +133,15 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let settings_file = home.join("autopilot-approvals.json");
     tokio::fs::write(&settings_file, settings.to_string()).await?;
     args.extend(["--settings".into(), settings_file.display().to_string()]);
+    // A long system prompt does not fit on a Windows command line; Claude reads it from a file instead.
+    if !fits_command_line(&binary, &args) {
+        if let Some(at) = args.iter().position(|arg| arg == "--append-system-prompt") {
+            let prompt_file = home.join("autopilot-system-prompt.md");
+            tokio::fs::write(&prompt_file, &args[at + 1]).await?;
+            args[at] = "--append-system-prompt-file".into();
+            args[at + 1] = prompt_file.display().to_string();
+        }
+    }
     let config_home = profile_env.get("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home.clone());
     let linked = if using_vault { Vec::new() } else { link_into(&config_home, &credentials).await? };
     if !linked.is_empty() {

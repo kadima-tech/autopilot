@@ -33,7 +33,7 @@ use autopilot_shared::harness_credentials::{
 };
 use autopilot_shared::present::{
     audit_action_label, audit_actor, audit_subject, computer_detail, computer_roles_label,
-    computer_state_label, computer_work_line, credential_created_line, credential_profiles,
+    computer_state_label, computer_unavailable_heading, computer_work_line, credential_created_line, credential_profiles,
     credential_profiles_line, credential_used_line, device_approval_label, device_approval_line,
     device_detail, device_fingerprint, device_kind_label, device_vault_label,
     replace_credential_hint, runtime_key_changed_notice, vault_summary, CredentialProfile,
@@ -2406,6 +2406,31 @@ impl SettingsScreen {
                                 this.install_harness(target.clone(), cx)
                             }))
                             .into_any_element()
+                    })),
+            );
+        }
+        if let Some(heading) = computer_unavailable_heading(computer) {
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.faint))
+                            .child(heading),
+                    )
+                    .children(computer.unavailable.iter().map(|limit| {
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.dim))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(limit.feature.clone()),
+                            )
+                            .child(div().text_color(color(base.faint)).child(limit.reason.clone()))
                     })),
             );
         }

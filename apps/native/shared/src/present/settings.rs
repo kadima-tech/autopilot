@@ -8,6 +8,7 @@ use crate::harness_credentials::{
     ComputerView, HarnessCredentialView, VaultAuditEntry, VaultDeviceView,
 };
 use crate::present::{plural, relative_time};
+use autopilot_contracts::computers::os_label;
 use crate::runtime_identity::RuntimeApprovalState;
 
 /// `work, personal`; an empty list never renders a dangling separator.
@@ -78,8 +79,8 @@ pub fn device_approval_label(device: &VaultDeviceView) -> &'static str {
 /// "unknown" three times.
 pub fn device_detail(device: &VaultDeviceView, now: i64) -> String {
     let mut parts = Vec::new();
-    if let Some(os) = device.os.as_deref().filter(|value| !value.is_empty()) {
-        parts.push(os.to_owned());
+    if let Some(os) = os_label(device.os.as_deref()) {
+        parts.push(os);
     }
     if let Some(arch) = device.arch.as_deref().filter(|value| !value.is_empty()) {
         parts.push(arch.to_owned());
@@ -154,14 +155,15 @@ pub fn computer_roles_label(computer: &ComputerView) -> &'static str {
     }
 }
 
-/// `darwin · arm64 · online`, or `seen 3m ago` for the newest key.
+/// `macOS · arm64 · online`, or `seen 3m ago` for the newest key.
 pub fn computer_detail(computer: &ComputerView, now: i64) -> String {
-    let mut parts: Vec<String> = [computer.os.as_deref(), computer.arch.as_deref()]
-        .into_iter()
-        .flatten()
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-        .collect();
+    let mut parts: Vec<String> = [
+        os_label(computer.os.as_deref()),
+        computer.arch.clone().filter(|value| !value.is_empty()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     if computer.online {
         parts.push("online".to_owned());
     } else if let Some(last) = computer
@@ -188,6 +190,18 @@ pub fn computer_work_line(computer: &ComputerView) -> String {
         return "Takes work, but no harness is installed and ready yet.".to_owned();
     }
     format!("Takes work with {}.", computer.harnesses.join(", "))
+}
+
+/// `Not available on Windows`, above the features this computer's OS lacks;
+/// `None` when it lacks nothing.
+pub fn computer_unavailable_heading(computer: &ComputerView) -> Option<String> {
+    if computer.unavailable.is_empty() {
+        return None;
+    }
+    Some(match os_label(computer.os.as_deref()) {
+        Some(os) => format!("Not available on {os}"),
+        None => "Not available on this computer".to_owned(),
+    })
 }
 
 /// The approval state, only when it needs saying (approved computers show none).
@@ -313,8 +327,21 @@ mod tests {
             approval_state: RuntimeApprovalState::from_wire(state).unwrap(),
             harnesses: harnesses.iter().map(|name| name.to_string()).collect(),
             installable: Vec::new(),
+            unavailable: Vec::new(),
             keys: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_windows_computer_says_what_does_not_work_there() {
+        let mut pc = computer(&["worker"], &["Claude Code"], "approved");
+        pc.os = Some("win32".into());
+        pc.arch = Some("x64".into());
+        pc.unavailable = autopilot_contracts::computers::platform_limits(pc.os.as_deref());
+        assert_eq!(computer_detail(&pc, 0), "Windows · x64 · online");
+        assert_eq!(computer_unavailable_heading(&pc).as_deref(), Some("Not available on Windows"));
+        let mac = computer(&["worker"], &[], "approved");
+        assert_eq!(computer_unavailable_heading(&mac), None);
     }
 
     #[test]
@@ -330,7 +357,7 @@ mod tests {
             "Takes work with Claude Code, Codex CLI."
         );
         assert_eq!(computer_state_label(&both), None);
-        assert_eq!(computer_detail(&both, 0), "darwin · arm64 · online");
+        assert_eq!(computer_detail(&both, 0), "macOS · arm64 · online");
         let app = computer(&["app"], &[], "pending");
         assert_eq!(computer_roles_label(&app), "App");
         assert_eq!(
@@ -408,7 +435,7 @@ mod tests {
         assert_eq!(device_kind_label(&approved), "Runtime");
         assert_eq!(device_approval_label(&approved), "Approved");
         assert_eq!(device_vault_label(&approved), "Vault key wrapped");
-        assert!(device_detail(&approved, crate::present::now_seconds()).contains("darwin"));
+        assert!(device_detail(&approved, crate::present::now_seconds()).contains("macOS"));
         assert!(device_approval_line(&approved, 0).starts_with("Approved by local-user"));
         let pending = device("device", "pending");
         assert_eq!(device_kind_label(&pending), "Client device");

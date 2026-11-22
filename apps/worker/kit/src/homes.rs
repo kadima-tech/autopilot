@@ -99,10 +99,22 @@ pub async fn link_into(dir: &Path, links: &[Link]) -> anyhow::Result<Vec<String>
         #[cfg(unix)]
         let _ = tokio::fs::symlink(&link.from, &target).await;
         #[cfg(windows)]
-        let _ = tokio::fs::symlink_file(&link.from, &target).await;
+        link_file_windows(&link.from, &target).await;
         linked.push(name);
     }
     Ok(linked)
+}
+
+/// A symbolic link needs Developer Mode or an elevated process on Windows,
+/// which a worker started at logon usually is not. A hard link needs neither
+/// and still writes through to the user's file; a copy is the last resort
+/// (the harness sees the login, but a refreshed token stays in the copy).
+#[cfg(windows)]
+async fn link_file_windows(from: &Path, target: &Path) {
+    if tokio::fs::symlink_file(from, target).await.is_ok() || tokio::fs::hard_link(from, target).await.is_ok() {
+        return;
+    }
+    let _ = tokio::fs::copy(from, target).await;
 }
 
 /// Remove a file, symlink or directory if it exists (`rm -rf`).
