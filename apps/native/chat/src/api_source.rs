@@ -10,15 +10,14 @@
 use crate::keymap::SendMode;
 use crate::source::{ChatSource, ChatViewModel, HarnessChoice};
 use crate::write::Outcome;
+use autopilot_shared::actions::Command;
 use autopilot_shared::api::{idempotency_key, run_command, ApiClient, ApiError, ApiResult};
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{
-    held_line, transcript_shows_error, ChatEntry, ChatRef, ChatTurnState, ChatView, ComposerSpec,
-    ConfigurationScope, PendingAction, PendingMessage,
+    held_line, transcript_shows_error, ChatEntry, ChatHarnessChoice, ChatRef, ChatTurnState,
+    ChatView, ComposerSpec, ConfigurationScope, PendingAction, PendingMessage,
 };
-use autopilot_shared::harness::{
-    chosen_harnesses, HarnessSelection, InstanceChoice, PickerSpec, RequestFields,
-};
+use autopilot_shared::harness::{HarnessSelection, InstanceChoice, PickerSpec, RequestFields};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::harness_picker;
 use gpui::{App, Context, EventEmitter, Subscription, Task};
@@ -30,9 +29,6 @@ const PAGE: u32 = 200;
 /// The web polls a running planning turn this often; hints can be missed
 /// across a reconnect.
 const RUNNING_POLL: Duration = Duration::from_secs(4);
-/// Why a chat with a chosen harness cannot send before the harness list is in.
-const HARNESSES_LOADING: &str =
-    "The harness list has not loaded yet, so the harness you chose cannot be checked. Try again in a moment.";
 
 /// One message on its way to the server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -283,11 +279,25 @@ pub struct ApiChatSource {
     keys: RequestKeys,
     spec: PickerSpec,
     selection: HarnessSelection,
-    /// Whether the user chose the harness/model for this chat, now or in an
-    /// earlier session ([`chosen_harnesses`]). Their choice is then shown and
-    /// sent with every turn until they change it; nothing replaces it. Until
-    /// then the picker shows the project default, which is what is routed.
+    /// Whether an explicit choice is in effect: the user's pick, or the one
+    /// the control plane keeps for this chat (`ChatView.harness`). It is then
+    /// shown and sent with every turn until they change it. Until then the
+    /// picker shows the project default, which is what is routed.
     touched: bool,
+    /// The choice the control plane keeps for this chat, shared by every
+    /// client and painted from the read cache before the first fetch.
+    chosen: Option<ChatHarnessChoice>,
+    /// Picks on their way to the control plane; until they land, a fetched
+    /// view does not replace the picker.
+    saving: usize,
+    /// The last pick could not be sent to the control plane as it is; it
+    /// stays on screen (the send says why) until the user picks again.
+    unsaved: bool,
+    /// Moves on every pick and every saved pick, so a view fetched before
+    /// either never reverts the picker to an older choice.
+    choice_epoch: u64,
+    /// Why the last pick could not be kept.
+    choice_error: Option<String>,
     fetching: bool,
     stale: bool,
     polling: bool,
@@ -298,9 +308,6 @@ impl EventEmitter<ChatIntent> for ApiChatSource {}
 
 impl ApiChatSource {
     pub fn new(client: ApiClient, backend: Arc<dyn ChatBackend>, cx: &mut Context<Self>) -> Self {
-        let chosen = (backend.composer().harness_picker && backend.fixed_harness().is_none())
-            .then(|| chosen_harnesses().get(&backend.chat()))
-            .flatten();
         let mut source = Self {
             client,
             composer: backend.composer(),
@@ -314,20 +321,25 @@ impl ApiChatSource {
             },
             keys: RequestKeys::default(),
             spec: PickerSpec::chat(),
-            touched: chosen.is_some(),
-            selection: chosen.unwrap_or_default(),
+            selection: HarnessSelection::default(),
+            touched: false,
+            chosen: None,
+            saving: 0,
+            unsaved: false,
+            choice_epoch: 0,
+            choice_error: None,
             fetching: false,
             stale: false,
             polling: false,
             _catalog: harness_picker::catalog(cx).map(|catalog| {
                 cx.observe(&catalog, |this: &mut Self, _, cx| {
-                    this.sync_choice_from_turn(cx);
+                    this.sync_choice(cx);
                     cx.notify();
                 })
             }),
         };
         source.paint_cached();
-        source.sync_choice_from_turn(cx);
+        source.sync_choice(cx);
         source.refresh(cx);
         source
     }
@@ -340,6 +352,7 @@ impl ApiChatSource {
             self.pages.set_latest(view.entries, view.has_older);
             self.pending = view.pending;
             self.view.turn = view.turn;
+            self.chosen = view.harness;
             self.view.loading = false;
             self.view.refreshing = true;
             self.rebuild();
@@ -367,6 +380,7 @@ impl ApiChatSource {
         self.fetching = true;
         let client = self.client.clone();
         let backend = self.backend.clone();
+        let epoch = self.choice_epoch;
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -379,7 +393,7 @@ impl ApiChatSource {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.fetching = false;
-                this.apply_latest(result, cx);
+                this.apply_latest(result, epoch, cx);
                 if std::mem::take(&mut this.stale) {
                     this.refresh(cx);
                 }
@@ -388,7 +402,13 @@ impl ApiChatSource {
         .detach();
     }
 
-    fn apply_latest(&mut self, result: ApiResult<(ChatView, Extras)>, cx: &mut Context<Self>) {
+    /// A fetched page; `epoch` is the choice epoch when the fetch started.
+    fn apply_latest(
+        &mut self,
+        result: ApiResult<(ChatView, Extras)>,
+        epoch: u64,
+        cx: &mut Context<Self>,
+    ) {
         self.view.loading = false;
         self.view.refreshing = false;
         match result {
@@ -399,6 +419,9 @@ impl ApiChatSource {
                 self.pages.set_latest(view.entries, view.has_older);
                 self.pending = view.pending;
                 self.view.turn = view.turn;
+                if epoch == self.choice_epoch {
+                    self.chosen = view.harness;
+                }
                 self.extras = extras;
                 self.view.error = None;
             }
@@ -420,33 +443,57 @@ impl ApiChatSource {
             }
         }
         self.rebuild();
-        self.sync_choice_from_turn(cx);
+        self.sync_choice(cx);
         self.poll_while_running(cx);
         cx.notify();
     }
 
-    /// Where the chat keeps its last turn's harness, show the instance and
-    /// model that turn used. This is display state: nothing is sent for it.
-    /// A chat the user can choose for never takes it, since the next turn is
-    /// not routed by the last one: it shows their choice or the project
-    /// default.
-    fn sync_choice_from_turn(&mut self, cx: &App) {
-        if self.touched || self.backend.fixed_harness().is_none() {
+    /// Show what the next turn runs on. A chat that keeps its last turn's
+    /// harness shows that turn's; any other shows the choice the control
+    /// plane keeps for it, or the project default without one. Neither
+    /// follows the last turn, which may have run before the choice changed.
+    fn sync_choice(&mut self, cx: &App) {
+        if self.backend.fixed_harness().is_some() {
+            let Some(turn) = self.view.turn.clone() else {
+                return;
+            };
+            if let Some(selection) = self.with_context(cx, |ctx| {
+                HarnessSelection::from_run(
+                    ctx,
+                    &turn.adapter,
+                    turn.profile_id.as_deref(),
+                    &turn.model,
+                )
+            }) {
+                self.selection = selection;
+            }
             return;
         }
-        let (Some(turn), Some(catalog)) = (self.view.turn.as_ref(), harness_picker::catalog(cx))
-        else {
+        if self.saving > 0 || self.unsaved {
+            return;
+        }
+        let Some(chosen) = self.chosen.clone() else {
+            self.touched = false;
+            self.selection = HarnessSelection::default();
             return;
         };
-        let catalog = catalog.read(cx);
-        let policy = catalog.policy(self.backend.project_id().as_deref());
-        let ctx = catalog.context(&policy, &self.spec);
-        self.selection = HarnessSelection::from_run(
-            &ctx,
-            &turn.adapter,
-            turn.profile_id.as_deref(),
-            &turn.model,
-        );
+        // Without the harness list the picker waits for it; a send meanwhile
+        // names no harness and the control plane applies this same choice.
+        self.touched = true;
+        if let Some(selection) = self.with_context(cx, |ctx| {
+            HarnessSelection::from_run(
+                ctx,
+                &chosen.adapter,
+                chosen.profile_id.as_deref(),
+                chosen.model.as_deref().unwrap_or_default(),
+            )
+        }) {
+            if (&selection.choice, &selection.model)
+                != (&self.selection.choice, &self.selection.model)
+            {
+                self.selection = selection;
+            }
+        }
     }
 
     fn with_context<T>(
@@ -460,12 +507,55 @@ impl ApiChatSource {
         Some(f(&catalog.context(&policy, &self.spec)))
     }
 
-    /// The user changed the harness or model: it holds for this chat from the
-    /// next turn on, across reopening and restarts, until they change it.
+    /// The user changed the harness or model. The control plane keeps it for
+    /// this chat, so it holds from the next turn on, on every client, until
+    /// they change it. A pick that cannot be sent as it is (a model the live
+    /// list no longer reports) stays on screen and the send says why.
     fn chose(&mut self, cx: &mut Context<Self>) {
         self.touched = true;
-        chosen_harnesses().set(&self.backend.chat(), &self.selection);
         self.keys.reset();
+        self.choice_error = None;
+        self.choice_epoch += 1;
+        let fields = self.with_context(cx, |ctx| self.selection.request(ctx));
+        self.unsaved = !matches!(fields, Some(Ok(_)));
+        let Some(Ok(fields)) = fields else {
+            self.rebuild();
+            cx.notify();
+            return;
+        };
+        self.saving += 1;
+        let client = self.client.clone();
+        let chat = self.backend.chat();
+        cx.spawn(async move |this, cx| {
+            let saved = fields.clone();
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { Command::select_harness(&chat, &fields).run(&client) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.saving -= 1;
+                this.choice_epoch += 1;
+                match outcome {
+                    Ok(_) => {
+                        this.chosen = saved.adapter.map(|adapter| ChatHarnessChoice {
+                            adapter,
+                            profile_id: saved.profile_id,
+                            model: saved.model,
+                        });
+                    }
+                    // Not kept: show what the control plane still holds, and why.
+                    Err(message) => {
+                        this.choice_error = Some(message);
+                        this.sync_choice(cx);
+                    }
+                }
+                this.rebuild();
+                this.refresh(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        self.rebuild();
         cx.notify();
     }
 
@@ -513,7 +603,8 @@ impl ApiChatSource {
         });
         self.view.turn_error = turn
             .and_then(|turn| turn_error(turn, &self.view.entries, self.composer.harness_picker))
-            .or_else(|| self.extras.error.clone());
+            .or_else(|| self.extras.error.clone())
+            .or_else(|| self.choice_error.clone());
         self.view.pending = self.pending.clone();
         self.view.held = held_line(
             &self.pending,
@@ -631,12 +722,14 @@ impl ChatSource for ApiChatSource {
         cx: &mut Context<Self>,
     ) -> Task<Outcome> {
         // An explicit choice is sent as chosen or the send is refused; it is
-        // never quietly left to the default routing.
+        // never quietly left to the default routing. Before the harness list
+        // is in, nothing is named and the control plane applies the choice it
+        // keeps for this chat.
         let harness = match self.touched {
             true => match self.with_context(cx, |ctx| self.selection.request(ctx)) {
                 Some(Ok(fields)) => fields,
                 Some(Err(message)) => return Task::ready(Err(message)),
-                None => return Task::ready(Err(HARNESSES_LOADING.to_owned())),
+                None => RequestFields::default(),
             },
             false => RequestFields::default(),
         };
@@ -821,9 +914,11 @@ mod tests {
         (backend, source)
     }
 
-    /// A finished turn on `adapter`, as a refresh brings it.
-    fn finish_turn(
+    /// A refresh that brings a finished turn on `adapter` and the choice the
+    /// control plane keeps.
+    fn refresh_with(
         adapter: &str,
+        harness: Option<ChatHarnessChoice>,
         source: &gpui::Entity<ApiChatSource>,
         cx: &mut gpui::TestAppContext,
     ) {
@@ -834,44 +929,58 @@ mod tests {
                 adapter: adapter.into(),
                 ..Default::default()
             }),
+            harness,
             ..Default::default()
         };
         source.update(cx, |source, cx| {
-            source.apply_latest(Ok((view, Extras::default())), cx)
+            let epoch = source.choice_epoch;
+            source.apply_latest(Ok((view, Extras::default())), epoch, cx)
+        });
+    }
+
+    fn claude_opus() -> ChatHarnessChoice {
+        ChatHarnessChoice {
+            adapter: "claude".into(),
+            profile_id: None,
+            model: Some("opus".into()),
+        }
+    }
+
+    /// The harness list, empty: nothing is offered on this machine.
+    fn empty_catalog(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            harness_picker::init(ApiClient::new("http://127.0.0.1:9"), cx);
         });
     }
 
     #[gpui::test]
-    fn a_chosen_harness_is_restored_kept_across_turns_and_never_dropped(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let chosen = HarnessSelection::new(InstanceChoice::Instance("claude:work".into()), "opus");
-        let chat = ChatRef {
-            surface: autopilot_shared::chat::ChatSurface::Planning,
-            id: "pc_restored".into(),
+    fn the_kept_choice_is_shown_across_turns_and_never_rerouted(cx: &mut gpui::TestAppContext) {
+        empty_catalog(cx);
+        let (backend, source) = pm_source("pc_kept", cx);
+        // Another client chose Claude / opus; the last turn ran on codex
+        // before that.
+        refresh_with("codex", Some(claude_opus()), &source, cx);
+        let shown = |source: &ApiChatSource| {
+            (
+                source.selection.choice.clone(),
+                source.selection.model.clone(),
+            )
         };
-        // Chosen in an earlier session, or before navigating away.
-        chosen_harnesses().set(&chat, &chosen);
-
-        let (backend, source) = pm_source("pc_restored", cx);
+        let claude = (InstanceChoice::Instance("claude".into()), "opus".to_owned());
         source.read_with(cx, |source, _| {
             assert!(source.touched);
-            assert_eq!(source.selection, chosen);
+            assert_eq!(shown(source), claude);
         });
-        // A turn that ran elsewhere (the project default before the choice)
-        // does not replace it.
-        finish_turn("codex", &source, cx);
-        source.read_with(cx, |source, _| assert_eq!(source.selection, chosen));
+        // Finishing another turn does not replace it.
+        refresh_with("codex", Some(claude_opus()), &source, cx);
+        source.read_with(cx, |source, _| assert_eq!(shown(source), claude));
 
-        // Without the harness list the choice cannot be checked, so the send
-        // is refused rather than left to the default routing.
+        // Nothing offers Claude here, so the send is refused rather than
+        // routed to another harness.
         let outcome = source.update(cx, |source, cx| {
             source.send("next".into(), Vec::new(), SendMode::Queue, cx)
         });
-        assert_eq!(
-            cx.background_executor.block_test(outcome),
-            Err(HARNESSES_LOADING.to_owned())
-        );
+        assert!(cx.background_executor.block_test(outcome).is_err());
         assert!(backend.sent.lock().unwrap().is_empty());
     }
 
@@ -879,11 +988,50 @@ mod tests {
     fn without_a_choice_the_picker_shows_the_default_not_the_last_turn(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (_, source) = pm_source("pc_unchosen", cx);
-        finish_turn("codex", &source, cx);
+        empty_catalog(cx);
+        let (backend, source) = pm_source("pc_unchosen", cx);
+        refresh_with("codex", None, &source, cx);
         source.read_with(cx, |source, _| {
             assert!(!source.touched);
             assert_eq!(source.selection, HarnessSelection::default());
+        });
+        // Chosen elsewhere, then returned to the default elsewhere.
+        refresh_with("codex", Some(claude_opus()), &source, cx);
+        refresh_with("claude", None, &source, cx);
+        source.read_with(cx, |source, _| {
+            assert!(!source.touched);
+            assert_eq!(source.selection, HarnessSelection::default());
+        });
+        // The default names no harness: the control plane routes it.
+        let outcome = source.update(cx, |source, cx| {
+            source.send("next".into(), Vec::new(), SendMode::Queue, cx)
+        });
+        assert_eq!(cx.background_executor.block_test(outcome), Ok(None));
+        assert_eq!(
+            *backend.sent.lock().unwrap(),
+            vec![RequestFields::default()]
+        );
+    }
+
+    #[gpui::test]
+    fn a_view_fetched_before_a_pick_does_not_revert_it(cx: &mut gpui::TestAppContext) {
+        let (_, source) = pm_source("pc_racing", cx);
+        let before = source.read_with(cx, |source, _| source.choice_epoch);
+        source.update(cx, |source, cx| {
+            source.selection.choose_model("sonnet");
+            source.chose(cx);
+        });
+        let view = ChatView {
+            harness: Some(claude_opus()),
+            ..Default::default()
+        };
+        source.update(cx, |source, cx| {
+            source.apply_latest(Ok((view, Extras::default())), before, cx)
+        });
+        source.read_with(cx, |source, _| {
+            assert!(source.touched);
+            assert_eq!(source.chosen, None, "an older fetch's choice is not taken");
+            assert_eq!(source.selection.model, "sonnet");
         });
     }
 

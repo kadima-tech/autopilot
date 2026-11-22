@@ -30,12 +30,6 @@ pub fn set_dir(dir: PathBuf) {
     let _ = DIR.set(dir);
 }
 
-/// The app's local state directory from [`set_dir`], for other small
-/// per-machine files (the chats' harness choices).
-pub fn dir() -> Option<&'static PathBuf> {
-    DIR.get()
-}
-
 /// Prefixes of the read-mostly paths worth keeping. Credentials, vaults,
 /// brokers, accounts and integration reads are not among them.
 pub fn cacheable(path: &str) -> bool {

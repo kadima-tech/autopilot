@@ -17,8 +17,7 @@ use crate::api::{Harness, ModelCatalog, Runtime};
 use std::collections::BTreeMap;
 
 /// The instance row a selection holds.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum InstanceChoice {
     /// The surface's default: "Project default", "Auto", "Same as this run".
     #[default]

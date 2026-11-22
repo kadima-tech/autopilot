@@ -229,3 +229,45 @@ test("routes: chat.* commands, the view and the legacy aliases all reach the eng
   assert.match(decided.json().error, /no design.gate decisions/);
   assert.equal((await command("chat.decide", { ref: f.pm, widget: "spreadsheet", targetId: "x", decision: "a" })).statusCode, 400);
 });
+
+test("a harness chosen for a chat is kept, shown in its view and runs every turn sent without one, never rerouted", async (t) => {
+  const f = await fixture(t);
+  const turnAdapter = async (turnId: unknown) =>
+    (await f.db.one<Row>(`select adapter from chat_turns where id = $1`, [turnId]))?.adapter;
+
+  assert.equal((await f.engine.view(f.pm)).harness, null, "no choice: the default routing");
+  await f.engine.selectHarness(f.pm, { adapter: "claude", model: null });
+  assert.ok(f.hints.some((hint) => hint.id === f.pm.id), "every client is told the chat changed");
+  assert.deepEqual((await f.engine.view(f.pm)).harness, { adapter: "claude", profileId: null, model: null });
+
+  // Turn after turn, a message that names no harness runs on the choice.
+  const first = await f.engine.send(f.pm, { text: "One", requestKey: "h1" });
+  assert.equal(await turnAdapter(first.turnId), "claude");
+  await f.engine.stop(f.pm);
+  const second = await f.engine.send(f.pm, { text: "Two", requestKey: "h2" });
+  assert.equal(await turnAdapter(second.turnId), "claude");
+  await f.engine.stop(f.pm);
+  assert.deepEqual((await f.engine.view(f.pm)).harness?.adapter, "claude", "finishing turns keeps it");
+
+  // A choice nothing can run is kept and refuses the send instead of rerouting it.
+  await f.engine.selectHarness(f.pm, { adapter: "grok" });
+  await assert.rejects(f.engine.send(f.pm, { text: "Three", requestKey: "h3" }));
+  assert.equal(await count(f.db, `select 1 from chat_turns where conversation_id = $1`, [f.conversation.id]), 2);
+  assert.equal((await f.engine.view(f.pm)).harness?.adapter, "grok");
+
+  // No adapter returns the chat to its default routing.
+  await f.engine.selectHarness(f.pm, { adapter: null });
+  assert.equal((await f.engine.view(f.pm)).harness, null);
+  const third = await f.engine.send(f.pm, { text: "Four", requestKey: "h4" });
+  assert.ok(third.turnId);
+
+  // Another chat keeps its own routing.
+  const other = await f.planning.create("p1");
+  assert.equal((await f.engine.view({ surface: "planning", id: other.id })).harness, null);
+});
+
+test("a chat that keeps its harness refuses a harness choice", async (t) => {
+  const f = await fixture(t);
+  await assert.rejects(f.engine.selectHarness({ surface: "workstream", id: "ws1" }, { adapter: "claude" }), ChatError);
+  assert.equal((await f.engine.view({ surface: "workstream", id: "ws1" })).harness, null);
+});
