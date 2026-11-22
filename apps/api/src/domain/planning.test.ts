@@ -587,6 +587,64 @@ test('the PM archives and replies in its project workstreams through the action 
  });
 });
 
+test('the PM stops, retries, continues and restores its project workers like the workstream header does',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.db.rows(`insert into repos(id,project_id,name,mirror_path,sort_order) values('r1','p1','api','/tmp/p1.git',0)`);
+ await f.db.rows(`insert into workstreams(id,project_id,repo_id,project_task_id,title,branch,status) values('ws-run','p1','r1','task1','Running worker','agent/run','running'),('ws-fail','p1','r1','task1','Failed worker','agent/fail','failed'),('ws-ok','p1','r1','task1','Finished worker','agent/ok','ready_to_merge'),('ws-other','p2',null,'task2','Other project','agent/other','failed')`);
+ await f.db.rows(`insert into workstreams(id,project_id,repo_id,title,branch,status,archived) values('ws-old','p1','r1','Archived worker','agent/old','ready_to_merge',true)`);
+ await f.db.rows(`insert into tasks(id,workstream_id,title) values('t-run','ws-run','Run'),('t-fail','ws-fail','Fail'),('t-ok','ws-ok','Ok'),('t-other','ws-other','Other')`);
+ await f.db.rows(`insert into runs(id,task_id,workstream_id,adapter,model,status,error) values('run-run','t-run','ws-run','codex','codex/default','running',null),('run-fail','t-fail','ws-fail','codex','codex/default','failed','harness crashed'),('run-ok','t-ok','ws-ok','codex',null,'completed',null),('run-other','t-other','ws-other','codex',null,'failed','x')`);
+ await t.test('the snapshot names each run\'s harness and the archived workstreams to restore',async()=>{
+  const context=(await f.service.tool(f.token,{tool:'context'})).result as any;
+  const failed=context.workstreams.find((w:any)=>w.id==='ws-fail');
+  assert.equal(failed.latestRun.adapter,'codex');
+  assert.equal(failed.latestRun.model,'codex/default');
+  assert.deepEqual(context.archivedWorkstreams.map((w:any)=>w.id),['ws-old']);
+ });
+ await t.test('an action the workstream\'s state does not allow is refused with the reason',async()=>{
+  await assert.rejects(f.service.tool(f.token,action('stop-idle',{kind:'stop_workstream',workstreamId:'ws-ok'})),/no run in progress/);
+  await assert.rejects(f.service.tool(f.token,action('retry-ok',{kind:'retry_workstream',workstreamId:'ws-ok'})),/latest run is completed/);
+  await assert.rejects(f.service.tool(f.token,action('retry-busy',{kind:'retry_workstream',workstreamId:'ws-run'})),/run in progress/);
+  await assert.rejects(f.service.tool(f.token,action('fork-busy',{kind:'fork_workstream',workstreamId:'ws-run'})),/run in progress/);
+  await assert.rejects(f.service.tool(f.token,action('unarchive-live',{kind:'unarchive_workstream',workstreamId:'ws-ok'})),/not archived/);
+  await assert.rejects(f.service.tool(f.token,action('stop-archived',{kind:'stop_workstream',workstreamId:'ws-old'})),/already archived/);
+  await assert.rejects(f.service.tool(f.token,action('retry-other',{kind:'retry_workstream',workstreamId:'ws-other'})),/belong/);
+ });
+ await t.test('under review a stop waits on a card, then cancels the run',async()=>{
+  const result=await f.service.tool(f.token,action('stop',{kind:'stop_workstream',workstreamId:'ws-run'}));
+  assert.equal((result.result as any).status,'pending');
+  assert.equal((await f.db.one<any>(`select status from runs where id='run-run'`))?.status,'running');
+  const applied=await f.service.applyAction((result.result as any).actionId) as {ok:boolean;error?:string};
+  assert.equal(applied.ok,true,applied.error);
+  assert.equal((await f.db.one<any>(`select status from runs where id='run-run'`))?.status,'cancelled');
+ });
+ await t.test('board autonomy restores an archived workstream directly',async()=>{
+  await f.service.saveSettings('p1',{autonomy:'board',maxWorkers:3});
+  const result=await f.service.tool(f.token,action('unarchive',{kind:'unarchive_workstream',workstreamId:'ws-old'}));
+  assert.equal((result.result as any).status,'applied',JSON.stringify(result.result));
+  assert.equal((await f.db.one<any>(`select archived from workstreams where id='ws-old'`))?.archived,false);
+ });
+ await t.test('a retry starts a worker, so board autonomy still waits for approval',async()=>{
+  const result=await f.service.tool(f.token,action('retry',{kind:'retry_workstream',workstreamId:'ws-fail'}));
+  assert.equal((result.result as any).status,'pending',JSON.stringify(result.result));
+  const before=Number((await f.db.one<any>(`select count(*) as n from runs where workstream_id='ws-fail'`))?.n);
+  const applied=await f.service.applyAction((result.result as any).actionId) as {ok:boolean;error?:string};
+  assert.equal(applied.ok,true,applied.error);
+  const after=Number((await f.db.one<any>(`select count(*) as n from runs where workstream_id='ws-fail'`))?.n);
+  assert.equal(after,before+1,'the retry queues a new attempt on the same workstream');
+ });
+ await t.test('continuing in a new workstream carries the ticket and archives the source',async()=>{
+  const result=await f.service.tool(f.token,action('fork',{kind:'fork_workstream',workstreamId:'ws-ok'}));
+  assert.equal((result.result as any).status,'pending');
+  const applied=await f.service.applyAction((result.result as any).actionId) as {ok:boolean;error?:string};
+  assert.equal(applied.ok,true,applied.error);
+  assert.equal((await f.db.one<any>(`select archived from workstreams where id='ws-ok'`))?.archived,true);
+  const forked=await f.db.rows<any>(`select id,objective from workstreams where project_task_id='task1' and id not in ('ws-run','ws-fail','ws-ok')`);
+  assert.equal(forked.length,1);
+  assert.match(String(forked[0].objective),/Continuing from "Finished worker"/);
+ });
+});
+
 test('the PM resolves an open discovery through a decision action and closes its discovery workstream', async t => {
  const f=await fixture();t.after(f.close);
  await f.db.rows(`insert into repos(id,project_id,name,mirror_path,sort_order) values('r1','p1','api','/tmp/p1.git',0)`);

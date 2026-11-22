@@ -245,14 +245,32 @@ pub struct CreateRepositoryAction {
     pub description: Option<String>,
 }
 
-/// Archive one of the project's workstreams, as its header's Archive does.
-/// `workstream_title` is filled by the control plane when it is proposed.
+/// The workstream a PM workstream control names: archive, unarchive, stop,
+/// retry or fix conflicts, each the same command as the workstream header's
+/// control. `workstream_title` is filled by the control plane when it is
+/// proposed, so the approval card names it.
 #[contract]
-pub struct ArchiveWorkstreamAction {
+pub struct WorkstreamTargetAction {
     #[contract(id)]
     pub workstream_id: String,
     #[contract(max = 300)]
     pub workstream_title: Option<String>,
+}
+
+/// Continue in a new workstream seeded with this one's transcript; the source
+/// is archived. Omitted harness, model or account keeps the last run's.
+#[contract]
+pub struct ForkWorkstreamAction {
+    #[contract(id)]
+    pub workstream_id: String,
+    #[contract(max = 300)]
+    pub workstream_title: Option<String>,
+    #[contract(trim, min = 1, max = 80)]
+    pub adapter: Option<String>,
+    #[contract(trim, min = 1, max = 160)]
+    pub model: Option<String>,
+    #[contract(trim, min = 1, max = 120)]
+    pub profile_id: Option<String>,
 }
 
 /// Reply in one of the project's workstreams, delivered like a typed message.
@@ -296,7 +314,17 @@ pub enum PlanningActionInput {
     #[contract(rename = "create_repository")]
     CreateRepository(CreateRepositoryAction),
     #[contract(rename = "archive_workstream")]
-    ArchiveWorkstream(ArchiveWorkstreamAction),
+    ArchiveWorkstream(WorkstreamTargetAction),
+    #[contract(rename = "unarchive_workstream")]
+    UnarchiveWorkstream(WorkstreamTargetAction),
+    #[contract(rename = "stop_workstream")]
+    StopWorkstream(WorkstreamTargetAction),
+    #[contract(rename = "retry_workstream")]
+    RetryWorkstream(WorkstreamTargetAction),
+    #[contract(rename = "fork_workstream")]
+    ForkWorkstream(ForkWorkstreamAction),
+    #[contract(rename = "fix_workstream_conflicts")]
+    FixWorkstreamConflicts(WorkstreamTargetAction),
     #[contract(rename = "message_workstream")]
     MessageWorkstream(MessageWorkstreamAction),
     #[contract(rename = "decide_discovery")]
