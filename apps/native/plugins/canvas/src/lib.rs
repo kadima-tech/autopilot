@@ -24,6 +24,41 @@ mod sheet;
 
 pub use plugin::CanvasPlugin;
 
+/// A design frame's screen from a canvas page (`GET /api/canvas/:projectId`),
+/// drawn at `scale` the way the canvas draws it, with its size in points: what
+/// the `design` example captures to compare a rebuilt screen with the real one.
+pub fn render_design_frame(
+    page: &Value,
+    frame: &str,
+    scale: f32,
+    window: &Window,
+) -> Option<(gpui::AnyElement, (f32, f32))> {
+    let tokens: design::Tokens = serde_json::from_value(page["tokens"].clone()).ok()?;
+    let found = page["canvas"]["frames"]
+        .as_array()?
+        .iter()
+        .find(|candidate| candidate["id"] == frame)?;
+    let design = design::Design::read(&found["design"])?;
+    let laid = design::layout::layout(
+        &design.root,
+        &tokens,
+        &mut artboard::TextMeasure::new(window),
+    );
+    let images = HashMap::new();
+    let art = artboard::Art {
+        root: &design.root,
+        laid: &laid,
+        tokens: &tokens,
+        scale,
+        wire: false,
+        images: &images,
+        selected: None,
+        on_pick: None,
+    };
+    let size = (laid.w as f32 * scale, laid.h as f32 * scale);
+    Some((artboard::render(art).into_any_element(), size))
+}
+
 use autopilot_chat::{chat_view, ApiChatSource, ChatView, Transcript, WidgetRegistry};
 use autopilot_kit::planning_chat::PlanningBackend;
 use autopilot_kit::screen::{self, Coalesced, ScreenEvent};
@@ -1005,6 +1040,42 @@ impl CanvasScreen {
     fn discover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_tab(CanvasTab::Agent, window, cx);
         self.ask_agent(model::DISCOVER_REQUEST.to_owned(), cx);
+    }
+
+    /// The temporary "Redo discovery": remove the app room as the user's own
+    /// edit (proposal rooms stay), then ask the agent to map the app again.
+    fn redo_discovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        self.set_tab(CanvasTab::Agent, window, cx);
+        let Some(app) = self.canvas().and_then(|canvas| canvas.app_room()).map(|room| room.id.clone())
+        else {
+            self.ask_agent(model::redo_discovery_request(), cx);
+            return;
+        };
+        let before = self.canvas().map_or(0, |canvas| canvas.revision);
+        let body = model::ops_body(
+            vec![model::remove_room(&app)],
+            Some(model::REDO_DISCOVERY_TITLE),
+            false,
+        );
+        self.selected = None;
+        self.write(
+            move |client| {
+                client.send_json("POST", &format!("/api/canvas/{}/ops", path(&project)), body)
+            },
+            move |this, canvas, cx| {
+                this.undo.push(Step {
+                    before,
+                    after: canvas.revision,
+                    title: model::REDO_DISCOVERY_TITLE.to_owned(),
+                });
+                this.redo.clear();
+                this.ask_agent(model::redo_discovery_request(), cx);
+            },
+            cx,
+        );
     }
 
     /// Send a request to the design agent, opening its conversation first when needed.

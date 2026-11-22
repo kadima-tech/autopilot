@@ -75,6 +75,12 @@ const SELECTION: u32 = 0x3d7bffff;
 const PLACEHOLDER: u32 = 0xdfe3eaff;
 
 impl Art<'_> {
+    /// The screen's own fill, for the space around it when the sheet's shape
+    /// is not the screen's, so a dark app is not framed in white bands.
+    pub fn backdrop(&self) -> Option<Rgba> {
+        self.colour(self.root.fill.as_deref())
+    }
+
     fn paint(&self, colour: Colour) -> Rgba {
         rgba(if self.wire { colour.grey() } else { colour }.rgba())
     }
@@ -157,14 +163,22 @@ impl Art<'_> {
         // Drawn over the content and inside the edge, so it never moves it.
         if let Some(stroke) = self.colour(node.stroke.as_deref()) {
             if node.stroke_width > 0. {
-                el = el.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(radius)
-                        .border(px((node.stroke_width as f32 * s).max(0.5)))
-                        .border_color(stroke),
-                );
+                let width = px((node.stroke_width as f32 * s).max(0.5));
+                let [top, right, bottom, left] = node.stroke_sides;
+                let mut edge = div().absolute().inset_0().rounded(radius).border_color(stroke);
+                if top {
+                    edge = edge.border_t(width);
+                }
+                if right {
+                    edge = edge.border_r(width);
+                }
+                if bottom {
+                    edge = edge.border_b(width);
+                }
+                if left {
+                    edge = edge.border_l(width);
+                }
+                el = el.child(edge);
             }
         }
         if let Some(pick) = self.on_pick.clone() {

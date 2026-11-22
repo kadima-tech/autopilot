@@ -80,6 +80,8 @@ pub struct Node {
     pub fill: Option<String>,
     pub stroke: Option<String>,
     pub stroke_width: f64,
+    /// Which edges the stroke draws: top, right, bottom, left.
+    pub stroke_sides: [bool; 4],
     pub radius: f64,
     /// `sm`, `md`, `lg`, or empty for none.
     pub shadow: String,
@@ -185,6 +187,7 @@ impl Node {
             fill: opt("fill"),
             stroke: opt("stroke"),
             stroke_width: f("strokeWidth").unwrap_or(1.).max(0.),
+            stroke_sides: stroke_sides(raw.get("strokeSides").and_then(Value::as_str)),
             radius: f("radius").unwrap_or(0.).max(0.),
             shadow: s("shadow").replace("none", ""),
             clip: raw.get("clip").and_then(Value::as_bool).unwrap_or(false),
@@ -587,6 +590,18 @@ pub fn glyph(name: &str) -> &'static str {
         "settings" | "gear" => "⚙",
         "arrow-right" | "chevron-right" | "next" => "›",
         "arrow-left" | "chevron-left" | "back" => "‹",
+        "arrow-up" | "send" => "↑",
+        "arrow-down" => "↓",
+        "caret-down" => "▾",
+        "caret-right" => "▸",
+        "dot" | "circle" | "status" => "●",
+        "image" | "picture" => "▧",
+        "bug" => "✱",
+        "mic" | "voice" => "◖",
+        "copy" => "⧉",
+        "refresh" | "redo" => "↻",
+        "external" | "open" => "↗",
+        "branch" | "git" => "⑂",
         "chevron-down" | "expand" => "⌄",
         "chevron-up" => "⌃",
         "home" => "⌂",
@@ -751,6 +766,22 @@ pub const LAYOUTS: &[&str] = &["column", "row", "free"];
 pub const ALIGNS: &[&str] = &["start", "center", "end"];
 pub const JUSTIFIES: &[&str] = &["start", "center", "end", "between"];
 pub const SHADOWS: &[&str] = &["none", "sm", "md", "lg"];
+/// `strokeSides`: every edge, one, or a pair (`x` left and right, `y` top and bottom).
+pub const STROKE_SIDES: &[&str] = &["all", "top", "right", "bottom", "left", "x", "y"];
+
+/// The edges a `strokeSides` value draws, as top, right, bottom, left; all of
+/// them when it is missing or unknown.
+pub fn stroke_sides(value: Option<&str>) -> [bool; 4] {
+    match value {
+        Some("top") => [true, false, false, false],
+        Some("right") => [false, true, false, false],
+        Some("bottom") => [false, false, true, false],
+        Some("left") => [false, false, false, true],
+        Some("x") => [false, true, false, true],
+        Some("y") => [true, false, true, false],
+        _ => [true; 4],
+    }
+}
 
 /// The inspector's groups of properties for an element, by what it is and
 /// where it sits.
@@ -818,6 +849,7 @@ pub fn props(node: &Node, in_free_box: bool) -> Vec<(&'static str, Vec<Prop>)> {
                 prop("stroke", "Stroke", Colour),
                 prop("radius", "Radius", Number),
                 prop("strokeWidth", "Stroke width", Number),
+                prop("strokeSides", "Stroke sides", Choice(STROKE_SIDES)),
                 prop("shadow", "Shadow", Choice(SHADOWS)),
             ],
         ));
@@ -906,6 +938,16 @@ pub fn parse_field(prop: Prop, input: &str) -> Result<Value, String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_stroke_draws_every_edge_unless_its_sides_say_otherwise() {
+        let sides = |value: Value| Node::read(&value).unwrap().stroke_sides;
+        assert_eq!(sides(json!({ "type": "box" })), [true; 4]);
+        assert_eq!(sides(json!({ "type": "box", "strokeSides": "bottom" })), [false, false, true, false]);
+        assert_eq!(sides(json!({ "type": "box", "strokeSides": "x" })), [false, true, false, true]);
+        assert_eq!(sides(json!({ "type": "box", "strokeSides": "diagonal" })), [true; 4]);
+        assert_eq!(glyph("arrow-up"), "↑");
+    }
 
     pub fn tokens() -> Tokens {
         serde_json::from_value(json!({

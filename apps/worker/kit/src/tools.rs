@@ -14,7 +14,7 @@
 //! autopilot discovery record …  discovery.record: record what discovery found on an engineering ticket
 //! autopilot playbook set …      playbook.record: record how to run, test or screenshot the project
 //! autopilot planning <tool> …   planning.<tool>: PM and breakout project tools
-//! autopilot tool <key> …        a tool a plugin provides
+//! autopilot tool <key> …        a tool a plugin provides (files it returns are written to .autopilot/tool-files)
 //! autopilot approval hook       Claude Code's PreToolUse hook
 //! ```
 //!
@@ -634,8 +634,52 @@ async fn plugin_tool(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
     };
     match post(url, auth, &json!({ "input": input })).await {
         Err(message) => ToolOutcome::fail(message),
-        Ok(data) => ToolOutcome::print(vec![data.get("result").cloned().unwrap_or(data).to_string()]),
+        Ok(data) => {
+            let mut result = data.get("result").cloned().unwrap_or(data);
+            let dir = std::env::current_dir().unwrap_or_default().join(TOOL_FILE_DIR);
+            if let Err(message) = write_tool_files(&mut result, &dir) {
+                return ToolOutcome::fail(message);
+            }
+            ToolOutcome::print(vec![result.to_string()])
+        }
     }
+}
+
+/// Where the files a plugin tool returns are written, under the agent's
+/// working directory; `.autopilot` is never committed.
+const TOOL_FILE_DIR: &str = ".autopilot/tool-files";
+
+/// A plugin tool returns a file (a rendered screen, say) as
+/// `files: [{name, data}]` with the bytes in base64, because the control
+/// plane may run on another computer. Write each into `dir` and put its
+/// `path` in place of the bytes, so the agent opens the file instead of
+/// reading base64.
+fn write_tool_files(result: &mut Value, dir: &Path) -> Result<(), String> {
+    let Some(files) = result.get_mut("files").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    for file in files.iter_mut() {
+        let Some(data) = file.get("data").and_then(Value::as_str) else {
+            continue;
+        };
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data.trim())
+            .map_err(|_| "the tool returned a file that is not valid base64".to_owned())?;
+        let name = file.get("name").and_then(Value::as_str).unwrap_or_default();
+        let safe: String = name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' })
+            .collect();
+        let safe = safe.trim_start_matches('.');
+        let path = dir.join(if safe.is_empty() { "file" } else { safe });
+        std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&path, bytes))
+            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        let entry = file.as_object_mut().expect("a file with data is an object");
+        entry.remove("data");
+        entry.insert("path".to_owned(), json!(path.display().to_string()));
+    }
+    Ok(())
 }
 
 /// Claude Code's PreToolUse hook: ask Autopilot whether the call may run and
@@ -896,6 +940,24 @@ mod tests {
         assert!(outcome.stderr.join("\n").contains("playbook set is not available on this run"), "{:?}", outcome.stderr);
         let outcome = run_tool_command(vec!["playbook".into(), "show".into()], Some(dir.path()), &mut std::io::empty()).await;
         assert!(outcome.stderr.join("\n").contains("playbook supports set"), "{:?}", outcome.stderr);
+    }
+
+    #[test]
+    fn a_plugin_tools_files_are_written_beside_the_agent_and_named_by_path() {
+        let dir = std::env::temp_dir().join(format!("autopilot-tool-files-{}", std::process::id()));
+        let mut result = json!({
+            "screen": "home",
+            "files": [{ "name": "../home screen.png", "mime": "image/png", "data": base64::engine::general_purpose::STANDARD.encode(b"png") }],
+        });
+        write_tool_files(&mut result, &dir).unwrap();
+        let path = dir.join("-home-screen.png");
+        assert_eq!(result["files"][0], json!({ "name": "../home screen.png", "mime": "image/png", "path": path.display().to_string() }));
+        assert_eq!(std::fs::read(&path).unwrap(), b"png");
+        let mut plain = json!({ "state": "applied" });
+        write_tool_files(&mut plain, &dir).unwrap();
+        assert_eq!(plain, json!({ "state": "applied" }));
+        assert!(write_tool_files(&mut json!({ "files": [{ "name": "x", "data": "%%" }] }), &dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

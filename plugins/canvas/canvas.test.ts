@@ -4,6 +4,7 @@ import type { PluginStorage } from "@autopilot/plugin-api";
 import { AGENT_INSTRUCTIONS, canvasTools, readable, type ScreenRenderer } from "./agent";
 import { agentAppliesDirectly, applyOps, CanvasError, CanvasOp, describeOps, emptyCanvas, nextSlot, roomStamp } from "./canvas";
 import { CanvasStore, StaleChangeError } from "./store";
+import { AGENT_INSTRUCTIONS_MAX } from "../../apps/api/src/domain/tools";
 
 function memoryStorage(): PluginStorage {
   const data = new Map<string, unknown>();
@@ -22,6 +23,32 @@ function memoryStorage(): PluginStorage {
       return [...data].filter(([k]) => k.startsWith(`${collection}/`)).map(([k, value]) => ({ key: k.slice(collection.length + 1), value }));
     },
   };
+}
+
+/** Storage that refuses what the host refuses: a value over 256 KB. */
+function limitedStorage(): PluginStorage & { keys(): string[] } {
+  const inner = memoryStorage();
+  const keys = new Set<string>();
+  return {
+    ...inner,
+    async put(collection, id, value) {
+      if (Buffer.byteLength(JSON.stringify(value ?? null)) > 256 * 1024) throw new Error("A stored value can be at most 256 KB");
+      keys.add(`${collection}/${id}`);
+      await inner.put(collection, id, value);
+    },
+    async delete(collection, id) {
+      keys.delete(`${collection}/${id}`);
+      await inner.delete(collection, id);
+    },
+    keys: () => [...keys],
+  };
+}
+
+/** A screen of `rows` list items, about 100 bytes each. */
+function bigScreen(rows: number) {
+  const row = (i: number) => ({ type: "text" as const, text: `Row ${i} · a workstream title — queued`, color: "#e8eaee" });
+  const lists = Math.ceil(rows / 400);
+  return { type: "box" as const, children: Array.from({ length: lists }, (_, list) => ({ type: "box" as const, role: "list" as const, children: Array.from({ length: Math.min(400, rows - list * 400) }, (_, i) => row(list * 400 + i)) })) };
 }
 
 const app: CanvasOp[] = [
@@ -235,9 +262,10 @@ test("waiting agent changes on the same revision accumulate, so several rendered
   assert.deepEqual(accepted.frames.map((frame) => frame.heading), ["One", "Two"]);
 });
 
-test("capture renders a screen into an image frame, reviewed like any agent change", async () => {
+test("capture renders a screen as a reference file for the agent and never changes the canvas", async () => {
   const store = new CanvasStore(memoryStorage());
   await store.apply("p1", app, "user");
+  const before = await store.read("p1");
   const png = Buffer.from("89504e470d0a1a0a", "hex");
   const asked: string[] = [];
   const capture = canvasTools(() => store, async (projectId, screen) => {
@@ -245,22 +273,50 @@ test("capture renders a screen into an image frame, reviewed like any agent chan
     return png;
   }).find((tool) => tool.id === "capture")!;
 
-  const added = (await capture.handler({ screen: "settings", frame: { id: "settings", room: "app", name: "Settings" } }, toolContext)) as { state: string };
-  assert.equal(added.state, "pending", "the app room is the user's to apply");
-  assert.deepEqual(asked, ["p1:settings"]);
-  const preview = (await store.preview(await store.read("p1")))!;
-  const frame = preview.frames.find((candidate) => candidate.id === "settings")!;
-  assert.deepEqual([frame.kind, frame.name, frame.image], ["image", "Settings", `data:image/png;base64,${png.toString("base64")}`]);
+  const result = (await capture.handler({ screen: "Engineering · All Work" }, toolContext)) as { screen: string; files: { name: string; mime: string; data: string }[] };
+  assert.deepEqual(asked, ["p1:Engineering · All Work"]);
+  assert.equal(result.screen, "Engineering · All Work");
+  assert.deepEqual(result.files, [{ name: "engineering-all-work.png", mime: "image/png", data: png.toString("base64") }]);
+  const after = await store.read("p1");
+  assert.equal(after.revision, before.revision, "nothing is applied");
+  assert.equal(after.pending, null, "nothing waits for review");
 
-  await store.decide("p1", "accept");
-  await capture.handler({ screen: "home", frame: { id: "home" } }, toolContext);
-  const updated = (await store.preview(await store.read("p1")))!.frames.find((candidate) => candidate.id === "home")!;
-  assert.equal(updated.kind, "image", "an existing frame is updated in place");
-
-  assert.match(String(((await capture.handler({ screen: "x", frame: { id: "new" } }, toolContext)) as { error: string }).error), /name the room/);
-  assert.match(String(((await capture.handler({ frame: { id: "a" } }, toolContext)) as { error: string }).error), /not valid/);
+  assert.match(String(((await capture.handler({}, toolContext)) as { error: string }).error), /not valid/);
   const failing = canvasTools(() => store, noRenderer).find((tool) => tool.id === "capture")!;
-  assert.deepEqual(await failing.handler({ screen: "x", frame: { id: "home" } }, toolContext), { error: "No screenshot command" });
+  assert.deepEqual(await failing.handler({ screen: "x" }, toolContext), { error: "No screenshot command" });
+});
+
+test("a render that outlasts the call is collected by calling again with the same screen", async () => {
+  const store = new CanvasStore(memoryStorage());
+  let finish!: (png: Buffer) => void;
+  let renders = 0;
+  const capture = canvasTools(() => store, () => {
+    renders++;
+    return new Promise<Buffer>((resolve) => (finish = resolve));
+  }).find((tool) => tool.id === "capture")!;
+  const waiting = capture.handler({ screen: "home" }, toolContext);
+  const again = capture.handler({ screen: "home" }, toolContext);
+  finish(Buffer.from("png"));
+  assert.deepEqual([(await waiting as { screen: string }).screen, (await again as { screen: string }).screen], ["home", "home"]);
+  await capture.handler({ screen: "home" }, toolContext);
+  assert.equal(renders, 1, "the kept render is reused rather than captured again");
+});
+
+test("the agent rebuilds app screens from elements: screenshots and HTML pages are refused in the app room", () => {
+  const doc = applyOps(emptyCanvas("p1"), app, "user");
+  assert.throws(() => applyOps(doc, [{ op: "frame.add", id: "shot", room: "app", name: "Shot", kind: "image", image: "data:image/png;base64,AA" }], "agent"), /design frame/);
+  assert.throws(() => applyOps(doc, [{ op: "frame.update", frame: "home", kind: "html", html: "<p>" }], "agent"), /design frame/);
+  assert.doesNotThrow(() => applyOps(doc, [{ op: "frame.update", frame: "home", kind: "design", design: { type: "box" } }], "agent"));
+  const proposal = applyOps(doc, [{ op: "room.add", id: "dir", title: "Direction" }], "agent");
+  assert.doesNotThrow(() => applyOps(proposal, [{ op: "frame.add", room: "dir", name: "Mood", kind: "image", image: "https://example.com/a.png" }], "agent"), "proposals may hold images");
+  assert.doesNotThrow(() => applyOps(doc, [{ op: "frame.add", room: "app", name: "Mine", kind: "image", image: "https://example.com/a.png" }], "user"), "the user's own edits are theirs");
+});
+
+test("the instructions rebuild the app from elements and report gaps rather than placing screenshots", () => {
+  assert.match(AGENT_INSTRUCTIONS.instructions, /never put a screenshot or HTML page in it/);
+  assert.match(AGENT_INSTRUCTIONS.instructions, /Gap:/);
+  assert.match(AGENT_INSTRUCTIONS.instructions, /next to the frame it opens/);
+  assert.ok(AGENT_INSTRUCTIONS.instructions.length <= AGENT_INSTRUCTIONS_MAX, `the host refuses instructions over ${AGENT_INSTRUCTIONS_MAX} characters`);
 });
 
 const screen = {
@@ -335,4 +391,38 @@ test("the read tool tells the agent the design tokens", () => {
   const shown = readable(emptyCanvas("p1"));
   assert.equal(shown.tokens.colors.primary.startsWith("#"), true);
   assert.equal(shown.tokens.grid, 4);
+});
+
+test("a canvas of rebuilt screens larger than one stored value is kept in parts, with every version", async () => {
+  const storage = limitedStorage();
+  const store = new CanvasStore(storage);
+  await store.apply("p1", [{ op: "room.add", id: "app", title: "App", role: "app" }], "user");
+  for (let i = 0; i < 4; i++) {
+    await store.apply("p1", [{ op: "frame.add", id: `s${i}`, room: "app", name: `Screen ${i}`, kind: "design", design: bigScreen(1200) }], "user");
+  }
+  const doc = await store.read("p1");
+  assert.equal(doc.frames.length, 4);
+  assert.ok(JSON.stringify(doc).length > 256 * 1024, "the canvas is larger than one stored value");
+  const history = await store.history("p1");
+  assert.deepEqual(history.map((entry) => Object.keys(entry).sort()), history.map(() => ["at", "author", "revision", "title"]));
+  const second = await store.version("p1", history.at(-2)!.revision);
+  assert.equal(second!.frames.length, 3);
+  await store.apply("p1", [{ op: "frame.remove", frame: "s0" }, { op: "frame.remove", frame: "s1" }, { op: "frame.remove", frame: "s2" }], "user");
+  assert.equal((await store.read("p1")).frames.length, 1);
+  assert.ok(!storage.keys().includes("canvas/p1.part3"), "parts a smaller document no longer needs are removed");
+  const restored = await store.restore("p1", second!.revision);
+  assert.equal(restored.frames.length, 3);
+});
+
+test("history kept as one list of whole versions still reads, and moves to one value per version on the next change", async () => {
+  const storage = memoryStorage();
+  const doc = applyOps(emptyCanvas("p1"), app, "user");
+  await storage.put("canvas", "p1", { ...doc, revision: 1 });
+  await storage.put("history", "p1", [{ revision: 1, title: "Old", author: "user", at: "2026-01-01T00:00:00.000Z", rooms: doc.rooms, frames: doc.frames }]);
+  const store = new CanvasStore(storage);
+  assert.equal((await store.version("p1", 1))!.frames.length, 2);
+  await store.apply("p1", [{ op: "frame.remove", frame: "signin" }], "user");
+  assert.deepEqual((await store.history("p1")).map((entry) => entry.title), ["Old", 'Removed Sign in']);
+  assert.equal((await storage.get("history", "p1") as object[]).some((entry) => "frames" in entry), false);
+  assert.equal((await store.version("p1", 1))!.frames.length, 2);
 });

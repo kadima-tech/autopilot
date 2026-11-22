@@ -29,10 +29,22 @@ A canvas the user and the design agent edit together, with one toolset.
   the same harness session (the workspace is kept per conversation), and
   images attach like in any chat. It is never a PM breakout or an engineering
   run.
-- **Rendering the app.** `autopilot.canvas.capture` screenshots one screen
-  with the project's playbook `capture` command (run in the repository's
-  local checkout) and puts it in an image frame, reviewed like any agent
-  change. "Map the current app" asks the agent to do this for every screen;
-  agent changes waiting for review on the same revision accumulate, so the
-  screens are applied together. A capture that takes longer than the tool
-  call waits finishes in the background and lands when done.
+- **Mapping the app.** The app room shows each screen of the product rebuilt
+  as a design frame from canvas elements, so every part is selectable; the
+  agent is refused a screenshot or HTML frame in the app room.
+  `autopilot.canvas.capture` screenshots one screen with the project's
+  playbook `capture` command (run in the repository's local checkout) and
+  returns it to the agent as a reference file (`files: [{name, data}]`,
+  which the `autopilot tool` command writes under `.autopilot/tool-files`);
+  it never changes the canvas. A render that outlasts the call is kept for
+  ten minutes and collected by calling again. Where the elements cannot
+  express something the agent uses the nearest one and notes the gap
+  ("Gap: …") on the frame. "Map the current app" asks for this; the
+  temporary "Redo discovery" button on the canvas removes the app room as
+  the user's edit (proposal rooms stay) and asks again from scratch. Agent
+  changes to the app room wait for review on the same revision and
+  accumulate, so the screens are applied together.
+- **Storage.** A plugin value is at most 256 KB; the document is kept in
+  parts when larger, and history is a list of summaries with each version
+  stored on its own (older single-list history still reads and moves over
+  on the next change).

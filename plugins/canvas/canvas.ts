@@ -259,6 +259,8 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
   const rooms = doc.rooms.map((room) => ({ ...room }));
   const frames = doc.frames.map((frame) => ({ ...frame }));
   const taken = new Set([...rooms.map((room) => room.id), ...frames.map((frame) => frame.id)]);
+  /** Frames this batch adds or changes, checked against the app room's rule after it. */
+  const touched = new Set<CanvasFrame>();
   const room = (key: string) => {
     const found = rooms.find((candidate) => candidate.id === key);
     if (!found) throw new CanvasError(`There is no room "${key}" on the canvas.`);
@@ -398,6 +400,7 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
           design: op.design ? designed(() => designRoot(op.design!)) : null,
           author,
         });
+        touched.add(frames[frames.length - 1]!);
         // Links are resolved after the batch, so frames may link forward.
         if (op.next !== undefined) frames[frames.length - 1]!.next = op.next;
         break;
@@ -412,6 +415,7 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
         if (op.x !== undefined) target.x = Math.round(op.x);
         if (op.y !== undefined) target.y = Math.round(op.y);
         if (op.next !== undefined) target.next = op.next;
+        if (op.kind !== undefined || op.html !== undefined || op.image !== undefined || op.room !== undefined) touched.add(target);
         break;
       }
       case "frame.remove": {
@@ -439,6 +443,14 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
         const target = frame(op.frame);
         target.design = designed(() => removeNode(designOf(target), op.node));
         break;
+      }
+    }
+  }
+  if (author === "agent") {
+    const appRooms = new Set(rooms.filter((candidate) => candidate.role === "app").map((candidate) => candidate.id));
+    for (const candidate of touched) {
+      if (appRooms.has(candidate.room) && (candidate.kind === "image" || candidate.kind === "html")) {
+        throw new CanvasError(`The app room shows each screen rebuilt from canvas elements: build "${candidate.name}" as a design frame (kind "design"), not a screenshot or an HTML page.`);
       }
     }
   }
