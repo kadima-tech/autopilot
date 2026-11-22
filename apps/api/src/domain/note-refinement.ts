@@ -403,6 +403,42 @@ export async function refreshRefinementSessionState(
   );
 }
 
+/**
+ * Close every session in `conversationId` whose refinement is complete, as a
+ * finished run leaves its workstream done. Called when a turn there ends, so
+ * a session a reply reopened closes again once the discussion settles.
+ */
+export async function closeCompletedRefinementSessions(db: Db, conversationId: string): Promise<void> {
+  const open = await db.rows<Row>(
+    `select id from note_refinement_sessions where conversation_id = $1 and status = 'open'`,
+    [conversationId],
+  );
+  for (const row of open) await refreshRefinementSessionState(db, String(row.id));
+}
+
+/**
+ * Reopen the closed sessions in `conversationId`, as a follow-up message
+ * reopens a finished workstream. A note stays in one open session at a time,
+ * so a session whose note another open session now holds stays closed.
+ * Returns the reopened session ids.
+ */
+export async function reopenRefinementSessions(db: Db, conversationId: string): Promise<string[]> {
+  const rows = await db.rows<Row>(
+    `update note_refinement_sessions s
+        set status = 'open', updated_at = now()
+      where s.conversation_id = $1 and s.status = 'completed'
+        and not exists (
+          select 1
+            from note_refinement_items mine
+            join note_refinement_items other on other.note_id = mine.note_id and other.session_id <> mine.session_id
+            join note_refinement_sessions live on live.id = other.session_id and live.status = 'open'
+           where mine.session_id = s.id)
+      returning s.id`,
+    [conversationId],
+  );
+  return rows.map((row) => String(row.id));
+}
+
 function tokens(value: string): Set<string> {
   return new Set(
     value

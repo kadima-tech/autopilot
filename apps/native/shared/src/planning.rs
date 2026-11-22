@@ -89,11 +89,65 @@ pub struct PlanningBreakout {
     pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub problem: String,
-    /// `open` or `returned`.
+    /// `open`, `closed` or `returned`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub summary: Option<String>,
+}
+
+/// What a closed refinement session says: its refinement is complete, and a
+/// reply reopens it.
+pub const REFINEMENT_CLOSED: &str =
+    "Refinement complete, so this session closed. Reply in it to reopen it.";
+
+/// A refinement session's pill: tint and label.
+pub fn refinement_pill(completed: bool) -> (&'static str, &'static str) {
+    if completed {
+        ("done", "Closed")
+    } else {
+        ("running", "In refinement")
+    }
+}
+
+/// Where a breakout stands, as its cards and header show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BreakoutState {
+    Open,
+    /// Its refinement is complete; a reply reopens it.
+    Closed,
+    Returned,
+}
+
+impl BreakoutState {
+    /// An unknown status reads as open, so the conversation stays reachable.
+    pub fn parse(status: &str) -> Self {
+        match status {
+            "closed" => Self::Closed,
+            "returned" => Self::Returned,
+            _ => Self::Open,
+        }
+    }
+
+    /// The pill's tint and label.
+    pub fn pill(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Open => ("running", "Open"),
+            Self::Closed => refinement_pill(true),
+            Self::Returned => ("done", "Returned to PM"),
+        }
+    }
+
+    /// The line under an open or closed breakout (a returned one shows its
+    /// findings instead).
+    pub fn note(self) -> &'static str {
+        match self {
+            Self::Closed => REFINEMENT_CLOSED,
+            _ => {
+                "Focused conversation still open. Findings have not returned to this PM thread yet."
+            }
+        }
+    }
 }
 
 /// `GET /api/projects/:id/planning`, the fields the screen lists.
@@ -1208,6 +1262,17 @@ impl ApiClient {
 mod tests {
     use super::*;
     use crate::chat::{ChatEntryKind, ChatWidgetData};
+
+    #[test]
+    fn a_breakout_whose_refinement_completed_reads_as_closed() {
+        assert_eq!(BreakoutState::parse("closed").pill(), ("done", "Closed"));
+        assert!(BreakoutState::parse("closed")
+            .note()
+            .contains("Reply in it to reopen"));
+        assert_eq!(BreakoutState::parse("returned"), BreakoutState::Returned);
+        assert_eq!(BreakoutState::parse("open").pill(), ("running", "Open"));
+        assert_eq!(BreakoutState::parse("someday"), BreakoutState::Open);
+    }
 
     fn widget(kind: WidgetKind, data: Value) -> ChatEntry {
         ChatEntry {

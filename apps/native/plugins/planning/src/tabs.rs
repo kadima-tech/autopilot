@@ -5,7 +5,7 @@
 use super::{Busy, PlanningScreen};
 use autopilot_kit::cards::{self, card, hint, row, title};
 use autopilot_kit::screen::{section_head, tab_body, ScreenEvent};
-use autopilot_shared::planning::{active_work, history_entry, PlanningTab};
+use autopilot_shared::planning::{active_work, history_entry, BreakoutState, PlanningTab};
 use autopilot_shared::present::{now_seconds, plural, relative_time, status_label};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{markdown, Button, Count, EmptyNote, Panel, Pill, Tag};
@@ -249,7 +249,7 @@ impl PlanningScreen {
                 div().flex().child(super::breakout_card(
                     &b.title,
                     &b.problem,
-                    b.status == "returned",
+                    BreakoutState::parse(&b.status),
                     b.summary.as_deref().unwrap_or(""),
                     &b.parent_conversation_title,
                     Some(button.into_any_element()),

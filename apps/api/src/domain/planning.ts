@@ -24,6 +24,7 @@ import { projectRepoChoice } from "./project-task-start";
 import { storedTaskWorker } from "./task-worker";
 import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
 import {
+  closeCompletedRefinementSessions,
   createRefinementSession,
   dismissNoteInRefinement,
   getRefinementSession,
@@ -33,6 +34,7 @@ import {
   loadRefinementContext,
   markNotePromotedInRefinements,
   refreshRefinementSessionState,
+  reopenRefinementSessions,
   recordDraftRevision,
   scopeNotesForRefinement,
 } from "./note-refinement";
@@ -577,6 +579,9 @@ export class PlanningService {
    * on a client-side cache. Note and action ids are the return record, not a
    * second store: the note lives in project_notes and the proposal in
    * planning_actions.
+   *
+   * A breakout that works refinement sessions is `closed` while none of them
+   * is open: its refinement is complete, and a reply reopens it.
    */
   private breakoutView(row: Row): PlanningBreakout {
     const noteIds = object(row.note_ids);
@@ -589,7 +594,7 @@ export class PlanningService {
       conversationId: String(row.conversation_id),
       title: String(row.title),
       problem: String(row.problem),
-      status: String(row.status) === "returned" ? "returned" : "open",
+      status: String(row.status) === "returned" ? "returned" : row.refinement_closed === true ? "closed" : "open",
       summary: row.summary == null ? null : String(row.summary),
       noteIds: Array.isArray(noteIds) ? noteIds.map(String) : [],
       actionIds: Array.isArray(actionIds) ? actionIds.map(String) : [],
@@ -598,28 +603,28 @@ export class PlanningService {
       returnedAt: toIso(row.returned_at),
     };
   }
-  private async breakoutForConversation(conversationId: string): Promise<PlanningBreakout | null> {
-    const row = await this.db.one<Row>(
-      `select b.*,p.title as parent_title
+  /** The breakouts matching `where` (over `b`), newest activity first. */
+  private async breakouts(where: string, params: unknown[]): Promise<PlanningBreakout[]> {
+    const rows = await this.db.rows<Row>(
+      `select b.*,p.title as parent_title,
+              exists(select 1 from note_refinement_sessions s where s.conversation_id=b.conversation_id)
+              and not exists(select 1 from note_refinement_sessions s where s.conversation_id=b.conversation_id and s.status='open')
+                as refinement_closed
          from planning_breakouts b
          join planning_conversations p on p.id=b.parent_conversation_id
-        where b.conversation_id=$1`,
-      [conversationId],
+        where ${where}
+        order by b.updated_at desc,b.id`,
+      params,
     );
-    return row ? this.breakoutView(row) : null;
+    return rows.map((row) => this.breakoutView(row));
+  }
+  private async breakoutForConversation(conversationId: string): Promise<PlanningBreakout | null> {
+    return (await this.breakouts(`b.conversation_id=$1`, [conversationId]))[0] ?? null;
   }
   /** Every breakout in the project, newest activity first. */
   async listBreakouts(projectId: string) {
     if (!(await this.db.one(`select id from projects where id=$1`, [projectId]))) throw new Error("Project not found");
-    const rows = await this.db.rows<Row>(
-      `select b.*,p.title as parent_title
-         from planning_breakouts b
-         join planning_conversations p on p.id=b.parent_conversation_id
-        where b.project_id=$1
-        order by b.updated_at desc,b.id`,
-      [projectId],
-    );
-    return rows.map((row) => this.breakoutView(row));
+    return this.breakouts(`b.project_id=$1`, [projectId]);
   }
   /**
    * Open one breakout from a PM conversation.
@@ -661,14 +666,9 @@ export class PlanningService {
       }, db);
     });
     this.changed(String(parent.project_id), String(parent.id));
-    const row = await this.db.one<Row>(
-      `select b.*,p.title as parent_title
-         from planning_breakouts b join planning_conversations p on p.id=b.parent_conversation_id
-        where b.id=$1`,
-      [breakoutId],
-    );
-    if (!row) throw new Error("Could not open the breakout.");
-    return this.breakoutView(row);
+    const [opened] = await this.breakouts(`b.id=$1`, [breakoutId]);
+    if (!opened) throw new Error("Could not open the breakout.");
+    return opened;
   }
   /**
    * Send reviewed findings back to the PM thread.
@@ -728,14 +728,9 @@ export class PlanningService {
     });
     this.changed(String(row.project_id), String(row.conversation_id));
     this.changed(String(row.project_id), String(row.parent_conversation_id));
-    const updated = await this.db.one<Row>(
-      `select b.*,p.title as parent_title
-         from planning_breakouts b join planning_conversations p on p.id=b.parent_conversation_id
-        where b.id=$1`,
-      [breakoutId],
-    );
+    const [updated] = await this.breakouts(`b.id=$1`, [breakoutId]);
     if (!updated) throw new Error("Breakout not found");
-    return this.breakoutView(updated);
+    return updated;
   }
   async create(projectId: string, title = "Project manager") {
     await this.settings(projectId);
@@ -808,13 +803,7 @@ export class PlanningService {
     // conversation renders its own parent link the same way.
     const breakout = c.kind === "breakout" ? await this.breakoutForConversation(id) : null;
     const breakouts = c.kind === "pm"
-      ? (await this.db.rows<Row>(
-          `select b.*,p.title as parent_title
-             from planning_breakouts b join planning_conversations p on p.id=b.parent_conversation_id
-            where b.parent_conversation_id=$1
-            order by b.updated_at desc,b.id`,
-          [id],
-        )).map((row) => this.breakoutView(row))
+      ? await this.breakouts(`b.parent_conversation_id=$1`, [id])
       : [];
     const kind = conversationKind(c.kind);
     return {plan:await this.plan(c.project_id),hasMoreEvents,conversation:{id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)!,kind}, events:events.map(e=>({seq:Number(e.seq),turnId:e.turn_id,type:e.type,payload:object(e.payload),createdAt:toIso(e.created_at)!})),actions:actions.map(a=>({id:a.id,conversationId:id,action:object(a.action),reason:a.reason,status:a.status,result:a.result?object(a.result):null,createdAt:toIso(a.created_at)!,actor:a.actor_id?{kind:a.actor_kind==="mcp"?"mcp" as const:"system" as const,id:String(a.actor_id),name:String(a.actor_name??a.actor_id)}:null})),refinements,turn:turn as PlanningDetail["turn"],settings:await this.settings(c.project_id),breakout,breakouts};
@@ -893,6 +882,10 @@ export class PlanningService {
       }
       await insertAttachments(db, prepared, {});
       await this.event(c,turnId,"user.message",{text:body.text,attachments,...(options.delivery?{delivery:options.delivery}:{})},db);
+      // Replying in a closed refinement session reopens it, as a follow-up
+      // reopens a finished workstream; the turn's end closes it again if the
+      // refinement is still complete.
+      if (c.kind === "breakout") await reopenRefinementSessions(db, id);
       await this.event(c,turnId,"turn.status",{status:"queued"},db);
     }).catch(async err=>{if(await this.db.one(`select id from chat_turns where conversation_id=$1 and status in ('queued','running')`,[id]))throw new Error("The PM is still responding. Wait or stop this turn before sending another message.");throw err;});
     this.changed(c.project_id,id);
@@ -1137,7 +1130,8 @@ export class PlanningService {
     if (!t) return;
     const c = await this.conversation(t.conversation_id);
     const ref = planningChatRef(String(c.id), c.kind);
-    if (summary && !(await this.db.one(`select seq from events where chat_surface=$1 and chat_id=$2 and turn_id=$3 and type='agent.message' limit 1`,[ref.surface,ref.id,id]))) await this.event(c,id,"agent.message",{text:summary});
+    if (c.kind === "breakout") await closeCompletedRefinementSessions(this.db, String(c.id));
+    if (summary &&!(await this.db.one(`select seq from events where chat_surface=$1 and chat_id=$2 and turn_id=$3 and type='agent.message' limit 1`,[ref.surface,ref.id,id]))) await this.event(c,id,"agent.message",{text:summary});
     await this.event(c,id,"turn.status",{status,error});
     this.changed(c.project_id,c.id);
     // A pending message's delivery failure is recorded on the message itself,

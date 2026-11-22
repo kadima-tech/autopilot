@@ -37,6 +37,7 @@ async function fixture() {
   // Starting a refinement opens a working session. Every later refinement
   // operation runs on that breakout's lease, exactly as the agent would.
   const sessionTokens = new Map<string, string>();
+  const sessionLeases = new Map<string, Awaited<ReturnType<typeof service.lease>>>();
   const refine = async (input: any) => {
     if (input?.operation === "start") {
       const result = (await service.tool(token, { tool: "refine", input })).result as any;
@@ -48,6 +49,7 @@ async function fixture() {
       const breakoutLease = (await service.lease("rt", ["codex"]))!;
       assert.equal(breakoutLease.purpose, "breakout");
       sessionTokens.set(sessionId, breakoutLease.tools!.token);
+      sessionLeases.set(sessionId, breakoutLease);
       return result;
     }
     const sessionId = String(input?.sessionId ?? "");
@@ -55,7 +57,13 @@ async function fixture() {
     if (!sessionToken) throw new Error(`No working-session lease for ${sessionId}`);
     return (await service.tool(sessionToken, { tool: "refine", input })).result as any;
   };
-  return { db, store, commands, service, conversation, lease, token, createNote, refine, close: () => db.close() };
+  /** End a leased breakout turn as the worker reports it. */
+  const complete = async (granted: Awaited<ReturnType<typeof service.lease>>) => {
+    await service.handle("rt", {
+      type: "planning.complete", runId: granted!.runId, leaseId: granted!.leaseId, epoch: granted!.epoch, status: "completed", summary: "Done.",
+    } as any);
+  };
+  return { db, store, commands, service, conversation, lease, token, createNote, refine, sessionLeases, complete, close: () => db.close() };
 }
 
 const proposal = (noteId: string, title: string, overrides: Record<string, unknown> = {}) => ({
@@ -681,4 +689,87 @@ test("a refinement session is a breakout the user works through: drafts are revi
   const itemA = finalSession.notes.find((n) => n.noteId === noteA.id)!;
   assert.equal(itemA.state, "promoted");
   assert.equal(itemA.producedTickets.length, 1);
+});
+
+test("a completed refinement closes its session, and a reply in it reopens it", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const note = await f.createNote("Onboarding idea", "Make the first run feel obvious.");
+  const other = await f.createNote("Billing idea", "Show the invoice total up front.");
+  const started = await f.refine({ operation: "start", noteIds: [note.id] });
+  const sessionId = String(started.session.id);
+  const breakoutChat = String(started.breakout.conversationId);
+  const state = async () => {
+    const detail = await f.service.detail(breakoutChat);
+    return { breakout: detail.breakout?.status, session: detail.refinements.find((item) => item.id === sessionId)?.status };
+  };
+  assert.deepEqual(await state(), { breakout: "open", session: "open" });
+
+  // Completing the refinement closes the session without any user action.
+  const proposed = await f.refine({ operation: "propose", sessionId, proposals: [proposal(note.id, "Ship onboarding")] });
+  const applied = await f.service.applyAction(proposed.actionIds[0]);
+  assert.equal(applied.ok, true, (applied as { error?: string }).error);
+  assert.deepEqual(await state(), { breakout: "closed", session: "completed" });
+  await f.complete(f.sessionLeases.get(sessionId)!);
+  assert.deepEqual(await state(), { breakout: "closed", session: "completed" }, "the turn ending keeps it closed");
+  const listed = (await f.service.listBreakouts("p1")).find((item) => item.conversationId === breakoutChat);
+  assert.equal(listed?.status, "closed", "the Breakouts list no longer shows it as open work");
+  const pmThread = (await f.service.detail(f.conversation.id)).breakouts.find((item) => item.conversationId === breakoutChat);
+  assert.equal(pmThread?.status, "closed", "the PM thread's card agrees");
+
+  // A closed session does not block a refinement for notes outside it.
+  const second = await f.service.startRefinementSession(f.conversation.id, { noteIds: [other.id] });
+  assert.notEqual(second.session.id, sessionId);
+  assert.equal(second.breakout.status, "open");
+
+  // Replying reopens it; the turn that answers ends with it closed again
+  // when the discussion left the refinement complete.
+  await f.service.message(breakoutChat, { text: "One more thought on onboarding", requestId: "reopen-1" });
+  assert.deepEqual(await state(), { breakout: "open", session: "open" });
+  const reply = (await f.service.lease("rt", ["codex"]))!;
+  assert.equal(reply.purpose, "breakout");
+  await f.complete(reply);
+  assert.deepEqual(await state(), { breakout: "closed", session: "completed" });
+
+  // A reply that leads to a new draft keeps the session open until decided.
+  await f.service.message(breakoutChat, { text: "Clarify the onboarding outcome", requestId: "reopen-2" });
+  const working = (await f.service.lease("rt", ["codex"]))!;
+  const task = (applied.result as any).task as ProjectTaskView;
+  const update = (await f.service.tool(working.tools!.token, {
+    tool: "refine",
+    input: {
+      operation: "propose",
+      sessionId,
+      proposals: [proposal(note.id, "Ship onboarding, clarified", { intent: "update", targetTaskId: task.id })],
+    },
+  })).result as any;
+  await f.complete(working);
+  assert.deepEqual(await state(), { breakout: "open", session: "open" });
+  const decided = await f.service.applyAction(update.actionIds[0]);
+  assert.equal(decided.ok, true, (decided as { error?: string }).error);
+  assert.deepEqual(await state(), { breakout: "closed", session: "completed" });
+});
+
+test("a reply does not reopen a closed session whose note another open session now holds", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const note = await f.createNote("Promoted idea", "The original outcome.");
+  const first = await f.refine({ operation: "start", noteIds: [note.id] });
+  const firstChat = String(first.breakout.conversationId);
+  const proposed = await f.refine({ operation: "propose", sessionId: first.session.id, proposals: [proposal(note.id, "Original ticket")] });
+  assert.equal((await f.service.applyAction(proposed.actionIds[0])).ok, true);
+  await f.complete(f.sessionLeases.get(String(first.session.id))!);
+
+  const again = await f.service.startRefinementSession(f.conversation.id, { noteIds: [note.id] });
+  assert.notEqual(again.session.id, first.session.id, "the closed session no longer holds the note");
+  assert.equal(again.session.status, "open");
+
+  await f.service.message(firstChat, { text: "Anything else?", requestId: "late-reply" });
+  const detail = await f.service.detail(firstChat);
+  assert.equal(detail.refinements[0]?.status, "completed", "two open sessions never share a note");
+  assert.equal(detail.breakout?.status, "closed");
+  assert.equal(
+    (await openRefinementsForNotes(f.db, "p1", [note.id])).map((session) => session.id).join(),
+    again.session.id,
+  );
 });
