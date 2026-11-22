@@ -160,6 +160,7 @@ impl CanvasScreen {
             note: field("Add a note", cx),
             combine: field("New direction's name", cx),
         };
+        let stills = web_preview::stills(cx);
         let subscriptions = vec![
             Self::on_submit(&fields.label, cx, Self::apply_label),
             Self::on_submit(&fields.x, cx, Self::apply_position),
@@ -167,7 +168,7 @@ impl CanvasScreen {
             Self::on_submit(&fields.note, cx, Self::apply_note),
             Self::on_submit(&fields.combine, cx, Self::combine_picked),
             // An HTML screen's still landing repaints its frame.
-            cx.observe(&web_preview::stills(cx), |_, _, cx| cx.notify()),
+            cx.observe(&stills, |_, _, cx| cx.notify()),
         ];
         Self {
             client,
