@@ -133,6 +133,8 @@ import {
   forgeReport,
   unpushedAfterRun,
   unpushedDiscardedMessage,
+  unpushedRetriedMessage,
+  unpushedWorkOf,
   type UnpushedWork,
   type WorkspaceReport,
 } from "./forge-workspace";
@@ -607,6 +609,8 @@ export class CommandService {
           return await this.setArchived(input.payload.workstreamId, false, actorId);
         case "workstream.unpushed.discard":
           return await this.discardUnpushed(input.payload.workstreamId, actorId);
+        case "workstream.unpushed.retry":
+          return await this.retryUnpushed(input.payload.workstreamId, actorId);
         case "workstream.openChange":
           return await this.openChange(input.payload, actorId);
         case "project.create":
@@ -1067,28 +1071,61 @@ export class CommandService {
   }
 
   /** Who holds a workstream's unpushed commits, or null. */
-  private unpushedWork(ws: Row): UnpushedWork | null {
-    return ws.unpushed_runtime_id && ws.unpushed_sha ? { runtimeId: String(ws.unpushed_runtime_id), sha: String(ws.unpushed_sha) } : null;
-  }
-
   private async runtimeName(runtimeId: string): Promise<string> {
     const runtime = await this.db.one<Row>(`select name from runtimes where id = $1`, [runtimeId]);
     return String(runtime?.name ?? runtimeId);
   }
 
   /** Record who holds the workstream's unpushed commits after a run ended, and say so when that changed. */
-  private async recordUnpushedWork(ws: Row, next: UnpushedWork | null): Promise<void> {
-    const current = this.unpushedWork(ws);
-    if (current?.runtimeId === next?.runtimeId && current?.sha === next?.sha) return;
-    await this.db.rows(`update workstreams set unpushed_runtime_id = $2, unpushed_sha = $3 where id = $1`, [
+  private async recordUnpushedWork(ws: Row, next: UnpushedWork | null, actorId = "worker"): Promise<void> {
+    const current = unpushedWorkOf(ws);
+    if (current?.runtimeId === next?.runtimeId && current?.sha === next?.sha && current?.refused === next?.refused) return;
+    await this.db.rows(`update workstreams set unpushed_runtime_id = $2, unpushed_sha = $3, unpushed_refused = $4 where id = $1`, [
       ws.id,
       next?.runtimeId ?? null,
       next?.sha ?? null,
+      next?.refused ?? null,
     ]);
     const event: EventInput = next
-      ? { type: "workstream.unpushed.held", payload: { runtimeId: next.runtimeId, runtimeName: await this.runtimeName(next.runtimeId), sha: next.sha } }
+      ? {
+          type: "workstream.unpushed.held",
+          payload: {
+            runtimeId: next.runtimeId,
+            runtimeName: await this.runtimeName(next.runtimeId),
+            sha: next.sha,
+            ...(next.refused ? { refused: { kind: next.refused } } : {}),
+          },
+        }
       : { type: "workstream.unpushed.cleared", payload: { reason: "pushed", runtimeName: await this.runtimeName(current!.runtimeId), sha: current!.sha } };
-    await this.store.append(ws.id, [event], "worker");
+    await this.store.append(ws.id, [event], actorId);
+  }
+
+  /**
+   * Push commits the forge refused once more, after the cause was fixed. The
+   * refusal is lifted and a waiting run may lease; with none waiting, the
+   * failed run is retried so the push happens without a new message.
+   */
+  private async retryUnpushed(workstreamId: string, actorId: string): Promise<CommandResult> {
+    const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
+    if (!ws) return { ok: false, error: "Unknown workstream" };
+    const held = unpushedWorkOf(ws);
+    if (!held?.refused) return { ok: false, error: "No push of this workstream is waiting to be retried" };
+    await this.recordUnpushedWork(ws, { ...held, refused: null }, actorId);
+    const waiting = await this.db.one<Row>(`select id from runs where workstream_id = $1 and status = 'queued' limit 1`, [workstreamId]);
+    let started = false;
+    if (waiting) {
+      await this.db.rows(`update runs set waiting = null where workstream_id = $1 and status = 'queued'`, [workstreamId]);
+      this.hub?.wake();
+    } else {
+      const last = await this.db.one<Row>(`select id, status from runs where workstream_id = $1 order by created_at desc limit 1`, [workstreamId]);
+      if (last && (last.status === "failed" || last.status === "cancelled")) {
+        const retried = await this.retryTask(String(last.id), actorId);
+        if (!retried.ok) return retried;
+        started = true;
+      }
+    }
+    const runtimeName = await this.runtimeName(held.runtimeId);
+    return { ok: true, result: { workstreamId, runtimeName, sha: held.sha, message: unpushedRetriedMessage(runtimeName, held.sha, started || Boolean(waiting)) } };
   }
 
   /**
@@ -1098,10 +1135,10 @@ export class CommandService {
   private async discardUnpushed(workstreamId: string, actorId: string): Promise<CommandResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
-    const held = this.unpushedWork(ws);
+    const held = unpushedWorkOf(ws);
     if (!held) return { ok: false, error: "No computer holds unpushed commits of this workstream" };
     const runtimeName = await this.runtimeName(held.runtimeId);
-    await this.db.rows(`update workstreams set unpushed_runtime_id = null, unpushed_sha = null where id = $1`, [workstreamId]);
+    await this.db.rows(`update workstreams set unpushed_runtime_id = null, unpushed_sha = null, unpushed_refused = null where id = $1`, [workstreamId]);
     await this.db.rows(`update runs set waiting = null where workstream_id = $1 and status = 'queued'`, [workstreamId]);
     await this.store.append(
       workstreamId,
@@ -1566,7 +1603,7 @@ export class CommandService {
             name: "open_pull_request",
             args: { title, body, draft },
             ok: true,
-            output: "queued — the platform will open it when the run finishes",
+            output: "queued — the platform pushes the branch and opens it when the run finishes",
           },
         },
         {
@@ -1584,7 +1621,7 @@ export class CommandService {
         provider: provider.id,
         title,
         draft,
-        message: "Pull request details recorded. The platform will open it when the run finishes.",
+        message: "Pull request details recorded. The platform pushes the branch and opens it when the run finishes; if either fails, the next run is told why.",
       },
     };
   }
@@ -3045,8 +3082,8 @@ export class CommandService {
       // the completion path start the follow-up with this message and images.
       //
       // The cancellation event is deliberately not appended here: the worker's
-      // completion (or the boot reconciler) owns that, so the timeline shows one
-      // cancellation with the real reason instead of two.
+      // completion (or `reconcileEndedRuns` after a restart) owns that, so the
+      // timeline shows one cancellation with the real reason instead of two.
       this.interrupted.add(String(latest.id));
       this.hub?.cancelRun(String(latest.id));
       await this.db.rows(
@@ -3585,7 +3622,7 @@ export class CommandService {
       }
     } catch (err) {
       if (forgeMode && err instanceof ForgeRefNotFoundError) {
-        const held = this.unpushedWork(ws);
+        const held = unpushedWorkOf(ws);
         return { ok: false, error: branchNotOnForgeMessage(provider.label, held ? await this.runtimeName(held.runtimeId) : null) };
       }
       const detail = err instanceof Error ? err.message : String(err);
@@ -6567,11 +6604,12 @@ export class CommandService {
     const forge = ws?.workspace_mode === "forge" ? forgeReport(reported) : null;
     if (forge?.headSha) await this.db.rows(`update workstreams set head_sha = $2 where id = $1`, [ws!.id, forge.headSha]);
     if (ws) {
-      const next = unpushedAfterRun(this.unpushedWork(ws), {
+      const next = unpushedAfterRun(unpushedWorkOf(ws), {
         runtimeId: run.runtime_id ? String(run.runtime_id) : null,
         status,
         headSha: reported?.headSha?.trim() || null,
         unpushedHead: reported?.unpushedHead?.trim() || null,
+        pushRefused: reported?.pushRefused ?? null,
       });
       await this.recordUnpushedWork(ws, next);
     }

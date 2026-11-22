@@ -180,7 +180,7 @@ class GitHubProvider implements RepoProvider {
         : [],
     );
     const account = login ? `GitHub account ${login}` : "the connected GitHub account";
-    const scope = scopes.includes("repo") ? "a valid repo-scoped credential" : 'the "repo" scope';
+    const scope = scopes.includes("repo") ? "a valid repo-scoped credential" : 'the "repo" and "workflow" scopes';
     const remote = (() => {
       try {
         const url = new URL(input.remoteUrl);

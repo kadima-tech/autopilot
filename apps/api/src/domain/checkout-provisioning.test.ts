@@ -135,14 +135,14 @@ test("each refusal is named: no credential, an older worker, unpushed commits el
     assert.match(older.detail, /Laptop, which ran this work, is offline, and Computer rt_b runs an older worker/);
   }
 
-  const unpushed = await local.plan(request({ unpushed: { runtimeId: "rt_a", sha: "b".repeat(40) } }), [runtime("rt_b")], 60_000);
+  const unpushed = await local.plan(request({ unpushed: { runtimeId: "rt_a", sha: "b".repeat(40), refused: null } }), [runtime("rt_b")], 60_000);
   assert.equal(unpushed.ok, false);
   if (!unpushed.ok) {
     assert.equal(unpushed.state, "stale");
     assert.match(unpushed.detail, /Laptop holds commits .* \(bbbbbbb\)/);
   }
   // The computer holding them runs it.
-  const holder = await local.plan(request({ unpushed: { runtimeId: "rt_a", sha: "b".repeat(40) } }), [runtime("rt_b"), runtime("rt_a")], 60_000);
+  const holder = await local.plan(request({ unpushed: { runtimeId: "rt_a", sha: "b".repeat(40), refused: null } }), [runtime("rt_b"), runtime("rt_a")], 60_000);
   assert.ok(holder.ok && holder.runtimeId === "rt_a" && !holder.checkout);
 
   const notPushed = await local.plan(request({ recordedHead: null }), [runtime("rt_b")], 60_000);

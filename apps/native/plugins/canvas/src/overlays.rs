@@ -12,10 +12,10 @@ use gpui::{
 };
 use std::rc::Rc;
 
-const FOCUS_W: f32 = 244.;
-const FOCUS_H: f32 = 184.;
-const PLAY_W: f32 = 540.;
-const PLAY_H: f32 = 330.;
+const FOCUS_W: f32 = 320.;
+const FOCUS_H: f32 = 240.;
+const PLAY_W: f32 = 640.;
+const PLAY_H: f32 = 480.;
 
 fn muted(body: impl Into<SharedString>) -> Div {
     div()
@@ -247,6 +247,22 @@ impl CanvasScreen {
             return div().into_any_element();
         };
         let title = format!("{} · {} · {}", room.stamp, room.title, frame.name);
+        // An HTML or image screen has no drawn action inside it, so Play
+        // carries the action itself. A written screen's action is in the
+        // screen, where it is clickable.
+        let action = (!frame.action.is_empty() && frame.kind != "screen").then(|| {
+            let id = frame.id.clone();
+            Button::new("canvas-play-action", format!("{} →", frame.action))
+                .primary()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.advance(&id, cx)))
+        });
+        let hint = if frame.kind == "screen" && !frame.action.is_empty() {
+            "Click the action to follow its link. Escape returns to the canvas."
+        } else if action.is_some() {
+            "Use the action to follow its link. Escape returns to the canvas."
+        } else {
+            "This screen has no action. Escape returns to the canvas."
+        };
         Dialog::new("canvas-play", title)
             .width(PLAY_W + 40.)
             .on_close(close)
@@ -258,9 +274,8 @@ impl CanvasScreen {
                 &format!("play-{}", frame.id),
                 cx,
             ))
-            .child(muted(
-                "Click the action to follow its link. Escape returns to the canvas.",
-            ))
+            .when_some(action, |el, action| el.child(action))
+            .child(muted(hint))
             .when(dead_end, |el| el.child(Banner::warning(NO_LINK)))
             .into_any_element()
     }

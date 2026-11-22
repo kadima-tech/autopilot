@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::bail;
 use autopilot_contracts::design_review::DesignHandoffReference;
+use autopilot_contracts::domain::PushRefusalKind;
 use autopilot_contracts::git_access::{forge_git_access_env, git_config_env, ForgeGitAccess};
 
 use crate::forge_access::{ForgeCredential, Renewed};
@@ -245,6 +246,54 @@ impl std::fmt::Display for ForgeFailure {
         }
     }
 }
+
+/// Why the forge refused a push, in git's words.
+fn push_refusal(failure: &ForgeFailure) -> PushRefusalKind {
+    const RULES: [&str; 4] = ["protected branch", "pre-receive hook declined", "rule violation", "push declined"];
+    let said = failure.detail.to_lowercase();
+    if said.contains("stale info") {
+        PushRefusalKind::BranchMoved
+    } else if said.contains("create or update workflow") {
+        PushRefusalKind::WorkflowScope
+    } else if RULES.iter().any(|rule| said.contains(rule)) {
+        PushRefusalKind::Rule
+    } else if failure.credential.is_some() {
+        PushRefusalKind::Credential
+    } else {
+        PushRefusalKind::Other
+    }
+}
+
+/// Whether pushing the same commits again, with nothing else changed, can succeed.
+pub fn push_retryable(kind: PushRefusalKind) -> bool {
+    matches!(kind, PushRefusalKind::BranchMoved | PushRefusalKind::Other)
+}
+
+fn push_advice(kind: PushRefusalKind) -> &'static str {
+    match kind {
+        PushRefusalKind::BranchMoved => " The branch moved on the forge while this run worked, so its commits were not pushed over it.",
+        PushRefusalKind::WorkflowScope => {
+            " The forge credential may not change GitHub Actions workflows (`.github/workflows/`): reconnect GitHub with the `workflow` scope, or give the token that permission."
+        }
+        PushRefusalKind::Rule => " A rule on the forge refused the branch: a protected branch, a hook or a repository rule.",
+        PushRefusalKind::Credential | PushRefusalKind::Other => "",
+    }
+}
+
+/// A push the forge refused, and why.
+#[derive(Debug)]
+pub struct PushRefused {
+    pub kind: PushRefusalKind,
+    message: String,
+}
+
+impl std::fmt::Display for PushRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for PushRefused {}
 
 /// A download to report: what it is called, and where its progress goes.
 type Download<'a> = (&'a str, &'a (dyn Fn(&str) + Sync));
@@ -885,6 +934,8 @@ pub struct GitPushReport {
     pub merges_cleanly: Option<Option<bool>>,
     /// The worktree's head when it holds commits the remote did not take.
     pub unpushed_head: Option<String>,
+    /// Why the forge refused the push, when it did.
+    pub refused: Option<PushRefusalKind>,
 }
 
 /// The worktree's head when it holds commits that are neither on the remote's
@@ -985,14 +1036,9 @@ async fn push_to_forge(
         let lease_flag = format!("--force-with-lease=refs/heads/{}:{}", lease.branch, forge_head.as_deref().unwrap_or_default());
         let target = format!("HEAD:refs/heads/{}", lease.branch);
         if let Err(err) = forge_git(worktree, credential, None, &["push", "--quiet", &lease_flag, url.as_str(), &target].map(str::to_owned)).await {
-            let advice = if err.detail.contains("stale info") {
-                " The branch moved on the forge while this run worked, so its commits were not pushed over it."
-            } else if err.credential.is_none() {
-                " The forge credential needs push rights to the repository."
-            } else {
-                ""
-            };
-            bail!("Could not push {} to {url}: {}.{advice}", lease.branch, err.to_string().trim_end_matches('.'));
+            let kind = push_refusal(&err);
+            let message = format!("Could not push {} to {url}: {}.{}", lease.branch, err.to_string().trim_end_matches('.'), push_advice(kind));
+            return Err(PushRefused { kind, message }.into());
         }
         forge_head = Some(head.to_owned());
     }
@@ -1008,6 +1054,7 @@ async fn push_to_forge(
         ),
         merges_cleanly,
         unpushed_head: None,
+        refused: None,
     })
 }
 
@@ -1130,6 +1177,23 @@ mod tests {
         assert_eq!(first, PathBuf::from("/data/scratch/canvas/pconv_1/session"));
         assert_eq!(scratch_path(&config, "canvas", "pconv_1", None), first);
         assert_eq!(scratch_path(&config, "breakout", "pconv_2", Some("turn_1")), PathBuf::from("/data/scratch/breakout/pconv_2/turn_1"));
+    }
+
+    #[test]
+    fn a_push_refusal_is_read_from_the_forge_s_words() {
+        use PushRefusalKind::*;
+        let refused = |detail: &str, credential: Option<&str>| push_refusal(&ForgeFailure { detail: detail.into(), credential: credential.map(str::to_owned) });
+        assert_eq!(
+            refused("! [remote rejected] HEAD -> ws/x (refusing to allow an OAuth App to create or update workflow `.github/workflows/images.yml` without `workflow` scope) error: failed to push some refs", None),
+            WorkflowScope
+        );
+        assert_eq!(refused("! [remote rejected] main -> main (protected branch hook declined) error: failed to push some refs", None), Rule);
+        assert_eq!(refused("! [remote rejected] ws/x -> ws/x (push declined due to repository rule violations)", None), Rule);
+        assert_eq!(refused("! [rejected] HEAD -> ws/x (stale info) error: failed to push some refs", None), BranchMoved);
+        assert_eq!(refused("fatal: Authentication failed for 'the forge'", Some("refused again")), Credential);
+        assert_eq!(refused("fatal: unable to access 'the forge': Could not resolve host", None), Other);
+        assert!([WorkflowScope, Rule, Credential].into_iter().all(|kind| !push_retryable(kind)));
+        assert!([BranchMoved, Other].into_iter().all(push_retryable));
     }
 
     #[test]

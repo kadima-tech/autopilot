@@ -375,30 +375,33 @@ impl CanvasScreen {
                 (ground::ALT_EDGE, ground::ALT_FILL)
             };
             let room_id = room.id.clone();
+            // The room's legend is canvas chrome, not part of the screens: it
+            // stays legible instead of growing to cover the screen at deep zoom.
+            let chrome = zoom.min(1.25);
             let legend = div()
                 .absolute()
-                .top(px(13. * zoom))
-                .left(px(14. * zoom))
+                .top(px(13. * chrome))
+                .left(px(14. * chrome))
                 .flex()
                 .items_center()
-                .gap(px(10. * zoom))
+                .gap(px(10. * chrome))
                 .child(
                     div()
-                        .text_size(px(10. * zoom))
+                        .text_size(px(10. * chrome))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color(0xa9b8d3))
                         .child(room.stamp.clone()),
                 )
                 .child(
                     div()
-                        .text_size(px(15. * zoom))
+                        .text_size(px(15. * chrome))
                         .font_weight(FontWeight::BOLD)
                         .text_color(color(base.text))
                         .child(room.title.clone()),
                 )
                 .child(
                     div()
-                        .text_size(px(11. * zoom))
+                        .text_size(px(11. * chrome))
                         .text_color(color(base.dim))
                         .child(room.state()),
                 )
@@ -406,13 +409,13 @@ impl CanvasScreen {
                     el.child(
                         div()
                             .id(SharedString::from(format!("canvas-focus-{}", room.id)))
-                            .px(px(7. * zoom))
-                            .py(px(3. * zoom))
-                            .rounded(px(5. * zoom))
+                            .px(px(7. * chrome))
+                            .py(px(3. * chrome))
+                            .rounded(px(5. * chrome))
                             .border_1()
                             .border_color(color(base.line))
                             .bg(color(base.panel_2))
-                            .text_size(px(11. * zoom))
+                            .text_size(px(11. * chrome))
                             .text_color(color(base.text))
                             .cursor_pointer()
                             .hover(|el| el.border_color(color(base.accent)))
@@ -452,14 +455,40 @@ impl CanvasScreen {
                 .is_some_and(|room| !room.is_app() && room.stamp != "A");
             let id = frame.id.clone();
             let click_id = frame.id.clone();
+            let note_id = frame.id.clone();
+            let pin_zoom = zoom.min(1.5);
+            let pin = (!frame.note.is_empty()).then(|| {
+                div()
+                    .id(SharedString::from(format!("canvas-pin-{}", frame.id)))
+                    .ml_auto()
+                    .size(px(18. * pin_zoom))
+                    .flex_none()
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(color(ground::PIN))
+                    .text_color(color(0x281d08))
+                    .text_size(px(10. * pin_zoom))
+                    .font_weight(FontWeight::EXTRA_BOLD)
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.select(note_id.clone(), None, false, cx);
+                        this.fields.note.read(cx).focus_handle(cx).focus(window);
+                    }))
+                    .child("1")
+                    .into_any_element()
+            });
             let tag = div()
                 .id(SharedString::from(format!("canvas-tag-{}", frame.id)))
                 .h(px((TAG_H as f32) * zoom))
                 .flex()
                 .items_center()
                 .gap(px(7. * zoom))
-                .text_size(px(12. * zoom))
-                .text_color(color(0xb6becd))
+                .text_size(px(13. * zoom))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color(if is_selected { base.accent } else { base.text }))
                 .cursor_move()
                 .on_mouse_down(
                     MouseButton::Left,
@@ -472,27 +501,19 @@ impl CanvasScreen {
                         this.select(click_id.clone(), None, true, cx);
                     }
                 }))
-                .child(div().text_color(color(0x88a8ec)).child("▣"))
                 .child(frame.name.clone())
-                .when(is_selected, |el| {
-                    el.child(
-                        div()
-                            .text_size(px(10. * zoom))
-                            .text_color(color(base.dim))
-                            .child("Selected"),
-                    )
-                })
                 .when(picked, |el| {
                     el.child(
                         div()
-                            .px(px(4. * zoom))
-                            .rounded(px(3. * zoom))
+                            .px(px(4. * zoom.min(1.5)))
+                            .rounded(px(3. * zoom.min(1.5)))
                             .bg(color(0x203a2a))
                             .text_color(color(0xb5f2c2))
-                            .text_size(px(10. * zoom))
+                            .text_size(px(10. * zoom.min(1.5)))
                             .child("✓ Picked"),
                     )
-                });
+                })
+                .children(pin);
             let element_id = frame.id.clone();
             let on_element: sheet::OnElement = {
                 let entity = cx.entity();
@@ -519,41 +540,14 @@ impl CanvasScreen {
                 },
                 Some(on_element),
             );
-            let ring = div()
+            let screen = div()
                 .relative()
-                .rounded(px(9. * zoom))
                 .when(is_selected, |el| {
-                    el.shadow_none()
-                        .border_2()
+                    el.border_2()
                         .border_color(color(palette::SELECTED))
-                        .m(px(-4.))
-                        .p(px(2.))
+                        .m(px(-2.))
                 })
                 .child(sheet);
-            let note_id = frame.id.clone();
-            let pin = (!frame.note.is_empty()).then(|| {
-                div()
-                    .id(SharedString::from(format!("canvas-pin-{}", frame.id)))
-                    .absolute()
-                    .right(px(6. * zoom))
-                    .top(px(31. * zoom))
-                    .size(px(21. * zoom))
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(color(ground::PIN))
-                    .text_color(color(0x281d08))
-                    .text_size(px(11. * zoom))
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.select(note_id.clone(), None, false, cx);
-                        this.fields.note.read(cx).focus_handle(cx).focus(window);
-                    }))
-                    .child("1")
-            });
             board = board.child(
                 div()
                     .absolute()
@@ -561,13 +555,13 @@ impl CanvasScreen {
                     .top(px(top as f32))
                     .w(px(width))
                     .child(tag)
-                    .child(ring)
-                    .children(pin),
+                    .child(screen),
             );
         }
 
         // Each link's action label, over everything, while it can be read.
         if zoom >= 0.45 {
+            let label_zoom = zoom.min(1.4);
             for (route, label, _) in &routes {
                 if label.is_empty() {
                     continue;
@@ -576,17 +570,17 @@ impl CanvasScreen {
                 board = board.child(
                     div()
                         .absolute()
-                        .left(px(x as f32 - 60. * zoom))
-                        .top(px(y as f32 - 8. * zoom))
-                        .w(px(120. * zoom))
+                        .left(px(x as f32 - 60. * label_zoom))
+                        .top(px(y as f32 - 8. * label_zoom))
+                        .w(px(120. * label_zoom))
                         .flex()
                         .justify_center()
                         .child(
                             div()
-                                .px(px(4. * zoom))
-                                .rounded(px(3. * zoom))
+                                .px(px(4. * label_zoom))
+                                .rounded(px(3. * label_zoom))
                                 .bg(color(0x151b25))
-                                .text_size(px(10. * zoom))
+                                .text_size(px(10. * label_zoom))
                                 .text_color(color(ground::LABEL))
                                 .child(label.clone()),
                         ),

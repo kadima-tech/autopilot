@@ -4,7 +4,7 @@
 
 use autopilot_chat::widgets::approval_command;
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
-use autopilot_kit::widgets::{ATTENTION, DISCARD_UNPUSHED, RETRY};
+use autopilot_kit::widgets::{ATTENTION, DISCARD_UNPUSHED, PUSH_UNPUSHED, RETRY};
 use autopilot_shared::actions::{self, Command};
 use autopilot_shared::api::{ApiClient, ApiResult, Attention, Workstream};
 use autopilot_shared::chat::{
@@ -103,6 +103,7 @@ impl ChatBackend for WorkstreamBackend {
             (Some(command), _) => command,
             (None, RETRY) => Command::retry(target),
             (None, DISCARD_UNPUSHED) => Command::discard_unpushed(target),
+            (None, PUSH_UNPUSHED) => Command::retry_unpushed(target),
             (None, other) => return Err(format!("Unknown decision {other}.")),
         };
         command.run(client).map(|_| None)
@@ -139,7 +140,7 @@ fn extras(ws: &Workstream) -> Extras {
             .chain(
                 ws.attentions
                     .iter()
-                    .filter(|item| item.action == DISCARD_UNPUSHED)
+                    .filter(|item| item.action == DISCARD_UNPUSHED || item.action == PUSH_UNPUSHED)
                     .map(|_| ws.id.clone()),
             )
             .collect(),

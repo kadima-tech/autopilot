@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import type { AttentionItem, StoredEvent } from "@autopilot/contracts";
-import { WorkstreamStatus } from "@autopilot/contracts";
+import { PushRefusalKind, WorkstreamStatus } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { unpushedAttentionDetail } from "./forge-workspace";
+import { unpushedAttentionDetail, unpushedRefusedAttention } from "./forge-workspace";
 import { loadWorkstreamView } from "./views";
 
 
@@ -119,7 +119,7 @@ export function project(events: StoredEvent[]): Projection {
   // pull request it knows about, exactly like status and stats.
   let changeRequest: { provider: string; number: number; url: string } | null = null;
   // Commits that never reached the remote and live in one computer's checkout.
-  let unpushed: { runtimeName: string; sha: string } | null = null;
+  let unpushed: { runtimeName: string; sha: string; refused: PushRefusalKind | null } | null = null;
 
   const touchRun = (runId: string, taskId: string | null, status: string) => {
     const existing = runs.get(runId);
@@ -260,7 +260,11 @@ export function project(events: StoredEvent[]): Projection {
         }
         break;
       case "workstream.unpushed.held":
-        unpushed = { runtimeName: String(p.runtimeName ?? "another computer"), sha: String(p.sha ?? "") };
+        unpushed = {
+          runtimeName: String(p.runtimeName ?? "another computer"),
+          sha: String(p.sha ?? ""),
+          refused: PushRefusalKind.safeParse((p.refused as { kind?: unknown } | undefined)?.kind).data ?? null,
+        };
         break;
       case "workstream.unpushed.cleared":
         unpushed = null;
@@ -351,14 +355,22 @@ export function project(events: StoredEvent[]): Projection {
   const heldElsewhere: DerivedAttention[] =
     unpushed && !some("running") && !some("leased")
       ? [
-          {
-            dedupeKey: `unpushed:${unpushed.sha}`,
-            kind: "failure",
-            severity: "normal",
-            title: `Unpushed commits on ${unpushed.runtimeName}`,
-            detail: unpushedAttentionDetail(unpushed.runtimeName, unpushed.sha),
-            action: "discard",
-          },
+          unpushed.refused
+            ? {
+                dedupeKey: `unpushed-refused:${unpushed.sha}`,
+                kind: "failure",
+                severity: "urgent",
+                ...unpushedRefusedAttention(unpushed.runtimeName, unpushed.sha, unpushed.refused),
+                action: "push",
+              }
+            : {
+                dedupeKey: `unpushed:${unpushed.sha}`,
+                kind: "failure",
+                severity: "normal",
+                title: `Unpushed commits on ${unpushed.runtimeName}`,
+                detail: unpushedAttentionDetail(unpushed.runtimeName, unpushed.sha),
+                action: "discard",
+              },
         ]
       : [];
 

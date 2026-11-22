@@ -139,7 +139,7 @@ test("a refused git credential writes the project's reconnect state and names th
     error: "fatal: Authentication failed",
   });
   assert.match(message ?? "", /GitHub account octo/);
-  assert.match(message ?? "", /"repo" scope/);
+  assert.match(message ?? "", /"repo" and "workflow" scopes/);
   assert.doesNotMatch(message ?? "", /ghp_|user:/);
   const row = await db.one<Record<string, any>>(`select status from project_integrations where id = 'int_1'`);
   assert.equal(row?.status.auth, "needs_reauth");

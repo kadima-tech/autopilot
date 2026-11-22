@@ -407,6 +407,14 @@ impl Command {
         )
     }
 
+    pub fn retry_unpushed(workstream_id: &str) -> Self {
+        Self::new(
+            "workstream.unpushed.retry",
+            json!({ "workstreamId": workstream_id }),
+            "Could not retry the push.",
+        )
+    }
+
     pub fn archive(workstream_id: &str, archived: bool) -> Self {
         Self::new(
             if archived {
@@ -732,6 +740,7 @@ mod tests {
         );
         assert_eq!(Command::archive("ws_1", false).kind, "workstream.unarchive");
         assert_eq!(Command::discard_unpushed("ws_1").kind, "workstream.unpushed.discard");
+        assert_eq!(Command::retry_unpushed("ws_1").kind, "workstream.unpushed.retry");
     }
 
     #[test]

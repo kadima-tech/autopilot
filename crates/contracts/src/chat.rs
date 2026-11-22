@@ -934,6 +934,9 @@ fn workstream_line(row: &ChatEventRow) -> String {
         "workstream.integrated" => format!("Merged into {}", s(get("branch"))),
         "workstream.archived" => "Archived · hidden from the lists (branch kept)".to_string(),
         "workstream.unarchived" => "Restored to the lists".to_string(),
+        "workstream.unpushed.held" if get("refused").is_some_and(Value::is_object) => {
+            format!("The forge refused the push; the commits are held on {}", s(get("runtimeName")))
+        }
         "workstream.unpushed.held" => format!("Unpushed commits are held on {}", s(get("runtimeName"))),
         "workstream.unpushed.cleared" => {
             if s(get("reason")) == "discarded" {

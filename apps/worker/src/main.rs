@@ -19,6 +19,7 @@ mod identity;
 mod install;
 mod instances;
 mod lease;
+mod logfile;
 mod profile_usage;
 mod project_files;
 mod registry;
@@ -35,7 +36,7 @@ use std::sync::Arc;
 use autopilot_contracts::harness::HarnessStatus;
 
 fn log(message: &str) {
-    println!("[runtime] {message}");
+    logfile::line(message);
 }
 
 #[tokio::main]
@@ -138,6 +139,11 @@ async fn serve() -> i32 {
             return 1;
         }
     };
+    let log_path = config.data_dir.join("worker.log");
+    match logfile::open(log_path.clone()) {
+        Ok(()) => log(&format!("logging to {}", log_path.display())),
+        Err(err) => log(&format!("could not open {}: {err}; logging to stdout only", log_path.display())),
+    }
     let identity = match identity::runtime_secret_store().and_then(|store| identity::load_or_create_runtime_identity(&config.runtime_id, store.as_ref())) {
         Ok(identity) => identity,
         Err(err) => {

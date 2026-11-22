@@ -11,18 +11,22 @@ use autopilot_shared::viewport::{Rect, ZoomRange};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// A frame's footprint on the canvas: its tag line over the sheet. The
-/// server lays frames out on the same grid (`FRAME_WIDTH`, `FRAME_HEIGHT`).
-pub const FRAME_W: f64 = 204.;
-pub const FRAME_H: f64 = 180.;
-/// The tag line above a frame's sheet.
+/// A frame's footprint on the canvas: its free-text title over a 4:3 screen.
+/// The server still lays frames out on its 204×180 grid (`FRAME_WIDTH`,
+/// `FRAME_HEIGHT`), whose 255×263 pitch leaves room for this larger screen.
+pub const FRAME_W: f64 = 240.;
+pub const FRAME_H: f64 = 206.;
+/// The free-text title above a frame's screen.
 pub const TAG_H: f64 = 26.;
+/// The screen a frame stands for is drawn at this logical size, so an HTML
+/// page written for the app's 1280×960 window can be fitted into the frame.
+pub const SCREEN_W: f64 = 1280.;
 /// Room outlines sit this far outside their frames, with room for the legend on top.
 pub const ROOM_PAD: f64 = 22.;
 pub const ROOM_LEGEND: f64 = 52.;
 pub const ZOOM: ZoomRange = ZoomRange {
     min: 0.12,
-    max: 3.0,
+    max: 6.0,
 };
 /// Zoom steps for the HUD and the keyboard.
 pub const ZOOM_IN: f64 = 1.22;
@@ -421,7 +425,7 @@ pub fn connector(from: &Frame, to: &Frame, restart: bool) -> Connector {
     let centre = FRAME_W / 2.;
     // A frame straight above or below: a straight line between the facing
     // edges, dashed when it returns to the entry.
-    let vertical = (ty - fy).abs() > 180. && (tx - fx).abs() < 60.;
+    let vertical = (ty - fy).abs() > FRAME_H && (tx - fx).abs() < 60.;
     if vertical {
         let (start, end) = if ty > fy {
             ((fx + centre, fy + FRAME_H), (tx + centre, ty + 4.))
@@ -450,16 +454,18 @@ pub fn connector(from: &Frame, to: &Frame, restart: bool) -> Connector {
             label_at: ((start.0 + end.0) / 2., floor - 4.),
         };
     }
+    let action_y = FRAME_H - 23.;
+    let target_y = TAG_H + (FRAME_H - TAG_H) / 2.;
     let backwards = tx < fx - 100.;
     let start = if backwards {
-        (fx, fy + 157.)
+        (fx, fy + action_y)
     } else {
-        (fx + FRAME_W, fy + 157.)
+        (fx + FRAME_W, fy + action_y)
     };
     let end = if backwards {
-        (tx + FRAME_W, ty + 99.)
+        (tx + FRAME_W, ty + target_y)
     } else {
-        (tx, ty + 99.)
+        (tx, ty + target_y)
     };
     let direction = if backwards { -1. } else { 1. };
     let bend = (end.0 - start.0).abs().mul_add(0.46, 0.).max(24.);
@@ -673,7 +679,7 @@ mod tests {
     fn a_room_outline_wraps_its_frames_with_the_legend_on_top() {
         let canvas = sample();
         let rect = canvas.room_rect("a").unwrap();
-        assert_eq!(rect, Rect::new(33., 71., 536., 588.));
+        assert_eq!(rect, Rect::new(33., 71., 572., 614.));
         assert!(canvas.room_rect("nope").is_none());
         assert_eq!(canvas.bounds().unwrap().max_x, 555. + FRAME_W + ROOM_PAD);
     }
@@ -696,8 +702,8 @@ mod tests {
         assert_eq!(routes.len(), 3);
         // start → invite: a forward curve from the right edge to the left edge.
         let (forward, label, alternative) = &routes[0];
-        assert_eq!(forward.start, (55. + FRAME_W, 123. + 157.));
-        assert_eq!(forward.end(), (310., 123. + 99.));
+        assert_eq!(forward.start, (55. + FRAME_W, 123. + FRAME_H - 23.));
+        assert_eq!(forward.end(), (310., 123. + TAG_H + (FRAME_H - TAG_H) / 2.));
         assert!(matches!(forward.segments[0], Segment::Cubic { .. }));
         assert_eq!(label, "go start");
         assert!(!alternative);
@@ -732,8 +738,8 @@ mod tests {
             &frame("a", "a", 0., 0., None),
             false,
         );
-        assert_eq!(route.start, (500., 157.));
-        assert_eq!(route.end(), (FRAME_W, 99.));
+        assert_eq!(route.start, (500., FRAME_H - 23.));
+        assert_eq!(route.end(), (FRAME_W, TAG_H + (FRAME_H - TAG_H) / 2.));
     }
 
     #[test]

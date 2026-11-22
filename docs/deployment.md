@@ -107,7 +107,8 @@ In `forge` mode:
   branch appears on the forge as soon as a run commits, before any pull
   request exists.** A run that commits nothing creates no branch.
 - **The forge credential needs push rights** to the repository (for GitHub, the
-  `repo` scope). It travels in the lease sealed to the runtime's approved key.
+  `repo` scope, plus `workflow` so a run can change `.github/workflows/`; the
+  OAuth connection requests both, and `GITHUB_OAUTH_SCOPE` overrides them). It travels in the lease sealed to the runtime's approved key.
   A run on a `forge` workstream whose credential is missing fails with that
   reason; it never falls back to the mirror, which does not hold the branch.
 - The lease names the head the API last recorded. The worker accepts the
@@ -148,6 +149,15 @@ In `forge` mode:
   `workstream.unpushed.discard` command), and the next run starts on any
   computer from what the forge has. Discarding stops the waiting; it deletes
   nothing from that computer's checkout.
+- **A refusal that would repeat stops the runs.** `complete` carries
+  `pushRefused: { kind, retryable }`. A moved branch or an unrecognised failure
+  is retried by the next run as above. A refused credential, a GitHub Actions
+  workflow change without the `workflow` scope, or a protected branch, hook or
+  repository rule (`retryable: false`) is recorded on the hold: no run is
+  leased (a queued run says "Waiting for the push to be retried" and what to
+  fix), and the attention item offers **Try the push again** (the
+  `workstream.unpushed.retry` command, which lets a waiting run lease or
+  retries the failed one) and **Discard**.
 - A pull request cannot be opened for a branch the forge does not have. The
   request then says "This workstream's branch is not on <forge> yet: its last
   run did not push. Send a message or retry to push it."
@@ -580,7 +590,7 @@ vendor billing.
 | `CONTROL_URL`, `RUNTIME_ID`, `RUNTIME_NAME` | worker | where and as whom to enroll |
 | `RUNTIME_TOKEN` / `RUNTIME_TOKEN_FILE` | worker | the worker token |
 | `AUTOPILOT_MAX_CONCURRENT_RUNS` | worker | agents this runtime runs at once (default 4; the stack file sets 1). The limit set for the computer in Settings → Computers overrides it |
-| `AUTOPILOT_WORKER_DATA_DIR` | worker | clones and scratch directories for git mode |
+| `AUTOPILOT_WORKER_DATA_DIR` | worker | clones and scratch directories for git mode, and `worker.log` (everything the worker logs, timestamped; moved to `worker.log.1` at 10 MB) |
 | `AUTOPILOT_WORKER_TRANSPORT=git` | worker | use git mode even when the API's data directory is visible |
 | `AUTOPILOT_REMOTE_URL` | `pnpm dev` | start this machine's worker against a remote control plane |
 | `AUTOPILOT_REMOTE_WORKER=1` | `pnpm dev` | enroll this machine's worker against a remote control plane |

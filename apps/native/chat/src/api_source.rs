@@ -183,31 +183,62 @@ impl RequestKeys {
 pub struct Pages {
     older: Vec<ChatEntry>,
     latest: Vec<ChatEntry>,
+    /// The seq the next older page ends before. It is not the oldest retained
+    /// entry: a refresh can leave a newer hole between what was loaded before
+    /// and the new page, and that hole is filled first.
+    paging_before: Option<i64>,
+    /// The last older page still had rows before it; `None` until one is read.
     older_has_more: Option<bool>,
     latest_has_more: bool,
 }
 
 impl Pages {
-    /// Replace the newest page. With older pages loaded, stored entries that
-    /// slid out of it move to the older ones so nothing between them is lost.
+    /// Replace the newest page. Every entry that slid out of it is kept in
+    /// front of the newest page: a refresh must not hide history the client
+    /// already shows. Pagination only goes further back, so a page leaves the
+    /// transcript once the user has seen it only when its key is refreshed.
     pub fn set_latest(&mut self, entries: Vec<ChatEntry>, has_older: bool) {
-        if self.older_has_more.is_some() {
-            let kept: HashSet<&str> = entries.iter().map(|e| e.key.as_str()).collect();
-            let slid: Vec<ChatEntry> = self
-                .latest
-                .iter()
-                .filter(|e| e.seq.is_some() && !kept.contains(e.key.as_str()))
-                .cloned()
-                .collect();
-            self.older.extend(slid);
-        }
+        let new_oldest = entries.iter().filter_map(|entry| entry.seq).min();
+        let previous_newest = self.latest.iter().filter_map(|entry| entry.seq).max();
+        let kept: HashSet<&str> = entries.iter().map(|e| e.key.as_str()).collect();
+        let slid: Vec<ChatEntry> = self
+            .latest
+            .iter()
+            .filter(|e| e.seq.is_some() && !kept.contains(e.key.as_str()))
+            .cloned()
+            .collect();
+        self.older.extend(slid);
         self.latest = entries;
+        // A page that starts after everything seen before leaves a hole; fill
+        // it before reading further back. A page that starts at or before the
+        // current cursor already connects to the loaded pages.
+        let disjoint = matches!(
+            (new_oldest, previous_newest),
+            (Some(new), Some(previous)) if new > previous
+        );
+        let extends_back = matches!(
+            (new_oldest, self.paging_before),
+            (Some(new), Some(cursor)) if new < cursor
+        );
+        if self.paging_before.is_none() || disjoint || extends_back {
+            self.paging_before = new_oldest.or(self.paging_before);
+            self.older_has_more = None;
+        }
         self.latest_has_more = has_older;
     }
 
     pub fn push_older(&mut self, mut entries: Vec<ChatEntry>, has_older: bool) {
+        let page_oldest = entries.iter().filter_map(|entry| entry.seq).min();
         entries.append(&mut self.older);
+        // A gap page can land between two already-loaded pages, so the older
+        // side is kept in seq order rather than simply prepended.
+        entries.sort_by_key(|entry| entry.seq.unwrap_or(i64::MAX));
+        let mut seen = HashSet::new();
+        entries.retain(|entry| seen.insert(entry.key.clone()));
         self.older = entries;
+        if page_oldest.is_some() {
+            self.paging_before = page_oldest;
+        }
         self.older_has_more = Some(has_older);
     }
 
@@ -217,21 +248,19 @@ impl Pages {
 
     /// The seq the next older page ends before.
     pub fn oldest_seq(&self) -> Option<i64> {
-        self.older
-            .iter()
-            .chain(&self.latest)
-            .filter_map(|entry| entry.seq)
-            .min()
+        self.paging_before
     }
 
     /// Oldest first, each key once (a refreshed newest page can overlap the
     /// older ones).
     pub fn entries(&self) -> Vec<ChatEntry> {
         let latest: HashSet<&str> = self.latest.iter().map(|e| e.key.as_str()).collect();
+        let mut seen = HashSet::new();
         self.older
             .iter()
             .filter(|entry| !latest.contains(entry.key.as_str()))
             .chain(&self.latest)
+            .filter(|entry| seen.insert(entry.key.as_str()))
             .cloned()
             .collect()
     }
@@ -718,6 +747,55 @@ mod tests {
 
     fn keys(entries: &[ChatEntry]) -> Vec<&str> {
         entries.iter().map(|e| e.key.as_str()).collect()
+    }
+
+    #[test]
+    fn a_refresh_keeps_entries_that_slid_out_of_the_newest_page() {
+        let mut pages = Pages::default();
+        pages.set_latest(vec![entry("e1", Some(1)), entry("e2", Some(2))], true);
+        pages.set_latest(vec![entry("e2", Some(2)), entry("e3", Some(3))], true);
+        assert_eq!(keys(&pages.entries()), ["e1", "e2", "e3"]);
+        pages.set_latest(vec![entry("e3", Some(3)), entry("e4", Some(4))], false);
+        assert_eq!(keys(&pages.entries()), ["e1", "e2", "e3", "e4"]);
+        assert!(!pages.has_older(), "nothing older is left to load");
+    }
+
+    #[test]
+    fn a_loaded_older_page_goes_in_front_of_the_retained_entries() {
+        let mut pages = Pages::default();
+        pages.set_latest(vec![entry("e3", Some(3)), entry("e4", Some(4))], true);
+        pages.set_latest(vec![entry("e4", Some(4)), entry("e5", Some(5))], true);
+        pages.push_older(vec![entry("e1", Some(1)), entry("e2", Some(2))], false);
+        assert_eq!(keys(&pages.entries()), ["e1", "e2", "e3", "e4", "e5"]);
+        assert_eq!(pages.oldest_seq(), Some(1));
+    }
+
+    #[test]
+    fn a_jump_in_the_newest_page_fills_the_hole_before_older_history() {
+        let mut pages = Pages::default();
+        pages.set_latest(vec![entry("e1", Some(1)), entry("e2", Some(2))], true);
+        // Many new events arrived; the newest page no longer touches e1/e2.
+        pages.set_latest(
+            vec![entry("e100", Some(100)), entry("e101", Some(101))],
+            true,
+        );
+        assert_eq!(keys(&pages.entries()), ["e1", "e2", "e100", "e101"]);
+        assert_eq!(pages.oldest_seq(), Some(100), "read the hole before e1");
+        assert!(pages.has_older());
+
+        pages.push_older(vec![entry("e50", Some(50)), entry("e51", Some(51))], true);
+        assert_eq!(
+            keys(&pages.entries()),
+            ["e1", "e2", "e50", "e51", "e100", "e101"]
+        );
+        assert_eq!(pages.oldest_seq(), Some(50));
+
+        pages.push_older(vec![entry("e3", Some(3)), entry("e4", Some(4))], false);
+        assert_eq!(
+            keys(&pages.entries()),
+            ["e1", "e2", "e3", "e4", "e50", "e51", "e100", "e101"]
+        );
+        assert!(!pages.has_older());
     }
 
     #[test]
