@@ -21,7 +21,7 @@ the problems showed up at run time.
 
 | Area | Before | Now |
 |---|---|---|
-| Build | Compiled; clippy failed on Windows from unused OpenShell code | Clean with `-D warnings` (`pnpm worker:check-windows`). CI builds, lints and uploads the `.exe` on `windows-latest` (`worker-windows` job) |
+| Build | Compiled; clippy failed on Windows from unused OpenShell code | Clean with `-D warnings` (`pnpm worker:check-windows`). CI cross-builds, lints and uploads the `.exe` from Linux (`worker-windows` job) |
 | `PATH` for harnesses and the `autopilot` tool | Split and joined with `:`, which breaks `C:\…` entries, so the harness had no usable `PATH` | `paths::split_path_list` / `join_path_list` use `;` on Windows |
 | Finding executables | Looked for a file named exactly `claude`, never `claude.exe` or `npm.cmd`, so every harness showed as missing | `which_all` resolves through `PATHEXT` and skips npm's extension-less shell shim, which Windows cannot start |
 | The `autopilot` command a run calls | A `#!/bin/sh` script only | Also `autopilot.cmd` for cmd and PowerShell; the shell script still works in Git Bash, which Claude Code's Bash tool uses |
@@ -273,9 +273,15 @@ that needs approving again.
   does not link: `ring`'s C files are compiled against stub headers, because
   the Windows SDK is not there.
 - **In CI**: the `worker-windows` job in `.github/workflows/images.yml`
-  (GitHub-hosted `windows-latest`). It does a release build and clippy, both
-  gating, uploads the `.exe` as `autopilot-worker-windows-x64`, and runs the
-  test suite without failing on it. Publishing waits for it.
+  cross-builds on the same Linux runner as the other jobs, with
+  [cargo-xwin](https://github.com/rust-cross/cargo-xwin): clang and lld link
+  against the MSVC CRT and Windows SDK it downloads (accepting Microsoft's
+  license for them). It does a release build and clippy, both gating, and
+  uploads the `.exe` as `autopilot-worker-windows-x64`. Publishing waits for
+  it. The test suite does not run on Windows anywhere yet. To build the same
+  way locally: `cargo install cargo-xwin`, then
+  `cargo xwin build --release -p autopilot-worker --target x86_64-pc-windows-msvc`
+  (needs clang, lld and llvm).
 - **On the PC**: `cargo build --release -p autopilot-worker` (step 3).
 
 ## Troubleshooting

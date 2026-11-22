@@ -81,24 +81,30 @@ jobs:
       - run: cargo test -p 'autopilot-worker*' -p autopilot-platform
       - run: cargo clippy -p 'autopilot-worker*' -p autopilot-platform --all-targets -- -D warnings
 
-  # The worker on Windows (docs/windows-runtime.md). A GitHub-hosted runner,
-  # because the build needs MSVC. The release build and clippy gate, and the
-  # exe is uploaded for the Windows setup. The test suite was written on macOS
-  # and Linux, so its Windows result is reported without failing the run
-  # until it is known to pass there.
+  # The worker on Windows (docs/windows-runtime.md), cross-built on the
+  # Linux runner like every other job: cargo-xwin links against the MSVC CRT
+  # and Windows SDK it downloads (cached below), with clang and lld. The
+  # release build and clippy gate, and the .exe is uploaded for the Windows
+  # setup. Tests cannot run here; `pnpm worker:check-windows` is the local
+  # equivalent of the clippy step.
   worker-windows:
-    runs-on: windows-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang lld llvm
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p autopilot-worker --target x86_64-pc-windows-msvc
+        with:
+          key: windows-msvc
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/cargo-xwin
+          key: cargo-xwin-msvc-v1
+      - run: cargo install cargo-xwin --locked
+      - run: cargo xwin build --release --locked -p autopilot-worker --target x86_64-pc-windows-msvc
       - uses: actions/upload-artifact@v4
         with:
           name: autopilot-worker-windows-x64
@@ -106,9 +112,7 @@ jobs:
             target/x86_64-pc-windows-msvc/release/autopilot-worker.exe
             deploy/windows/install-worker.ps1
           retention-days: 30
-      - run: cargo clippy -p 'autopilot-worker*' -p autopilot-platform --target x86_64-pc-windows-msvc --all-targets -- -D warnings
-      - run: cargo test -p 'autopilot-worker*' -p autopilot-platform --target x86_64-pc-windows-msvc
-        continue-on-error: true
+      - run: cargo xwin clippy --locked -p 'autopilot-worker*' -p autopilot-platform --target x86_64-pc-windows-msvc --all-targets -- -D warnings
 
   # The Rust control plane (apps/server). Its parity test starts the server,
   # which starts the TypeScript API behind it, and holds every route the
