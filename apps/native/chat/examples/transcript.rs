@@ -44,7 +44,26 @@ use std::rc::Rc;
 
 const TURN: &str = "t1";
 const BURST: &str = "activity:t1:3";
-const USER_TEXT: &str = "Make ongoing work clear. Follow ptask_e6b7833df3 and [the pull request](https://example.com/pr/436) from the transcript.";
+const USER_TEXT: &str = "Make ongoing work clear.\n\n\
+### Original objective\n\n\
+Deliver [the pull request](https://example.com/pr/436) from the transcript: every reference works \
+and Markdown stays inside its own message. Keep the Quiet-tray in place and do not change the \
+shared chat renderer twice.\n\n\
+### What the agent reported\n\n\
+- The previous run left the branch `agent/gh-436` targeting main.\n\
+- The fenced code in this request belongs to the user, not to the agent below.\n\n\
+```\ncode that belongs to the user\n```\n";
+
+const ANSWER_TEXT: &str = "I'll start with discovery: reading the guide and the chat code.\n\n\
+### Findings\n\n\
+1. The transcript is one row per entry.\n\
+2. Each message owns its background.\n\n\
+```rust\n\
+fn main() {\n\
+    println!(\"the code stays in the answer\");\n\
+}\n\
+```\n\n\
+Next I'll write the regression test.";
 
 struct Fixed {
     view: ChatViewModel,
@@ -330,12 +349,7 @@ fn model(state: &str) -> ChatViewModel {
     };
     let mut entries = vec![
         text("u1", ChatRole::User, USER_TEXT, newest + 72),
-        text(
-            "a1",
-            ChatRole::Agent,
-            "I’ll inspect the existing conversation widgets and keep the Quiet-tray in place.",
-            newest + 60,
-        ),
+        text("a1", ChatRole::Agent, ANSWER_TEXT, newest + 60),
         burst,
     ];
     // Running, with nothing from the agent yet: only the request.

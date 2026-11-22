@@ -81,18 +81,22 @@ impl ChatWidget for Prompt {
                 .child(delivery.line(&entry.created_at))
         });
         let panel = div()
+            .flex_none()
             .w_full()
             .min_w_0()
             .px(px(12.))
             .py(px(8.))
             .rounded(theme().radius())
-            .bg(color(base.panel_2))
+            .bg(gpui::rgb(0xff0000))
             .border_1()
             .border_color(color(base.line))
             .flex()
             .flex_col()
             .gap(px(6.))
             .line_height(px(19.))
+            .on_children_prepainted(|frames, _, _| {
+                eprintln!("[prompt-blocks] {:?}", frames);
+            })
             .children(blocks)
             .children(row)
             .children(delivery);
@@ -104,12 +108,14 @@ impl ChatWidget for Prompt {
 fn labelled(entry: &ChatEntry, ctx: &WidgetCx) -> gpui::Div {
     let label = ctx.labels.label(entry).filter(|_| !ctx.nested);
     div()
-        .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
         .gap(px(6.))
         .children(label.map(role_label))
+        .on_children_prepainted(|frames, _, _| {
+            eprintln!("[labelled] {:?}", frames);
+        })
 }
 
 /// The agent's prose, as Markdown.
