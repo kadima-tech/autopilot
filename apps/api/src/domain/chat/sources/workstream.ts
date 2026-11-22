@@ -214,7 +214,7 @@ export class WorkstreamTurnSource implements TurnSource {
     if (!checkpoint) return;
     await this.store.append(
       String(lease.workstreamId),
-      [this.resumedEvent(checkpoint, lease, `Resumed on the same worker after an interruption; continuing from ${safePointOf(checkpoint)}.`)],
+      [this.resumedEvent(checkpoint, lease, `Resumed on the same worker after an interruption; continuing from ${safePointOf(checkpoint, true)}.`)],
       "system",
     );
   }

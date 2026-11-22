@@ -121,7 +121,7 @@ import {
   supersedePauses,
 } from "./run-pause";
 import { MAX_AUTO_CONTINUES } from "./usage-limit";
-import { readRunCheckpoint, reopenParkedRun } from "./run-checkpoint";
+import { observeCheckpointEvent, readRunCheckpoint, reopenParkedRun } from "./run-checkpoint";
 import {
   chooseModelWithJev,
   loadJevCredential,
@@ -6620,7 +6620,11 @@ export class CommandService {
     }
     // The worker pushed a forge workspace's branch itself and measured it; nothing below reads a repository for one.
     const forge = ws?.workspace_mode === "forge" ? forgeReport(reported) : null;
-    if (forge?.headSha) await this.store.append(ws!.id, [{ type: "git.pushed", payload: { runId, sha: forge.headSha } }], "worker");
+    if (forge?.headSha) {
+      const pushed = { type: "git.pushed" as const, payload: { runId, sha: forge.headSha } };
+      await this.store.append(ws!.id, [pushed], "worker");
+      await observeCheckpointEvent(this.db, runId, pushed);
+    }
     if (ws) {
       const next = unpushedAfterRun(unpushedWorkOf(ws), {
         runtimeId: run.runtime_id ? String(run.runtime_id) : null,

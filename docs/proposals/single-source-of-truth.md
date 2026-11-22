@@ -1,9 +1,9 @@
 # Workstream state: one source of truth
 
-> **Status:** Phases 0 and 1, and steps 2a and 2b of Phase 2, implemented on
-> 2026-11-22. Not done from Phase 0: flagging GitHub connections made before
-> the `workflow` scope was requested (the refused-push attention names the fix
-> instead). Steps 2c–2d and Phases 3–5 not started.
+> **Status:** Phases 0–2 implemented on 2026-11-22, except step 2c, which was
+> dropped (see Phase 2). Not done from Phase 0: flagging GitHub connections
+> made before the `workflow` scope was requested (the refused-push attention
+> names the fix instead). Phases 3–5 not started.
 >
 > **Trigger:** workstream `ws_bafadf79e2` ("App locks up when volume disappears
 > for a moment"). The agent reported the work as committed and the pull request
@@ -169,8 +169,23 @@ Shipped in four steps:
   `run.status.baselined` covers runs whose stored status their events do not
   reproduce (none in production on 2026-11-22). The guard test covers
   `runs.status`.
-- **2c: lease transitions** as events, rebuilt at boot.
-- **2d: checkpoint safe points** from `git.pushed`.
+- **2c (dropped): lease transitions as events.** The transitions already are
+  events (`run.leased`, `run.resumed`, `run.interrupted`, the endings). What
+  the `leases` row adds must not or cannot be in the log: the git endpoint
+  token is a secret, the expiry is renewed by every heartbeat, and the row's
+  status turns `completed` the moment the worker reports, before
+  `run.completed` is written, which is what keeps a reconnecting worker from
+  adopting a run whose screenshot step is still running. The row stays an
+  operational record of the connection; who holds a run is read from the
+  projected run status.
+- **2d (done): checkpoint safe points.** `run_checkpoints.head_sha` is the
+  newest commit known to have left the computer (the lease's starting head,
+  or `git.pushed`); a mid-run `git.commit` goes to `local_head_sha`. A resume
+  on the same worker continues from the local commit; anywhere else the safe
+  point names the pushed one and says later commits may exist only on the
+  first computer. `reconcileEndedRuns` also ends a run whose completion
+  report arrived (`finished_at` set) but whose ending event was still waiting
+  on the screenshot step when the API stopped.
 
 The original plan:
 
