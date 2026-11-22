@@ -4,7 +4,7 @@
 //! button posts as `projectTask.reorder`.
 
 use crate::design::{stage_label, BoardColumn, ProjectTask, TaskAssignee, BOARD_COLUMNS};
-use crate::present::count_noun;
+use crate::present::{count_noun, matches_needle, search_needle};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 
@@ -176,21 +176,14 @@ fn matches_query(task: &ProjectTask, project_name: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return true;
     }
-    let workstreams: Vec<&str> = task
-        .workstreams
-        .iter()
-        .map(|ws| ws.title.as_str())
-        .collect();
-    format!(
-        "{} {} {} {} {}",
-        task.title,
-        task.kind,
+    let mut fields = vec![
+        task.title.as_str(),
+        task.kind.as_str(),
         project_name,
         task.design_for_task_title.as_deref().unwrap_or(""),
-        workstreams.join(" ")
-    )
-    .to_lowercase()
-    .contains(needle)
+    ];
+    fields.extend(task.workstreams.iter().map(|ws| ws.title.as_str()));
+    matches_needle(&fields, needle)
 }
 
 fn in_scope(task: &ProjectTask, scope: BoardScope, viewer: Option<&BoardViewer>) -> bool {
@@ -214,7 +207,7 @@ pub fn filter_tasks<'a>(
     project_name: &str,
     filters: &BoardFilters,
 ) -> Vec<&'a ProjectTask> {
-    let needle = filters.query.trim().to_lowercase();
+    let needle = search_needle(&filters.query);
     tasks
         .iter()
         .filter(|task| task.project_id == project_id)
@@ -258,7 +251,7 @@ pub fn board_view<'a>(
     project_name: &str,
     filters: &BoardFilters,
 ) -> BoardView<'a> {
-    let needle = filters.query.trim().to_lowercase();
+    let needle = search_needle(&filters.query);
     let viewer = filters.viewer.as_ref();
     let mut lists: [Vec<&ProjectTask>; BOARD_COLUMNS.len()] = Default::default();
     let mut base_in = [0usize; BOARD_COLUMNS.len()];

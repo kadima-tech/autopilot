@@ -9,7 +9,7 @@ import {
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { newId } from "./ids";
-import { projectNoteExcerpt } from "./project-notes";
+import { projectNoteExcerpt, projectNoteTitle } from "./project-notes";
 import type { EventStore } from "./store";
 
 type Row = Record<string, any>;
@@ -614,7 +614,7 @@ export class NoteCaptureService {
         [
           created,
           projectId,
-          String(capture.title ?? ""),
+          projectNoteTitle(capture.title, capture.body),
           String(capture.body ?? ""),
           id,
           decision.basis,

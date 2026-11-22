@@ -22,7 +22,7 @@ import { findProjectTaskRow, getProjectTaskView, listProjectTaskViews } from "./
 import { discoveryDecisionBlock, discoveryFromRow, discoverySplitProblem } from "./discovery";
 import { projectRepoChoice } from "./project-task-start";
 import { storedTaskWorker } from "./task-worker";
-import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
+import { getProjectNoteView, listProjectNoteViews, refinementBreakoutTitle } from "./project-notes";
 import {
   createRefinementSession,
   dismissNoteInRefinement,
@@ -1755,15 +1755,17 @@ export class PlanningService {
     }
     return this.createRefinementWorkingSession(parent, notes);
   }
+  /** The breakout a refinement of `notes` is worked in, named after its first note. */
+  private openRefinementBreakout(parent: Row, notes: ReadonlyArray<{ title: string; body?: string }>) {
+    return this.openBreakout(String(parent.id), {
+      title: refinementBreakoutTitle(notes),
+      problem: `Refine ${notes.length === 1 ? "this rough note" : `these ${notes.length} rough notes`} into tickets by discussion, one ticket at a time. Nothing is created until the user decides.`,
+    });
+  }
   /** A fresh breakout holding `notes`; no ticket and no proposal exists yet. */
   private async createRefinementWorkingSession(parent: Row, notes: Array<{ id: string; title: string; producedTickets: unknown[] }>) {
     const projectId = String(parent.project_id);
-    const first = notes[0].title.trim() || "Untitled note";
-    const title = `Refine: ${first}${notes.length > 1 ? ` +${notes.length - 1} more` : ""}`.slice(0, 160);
-    const breakout = await this.openBreakout(String(parent.id), {
-      title,
-      problem: `Refine ${notes.length === 1 ? "this rough note" : `these ${notes.length} rough notes`} into tickets by discussion, one ticket at a time. Nothing is created until the user decides.`,
-    });
+    const breakout = await this.openRefinementBreakout(parent, notes);
     const conversation = await this.conversation(breakout.conversationId);
     const session = await this.beginRefinement(conversation, null, projectId, notes, "Refine rough notes into planned work");
     return { breakout, session };
@@ -1798,18 +1800,13 @@ export class PlanningService {
       throw new Error("This refinement session is not in this project-manager conversation.");
     }
     const notes = await Promise.all(
-      session.notes.map((item) => this.db.one<Row>(`select id,title from project_notes where id=$1 and project_id=$2`, [item.noteId, projectId])),
+      session.notes.map((item) => this.db.one<Row>(`select id,title,body from project_notes where id=$1 and project_id=$2`, [item.noteId, projectId])),
     );
     const scoped = notes
       .filter((note): note is Row => Boolean(note))
-      .map((note) => ({ id: String(note.id), title: String(note.title), producedTickets: [] as unknown[] }));
+      .map((note) => ({ id: String(note.id), title: String(note.title), body: String(note.body ?? ""), producedTickets: [] as unknown[] }));
     if (scoped.length === 0) throw new Error("This refinement session has no notes to work.");
-    const first = scoped[0].title.trim() || "Untitled note";
-    const title = `Refine: ${first}${scoped.length > 1 ? ` +${scoped.length - 1} more` : ""}`.slice(0, 160);
-    const breakout = await this.openBreakout(String(parent.id), {
-      title,
-      problem: `Refine ${scoped.length === 1 ? "this rough note" : `these ${scoped.length} rough notes`} into tickets by discussion, one ticket at a time. Nothing is created until the user decides.`,
-    });
+    const breakout = await this.openRefinementBreakout(parent, scoped);
     const moved = await this.tx(async (db) => {
       const updated = await db.one<Row>(
         `update note_refinement_sessions set conversation_id=$2, updated_at=now()

@@ -32,8 +32,8 @@ use autopilot_shared::design::ProjectTask;
 use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::memory::{MemoryDetail, MemorySearchResponse, WorkerMemoryContext};
 use autopilot_shared::planning::{
-    open_decisions, PlanningConversation, PlanningDetail, PlanningOverview, PlanningTab,
-    ProjectNote, ProjectNoteBody, AUTONOMY, AUTONOMY_HINT,
+    open_decisions, NoteFilter, PlanningConversation, PlanningDetail, PlanningOverview,
+    PlanningTab, ProjectNote, ProjectNoteBody, AUTONOMY, AUTONOMY_HINT,
 };
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::markdown::LinkHandler;
@@ -108,6 +108,9 @@ pub struct PlanningScreen {
     history: Loaded<PlanningDetail>,
     history_before: Option<i64>,
     notes: Loaded<Vec<ProjectNote>>,
+    /// The Notes tab's search and status filter; both narrow the loaded list.
+    notes_query: Entity<TextInput>,
+    notes_filter: NoteFilter,
     /// The note opened in full, keyed by its id, and its editable fields.
     note_open: Loaded<ProjectNoteBody>,
     note_title: Entity<TextInput>,
@@ -175,6 +178,8 @@ impl PlanningScreen {
         let note_title = cx.new(|cx| TextInput::new("Title", cx));
         let note_body = cx.new(|cx| TextInput::new("Write the note…", cx).multiline(30));
         let memory_query = cx.new(|cx| TextInput::new("Search project memory…", cx));
+        let notes_query = cx.new(|cx| TextInput::new("Search notes…", cx));
+        cx.observe(&notes_query, |_, _, cx| cx.notify()).detach();
         let memory_correction =
             cx.new(|cx| TextInput::new("Correct the statement…", cx).multiline(4));
         let memory_reason = cx.new(|cx| TextInput::new("Why is this correction needed?", cx));
@@ -218,6 +223,8 @@ impl PlanningScreen {
             history: Loaded::default(),
             history_before: None,
             notes: Loaded::default(),
+            notes_query,
+            notes_filter: NoteFilter::default(),
             note_open: Loaded::default(),
             note_title,
             note_body,

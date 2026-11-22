@@ -89,7 +89,7 @@ test("a single PM note lands as one raw note in the conversation project with pr
   assert.equal(created.projectName, "Onboarding");
   assert.equal(created.existed, false);
   assert.equal(created.note.body, body, "note text is preserved verbatim");
-  assert.equal(created.note.title, "");
+  assert.equal(created.note.title, "First line", "an untitled note is titled from its first line");
   assert.equal(created.note.status, "raw");
   assert.equal(created.note.capturedVia, "pm-chat");
   assert.equal(created.note.createdBy, "project-manager");
@@ -126,7 +126,7 @@ test("a batch writes one note per item in order and never merges the batch", asy
   assert.deepEqual(result.created.map((entry: any) => entry.index), [0, 1, 2]);
   assert.deepEqual(result.created.map((entry: any) => entry.note.title), [
     "First",
-    "",
+    "Two idea.",
     "Third",
   ]);
   assert.deepEqual(result.created.map((entry: any) => entry.note.body), [

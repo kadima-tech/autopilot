@@ -5,10 +5,13 @@
 use super::{Busy, PlanningScreen};
 use autopilot_kit::cards::{self, card, hint, row, title};
 use autopilot_kit::screen::{section_head, tab_body, ScreenEvent};
-use autopilot_shared::planning::{active_work, history_entry, PlanningTab};
-use autopilot_shared::present::{now_seconds, plural, relative_time, status_label};
+use autopilot_shared::planning::{
+    active_work, history_entry, note_listing, NoteFilter, PlanningTab,
+};
+use autopilot_shared::present::{now_seconds, relative_time, status_label};
+use autopilot_ui::choice::ChoiceBuilder;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{markdown, Button, Count, EmptyNote, Panel, Pill, Tag};
+use autopilot_ui::{markdown, Button, Count, EmptyNote, Panel, Pill, Segmented, Tag};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
 
 pub(super) fn note(text_: impl Into<SharedString>) -> AnyElement {
@@ -269,7 +272,7 @@ impl PlanningScreen {
             .value
             .iter()
             .flatten()
-            .filter(|n| matches!(n.status.as_str(), "raw" | "shaping"))
+            .filter(|n| n.is_refinable())
             .map(|n| n.id.clone())
             .collect();
         let head = div()
@@ -302,15 +305,31 @@ impl PlanningScreen {
                 }))
                 .into_any_element();
         };
-        let open: Vec<_> = notes.iter().filter(|n| n.is_open()).collect();
-        let closed = notes.len() - open.len();
+        let query = self.notes_query.read(cx).text().to_owned();
+        let listing = note_listing(notes, self.notes_filter, &query);
+        let filters = NoteFilter::ALL
+            .iter()
+            .zip(listing.counts)
+            .map(|(filter, count)| format!("{} {count}", filter.label()));
         let now = now_seconds();
-        body.when(open.is_empty(), |el| {
-            el.child(note(
-                "No notes yet. Capture rough ideas here before they become tickets.",
-            ))
-        })
-        .children(open.into_iter().map(|n| {
+        body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_1().min_w_0().child(self.notes_query.clone()))
+                .child(
+                    Segmented::new("notes-filter")
+                        .items(filters)
+                        .selected(self.notes_filter.index())
+                        .on_select(cx.listener(|this, ix: &usize, _, cx| {
+                            this.notes_filter = NoteFilter::from_index(*ix);
+                            cx.notify();
+                        })),
+                ),
+        )
+        .when(listing.notes.is_empty(), |el| el.child(note(listing.empty)))
+        .children(listing.notes.into_iter().map(|n| {
             let id = n.id.clone();
             let open_id = n.id.clone();
             card()
@@ -318,12 +337,7 @@ impl PlanningScreen {
                 .child(
                     row()
                         .child(title(n.heading()))
-                        .child(Tag::new(match n.status.as_str() {
-                            "raw" => "Raw".to_owned(),
-                            "shaping" => "Shaping".to_owned(),
-                            "promoted" => "Ticketed".to_owned(),
-                            other => other.to_owned(),
-                        }))
+                        .child(Tag::new(n.status_label().to_owned()))
                         .child(div().flex_1())
                         .child(hint(relative_time(&n.updated_at, now)))
                         .child(
@@ -332,13 +346,15 @@ impl PlanningScreen {
                                     this.open_note(open_id.clone(), cx)
                                 })),
                         )
-                        .child(
-                            Button::new(SharedString::from(format!("refine-{id}")), "Refine")
-                                .pending(refining)
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.start_refinement(vec![id.clone()], cx)
-                                })),
-                        ),
+                        .when(n.is_open(), |el| {
+                            el.child(
+                                Button::new(SharedString::from(format!("refine-{id}")), "Refine")
+                                    .pending(refining)
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        this.start_refinement(vec![id.clone()], cx)
+                                    })),
+                            )
+                        }),
                 )
                 .when(!n.excerpt.trim().is_empty(), |el| {
                     el.child(cards::dim(n.excerpt.trim().to_owned()))
@@ -351,12 +367,6 @@ impl PlanningScreen {
                     ))
                 }))
         }))
-        .when(closed > 0, |el| {
-            el.child(hint(format!(
-                "{closed} archived or dismissed note{} are not listed in the native app.",
-                plural(closed)
-            )))
-        })
         .into_any_element()
     }
 

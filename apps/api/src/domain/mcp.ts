@@ -10,7 +10,7 @@ import {
 import type { Db } from "../db";
 import { newId } from "./ids";
 import { McpRefusal, recordMcpCall, requireMcpScope, authenticateMcpToken } from "./mcp-access";
-import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
+import { getProjectNoteView, listProjectNoteViews, projectNoteTitle } from "./project-notes";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import { loadProjectView } from "./views";
 import type { EventStore } from "./store";
@@ -571,7 +571,7 @@ export class McpService {
        values ($1,$2,$3,$4,'raw','mcp',$5,$5,$6)
        on conflict (origin_key) where origin_key is not null do nothing
        returning id`,
-      [noteId, input.projectId, input.title, input.body, `mcp:${String(client.id)}`, originKey],
+      [noteId, input.projectId, projectNoteTitle(input.title, input.body), input.body, `mcp:${String(client.id)}`, originKey],
     );
     const stored = await this.db.one<Row>(
       `select id from project_notes where origin_key = $1`,

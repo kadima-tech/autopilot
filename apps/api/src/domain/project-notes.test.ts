@@ -7,7 +7,10 @@ import { EventStore } from "./store";
 import {
   getProjectNoteView,
   listProjectNoteViews,
+  projectNoteTitle,
+  refinementBreakoutTitle,
   repairPromotedNotes,
+  titleUntitledNotes,
 } from "./project-notes";
 import { getProjectTaskView } from "./project-tasks";
 
@@ -72,6 +75,7 @@ test("a note is captured, edited with a revision guard, shaped, archived and res
   assert.equal(created.status, "raw");
   assert.equal(created.revision, 1);
   assert.equal(created.excerpt, "A raw thought");
+  assert.equal(created.title, "A raw thought", "an untitled note is titled from its body");
 
   const blank = await noteCommand(commands, "projectNote.create", {
     projectId: "p1",
@@ -92,6 +96,7 @@ test("a note is captured, edited with a revision guard, shaped, archived and res
   const afterUpdate = updated.result?.note as ProjectNoteView;
   assert.equal(afterUpdate.revision, 2);
   assert.equal(afterUpdate.body, "A raw thought, refined");
+  assert.equal(afterUpdate.title, "A raw thought, refined", "clearing the title generates a new one");
 
   const stale = await noteCommand(commands, "projectNote.update", {
     projectId: "p1",
@@ -101,15 +106,7 @@ test("a note is captured, edited with a revision guard, shaped, archived and res
   });
   assert.equal(stale.ok, false);
   assert.match(stale.error ?? "", /changed in another window/i);
-  assert.equal((await getProjectNoteView(db, "p1", created.id))?.title, "");
-
-  const blockedShape = await noteCommand(commands, "projectNote.shape", {
-    projectId: "p1",
-    noteId: created.id,
-    expectedRevision: 2,
-  });
-  assert.equal(blockedShape.ok, false);
-  assert.match(blockedShape.error ?? "", /title before shaping/i);
+  assert.equal((await getProjectNoteView(db, "p1", created.id))?.title, "A raw thought, refined");
 
   const titled = await noteCommand(commands, "projectNote.update", {
     projectId: "p1",
@@ -365,4 +362,61 @@ test("boot repair returns only invalid promoted notes to shaping", async (t) => 
   assert.equal((await getProjectNoteView(db, "p1", valid.id))?.status, "archived");
   assert.equal((await getProjectNoteView(db, "p1", valid.id))?.producedTickets.length, 1);
   assert.equal(await repairPromotedNotes(db), 0);
+});
+
+test("an untitled note is titled from the first readable line of its body", () => {
+  assert.equal(projectNoteTitle("  Kept  ", "Body"), "Kept");
+  assert.equal(projectNoteTitle("", "\n\n## Checkout *retry*\nMore detail"), "Checkout retry");
+  assert.equal(projectNoteTitle("", "- [ ] Ask [design](https://x.test) about it"), "Ask design about it");
+  assert.equal(projectNoteTitle("", "```\ncode only\n```\n---\nReal idea"), "Real idea");
+  assert.equal(projectNoteTitle("", "   "), "Untitled note");
+  const long = projectNoteTitle("", `${"word ".repeat(40)}end`);
+  assert.ok(long.length <= 80, long);
+  assert.match(long, /^word( word)*…$/);
+});
+
+test("a refinement breakout is named after its first note, titled or not", () => {
+  assert.equal(refinementBreakoutTitle([{ title: "Checkout retry" }]), "Refine: Checkout retry");
+  assert.equal(
+    refinementBreakoutTitle([{ title: "", body: "Dark mode\nlater" }, { title: "B" }, { title: "C" }]),
+    "Refine: Dark mode +2 more",
+  );
+});
+
+test("boot titles stored untitled notes and the refinement breakouts named before them", async (t) => {
+  const { db, close } = await fixture();
+  t.after(close);
+  await db.rows(
+    `insert into project_notes (id, project_id, title, body) values
+       ('n1','p1','','# Faster checkout\nDetails'),
+       ('n2','p1','Kept title','Body'),
+       ('n3','p1','','Second note')`,
+  );
+  await db.rows(
+    `insert into planning_conversations (id, project_id, title, kind) values
+       ('pm1','p1','PM','pm'), ('c1','p1','Refine: Untitled note +1 more','breakout')`,
+  );
+  await db.rows(
+    `insert into planning_breakouts (id, project_id, parent_conversation_id, conversation_id, title, problem)
+     values ('b1','p1','pm1','c1','Refine: Untitled note +1 more','Refine')`,
+  );
+  await db.rows(`insert into note_refinement_sessions (id, project_id, conversation_id) values ('s1','p1','c1')`);
+  await db.rows(
+    `insert into note_refinement_items (id, session_id, note_id, created_at) values
+       ('i1','s1','n1', now() - interval '1 minute'), ('i2','s1','n3', now())`,
+  );
+
+  assert.equal(await titleUntitledNotes(db), 2);
+  const titles = await db.rows<{ id: string; title: string; revision: number }>(
+    `select id, title, revision from project_notes order by id`,
+  );
+  assert.deepEqual(
+    titles.map((n) => [n.id, n.title, n.revision]),
+    [["n1", "Faster checkout", 2], ["n2", "Kept title", 1], ["n3", "Second note", 2]],
+  );
+  const breakout = await db.one<{ title: string }>(`select title from planning_breakouts where id='b1'`);
+  assert.equal(breakout?.title, "Refine: Faster checkout +1 more");
+  const conversation = await db.one<{ title: string }>(`select title from planning_conversations where id='c1'`);
+  assert.equal(conversation?.title, "Refine: Faster checkout +1 more");
+  assert.equal(await titleUntitledNotes(db), 0, "the backfill is idempotent");
 });

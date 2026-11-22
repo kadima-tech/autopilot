@@ -11,6 +11,7 @@ use crate::chat::{
     ChatEntry, ChatSurface, ComposerPlaceholder, ComposerSpec, DeliveryMode, WidgetKind,
 };
 use crate::de::{self, text_at};
+use crate::present::{matches_needle, search_needle};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -518,9 +519,120 @@ impl ProjectNote {
         }
     }
 
-    /// Archived and dismissed notes stay out of the web's count and list.
+    /// Archived and dismissed notes stay out of the count and the default list.
     pub fn is_open(&self) -> bool {
         !matches!(self.status.as_str(), "archived" | "dismissed")
+    }
+
+    /// Whether the note can still go into a refinement session.
+    pub fn is_refinable(&self) -> bool {
+        matches!(self.status.as_str(), "raw" | "shaping")
+    }
+
+    /// The status tag a list row shows.
+    pub fn status_label(&self) -> &str {
+        match self.status.as_str() {
+            "raw" => "Raw",
+            "shaping" => "Shaping",
+            "promoted" => "Ticketed",
+            "archived" => "Archived",
+            "dismissed" => "Dismissed",
+            other => other,
+        }
+    }
+
+    /// The search: title, excerpt, status and the tickets it produced.
+    pub fn matches(&self, needle: &str) -> bool {
+        let heading = self.heading();
+        let mut fields = vec![heading.as_str(), self.excerpt.as_str(), self.status_label()];
+        fields.extend(self.produced_tickets.iter().map(|t| t.title.as_str()));
+        matches_needle(&fields, needle)
+    }
+}
+
+/// The Notes tab's status filter. Open notes are the default; archived and
+/// dismissed ones are a click away rather than gone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum NoteFilter {
+    #[default]
+    Open,
+    Archived,
+    Dismissed,
+    All,
+}
+
+impl NoteFilter {
+    pub const ALL: [NoteFilter; 4] = [
+        NoteFilter::Open,
+        NoteFilter::Archived,
+        NoteFilter::Dismissed,
+        NoteFilter::All,
+    ];
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or_default()
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|f| *f == self).unwrap_or(0)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            NoteFilter::Open => "Open",
+            NoteFilter::Archived => "Archived",
+            NoteFilter::Dismissed => "Dismissed",
+            NoteFilter::All => "All",
+        }
+    }
+
+    pub fn admits(self, note: &ProjectNote) -> bool {
+        match self {
+            NoteFilter::Open => note.is_open(),
+            NoteFilter::Archived => note.status == "archived",
+            NoteFilter::Dismissed => note.status == "dismissed",
+            NoteFilter::All => true,
+        }
+    }
+}
+
+/// What the Notes tab lists for a filter and a search query.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteListing<'a> {
+    pub notes: Vec<&'a ProjectNote>,
+    /// Per filter, in [`NoteFilter::ALL`] order: how many notes match the search.
+    pub counts: [usize; 4],
+    /// Shown instead of rows when `notes` is empty.
+    pub empty: &'static str,
+}
+
+pub fn note_listing<'a>(
+    notes: &'a [ProjectNote],
+    filter: NoteFilter,
+    query: &str,
+) -> NoteListing<'a> {
+    let needle = search_needle(query);
+    let found: Vec<&ProjectNote> = notes.iter().filter(|n| n.matches(&needle)).collect();
+    let counts = NoteFilter::ALL.map(|f| found.iter().filter(|n| f.admits(n)).count());
+    let listed: Vec<&ProjectNote> = found.into_iter().filter(|n| filter.admits(n)).collect();
+    let empty = if notes.is_empty() {
+        "No notes yet. Capture rough ideas here before they become tickets."
+    } else if !needle.is_empty() {
+        "No notes match this search."
+    } else {
+        match filter {
+            NoteFilter::Open => {
+                "No open notes. Archived and dismissed notes are under their filters."
+            }
+            NoteFilter::Archived => "No archived notes.",
+            NoteFilter::Dismissed => "No dismissed notes.",
+            NoteFilter::All => "No notes yet. Capture rough ideas here before they become tickets.",
+        }
+    };
+    NoteListing {
+        notes: listed,
+        counts,
+        empty,
     }
 }
 
@@ -1635,6 +1747,82 @@ mod tests {
         }
         .is_open());
         assert_eq!(ProjectNote::default().heading(), "Untitled note");
+    }
+
+    fn listed_note(id: &str, title: &str, excerpt: &str, status: &str) -> ProjectNote {
+        ProjectNote {
+            id: id.into(),
+            title: title.into(),
+            excerpt: excerpt.into(),
+            status: status.into(),
+            ..Default::default()
+        }
+    }
+
+    fn ids(listing: &NoteListing) -> Vec<String> {
+        listing.notes.iter().map(|n| n.id.clone()).collect()
+    }
+
+    #[test]
+    fn archived_and_dismissed_notes_are_hidden_until_their_filter_is_chosen() {
+        let notes = vec![
+            listed_note("n1", "Checkout retry", "Retry failed payments", "raw"),
+            listed_note("n2", "Old onboarding", "Superseded", "archived"),
+            listed_note("n3", "Dark mode", "Not now", "dismissed"),
+            listed_note("n4", "Search", "Shipped as a ticket", "promoted"),
+        ];
+        let open = note_listing(&notes, NoteFilter::default(), "");
+        assert_eq!(ids(&open), ["n1", "n4"]);
+        assert_eq!(open.counts, [2, 1, 1, 4]);
+        assert_eq!(ids(&note_listing(&notes, NoteFilter::Archived, "")), ["n2"]);
+        assert_eq!(
+            ids(&note_listing(&notes, NoteFilter::Dismissed, "")),
+            ["n3"]
+        );
+        assert_eq!(note_listing(&notes, NoteFilter::All, "").notes.len(), 4);
+        assert_eq!(NoteFilter::from_index(9), NoteFilter::Open);
+        for filter in NoteFilter::ALL {
+            assert_eq!(NoteFilter::from_index(filter.index()), filter);
+        }
+    }
+
+    #[test]
+    fn the_note_search_reads_titles_excerpts_and_produced_tickets() {
+        let mut ticketed = listed_note("n2", "Search", "", "archived");
+        ticketed.produced_tickets.push(NoteTicket {
+            title: "Index the payments table".into(),
+            ..Default::default()
+        });
+        let notes = vec![
+            listed_note("n1", "Checkout retry", "Retry failed PAYMENTS", "raw"),
+            ticketed,
+        ];
+        let open = note_listing(&notes, NoteFilter::Open, "  payments ");
+        assert_eq!(ids(&open), ["n1"]);
+        assert_eq!(open.counts, [1, 1, 0, 2]);
+        assert_eq!(
+            ids(&note_listing(&notes, NoteFilter::All, "payments")),
+            ["n1", "n2"]
+        );
+        assert_eq!(ids(&note_listing(&notes, NoteFilter::All, "retry")), ["n1"]);
+        let none = note_listing(&notes, NoteFilter::Open, "nothing like this");
+        assert!(none.notes.is_empty());
+        assert_eq!(none.empty, "No notes match this search.");
+        assert!(note_listing(&[], NoteFilter::Open, "")
+            .empty
+            .starts_with("No notes yet"));
+        assert!(note_listing(&notes[1..], NoteFilter::Open, "")
+            .empty
+            .starts_with("No open notes"));
+    }
+
+    #[test]
+    fn only_raw_and_shaping_notes_can_be_refined() {
+        let note = |status: &str| listed_note("n", "T", "", status);
+        assert!(note("raw").is_refinable() && note("shaping").is_refinable());
+        assert!(!note("promoted").is_refinable() && !note("archived").is_refinable());
+        assert_eq!(note("promoted").status_label(), "Ticketed");
+        assert_eq!(note("dismissed").status_label(), "Dismissed");
     }
 
     #[test]
