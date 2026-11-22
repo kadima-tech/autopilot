@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { openMemoryDb } from "../db/testing";
+import { CiStore, LIVE_MS } from "./ci-store";
 import { RepositoryCi } from "./repository-ci";
-import { CiError, setForges, type CiSource, type RepoProvider } from "./providers";
+import { CiError, setForges, type CiRun, type CiSource, type RepoProvider } from "./providers";
 
 /** A forge that reports CI and nothing else; the service reads it only through the registry. */
 function forge(id: string, label: string, ci: CiSource, matches: string): RepoProvider {
@@ -23,6 +24,10 @@ const run = (id: string, sha: string, status: "passed" | "failed" | "running", c
 });
 
 let reads = 0;
+/** Commits the fake provider was asked for by commit. */
+let commitReads: string[] = [];
+/** What the fake provider answers for a commit. */
+let commitAnswer: (sha: string) => CiRun[] = () => [];
 const passing: CiSource = {
   async head(target, branch) {
     return {
@@ -37,12 +42,20 @@ const passing: CiSource = {
     if (branch === "main") throw new Error("the default branch is never read for a workstream");
     return [run("582", "9fa23c1", "running"), run("581", "9fa23c1", "failed", "timed_out"), run("580", `${target}:${change}`, "passed")];
   },
+  async commitRuns(_target, sha) {
+    commitReads.push(sha);
+    return commitAnswer(sha);
+  },
   async run(_target, runId) {
-    return { run: run(runId, "9fa23c1", "failed"), jobs: [] };
+    reads += 1;
+    return { run: run(runId, "9fa23c1", runId === "live" ? "running" : "failed"), jobs: [] };
   },
 };
 
-async function fixture(t: { after(fn: () => void): void }, remote: string | null) {
+async function fixture(t: { after(fn: () => void): void }, remote: string | null, store?: CiStore) {
+  reads = 0;
+  commitReads = [];
+  commitAnswer = () => [];
   const db = await openMemoryDb();
   t.after(() => {
     setForges([]);
@@ -52,8 +65,12 @@ async function fixture(t: { after(fn: () => void): void }, remote: string | null
   await db.rows(`insert into projects(id,name,slug) values('p1','One','one')`);
   await db.rows(`insert into repos (id, project_id, name, mirror_path, remote_url) values ('r1','p1','app','/tmp/none',$1)`, [remote]);
   await db.rows(`insert into workstreams (id, project_id, title, branch, repo_id, pr_number) values ('ws1','p1','W','agent/w','r1',412)`);
-  return new RepositoryCi(db);
+  return new RepositoryCi(db, store);
 }
+
+/** A change request as the sync stores it on the workstream, with the head it last saw. */
+const storedChange = (headSha: string, headBranch = "agent/renamed") =>
+  JSON.stringify({ provider: "alpha", number: 412, url: "https://alpha.example/pr/412", state: "open", merged: false, mergeableState: "clean", headBranch, headSha });
 
 test("a workstream's CI is its own branch's runs and its change request's, never the default branch's", async (t) => {
   const ci = await fixture(t, "https://alpha.example/acme/app.git");
@@ -140,4 +157,56 @@ test("a project shows each repository's default-branch head", async (t) => {
   const [repo] = await ci.project("p1");
   assert.deepEqual([repo?.repositoryId, repo?.branch, repo?.state, repo?.scope?.sha], ["r1", "main", "ok", "a017fe2"]);
   assert.deepEqual(await ci.project("unknown"), []);
+});
+
+test("the change request's head is looked up by commit, so its runs show though the branch's history lacks them", async (t) => {
+  const ci = await fixture(t, "https://alpha.example/acme/app.git");
+  await ci["db"].rows(`update workstreams set pr_status = $1::jsonb, head_sha = 'b0b0b0b' where id = 'ws1'`, [storedChange("c0ffee1")]);
+  commitAnswer = (sha) => (sha === "c0ffee1" ? [{ ...run("590", "c0ffee1", "running"), startedAt: "2026-11-21T11:30:00Z", trigger: "change" as const }] : []);
+  const view = await ci.view("ws1");
+  assert.deepEqual(view.commits, ["c0ffee1", "b0b0b0b"]);
+  assert.deepEqual(commitReads, ["c0ffee1", "b0b0b0b"]);
+  assert.deepEqual(view.runs.map((r) => r.id), ["590", "582", "581", "580"]);
+});
+
+test("a commit the control plane holds is not asked for again: a finished one at all, a running one for a while", async (t) => {
+  let now = 1_000_000;
+  const ci = await fixture(t, "https://alpha.example/acme/app.git", new CiStore(() => now));
+  await ci["db"].rows(`update workstreams set pr_status = $1::jsonb where id = 'ws1'`, [storedChange("d00d")]);
+  let status: "running" | "passed" = "running";
+  commitAnswer = () => [run("600", "d00d", status)];
+  await ci.view("ws1");
+  await ci.view("ws1");
+  assert.equal(commitReads.length, 1, "a running commit is reused within the live window");
+  now += LIVE_MS;
+  status = "passed";
+  assert.equal((await ci.view("ws1")).runs.find((r) => r.id === "600")?.status, "passed");
+  assert.equal(commitReads.length, 2, "past the live window the provider is asked again");
+  now += LIVE_MS * 100;
+  await ci.view("ws1");
+  assert.equal(commitReads.length, 2, "a finished commit is held");
+});
+
+test("the history's live answer wins over what is held, and a re-run reopens a finished commit", async (t) => {
+  const ci = await fixture(t, "https://alpha.example/acme/app.git");
+  await ci["db"].rows(`update workstreams set pr_status = $1::jsonb where id = 'ws1'`, [storedChange("9fa23c1")]);
+  commitAnswer = () => [run("582", "9fa23c1", "passed"), run("581", "9fa23c1", "failed", "timed_out")];
+  const view = await ci.view("ws1");
+  // The history lists 582 as running now; that is what is shown.
+  assert.equal(view.runs.find((r) => r.id === "582")?.status, "running");
+  assert.equal(view.runs.filter((r) => r.id === "582").length, 1);
+  await ci.view("ws1");
+  assert.equal(commitReads.length, 2, "a commit the live history shows running is read again");
+});
+
+test("a finished run's detail is held; a running one is read again once the live window passes", async (t) => {
+  let now = 1_000_000;
+  const ci = await fixture(t, "https://alpha.example/acme/app.git", new CiStore(() => now));
+  await ci.run("ws1", "581");
+  await ci.run("ws1", "581");
+  assert.equal(reads, 1);
+  await ci.run("ws1", "live");
+  now += LIVE_MS;
+  await ci.run("ws1", "live");
+  assert.equal(reads, 3);
 });

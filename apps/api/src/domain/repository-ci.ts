@@ -1,9 +1,11 @@
 import type { Db } from "../db";
+import { CiStore } from "./ci-store";
 import {
   CiError,
   ciProviders,
   getProvider,
   latestCommitRuns,
+  mergeRuns,
   parseRepoSlug,
   providerForRemote,
   rollupStatus,
@@ -13,6 +15,7 @@ import {
   type CiScope,
   type RepoProvider,
 } from "./providers";
+import { parseStoredChange } from "./views";
 
 type Row = Record<string, any>;
 
@@ -51,6 +54,12 @@ export interface BranchCiView extends CiBase {
   branch: string;
   /** The change request the runs include, when the workstream has one. */
   change: number | null;
+  /**
+   * The commits whose runs were looked up by commit, not taken from the
+   * branch's history: the head the workstream pushed and its change
+   * request's head. Every run of these is in `runs`.
+   */
+  commits: string[];
   runs: CiRun[];
 }
 
@@ -80,6 +89,16 @@ export const SUMMARY_LIMIT = 50;
 
 const UNCONFIGURED = "CI is not configured for this repository. Choose a provider and target in CI source.";
 
+/**
+ * The commits a workstream's CI is about: the head it pushed and the head of
+ * its change request as last synced. Either may be unknown.
+ */
+export function workstreamCommits(ws: Row): string[] {
+  const pushed = typeof ws.head_sha === "string" ? ws.head_sha.trim() : "";
+  const change = parseStoredChange(ws.pr_status)?.headSha?.trim() ?? "";
+  return [...new Set([change, pushed].filter(Boolean))];
+}
+
 /** A provider's refusal as the state a client names. */
 function failureState(err: unknown): { state: CiState; message: string } {
   const message = err instanceof Error ? err.message : String(err);
@@ -97,10 +116,15 @@ function failureState(err: unknown): { state: CiState; message: string } {
 export class RepositoryCi {
   private readonly cache = new Map<string, { at: number; summary: CiSummary }>();
 
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly store = new CiStore(),
+  ) {}
 
   private async workstream(workstreamId: string): Promise<{ ws: Row; repo: Row }> {
-    const ws = await this.db.one<Row>(`select id, repo_id, branch, pr_number from workstreams where id = $1`, [workstreamId]);
+    const ws = await this.db.one<Row>(`select id, repo_id, branch, pr_number, pr_status, head_sha from workstreams where id = $1`, [
+      workstreamId,
+    ]);
     if (!ws) throw new Error("unknown workstream");
     const repo = ws.repo_id ? await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]) : null;
     if (!repo) throw new Error("This workstream has no repository.");
@@ -156,14 +180,30 @@ export class RepositoryCi {
     }
   }
 
-  /** The runs of the workstream's branch and its change request, newest first. */
+  /**
+   * The runs of the workstream's branch and its change request, newest first.
+   * The branch's history is a window; the commits the workstream is about (its
+   * pushed head, its change request's head) are looked up by commit, from the
+   * store or else the provider, so their runs are never missing because they
+   * fell outside the window or were filed under another branch.
+   */
   async view(workstreamId: string): Promise<BranchCiView> {
     const { ws, repo } = await this.workstream(workstreamId);
     const branch = String(ws.branch ?? "");
     const change = ws.pr_number == null ? null : Number(ws.pr_number);
-    // A workstream with no branch yet has no runs of its own; asking a provider for "" would answer every branch's.
-    const { result, ...read } = await this.read(repo, ({ provider, target }) => (branch ? provider.ci!.runs(target, branch, change) : Promise.resolve([])));
-    const view: BranchCiView = { ...read, providers: this.choices(repo), branch, change, runs: result ?? [] };
+    const commits = workstreamCommits(ws);
+    const { result, ...read } = await this.read(repo, async ({ provider, target }) => {
+      // A workstream with no branch yet has no history of its own; asking a provider for "" would answer every branch's.
+      if (!branch && commits.length === 0) return [];
+      const ci = provider.ci!;
+      const place = { provider: provider.id, target };
+      const history = branch ? await ci.runs(target, branch, change) : [];
+      this.store.observe(place, history);
+      const own = await Promise.all(commits.map((sha) => this.store.commitRuns(place, sha, () => ci.commitRuns(target, sha))));
+      // The live history comes first, so a run it lists is shown as it is now.
+      return mergeRuns([history, ...own]);
+    });
+    const view: BranchCiView = { ...read, providers: this.choices(repo), branch, change, commits, runs: result ?? [] };
     this.remember(workstreamId, view);
     return view;
   }
@@ -202,8 +242,9 @@ export class RepositoryCi {
   /** One run's jobs, steps and logs, through the repository's CI source. */
   async run(workstreamId: string, runId: string): Promise<CiRunDetail> {
     const chosen = await this.resolve((await this.workstream(workstreamId)).repo);
-    if (!chosen?.provider.ci) throw new CiError("refused", "No CI source is assigned.");
-    return chosen.provider.ci.run(chosen.target, runId);
+    const ci = chosen?.provider.ci;
+    if (!chosen || !ci) throw new CiError("refused", "No CI source is assigned.");
+    return this.store.run({ provider: chosen.provider.id, target: chosen.target }, runId, () => ci.run(chosen.target, runId));
   }
 
   /** The default branch's CI of every repository a project owns: where the default branch's CI is shown. */
@@ -222,6 +263,7 @@ export class RepositoryCi {
   async assign(workstreamId: string, provider: string | null, target: string | null): Promise<void> {
     const { repo } = await this.workstream(workstreamId);
     this.cache.clear();
+    this.store.clear();
     if (!provider) {
       await this.db.rows(`update repos set ci_provider = null, ci_target = null, updated_at = now() where id = $1`, [repo.id]);
       return;

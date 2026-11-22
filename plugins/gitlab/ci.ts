@@ -2,8 +2,10 @@ import {
   BRANCH_RUNS,
   CiError,
   ciFailureForStatus,
+  COMMIT_RUNS_PAGE,
   logStateForStatus,
   mergeRuns,
+  readAllPages,
   rollupStatus,
   RUN_LOG_JOBS,
   runSeconds,
@@ -150,7 +152,19 @@ export function gitlabCi(baseUrl: () => string, token: () => Promise<string | nu
       const project = encodeURIComponent(target);
       const reads = [json<Pipeline[]>(`/projects/${project}/pipelines?ref=${encodeURIComponent(branch)}&per_page=${BRANCH_RUNS}`)];
       if (change != null) reads.push(json<Pipeline[]>(`/projects/${project}/merge_requests/${change}/pipelines?per_page=${BRANCH_RUNS}`));
-      return mergeRuns((await Promise.all(reads)).map((pipelines) => pipelines.map((pipeline) => gitlabRun(pipeline))));
+      return mergeRuns(
+        (await Promise.all(reads)).map((pipelines) => pipelines.map((pipeline) => gitlabRun(pipeline))),
+        BRANCH_RUNS,
+      );
+    },
+    // Filtered by commit, not ref: a pipeline is found whichever branch or merge request ran it.
+    async commitRuns(target, sha) {
+      const project = encodeURIComponent(target);
+      const pipelines = await readAllPages(async (page) => ({
+        items: await json<Pipeline[]>(`/projects/${project}/pipelines?sha=${encodeURIComponent(sha)}&per_page=${COMMIT_RUNS_PAGE}&page=${page}`),
+        total: null,
+      }));
+      return pipelines.map((pipeline) => gitlabRun(pipeline));
     },
     async run(target, runId) {
       const project = encodeURIComponent(target);

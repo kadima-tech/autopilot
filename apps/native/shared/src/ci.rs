@@ -28,6 +28,11 @@ pub enum CheckStatus {
 }
 
 impl CheckStatus {
+    /// A status that will not change: the run finished.
+    pub fn is_final(self) -> bool {
+        !matches!(self, Self::Running | Self::Pending)
+    }
+
     pub fn parse(key: &str) -> Self {
         match key {
             "passed" => Self::Passed,
@@ -455,12 +460,21 @@ pub struct BranchCiView {
     #[serde(deserialize_with = "de::string")]
     pub branch: String,
     pub change: Option<i64>,
+    /// The commits whose runs the server looked up by commit (the pushed head,
+    /// the change request's head): every run of these is in `runs`.
+    pub commits: Vec<String>,
     pub runs: Vec<CiRun>,
     #[serde(deserialize_with = "de::opt_string")]
     pub message: Option<String>,
 }
 
 impl BranchCiView {
+    /// Whether this read holds every run of `sha`. One that does not must be
+    /// read from the server, which reads the provider when it lacks it too.
+    pub fn covers(&self, sha: &str) -> bool {
+        self.commits.iter().any(|commit| commit == sha)
+    }
+
     /// What the branch's CI says now: the newest commit's runs, rolled up.
     pub fn summary(&self, workstream_id: &str) -> CiSummary {
         let sha = self.runs.first().map(|run| run.sha.as_str());
@@ -717,6 +731,39 @@ pub fn freshness(verified_at: Option<&str>) -> String {
     match verified_at.map(present::clock).filter(|at| !at.is_empty()) {
         Some(at) => format!("Read {at}"),
         None => "Not read yet".to_owned(),
+    }
+}
+
+/// The run details this client already holds, so opening a run asks the
+/// server only for what is missing. A finished run does not change, so it is
+/// kept; a running one is always read again.
+#[derive(Debug, Default)]
+pub struct HeldRuns {
+    held: std::collections::HashMap<String, CiRunDetail>,
+}
+
+impl HeldRuns {
+    pub fn get(&self, run_id: &str) -> Option<&CiRunDetail> {
+        self.held.get(run_id)
+    }
+
+    /// Keep a detail the server answered, when its run finished.
+    pub fn keep(&mut self, detail: &CiRunDetail) {
+        if detail.run.status().is_final() {
+            self.held.insert(detail.run.id.clone(), detail.clone());
+        }
+    }
+
+    /// Runs the server just listed. One running again (a re-run keeps its id)
+    /// drops what was held of it.
+    pub fn observe(&mut self, runs: &[CiRun]) {
+        for run in runs.iter().filter(|run| !run.status().is_final()) {
+            self.held.remove(&run.id);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.held.clear();
     }
 }
 
@@ -979,5 +1026,32 @@ mod tests {
     fn conclusions_read_as_words() {
         assert_eq!(conclusion_label("timed_out"), "Timed out");
         assert_eq!(conclusion_label("action_required"), "Action required");
+    }
+
+    #[test]
+    fn a_read_covers_only_the_commits_it_looked_up() {
+        let view = BranchCiView {
+            commits: vec!["c0ffee1".into()],
+            runs: vec![run("590", "c0ffee1", "running", None), run("580", "aaa", "passed", None)],
+            ..ok(vec![])
+        };
+        assert!(view.covers("c0ffee1"));
+        // A commit seen only in the branch's history may be cut off by its window.
+        assert!(!view.covers("aaa"));
+        assert!(!view.covers("d00d"));
+    }
+
+    #[test]
+    fn finished_runs_are_held_and_a_rerun_drops_them() {
+        let mut held = HeldRuns::default();
+        let detail = |status: &str| CiRunDetail { run: run("581", "aaa", status, None), jobs: vec![] };
+        held.keep(&detail("running"));
+        assert!(held.get("581").is_none(), "a running run is read again");
+        held.keep(&detail("failed"));
+        assert_eq!(held.get("581").map(|d| d.run.status.as_str()), Some("failed"));
+        held.observe(&[run("581", "aaa", "failed", None)]);
+        assert!(held.get("581").is_some());
+        held.observe(&[run("581", "aaa", "running", None)]);
+        assert!(held.get("581").is_none(), "a re-run is read again");
     }
 }

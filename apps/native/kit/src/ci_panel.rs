@@ -10,7 +10,9 @@ use crate::marks::state_label;
 use crate::screen;
 use crate::WriteStatus;
 use autopilot_shared::api::{ApiClient, ApiError, Workstream};
-use autopilot_shared::ci::{self, BranchCiView, CiJob, CiRun, CiRunDetail, CiSummary, Display};
+use autopilot_shared::ci::{
+    self, BranchCiView, CiJob, CiRun, CiRunDetail, CiSummary, Display, HeldRuns,
+};
 use autopilot_shared::present::{self, glyph, workstream_forge, Forge};
 use autopilot_ui::theme::{color, text, theme, MONO_FONT};
 use autopilot_ui::{
@@ -45,13 +47,31 @@ enum RunState {
     Failed(String),
 }
 
-/// The workstream the inspector reads: its branch and change request.
+/// The workstream the inspector reads: its branch, change request and the
+/// commit that change request points at.
 #[derive(Default)]
 struct Subject {
     id: String,
     branch: String,
     change: Option<i64>,
+    head: Option<String>,
     forge: Option<Forge>,
+}
+
+impl Subject {
+    fn of(ws: &Workstream) -> Self {
+        Self {
+            id: ws.id.clone(),
+            branch: ws.branch.clone(),
+            change: ws.pr_number,
+            head: ws
+                .change_request
+                .as_ref()
+                .and_then(|change| change.head_sha.clone())
+                .filter(|sha| !sha.is_empty()),
+            forge: Some(workstream_forge(ws)),
+        }
+    }
 }
 
 pub struct CiPanel {
@@ -67,6 +87,8 @@ pub struct CiPanel {
     /// The run whose log is open.
     selected: Option<String>,
     run: Option<RunState>,
+    /// Finished runs' details already read, so opening one again asks nobody.
+    held: HeldRuns,
     /// Jobs the user opened or closed from how they start (the failing one open).
     flipped: BTreeSet<usize>,
     runs_focus: FocusHandle,
@@ -88,6 +110,7 @@ impl CiPanel {
             epoch: 0,
             selected: None,
             run: None,
+            held: HeldRuns::default(),
             flipped: BTreeSet::new(),
             runs_focus: cx.focus_handle(),
             source_open: false,
@@ -98,17 +121,23 @@ impl CiPanel {
     }
 
     /// Point the tab at a workstream. Other work starts clean; the same work
-    /// keeps what it has, read again when its branch or change request moved.
+    /// keeps what it has, and reads again when its branch or change request
+    /// moved or its head is a commit the read it has does not cover: what is
+    /// not held here is asked of the server, which asks the provider when it
+    /// lacks it too.
     pub fn show(&mut self, ws: &Workstream, cx: &mut Context<Self>) {
-        let same = self.subject.id == ws.id;
-        let moved =
-            same && (self.subject.branch != ws.branch || self.subject.change != ws.pr_number);
-        self.subject = Subject {
-            id: ws.id.clone(),
-            branch: ws.branch.clone(),
-            change: ws.pr_number,
-            forge: Some(workstream_forge(ws)),
-        };
+        let next = Subject::of(ws);
+        let same = self.subject.id == next.id;
+        let uncovered = next.head.as_deref().is_some_and(|head| {
+            self.view
+                .as_ref()
+                .is_some_and(|view| view.state == "ok" && !view.covers(head))
+        });
+        let moved = same
+            && (self.subject.branch != next.branch
+                || self.subject.change != next.change
+                || (self.subject.head != next.head && uncovered));
+        self.subject = next;
         if same && !moved {
             return;
         }
@@ -117,6 +146,7 @@ impl CiPanel {
             self.refresh_error = None;
             self.selected = None;
             self.run = None;
+            self.held.clear();
             self.source_open = false;
             self.saving = WriteStatus::default();
         }
@@ -142,12 +172,7 @@ impl CiPanel {
         run: Option<Result<CiRunDetail, ApiError>>,
         cx: &mut Context<Self>,
     ) {
-        self.subject = Subject {
-            id: ws.id.clone(),
-            branch: ws.branch.clone(),
-            change: ws.pr_number,
-            forge: Some(workstream_forge(ws)),
-        };
+        self.subject = Subject::of(ws);
         self.loading = view.is_none();
         self.selected = match &run {
             Some(Ok(detail)) => Some(detail.run.id.clone()),
@@ -205,6 +230,7 @@ impl CiPanel {
                 .update(cx, |input, cx| input.set_text(source.target.clone(), cx));
         }
         cx.emit(CiEvent::Read(view.summary(&self.subject.id)));
+        self.held.observe(&view.runs);
         // The open run stays open while it is still listed; else the newest opens.
         let keep = self
             .selected
@@ -227,8 +253,13 @@ impl CiPanel {
 
     fn select(&mut self, run_id: String, cx: &mut Context<Self>) {
         self.selected = Some(run_id.clone());
-        self.run = Some(RunState::Loading);
         self.flipped.clear();
+        if let Some(detail) = self.held.get(&run_id) {
+            self.run = Some(RunState::Ready(Box::new(detail.clone())));
+            cx.notify();
+            return;
+        }
+        self.run = Some(RunState::Loading);
         let id = self.subject.id.clone();
         let wanted = run_id.clone();
         screen::fetch(
@@ -240,7 +271,10 @@ impl CiPanel {
                     return;
                 }
                 this.run = Some(match result {
-                    Ok(detail) => RunState::Ready(Box::new(detail)),
+                    Ok(detail) => {
+                        this.held.keep(&detail);
+                        RunState::Ready(Box::new(detail))
+                    }
                     Err(ApiError::Status { status: 403, .. }) => RunState::Denied,
                     Err(error) => RunState::Failed(error.message()),
                 });

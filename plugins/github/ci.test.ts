@@ -45,65 +45,38 @@ test("GitHub reads the default branch head's checks", async (t) => {
 });
 
 test("a branch's runs come from its own workflow runs, a pull request's marked as the change", async (t) => {
-  const asked: string[] = [];
+  let asked = "";
   fakeGitHub(t, (path) => {
-    asked.push(path);
-    if (path === "/repos/acme/app/pulls/412") return { body: { head: { ref: "agent/ci scope", sha: "b37d5f0" } } };
+    asked = path;
     return {
       body: {
         workflow_runs: [
-          { id: 582, name: "Lint", run_number: 582, head_sha: "9fa23c1", status: "in_progress", event: "push", run_started_at: "2026-11-20T02:21:00Z" },
-          { id: 579, name: "Test", run_number: 579, head_sha: "b37d5f0", status: "completed", conclusion: "timed_out", event: "pull_request", run_started_at: "2026-11-20T02:05:00Z", updated_at: "2026-11-20T02:15:00Z" },
+          { id: 582, name: "Checks", run_number: 582, head_sha: "9fa23c1", status: "in_progress", event: "push", run_started_at: "2026-11-20T02:19:00Z" },
+          { id: 579, name: "Checks", run_number: 579, head_sha: "b37d5f0", status: "completed", conclusion: "timed_out", event: "pull_request", run_started_at: "2026-11-19T10:00:00Z", updated_at: "2026-11-19T10:10:00Z" },
         ],
       },
     };
   });
   const runs = await githubCi(async () => "token").runs("acme/app", "agent/ci scope", 412);
-  // The branch already has the pull request's run for its head commit, so nothing more is read.
-  assert.deepEqual(asked.sort(), ["/repos/acme/app/actions/runs?branch=agent%2Fci%20scope&per_page=20", "/repos/acme/app/pulls/412"]);
+  assert.equal(asked, "/repos/acme/app/actions/runs?branch=agent%2Fci%20scope&per_page=20");
   assert.deepEqual(runs.map((r) => [r.id, r.status, r.conclusion, r.trigger]), [["582", "running", null, "branch"], ["579", "failed", "timed_out", "change"]]);
   assert.equal(runs[1]?.durationSeconds, 600);
 });
 
-test("a pull request's runs are pulled in from its own head when the branch read lacks them", async (t) => {
+test("a commit's runs are looked up by commit, every page of them", async (t) => {
   const asked: string[] = [];
+  const page = (from: number, count: number) =>
+    Array.from({ length: count }, (_, ix) => ({ id: from + ix, name: "CI", head_sha: "c0ffee1", status: "completed", conclusion: "success", event: "pull_request" }));
   fakeGitHub(t, (path) => {
     asked.push(path);
-    if (path === "/repos/acme/app/pulls/474") return { body: { head: { ref: "agent/renamed", sha: "c0ffee1" } } };
-    if (path === "/repos/acme/app/actions/runs?branch=agent%2Fold&per_page=20") {
-      return { body: { workflow_runs: [{ id: 10, name: "CI", head_sha: "aaa1111", status: "completed", conclusion: "success", event: "push", run_started_at: "2026-11-21T10:00:00Z" }] } };
-    }
-    if (path === "/repos/acme/app/actions/runs?head_sha=c0ffee1&per_page=20") {
-      return { body: { workflow_runs: [{ id: 12, name: "CI", head_sha: "c0ffee1", status: "in_progress", event: "pull_request", run_started_at: "2026-11-21T11:30:00Z" }] } };
-    }
-    if (path === "/repos/acme/app/actions/runs?branch=agent%2Frenamed&per_page=20") {
-      return {
-        body: {
-          workflow_runs: [
-            { id: 12, name: "CI", head_sha: "c0ffee1", status: "in_progress", event: "pull_request", run_started_at: "2026-11-21T11:30:00Z" },
-            { id: 11, name: "CI", head_sha: "bbb2222", status: "completed", conclusion: "failure", event: "pull_request", run_started_at: "2026-11-21T11:00:00Z" },
-          ],
-        },
-      };
-    }
+    if (path === "/repos/acme/app/actions/runs?head_sha=c0ffee1&per_page=100&page=1") return { body: { total_count: 130, workflow_runs: page(1, 100) } };
+    if (path === "/repos/acme/app/actions/runs?head_sha=c0ffee1&per_page=100&page=2") return { body: { total_count: 130, workflow_runs: page(101, 30) } };
     return { status: 500, body: {} };
   });
-  const runs = await githubCi(async () => "token").runs("acme/app", "agent/old", 474);
-  assert.deepEqual(runs.map((r) => [r.id, r.sha, r.status, r.trigger]), [
-    ["12", "c0ffee1", "running", "change"],
-    ["11", "bbb2222", "failed", "change"],
-    ["10", "aaa1111", "passed", "branch"],
-  ]);
-  assert.equal(asked.length, 4);
-});
-
-test("a pull request that cannot be read leaves the branch's own runs", async (t) => {
-  fakeGitHub(t, (path) => {
-    if (path.startsWith("/repos/acme/app/pulls/")) return { status: 404, body: {} };
-    return { body: { workflow_runs: [{ id: 5, name: "CI", head_sha: "abc", status: "completed", conclusion: "success", event: "push" }] } };
-  });
-  const runs = await githubCi(async () => "token").runs("acme/app", "b", 9);
-  assert.deepEqual(runs.map((r) => r.id), ["5"]);
+  const runs = await githubCi(async () => "token").commitRuns("acme/app", "c0ffee1");
+  assert.equal(runs.length, 130);
+  assert.ok(runs.every((run) => run.sha === "c0ffee1" && run.trigger === "change"));
+  assert.equal(asked.length, 2);
 });
 
 test("a run's detail has its jobs and steps, and a log that cannot be read says why", async (t) => {

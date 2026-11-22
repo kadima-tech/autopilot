@@ -99,14 +99,26 @@ export interface CiSource {
   defaultTarget?(repoSlug: string): string;
   /** The checks of the default branch's head commit. Throws `CiError`. */
   head(target: string, defaultBranch: string): Promise<CiScope>;
-  /** A branch's runs, and its change request's when `change` names one, newest first. Throws `CiError`. */
+  /**
+   * The newest runs of a branch, and of its change request when `change` names one, newest
+   * first: a window of history, so it may stop short of a commit. Throws `CiError`.
+   */
   runs(target: string, branch: string, change: number | null): Promise<CiRun[]>;
+  /**
+   * Every run of one commit, however it was started and whichever branch it was filed under:
+   * what a commit's CI is looked up by, never inferred from a window. Throws `CiError`.
+   */
+  commitRuns(target: string, sha: string): Promise<CiRun[]>;
   /** One run's jobs, steps and logs. A log that cannot be read says why in its `logState`. Throws `CiError`. */
   run(target: string, runId: string): Promise<CiRunDetail>;
 }
 
-/** How many runs a branch shows: enough to see what changed, few enough to read at a glance. */
+/** How many runs of a branch's history are listed: enough to see what changed, few enough to read at a glance. */
 export const BRANCH_RUNS = 20;
+/** The largest page a provider is asked for when every run of a commit is read. */
+export const COMMIT_RUNS_PAGE = 100;
+/** Pages read for one commit before giving up; a commit with more runs than this is not a real case. */
+export const COMMIT_RUNS_PAGES = 10;
 /** Jobs of one run whose logs are read; a larger run's other jobs say their log was not read. */
 export const RUN_LOG_JOBS = 30;
 
@@ -153,18 +165,37 @@ export function logStateForStatus(status: number): CiLogState {
   return "missing";
 }
 
+/** A status that will not change: the run finished. */
+export function isFinal(status: CiCheckStatus): boolean {
+  return status !== "running" && status !== "pending";
+}
+
 /**
- * Several reads of a branch's and its change request's runs as one list:
- * each run once, newest first, at most `BRANCH_RUNS`.
+ * Several reads of runs as one list: each run once (the first list that has it wins),
+ * newest first, at most `limit`.
  */
-export function mergeRuns(lists: CiRun[][]): CiRun[] {
+export function mergeRuns(lists: CiRun[][], limit = Infinity): CiRun[] {
   const seen = new Map<string, CiRun>();
   for (const run of lists.flat()) if (!seen.has(run.id)) seen.set(run.id, run);
   const started = (run: CiRun) => {
     const at = Date.parse(run.startedAt ?? "");
     return Number.isFinite(at) ? at : 0;
   };
-  return [...seen.values()].sort((a, b) => started(b) - started(a) || Number(b.id) - Number(a.id)).slice(0, BRANCH_RUNS);
+  return [...seen.values()].sort((a, b) => started(b) - started(a) || Number(b.id) - Number(a.id)).slice(0, limit);
+}
+
+/**
+ * Reads pages until the provider's count is reached or a page comes back short, so a
+ * commit's runs are all read rather than the first page of them.
+ */
+export async function readAllPages<T>(page: (n: number) => Promise<{ items: T[]; total: number | null }>): Promise<T[]> {
+  const all: T[] = [];
+  for (let n = 1; n <= COMMIT_RUNS_PAGES; n += 1) {
+    const { items, total } = await page(n);
+    all.push(...items);
+    if (items.length < COMMIT_RUNS_PAGE || (total != null && all.length >= total)) break;
+  }
+  return all;
 }
 
 /** The runs of the newest commit a branch has runs for, rolled up: what the branch's CI says now. */
