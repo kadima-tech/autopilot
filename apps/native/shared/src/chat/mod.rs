@@ -46,6 +46,7 @@ pub enum ChatSurface {
     Breakout,
     Design,
     Supervisor,
+    Canvas,
     #[serde(other)]
     Unknown,
 }

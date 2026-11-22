@@ -8,7 +8,7 @@
 
 use autopilot_shared::de;
 use autopilot_shared::viewport::{Rect, ZoomRange};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// A frame's footprint on the canvas: its free-text title over a 4:3 screen.
@@ -185,8 +185,8 @@ impl VersionSummary {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Links {
+    /// The canvas agent's conversation, once opened.
     pub conversation_id: Option<String>,
-    pub discovery_workstream_id: Option<String>,
 }
 
 /// `GET /api/canvas/:projectId`.
@@ -349,22 +349,44 @@ pub enum Representation {
     Wireframe,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// The view's two tabs: the design agent's conversation, and the canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CanvasTab {
+    Agent,
+    /// Anything else a window saved (older inspector tabs) opens the canvas.
+    #[default]
+    #[serde(other)]
+    Canvas,
+}
+
+impl CanvasTab {
+    pub const ALL: [CanvasTab; 2] = [Self::Agent, Self::Canvas];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Agent => "Agent",
+            Self::Canvas => "Canvas",
+        }
+    }
+}
+
+/// The inspector's tabs beside the canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum InspectorTab {
     #[default]
     Inspect,
     Patterns,
-    Agent,
 }
 
 impl InspectorTab {
-    pub const ALL: [InspectorTab; 3] = [Self::Inspect, Self::Patterns, Self::Agent];
+    pub const ALL: [InspectorTab; 2] = [Self::Inspect, Self::Patterns];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Inspect => "Inspect",
             Self::Patterns => "Patterns",
-            Self::Agent => "Agent",
         }
     }
 }
@@ -558,29 +580,29 @@ pub const EMPTY_TITLE: &str = "Start the canvas";
 pub const EMPTY_BODY: &str = "Map the app as it is today, or ask the design agent for directions on a new feature. You and the agent edit the same canvas.";
 pub const DISCOVER: &str = "Map the current app";
 pub const DISCOVER_HINT: &str =
-    "An engineering run reads the code and replicates its screens and flows into the app room.";
+    "The design agent renders the app's screens and links its flows in the app room.";
+/// What "Map the current app" asks the design agent.
+pub const DISCOVER_REQUEST: &str = "Map the app as it is today into the app room: render each screen you can reach, and link the frames in the order a user moves between them.";
 pub const NO_PROJECT: &str = "Choose a project to open its canvas.";
 pub const SELECT_HINT: &str = "Select a frame or add one to start.";
 pub const ELEMENT_HINT: &str = "Click an element on the canvas or in the layers to edit it.";
-pub const KEYS_HINT: &str = "Space drag to pan · Scroll to zoom · 0 to fit";
 pub const STALE: &str = "The canvas changed. Refresh the proposal before applying.";
 pub const NO_LINK: &str = "This action has no linked screen.";
 pub const COMBINE_HINT: &str =
     "Shift-click frames in any rooms to combine them into a new direction.";
 
-/// The status line after selecting a frame.
-pub fn selected_status(canvas: &Canvas, frame: &Frame) -> String {
-    let room = canvas.room(&frame.room);
-    format!(
-        "{} selected · {}",
-        frame.name,
-        room.map_or("", |room| room.stamp.as_str())
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_tabs_read_leniently() {
+        let read = |text: &str| serde_json::from_str::<CanvasTab>(text).unwrap();
+        assert_eq!(read("\"agent\""), CanvasTab::Agent);
+        assert_eq!(read("\"canvas\""), CanvasTab::Canvas);
+        // A window saved before the tabs moved kept the inspector's tab here.
+        assert_eq!(read("\"inspect\""), CanvasTab::Canvas);
+    }
 
     fn frame(id: &str, room: &str, x: f64, y: f64, next: Option<&str>) -> Frame {
         Frame {
@@ -636,7 +658,7 @@ mod tests {
               "pending": { "id": "c", "summary": "Edited Home", "baseRevision": 2, "ops": [] } },
             "preview": null,
             "history": [{ "revision": 1, "title": "Mapped", "author": "agent", "at": "now" }],
-            "links": { "conversationId": "pconv_1", "discoveryWorkstreamId": null }
+            "links": { "conversationId": "pconv_1" }
         }))
         .unwrap();
         assert_eq!(page.canvas.frames[0].kind, "html");

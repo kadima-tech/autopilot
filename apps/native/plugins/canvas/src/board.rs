@@ -743,18 +743,16 @@ impl CanvasScreen {
                             .child(
                                 Button::new("canvas-discover", model::DISCOVER)
                                     .primary()
-                                    .pending(self.busy)
+                                    .pending(self.starting_agent)
                                     .tooltip_text(model::DISCOVER_HINT)
-                                    .on_click(
-                                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                                            this.discover(cx)
-                                        }),
-                                    ),
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.discover(window, cx)
+                                    })),
                             )
                             .child(
                                 Button::new("canvas-empty-agent", "Ask the design agent").on_click(
                                     cx.listener(|this, _: &ClickEvent, window, cx| {
-                                        this.set_tab(super::model::InspectorTab::Agent, window, cx)
+                                        this.set_tab(super::model::CanvasTab::Agent, window, cx)
                                     }),
                                 ),
                             )

@@ -285,6 +285,25 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
     session: "harness-resume",
     activity: "intent-only",
   },
+  canvas: {
+    surface: "canvas",
+    harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
+    // Its tools are the canvas role's grants (the canvas plugin's), not core verbs.
+    tools: [],
+    prompt: ["role.canvas"],
+    widgets: ["run.progress", "tool.call", "image", "error"],
+    composer: {
+      ...planningComposer,
+      placeholder: placeholder(
+        "Ask the design agent",
+        "Queued for when the design agent finishes — Cmd/Ctrl+Enter steers it now",
+        "The design agent is unavailable",
+      ),
+    },
+    workspace: "scratch",
+    session: "harness-resume",
+    activity: "intent-only",
+  },
   design: {
     surface: "design",
     harness: { allowOpenShell: false, allowPerTurnOverride: true, qualify: "design-mode", inheritFromPreviousTurn: false },

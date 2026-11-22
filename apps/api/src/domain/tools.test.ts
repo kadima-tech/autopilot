@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { ToolRole } from "@autopilot/contracts";
 import { openMemoryDb } from "../db/testing";
 import {
   checkToolAccess,
@@ -8,6 +9,7 @@ import {
   leaseHasPinnedTools,
   listToolDefinitions,
   pinLeaseTools,
+  registerPluginTools,
   resolveLeaseToolGrants,
   resolveToolSecret,
   revokeToolGrant,
@@ -372,4 +374,21 @@ test("a definition cannot smuggle a literal secret into a secret parameter", asy
       }),
     /secret reference/,
   );
+});
+
+test("a plugin tool asking for a new role gains it without reviving a revoked grant", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const entry = { key: "acme.draw", pluginId: "acme", name: "Draw", description: "Draws.", usage: "draw", permission: "design:write", parameters: [], roles: ["pm", "breakout"] as ToolRole[] };
+  await registerPluginTools(f.db, [entry]);
+  const breakout = byKey(await listToolDefinitions(f.db), "acme.draw").grants.find((grant) => grant.scopeId === "breakout");
+  assert.ok(breakout);
+  await revokeToolGrant(f.db, breakout.id);
+
+  // A later version asks for the canvas role too.
+  await registerPluginTools(f.db, [{ ...entry, roles: ["pm", "breakout", "canvas"] }]);
+  const grants = byKey(await listToolDefinitions(f.db), "acme.draw").grants;
+  assert.ok(grants.some((grant) => grant.scopeId === "canvas" && !grant.revokedAt), "the new role is granted");
+  assert.ok(grants.find((grant) => grant.scopeId === "breakout")?.revokedAt, "the revoked grant stays revoked");
+  assert.equal(grants.filter((grant) => grant.scopeId === "pm").length, 1, "an existing grant is not duplicated");
 });

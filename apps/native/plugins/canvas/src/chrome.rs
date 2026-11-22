@@ -1,18 +1,18 @@
-//! The Canvas view's frame: the title row with History, the toolbar (Design
-//! and Wireframe, ＋ Frame, Comment, undo and redo, Agent and Play), the
-//! canvas beside the inspector, and the status line.
+//! The Canvas view's frame: one bar with the tabs (Agent and Canvas), on the
+//! Canvas tab its controls (Design and Wireframe, ＋ Frame, Comment, undo and
+//! redo, Play), and the project and History; under it the open tab. The
+//! Canvas tab is the canvas over the agent's composer, beside the inspector.
 
-use super::model::{InspectorTab, Representation, NO_PROJECT};
+use super::model::{CanvasTab, InspectorTab, Representation, NO_PROJECT};
 use super::{CanvasScreen, Overlay};
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Banner, Button, EmptyNote, Segmented};
+use autopilot_ui::{Banner, Button, EmptyNote, Segmented, Tabs};
 use gpui::{
     div, prelude::*, px, ClickEvent, Context, Focusable, FontWeight, IntoElement, Render, Window,
 };
 
-const BAR_H: f32 = 49.;
-const FOOTER_H: f32 = 30.;
+const BAR_H: f32 = 46.;
 
 impl Render for CanvasScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -31,62 +31,128 @@ impl Render for CanvasScreen {
                 .into_any_element();
         }
         let history_len = self.page.as_ref().map_or(0, |page| page.history.len());
+        let tabs = Tabs::new("canvas-tabs")
+            .items(CanvasTab::ALL.map(CanvasTab::label))
+            .selected(
+                CanvasTab::ALL
+                    .iter()
+                    .position(|tab| *tab == self.tab)
+                    .unwrap_or(0),
+            )
+            .on_select(cx.listener(|this, ix: &usize, window, cx| {
+                if let Some(tab) = CanvasTab::ALL.get(*ix) {
+                    this.set_tab(*tab, window, cx);
+                }
+            }));
+        let canvas_tab = self.tab == CanvasTab::Canvas;
         let header = div()
-            .h(px(46.))
+            .h(px(BAR_H))
             .flex_none()
             .flex()
-            .items_center()
+            .items_end()
             .gap(px(10.))
             .px(px(15.))
             .bg(color(base.panel))
             .border_b_1()
             .border_color(color(base.line))
-            .child(div().text_color(color(base.dim)).child("Canvas"))
-            .child(div().text_color(color(base.faint)).child("/"))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.project_name.clone()),
-            )
+            .child(tabs)
+            .when(canvas_tab, |el| el.child(self.render_controls(cx)))
             .child(div().flex_1())
             .child(
                 div()
-                    .text_size(text::control())
-                    .text_color(color(base.dim))
-                    .child("Design canvas"),
-            )
-            .child(
-                Button::new("canvas-history", "History")
-                    .disabled(history_len == 0)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        let history = this
-                            .page
-                            .as_ref()
-                            .map(|page| page.history.clone())
-                            .unwrap_or_default();
-                        let after = history.last().map_or(0, |version| version.revision);
-                        let before = history
-                            .iter()
-                            .rev()
-                            .nth(1)
-                            .map_or(after, |version| version.revision);
-                        this.load_version(before, cx);
-                        this.load_version(after, cx);
-                        this.overlay = Some(Overlay::History { before, after });
-                        cx.notify();
-                    })),
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .text_size(text::control())
+                            .text_color(color(base.dim))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.project_name.clone()),
+                    )
+                    .child(
+                        Button::new("canvas-history", "History")
+                            .disabled(history_len == 0)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                let history = this
+                                    .page
+                                    .as_ref()
+                                    .map(|page| page.history.clone())
+                                    .unwrap_or_default();
+                                let after = history.last().map_or(0, |version| version.revision);
+                                let before = history
+                                    .iter()
+                                    .rev()
+                                    .nth(1)
+                                    .map_or(after, |version| version.revision);
+                                this.load_version(before, cx);
+                                this.load_version(after, cx);
+                                this.overlay = Some(Overlay::History { before, after });
+                                cx.notify();
+                            })),
+                    ),
             );
+        let error = self.error.clone().map(|error| {
+            div()
+                .px(px(15.))
+                .py(px(6.))
+                .child(Banner::error(error).action(
+                    Button::new("canvas-error-dismiss", "Dismiss").on_click(cx.listener(
+                        |this, _: &ClickEvent, _, cx| {
+                            this.error = None;
+                            cx.notify();
+                        },
+                    )),
+                ))
+        });
+        let main = if canvas_tab {
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .relative()
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .child(self.render_board(window, cx)),
+                        )
+                        .child(self.render_dock(cx)),
+                )
+                .child(self.render_inspector(window, cx))
+                .into_any_element()
+        } else {
+            self.render_agent_tab(cx)
+        };
+        let overlay = self.render_overlay(window, cx);
+        root.child(header)
+            .children(error)
+            .child(main)
+            .children(overlay)
+            .into_any_element()
+    }
+}
+
+impl CanvasScreen {
+    /// The Canvas tab's controls, in the bar beside the tabs.
+    fn render_controls(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let base = theme().base;
         let reprs = [Representation::Design, Representation::Wireframe];
-        let toolbar = div()
-            .h(px(BAR_H))
-            .flex_none()
+        div()
+            .h_full()
             .flex()
             .items_center()
             .gap(px(10.))
-            .px(px(15.))
-            .bg(color(0x101114))
-            .border_b_1()
-            .border_color(color(base.line))
+            .child(div().text_color(color(base.faint)).child("|"))
             .child(
                 Segmented::new("canvas-repr")
                     .items(["Design", "Wireframe"])
@@ -109,7 +175,7 @@ impl Render for CanvasScreen {
             .child(
                 Button::new("canvas-comment", "Comment").on_click(cx.listener(
                     |this, _: &ClickEvent, window, cx| {
-                        this.tab = InspectorTab::Inspect;
+                        this.inspector = InspectorTab::Inspect;
                         this.fields.note.read(cx).focus_handle(cx).focus(window);
                         cx.notify();
                     },
@@ -127,56 +193,10 @@ impl Render for CanvasScreen {
                     .disabled(self.redo.is_empty() || self.busy)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.redo(cx))),
             )
-            .child(div().flex_1())
-            .child(Button::new("canvas-agent", "Agent").on_click(cx.listener(
-                |this, _: &ClickEvent, window, cx| this.set_tab(InspectorTab::Agent, window, cx),
-            )))
             .child(
                 Button::new("canvas-play", "▶ Play")
                     .primary()
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.play(None, cx))),
-            );
-        let error = self.error.clone().map(|error| {
-            div()
-                .px(px(15.))
-                .py(px(6.))
-                .child(Banner::error(error).action(
-                    Button::new("canvas-error-dismiss", "Dismiss").on_click(cx.listener(
-                        |this, _: &ClickEvent, _, cx| {
-                            this.error = None;
-                            cx.notify();
-                        },
-                    )),
-                ))
-        });
-        let main = div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .child(self.render_board(window, cx))
-            .child(self.render_inspector(window, cx));
-        let footer = div()
-            .h(px(FOOTER_H))
-            .flex_none()
-            .flex()
-            .items_center()
-            .px(px(15.))
-            .gap(px(10.))
-            .bg(color(base.panel))
-            .border_t_1()
-            .border_color(color(base.line))
-            .text_size(text::small())
-            .text_color(color(base.dim))
-            .child(self.status.clone())
-            .child(div().flex_1())
-            .child(self.footer_hint());
-        let overlay = self.render_overlay(window, cx);
-        root.child(header)
-            .child(toolbar)
-            .children(error)
-            .child(main)
-            .child(footer)
-            .children(overlay)
-            .into_any_element()
+            )
     }
 }

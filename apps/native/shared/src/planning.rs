@@ -31,7 +31,7 @@ pub struct PlanningConversation {
     pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub updated_at: String,
-    /// `pm`, `breakout` or `mcp`; absent means `pm`.
+    /// `pm`, `breakout`, `mcp` or `canvas` (the design canvas's agent); absent means `pm`.
     #[serde(deserialize_with = "de::string")]
     pub kind: String,
 }
@@ -48,10 +48,10 @@ impl PlanningConversation {
 
     /// The `/api/chat` surface this conversation is stored under.
     pub fn surface(&self) -> ChatSurface {
-        if self.is_breakout() {
-            ChatSurface::Breakout
-        } else {
-            ChatSurface::Planning
+        match self.kind.as_str() {
+            "breakout" => ChatSurface::Breakout,
+            "canvas" => ChatSurface::Canvas,
+            _ => ChatSurface::Planning,
         }
     }
 
@@ -67,6 +67,7 @@ impl PlanningConversation {
     pub fn composer(&self) -> ComposerSpec {
         match self.kind.as_str() {
             "breakout" => breakout_composer(),
+            "canvas" => canvas_composer(),
             "mcp" => external_composer(),
             _ => planning_composer(),
         }
@@ -545,6 +546,17 @@ pub fn breakout_composer() -> ComposerSpec {
         placeholder: running_placeholder(
             "Message the breakout agent…",
             "Queued for when the breakout finishes — ⌘↵ steers it now",
+        ),
+        ..planning_composer()
+    }
+}
+
+/// `CHAT_SPECS.canvas.composer`: the planning composer, worded for the design agent.
+pub fn canvas_composer() -> ComposerSpec {
+    ComposerSpec {
+        placeholder: running_placeholder(
+            "Ask the design agent…",
+            "Queued for when the design agent finishes — ⌘↵ steers it now",
         ),
         ..planning_composer()
     }
@@ -1230,6 +1242,13 @@ mod tests {
             breakout.composer().placeholder.idle,
             "Message the breakout agent…"
         );
+        let canvas = PlanningConversation {
+            kind: "canvas".into(),
+            ..pm.clone()
+        };
+        assert_eq!(canvas.surface(), ChatSurface::Canvas);
+        assert!(canvas.composer().attachments, "the design agent takes images like any chat");
+        assert_eq!(canvas.composer().placeholder.idle, "Ask the design agent…");
         let mcp = PlanningConversation {
             kind: "mcp".into(),
             ..pm

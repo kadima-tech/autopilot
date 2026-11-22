@@ -21,8 +21,18 @@ A canvas the user and the design agent edit together, with one toolset.
   which the user applies, refreshes when the canvas moved on, or dismisses.
 - **History.** Every change is a version (who, what). Undo, redo and restore
   put an earlier version back as a new one.
-- **Agents.** The design agent is a "Design canvas" breakout of the project's
-  PM (`POST /api/canvas/:projectId/agent`), shown in the Canvas view's Agent
-  tab. The first pass (`POST /api/canvas/:projectId/discover`) is an
-  engineering task that maps the app's screens and flows into the app room,
-  because only an engineering run has the repository checked out.
+- **Agent.** The canvas has its own design agent: one conversation per
+  project (`POST /api/canvas/:projectId/agent`, kind `canvas`), shown in the
+  Canvas view's Agent tab and not listed in Planning. Its turns run on the
+  `canvas` chat surface: the platform's canvas agent rules, this plugin's
+  instructions and the tools granted to the `canvas` role. Each turn resumes
+  the same harness session (the workspace is kept per conversation), and
+  images attach like in any chat. It is never a PM breakout or an engineering
+  run.
+- **Rendering the app.** `autopilot.canvas.capture` screenshots one screen
+  with the project's playbook `capture` command (run in the repository's
+  local checkout) and puts it in an image frame, reviewed like any agent
+  change. "Map the current app" asks the agent to do this for every screen;
+  agent changes waiting for review on the same revision accumulate, so the
+  screens are applied together. A capture that takes longer than the tool
+  call waits finishes in the background and lands when done.

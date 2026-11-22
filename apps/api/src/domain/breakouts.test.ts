@@ -228,3 +228,36 @@ test("a return cannot reference another project's note or another conversation's
   );
   assert.equal((await f.service.detail(breakout.conversationId)).breakout?.status, "open");
 });
+
+test("the canvas agent has its own conversation and surface, and each turn resumes its harness session", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const canvas = await f.service.openCanvas("p1", "Design canvas");
+  assert.equal(canvas.kind, "canvas");
+  assert.equal((await f.service.openCanvas("p1", "Design canvas")).id, canvas.id, "one per project");
+  assert.ok(!(await f.service.list("p1")).some((conversation) => conversation.id === canvas.id), "Planning does not list it");
+  assert.deepEqual(await f.service.listBreakouts("p1"), [], "it is not a PM breakout");
+
+  await f.service.message(canvas.id, { text: "Show me the settings screen", requestId: "c1" });
+  const first = (await f.service.lease("rt", ["codex"]))!;
+  assert.equal(first.purpose, "canvas");
+  assert.equal(first.chat?.surface, "canvas");
+  assert.deepEqual(first.chat?.promptParts, ["role.canvas"]);
+  assert.equal(first.chat?.session, "harness-resume");
+  assert.ok(!first.chat?.toolGrants.some((grant) => grant.id.startsWith("planning.")), "no planning tools");
+  assert.equal(first.resumeSessionId, null);
+  assert.match(first.task.objective, /Show me the settings screen/);
+  assert.match(first.workspace.path, /canvas/);
+  const fence = { runId: first.runId, leaseId: first.leaseId, epoch: first.epoch };
+  await f.service.handle("rt", { type: "planning.event", ...fence, event: { type: "session.started", payload: { sessionId: "sess-1", resumable: true } } });
+  await f.service.handle("rt", { type: "planning.complete", ...fence, status: "completed", summary: "Rendered it." });
+
+  await f.service.message(canvas.id, { text: "Now propose two directions", requestId: "c2" });
+  const second = (await f.service.lease("rt", ["codex"]))!;
+  assert.equal(second.resumeSessionId, "sess-1");
+  assert.equal(second.workspace.path, first.workspace.path, "the same directory, so the session resumes");
+  assert.match(second.task.objective, /Now propose two directions/);
+  assert.doesNotMatch(second.task.objective, /settings screen/, "a resumed session already holds the earlier turns");
+  const detail = await f.service.detail(canvas.id);
+  assert.equal(detail.conversation.kind, "canvas");
+});

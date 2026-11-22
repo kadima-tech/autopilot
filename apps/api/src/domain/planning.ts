@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { CHAT_AGENT_STREAM_TYPES, INTENT_ACTIVITY_TYPES, chatDelivery, chatEntriesFromEvents, deliveryNote, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, ImageAttachmentInput, MAX_ATTACHMENTS, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, withDesignDecision, wrapPlanningContext, PM_REPORT_EVENT, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type ChatDelivery, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, leaseChat } from "@autopilot/contracts";
+import { CHAT_AGENT_STREAM_TYPES, INTENT_ACTIVITY_TYPES, chatDelivery, chatEntriesFromEvents, deliveryNote, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, ImageAttachmentInput, MAX_ATTACHMENTS, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, withDesignDecision, wrapPlanningContext, PM_REPORT_EVENT, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type PlanningConversationKind, type ChatDelivery, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, leaseChat } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandResult, CommandService } from "./commands";
@@ -47,6 +47,7 @@ import { checkToolAccess, grantsForSurface, leaseHasPinnedTools, pinLeaseTools, 
 import { attachmentPayloadsForTurn, attachmentRefs, insertAttachments, prepareAttachments } from "./attachments";
 
 type Row = Record<string, any>;
+type Lease = Extract<ControlToWorker,{type:"lease"}>;
 const object = (v: any) => typeof v === "string" ? JSON.parse(v) : v ?? {};
 const keySchema = z.string().trim().min(1).max(120);
 const CONTEXT_READ_FAILED = "Could not read the project planning context. Retry the read; if it keeps failing, report this to the project owner.";
@@ -307,12 +308,42 @@ const isConversationEvent = (event: Row) => event.type !== PM_REPORT_EVENT;
 /** Raw agent stream rows the PM transcript does not show; `agent.message` is filtered per turn instead. */
 const PLANNING_STREAM_ONLY_TYPES = [...CHAT_AGENT_STREAM_TYPES].filter((type) => type !== "agent.message");
 
-/** PM and MCP conversations are the planning surface; a breakout is its own. */
-export function planningChatRef(conversationId: string, kind: unknown): ChatRef {
-  return { surface: kind === "breakout" ? "breakout" : "planning", id: conversationId };
+/** A conversation's stored kind, read the same way everywhere; anything unknown is a PM thread. */
+export function conversationKind(kind: unknown): PlanningConversationKind {
+  return kind === "mcp" || kind === "breakout" || kind === "canvas" ? kind : "pm";
 }
 
-const PLANNING_SURFACES = ["planning", "breakout"] as const;
+/** PM and MCP conversations are the planning surface; a breakout and the canvas agent are their own. */
+export function planningChatRef(conversationId: string, kind: unknown): ChatRef {
+  const read = conversationKind(kind);
+  return { surface: read === "breakout" || read === "canvas" ? read : "planning", id: conversationId };
+}
+
+/** The conversation kind a planning turn's surface belongs to. */
+function kindForSurface(surface: unknown): PlanningConversationKind {
+  return surface === "breakout" || surface === "canvas" ? surface : "pm";
+}
+
+const PLANNING_SURFACES = ["planning", "breakout", "canvas"] as const;
+
+/** How many earlier messages a canvas turn that starts a new harness session is given. */
+const CANVAS_TRANSCRIPT_MESSAGES = 40;
+
+/**
+ * The canvas agent's turn context. A turn that resumes the harness session
+ * already holds the conversation, so it gets only this turn's messages; a
+ * fresh session gets the recent transcript instead.
+ */
+export function canvasObjective(project: { name: string; description?: string | null }, transcript: Row[], resumed: boolean): string {
+  const messages = objectiveMessages(transcript);
+  return wrapPlanningContext([
+    `Project: ${JSON.stringify({ name: project.name, description: String(project.description ?? "").slice(0, 4000) })}`,
+    resumed
+      ? "This turn continues your session; the earlier conversation is in it. New messages:"
+      : "Conversation so far (oldest first):",
+    JSON.stringify(messages),
+  ].join("\n\n"));
+}
 
 export class PlanningService {
   private active = new ActiveTurns();
@@ -456,23 +487,31 @@ export class PlanningService {
    * It is planning state only: it never leases a harness, so there is no way
    * to send a message to an external client through it.
    */
-  private async externalConversation(projectId: string) {
-    const existing = await this.db.one<Row>(
-      `select * from planning_conversations where project_id=$1 and kind='mcp'`,
-      [projectId],
-    );
+  private externalConversation(projectId: string) {
+    return this.singleConversation(projectId, "mcp", "External agents", "Could not create the external agent approval conversation.");
+  }
+  /**
+   * The design canvas's agent: one conversation per project, outside the PM's
+   * threads (Planning does not list it). Its turns run as the canvas surface
+   * and resume one harness session; the canvas plugin opens it.
+   */
+  async openCanvas(projectId: string, title: string) {
+    if (!(await this.db.one(`select id from projects where id=$1`, [projectId]))) throw new Error("Project not found");
+    const c = await this.singleConversation(projectId, "canvas", title, "Could not open the canvas agent's conversation.");
+    return { id: String(c.id), projectId: String(c.project_id), title: String(c.title), updatedAt: toIso(c.updated_at)!, kind: conversationKind(c.kind) };
+  }
+  /** A kind a project has exactly one conversation of, created the first time it is asked for. */
+  private async singleConversation(projectId: string, kind: "mcp" | "canvas", title: string, failure: string) {
+    const find = () => this.db.one<Row>(`select * from planning_conversations where project_id=$1 and kind=$2`, [projectId, kind]);
+    const existing = await find();
     if (existing) return existing;
-    const id = newId("pconv");
     await this.db.rows(
-      `insert into planning_conversations(id,project_id,title,kind) values($1,$2,'External agents','mcp')
+      `insert into planning_conversations(id,project_id,title,kind) values($1,$2,$3,$4)
        on conflict do nothing`,
-      [id, projectId],
+      [newId("pconv"), projectId, title, kind],
     );
-    const created = await this.db.one<Row>(
-      `select * from planning_conversations where project_id=$1 and kind='mcp'`,
-      [projectId],
-    );
-    if (!created) throw new Error("Could not create the external agent approval conversation.");
+    const created = await find();
+    if (!created) throw new Error(failure);
     return created;
   }
   async settings(projectId: string): Promise<PlanningSettings> {
@@ -495,7 +534,7 @@ export class PlanningService {
     // and each PM thread still list every linked breakout.
     return (await this.db.rows<Row>(
       `select * from planning_conversations
-        where project_id=$1
+        where project_id=$1 and kind<>'canvas'
         order by (kind='pm') desc,updated_at desc,id`,
       [projectId],
     )).map(c => ({
@@ -503,7 +542,7 @@ export class PlanningService {
       projectId:c.project_id,
       title:c.title,
       updatedAt:toIso(c.updated_at)!,
-      kind:c.kind==="mcp"?"mcp" as const:c.kind==="breakout"?"breakout" as const:"pm" as const,
+      kind:conversationKind(c.kind),
     }));
   }
   /**
@@ -752,7 +791,7 @@ export class PlanningService {
           [id],
         )).map((row) => this.breakoutView(row))
       : [];
-    const kind = c.kind === "mcp" ? "mcp" as const : c.kind === "breakout" ? "breakout" as const : "pm" as const;
+    const kind = conversationKind(c.kind);
     return {plan:await this.plan(c.project_id),hasMoreEvents,conversation:{id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)!,kind}, events:events.map(e=>({seq:Number(e.seq),turnId:e.turn_id,type:e.type,payload:object(e.payload),createdAt:toIso(e.created_at)!})),actions:actions.map(a=>({id:a.id,conversationId:id,action:object(a.action),reason:a.reason,status:a.status,result:a.result?object(a.result):null,createdAt:toIso(a.created_at)!,actor:a.actor_id?{kind:a.actor_kind==="mcp"?"mcp" as const:"system" as const,id:String(a.actor_id),name:String(a.actor_name??a.actor_id)}:null})),refinements,turn:turn as PlanningDetail["turn"],settings:await this.settings(c.project_id),breakout,breakouts};
   }
   /**
@@ -931,6 +970,10 @@ export class PlanningService {
       const claimed = await claimTurn(this.db, t.id, runtimeId, leaseId, { token });
       if (!claimed) continue;
       this.active.set(t.id,runtimeId);
+      if (conversationKind(c.kind) === "canvas") {
+        try { return await this.canvasLease(t, c, runtimeId, { leaseId, token, epoch: claimed.epoch, profile, profileId, credential: delivered.credential, projectConfiguration }); }
+        catch(err) {await this.finish(t.id,"failed","",String(err));throw err;}
+      }
       try {
         const chatRef = planningChatRef(String(c.id), c.kind);
         const events = await this.turnEvents(chatRef);
@@ -990,12 +1033,51 @@ export class PlanningService {
     }
     return null;
   }
+  /**
+   * A canvas agent turn. It has no planning endpoints: its tools are the ones
+   * granted to the canvas role (the canvas plugin's), with the plugin's
+   * instructions. The workspace is kept per conversation and the latest
+   * session this runtime recorded for the same harness is resumed, so each
+   * turn continues the last one.
+   */
+  private async canvasLease(t: Row, c: Row, runtimeId: string, lease: { leaseId: string; token: string; epoch: number; profile: Lease["profile"]; profileId: string | null; credential: Lease["credential"]; projectConfiguration: Parameters<typeof billChatTurn>[1]["projectConfiguration"] }): Promise<Lease | null> {
+    const chatRef = planningChatRef(String(c.id), c.kind);
+    const session = await this.db.one<Row>(
+      `select data->>'harnessSessionId' as session_id from chat_turns
+        where conversation_id=$1 and id<>$2 and adapter=$3 and runtime_id=$4 and data ? 'harnessSessionId'
+        order by created_at desc limit 1`,
+      [c.id, t.id, t.adapter, runtimeId],
+    );
+    const resumeSessionId = session?.session_id ? String(session.session_id) : null;
+    const recent = (await this.transcript(chatRef, { limit: CANVAS_TRANSCRIPT_MESSAGES, types: ["user.message","agent.message"] })).reverse();
+    const transcript = (resumeSessionId ? recent.filter((e) => e.turn_id === t.id) : recent).map(e=>({type:e.type,payload:e.payload}));
+    const attachments = await attachmentPayloadsForTurn(this.db, chatRef.surface, String(c.id), String(t.id));
+    const project = await loadProjectView(this.db, String(c.project_id));
+    if (!project) throw new Error("Project not found");
+    await this.event(c,t.id,"turn.status",{status:"running"});
+    this.changed(c.project_id,c.id);
+    const granted = await resolveLeaseToolGrants(this.db, { projectId: String(c.project_id), role: "canvas", apiBaseUrl: this.apiUrl, endpoints: {} });
+    const resolvedTools = grantsForSurface(granted, CHAT_SPECS.canvas.tools);
+    await pinLeaseTools(this.db, String(t.id), resolvedTools);
+    const billed=await billChatTurn(this.db,{turnId:String(t.id),leaseId:lease.leaseId,adapter:t.adapter,profileId:lease.profileId,profileSettings:lease.profile?.settings,projectConfiguration:lease.projectConfiguration});
+    if(!billed.ok){await this.finish(t.id,"failed","",billed.error);return null;}
+    const tools={openChangeUrl:null,imageUrl:"",token:lease.token};
+    return {type:"lease",purpose:"canvas",chat:leaseChat("canvas",{tools,toolGrants:resolvedTools.grants,instructions:resolvedTools.instructions}),runId:t.id,workstreamId:c.id,leaseId:lease.leaseId,epoch:lease.epoch,adapter:t.adapter,model:t.model,profile:lease.profile,credential:billed.billing.mode==="subscription"?null:lease.credential,
+      billing:billed.billing,...(billed.broker?{broker:billed.broker}:{}),resumeSessionId,
+      tools,
+      task:{title:`Design canvas: ${project.name}`,risk:"low",objective:canvasObjective(project,transcript,Boolean(resumeSessionId)),attachments},
+      workspace:{path:path.resolve(this.dataDir,"canvas",String(c.id)),branch:"",baseBranch:"",baseRef:"",repoPath:""}};
+  }
   async handle(runtimeId: string, msg: Extract<WorkerToControl,{type:"planning.heartbeat"|"planning.event"|"planning.complete"}>) {
     const t = await fenceTurn(this.db, PLANNING_SURFACES, runtimeId, msg, { message: "Stale planning lease" });
     if (msg.type==="planning.complete") {await this.finish(t.id,msg.status,msg.summary??"",msg.error);return true;}
     if (msg.type==="planning.event") {
       const payload = object(msg.event.payload);
-      const chat = {id:t.conversation_id,kind:t.surface==="breakout"?"breakout":"pm"};
+      const chat = {id:t.conversation_id,kind:kindForSurface(t.surface)};
+      if (msg.event.type==="session.started" && typeof payload.sessionId==="string" && payload.sessionId && payload.resumable!==false) {
+        // Harness state the next canvas turn resumes; kept on the turn, like a workstream's sessions row.
+        await this.db.rows(`update chat_turns set data=jsonb_set(data,'{harnessSessionId}',to_jsonb($2::text)) where id=$1`,[t.id,payload.sessionId]);
+      }
       if (msg.event.type==="agent.message" && typeof payload.text==="string") {
         // Every update is kept; readers show the latest per turn.
         await this.event(chat,t.id,"agent.message",{text:payload.text.slice(0,100000)});

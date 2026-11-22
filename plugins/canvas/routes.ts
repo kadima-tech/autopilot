@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest, InjectOptions } from "fastify";
 import { z } from "zod";
 import type { Db } from "../../apps/api/src/db";
-import { AGENT_TITLE, agentProblem, DISCOVERY_TITLE, discoveryObjective } from "./agent";
+import { AGENT_TITLE } from "./agent";
 import { CanvasError, roomStamp, type CanvasDoc, type CanvasVersion } from "./canvas";
 import { DESIGN_TOKENS } from "./design";
 import { StaleChangeError, type CanvasStore } from "./store";
@@ -10,11 +10,6 @@ type Params = { projectId: string };
 
 const OpsBody = z.object({ ops: z.unknown(), title: z.string().max(200).optional() });
 const RestoreBody = z.object({ revision: z.number().int().min(0), title: z.string().max(200).optional() });
-const HarnessBody = z.object({
-  adapter: z.string().trim().min(1).max(64).optional(),
-  model: z.string().trim().max(200).optional(),
-  profileId: z.string().trim().min(1).max(120).optional(),
-});
 
 /** Rooms as the app shows them: each with its stamp ("App", or the direction's letter). */
 function stamped<T extends Pick<CanvasDoc, "rooms">>(doc: T): T {
@@ -101,44 +96,22 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
   );
 
   /**
-   * The canvas's design agent: a breakout of the project's PM titled
-   * "Design canvas", opened the first time and reused after. Its messages go
-   * through the planning routes like any breakout's.
+   * The canvas's design agent: the project's canvas conversation, opened the
+   * first time and reused after. It is not a PM breakout and never an
+   * engineering run; its messages go through the chat routes like any chat's.
    */
   app.post<{ Params: Params }>("/api/canvas/:projectId/agent", (req, reply) =>
     respond(reply, async () => {
-      const { id: projectId, name } = await project(req.params.projectId);
-      const known = (await store().links(projectId)).conversationId;
-      if (known && (await db.one(`select id from planning_conversations where id=$1`, [known]))) return { ok: true, conversationId: known };
-      const planning = await call(req, { method: "GET", url: `/api/projects/${encodeURIComponent(projectId)}/planning` });
-      const conversations = Array.isArray(planning.conversations) ? (planning.conversations as Array<{ id: string; kind?: string }>) : [];
-      const pm = conversations.find((conversation) => conversation.kind === "pm")
-        ?? (await call(req, { method: "POST", url: `/api/projects/${encodeURIComponent(projectId)}/planning`, payload: {} })).conversation;
+      const { id: projectId } = await project(req.params.projectId);
       const opened = await call(req, {
         method: "POST",
-        url: `/api/planning/conversations/${encodeURIComponent(pm.id)}/breakouts`,
-        payload: { title: AGENT_TITLE, problem: agentProblem(name) },
+        url: `/api/projects/${encodeURIComponent(projectId)}/planning/canvas`,
+        payload: { title: AGENT_TITLE },
       });
-      const conversationId = String(opened.breakout?.conversationId ?? "");
+      const conversationId = String(opened.conversation?.id ?? "");
       if (!conversationId) throw new CanvasError("The design agent's conversation could not be opened.");
-      await store().setLinks(projectId, { conversationId });
+      if ((await store().links(projectId)).conversationId !== conversationId) await store().setLinks(projectId, { conversationId });
       return { ok: true, conversationId };
-    }),
-  );
-
-  /** The first pass: an engineering task that maps the product as it is into the app room. */
-  app.post<{ Params: Params }>("/api/canvas/:projectId/discover", (req, reply) =>
-    respond(reply, async () => {
-      const { id: projectId } = await project(req.params.projectId);
-      const harness = HarnessBody.parse(req.body ?? {});
-      const created = await call(req, {
-        method: "POST",
-        url: "/api/commands",
-        payload: { type: "task.create", payload: { projectId, title: DISCOVERY_TITLE, objective: discoveryObjective(), risk: "low", ...harness } },
-      });
-      const workstreamId = String(created.result?.workstreamId ?? "");
-      await store().setLinks(projectId, { discoveryWorkstreamId: workstreamId || null });
-      return { ok: true, workstreamId: workstreamId || null };
     }),
   );
 }

@@ -147,7 +147,7 @@ impl ChatBackend for PlanningBackend {
     fn changed(&self, message: &StreamMessage) -> bool {
         match message {
             StreamMessage::Chat { surface, id, .. } => {
-                *id == self.conversation.id && matches!(surface.as_str(), "planning" | "breakout")
+                *id == self.conversation.id && matches!(surface.as_str(), "planning" | "breakout" | "canvas")
             }
             StreamMessage::Planning {
                 conversation_id, ..

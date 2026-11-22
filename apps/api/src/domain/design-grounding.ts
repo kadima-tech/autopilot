@@ -290,7 +290,7 @@ function screenUrl(runtimeUrl: string, route: string): string {
   return `${base}${route.startsWith("/") ? route : `/${route}`}`;
 }
 
-function pngSizeError(buffer: Buffer): string | null {
+export function pngSizeError(buffer: Buffer): string | null {
   return pngProblem(buffer);
 }
 
@@ -723,18 +723,9 @@ export function createDesignGroundingCollector(
       }
 
       const { provenance, repoPath } = resolved;
-      // How to screenshot is the project's own knowledge (its playbook), not a
-      // global setting. The command runs in the project's checkout.
-      const playbook = projectPlaybook(
-        (await db.one<Row>(`select configuration from projects where id = $1`, [input.projectId]))?.configuration,
-      );
-      let capture = options.capture;
-      let captureMissing: string | null = null;
-      if (playbook.capture) {
-        const cwd = typeof repo.source_path === "string" && repo.source_path ? repo.source_path : undefined;
-        if (cwd) capture = createCommandScreenshotCapture(playbook.capture, cwd);
-        else captureMissing = "The project's playbook names a screenshot command, but the repository has no local checkout to run it in.";
-      }
+      const fromPlaybook = await playbookScreenCapture(db, input.projectId, repo);
+      const capture = fromPlaybook?.capture ?? options.capture;
+      const captureMissing = fromPlaybook?.missing ?? null;
       const inventory = await collectInventory(repos, repoPath, provenance.commit, input.context);
       const missing: DesignGroundingMissing[] = [...inventory.missing];
       const notes: string[] = [...inventory.notes];
@@ -1434,6 +1425,28 @@ export function createCommandScreenshotCapture(commandLine: string, cwd?: string
       });
     },
   };
+}
+
+/**
+ * The project's own way to screenshot its product. How to screenshot is the
+ * project's knowledge (its playbook's `capture` command), not a global
+ * setting, and the command runs in the repository's local checkout. Null
+ * when the playbook names no command; `missing` says why one cannot run.
+ */
+export async function playbookScreenCapture(
+  db: Db,
+  projectId: string,
+  repo?: { source_path?: unknown } | null,
+): Promise<{ capture: DesignGroundingScreenCapture | null; missing: string | null } | null> {
+  const playbook = projectPlaybook((await db.one<Row>(`select configuration from projects where id = $1`, [projectId]))?.configuration);
+  if (!playbook.capture) return null;
+  const checkout =
+    repo ??
+    (await db.one<Row>(`select source_path from repos where project_id = $1 order by sort_order asc, created_at asc limit 1`, [projectId]));
+  const cwd = typeof checkout?.source_path === "string" && checkout.source_path ? checkout.source_path : undefined;
+  return cwd
+    ? { capture: createCommandScreenshotCapture(playbook.capture, cwd), missing: null }
+    : { capture: null, missing: "The project's playbook names a screenshot command, but the repository has no local checkout to run it in." };
 }
 
 /** The environment's fallback backend for a web product with no playbook: headless Chrome. */

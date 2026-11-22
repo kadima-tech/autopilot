@@ -380,7 +380,7 @@ export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", 
 
 /** A browser-supplied image: base64 (optionally a data URL), not yet stored. */
 /** A chat reference in a command; mirrors `ChatRef` in chat.ts, which imports this module. */
-const ChatRefInput = z.object({ surface: z.enum(["workstream", "planning", "breakout", "design"]), id: Id });
+const ChatRefInput = z.object({ surface: z.enum(["workstream", "planning", "breakout", "design", "canvas"]), id: Id });
 
 /** Widgets a person can decide through `chat.decide`. */
 /**

@@ -26,10 +26,9 @@ export interface VersionSummary {
   at: string;
 }
 
-/** The agent conversation and the discovery workstream a project's canvas has started. */
+/** The canvas agent's conversation, once the project's canvas has opened it. */
 export interface CanvasLinks {
   conversationId: string | null;
-  discoveryWorkstreamId: string | null;
 }
 
 export type ApplyOutcome = { canvas: CanvasDoc; state: "applied" } | { canvas: CanvasDoc; state: "pending"; summary: string };
@@ -72,7 +71,7 @@ export class CanvasStore {
 
   async links(projectId: string): Promise<CanvasLinks> {
     const value = (await this.storage.get(LINKS, projectId)) as Partial<CanvasLinks> | null;
-    return { conversationId: value?.conversationId ?? null, discoveryWorkstreamId: value?.discoveryWorkstreamId ?? null };
+    return { conversationId: value?.conversationId ?? null };
   }
 
   async setLinks(projectId: string, patch: Partial<CanvasLinks>): Promise<CanvasLinks> {
@@ -97,8 +96,10 @@ export class CanvasStore {
   /**
    * Apply a batch. A user's batch, and an agent's that stays inside its own
    * open proposals, becomes a new version. Any other agent batch is checked
-   * against the document and kept as the pending change (replacing an
-   * earlier one) for the user to apply or dismiss.
+   * against the document and kept as the pending change for the user to
+   * apply or dismiss. It joins a pending change made against the same
+   * revision (an agent rendering several screens proposes them together) and
+   * replaces one the canvas has moved past.
    */
   async apply(projectId: string, input: unknown, author: Author, title?: string): Promise<ApplyOutcome> {
     const ops = CanvasOps.parse(input);
@@ -106,8 +107,12 @@ export class CanvasStore {
       const doc = await this.read(projectId);
       const summary = title?.trim() || describeOps(doc, ops);
       if (author === "agent" && !agentAppliesDirectly(doc, ops)) {
-        applyOps(doc, ops, author); // refuse a batch that would not apply now
-        const pending = { id: `change_${doc.revision}_${Date.now().toString(36)}`, summary, ops, baseRevision: doc.revision, createdAt: this.now() };
+        const earlier = doc.pending?.baseRevision === doc.revision ? doc.pending : null;
+        const combined = earlier ? [...earlier.ops, ...ops] : ops;
+        applyOps(doc, combined, author); // refuse a batch that would not apply now
+        const pending = earlier
+          ? { ...earlier, summary: `${earlier.summary}; ${summary}`.slice(0, 500), ops: combined }
+          : { id: `change_${doc.revision}_${Date.now().toString(36)}`, summary, ops, baseRevision: doc.revision, createdAt: this.now() };
         const next = { ...doc, pending, updatedAt: this.now() };
         await this.storage.put(DOCS, projectId, next);
         this.changed(projectId);

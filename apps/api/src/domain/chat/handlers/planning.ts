@@ -10,9 +10,9 @@ export interface PlanningStopSink {
   cancelPlanningRun(runId: string, runtimeId: string | null): void;
 }
 
-/** PM and breakout chats, through PlanningService. */
+/** PM, breakout and canvas agent chats, through PlanningService. */
 export class PlanningChatHandler implements ChatHandler {
-  readonly surfaces = ["planning", "breakout"] as const;
+  readonly surfaces = ["planning", "breakout", "canvas"] as const;
   readonly busyMessage = "The PM is still responding. Wait or stop this turn before sending another message.";
   /** Messages sent during a PM turn queue or steer through the engine. */
   readonly pendingMessages = true;

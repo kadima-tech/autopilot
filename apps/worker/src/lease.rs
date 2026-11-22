@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
-use autopilot_contracts::chat::{ChatSurface, ChatWorkspace};
+use autopilot_contracts::chat::{ChatSession, ChatSurface, ChatWorkspace};
 use autopilot_contracts::domain::PushRefusalKind;
 use autopilot_contracts::events::cap_event_payload;
 use autopilot_contracts::git_access::{open_forge_git_access, ForgeGitAccess};
@@ -442,7 +442,7 @@ async fn turn(
     if transport == WorkspaceTransport::Git {
         let config = &shared.git;
         if chat.workspace == ChatWorkspace::Scratch {
-            worktree = scratch_path(config, chat.surface.as_str(), &lease.workstream_id, &lease.run_id);
+            worktree = scratch_path(config, chat.surface.as_str(), &lease.workstream_id, scratch_turn(chat, &lease.run_id));
         } else {
             let git = lease.git.as_ref().ok_or_else(|| anyhow!("control plane did not provide a git workspace"))?;
             let forge = lease_forge(git);
@@ -637,6 +637,17 @@ async fn turn(
 
 /// What the agent is told when its checkout holds an earlier run's commits
 /// that never reached the remote, so it does not take the work for missing.
+/// The turn segment of a scratch turn's directory. A chat that resumes its
+/// harness session keeps one directory for the whole conversation, because a
+/// harness such as Claude finds the session to resume by its directory.
+fn scratch_turn<'a>(chat: &LeaseChat, run_id: &'a str) -> &'a str {
+    if chat.session == Some(ChatSession::HarnessResume) {
+        "session"
+    } else {
+        run_id
+    }
+}
+
 fn unpushed_work_note(count: usize, branch: &str) -> String {
     format!(
         "Workspace note: this checkout already holds {} from an earlier run of this workstream that could not be pushed when that run ended. That work is on `{branch}` here, in `git log`: build on it and do not redo it. When this run ends, the platform pushes it together with this run's changes.",
@@ -657,6 +668,16 @@ async fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resumed_chat_keeps_one_scratch_directory() {
+        use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions};
+        let canvas = lease_chat(ChatSurface::Canvas, &LeaseChatOptions::default());
+        assert_eq!(scratch_turn(&canvas, "turn_1"), "session");
+        assert_eq!(scratch_turn(&canvas, "turn_2"), "session");
+        let design = lease_chat(ChatSurface::Design, &LeaseChatOptions::default());
+        assert_eq!(scratch_turn(&design, "turn_1"), "turn_1");
+    }
     use crate::workspace::testing::{accept_any_token, forge, forge_head, require_token};
     use crate::workspace::GitTransport;
     use autopilot_contracts::harness_credentials::{create_vault_key, encrypt_harness_credential};

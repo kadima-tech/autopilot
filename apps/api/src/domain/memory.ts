@@ -22,6 +22,7 @@ import type { Db } from "../db";
 import { toIso } from "../db";
 import type { EventStore } from "./store";
 import { newId } from "./ids";
+import { planningChatRef } from "./planning";
 import { checkToolAccess, leaseHasPinnedTools } from "./tools";
 import {
   MemoryContentError,
@@ -494,8 +495,7 @@ export class MemoryService {
     const conversationId = turn?.conversation_id ? String(turn.conversation_id) : null;
     if (!conversationId) return;
     const conversation = await this.db.one<Row>(`select kind from planning_conversations where id=$1`, [conversationId]);
-    const surface = String(conversation?.kind ?? "") === "breakout" ? "breakout" : "planning";
-    await this.store.appendChat({ surface, id: conversationId }, sessionId, type, { memory, ...extra });
+    await this.store.appendChat(planningChatRef(conversationId, conversation?.kind), sessionId, type, { memory, ...extra });
     this.store.bus.emit("message", { kind: "planning", projectId: memory.ownerProjectId, conversationId });
   }
 
