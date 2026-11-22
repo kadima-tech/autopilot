@@ -694,21 +694,45 @@ impl CanvasScreen {
             board = board.child(self.render_empty(cx));
         }
 
+        let has_rooms = !canvas_doc.rooms.is_empty();
         board
             .child(
                 div()
                     .absolute()
                     .top(px(12.))
                     .left(px(12.))
-                    .px(px(9.))
-                    .py(px(6.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(color(base.line))
-                    .bg(color(0x14171c))
-                    .text_size(text::control())
-                    .text_color(color(0xc9d0db))
-                    .child(where_label(canvas_doc)),
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .px(px(9.))
+                            .py(px(6.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(color(base.line))
+                            .bg(color(0x14171c))
+                            .text_size(text::control())
+                            .text_color(color(0xc9d0db))
+                            .child(where_label(canvas_doc)),
+                    )
+                    // Temporary, until discovery's quality is right: redo it from scratch.
+                    .when(has_rooms, |el| {
+                        el.child(
+                            div()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .child(
+                                    Button::new("canvas-redo-discovery", model::REDO_DISCOVERY)
+                                        .pending(self.starting_agent || self.busy)
+                                        .tooltip_text(model::REDO_DISCOVERY_HINT)
+                                        .on_click(cx.listener(
+                                            |this, _: &ClickEvent, window, cx| {
+                                                this.redo_discovery(window, cx)
+                                            },
+                                        )),
+                                ),
+                        )
+                    }),
             )
             .child(self.render_hud(window, cx))
             .into_any_element()

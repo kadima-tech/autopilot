@@ -24,6 +24,8 @@ export const NODE_ROLES = [
   "radio", "toggle", "slider", "tabs", "tab", "badge", "chip", "avatar", "divider", "image", "icon",
   "dialog", "menu", "menuItem", "toast", "tooltip", "table", "row", "cell", "progress", "spacer",
 ] as const;
+/** Which edges a stroke draws: all, one, or a pair (`x` left and right, `y` top and bottom). */
+export const STROKE_SIDES = ["all", "top", "right", "bottom", "left", "x", "y"] as const;
 export const TEXT_STYLES = ["display", "title", "heading", "subheading", "body", "label", "caption"] as const;
 
 /** The default screen size of a design frame: the app's 1280×960 window. */
@@ -102,6 +104,7 @@ export const nodeProps = {
   fill: colour.optional(),
   stroke: colour.optional(),
   strokeWidth: z.number().min(0).max(50).optional(),
+  strokeSides: z.enum(STROKE_SIDES).optional(),
   radius: z.number().min(0).max(999).optional(),
   shadow: z.enum(["none", "sm", "md", "lg"]).optional(),
   clip: z.boolean().optional(),
@@ -262,7 +265,7 @@ function countCheck(root: DesignNode) {
 /** The element model, worded once for the agent's instructions and the tools' usage. */
 export const DESIGN_GUIDE = [
   `Design frames (kind "design") are screens built from elements, drawn natively and editable one element at a time; prefer them to HTML. A frame's design is its root element: a box with width and height (default ${DESIGN_SIZE.width}×${DESIGN_SIZE.height}).`,
-  `An element is {id, type:"box"|"text"|"image"|"icon", role?, name?, …props, children? (boxes only)}. Box: layout "column"|"row"|"free" (free places children by x,y), gap, padding (n | [v,h] | [t,r,b,l]), align (cross axis) and justify ("start"|"center"|"end"|"between"), fill, stroke, strokeWidth, radius, shadow "sm"|"md"|"lg", clip. Text: text, textStyle (${TEXT_STYLES.join("|")}), or fontSize/fontWeight/lineHeight, color, textAlign. Image: src (URL or data URI), alt, fit. Icon: icon (a name such as search, plus, close, check, menu, user, settings, arrow-right), color.`,
+  `An element is {id, type:"box"|"text"|"image"|"icon", role?, name?, …props, children? (boxes only)}. Box: layout "column"|"row"|"free" (free places children by x,y), gap, padding (n | [v,h] | [t,r,b,l]), align (cross axis) and justify ("start"|"center"|"end"|"between"), fill, stroke, strokeWidth, strokeSides (${STROKE_SIDES.join("|")}: a divider line or a tab underline is a stroke on one side), radius, shadow "sm"|"md"|"lg", clip. Text: text, textStyle (${TEXT_STYLES.join("|")}), or fontSize/fontWeight/lineHeight, color, textAlign. Image: src (URL or data URI), alt, fit. Icon: icon (a name such as search, plus, close, check, menu, user, settings, arrow-right, arrow-up, caret-down, dot, refresh, branch), color.`,
   `width and height are points, "hug" or "fill"; in a column, children fill its width unless given one. role says what an element is (${NODE_ROLES.slice(0, 24).join(", ")}…): build a button as a box with role "button" holding a text, an input as a box with role "input" holding placeholder text.`,
   `Colours are a token (${Object.keys(DESIGN_TOKENS.colors).join(", ")}) or hex. Keep spacing on the ${DESIGN_TOKENS.grid}pt grid, text on the type scale, contrast at WCAG AA and targets at least ${DESIGN_TOKENS.minTarget}pt; the Canvas view flags what breaks these rules.`,
   "Change single elements with node.add, node.update, node.move and node.remove rather than resending the whole design.",

@@ -560,6 +560,10 @@ pub fn add_room(title: &str) -> Value {
     json!({ "op": "room.add", "title": title, "feature": title })
 }
 
+pub fn remove_room(room: &str) -> Value {
+    json!({ "op": "room.remove", "room": room })
+}
+
 pub fn remove_frame(frame: &str) -> Value {
     json!({ "op": "frame.remove", "frame": frame })
 }
@@ -627,9 +631,19 @@ pub const EMPTY_TITLE: &str = "Start the canvas";
 pub const EMPTY_BODY: &str = "Map the app as it is today, or ask the design agent for directions on a new feature. You and the agent edit the same canvas.";
 pub const DISCOVER: &str = "Map the current app";
 pub const DISCOVER_HINT: &str =
-    "The design agent renders the app's screens and links its flows in the app room.";
+    "The design agent rebuilds the app's screens from canvas elements and links its flows in the app room.";
 /// What "Map the current app" asks the design agent.
-pub const DISCOVER_REQUEST: &str = "Map the app as it is today into the app room: render each screen you can reach, and link the frames in the order a user moves between them.";
+pub const DISCOVER_REQUEST: &str = "Map the app as it is today into the app room: render each screen you can reach as a reference, rebuild it as a design frame from canvas elements (no screenshots), link the frames in the order a user moves between them, and list what the elements could not express.";
+/// The temporary control that throws the app room away and maps the app again.
+pub const REDO_DISCOVERY: &str = "↻ Redo discovery";
+pub const REDO_DISCOVERY_HINT: &str = "Temporary: removes the app room and has the design agent map the app again from scratch. Proposal rooms are kept.";
+/// What "Redo discovery" asks the design agent once the app room is gone:
+/// the discovery request, starting over.
+pub fn redo_discovery_request() -> String {
+    format!("The app room was removed so you can map the app again from scratch; do not reuse earlier frames. {DISCOVER_REQUEST}")
+}
+/// The history title of the batch that clears the app room for a redo.
+pub const REDO_DISCOVERY_TITLE: &str = "Cleared the app room to redo discovery";
 pub const NO_PROJECT: &str = "Choose a project to open its canvas.";
 pub const SELECT_HINT: &str = "Select a frame or add one to start.";
 pub const ELEMENT_HINT: &str = "Click an element on the canvas or in the layers to edit it.";

@@ -41,7 +41,7 @@ gpui::actions!(app, [Quit, CloseWindow, OpenPreferences]);
 
 const USAGE: &str = "usage: autopilot-engineering [--api URL] [--web URL] \
 [--screen VIEW] [--workstream ID] [--tab activity|changes] \
-[--state PATH] [--control] [--open-usage] [--open-voice] [--open-settings SECTION] \
+[--state PATH] [--control] [--open-usage] [--open-voice] [--open-new-task] [--open-settings SECTION] \
 [--open-updates check|available|blocked|current|failed] \
 [--window-size WxH] \
 [--capture PATH [--capture-delay-ms N] [--exit-after-capture] [--capture-hidden]]";
@@ -54,6 +54,7 @@ fn parse_args() -> Result<Options, String> {
     let mut capture = CaptureFlags::app();
     let mut open_usage = false;
     let mut open_voice = false;
+    let mut open_new_task = false;
     let mut open_settings = None;
     let mut open_updates = None;
     let mut show_changes = None;
@@ -83,6 +84,8 @@ fn parse_args() -> Result<Options, String> {
             // Development harness: the voice popover, or Settings on a section
             // (which `--capture` then captures instead of the main window).
             "--open-voice" => open_voice = true,
+            // Development harness: the New task dialog, once the projects loaded.
+            "--open-new-task" => open_new_task = true,
             "--open-settings" => open_settings = Some(value("--open-settings")?),
             // Development harness: the update dialog, checking for real
             // (`check`) or showing a fixed state for a screenshot.
@@ -122,6 +125,7 @@ fn parse_args() -> Result<Options, String> {
         capture,
         open_usage,
         open_voice,
+        open_new_task,
         open_settings,
         open_updates,
         show_changes,
@@ -166,6 +170,7 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
     let control = options.control;
     let open_usage = options.open_usage;
     let open_voice = options.open_voice;
+    let open_new_task = options.open_new_task;
     let open_settings = options.open_settings.clone();
     let open_updates = options.open_updates.clone();
     Application::new()
@@ -248,6 +253,15 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
             }
             if open_voice {
                 let _ = window.update(cx, |view, _, cx| view.toggle_voice(cx));
+            }
+            if open_new_task {
+                // The dialog lists the projects the window has read, so it
+                // opens after the first load rather than at once.
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+                    let _ = window.update(cx, |view, window, cx| view.open_new_task(window, cx));
+                })
+                .detach();
             }
             if let Some(section) = open_settings {
                 let _ = window.update(cx, |view, window, cx| view.open_settings_section(&section, window, cx));

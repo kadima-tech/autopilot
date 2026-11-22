@@ -15,8 +15,49 @@ import {
 } from "./canvas";
 
 const DOCS = "canvas";
+/** Per project: the version list (summaries); each version's rooms and frames are their own value in VERSIONS. */
 const HISTORY = "history";
+const VERSIONS = "version";
 const LINKS = "links";
+
+/**
+ * A plugin's stored value is at most 256 KB, and a canvas of screens rebuilt
+ * from elements is larger (a screen is 10-30 KB). A large value is kept as
+ * parts: the key holds `{parts: n}` and `key.part0…` hold its JSON in pieces.
+ * 60 000 characters stay under the limit even when every one is escaped or
+ * multi-byte.
+ */
+const PART_CHARS = 60_000;
+
+interface Parted {
+  parts: number;
+}
+
+function isParted(value: unknown): value is Parted {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 1 && typeof (value as Parted).parts === "number";
+}
+
+export async function readLarge(storage: PluginStorage, collection: string, key: string): Promise<unknown> {
+  const head = await storage.get(collection, key);
+  if (!isParted(head)) return head;
+  const pieces = await Promise.all(Array.from({ length: head.parts }, (_, i) => storage.get(collection, `${key}.part${i}`)));
+  return JSON.parse(pieces.map((piece) => (typeof piece === "string" ? piece : "")).join(""));
+}
+
+export async function writeLarge(storage: PluginStorage, collection: string, key: string, value: unknown): Promise<void> {
+  const before = await storage.get(collection, key);
+  const json = JSON.stringify(value ?? null);
+  const parts = json.length > PART_CHARS ? Math.ceil(json.length / PART_CHARS) : 0;
+  for (let i = 0; i < parts; i++) await storage.put(collection, `${key}.part${i}`, json.slice(i * PART_CHARS, (i + 1) * PART_CHARS));
+  await storage.put(collection, key, parts ? { parts } : (value ?? null));
+  for (let i = parts; i < (isParted(before) ? before.parts : 0); i++) await storage.delete(collection, `${key}.part${i}`);
+}
+
+export async function deleteLarge(storage: PluginStorage, collection: string, key: string): Promise<void> {
+  const head = await storage.get(collection, key);
+  for (let i = 0; i < (isParted(head) ? head.parts : 0); i++) await storage.delete(collection, `${key}.part${i}`);
+  await storage.delete(collection, key);
+}
 
 /** What a version list entry carries; the frames are read one version at a time. */
 export interface VersionSummary {
@@ -53,20 +94,26 @@ export class CanvasStore {
   ) {}
 
   async read(projectId: string): Promise<CanvasDoc> {
-    return readCanvas(projectId, await this.storage.get(DOCS, projectId));
+    return readCanvas(projectId, await readLarge(this.storage, DOCS, projectId));
   }
 
-  async versions(projectId: string): Promise<CanvasVersion[]> {
-    const value = await this.storage.get(HISTORY, projectId);
-    return Array.isArray(value) ? (value as CanvasVersion[]) : [];
-  }
-
+  /**
+   * The version list. History written before versions were kept one per
+   * value is a list of whole versions; it reads the same.
+   */
   async history(projectId: string): Promise<VersionSummary[]> {
-    return (await this.versions(projectId)).map(({ revision, title, author, at }) => ({ revision, title, author, at }));
+    const value = await this.storage.get(HISTORY, projectId);
+    return Array.isArray(value) ? (value as VersionSummary[]).map(({ revision, title, author, at }) => ({ revision, title, author, at })) : [];
   }
 
   async version(projectId: string, revision: number): Promise<CanvasVersion | null> {
-    return (await this.versions(projectId)).find((version) => version.revision === revision) ?? null;
+    const value = await this.storage.get(HISTORY, projectId);
+    if (!Array.isArray(value)) return null;
+    const entry = (value as (VersionSummary & Partial<CanvasVersion>)[]).find((candidate) => candidate.revision === revision);
+    if (!entry) return null;
+    if (entry.frames) return entry as CanvasVersion;
+    const kept = (await readLarge(this.storage, VERSIONS, versionKey(projectId, revision))) as Pick<CanvasVersion, "rooms" | "frames"> | null;
+    return kept ? { ...entry, rooms: kept.rooms, frames: kept.frames } : null;
   }
 
   async links(projectId: string): Promise<CanvasLinks> {
@@ -117,7 +164,7 @@ export class CanvasStore {
           ? { ...earlier, summary: `${earlier.summary}; ${summary}`.slice(0, 500), ops: combined }
           : { id: `change_${doc.revision}_${Date.now().toString(36)}`, summary, ops, baseRevision: doc.revision, createdAt: this.now(), author };
         const next = { ...doc, pending, updatedAt: this.now() };
-        await this.storage.put(DOCS, projectId, next);
+        await writeLarge(this.storage, DOCS, projectId, next);
         this.changed(projectId);
         return { canvas: next, state: "pending", summary };
       }
@@ -142,7 +189,7 @@ export class CanvasStore {
       if (!pending) throw new CanvasError("There is no agent change waiting for review.");
       if (decision === "dismiss") {
         const next = { ...doc, pending: null, updatedAt: this.now() };
-        await this.storage.put(DOCS, projectId, next);
+        await writeLarge(this.storage, DOCS, projectId, next);
         this.changed(projectId);
         return next;
       }
@@ -153,7 +200,7 @@ export class CanvasStore {
           throw new CanvasError(`The proposal no longer applies: ${err instanceof Error ? err.message : String(err)} Dismiss it and ask the agent again.`);
         }
         const next = { ...doc, pending: { ...pending, baseRevision: doc.revision }, updatedAt: this.now() };
-        await this.storage.put(DOCS, projectId, next);
+        await writeLarge(this.storage, DOCS, projectId, next);
         this.changed(projectId);
         return next;
       }
@@ -167,14 +214,28 @@ export class CanvasStore {
   private async commit(before: CanvasDoc, after: CanvasDoc, title: string, author: Author): Promise<CanvasDoc> {
     const at = this.now();
     const next: CanvasDoc = { ...after, revision: before.revision + 1, updatedAt: at };
-    const history = await this.versions(before.projectId);
+    const projectId = before.projectId;
+    const stored = await this.storage.get(HISTORY, projectId);
+    const listed = Array.isArray(stored) ? (stored as (VersionSummary & Partial<CanvasVersion>)[]) : [];
+    // History from before versions were kept one per value moves to them now.
+    for (const old of listed) if (old.frames) await this.keepVersion(projectId, old as CanvasVersion);
+    const history: VersionSummary[] = listed.map(({ revision, title: name, author: by, at: when }) => ({ revision, title: name, author: by, at: when }));
     // The first edit also keeps where the canvas started, so it can be undone.
-    if (!history.length) history.push(versionOf(before, before.revision === 0 ? "Empty canvas" : "Before history was kept", "user", at));
-    history.push(versionOf(next, title, author, at));
-    await this.storage.put(HISTORY, before.projectId, history.slice(-HISTORY_LIMIT));
-    await this.storage.put(DOCS, before.projectId, next);
-    this.changed(before.projectId);
+    if (!history.length) history.push(await this.keepVersion(projectId, versionOf(before, before.revision === 0 ? "Empty canvas" : "Before history was kept", "user", at)));
+    history.push(await this.keepVersion(projectId, versionOf(next, title, author, at)));
+    const kept = history.slice(-HISTORY_LIMIT);
+    for (const dropped of history.slice(0, history.length - kept.length)) await deleteLarge(this.storage, VERSIONS, versionKey(projectId, dropped.revision));
+    await this.storage.put(HISTORY, projectId, kept);
+    await writeLarge(this.storage, DOCS, projectId, next);
+    this.changed(projectId);
     return next;
+  }
+
+  /** Keep one version's rooms and frames as their own value; returns its list entry. */
+  private async keepVersion(projectId: string, version: CanvasVersion): Promise<VersionSummary> {
+    const { revision, title, author, at, rooms, frames } = version;
+    await writeLarge(this.storage, VERSIONS, versionKey(projectId, revision), { rooms, frames });
+    return { revision, title, author, at };
   }
 
   private serial<T>(projectId: string, work: () => Promise<T>): Promise<T> {
@@ -187,6 +248,10 @@ export class CanvasStore {
     });
     return run;
   }
+}
+
+function versionKey(projectId: string, revision: number): string {
+  return `${projectId}.${revision}`;
 }
 
 export type { CanvasOp };
