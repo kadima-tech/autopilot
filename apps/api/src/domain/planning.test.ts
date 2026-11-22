@@ -26,9 +26,9 @@ const action=(requestKey:string,input:unknown)=>({tool:'action',input:{requestKe
 
 test('PM focus, isolation, action policy, lifecycle and stale proposals',async t=>{
  const f=await fixture();t.after(f.close);
- await t.test('leases have isolated scratch paths, no PR capability and current project context',async()=>{
+ await t.test('leases have a per-conversation scratch path, no PR capability and current project context',async()=>{
   assert.equal(f.lease.purpose,'planning');assert.equal(f.lease.workspace.branch,'');assert.equal(f.lease.tools?.openChangeUrl,null);
-  assert.ok(f.lease.workspace.path.endsWith(f.lease.runId));assert.match(f.lease.task.objective,/First task/);assert.doesNotMatch(f.lease.task.objective,/Other project/);
+  assert.ok(f.lease.workspace.path.endsWith(`${f.conversation.id}/session`),'a harness resumes its session from the same directory');assert.equal(f.lease.resumeSessionId,null,'the first turn starts a fresh session');assert.match(f.lease.task.objective,/First task/);assert.doesNotMatch(f.lease.task.objective,/Other project/);
  });
  await t.test('structured task focus is persisted and replayable',async()=>{
   await f.service.tool(f.token,focus({panel:'task',taskId:'task1',reason:'Review the scope'}));
@@ -92,9 +92,9 @@ test('PM focus, isolation, action policy, lifecycle and stale proposals',async t
   await assert.rejects(f.service.handle('rt',{type:'planning.event',runId:f.lease.runId,leaseId:f.lease.leaseId,epoch:f.lease.epoch,event:{type:'agent.message',payload:{text:'Late'}}}),/Stale/);
   assert.equal((await f.service.detail(f.conversation.id)).turn?.status,'completed');
  });
- await t.test('cancel revokes current turn and follow-up gets distinct scratch and token',async()=>{
+ await t.test('cancel revokes current turn and follow-up gets a distinct token in the same conversation scratch',async()=>{
   await f.service.message(f.conversation.id,{text:'Follow up',requestId:'follow'});const next=(await f.service.lease('rt',['codex']))!;
-  assert.notEqual(next.workspace.path,f.lease.workspace.path);assert.notEqual(next.tools?.token,f.token);
+  assert.equal(next.workspace.path,f.lease.workspace.path,'one directory per conversation, so the session can resume');assert.notEqual(next.tools?.token,f.token);
   await f.service.cancel(f.conversation.id);assert.equal((await f.service.detail(f.conversation.id)).turn?.status,'cancelled');
   await assert.rejects(f.service.tool(next.tools!.token,focus({panel:'plan',reason:'Late'})),/token/);
  });
@@ -474,9 +474,11 @@ test('PM turns keep the full agent stream while the PM transcript reads one answ
  await f.service.handle('rt',{type:'planning.complete',runId:f.lease.runId,leaseId:f.lease.leaseId,epoch:f.lease.epoch,status:'completed',summary:'Summary'});
  assert.equal((await f.db.one<any>(`select count(*)::int as n from events where chat_id=$1 and type='agent.message'`,[f.conversation.id]))?.n,2,'the summary is not added when the turn already answered');
  await f.service.message(f.conversation.id,{text:'Next',requestId:'next'});
- const objective=(await f.service.lease('rt',['codex']))!.task.objective;
- assert.ok(objective.includes('Draft, finished'));
- assert.ok(!/Draft(?!, finished)/.test(objective),'the prompt transcript carries only the latest answer of a turn');
+ const next=(await f.service.lease('rt',['codex']))!;
+ assert.equal(next.resumeSessionId,'s1','the next turn resumes the reported session');
+ const conversation=JSON.stringify(((await f.service.tool(next.tools!.token,{tool:'context',input:{turn:'full'}})).result as any).conversation);
+ assert.ok(conversation.includes('Draft, finished'));
+ assert.ok(!/Draft(?!, finished)/.test(conversation),'the prompt transcript carries only the latest answer of a turn');
 });
 
 
@@ -646,4 +648,69 @@ test('the PM splits an open discovery into the packages it names, and a block is
   /missing access/i,
   'a block is answered by supplying access, not by a decision',
  );
+});
+
+/** End the fixture's current turn the way a worker does: report its harness session, then complete. */
+async function finishTurn(f:Awaited<ReturnType<typeof fixture>>,lease:any,sessionId:string,resumed=false){
+ await f.service.handle('rt',{type:'planning.event',runId:lease.runId,leaseId:lease.leaseId,epoch:lease.epoch,event:{type:'session.started',payload:{sessionId,resumable:true,resumed}}});
+ await f.service.handle('rt',{type:'planning.event',runId:lease.runId,leaseId:lease.leaseId,epoch:lease.epoch,event:{type:'agent.message',payload:{text:`Reply from ${lease.runId}`}}});
+ await f.service.handle('rt',{type:'planning.complete',runId:lease.runId,leaseId:lease.leaseId,epoch:lease.epoch,status:'completed',summary:'Done'});
+}
+
+test('the next PM turn resumes the harness session with only what is new',async t=>{
+ const f=await fixture();t.after(f.close);
+ await finishTurn(f,f.lease,'sess-1');
+ await f.service.message(f.conversation.id,{text:'Now split the first task',requestId:'second'});
+ const next=(await f.service.lease('rt',['codex']))!;
+ assert.equal(next.resumeSessionId,'sess-1','the session the previous turn reported is resumed');
+ assert.equal(next.workspace.path,f.lease.workspace.path,'the turn runs in the same directory');
+ const objective=next.task.objective;
+ assert.match(objective,/resumes your harness session/);
+ assert.match(objective,/Now split the first task/);
+ assert.doesNotMatch(objective,/Help me plan/,'the session already holds the earlier message');
+ assert.doesNotMatch(objective,new RegExp(`Reply from ${f.lease.runId}`),'nor the previous reply');
+ assert.doesNotMatch(objective,/"needsDecision"/,'the brief is not re-sent');
+ const state=(await f.db.one<any>(`select data from chat_turns where id=$1`,[next.runId]))!.data.session;
+ assert.equal(state.mode,'resumed');assert.equal(state.turn,2);assert.equal(state.resumedFrom,f.lease.runId);
+ // A fresh session can recover the full brief through the context tool.
+ const full=(await f.service.tool(next.tools!.token,{tool:'context',input:{turn:'full'}})).result as any;
+ assert.ok(full.brief.needsDecision,'the brief is returned');
+ assert.deepEqual(full.conversation.filter((m:any)=>m.type==='user.message').map((m:any)=>m.text),['Help me plan','Now split the first task']);
+});
+
+test('a PM session is compacted into a fresh one from the brief after enough turns',async t=>{
+ const f=await fixture();t.after(f.close);
+ let lease:any=f.lease;
+ const { PM_SESSION_MAX_TURNS } = await import('./planning-session');
+ for(let turn=1;turn<PM_SESSION_MAX_TURNS;turn++){
+  await finishTurn(f,lease,'sess-long',turn>1);
+  await f.service.message(f.conversation.id,{text:`Message ${turn+1}`,requestId:`m${turn+1}`});
+  lease=(await f.service.lease('rt',['codex']))!;
+  assert.equal(lease.resumeSessionId,'sess-long',`turn ${turn+1} resumes`);
+ }
+ await finishTurn(f,lease,'sess-long',true);
+ await f.service.message(f.conversation.id,{text:'One more',requestId:'compact'});
+ const fresh=(await f.service.lease('rt',['codex']))!;
+ assert.equal(fresh.resumeSessionId,null,'the session is restarted');
+ assert.match(fresh.task.objective,/"needsDecision"/,'the fresh session starts from the brief');
+ assert.match(fresh.task.objective,/Help me plan/,'with the recent conversation');
+ const state=(await f.db.one<any>(`select data from chat_turns where id=$1`,[fresh.runId]))!.data.session;
+ assert.equal(state.mode,'fresh');assert.match(state.reason,/compacted after/);
+});
+
+test('a session is not resumed on another harness, and a failed resume restarts the count',async t=>{
+ const f=await fixture();t.after(f.close);
+ await finishTurn(f,f.lease,'sess-1');
+ await f.db.rows(`update chat_turns set runtime_id='elsewhere' where id=$1`,[f.lease.runId]);
+ await f.service.message(f.conversation.id,{text:'Second',requestId:'second'});
+ const moved=(await f.service.lease('rt',['codex']))!;
+ assert.equal(moved.resumeSessionId,null,'a session on another computer cannot be resumed');
+ await finishTurn(f,moved,'sess-2');
+ await f.service.message(f.conversation.id,{text:'Third',requestId:'third'});
+ const resumed=(await f.service.lease('rt',['codex']))!;
+ assert.equal(resumed.resumeSessionId,'sess-2');
+ // The harness could not find the session and started a new one.
+ await f.service.handle('rt',{type:'planning.event',runId:resumed.runId,leaseId:resumed.leaseId,epoch:resumed.epoch,event:{type:'session.started',payload:{sessionId:'sess-3',resumable:true,resumed:false}}});
+ const state=(await f.db.one<any>(`select data from chat_turns where id=$1`,[resumed.runId]))!.data.session;
+ assert.equal(state.mode,'fresh');assert.equal(state.turn,1);assert.equal(state.harnessSessionId,'sess-3');
 });

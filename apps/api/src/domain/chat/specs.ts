@@ -264,7 +264,7 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
     widgets: ["planning.action", "planning.refinement", "planning.breakout", "planning.focus", "config.request", "pm.report", "run.progress", "tool.call", "error"],
     composer: planningComposer,
     workspace: "scratch",
-    session: "transcript-replay",
+    session: "harness-resume",
     activity: "intent-only",
   },
   breakout: {
@@ -282,7 +282,7 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
       ),
     },
     workspace: "scratch",
-    session: "transcript-replay",
+    session: "harness-resume",
     activity: "intent-only",
   },
   design: {
