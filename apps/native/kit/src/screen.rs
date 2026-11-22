@@ -408,6 +408,17 @@ pub fn section_head(label: impl Into<SharedString>, hint: Option<&str>) -> Div {
         })
 }
 
+/// A list's search field beside its status switch, as the Notes and
+/// Breakouts tabs show them under their heading.
+pub fn filter_row(search: impl IntoElement, filter: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(div().flex_1().min_w_0().child(search))
+        .child(div().flex_none().child(filter))
+}
+
 /// A short list header inside the list column ("Conversations").
 pub fn list_note(text_: impl Into<SharedString>) -> AnyElement {
     div()

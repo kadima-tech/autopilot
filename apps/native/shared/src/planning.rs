@@ -151,21 +151,27 @@ impl BreakoutState {
     }
 }
 
-/// Which breakouts the Breakouts tab lists, by where they stand.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// Which breakouts the Breakouts tab lists, by where they stand. Open work
+/// shows first, as the Notes tab starts on open notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BreakoutFilter {
-    #[default]
     All,
     Only(BreakoutState),
 }
 
+impl Default for BreakoutFilter {
+    fn default() -> Self {
+        Self::Only(BreakoutState::Open)
+    }
+}
+
 impl BreakoutFilter {
-    /// The chips, in order.
+    /// The switch's choices, in order.
     pub const CHIPS: [BreakoutFilter; 4] = [
-        Self::All,
         Self::Only(BreakoutState::Open),
         Self::Only(BreakoutState::Closed),
         Self::Only(BreakoutState::Returned),
+        Self::All,
     ];
 
     pub fn label(self) -> &'static str {
@@ -174,15 +180,6 @@ impl BreakoutFilter {
             Self::Only(BreakoutState::Open) => "Open",
             Self::Only(BreakoutState::Closed) => "Closed",
             Self::Only(BreakoutState::Returned) => "Returned",
-        }
-    }
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::Only(BreakoutState::Open) => "open",
-            Self::Only(BreakoutState::Closed) => "closed",
-            Self::Only(BreakoutState::Returned) => "returned",
         }
     }
 
@@ -1394,8 +1391,9 @@ mod tests {
         );
         assert_eq!(
             BreakoutFilter::CHIPS.map(BreakoutFilter::label),
-            ["All", "Open", "Closed", "Returned"]
+            ["Open", "Closed", "Returned", "All"]
         );
+        assert_eq!(BreakoutFilter::default(), BreakoutFilter::Only(BreakoutState::Open));
     }
 
     fn widget(kind: WidgetKind, data: Value) -> ChatEntry {

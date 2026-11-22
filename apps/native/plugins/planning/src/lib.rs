@@ -179,7 +179,7 @@ impl PlanningScreen {
             .detach();
         }
         let breakout_search =
-            cx.new(|cx| TextInput::new("Search conversations and breakouts…", cx));
+            cx.new(|cx| TextInput::new("Search breakouts…", cx));
         cx.observe(&breakout_search, |_, _, cx| cx.notify()).detach();
         let note_title = cx.new(|cx| TextInput::new("Title", cx));
         let note_body = cx.new(|cx| TextInput::new("Write the note…", cx).multiline(30));
@@ -249,7 +249,7 @@ impl PlanningScreen {
             breakout_problem,
             breakout_dialog: false,
             breakout_search,
-            breakout_filter: BreakoutFilter::All,
+            breakout_filter: BreakoutFilter::default(),
             board,
             refined_note: 0,
         }
