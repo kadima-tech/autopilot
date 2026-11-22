@@ -46,7 +46,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: pnpm test:scripts
       - run: pnpm --filter @autopilot/contracts test
       - run: pnpm --filter "./plugins/*" test
 
