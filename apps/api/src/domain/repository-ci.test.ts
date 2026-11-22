@@ -7,8 +7,16 @@ import { CiError, setForges, type CiRun, type CiSource, type RepoProvider } from
 
 /** A forge that reports CI and nothing else; the service reads it only through the registry. */
 function forge(id: string, label: string, ci: CiSource, matches: string): RepoProvider {
-  return { id, label, ciLabel: `${label} CI`, ci, matchesRemote: (host: string) => host.includes(matches) } as unknown as RepoProvider;
+  const getChangeRequest = async (_repo: unknown, number: number) => {
+    changeReads += 1;
+    return { number, headSha: changeHeadAnswer };
+  };
+  return { id, label, ciLabel: `${label} CI`, ci, getChangeRequest, matchesRemote: (host: string) => host.includes(matches) } as unknown as RepoProvider;
 }
+
+/** How often the fake forge was asked for a change request, and the head it answers. */
+let changeReads = 0;
+let changeHeadAnswer: string | null = null;
 
 const run = (id: string, sha: string, status: "passed" | "failed" | "running", conclusion: string | null = null) => ({
   id,
@@ -56,6 +64,8 @@ async function fixture(t: { after(fn: () => void): void }, remote: string | null
   reads = 0;
   commitReads = [];
   commitAnswer = () => [];
+  changeReads = 0;
+  changeHeadAnswer = null;
   const db = await openMemoryDb();
   t.after(() => {
     setForges([]);
@@ -209,4 +219,32 @@ test("a finished run's detail is held; a running one is read again once the live
   now += LIVE_MS;
   await ci.run("ws1", "live");
   assert.equal(reads, 3);
+});
+
+test("a change request whose head was never stored is asked of the forge, and that head is held for a while", async (t) => {
+  let now = 1_000_000;
+  const ci = await fixture(t, "https://alpha.example/acme/app.git", new CiStore(() => now));
+  changeHeadAnswer = "feed123";
+  commitAnswer = (sha) => (sha === "feed123" ? [run("610", "feed123", "passed")] : []);
+  const view = await ci.view("ws1");
+  assert.deepEqual(view.commits, ["feed123"]);
+  assert.ok(view.runs.some((r) => r.id === "610"));
+  await ci.view("ws1");
+  assert.equal(changeReads, 1, "the head is reused within the live window");
+  now += LIVE_MS;
+  await ci.view("ws1");
+  assert.equal(changeReads, 2, "a push may have moved it, so it is asked again");
+});
+
+test("a stored change head is used as is, and a forge that cannot answer leaves the branch's history", async (t) => {
+  const ci = await fixture(t, "https://alpha.example/acme/app.git");
+  await ci["db"].rows(`update workstreams set pr_status = $1::jsonb where id = 'ws1'`, [storedChange("c0ffee1")]);
+  await ci.view("ws1");
+  assert.equal(changeReads, 0);
+  await ci["db"].rows(`update workstreams set pr_status = null where id = 'ws1'`);
+  changeHeadAnswer = null;
+  const view = await ci.view("ws1");
+  assert.equal(view.state, "ok");
+  assert.deepEqual(view.commits, []);
+  assert.deepEqual(view.runs.map((r) => r.id), ["582", "581", "580"]);
 });

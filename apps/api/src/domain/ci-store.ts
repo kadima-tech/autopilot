@@ -62,8 +62,22 @@ const key = (place: CiPlace, id: string) => `${place.provider}\u0000${place.targ
 export class CiStore {
   private readonly commits = new Held<CiRun[]>();
   private readonly details = new Held<CiRunDetail>();
+  private readonly heads = new Held<string>();
 
   constructor(private readonly now: () => number = Date.now) {}
+
+  /**
+   * The head commit of change request `number`: held for `LIVE_MS` (a push
+   * moves it), else read through `fetch`. An unknown head ("") is not held.
+   */
+  async changeHead(place: CiPlace, number: number, fetch: () => Promise<string>): Promise<string> {
+    const id = key(place, `change:${number}`);
+    const held = this.heads.get(id, this.now());
+    if (held) return held;
+    const head = await fetch();
+    if (head) this.heads.put(id, head, false, this.now());
+    return head;
+  }
 
   /**
    * Every run of `sha`: held, or read through `fetch` and held. A commit with
@@ -104,5 +118,6 @@ export class CiStore {
   clear(): void {
     this.commits.clear();
     this.details.clear();
+    this.heads.clear();
   }
 }

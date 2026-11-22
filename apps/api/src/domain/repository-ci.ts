@@ -91,12 +91,17 @@ const UNCONFIGURED = "CI is not configured for this repository. Choose a provide
 
 /**
  * The commits a workstream's CI is about: the head it pushed and the head of
- * its change request as last synced. Either may be unknown.
+ * its change request (as last synced, unless `changeHead` gives it). Either
+ * may be unknown.
  */
-export function workstreamCommits(ws: Row): string[] {
+export function workstreamCommits(ws: Row, changeHead = storedChangeHead(ws)): string[] {
   const pushed = typeof ws.head_sha === "string" ? ws.head_sha.trim() : "";
-  const change = parseStoredChange(ws.pr_status)?.headSha?.trim() ?? "";
-  return [...new Set([change, pushed].filter(Boolean))];
+  return [...new Set([changeHead.trim(), pushed].filter(Boolean))];
+}
+
+/** The head of the workstream's change request as the sync last stored it, or "". */
+function storedChangeHead(ws: Row): string {
+  return parseStoredChange(ws.pr_status)?.headSha?.trim() ?? "";
 }
 
 /** A provider's refusal as the state a client names. */
@@ -154,6 +159,27 @@ export class RepositoryCi {
   }
 
   /**
+   * The head of the workstream's change request: as stored, else asked of the
+   * forge, so a change request the sync has not recorded a head for is still
+   * looked up by commit. A forge that cannot answer leaves it unknown.
+   */
+  private async changeHead(ws: Row, repo: Row, change: number | null): Promise<string> {
+    const stored = storedChangeHead(ws);
+    if (stored || change == null || !repo.remote_url) return stored;
+    const slug = parseRepoSlug(String(repo.remote_url));
+    if (!slug) return "";
+    const remoteUrl = String(repo.remote_url);
+    try {
+      const forge = await providerForRemote(remoteUrl, repo.provider ?? null);
+      return await this.store.changeHead({ provider: forge.id, target: slug }, change, async () =>
+        ((await forge.getChangeRequest({ slug, remoteUrl }, change)).headSha ?? "").trim(),
+      );
+    } catch {
+      return "";
+    }
+  }
+
+  /**
    * Read through the repository's CI source. `read` gets the provider and
    * target; the answer is `ok` with what it returned, or the state that says
    * why there is none.
@@ -191,7 +217,7 @@ export class RepositoryCi {
     const { ws, repo } = await this.workstream(workstreamId);
     const branch = String(ws.branch ?? "");
     const change = ws.pr_number == null ? null : Number(ws.pr_number);
-    const commits = workstreamCommits(ws);
+    const commits = workstreamCommits(ws, await this.changeHead(ws, repo, change));
     const { result, ...read } = await this.read(repo, async ({ provider, target }) => {
       // A workstream with no branch yet has no history of its own; asking a provider for "" would answer every branch's.
       if (!branch && commits.length === 0) return [];
