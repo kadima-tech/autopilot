@@ -22,6 +22,7 @@ import {
 } from "./environments";
 export * from "./routing";
 export * from "./tool-approval";
+export * from "./github-access";
 export * from "./access-grants";
 import { VisualEvidence } from "./visual-evidence";
 import { DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";

@@ -96,7 +96,7 @@ impl ChatWidget for Approval {
             )),
             None => card,
         };
-        let card = if data.is_tool_approval() {
+        let card = if data.offers_auto_approve() {
             card.action(Self::button(
                 ctx,
                 &approval,

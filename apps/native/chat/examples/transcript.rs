@@ -11,7 +11,8 @@
 //!
 //! `--state` is one of working, started, queued, waiting, access, completed,
 //! failed, interrupted, recovering, resumed, unavailable, restoring, empty,
-//! loading, error. `access` pins an environment write approval.
+//! loading, error. `access` pins an environment write approval; `github` an
+//! approval-gated GitHub operation.
 
 use autopilot_chat::ChatView;
 use autopilot_chat::{
@@ -293,6 +294,34 @@ fn write_approval() -> ChatEntry {
     }
 }
 
+/// An approval-gated GitHub operation: one call, no "Always allow" and no
+/// "Auto-approve all", with the line that says auto-approve does not apply.
+fn github_approval() -> ChatEntry {
+    ChatEntry {
+        key: "apv_github".into(),
+        turn_id: Some(TURN.into()),
+        created_at: ago(5),
+        role: ChatRole::System,
+        kind: ChatEntryKind::Widget,
+        widget: Some(ChatWidgetData {
+            kind: WidgetKind::Approval,
+            data: json!({
+                "approvalId": "apv_github",
+                "action": "tool",
+                "title": "Run `git push --force origin main`",
+                "detail": "Rewrite main after the rebase\n\ngit push --force origin main\n\nThis GitHub operation always asks (A force push rewrites published history, which cannot be undone from the run.) Approve allows this one call; Always allow and auto-approve do not apply.",
+                "scope": {
+                    "tool": "Bash",
+                    "rule": null,
+                    "alwaysAsk": true,
+                    "operation": "git push --force"
+                }
+            }),
+        }),
+        ..Default::default()
+    }
+}
+
 fn model(state: &str) -> ChatViewModel {
     if matches!(state, "empty" | "loading" | "error") {
         return ChatViewModel {
@@ -303,7 +332,7 @@ fn model(state: &str) -> ChatViewModel {
     }
     let (status, newest) = match state {
         "queued" => ("queued", 12),
-        "waiting" | "access" => ("pending_approval", 12),
+        "waiting" | "access" | "github" => ("pending_approval", 12),
         "completed" => ("completed", 0),
         "failed" => ("failed", 0),
         "interrupted" => ("cancelled", 0),
@@ -374,6 +403,8 @@ fn model(state: &str) -> ChatViewModel {
     };
     let (pinned, open_decisions) = if state == "access" {
         (vec![write_approval()], ["apv_write".to_owned()].into_iter().collect())
+    } else if state == "github" {
+        (vec![github_approval()], ["apv_github".to_owned()].into_iter().collect())
     } else {
         Default::default()
     };
