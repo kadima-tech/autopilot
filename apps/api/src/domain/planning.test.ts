@@ -260,7 +260,7 @@ test('tool progress retains meaningful intent without shell labels or command ar
  assert.doesNotMatch(JSON.stringify(progress),/secret|bash/);
 });
 
-test('a planning lease carries the complete snapshot without harness line truncation',async t=>{
+test('a planning lease carries the brief and full plan without harness line truncation',async t=>{
  const f=await fixture();t.after(f.close);
  const planRun='p'.repeat(28000),planTail='END-OF-PLAN';
  await f.service.tool(f.token,{tool:'plan',input:{body:`## Plan\n${planRun}\n${planTail}`,expectedRevision:0,summary:'Long plan'}});
@@ -278,7 +278,8 @@ test('a planning lease carries the complete snapshot without harness line trunca
  assert.ok(flat.includes(messageRun),'the latest message keeps its 30,000-character bound');
  assert.ok(flat.includes(messageTail));
  assert.ok(flat.includes('a'.repeat(4000))&&!flat.includes('a'.repeat(4001)),'older messages keep their 4,000-character bound');
- for(const field of ['plan','recentPlanning','project','settings','taskCount','tasks','workstreams','observedAt'])assert.match(objective,new RegExp(`"${field}"`),`snapshot keeps ${field}`);
+ for(const field of ['plan','project','settings','needsDecision','board','notes','harnesses','observedAt'])assert.match(objective,new RegExp(`"${field}"`),`the brief keeps ${field}`);
+ assert.match(flat,/Read the complete live project with `autopilot planning context`/,'the turn is told where the full project lives');
 });
 
 
