@@ -55,6 +55,7 @@
 pub mod access_inventory;
 pub mod actions;
 pub mod api;
+pub mod app_update;
 pub mod attachments;
 pub mod attention;
 pub mod branch;

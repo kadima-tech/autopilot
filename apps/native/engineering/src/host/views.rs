@@ -3,7 +3,7 @@
 
 use super::{missing, AppWindow, ImportProjects, OpenView, ShowView, KEY_CONTEXT};
 use crate::capture::ToggleCapture;
-use crate::{bug_report, capture, palette};
+use crate::{bug_report, capture, palette, updates};
 use autopilot_plugin::{Host, HostRequest, Intent, Plugin, Registry, View, ViewContext};
 use autopilot_shared::layout::{LayoutView, WorkspaceConfig};
 use autopilot_shared::present::ProjectScope;
@@ -48,6 +48,7 @@ fn rebind_keys(config: &WorkspaceConfig, plugins: &[KeyBinding], cx: &mut App) {
     cx.bind_keys(super::switcher::bindings());
     cx.bind_keys(capture::bindings());
     cx.bind_keys(bug_report::bindings());
+    cx.bind_keys(updates::bindings());
     cx.bind_keys([
         KeyBinding::new("1", ShowActivity, Some(&list)),
         KeyBinding::new("2", ShowChanges, Some(&list)),
@@ -74,6 +75,8 @@ fn menus(config: &WorkspaceConfig) -> Vec<Menu> {
         Menu {
             name: "Autopilot".into(),
             items: vec![
+                MenuItem::action(autopilot_shared::app_update::MENU_ITEM, updates::CheckForUpdates),
+                MenuItem::separator(),
                 MenuItem::action("Settings…", OpenPreferences),
                 MenuItem::separator(),
                 MenuItem::action("Quit Autopilot", Quit),

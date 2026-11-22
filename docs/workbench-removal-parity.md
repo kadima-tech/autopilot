@@ -44,7 +44,7 @@ client store. Deep links used `?screen=&project=&workstream=`.
 | Plan tab: step list and "N of M steps complete" | Progress is still folded into Activity; no dedicated Plan tab | Gap: accepted loss, port proposed as a follow-up |
 | Terminal tab: shell in the workstream checkout, multiple terminals | None | Gap: accepted loss; use an external terminal and `git -C .data/repos/<repo>.git worktree list`. Port proposed as a follow-up |
 | Details tab: worktree path, run metadata, configuration | Branch, tests, diffstat and PR are in the native header; full details are not | Gap: accepted loss, port proposed as a follow-up |
-| Update chip and auto-update panel (`/api/updates`) | None | Gap: accepted loss; update the checkout and restart the native app. Port proposed as a follow-up |
+| Update chip and auto-update panel (`/api/updates`) | None for the stack; the app bundle updates itself (`updates.rs`, `docs/native-dev-builds.md`) | Gap for the stack updater: accepted loss; update the checkout and restart. The native app updates its own bundle from dev builds |
 | Project filter menu: organisations, active only, search | Native tabs are explicit open membership; palette/project switcher searches | Gap: accepted loss; native's explicit tabs are the replacement |
 | Harness detail panel: install, login command, settings, detailed usage | Settings › Accounts shows accounts and sign-in; the Harness & usage popover shows status, usage and login commands; the full panel is not ported | Gap: accepted loss, port proposed as a follow-up |
 | OpenShell install from the harness panel | None; install it on the runtime host | Gap: accepted loss, included in the harness-panel follow-up |

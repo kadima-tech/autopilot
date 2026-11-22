@@ -1138,15 +1138,21 @@ transcribes each clip with the default engine). The last two read the
 models from `AUTOPILOT_VOICE_TEST_DOWNLOAD` when it is set, else from the
 app's own folder.
 
-## Packaging (planned; not built yet)
+## Packaging and updates
 
-The native app would ship as its own bundle. The
-development bundle `scripts/native.mjs` builds (Info.plist, icon, ad-hoc
-signature) is the starting point; a release also needs a real version and a
-Developer ID signature with the hardened runtime, and notarisation.
-Release builds should switch GPUI from `runtime_shaders` to precompiled
-Metal shaders (that needs Xcode's Metal toolchain on the build machine), so
-the first window does not pay for shader compilation. It needs no
-entitlements: it only makes outbound HTTPS to the control plane and reads
-its own window for `capture`. A bundled app also needs a way to find or
-start a stack, which `scripts/native.mjs` does for development today.
+Every main commit is built on the Mac Studio runner and published as a
+`dev-<build>` prerelease. The app checks for newer builds, installs them and
+relaunches ("Check for Updates…" in the Autopilot menu). How it works, the
+first-launch step and the runner setup are in
+[`docs/native-dev-builds.md`](../native-dev-builds.md). `scripts/native-bundle.mjs`
+builds the bundle (Info.plist with version, build number and commit, icon,
+ad-hoc signature) for both `pnpm native` and `scripts/native-release.mjs`.
+
+Still to do for a stable release: a Developer ID signature with the hardened
+runtime, and notarisation. Release builds should also switch GPUI from
+`runtime_shaders` to precompiled Metal shaders (that needs Xcode's Metal
+toolchain on the build machine), so the first window does not pay for shader
+compilation. The app needs no entitlements: it only makes outbound HTTPS to
+the control plane and reads its own window for `capture`. A downloaded
+bundle connects to `http://127.0.0.1:3001` unless `AUTOPILOT_API_URL` or
+`--api` says otherwise; it does not start a stack itself.

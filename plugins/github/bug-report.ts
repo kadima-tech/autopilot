@@ -6,6 +6,7 @@ import {
   type BugReportResult,
 } from "@autopilot/contracts";
 import {
+  AUTOPILOT_REPOSITORY,
   createGithubClient,
   githubWebBase,
   isGithubAuthError,
@@ -15,7 +16,7 @@ import {
   type GithubFetchLike,
 } from "./github";
 
-export const BUG_REPORT_REPOSITORY = "kadima-tech/autopilot";
+export const BUG_REPORT_REPOSITORY = AUTOPILOT_REPOSITORY;
 export const BUG_REPORT_ASSET_BRANCH = "bug-report-assets";
 export const BUG_REPORT_LABEL = "bug";
 export const BUG_REPORT_MARKER = "<!-- autopilot:bug-report v1 -->";

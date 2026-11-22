@@ -228,6 +228,9 @@ function labelList(value: unknown): string[] {
 }
 
 /** `acme/web`, or `owner` + `repo` separately. */
+/** Autopilot's own repository: where bug reports are filed and the app's builds are published. */
+export const AUTOPILOT_REPOSITORY = "kadima-tech/autopilot";
+
 export function parseGithubRepository(value: unknown): { owner: string; repo: string } {
   const raw = asRecord(typeof value === "string" ? parseJson(value) : value);
   const repository = text(raw.repository);

@@ -35,7 +35,7 @@ impl AppWindow {
             url: route.native_url(),
             version: None,
             environment: Environment::detect(
-                env!("CARGO_PKG_VERSION"),
+                &crate::updates::current().report_version(env!("CARGO_PKG_VERSION")),
                 (f32::from(size.width), f32::from(size.height)),
                 window.scale_factor(),
             ),
