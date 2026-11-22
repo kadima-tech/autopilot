@@ -340,23 +340,44 @@ pub enum Representation {
     Wireframe,
 }
 
+/// The view's two tabs: the design agent's conversation, and the canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CanvasTab {
+    Agent,
+    /// Anything else a window saved (older inspector tabs) opens the canvas.
+    #[default]
+    #[serde(other)]
+    Canvas,
+}
+
+impl CanvasTab {
+    pub const ALL: [CanvasTab; 2] = [Self::Agent, Self::Canvas];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Agent => "Agent",
+            Self::Canvas => "Canvas",
+        }
+    }
+}
+
+/// The inspector's tabs beside the canvas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum InspectorTab {
     #[default]
     Inspect,
     Patterns,
-    Agent,
 }
 
 impl InspectorTab {
-    pub const ALL: [InspectorTab; 3] = [Self::Inspect, Self::Patterns, Self::Agent];
+    pub const ALL: [InspectorTab; 2] = [Self::Inspect, Self::Patterns];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Inspect => "Inspect",
             Self::Patterns => "Patterns",
-            Self::Agent => "Agent",
         }
     }
 }
@@ -549,6 +570,11 @@ pub const DISCOVER_HINT: &str =
 pub const DISCOVER_REQUEST: &str = "Map the app as it is today into the app room: render each screen you can reach, and link the frames in the order a user moves between them.";
 pub const NO_PROJECT: &str = "Choose a project to open its canvas.";
 pub const SELECT_HINT: &str = "Select a frame or add one to start.";
+pub const QUICK_ASK: &str = "Ask the agent";
+pub const QUICK_ASK_HINT: &str =
+    "Ask the design agent for a quick change without leaving the canvas";
+pub const QUICK_TITLE: &str = "Quick adjustment";
+pub const QUICK_BODY: &str = "Tell the design agent what to change; it edits this canvas. The full conversation is in the Agent tab.";
 pub const KEYS_HINT: &str = "Space drag to pan · Scroll to zoom · 0 to fit";
 pub const STALE: &str = "The canvas changed. Refresh the proposal before applying.";
 pub const NO_LINK: &str = "This action has no linked screen.";
@@ -568,6 +594,15 @@ pub fn selected_status(canvas: &Canvas, frame: &Frame) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_tabs_read_leniently() {
+        let read = |text: &str| serde_json::from_str::<CanvasTab>(text).unwrap();
+        assert_eq!(read("\"agent\""), CanvasTab::Agent);
+        assert_eq!(read("\"canvas\""), CanvasTab::Canvas);
+        // A window saved before the tabs moved kept the inspector's tab here.
+        assert_eq!(read("\"inspect\""), CanvasTab::Canvas);
+    }
 
     fn frame(id: &str, room: &str, x: f64, y: f64, next: Option<&str>) -> Frame {
         Frame {

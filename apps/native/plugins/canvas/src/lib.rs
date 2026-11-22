@@ -2,11 +2,13 @@
 //! design agent edit with the same operations. Rooms hold the app as it is
 //! and the directions proposed for new features; frames are screens whose
 //! actions link into flows. The view lays them out on an infinite canvas
-//! (`board`), edits the selection in the inspector (`inspector`), and plays
+//! (`board`), edits the selection in the inspector (`inspector`), talks to
+//! the design agent in its own tab and over the canvas (`agent`), and plays
 //! a room's flow, shows a room full screen and compares versions in
 //! overlays (`overlays`). The rules and payloads are in `model`; the
 //! document lives in the plugin's server half (`plugins/canvas`).
 
+mod agent;
 mod board;
 mod chrome;
 mod inspector;
@@ -17,7 +19,7 @@ mod sheet;
 
 pub use plugin::CanvasPlugin;
 
-use autopilot_chat::{chat_view, ApiChatSource, ChatView, WidgetRegistry};
+use autopilot_chat::{chat_view, ApiChatSource, ChatView, Transcript, WidgetRegistry};
 use autopilot_kit::planning_chat::PlanningBackend;
 use autopilot_kit::screen::{self, Coalesced, ScreenEvent};
 use autopilot_shared::api::{encode as path, ApiClient, ApiResult};
@@ -33,7 +35,8 @@ use gpui::{
     Subscription, Window,
 };
 use model::{
-    Canvas, CanvasPage, InspectorTab, Layer, Representation, VersionPage, KEYS_HINT, STALE, ZOOM,
+    Canvas, CanvasPage, CanvasTab, InspectorTab, Layer, Representation, VersionPage, KEYS_HINT,
+    STALE, ZOOM,
 };
 use serde_json::{json, Value};
 use std::cell::Cell;
@@ -85,10 +88,13 @@ enum Overlay {
     Compare,
 }
 
-/// The design agent's conversation, open in the Agent tab.
+/// The design agent's conversation: the whole of it in the Agent tab, and
+/// just its composer over the canvas for quick adjustments. Both send
+/// through the same source.
 struct AgentChat {
     conversation_id: String,
     chat: Entity<ChatView<ApiChatSource>>,
+    quick: Entity<ChatView<ApiChatSource>>,
 }
 
 /// The inspector's fields; each applies on Enter.
@@ -117,7 +123,10 @@ pub struct CanvasScreen {
     picked: Vec<String>,
     layer: Layer,
     repr: Representation,
-    tab: InspectorTab,
+    tab: CanvasTab,
+    inspector: InspectorTab,
+    /// The agent's composer is open over the canvas.
+    quick: bool,
     hand: bool,
     space: bool,
     viewport: Viewport,
@@ -148,7 +157,8 @@ impl CanvasScreen {
         links: LinkHandler,
         registry: Rc<WidgetRegistry>,
         repr: Representation,
-        tab: InspectorTab,
+        tab: CanvasTab,
+        inspector: InspectorTab,
         cx: &mut Context<Self>,
     ) -> Self {
         let field = |placeholder: &str, cx: &mut Context<Self>| {
@@ -186,6 +196,8 @@ impl CanvasScreen {
             layer: Layer::Heading,
             repr,
             tab,
+            inspector,
+            quick: false,
             hand: false,
             space: false,
             viewport: Viewport::default(),
@@ -220,9 +232,25 @@ impl CanvasScreen {
         self.repr
     }
 
-    /// The inspector tab the window remembers.
-    pub fn tab(&self) -> InspectorTab {
+    /// The tab the window remembers.
+    pub fn tab(&self) -> CanvasTab {
         self.tab
+    }
+
+    /// Open the agent's composer over the canvas as the window left it.
+    pub fn with_quick(mut self, quick: bool) -> Self {
+        self.quick = quick;
+        self
+    }
+
+    /// Whether the agent's composer is open over the canvas.
+    pub fn quick(&self) -> bool {
+        self.quick
+    }
+
+    /// The inspector tab the window remembers.
+    pub fn inspector(&self) -> InspectorTab {
+        self.inspector
     }
 
     fn canvas(&self) -> Option<&Canvas> {
@@ -624,7 +652,7 @@ impl CanvasScreen {
                 (vec![room, model::add_frame(&id)], "Added a room".to_owned())
             }
         };
-        self.tab = InspectorTab::Inspect;
+        self.inspector = InspectorTab::Inspect;
         self.fitted = false;
         self.edit(ops, Some(title), cx);
     }
@@ -705,7 +733,7 @@ impl CanvasScreen {
         if let Some(layer) = layer {
             self.layer = layer;
         }
-        self.tab = InspectorTab::Inspect;
+        self.inspector = InspectorTab::Inspect;
         if let (Some(canvas), Some(frame)) = (self.canvas(), self.selected_frame()) {
             self.status = model::selected_status(canvas, frame);
         }
@@ -735,11 +763,37 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    fn set_tab(&mut self, tab: InspectorTab, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_tab(&mut self, tab: CanvasTab, window: &mut Window, cx: &mut Context<Self>) {
         self.tab = tab;
-        if tab == InspectorTab::Agent {
-            self.ensure_agent(window, cx);
+        if tab == CanvasTab::Agent {
+            self.quick = false;
+            match &self.agent {
+                Some(agent) => agent.chat.read(cx).focus_composer(window, cx),
+                None => self.ensure_agent(cx),
+            }
         }
+        cx.emit(ScreenEvent::Changed);
+        cx.notify();
+    }
+
+    fn set_inspector(&mut self, tab: InspectorTab, cx: &mut Context<Self>) {
+        self.inspector = tab;
+        cx.emit(ScreenEvent::Changed);
+        cx.notify();
+    }
+
+    /// Open or close the agent's composer over the canvas.
+    fn toggle_quick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick = !self.quick;
+        if self.quick {
+            match &self.agent {
+                Some(agent) => agent.quick.read(cx).focus_composer(window, cx),
+                None => self.ensure_agent(cx),
+            }
+        } else {
+            self.focus.focus(window);
+        }
+        cx.emit(ScreenEvent::Changed);
         cx.notify();
     }
 
@@ -790,9 +844,8 @@ impl CanvasScreen {
     /* The design agent ------------------------------------------------------ */
 
     /// Open the canvas's agent conversation, starting it the first time.
-    fn ensure_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(agent) = &self.agent {
-            agent.chat.read(cx).focus_composer(window, cx);
+    fn ensure_agent(&mut self, cx: &mut Context<Self>) {
+        if self.agent.is_some() {
             return;
         }
         let Some(project) = self.project.clone() else {
@@ -851,30 +904,38 @@ impl CanvasScreen {
             Arc::new(PlanningBackend::new(conversation).working("Design agent is working…"));
         let client = self.client.clone();
         let source = cx.new(|cx| ApiChatSource::new(client, backend, cx));
-        let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
+        let chat = chat_view(
+            source.clone(),
+            self.registry.clone(),
+            self.links.clone(),
+            cx,
+        );
+        let quick = chat_view(source, self.registry.clone(), self.links.clone(), cx);
+        quick.update(cx, |quick, cx| quick.set_transcript(Transcript::Hidden, cx));
         if let Some(text) = self.agent_request.take() {
             chat.update(cx, |chat, cx| chat.send_text(text, cx));
         }
         self.agent = Some(AgentChat {
             conversation_id,
             chat,
+            quick,
         });
         cx.notify();
     }
 
     /// The first pass: ask the design agent to map the app as it is into the app room.
     fn discover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_tab(InspectorTab::Agent, window, cx);
-        self.ask_agent(model::DISCOVER_REQUEST.to_owned(), window, cx);
+        self.set_tab(CanvasTab::Agent, window, cx);
+        self.ask_agent(model::DISCOVER_REQUEST.to_owned(), cx);
     }
 
     /// Send a request to the design agent, opening its conversation first when needed.
-    fn ask_agent(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_agent(&mut self, text: String, cx: &mut Context<Self>) {
         match &self.agent {
             Some(agent) => agent.chat.update(cx, |chat, cx| chat.send_text(text, cx)),
             None => {
                 self.agent_request = Some(text);
-                self.ensure_agent(window, cx);
+                self.ensure_agent(cx);
             }
         }
     }

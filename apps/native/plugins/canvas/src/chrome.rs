@@ -1,12 +1,13 @@
-//! The Canvas view's frame: the title row with History, the toolbar (Design
-//! and Wireframe, ＋ Frame, Comment, undo and redo, Agent and Play), the
-//! canvas beside the inspector, and the status line.
+//! The Canvas view's frame: the tab row (Agent and Canvas) with the project
+//! and History; on the Canvas tab the toolbar (Design and Wireframe,
+//! ＋ Frame, Comment, undo and redo, Play), the canvas with the agent's
+//! quick composer in its corner beside the inspector; and the status line.
 
-use super::model::{InspectorTab, Representation, NO_PROJECT};
+use super::model::{CanvasTab, InspectorTab, Representation, NO_PROJECT};
 use super::{CanvasScreen, Overlay};
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Banner, Button, EmptyNote, Segmented};
+use autopilot_ui::{Banner, Button, EmptyNote, Segmented, Tabs};
 use gpui::{
     div, prelude::*, px, ClickEvent, Context, Focusable, FontWeight, IntoElement, Render, Window,
 };
@@ -31,50 +32,65 @@ impl Render for CanvasScreen {
                 .into_any_element();
         }
         let history_len = self.page.as_ref().map_or(0, |page| page.history.len());
+        let tabs = Tabs::new("canvas-tabs")
+            .items(CanvasTab::ALL.map(CanvasTab::label))
+            .selected(
+                CanvasTab::ALL
+                    .iter()
+                    .position(|tab| *tab == self.tab)
+                    .unwrap_or(0),
+            )
+            .on_select(cx.listener(|this, ix: &usize, window, cx| {
+                if let Some(tab) = CanvasTab::ALL.get(*ix) {
+                    this.set_tab(*tab, window, cx);
+                }
+            }));
         let header = div()
             .h(px(46.))
             .flex_none()
             .flex()
-            .items_center()
+            .items_end()
             .gap(px(10.))
             .px(px(15.))
             .bg(color(base.panel))
             .border_b_1()
             .border_color(color(base.line))
-            .child(div().text_color(color(base.dim)).child("Canvas"))
-            .child(div().text_color(color(base.faint)).child("/"))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.project_name.clone()),
-            )
+            .child(tabs)
             .child(div().flex_1())
             .child(
                 div()
-                    .text_size(text::control())
-                    .text_color(color(base.dim))
-                    .child("Design canvas"),
-            )
-            .child(
-                Button::new("canvas-history", "History")
-                    .disabled(history_len == 0)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        let history = this
-                            .page
-                            .as_ref()
-                            .map(|page| page.history.clone())
-                            .unwrap_or_default();
-                        let after = history.last().map_or(0, |version| version.revision);
-                        let before = history
-                            .iter()
-                            .rev()
-                            .nth(1)
-                            .map_or(after, |version| version.revision);
-                        this.load_version(before, cx);
-                        this.load_version(after, cx);
-                        this.overlay = Some(Overlay::History { before, after });
-                        cx.notify();
-                    })),
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .text_size(text::control())
+                            .text_color(color(base.dim))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.project_name.clone()),
+                    )
+                    .child(
+                        Button::new("canvas-history", "History")
+                            .disabled(history_len == 0)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                let history = this
+                                    .page
+                                    .as_ref()
+                                    .map(|page| page.history.clone())
+                                    .unwrap_or_default();
+                                let after = history.last().map_or(0, |version| version.revision);
+                                let before = history
+                                    .iter()
+                                    .rev()
+                                    .nth(1)
+                                    .map_or(after, |version| version.revision);
+                                this.load_version(before, cx);
+                                this.load_version(after, cx);
+                                this.overlay = Some(Overlay::History { before, after });
+                                cx.notify();
+                            })),
+                    ),
             );
         let reprs = [Representation::Design, Representation::Wireframe];
         let toolbar = div()
@@ -109,7 +125,7 @@ impl Render for CanvasScreen {
             .child(
                 Button::new("canvas-comment", "Comment").on_click(cx.listener(
                     |this, _: &ClickEvent, window, cx| {
-                        this.tab = InspectorTab::Inspect;
+                        this.inspector = InspectorTab::Inspect;
                         this.fields.note.read(cx).focus_handle(cx).focus(window);
                         cx.notify();
                     },
@@ -128,9 +144,6 @@ impl Render for CanvasScreen {
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.redo(cx))),
             )
             .child(div().flex_1())
-            .child(Button::new("canvas-agent", "Agent").on_click(cx.listener(
-                |this, _: &ClickEvent, window, cx| this.set_tab(InspectorTab::Agent, window, cx),
-            )))
             .child(
                 Button::new("canvas-play", "▶ Play")
                     .primary()
@@ -149,12 +162,27 @@ impl Render for CanvasScreen {
                     )),
                 ))
         });
-        let main = div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .child(self.render_board(window, cx))
-            .child(self.render_inspector(window, cx));
+        let canvas_tab = self.tab == CanvasTab::Canvas;
+        let main = if canvas_tab {
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .child(self.render_board(window, cx))
+                        .child(self.render_quick(cx)),
+                )
+                .child(self.render_inspector(cx))
+                .into_any_element()
+        } else {
+            self.render_agent_tab(cx)
+        };
         let footer = div()
             .h(px(FOOTER_H))
             .flex_none()
@@ -172,7 +200,7 @@ impl Render for CanvasScreen {
             .child(self.footer_hint());
         let overlay = self.render_overlay(window, cx);
         root.child(header)
-            .child(toolbar)
+            .when(canvas_tab, |el| el.child(toolbar))
             .children(error)
             .child(main)
             .child(footer)

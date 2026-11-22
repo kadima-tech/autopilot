@@ -1,6 +1,6 @@
 //! The Canvas view as the host sees it.
 
-use super::model::{InspectorTab, Representation};
+use super::model::{CanvasTab, InspectorTab, Representation};
 use super::{board, CanvasScreen, CANVAS_OPEN};
 use autopilot_kit::screen;
 use autopilot_plugin::{Intent, Plugin, Registrar, View, Workspace};
@@ -19,8 +19,12 @@ const CHAT_SLOT: &str = "chat";
 #[serde(default)]
 struct CanvasState {
     wireframe: bool,
-    /// The inspector tab, so the design agent's chat stays open across launches.
-    tab: InspectorTab,
+    /// The open tab, so the design agent's chat stays open across launches.
+    tab: CanvasTab,
+    /// The inspector's tab beside the canvas.
+    inspector: InspectorTab,
+    /// The agent's composer was open over the canvas.
+    quick: bool,
 }
 
 pub struct CanvasPlugin;
@@ -43,7 +47,16 @@ impl Plugin for CanvasPlugin {
                 } else {
                     Representation::Design
                 };
-                CanvasScreen::new(client, links, registry, repr, saved.tab, cx)
+                CanvasScreen::new(
+                    client,
+                    links,
+                    registry,
+                    repr,
+                    saved.tab,
+                    saved.inspector,
+                    cx,
+                )
+                .with_quick(saved.quick)
             });
             Box::new(CanvasView {
                 screen,
@@ -84,6 +97,8 @@ impl View for CanvasView {
         serde_json::to_value(CanvasState {
             wireframe: screen.repr() == Representation::Wireframe,
             tab: screen.tab(),
+            inspector: screen.inspector(),
+            quick: screen.quick(),
         })
         .unwrap_or_default()
     }
