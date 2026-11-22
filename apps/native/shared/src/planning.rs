@@ -11,6 +11,7 @@ use crate::chat::{
     ChatEntry, ChatSurface, ComposerPlaceholder, ComposerSpec, DeliveryMode, WidgetKind,
 };
 use crate::de::{self, text_at};
+use crate::present::contains_needle;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -148,6 +149,84 @@ impl BreakoutState {
             }
         }
     }
+}
+
+/// Which breakouts the Breakouts tab lists, by where they stand.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BreakoutFilter {
+    #[default]
+    All,
+    Only(BreakoutState),
+}
+
+impl BreakoutFilter {
+    /// The chips, in order.
+    pub const CHIPS: [BreakoutFilter; 4] = [
+        Self::All,
+        Self::Only(BreakoutState::Open),
+        Self::Only(BreakoutState::Closed),
+        Self::Only(BreakoutState::Returned),
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Only(BreakoutState::Open) => "Open",
+            Self::Only(BreakoutState::Closed) => "Closed",
+            Self::Only(BreakoutState::Returned) => "Returned",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Only(BreakoutState::Open) => "open",
+            Self::Only(BreakoutState::Closed) => "closed",
+            Self::Only(BreakoutState::Returned) => "returned",
+        }
+    }
+
+    pub fn admits(self, breakout: &PlanningBreakout) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(state) => BreakoutState::parse(&breakout.status) == state,
+        }
+    }
+}
+
+/// Whether a breakout matches the search: its title, problem, returned
+/// summary or the PM thread it came from.
+pub fn breakout_matches(breakout: &PlanningBreakout, query: &str) -> bool {
+    contains_needle(
+        &[
+            &breakout.title,
+            &breakout.problem,
+            breakout.summary.as_deref().unwrap_or(""),
+            &breakout.parent_conversation_title,
+        ],
+        &query.trim().to_lowercase(),
+    )
+}
+
+/// The breakouts the tab lists for `query` and `filter`, in server order.
+pub fn filter_breakouts<'a>(
+    breakouts: &'a [PlanningBreakout],
+    query: &str,
+    filter: BreakoutFilter,
+) -> Vec<&'a PlanningBreakout> {
+    breakouts
+        .iter()
+        .filter(|b| filter.admits(b) && breakout_matches(b, query))
+        .collect()
+}
+
+/// How many breakouts matching `query` each chip would list.
+pub fn breakout_filter_count(
+    breakouts: &[PlanningBreakout],
+    query: &str,
+    filter: BreakoutFilter,
+) -> usize {
+    filter_breakouts(breakouts, query, filter).len()
 }
 
 /// `GET /api/projects/:id/planning`, the fields the screen lists.
@@ -1272,6 +1351,51 @@ mod tests {
         assert_eq!(BreakoutState::parse("returned"), BreakoutState::Returned);
         assert_eq!(BreakoutState::parse("open").pill(), ("running", "Open"));
         assert_eq!(BreakoutState::parse("someday"), BreakoutState::Open);
+    }
+
+    fn breakout(title: &str, status: &str, parent: &str) -> PlanningBreakout {
+        PlanningBreakout {
+            title: title.into(),
+            status: status.into(),
+            parent_conversation_title: parent.into(),
+            problem: format!("Problem for {title}"),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn breakouts_filter_by_status_and_search_their_text() {
+        let list = [
+            breakout("Refine: Invoice totals", "open", "Project manager"),
+            breakout("Refine: Onboarding", "closed", "Project manager"),
+            breakout("Pricing research", "returned", "Growth thread"),
+        ];
+        let titles = |query: &str, filter| -> Vec<String> {
+            filter_breakouts(&list, query, filter)
+                .into_iter()
+                .map(|b| b.title.clone())
+                .collect()
+        };
+        assert_eq!(titles("", BreakoutFilter::All).len(), 3);
+        assert_eq!(
+            titles("", BreakoutFilter::Only(BreakoutState::Closed)),
+            ["Refine: Onboarding"]
+        );
+        assert_eq!(titles("  REFINE ", BreakoutFilter::All).len(), 2);
+        assert_eq!(titles("growth", BreakoutFilter::All), ["Pricing research"]);
+        assert_eq!(
+            titles("problem for refine: invoice", BreakoutFilter::All),
+            ["Refine: Invoice totals"]
+        );
+        assert!(titles("refine", BreakoutFilter::Only(BreakoutState::Returned)).is_empty());
+        assert_eq!(
+            breakout_filter_count(&list, "refine", BreakoutFilter::Only(BreakoutState::Open)),
+            1
+        );
+        assert_eq!(
+            BreakoutFilter::CHIPS.map(BreakoutFilter::label),
+            ["All", "Open", "Closed", "Returned"]
+        );
     }
 
     fn widget(kind: WidgetKind, data: Value) -> ChatEntry {

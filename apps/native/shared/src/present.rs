@@ -55,6 +55,12 @@ pub fn awaiting_review(status: &str) -> bool {
     matches!(status, "ready_for_review" | "ready_to_merge")
 }
 
+/// Whether any of `fields` contains `needle`, ignoring case. An empty
+/// needle matches everything; the caller passes it trimmed and lowercased.
+pub fn contains_needle(fields: &[&str], needle: &str) -> bool {
+    needle.is_empty() || fields.iter().any(|field| field.to_lowercase().contains(needle))
+}
+
 /// The English plural suffix for `count`: `""` for one, `"s"` otherwise.
 pub fn plural<N: PartialEq + From<u8>>(count: N) -> &'static str {
     if count == N::from(1) {

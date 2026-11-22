@@ -3,11 +3,11 @@
 
 use super::PlanningScreen;
 use autopilot_kit::screen::{header, ScreenEvent};
-use autopilot_shared::planning::{BreakoutState, PlanningTab};
+use autopilot_shared::planning::BreakoutState;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, EmptyNote, Tabs, Tag};
-use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Focusable, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
 
 impl PlanningScreen {
     pub(super) fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -39,8 +39,7 @@ impl PlanningScreen {
             actions.push(
                 Button::new("planning-breakout", "+ Breakout")
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.set_tab(PlanningTab::Breakouts, cx);
-                        window.focus(&this.breakout_title.read(cx).focus_handle(cx));
+                        this.show_breakout_dialog(window, cx)
                     }))
                     .into_any_element(),
             );
