@@ -1,4 +1,5 @@
 import { defineTrustedPlugin } from "../../apps/api/src/plugins/trusted";
+import { appReleaseOptionsFromEnv, registerAppReleaseRoutes } from "./app-releases";
 import { bugReportOptionsFromEnv } from "./bug-report";
 import { registerBugReportRoutes } from "./bug-report-routes";
 import { github } from "./forge";
@@ -29,6 +30,12 @@ export default defineTrustedPlugin({
     registerBugReportRoutes(app, {
       ...bugReportOptionsFromEnv(),
       fetch: (input, init) => fetch(input, init),
+      resolveToken: () => github.token(),
+    });
+    registerAppReleaseRoutes(app, db, {
+      ...appReleaseOptionsFromEnv(),
+      fetch: (input, init) => fetch(input, init),
+      download: (url, init) => fetch(url, init),
       resolveToken: () => github.token(),
     });
   },

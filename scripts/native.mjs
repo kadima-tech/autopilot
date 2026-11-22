@@ -18,8 +18,8 @@
 // set, this Mac's worker is started too (scripts/dev.mjs in remote mode), so
 // its harnesses are available while the app runs.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
+import { BUNDLE_EXECUTABLE, bundleApp } from "./native-bundle.mjs";
 import { PLUGIN_BUILD_BINARY, syncPlugins } from "./plugins.mjs";
 import { workerBinary } from "./rust-binaries.mjs";
 
@@ -137,40 +137,9 @@ async function buildWithPlugins() {
   return build();
 }
 
-const INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleIdentifier</key><string>tech.kadima.autopilot.native</string>
-  <key>CFBundleName</key><string>Autopilot</string>
-  <key>CFBundleDisplayName</key><string>Autopilot</string>
-  <key>CFBundleExecutable</key><string>autopilot-engineering</string>
-  <key>CFBundleIconFile</key><string>icon</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>Autopilot listens for "Hey Autopilot" and your spoken commands only while voice mode is on.</string>
-  <key>NSSpeechRecognitionUsageDescription</key><string>Autopilot turns your spoken commands into text with Apple's speech recogniser, running on this Mac only.</string>
-</dict>
-</plist>
-`;
-
 /** Wrap the binary in target/<profile>/Autopilot.app and return the bundled executable. */
 function bundle(binary) {
-  const app = path.join(path.dirname(binary), "Autopilot.app");
-  const macos = path.join(app, "Contents/MacOS");
-  const resources = path.join(app, "Contents/Resources");
-  fs.mkdirSync(macos, { recursive: true });
-  fs.mkdirSync(resources, { recursive: true });
-  fs.writeFileSync(path.join(app, "Contents/Info.plist"), INFO_PLIST);
-  fs.copyFileSync(path.join(root, "apps/native/engineering/assets/icon.icns"), path.join(resources, "icon.icns"));
-  const executable = path.join(macos, "autopilot-engineering");
-  fs.copyFileSync(binary, executable);
-  const signed = spawnSync("codesign", ["--force", "--sign", "-", app], { stdio: "inherit" });
-  if (signed.status !== 0) throw new Error("could not sign the development bundle");
-  return executable;
+  return path.join(bundleApp(binary), "Contents/MacOS", BUNDLE_EXECUTABLE);
 }
 
 let app = null;

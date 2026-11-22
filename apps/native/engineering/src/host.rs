@@ -24,6 +24,7 @@ use crate::bug_report::BugReporter;
 use crate::capture::CaptureCenter;
 use crate::control;
 use crate::shell::Connection;
+use crate::updates::Updater;
 use crate::usage::UsagePanel;
 use crate::voice::VoiceService;
 use autopilot_plugin::{intents, Intent, Registry, View, Workspace};
@@ -81,6 +82,9 @@ pub struct Options {
     /// Development harness: start with Settings open on this section;
     /// `--capture` captures that window.
     pub open_settings: Option<String>,
+    /// Development harness: start with the update dialog open, checking
+    /// (`check`) or on a fixed state.
+    pub open_updates: Option<String>,
     pub show_changes: Option<bool>,
     pub state: Option<PathBuf>,
     pub screen: Option<ViewId>,
@@ -148,6 +152,8 @@ pub struct AppWindow {
     switcher: Entity<ProjectSwitcher>,
     capture: Entity<CaptureCenter>,
     bug_report: Entity<BugReporter>,
+    /// The app's own updates: the hourly check and the dialog.
+    updates: Entity<Updater>,
     /// Harness health and recorded usage; also renders the shared inspector.
     usage: Entity<UsagePanel>,
     /// Voice mode: the microphone, the wake phrase and the voice agent.
@@ -231,6 +237,7 @@ impl AppWindow {
         if let Some(dir) = autopilot_shared::local_plugins::support_dir() {
             autopilot_shared::read_cache::set_dir(dir);
         }
+        let token = options.token.clone();
         let client = ApiClient::new(options.api).with_token(options.token);
         autopilot_ui::images::init(client.clone(), cx);
         let catalog = autopilot_ui::harness_picker::init(client.clone(), cx);
@@ -256,6 +263,13 @@ impl AppWindow {
             let (client, focus) = (client.clone(), focus.clone());
             cx.new(|cx| BugReporter::new(client, focus, window, cx))
         };
+        let updates = {
+            let (client, focus) = (client.clone(), focus.clone());
+            // A capture run never stops to offer an update.
+            let automatic = options.capture.request().is_none();
+            cx.new(|cx| Updater::new(client, token, focus, automatic, cx))
+        };
+        let updates_redraw = cx.observe(&updates, |_, _, cx| cx.notify());
         // The open set is new state, so a state file from before it has none.
         // The selected project was a visible tab then, so keep it open rather
         // than dropping the user's current context on upgrade.
@@ -330,9 +344,11 @@ impl AppWindow {
             switcher,
             capture,
             bug_report,
+            updates,
             usage,
             voice,
             _subscriptions: vec![
+                updates_redraw,
                 voice_events,
                 voice_redraw,
                 capture_events,
@@ -400,6 +416,17 @@ impl AppWindow {
         self.show_view(&action.view, window, cx);
     }
 
+    /// "Check for Updates…" from the Autopilot menu.
+    pub fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.activate_window();
+        self.updates.update(cx, |updates, cx| updates.check_now(window, cx));
+    }
+
+    /// Development harness: `--open-updates STATE`.
+    pub fn preview_updates(&mut self, state: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.updates.update(cx, |updates, cx| updates.open_preview(state, window, cx));
+    }
+
     /// The Projects view's "Import from Conductor" dialog, from any view.
     fn import_projects(&mut self, _: &ImportProjects, window: &mut Window, cx: &mut Context<Self>) {
         self.dispatch(Intent::new(intents::PROJECT_IMPORT), window, cx);
@@ -434,6 +461,7 @@ impl Render for AppWindow {
             .children(self.render_overlays())
             .child(self.capture.clone())
             .child(self.bug_report.clone())
+            .child(self.updates.clone())
             .children(self.render_close_guard(cx))
     }
 }

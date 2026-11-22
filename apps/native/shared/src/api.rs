@@ -1535,6 +1535,27 @@ impl ApiClient {
         }
     }
 
+    /// Stream `GET path` into `sink` (an app build), with `timeout` for the
+    /// whole transfer instead of the client's short one. Returns the bytes
+    /// written; a refusal is classified as every other request's is.
+    pub fn download(
+        &self,
+        path: &str,
+        timeout: Duration,
+        sink: &mut impl std::io::Write,
+    ) -> ApiResult<u64> {
+        if self.cache_only {
+            return Err(ApiError::NotCached);
+        }
+        let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+        let response = self
+            .request_on(&agent, "GET", path)
+            .call()
+            .map_err(|error| self.classify(error))?;
+        std::io::copy(&mut response.into_reader(), sink)
+            .map_err(|error| ApiError::Unreachable(format!("the download broke off: {error}")))
+    }
+
     pub fn health(&self) -> ApiResult<()> {
         self.get_json::<Value>("/api/health").map(|_| ())
     }

@@ -50,7 +50,7 @@ import type { ExecCheckout, WorkspaceCheckout } from "@autopilot/contracts";
 import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/command-payload";
 import type { Db } from "../db";
 import { toIso } from "../db";
-import type { AppUpdater } from "./app-update";
+import { activeRunRefusal, countActiveRuns, type AppUpdater } from "./app-update";
 import { isAccessApprovalAction } from "@autopilot/contracts";
 import {
   authorizeWrite,
@@ -6599,16 +6599,8 @@ export class CommandService {
 
   /** Update the running checkout, but never underneath active work. */
   private async applyAppUpdate(): Promise<CommandResult> {
-    const active = await this.db.one<Row>(
-      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running','recovering')`,
-    );
-    const count = Number(active?.n ?? 0);
-    if (count > 0) {
-      return {
-        ok: false,
-        error: `A run is active (${count} queued, leased, or running). Wait for it to finish or cancel it before updating.`,
-      };
-    }
+    const refusal = activeRunRefusal(await countActiveRuns(this.db));
+    if (refusal) return { ok: false, error: refusal };
 
     const applied = await this.updates.apply();
     if (!applied.ok) return { ok: false, error: applied.error ?? "The update could not be applied" };

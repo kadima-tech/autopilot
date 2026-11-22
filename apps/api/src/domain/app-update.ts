@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import type { Db } from "../db";
 import { compareUpdates, parseCommitLog, updateError, type UpdateStatus } from "./update-compare";
 
 const run = promisify(execFile);
@@ -40,6 +41,24 @@ export interface ApplyUpdateResult {
   shaAfter: string;
   restarted: boolean;
   error?: string;
+}
+
+/**
+ * Work an update must not happen underneath: chat turns that are queued,
+ * leased, running or recovering. The stack updater and the app-bundle update
+ * (the GitHub plugin's dev-build route) share this one count and refusal.
+ */
+export async function countActiveRuns(db: Db): Promise<number> {
+  const row = await db.one<{ n: number }>(
+    `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running','recovering')`,
+  );
+  return Number(row?.n ?? 0);
+}
+
+/** Why an update is refused while `count` runs are active, or null when it may go ahead. */
+export function activeRunRefusal(count: number): string | null {
+  if (count <= 0) return null;
+  return `A run is active (${count} queued, leased, or running). Wait for it to finish or cancel it before updating.`;
 }
 
 export async function resolveRepoRoot(cwd = process.cwd()): Promise<string> {

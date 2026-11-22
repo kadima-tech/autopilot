@@ -1,0 +1,80 @@
+name: Native dev build
+
+# Every main commit becomes a downloadable macOS build of the native app,
+# published as a `dev-<build>` prerelease. The app's "Check for Updates…"
+# offers it, through the control plane (apps/native/shared/src/app_update.rs,
+# plugins/github/app-releases.ts). Stable releases are separate and never
+# carry the dev- prefix.
+#
+# It runs on the user's Mac Studio, a self-hosted runner registered to this
+# repository with the labels below; GitHub-hosted macOS runners are not used.
+# Setting up and checking that runner: docs/native-dev-builds.md.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer main commit supersedes a build still running for an older one.
+concurrency:
+  group: native-dev
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: [self-hosted, macOS, ARM64, mac-studio]
+    timeout-minutes: 60
+    env:
+      # Outside the checkout, so the runner keeps an incremental build between runs.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../native-dev-target
+      # How many dev builds stay published; older ones are deleted.
+      KEEP_DEV_BUILDS: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Runner
+        run: |
+          echo "runner: $RUNNER_NAME ($RUNNER_OS $RUNNER_ARCH)"
+          sw_vers
+          rustc --version
+          node --version
+      - id: package
+        name: Build and package
+        run: node scripts/native-release.mjs --build "${{ github.run_number }}" --commit "${{ github.sha }}"
+      - name: Publish dev build
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.package.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ steps.package.outputs.name }}
+          body_path: ${{ steps.package.outputs.notes }}
+          prerelease: true
+          make_latest: false
+          files: |
+            ${{ steps.package.outputs.asset }}
+            ${{ steps.package.outputs.checksum }}
+      - name: Delete older dev builds
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const keep = Number(process.env.KEEP_DEV_BUILDS);
+            const releases = await github.paginate(github.rest.repos.listReleases, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              per_page: 100,
+            });
+            const dev = releases
+              .filter((r) => r.prerelease && /^dev-\d+$/.test(r.tag_name))
+              .sort((a, b) => Number(b.tag_name.slice(4)) - Number(a.tag_name.slice(4)));
+            for (const old of dev.slice(keep)) {
+              core.info(`deleting ${old.tag_name}`);
+              await github.rest.repos.deleteRelease({ owner: context.repo.owner, repo: context.repo.repo, release_id: old.id });
+              await github.rest.git
+                .deleteRef({ owner: context.repo.owner, repo: context.repo.repo, ref: `tags/${old.tag_name}` })
+                .catch((err) => core.warning(`tag ${old.tag_name}: ${err.message}`));
+            }

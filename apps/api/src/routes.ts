@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { MAX_AGENTS_PER_COMPUTER, PROJECT_NOTE_STATUSES, changeRequestNumber, parseCommand } from "@autopilot/contracts";
 import type { Db } from "./db";
 import { toIso } from "./db";
-import type { AppUpdater } from "./domain/app-update";
+import { countActiveRuns, type AppUpdater } from "./domain/app-update";
 import { appSettingsView, loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
 import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
@@ -91,13 +91,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
 
   app.get("/api/version", async () => updates.snapshot());
 
-  const countActiveRuns = async () => {
-    const row = await db.one<Row>(
-      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running','recovering')`,
-    );
-    return Number(row?.n ?? 0);
-  };
-
   app.get("/api/settings", async () => appSettingsView(db));
 
   const saveSettings = async (body: unknown, reply: FastifyReply) => {
@@ -126,7 +119,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
    */
   app.get("/api/updates", async () => {
     const settings = await loadAppSettings(db);
-    let activeRuns = await countActiveRuns();
+    let activeRuns = await countActiveRuns(db);
     const status = await updates.check();
     const decision = resolveUpdateAction({
       autoUpdate: settings.autoUpdate,
@@ -143,7 +136,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       if (!result.ok) {
         autoUpdateError = result.error;
         // A run can be queued between the count and the command's own guard.
-        activeRuns = await countActiveRuns();
+        activeRuns = await countActiveRuns(db);
       }
     }
 
