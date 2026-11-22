@@ -108,11 +108,9 @@ fn labelled(entry: &ChatEntry, ctx: &WidgetCx) -> gpui::Div {
         .min_w_0()
         .flex()
         .flex_col()
-        // A message column is as tall as its message. The default `stretch`
-        // lets a long prompt's panel take the transcript's content height,
-        // painting its background behind every later message; start-aligning
-        // the column keeps the panel at its own content and the panel's
-        // `w_full` keeps it the full width.
+        // Start-aligned, with the panel's `w_full` keeping it the full width.
+        // This is the horizontal axis only; the transcript row clips what
+        // the panel paints to the row (see `timeline::row`).
         .items_start()
         .gap(px(6.))
         .children(label.map(role_label))
@@ -435,10 +433,9 @@ mod tests {
         }
     }
 
-    /// The message column must start-align the panel. With the default
-    /// stretch alignment a long prompt's panel takes the transcript's content
-    /// height and paints its gray behind every later message. The reproducer
-    /// is the long Markdown prompt in `examples/transcript.rs`.
+    /// The message column start-aligns the panel. That keeps the panel's
+    /// width its own; keeping its gray inside its row is the transcript row's
+    /// job (`timeline::tests`).
     #[test]
     fn a_message_column_start_aligns_its_panel() {
         let fixture = Fixture::new();
