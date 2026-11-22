@@ -577,6 +577,10 @@ export class CommandService {
         }
         case "chat.stop":
           return await this.viaChat((engine) => engine.stop(input.payload.ref));
+        case "chat.harness.select": {
+          const { ref, ...choice } = input.payload;
+          return await this.viaChat((engine) => engine.selectHarness(ref, choice));
+        }
         case "chat.pending.update": {
           const { ref, id, text, mode } = input.payload;
           return await this.viaChat((engine) => engine.updatePending(ref, id, { text, mode }));

@@ -127,6 +127,7 @@ insert into chat_turns (id, surface, chat_id, conversation_id, review_id, adapte
   ('bturn_1', 'breakout', 'pconv_2', 'pconv_2', null, 'claude', 'completed', '{}'),
   ('designrun_1', 'design', 'dreview_1', null, 'dreview_1', 'claude', 'completed', '{"stage": "spec"}');
 insert into chat_requests (surface, chat_id, request_key, status, result) values ('planning', 'pconv_1', 'req_1', 'done', '{"turnId": "pturn_1"}');
+insert into chat_harness_choices (surface, chat_id, adapter, profile_id, model) values ('planning', 'pconv_1', 'claude', null, 'opus');
 insert into chat_pending_messages (id, surface, chat_id, request_key, position, text, mode, status) values ('pmsg_1', 'planning', 'pconv_1', 'req_2', 1, 'Also check the docs', 'queue', 'pending');
 insert into memories (id, project_id, title, statement, tags, author_id, assessed_by, source_session_surface, source_session_id) values
   ('mem_1', 'proj_1', 'Retry policy', 'Retry transient failures with backoff.', '["retry"]', 'pm', 'claude', 'pm', 'pturn_1');

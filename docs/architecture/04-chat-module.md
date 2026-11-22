@@ -374,7 +374,12 @@ with `planning_events_legacy`.
 
 - **Commands** (`packages/contracts/src/index.ts`): `chat.send { ref, text,
   attachments?, interrupt?, adapter?, model?, requestKey }`, `chat.stop
-  { ref }`, `chat.decide { ref, widget, targetId, decision, ids?, note? }`.
+  { ref }`, `chat.decide { ref, widget, targetId, decision, ids?, note? }`,
+  `chat.harness.select { ref, adapter?, profileId?, model? }`. The choice is
+  stored per chat (`chat_harness_choices`), returned as `ChatView.harness` so
+  every client shows it, and applied by `engine.send` to a message that names
+  no harness, strictly: a choice that cannot run refuses the send. No
+  `adapter` returns the chat to its default routing.
 - **Aliases until C8.** `workstream.message` and `design.message.send` call
   the engine once it is attached to `CommandService` (`createChatEngine`);
   `POST /api/planning/conversations/:id/messages` and `/stop` call

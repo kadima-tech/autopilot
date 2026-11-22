@@ -978,6 +978,20 @@ pub struct ChatStop {
     pub r#ref: ChatRefInput,
 }
 
+/// Choose the harness, account and model for a chat with a harness picker;
+/// kept until changed and applied to every turn sent without one.
+#[contract]
+pub struct ChatHarnessSelect {
+    pub r#ref: ChatRefInput,
+    /// Null or omitted returns the chat to its default routing.
+    #[contract(trim, min = 1, max = 80, nullish)]
+    pub adapter: Option<String>,
+    #[contract(trim, max = 200, nullish)]
+    pub model: Option<String>,
+    #[contract(trim, min = 1, max = 200, nullish)]
+    pub profile_id: Option<String>,
+}
+
 /// Declare or edit one environment on a project.
 #[contract]
 pub struct EnvironmentDeclare {
@@ -1150,6 +1164,7 @@ payloads! {
         "note.capture.ack" => NoteCaptureAck(CaptureRef),
         "chat.send" => ChatSend(ChatSend),
         "chat.stop" => ChatStop(ChatStop),
+        "chat.harness.select" => ChatHarnessSelect(ChatHarnessSelect),
         "environment.declare" => EnvironmentDeclare(EnvironmentDeclare),
         "environment.release" => EnvironmentRelease(EnvironmentRelease),
         "chat.pending.update" => ChatPendingUpdate(ChatPendingUpdate),

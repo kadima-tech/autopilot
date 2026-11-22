@@ -345,6 +345,16 @@ pub fn delivery_note(delivery: Option<&ChatDelivery>) -> Option<&'static str> {
     })
 }
 
+/// The harness a user explicitly chose for a chat (`chat.harness.select`):
+/// kept until changed, on every client, and used by turns sent without one.
+#[view]
+pub struct ChatHarnessChoice {
+    pub adapter: String,
+    /// `None` is the project's account for the harness.
+    pub profile_id: Option<String>,
+    pub model: Option<String>,
+}
+
 #[view]
 pub struct ChatView {
     pub r#ref: ChatRef,
@@ -353,6 +363,8 @@ pub struct ChatView {
     pub entries: Vec<ChatEntry>,
     pub has_older: bool,
     pub pending: Vec<ChatPendingMessage>,
+    /// The explicit harness choice; `None` is the surface's default routing.
+    pub harness: Option<ChatHarnessChoice>,
 }
 
 /* ------------------------------------------------------------------ */

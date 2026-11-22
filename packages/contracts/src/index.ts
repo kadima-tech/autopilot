@@ -1946,6 +1946,17 @@ export const CommandPayloads = {
   /** Stop the chat's queued or running turn. */
   "chat.stop": z.object({ ref: ChatRefInput }),
   /**
+   * Choose the harness, account and model for a chat that has a harness
+   * picker. It is kept for that chat until changed and applies to every turn
+   * sent without one. No `adapter` returns the chat to its default routing.
+   */
+  "chat.harness.select": z.object({
+    ref: ChatRefInput,
+    adapter: z.string().trim().min(1).max(80).nullable().optional(),
+    model: z.string().trim().max(200).nullable().optional(),
+    profileId: z.string().trim().min(1).max(200).nullable().optional(),
+  }),
+  /**
    * Change a message that is still pending: its text, or whether it queues or
    * steers. Refused once delivery has started.
    */

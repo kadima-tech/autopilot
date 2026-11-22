@@ -557,6 +557,22 @@ pub struct ChatView {
     /// Messages accepted but not yet delivered, in delivery order.
     #[serde(deserialize_with = "de::vec")]
     pub pending: Vec<PendingMessage>,
+    /// The harness the user chose for this chat, kept by the control plane
+    /// for every client; `None` is the surface's default routing.
+    #[serde(deserialize_with = "de::opt")]
+    pub harness: Option<ChatHarnessChoice>,
+}
+
+/// `ChatHarnessChoice`: an explicit harness, account and model for a chat.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChatHarnessChoice {
+    #[serde(deserialize_with = "de::string")]
+    pub adapter: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub profile_id: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub model: Option<String>,
 }
 
 /// Add referenced context without discarding an unfinished user message.

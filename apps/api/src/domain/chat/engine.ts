@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ChatDecisionWidget, ChatDelivery, ChatDeliveryMode, ChatEntry, ChatRef, ChatSurface, ChatTurnState, ChatView, VoiceOrigin, VoiceTarget, VoiceView } from "@autopilot/contracts";
+import type { ChatDecisionWidget, ChatDelivery, ChatDeliveryMode, ChatEntry, ChatHarnessChoice, ChatRef, ChatSurface, ChatTurnState, ChatView, VoiceOrigin, VoiceTarget, VoiceView } from "@autopilot/contracts";
 import type { Db } from "../../db";
 import type { EventStore, StreamMessage } from "../store";
 import { CHAT_SPECS } from "./specs";
@@ -84,6 +84,12 @@ export const STEER_REASON = "Interrupted: the user sent a message to change cour
 /** A pending request older than this was abandoned by a crashed process. */
 const PENDING_STALE_MS = 120_000;
 
+/** Whether the user picks this chat's harness (it has a picker and takes per-turn overrides). */
+function choosable(ref: ChatRef): boolean {
+  const spec = CHAT_SPECS[ref.surface];
+  return spec.composer.harnessPicker && spec.harness.allowPerTurnOverride;
+}
+
 export function turnState(row: Row | null): ChatTurnState | null {
   if (!row) return null;
   return {
@@ -137,14 +143,26 @@ export class ChatEngine {
     this.store.bus.emit("message", { kind: "chat", surface: ref.surface, id: ref.id } satisfies StreamMessage);
   }
 
-  async send(ref: ChatRef, input: ChatSendInput): Promise<ChatResult> {
+  async send(ref: ChatRef, sent: ChatSendInput): Promise<ChatResult> {
     const handler = this.handler(ref);
     const spec = CHAT_SPECS[ref.surface];
     await handler.assertExists(ref);
-    if (input.attachments?.length && !spec.composer.attachments) throw new ChatError("This chat does not take attachments.");
-    if ((input.adapter || input.profileId) && !spec.harness.allowPerTurnOverride) {
+    if (sent.attachments?.length && !spec.composer.attachments) throw new ChatError("This chat does not take attachments.");
+    if ((sent.adapter || sent.profileId) && !spec.harness.allowPerTurnOverride) {
       throw new ChatError("A workstream follow-up keeps its harness. Fork the transcript to continue on another harness.");
     }
+    // A message without a harness runs on the one the user chose for this
+    // chat, as an explicit override: if it cannot run the send is refused,
+    // never routed elsewhere.
+    const chosen = !sent.adapter && !sent.profileId && choosable(ref) ? await this.harnessChoice(ref) : null;
+    const input: ChatSendInput = chosen
+      ? {
+          ...sent,
+          adapter: chosen.adapter,
+          ...(chosen.profileId ? { profileId: chosen.profileId } : {}),
+          ...(sent.model || chosen.model ? { model: sent.model || chosen.model! } : {}),
+        }
+      : sent;
     if (input.interrupt && !spec.composer.interrupt) throw new ChatError("This chat cannot interrupt a running turn; stop it instead.");
 
     const key = input.requestKey;
@@ -403,6 +421,38 @@ export class ChatEngine {
     const turn = turnState(await latestTurn(this.db, ref.surface, ref.id));
     const { entries, hasOlder } = await handler.project(ref, { before: page.before, limit: page.limit ?? 200, turn });
     const pending = handler.pendingMessages ? (await this.pending.list(ref)).map(pendingView) : [];
-    return { ref, spec: CHAT_SPECS[ref.surface], turn, entries, hasOlder, pending };
+    const harness = choosable(ref) ? await this.harnessChoice(ref) : null;
+    return { ref, spec: CHAT_SPECS[ref.surface], turn, entries, hasOlder, pending, harness };
+  }
+
+  /** The harness the user chose for this chat, or null for its default routing. */
+  async harnessChoice(ref: ChatRef): Promise<ChatHarnessChoice | null> {
+    const row = await this.db.one<Row>(
+      `select adapter, profile_id, model from chat_harness_choices where surface = $1 and chat_id = $2`,
+      [ref.surface, ref.id],
+    );
+    return row ? { adapter: String(row.adapter), profileId: row.profile_id ? String(row.profile_id) : null, model: row.model ? String(row.model) : null } : null;
+  }
+
+  /**
+   * Record the user's harness choice for a chat (no adapter: back to the
+   * default routing). It is stored as chosen, even when it cannot run right
+   * now, so the intent is kept and the next send explains what is wrong.
+   */
+  async selectHarness(ref: ChatRef, input: { adapter?: string | null; model?: string | null; profileId?: string | null }): Promise<ChatResult> {
+    await this.handler(ref).assertExists(ref);
+    if (!choosable(ref)) throw new ChatError("This chat keeps its harness; it cannot be chosen here.");
+    if (input.profileId && !input.adapter) throw new ChatError("Choose the harness for this account.");
+    if (input.adapter) {
+      await this.db.rows(
+        `insert into chat_harness_choices (surface, chat_id, adapter, profile_id, model) values ($1, $2, $3, $4, $5)
+         on conflict (surface, chat_id) do update set adapter = excluded.adapter, profile_id = excluded.profile_id, model = excluded.model, updated_at = now()`,
+        [ref.surface, ref.id, input.adapter, input.profileId || null, input.model || null],
+      );
+    } else {
+      await this.db.rows(`delete from chat_harness_choices where surface = $1 and chat_id = $2`, [ref.surface, ref.id]);
+    }
+    this.changed(ref);
+    return { harness: await this.harnessChoice(ref) };
   }
 }
