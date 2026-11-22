@@ -197,7 +197,10 @@ mod tests {
 
     #[test]
     fn the_ground_thins_out_instead_of_crowding_when_zoomed_out() {
-        let at = |zoom| Viewport { zoom, pan: (0., 0.) };
+        let at = |zoom| Viewport {
+            zoom,
+            pan: (0., 0.),
+        };
         assert_eq!(at(1.0).grid_step(18., 12.), 18.);
         assert_eq!(at(0.5).grid_step(18., 12.), 18.);
         assert_eq!(at(0.25).grid_step(18., 12.), 18.);

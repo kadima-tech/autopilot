@@ -8,9 +8,7 @@ use autopilot_shared::design::preview::preview_document;
 use autopilot_ui::images::{picture_element, Picture};
 use autopilot_ui::theme::color;
 use autopilot_ui::web_preview::{self, web_preview};
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Div, FontWeight, SharedString, Stateful, Window,
-};
+use gpui::{div, prelude::*, px, AnyElement, App, Div, FontWeight, SharedString, Stateful, Window};
 
 /// The sheets are the product being designed, not the app's chrome, so they
 /// keep their own paper colours (as Design's previews keep `PAPER`).

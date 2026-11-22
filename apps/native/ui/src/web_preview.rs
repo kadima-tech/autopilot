@@ -611,7 +611,8 @@ mod native {
         /// window's visible area, shown to WebKit (so it renders) but to
         /// no one else, for a [`super::still`].
         pub fn stage(&self, width: f64, height: f64) {
-            self.container.setFrame(rect(-(width + 64.), 0., width, height));
+            self.container
+                .setFrame(rect(-(width + 64.), 0., width, height));
             self.web.setFrame(rect(0., 0., width, height));
             if !self.shown.replace(true) {
                 self.container.setHidden(false);
