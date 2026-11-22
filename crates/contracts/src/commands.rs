@@ -593,6 +593,15 @@ pub struct ProjectNoteStep {
     pub expected_revision: Option<i64>,
 }
 
+/// Delete notes for good (`projectNote.delete`).
+#[contract]
+pub struct ProjectNoteDelete {
+    #[contract(id)]
+    pub project_id: String,
+    #[contract(min = 1, max = 100, items(id))]
+    pub note_ids: Vec<String>,
+}
+
 #[contract]
 pub struct ProjectNotePromote {
     #[contract(id)]
@@ -1128,6 +1137,7 @@ payloads! {
         "projectNote.shape" => ProjectNoteShape(ProjectNoteStep),
         "projectNote.archive" => ProjectNoteArchive(ProjectNoteStep),
         "projectNote.restore" => ProjectNoteRestore(ProjectNoteStep),
+        "projectNote.delete" => ProjectNoteDelete(ProjectNoteDelete),
         "projectNote.promote" => ProjectNotePromote(ProjectNotePromote),
         "projectNote.refineCreate" => ProjectNoteRefineCreate(ProjectNoteRefineCreate),
         "projectNote.refineUpdate" => ProjectNoteRefineUpdate(ProjectNoteRefineUpdate),

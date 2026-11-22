@@ -39,7 +39,7 @@ use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::{Banner, InputEvent, TextInput};
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, Subscription, Window};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 type Chat = Entity<ChatView<ApiChatSource>>;
@@ -111,6 +111,13 @@ pub struct PlanningScreen {
     /// The Notes tab's search and status filter; both narrow the loaded list.
     notes_query: Entity<TextInput>,
     notes_filter: NoteFilter,
+    /// The notes ticked for a bulk refine or delete.
+    notes_selected: BTreeSet<String>,
+    /// The ids a delete button is waiting to have confirmed.
+    notes_confirm: Option<Vec<String>>,
+    notes_deleting: bool,
+    /// The editor pane holds a new, not yet created note.
+    note_draft: bool,
     /// The note opened in full, keyed by its id, and its editable fields.
     note_open: Loaded<ProjectNoteBody>,
     note_title: Entity<TextInput>,
@@ -225,6 +232,10 @@ impl PlanningScreen {
             notes: Loaded::default(),
             notes_query,
             notes_filter: NoteFilter::default(),
+            notes_selected: BTreeSet::new(),
+            notes_confirm: None,
+            notes_deleting: false,
+            note_draft: false,
             note_open: Loaded::default(),
             note_title,
             note_body,
@@ -316,6 +327,9 @@ impl PlanningScreen {
             self.history = Loaded::default();
             self.notes = Loaded::default();
             self.note_open = Loaded::default();
+            self.note_draft = false;
+            self.notes_selected.clear();
+            self.notes_confirm = None;
             self.memory = Loaded::default();
             self.memory_detail = Loaded::default();
             self.memory_contexts.clear();
@@ -550,6 +564,8 @@ impl PlanningScreen {
                 this.notes.loading = stage.refreshing();
                 match result {
                     Ok(notes) => {
+                        this.notes_selected
+                            .retain(|id| notes.iter().any(|note| &note.id == id));
                         this.notes.value = Some(notes);
                         this.notes.error = None;
                     }

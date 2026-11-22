@@ -14,7 +14,7 @@ use crate::de::{self, text_at};
 use crate::present::{matches_needle, search_needle};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 pub mod board;
 pub mod discovery;
@@ -531,14 +531,7 @@ impl ProjectNote {
 
     /// The status tag a list row shows.
     pub fn status_label(&self) -> &str {
-        match self.status.as_str() {
-            "raw" => "Raw",
-            "shaping" => "Shaping",
-            "promoted" => "Ticketed",
-            "archived" => "Archived",
-            "dismissed" => "Dismissed",
-            other => other,
-        }
+        note_status_label(&self.status)
     }
 
     /// The search: title, excerpt, status and the tickets it produced.
@@ -547,6 +540,18 @@ impl ProjectNote {
         let mut fields = vec![heading.as_str(), self.excerpt.as_str(), self.status_label()];
         fields.extend(self.produced_tickets.iter().map(|t| t.title.as_str()));
         matches_needle(&fields, needle)
+    }
+}
+
+/// A note status as the Notes tab words it.
+pub fn note_status_label(status: &str) -> &str {
+    match status {
+        "raw" => "Raw",
+        "shaping" => "Shaping",
+        "promoted" => "Ticketed",
+        "archived" => "Archived",
+        "dismissed" => "Dismissed",
+        other => other,
     }
 }
 
@@ -593,6 +598,55 @@ impl NoteFilter {
             NoteFilter::Dismissed => note.status == "dismissed",
             NoteFilter::All => true,
         }
+    }
+}
+
+/// What the Notes tab's bulk buttons act on. With nothing selected, Refine
+/// takes every note that can still be refined; with a selection, Refine and
+/// Delete take the selected notes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteBulk {
+    pub refine: Vec<String>,
+    /// `None` when there is nothing worth a bulk Refine button.
+    pub refine_label: Option<String>,
+    pub delete: Vec<String>,
+}
+
+pub fn note_bulk(notes: &[ProjectNote], selected: &BTreeSet<String>) -> NoteBulk {
+    if selected.is_empty() {
+        let refine: Vec<String> = notes
+            .iter()
+            .filter(|n| n.is_refinable())
+            .map(|n| n.id.clone())
+            .collect();
+        let refine_label = (refine.len() > 1).then(|| format!("Refine all {}", refine.len()));
+        return NoteBulk {
+            refine,
+            refine_label,
+            delete: Vec::new(),
+        };
+    }
+    let chosen: Vec<&ProjectNote> = notes.iter().filter(|n| selected.contains(&n.id)).collect();
+    let refine: Vec<String> = chosen
+        .iter()
+        .filter(|n| n.is_refinable())
+        .map(|n| n.id.clone())
+        .collect();
+    let refine_label = (!refine.is_empty()).then(|| format!("Refine {} selected", refine.len()));
+    NoteBulk {
+        refine,
+        refine_label,
+        delete: chosen.iter().map(|n| n.id.clone()).collect(),
+    }
+}
+
+/// The delete button: a first click asks, the second deletes.
+pub fn note_delete_label(count: usize, confirming: bool) -> String {
+    match (count, confirming) {
+        (1, false) => "Delete".to_owned(),
+        (1, true) => "Delete for good?".to_owned(),
+        (n, false) => format!("Delete {n} selected"),
+        (n, true) => format!("Delete {n} for good?"),
     }
 }
 
@@ -1223,15 +1277,51 @@ impl ApiClient {
         body: &str,
         revision: i64,
     ) -> ApiResult<()> {
-        crate::api::command_outcome(
-            self.command(
-                "projectNote.update",
-                note_update_payload(project_id, note_id, title, body, revision),
-            ),
+        self.note_command(
+            "projectNote.update",
+            note_update_payload(project_id, note_id, title, body, revision),
             "the note could not be saved",
         )
         .map(|_| ())
-        .map_err(|message| ApiError::Status { status: 200, message })
+    }
+
+    /// Create a note (`projectNote.create`); answers the new note's id.
+    pub fn create_project_note(
+        &self,
+        project_id: &str,
+        title: &str,
+        body: &str,
+    ) -> ApiResult<String> {
+        let result = self.note_command(
+            "projectNote.create",
+            json!({ "projectId": project_id, "title": title, "body": body }),
+            "the note could not be created",
+        )?;
+        Ok(result
+            .as_ref()
+            .map(|value| text_at(value, "noteId").to_owned())
+            .unwrap_or_default())
+    }
+
+    /// Delete notes for good (`projectNote.delete`), all or none.
+    pub fn delete_project_notes(&self, project_id: &str, note_ids: &[String]) -> ApiResult<()> {
+        self.note_command(
+            "projectNote.delete",
+            json!({ "projectId": project_id, "noteIds": note_ids }),
+            "the notes could not be deleted",
+        )
+        .map(|_| ())
+    }
+
+    /// A note command whose refusal is shown as the server worded it.
+    fn note_command(
+        &self,
+        kind: &str,
+        payload: Value,
+        fallback: &str,
+    ) -> ApiResult<Option<Value>> {
+        crate::api::command_outcome(self.command(kind, payload), fallback)
+            .map_err(|message| ApiError::Status { status: 200, message })
     }
 
     pub fn planning(&self, project_id: &str) -> ApiResult<PlanningOverview> {
@@ -1814,6 +1904,29 @@ mod tests {
         assert!(note_listing(&notes[1..], NoteFilter::Open, "")
             .empty
             .starts_with("No open notes"));
+    }
+
+    #[test]
+    fn bulk_actions_take_the_selection_or_every_refinable_note() {
+        let notes = vec![
+            listed_note("n1", "A", "", "raw"),
+            listed_note("n2", "B", "", "shaping"),
+            listed_note("n3", "C", "", "archived"),
+        ];
+        let none = note_bulk(&notes, &BTreeSet::new());
+        assert_eq!(none.refine, ["n1", "n2"]);
+        assert_eq!(none.refine_label.as_deref(), Some("Refine all 2"));
+        assert!(none.delete.is_empty());
+        let picked: BTreeSet<String> = ["n2", "n3", "gone"].map(String::from).into();
+        let some = note_bulk(&notes, &picked);
+        assert_eq!(some.refine, ["n2"]);
+        assert_eq!(some.refine_label.as_deref(), Some("Refine 1 selected"));
+        assert_eq!(some.delete, ["n2", "n3"], "a selected id that is gone is ignored");
+        let archived_only: BTreeSet<String> = ["n3".to_owned()].into();
+        assert_eq!(note_bulk(&notes, &archived_only).refine_label, None);
+        assert_eq!(note_delete_label(1, false), "Delete");
+        assert_eq!(note_delete_label(3, false), "Delete 3 selected");
+        assert_eq!(note_delete_label(3, true), "Delete 3 for good?");
     }
 
     #[test]
