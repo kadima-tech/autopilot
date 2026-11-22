@@ -1,5 +1,6 @@
 //! The inspector beside the canvas: Inspect edits the selected frame (its
-//! heading or action, position, link and note) and combines picked frames,
+//! heading or action, or a design frame's elements, position, link and
+//! note) and combines picked frames,
 //! Patterns switches a frame between the project's styling and a local
 //! override, and Agent holds the design agent's chat and its pending change.
 
@@ -13,7 +14,7 @@ use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Div, Entity, Fo
 /// The inspector's width, as the design has it.
 pub const WIDTH: f32 = 258.;
 
-fn section() -> Div {
+pub(super) fn section() -> Div {
     let base = theme().base;
     div()
         .flex()
@@ -24,14 +25,14 @@ fn section() -> Div {
         .border_color(color(base.line))
 }
 
-fn heading(title: impl Into<gpui::SharedString>) -> Div {
+pub(super) fn heading(title: impl Into<gpui::SharedString>) -> Div {
     div()
         .text_size(text::body())
         .font_weight(FontWeight::SEMIBOLD)
         .child(title.into())
 }
 
-fn muted(body: impl Into<gpui::SharedString>) -> Div {
+pub(super) fn muted(body: impl Into<gpui::SharedString>) -> Div {
     div()
         .text_size(text::control())
         .line_height(px(18.))
@@ -69,7 +70,7 @@ impl CanvasScreen {
                 }
             }));
         let body: AnyElement = match self.tab {
-            InspectorTab::Inspect => self.render_inspect(cx),
+            InspectorTab::Inspect => self.render_inspect(window, cx),
             InspectorTab::Patterns => self.render_patterns(cx),
             InspectorTab::Agent => self.render_agent(window, cx),
         };
@@ -94,13 +95,14 @@ impl CanvasScreen {
             .into_any_element()
     }
 
-    fn render_inspect(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_inspect(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let scroll = div()
             .id("canvas-inspect")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll();
         let combine = self.render_combine(cx);
+        let elements = self.render_elements(window, cx);
         let (Some(canvas), Some(frame)) = (self.canvas(), self.selected_frame()) else {
             return scroll
                 .child(
@@ -129,31 +131,46 @@ impl CanvasScreen {
             .collect();
         let labels = std::iter::once("Unlinked".to_owned())
             .chain(destinations.into_iter().map(|(_, label)| label));
+        let designed = !elements.is_empty();
         scroll
-            .child(
-                section()
-                    .child(
+            .when(designed, |el| {
+                el.child(
+                    section().child(
                         div()
                             .flex()
                             .gap(px(5.))
                             .child(heading(frame.name.clone()))
-                            .child(muted(format!("· {stamp}"))),
-                    )
-                    .child(
-                        Segmented::new("canvas-layer")
-                            .items(layers.map(Layer::label))
-                            .selected(
-                                layers
-                                    .iter()
-                                    .position(|layer| *layer == self.layer)
-                                    .unwrap_or(0),
-                            )
-                            .on_select(cx.listener(move |this, ix: &usize, window, cx| {
-                                this.set_layer(layers[*ix], window, cx)
-                            })),
-                    )
-                    .child(field("Label", &self.fields.label)),
-            )
+                            .child(muted(format!("· {stamp} · Design"))),
+                    ),
+                )
+            })
+            .children(elements)
+            .when(!designed, |el| {
+                el.child(
+                    section()
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(5.))
+                                .child(heading(frame.name.clone()))
+                                .child(muted(format!("· {stamp}"))),
+                        )
+                        .child(
+                            Segmented::new("canvas-layer")
+                                .items(layers.map(Layer::label))
+                                .selected(
+                                    layers
+                                        .iter()
+                                        .position(|layer| *layer == self.layer)
+                                        .unwrap_or(0),
+                                )
+                                .on_select(cx.listener(move |this, ix: &usize, window, cx| {
+                                    this.set_layer(layers[*ix], window, cx)
+                                })),
+                        )
+                        .child(field("Label", &self.fields.label)),
+                )
+            })
             .child(
                 section()
                     .child(heading("Layout and link"))

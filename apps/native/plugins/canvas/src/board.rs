@@ -3,7 +3,7 @@
 //! HUD, and the pointer and keyboard input that pan, zoom, select and move.
 
 use super::model::{self, connectors, Canvas, Segment, FRAME_H, FRAME_W, TAG_H, ZOOM_IN, ZOOM_OUT};
-use super::sheet::{self, palette, Mode, SheetSpec};
+use super::sheet::{self, palette, Mode, SheetArt, SheetSpec};
 use super::{CanvasScreen, Drag, Overlay};
 use autopilot_ui::theme::{color, text, theme, translucent};
 use autopilot_ui::{Button, EmptyNote};
@@ -534,15 +534,20 @@ impl CanvasScreen {
             let element_id = frame.id.clone();
             let on_element: sheet::OnElement = {
                 let entity = cx.entity();
-                Rc::new(move |layer, window, cx| {
+                Rc::new(move |pick, window, cx| {
                     let id = element_id.clone();
                     let shift = window.modifiers().shift;
-                    entity.update(cx, |this, cx| this.select(id, Some(layer), shift, cx));
+                    entity.update(cx, |this, cx| {
+                        // A click on a design starts on the canvas, not in a field.
+                        this.focus.focus(window);
+                        this.select(id, Some(pick), shift, cx)
+                    });
                 })
             };
             let width = FRAME_W as f32 * zoom;
             let height = (FRAME_H - TAG_H) as f32 * zoom;
             let still = sheet::still(frame, window, cx);
+            let laid = self.laid_out(frame, window);
             let sheet = sheet::render(
                 SheetSpec {
                     frame,
@@ -554,6 +559,16 @@ impl CanvasScreen {
                     mode: Mode::Edit,
                     picked: is_selected.then_some(self.layer),
                     picture: still.as_ref().or_else(|| self.images.get(&frame.image)),
+                    art: laid.as_deref().map(|laid| SheetArt {
+                        laid,
+                        tokens: &self.tokens,
+                        images: &self.images,
+                        selected: if is_selected {
+                            self.node.as_deref()
+                        } else {
+                            None
+                        },
+                    }),
                     key: &format!("canvas-{}", frame.id),
                 },
                 Some(on_element),

@@ -7,8 +7,11 @@
 //! overlays (`overlays`). The rules and payloads are in `model`; the
 //! document lives in the plugin's server half (`plugins/canvas`).
 
+mod artboard;
 mod board;
 mod chrome;
+mod design;
+mod elements;
 mod inspector;
 mod model;
 mod overlays;
@@ -29,6 +32,8 @@ use autopilot_ui::images::{self, Picture};
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::web_preview;
 use autopilot_ui::TextInput;
+use design::layout::Boxed;
+use design::Tokens;
 use gpui::{
     prelude::*, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
     Subscription, Window,
@@ -37,7 +42,8 @@ use model::{
     Canvas, CanvasPage, InspectorTab, Layer, Representation, VersionPage, KEYS_HINT, STALE, ZOOM,
 };
 use serde_json::{json, Value};
-use std::cell::Cell;
+use sheet::Pick;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -114,6 +120,8 @@ pub struct CanvasScreen {
     status: String,
     busy: bool,
     selected: Option<String>,
+    /// The element selected in the selected design frame.
+    node: Option<String>,
     /// Frames shift-clicked for combining, in the order picked.
     picked: Vec<String>,
     layer: Layer,
@@ -133,6 +141,13 @@ pub struct CanvasScreen {
     /// Versions read for the comparison; `None` while one is loading.
     versions: HashMap<u64, Option<Canvas>>,
     images: HashMap<String, Picture>,
+    /// The design tokens from the last page read.
+    tokens: Rc<Tokens>,
+    /// Each design's layout, by frame and fingerprint: laid out once per
+    /// change, so zooming only scales it.
+    layouts: RefCell<HashMap<(String, u64), Rc<Boxed>>>,
+    /// The inspector's field for each element property, made when first shown.
+    prop_fields: HashMap<&'static str, Entity<TextInput>>,
     fields: Fields,
     agent: Option<AgentChat>,
     starting_agent: bool,
@@ -183,6 +198,7 @@ impl CanvasScreen {
             status: "All rooms visible".to_owned(),
             busy: false,
             selected: None,
+            node: None,
             picked: Vec::new(),
             layer: Layer::Heading,
             repr,
@@ -198,6 +214,9 @@ impl CanvasScreen {
             overlay: None,
             versions: HashMap::new(),
             images: HashMap::new(),
+            tokens: Rc::default(),
+            layouts: RefCell::default(),
+            prop_fields: HashMap::new(),
             fields,
             agent: None,
             starting_agent: false,
@@ -228,6 +247,37 @@ impl CanvasScreen {
         self.canvas()?.frame(self.selected.as_deref()?)
     }
 
+    /// The selected element, in the selected design frame.
+    fn selected_node(&self) -> Option<(&model::Frame, &design::Node)> {
+        let frame = self.selected_frame()?;
+        let node = frame.design.as_ref()?.root.find(self.node.as_deref()?)?;
+        Some((frame, node))
+    }
+
+    /// A design frame's layout, computed once per change of its design.
+    fn laid_out(&self, frame: &model::Frame, window: &Window) -> Option<Rc<Boxed>> {
+        if frame.kind != "design" {
+            return None;
+        }
+        let design = frame.design.as_ref()?;
+        let key = (frame.id.clone(), design.fingerprint);
+        if let Some(laid) = self.layouts.borrow().get(&key) {
+            return Some(laid.clone());
+        }
+        let laid = Rc::new(design::layout::layout(
+            &design.root,
+            &self.tokens,
+            &mut artboard::TextMeasure::new(window),
+        ));
+        let mut layouts = self.layouts.borrow_mut();
+        // Old versions' layouts go once the cache grows past any one canvas.
+        if layouts.len() > 400 {
+            layouts.clear();
+        }
+        layouts.insert(key, laid.clone());
+        Some(laid)
+    }
+
     /* Loading -------------------------------------------------------------- */
 
     pub fn set_project(&mut self, project: Option<String>, name: String, cx: &mut Context<Self>) {
@@ -238,6 +288,8 @@ impl CanvasScreen {
         self.project = project;
         self.page = None;
         self.selected = None;
+        self.node = None;
+        self.layouts.borrow_mut().clear();
         self.picked.clear();
         self.undo.clear();
         self.redo.clear();
@@ -292,6 +344,10 @@ impl CanvasScreen {
             _ => None,
         };
         let conversation = page.links.conversation_id.clone();
+        if *self.tokens != page.tokens {
+            self.tokens = Rc::new(page.tokens.clone());
+            self.layouts.borrow_mut().clear();
+        }
         self.page = Some(page);
         if let (Some((id, x, y)), Some(page)) = (dragged, self.page.as_mut()) {
             if let Some(frame) = page.canvas.frames.iter_mut().find(|frame| frame.id == id) {
@@ -300,6 +356,9 @@ impl CanvasScreen {
         }
         if self.selected_frame().is_none() {
             self.selected = None;
+        }
+        if self.selected_node().is_none() {
+            self.node = None;
         }
         let ids: Vec<String> = self
             .canvas()
@@ -314,7 +373,7 @@ impl CanvasScreen {
         }
     }
 
-    /// Image frames' pictures, read once per source.
+    /// Image frames' and design images' pictures, read once per source.
     fn load_images(&mut self, cx: &mut Context<Self>) {
         let wanted: Vec<String> = self
             .canvas()
@@ -322,8 +381,16 @@ impl CanvasScreen {
                 canvas
                     .frames
                     .iter()
-                    .filter(|frame| frame.kind == "image" && !frame.image.is_empty())
-                    .map(|frame| frame.image.clone())
+                    .flat_map(|frame| {
+                        let own = (frame.kind == "image" && !frame.image.is_empty())
+                            .then(|| frame.image.clone());
+                        let designed = frame
+                            .design
+                            .as_ref()
+                            .map(|design| design.root.images())
+                            .unwrap_or_default();
+                        own.into_iter().chain(designed)
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -376,6 +443,23 @@ impl CanvasScreen {
         set(&self.fields.x, x, cx);
         set(&self.fields.y, y, cx);
         set(&self.fields.note, note, cx);
+        let values: Vec<(&'static str, String)> = match self.selected_node() {
+            Some((_, node)) => self
+                .prop_fields
+                .keys()
+                .map(|key| (*key, design::field_text(node, key)))
+                .collect(),
+            None => self
+                .prop_fields
+                .keys()
+                .map(|key| (*key, String::new()))
+                .collect(),
+        };
+        for (key, text) in values {
+            if let Some(input) = self.prop_fields.get(key).cloned() {
+                set(&input, text, cx);
+            }
+        }
     }
 
     /* Writes ----------------------------------------------------------------- */
@@ -681,7 +765,7 @@ impl CanvasScreen {
 
     /* Selection --------------------------------------------------------------- */
 
-    fn select(&mut self, id: String, layer: Option<Layer>, extend: bool, cx: &mut Context<Self>) {
+    fn select(&mut self, id: String, pick: Option<Pick>, extend: bool, cx: &mut Context<Self>) {
         if extend {
             if let Some(ix) = self.picked.iter().position(|picked| *picked == id) {
                 self.picked.remove(ix);
@@ -696,13 +780,21 @@ impl CanvasScreen {
             cx.notify();
             return;
         }
+        if self.selected.as_deref() != Some(id.as_str()) {
+            self.node = None;
+        }
         self.selected = Some(id);
-        if let Some(layer) = layer {
-            self.layer = layer;
+        match pick {
+            Some(Pick::Layer(layer)) => self.layer = layer,
+            Some(Pick::Node(node)) => self.node = Some(node),
+            None => {}
         }
         self.tab = InspectorTab::Inspect;
         if let (Some(canvas), Some(frame)) = (self.canvas(), self.selected_frame()) {
             self.status = model::selected_status(canvas, frame);
+        }
+        if let Some((_, node)) = self.selected_node() {
+            self.status = format!("{} selected", node.label());
         }
         self.sync_fields(cx);
         cx.notify();

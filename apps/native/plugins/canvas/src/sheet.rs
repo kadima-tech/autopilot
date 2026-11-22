@@ -1,14 +1,20 @@
 //! A frame's sheet: the screen it stands for, drawn at any scale. The canvas
 //! draws it zoomed, the full-screen room at a reading size and Play large,
 //! all from this one function. Design applies the room's styling, Wireframe
-//! strips it back for flow review; both keep the same elements.
+//! strips it back for flow review; both keep the same elements. A design
+//! frame's sheet is its element tree, drawn natively by [`artboard`].
 
+use super::artboard::{self, Art};
+use super::design::layout::Boxed;
+use super::design::Tokens;
 use super::model::{Frame, Layer, Representation, FRAME_H, FRAME_W, SCREEN_W, TAG_H};
 use autopilot_shared::design::preview::preview_document;
 use autopilot_ui::images::{picture_element, Picture};
 use autopilot_ui::theme::color;
 use autopilot_ui::web_preview::{self, web_preview};
 use gpui::{div, prelude::*, px, AnyElement, App, Div, FontWeight, SharedString, Stateful, Window};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 /// The sheets are the product being designed, not the app's chrome, so they
 /// keep their own paper colours (as Design's previews keep `PAPER`).
@@ -63,6 +69,15 @@ pub enum Mode {
     Play,
 }
 
+/// A design frame's layout and what it is drawn with.
+pub struct SheetArt<'a> {
+    pub laid: &'a Boxed,
+    pub tokens: &'a Tokens,
+    pub images: &'a HashMap<String, Picture>,
+    /// The element selected in this frame, outlined in Edit mode.
+    pub selected: Option<&'a str>,
+}
+
 pub struct SheetSpec<'a> {
     pub frame: &'a Frame,
     pub repr: Representation,
@@ -75,12 +90,22 @@ pub struct SheetSpec<'a> {
     /// The element picked in the inspector, outlined in Edit mode.
     pub picked: Option<Layer>,
     pub picture: Option<&'a Picture>,
+    /// A design frame's laid-out elements.
+    pub art: Option<SheetArt<'a>>,
     /// An id unique to where the sheet is drawn.
     pub key: &'a str,
 }
 
+/// What a click on a sheet picked: a written screen's heading or action, or
+/// one element of a design.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pick {
+    Layer(Layer),
+    Node(String),
+}
+
 /// Where a click on a sheet element goes.
-pub type OnElement = std::rc::Rc<dyn Fn(Layer, &mut gpui::Window, &mut gpui::App)>;
+pub type OnElement = Rc<dyn Fn(Pick, &mut Window, &mut App)>;
 
 pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
     let SheetSpec {
@@ -93,6 +118,7 @@ pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
         mode,
         picked,
         picture,
+        art,
         key,
     } = spec;
     let look = match repr {
@@ -112,10 +138,36 @@ pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
         if let Some(on_element) = on_element.clone() {
             el = el
                 .cursor_pointer()
-                .on_click(move |_, window, cx| on_element(layer, window, cx));
+                .on_click(move |_, window, cx| on_element(Pick::Layer(layer), window, cx));
         }
         el.into_any_element()
     };
+
+    // A design is its elements, fitted into the sheet and centred on it.
+    if let (Some(art), Some(design)) = (art, frame.design.as_ref()) {
+        let fit = (width / art.laid.w.max(1.) as f32).min(height / art.laid.h.max(1.) as f32);
+        let on_pick = on_element.clone().map(|on_element| -> artboard::OnPick {
+            Rc::new(move |id, window, cx| on_element(Pick::Node(id), window, cx))
+        });
+        return div()
+            .w(px(width))
+            .h(px(height))
+            .flex()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .bg(color(look.paper))
+            .child(artboard::render(Art {
+                root: &design.root,
+                laid: art.laid,
+                tokens: art.tokens,
+                scale: fit,
+                wire: repr == Representation::Wireframe,
+                images: art.images,
+                selected: art.selected.filter(|_| mode == Mode::Edit),
+                on_pick,
+            }));
+    }
 
     // An HTML screen is the page itself: no canvas card, head, heading or
     // action drawn around it. On the canvas it is the page's still (see
