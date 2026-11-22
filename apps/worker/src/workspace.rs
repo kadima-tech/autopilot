@@ -106,14 +106,18 @@ fn segment(value: &str) -> String {
     }
 }
 
-/// A turn's scratch directory. A turn that resumes its chat's harness session
-/// (`turn_id` None) uses one directory for the whole chat, because a harness
-/// keeps a session with the directory it ran in.
-pub fn scratch_path(config: &GitTransport, surface: &str, chat_id: &str, turn_id: Option<&str>) -> PathBuf {
+/// Surfaces whose turns resume one harness session per conversation.
+const SESSION_SURFACES: [&str; 2] = ["planning", "breakout"];
+
+/// A scratch turn's working directory. PM and breakout turns share one per
+/// conversation, because a harness such as Claude finds the session to resume
+/// by its directory; other scratch turns get their own.
+pub fn scratch_path(config: &GitTransport, surface: &str, chat_id: &str, turn_id: &str) -> PathBuf {
     let chat = config.data_dir.join("scratch").join(segment(surface)).join(segment(chat_id));
-    match turn_id {
-        Some(turn) => chat.join(segment(turn)),
-        None => chat.join("session"),
+    if SESSION_SURFACES.contains(&surface) {
+        chat.join("session")
+    } else {
+        chat.join(segment(turn_id))
     }
 }
 
@@ -1171,12 +1175,12 @@ mod tests {
     use crate::forge_access::ForgeAccessRenewal;
 
     #[test]
-    fn a_resumed_chat_keeps_one_scratch_directory() {
-        let config = GitTransport { data_dir: PathBuf::from("/data"), control_base: String::new() };
-        let first = scratch_path(&config, "canvas", "pconv_1", None);
-        assert_eq!(first, PathBuf::from("/data/scratch/canvas/pconv_1/session"));
-        assert_eq!(scratch_path(&config, "canvas", "pconv_1", None), first);
-        assert_eq!(scratch_path(&config, "breakout", "pconv_2", Some("turn_1")), PathBuf::from("/data/scratch/breakout/pconv_2/turn_1"));
+    fn pm_turns_share_one_scratch_directory_per_conversation() {
+        let config = GitTransport { data_dir: PathBuf::from("/data"), control_base: "http://127.0.0.1:1".into() };
+        let first = scratch_path(&config, "planning", "pconv_1", "pturn_1");
+        assert_eq!(first, scratch_path(&config, "planning", "pconv_1", "pturn_2"), "a resumed session needs the same directory");
+        assert_eq!(first, PathBuf::from("/data/scratch/planning/pconv_1/session"));
+        assert_ne!(scratch_path(&config, "design", "rev_1", "t1"), scratch_path(&config, "design", "rev_1", "t2"), "other scratch turns stay separate");
     }
 
     #[test]

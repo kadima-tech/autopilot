@@ -1,17 +1,14 @@
 //! The design agent's surfaces: the Agent tab holds its whole conversation
-//! beside its pending change and the first mapping pass, and the canvas
-//! has a button in its bottom-left corner that opens just the composer
-//! over the canvas for a quick adjustment. Both send to one conversation.
+//! beside its pending change and the first mapping pass, and the Canvas tab
+//! docks the same conversation's composer under the canvas, so the composer
+//! stays at the bottom whichever tab is open.
 
 use super::inspector::{heading, muted, section, WIDTH};
-use super::model::{DISCOVER, DISCOVER_HINT, QUICK_ASK, QUICK_ASK_HINT, QUICK_BODY, QUICK_TITLE};
+use super::model::{DISCOVER, DISCOVER_HINT};
 use super::{CanvasScreen, Overlay};
-use autopilot_ui::theme::{color, text, theme};
+use autopilot_ui::theme::{color, theme};
 use autopilot_ui::{Banner, Button};
-use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton};
-
-/// The quick composer's width over the canvas.
-const QUICK_W: f32 = 380.;
+use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Div};
 
 impl CanvasScreen {
     /// The Agent tab: the conversation, with the pending change and the
@@ -174,68 +171,32 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    /// The bottom-left corner of the canvas: the button, and the composer
-    /// above it while it is open.
-    pub(super) fn render_quick(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// Under the canvas: the agent's pending change while there is one, and
+    /// the composer, which the Agent tab shows at the bottom of its
+    /// conversation in the same place.
+    pub(super) fn render_dock(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
-        let button = Button::new(
-            "canvas-quick",
-            if self.quick { "✕ Close" } else { QUICK_ASK },
-        )
-        .tooltip_text(QUICK_ASK_HINT)
-        .when(!self.quick, |button| button.accent())
-        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_quick(window, cx)));
-        let panel = self.quick.then(|| {
-            let composer: AnyElement = match &self.agent {
-                Some(agent) => agent.quick.clone().into_any_element(),
-                None => div()
-                    .p(px(13.))
-                    .child(self.start_button("canvas-quick-start", cx))
-                    .into_any_element(),
-            };
-            let pending = self.canvas().is_some_and(|canvas| canvas.pending.is_some());
-            div()
-                .w(px(QUICK_W))
+        let composer: AnyElement = match &self.agent {
+            Some(agent) => agent.chat.clone().into_any_element(),
+            None => div()
+                .p(px(13.))
                 .flex()
-                .flex_col()
-                .rounded(px(10.))
-                .border_1()
-                .border_color(color(base.line))
-                .bg(color(base.panel))
-                .shadow_lg()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .px(px(13.))
-                        .pt(px(11.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(
-                            div()
-                                .text_size(text::body())
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(QUICK_TITLE),
-                        )
-                        .child(muted(QUICK_BODY)),
-                )
-                .when(pending, |el| {
-                    el.child(self.render_review("canvas-quick-pending", false, cx))
-                })
-                .child(composer)
-        });
+                .items_center()
+                .gap(px(10.))
+                .child(self.start_button("canvas-dock-start", cx))
+                .child(muted("Ask the design agent for changes; it edits this canvas."))
+                .into_any_element(),
+        };
+        let pending = self.canvas().is_some_and(|canvas| canvas.pending.is_some());
         div()
-            .absolute()
-            .left(px(12.))
-            .bottom(px(13.))
+            .flex_none()
             .flex()
             .flex_col()
-            .items_start()
-            .gap(px(8.))
-            // A click here never starts a pan on the canvas underneath.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .children(panel)
-            .child(button)
+            .bg(color(base.panel))
+            .border_t_1()
+            .border_color(color(base.line))
+            .when(pending, |el| el.child(self.render_review("canvas-dock-pending", false, cx)))
+            .child(composer)
             .into_any_element()
     }
 }

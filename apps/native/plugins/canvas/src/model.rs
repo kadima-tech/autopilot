@@ -576,26 +576,10 @@ pub const DISCOVER_HINT: &str =
 pub const DISCOVER_REQUEST: &str = "Map the app as it is today into the app room: render each screen you can reach, and link the frames in the order a user moves between them.";
 pub const NO_PROJECT: &str = "Choose a project to open its canvas.";
 pub const SELECT_HINT: &str = "Select a frame or add one to start.";
-pub const QUICK_ASK: &str = "Ask the agent";
-pub const QUICK_ASK_HINT: &str =
-    "Ask the design agent for a quick change without leaving the canvas";
-pub const QUICK_TITLE: &str = "Quick adjustment";
-pub const QUICK_BODY: &str = "Tell the design agent what to change; it edits this canvas. The full conversation is in the Agent tab.";
-pub const KEYS_HINT: &str = "Space drag to pan · Scroll to zoom · 0 to fit";
 pub const STALE: &str = "The canvas changed. Refresh the proposal before applying.";
 pub const NO_LINK: &str = "This action has no linked screen.";
 pub const COMBINE_HINT: &str =
     "Shift-click frames in any rooms to combine them into a new direction.";
-
-/// The status line after selecting a frame.
-pub fn selected_status(canvas: &Canvas, frame: &Frame) -> String {
-    let room = canvas.room(&frame.room);
-    format!(
-        "{} selected · {}",
-        frame.name,
-        room.map_or("", |room| room.stamp.as_str())
-    )
-}
 
 #[cfg(test)]
 mod tests {

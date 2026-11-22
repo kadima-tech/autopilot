@@ -23,8 +23,6 @@ struct CanvasState {
     tab: CanvasTab,
     /// The inspector's tab beside the canvas.
     inspector: InspectorTab,
-    /// The agent's composer was open over the canvas.
-    quick: bool,
 }
 
 pub struct CanvasPlugin;
@@ -56,7 +54,6 @@ impl Plugin for CanvasPlugin {
                     saved.inspector,
                     cx,
                 )
-                .with_quick(saved.quick)
             });
             Box::new(CanvasView {
                 screen,
@@ -98,7 +95,6 @@ impl View for CanvasView {
             wireframe: screen.repr() == Representation::Wireframe,
             tab: screen.tab(),
             inspector: screen.inspector(),
-            quick: screen.quick(),
         })
         .unwrap_or_default()
     }

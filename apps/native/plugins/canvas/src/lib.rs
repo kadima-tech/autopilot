@@ -3,7 +3,8 @@
 //! and the directions proposed for new features; frames are screens whose
 //! actions link into flows. The view lays them out on an infinite canvas
 //! (`board`), edits the selection in the inspector (`inspector`), talks to
-//! the design agent in its own tab and over the canvas (`agent`), and plays
+//! the design agent through a composer that stays at the bottom of both tabs
+//! (`agent`), and plays
 //! a room's flow, shows a room full screen and compares versions in
 //! overlays (`overlays`). The rules and payloads are in `model`; the
 //! document lives in the plugin's server half (`plugins/canvas`).
@@ -35,8 +36,7 @@ use gpui::{
     Subscription, Window,
 };
 use model::{
-    Canvas, CanvasPage, CanvasTab, InspectorTab, Layer, Representation, VersionPage, KEYS_HINT,
-    STALE, ZOOM,
+    Canvas, CanvasPage, CanvasTab, InspectorTab, Layer, Representation, VersionPage, STALE, ZOOM,
 };
 use serde_json::{json, Value};
 use std::cell::Cell;
@@ -89,12 +89,11 @@ enum Overlay {
 }
 
 /// The design agent's conversation: the whole of it in the Agent tab, and
-/// just its composer over the canvas for quick adjustments. Both send
-/// through the same source.
+/// just its composer under the canvas, so one composer (and its draft) stays
+/// at the bottom whichever tab is open.
 struct AgentChat {
     conversation_id: String,
     chat: Entity<ChatView<ApiChatSource>>,
-    quick: Entity<ChatView<ApiChatSource>>,
 }
 
 /// The inspector's fields; each applies on Enter.
@@ -116,7 +115,6 @@ pub struct CanvasScreen {
     page: Option<CanvasPage>,
     reads: Coalesced,
     error: Option<String>,
-    status: String,
     busy: bool,
     selected: Option<String>,
     /// Frames shift-clicked for combining, in the order picked.
@@ -125,8 +123,6 @@ pub struct CanvasScreen {
     repr: Representation,
     tab: CanvasTab,
     inspector: InspectorTab,
-    /// The agent's composer is open over the canvas.
-    quick: bool,
     hand: bool,
     space: bool,
     viewport: Viewport,
@@ -189,7 +185,6 @@ impl CanvasScreen {
             page: None,
             reads: Coalesced::default(),
             error: None,
-            status: "All rooms visible".to_owned(),
             busy: false,
             selected: None,
             picked: Vec::new(),
@@ -197,7 +192,6 @@ impl CanvasScreen {
             repr,
             tab,
             inspector,
-            quick: false,
             hand: false,
             space: false,
             viewport: Viewport::default(),
@@ -235,17 +229,6 @@ impl CanvasScreen {
     /// The tab the window remembers.
     pub fn tab(&self) -> CanvasTab {
         self.tab
-    }
-
-    /// Open the agent's composer over the canvas as the window left it.
-    pub fn with_quick(mut self, quick: bool) -> Self {
-        self.quick = quick;
-        self
-    }
-
-    /// Whether the agent's composer is open over the canvas.
-    pub fn quick(&self) -> bool {
-        self.quick
     }
 
     /// The inspector tab the window remembers.
@@ -425,14 +408,12 @@ impl CanvasScreen {
                 client.send_json("POST", &format!("/api/canvas/{}/ops", path(&project)), body)
             },
             move |this, canvas, _| {
-                let label = title.unwrap_or_else(|| "Edited the canvas".to_owned());
                 this.undo.push(Step {
                     before,
                     after: canvas.revision,
-                    title: label.clone(),
+                    title: title.unwrap_or_else(|| "Edited the canvas".to_owned()),
                 });
                 this.redo.clear();
-                this.status = label;
             },
             cx,
         );
@@ -503,10 +484,7 @@ impl CanvasScreen {
                     body,
                 )
             },
-            move |this, canvas, _| {
-                this.status = title;
-                then(this, canvas.revision);
-            },
+            move |this, canvas, _| then(this, canvas.revision),
             cx,
         );
     }
@@ -541,11 +519,6 @@ impl CanvasScreen {
                 )
             },
             move |this, _, _| {
-                this.status = match decision {
-                    "accept" => "Applied the agent's change".to_owned(),
-                    "refresh" => "Review refreshed. Compare before applying.".to_owned(),
-                    _ => "Agent proposal dismissed".to_owned(),
-                };
                 if decision == "refresh" {
                     this.overlay = Some(Overlay::Compare);
                 } else if matches!(this.overlay, Some(Overlay::Compare)) {
@@ -721,11 +694,6 @@ impl CanvasScreen {
             } else {
                 self.picked.push(id.clone());
             }
-            self.status = format!(
-                "{} frame{} picked to combine",
-                self.picked.len(),
-                if self.picked.len() == 1 { "" } else { "s" }
-            );
             cx.notify();
             return;
         }
@@ -734,9 +702,6 @@ impl CanvasScreen {
             self.layer = layer;
         }
         self.inspector = InspectorTab::Inspect;
-        if let (Some(canvas), Some(frame)) = (self.canvas(), self.selected_frame()) {
-            self.status = model::selected_status(canvas, frame);
-        }
         self.sync_fields(cx);
         cx.notify();
     }
@@ -765,8 +730,8 @@ impl CanvasScreen {
 
     fn set_tab(&mut self, tab: CanvasTab, window: &mut Window, cx: &mut Context<Self>) {
         self.tab = tab;
+        self.show_transcript(cx);
         if tab == CanvasTab::Agent {
-            self.quick = false;
             match &self.agent {
                 Some(agent) => agent.chat.read(cx).focus_composer(window, cx),
                 None => self.ensure_agent(cx),
@@ -776,34 +741,29 @@ impl CanvasScreen {
         cx.notify();
     }
 
+    /// The Agent tab shows the whole conversation; the Canvas tab just its
+    /// composer, under the canvas.
+    fn show_transcript(&self, cx: &mut Context<Self>) {
+        let Some(agent) = &self.agent else {
+            return;
+        };
+        let transcript = match self.tab {
+            CanvasTab::Agent => Transcript::Full,
+            CanvasTab::Canvas => Transcript::Hidden,
+        };
+        agent
+            .chat
+            .update(cx, |chat, cx| chat.set_transcript(transcript, cx));
+    }
+
     fn set_inspector(&mut self, tab: InspectorTab, cx: &mut Context<Self>) {
         self.inspector = tab;
         cx.emit(ScreenEvent::Changed);
         cx.notify();
     }
 
-    /// Open or close the agent's composer over the canvas.
-    fn toggle_quick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.quick = !self.quick;
-        if self.quick {
-            match &self.agent {
-                Some(agent) => agent.quick.read(cx).focus_composer(window, cx),
-                None => self.ensure_agent(cx),
-            }
-        } else {
-            self.focus.focus(window);
-        }
-        cx.emit(ScreenEvent::Changed);
-        cx.notify();
-    }
-
     fn set_repr(&mut self, repr: Representation, cx: &mut Context<Self>) {
         self.repr = repr;
-        self.status = match repr {
-            Representation::Design => "Design view · Same screens and links",
-            Representation::Wireframe => "Wireframe view · Same screens and links",
-        }
-        .to_owned();
         cx.emit(ScreenEvent::Changed);
         cx.notify();
     }
@@ -904,22 +864,15 @@ impl CanvasScreen {
             Arc::new(PlanningBackend::new(conversation).working("Design agent is working…"));
         let client = self.client.clone();
         let source = cx.new(|cx| ApiChatSource::new(client, backend, cx));
-        let chat = chat_view(
-            source.clone(),
-            self.registry.clone(),
-            self.links.clone(),
-            cx,
-        );
-        let quick = chat_view(source, self.registry.clone(), self.links.clone(), cx);
-        quick.update(cx, |quick, cx| quick.set_transcript(Transcript::Hidden, cx));
+        let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
         if let Some(text) = self.agent_request.take() {
             chat.update(cx, |chat, cx| chat.send_text(text, cx));
         }
         self.agent = Some(AgentChat {
             conversation_id,
             chat,
-            quick,
         });
+        self.show_transcript(cx);
         cx.notify();
     }
 
@@ -968,10 +921,6 @@ impl CanvasScreen {
                 }
             },
         );
-    }
-
-    fn footer_hint(&self) -> &'static str {
-        KEYS_HINT
     }
 }
 

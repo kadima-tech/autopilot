@@ -195,7 +195,7 @@ impl CanvasScreen {
                     .map(|room| room.id.clone())
             });
         let Some(room) = room else {
-            self.status = "Add a frame to play the flow".to_owned();
+            self.error = Some("Add a frame to play the flow.".to_owned());
             cx.notify();
             return;
         };
