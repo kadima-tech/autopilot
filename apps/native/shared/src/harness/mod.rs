@@ -10,8 +10,11 @@
 //! - [`selection`]: one [`HarnessSelection`] (instance + model) with its
 //!   defaults, validation and request fields, and the [`PickerView`] the
 //!   GPUI picker renders.
+//! - [`chosen`]: the selection a user explicitly made for a chat, kept on
+//!   disk per chat.
 
 pub mod catalog;
+pub mod chosen;
 pub mod definition;
 pub mod instances;
 pub mod policy;
@@ -20,6 +23,7 @@ pub mod selection;
 pub use catalog::{
     catalog_for_adapter, model_support, CatalogState, ModelOption, ModelSupport, NoteTone,
 };
+pub use chosen::{chosen_harnesses, ChosenHarnesses};
 pub use instances::{
     found_candidates, harness_instance_key, harness_instance_options, shared_usage_groups,
     usage_summary, FoundCandidate, HarnessInstanceOption, SharedUsageGroup,
