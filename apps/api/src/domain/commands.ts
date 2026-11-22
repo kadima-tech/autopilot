@@ -21,6 +21,8 @@ import {
   changeRequestNumber,
   changeRequestReadiness,
   emptyHarnessModelCatalog,
+  githubApprovalReach,
+  githubPlatformMessage,
   projectHarnessAccount,
   projectAutoApprovesTools,
   projectHarnessPolicy,
@@ -1237,6 +1239,11 @@ export class CommandService {
    * A rule is decided once per run: a call whose rule is already waiting shares
    * that approval, one the user approved in this run is allowed, and one they
    * denied is answered again without a new card, naming the missing grant.
+   *
+   * An intercepted GitHub operation (`GITHUB_INTERCEPTS`) is decided before
+   * any of that: a platform-tracked one is refused with the platform's way to
+   * do it, and an approval-gated one always asks, whatever auto-approve and
+   * the project's rules say.
    */
   async requestToolApproval(input: {
     token?: string;
@@ -1255,6 +1262,21 @@ export class CommandService {
         : {};
     const subject = toolApprovalSubject(tool, toolInput);
     const allow = { ok: true, result: { decision: "allow" satisfies ToolApprovalDecision } } as const;
+
+    if (subject.intercept?.handling === "platform") {
+      return {
+        ok: true,
+        result: { decision: "deny" satisfies ToolApprovalDecision, message: githubPlatformMessage(subject.intercept) },
+      };
+    }
+    if (subject.intercept?.handling === "approval") {
+      return this.askToolApproval(
+        requester,
+        { tool, rule: null, input: toolInput, alwaysAsk: true, operation: subject.intercept.operation },
+        subject.summary,
+        `${subject.detail}\n\n${githubApprovalReach(subject.intercept)}`,
+      );
+    }
 
     const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [requester.projectId]);
     const policy = await toolApprovalPolicy(this.db, requester.projectId, await effectiveConfiguration(this.db, project?.configuration));
@@ -1286,8 +1308,22 @@ export class CommandService {
       }
     }
 
+    return this.askToolApproval(
+      requester,
+      { tool, rule: subject.rule, input: toolInput },
+      subject.summary,
+      `${subject.detail}\n\n${toolApprovalReach(subject.rule)}`,
+    );
+  }
+
+  /** Record a pending `tool` approval and tell the workstream; the harness hook polls its status. */
+  private async askToolApproval(
+    requester: ToolApprovalRequester,
+    scope: Record<string, unknown>,
+    title: string,
+    detail: string,
+  ): Promise<CommandResult> {
     const approvalId = newId("apv");
-    const scope = { tool, rule: subject.rule, input: toolInput };
     await this.db.rows(
       `insert into approvals (id, workstream_id, review_id, task_id, run_id, action, scope, status)
        values ($1,$2,$3,$4,$5,'tool',$6::jsonb,'pending')`,
@@ -1302,8 +1338,8 @@ export class CommandService {
             approvalId,
             runId: requester.runId,
             action: "tool",
-            title: subject.summary,
-            detail: `${subject.detail}\n\n${toolApprovalReach(subject.rule)}`,
+            title,
+            detail,
             severity: "normal",
             scope,
           },
@@ -3437,6 +3473,7 @@ export class CommandService {
    *
    * Runs elsewhere in the project are blocked on the same kind of question; an
    * approval whose run already ended is left for `resolveApproval` to refuse.
+   * An always-ask one (an approval-gated GitHub operation) waits for the user.
    */
   private async releasePendingToolApprovals(projectId: string, actorId: string): Promise<void> {
     const pending = await this.db.rows<Row>(
@@ -3444,6 +3481,7 @@ export class CommandService {
          left join workstreams w on w.id = a.workstream_id
          left join design_reviews r on r.id = a.review_id
         where coalesce(w.project_id, r.project_id) = $1 and a.action = 'tool' and a.status = 'pending'
+          and coalesce(a.scope->>'alwaysAsk', 'false') <> 'true'
         order by a.requested_at`,
       [projectId],
     );

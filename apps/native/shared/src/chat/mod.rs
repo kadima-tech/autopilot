@@ -412,6 +412,12 @@ impl ChatWidgetData {
     pub fn is_tool_approval(&self) -> bool {
         self.text("action") == "tool"
     }
+
+    /// Whether the card offers "Auto-approve all": a tool approval that
+    /// auto-approve could decide, so not an approval-gated GitHub operation.
+    pub fn offers_auto_approve(&self) -> bool {
+        self.is_tool_approval() && !self.always_asks()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -669,6 +675,13 @@ mod tests {
             }
         );
         assert!(write.always_asks());
+
+        let tool = data(json!({ "action": "tool", "scope": { "rule": "bash:docker ps" } }));
+        assert!(tool.offers_auto_approve());
+        let gated = data(json!({ "action": "tool", "scope": { "rule": null, "alwaysAsk": true } }));
+        assert!(!gated.offers_auto_approve(), "an always-ask GitHub operation is the user's call");
+        assert_eq!(gated.always_allow_label(), None);
+        assert!(!write.offers_auto_approve());
 
         let followup =
             data(json!({ "scope": { "approveLabel": "Verify setup", "declineLabel": null } }));

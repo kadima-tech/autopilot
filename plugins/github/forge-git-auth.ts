@@ -26,7 +26,11 @@ export function isGithubRemote(remoteUrl: string | null | undefined): boolean {
 }
 
 /**
- * Environment that makes git authenticate to github.com with `token`.
+ * Environment that makes git, and `gh`, authenticate to github.com with `token`.
+ *
+ * `GH_TOKEN` carries the same token as the helper's variable, so a run's `gh`
+ * calls act as the project's GitHub connection rather than whatever account
+ * the machine's `gh` is logged in to; the run receives no new credential.
  *
  * An empty helper first clears inherited helpers for github.com (a keychain
  * holding another account would otherwise answer first), then a helper reads
@@ -42,5 +46,5 @@ export function githubGitEnv(token: string, base: NodeJS.ProcessEnv = process.en
     ],
     ...GITHUB_SSH_PREFIXES.map((prefix): GitConfigEntry => [`url.${GITHUB_HTTPS}.insteadOf`, prefix]),
   ];
-  return { [TOKEN_VAR]: token, ...gitConfigEnv(entries, base) };
+  return { [TOKEN_VAR]: token, GH_TOKEN: token, ...gitConfigEnv(entries, base) };
 }
