@@ -41,10 +41,10 @@ const OPERATIONS = [
  * instructions and the capture tool.
  */
 export const APP_DISCOVERY = [
-  `Mapping the app: the app room shows the product as it is, every screen rebuilt as a design frame (kind "design") from canvas elements so each part can be selected and edited; never put a screenshot or an HTML page in the app room.`,
-  `Create the room with room.add id "app", role "app" when it is missing. To see a screen, render it with ${CAPTURE_TOOL}: it returns the screenshot as a file to open as your reference and never changes the canvas.`,
-  "Rebuild what you see at the screenshot's size (its width and height in points): the window chrome, navigation, sidebars, lists, cards, tabs, inputs, buttons, badges and text, with the real labels and colours (hex where the tokens differ). One frame per screen, laid out left to right in the order a user meets them, one row per area; set heading to what the screen is for, action to the control that leads on and next to the frame it opens, so the flow links stay.",
-  `Send a screen as one frame.add with its whole design, then fix details with node operations. Where an element cannot express something on the screen (for example scrolling, a chart, a gradient, a code view), use the nearest element, write the gap in the frame's note starting "Gap:" and list the gaps in your reply.`,
+  `Mapping the app: the app room shows the product as it is, each screen rebuilt as a design frame from canvas elements so every part can be selected; never put a screenshot or HTML page in it. Create it with room.add id "app", role "app" when missing.`,
+  `To see a screen, render it with ${CAPTURE_TOOL}: it returns the screenshot as a file to open as your reference and never changes the canvas.`,
+  "Rebuild it at the screenshot's size in points: chrome, navigation, sidebars, lists, tabs, inputs, buttons, badges and text, with the real labels and colours (hex where tokens differ). Lay frames out left to right in the order a user meets them; set action to the control that leads on and next to the frame it opens.",
+  `Send a screen as one frame.add, then fix details with node operations. Where elements cannot express something (scrolling, a chart, a code view…), use the nearest one, note it on the frame starting "Gap:" and list the gaps in your reply.`,
 ].join(" ");
 
 /** What the canvas agent is told, on top of the platform's canvas agent rules. */

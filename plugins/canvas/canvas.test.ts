@@ -4,6 +4,7 @@ import type { PluginStorage } from "@autopilot/plugin-api";
 import { AGENT_INSTRUCTIONS, canvasTools, readable, type ScreenRenderer } from "./agent";
 import { agentAppliesDirectly, applyOps, CanvasError, CanvasOp, describeOps, emptyCanvas, nextSlot, roomStamp } from "./canvas";
 import { CanvasStore, StaleChangeError } from "./store";
+import { AGENT_INSTRUCTIONS_MAX } from "../../apps/api/src/domain/tools";
 
 function memoryStorage(): PluginStorage {
   const data = new Map<string, unknown>();
@@ -312,9 +313,10 @@ test("the agent rebuilds app screens from elements: screenshots and HTML pages a
 });
 
 test("the instructions rebuild the app from elements and report gaps rather than placing screenshots", () => {
-  assert.match(AGENT_INSTRUCTIONS.instructions, /never put a screenshot or an HTML page in the app room/);
+  assert.match(AGENT_INSTRUCTIONS.instructions, /never put a screenshot or HTML page in it/);
   assert.match(AGENT_INSTRUCTIONS.instructions, /Gap:/);
   assert.match(AGENT_INSTRUCTIONS.instructions, /next to the frame it opens/);
+  assert.ok(AGENT_INSTRUCTIONS.instructions.length <= AGENT_INSTRUCTIONS_MAX, `the host refuses instructions over ${AGENT_INSTRUCTIONS_MAX} characters`);
 });
 
 const screen = {
