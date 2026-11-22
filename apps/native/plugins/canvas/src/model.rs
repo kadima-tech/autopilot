@@ -102,13 +102,16 @@ pub struct Frame {
     /// `project` or `local`.
     #[serde(deserialize_with = "de::string")]
     pub style: String,
-    /// `screen`, `html` or `image`.
+    /// `screen`, `design`, `html` or `image`.
     #[serde(deserialize_with = "de::string")]
     pub kind: String,
     #[serde(deserialize_with = "de::string")]
     pub html: String,
     #[serde(deserialize_with = "de::string")]
     pub image: String,
+    /// The screen as elements, for a design frame.
+    #[serde(deserialize_with = "crate::design::read_design")]
+    pub design: Option<crate::design::Design>,
     #[serde(deserialize_with = "de::string")]
     pub author: String,
 }
@@ -194,6 +197,8 @@ pub struct CanvasPage {
     pub preview: Option<Canvas>,
     pub history: Vec<VersionSummary>,
     pub links: Links,
+    /// The design system design frames are drawn with and checked against.
+    pub tokens: crate::design::Tokens,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -509,9 +514,13 @@ pub fn link(frame: &str, to: Option<&str>) -> Value {
     json!({ "op": "frame.update", "frame": frame, "next": to })
 }
 
-/// A new frame in `room`; the server places it after the room's last.
+/// A new frame in `room`, a design built from elements; the server places
+/// it after the room's last.
 pub fn add_frame(room: &str) -> Value {
-    json!({ "op": "frame.add", "room": room, "name": "New screen", "heading": "New screen", "action": "Continue" })
+    json!({
+        "op": "frame.add", "room": room, "name": "New screen", "heading": "New screen", "action": "Continue",
+        "kind": "design", "design": crate::design::starter("New screen", "Continue")
+    })
 }
 
 /// The first room of an empty canvas, to draw in before any agent has.
@@ -552,6 +561,7 @@ pub const DISCOVER_HINT: &str =
     "An engineering run reads the code and replicates its screens and flows into the app room.";
 pub const NO_PROJECT: &str = "Choose a project to open its canvas.";
 pub const SELECT_HINT: &str = "Select a frame or add one to start.";
+pub const ELEMENT_HINT: &str = "Click an element on the canvas or in the layers to edit it.";
 pub const KEYS_HINT: &str = "Space drag to pan · Scroll to zoom · 0 to fit";
 pub const STALE: &str = "The canvas changed. Refresh the proposal before applying.";
 pub const NO_LINK: &str = "This action has no linked screen.";

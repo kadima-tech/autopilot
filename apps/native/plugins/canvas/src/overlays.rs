@@ -3,7 +3,7 @@
 //! and the agent's pending change against the canvas.
 
 use super::model::{advance, Canvas, Frame, Representation, NO_LINK};
-use super::sheet::{self, Mode, SheetSpec};
+use super::sheet::{self, Mode, Pick, SheetArt, SheetSpec};
 use super::{CanvasScreen, Overlay};
 use autopilot_ui::theme::{color, text, theme, MONO_FONT};
 use autopilot_ui::{Banner, Button, Dialog, Select};
@@ -36,20 +36,21 @@ impl CanvasScreen {
             cx.notify();
         });
         Some(match overlay {
-            Overlay::Focus(room) => self.render_focus(&room, close, cx),
+            Overlay::Focus(room) => self.render_focus(&room, close, window, cx),
             Overlay::Play {
                 room,
                 frame,
                 dead_end,
-            } => self.render_play(&room, &frame, dead_end, close, cx),
+            } => self.render_play(&room, &frame, dead_end, close, window, cx),
             Overlay::History { before, after } => {
                 self.render_history(before, after, close, window, cx)
             }
-            Overlay::Compare => self.render_compare(close, cx),
+            Overlay::Compare => self.render_compare(close, window, cx),
         })
     }
 
     /// A sheet at a fixed size, for the overlays.
+    #[allow(clippy::too_many_arguments)]
     fn sheet_at(
         &self,
         canvas: &Canvas,
@@ -57,6 +58,7 @@ impl CanvasScreen {
         (width, height): (f32, f32),
         mode: Mode,
         key: &str,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let alternative = canvas
@@ -64,9 +66,33 @@ impl CanvasScreen {
             .is_some_and(|room| !room.is_app() && room.stamp != "A");
         let id = frame.id.clone();
         let entity = cx.entity();
+        // Playing, an action or an element a pointer acts on (a button, a
+        // link, or anything inside one) follows the frame's link.
+        let acts: Vec<String> = frame
+            .design
+            .as_ref()
+            .map(|design| {
+                design
+                    .root
+                    .outline()
+                    .into_iter()
+                    .filter(|(_, node)| {
+                        design
+                            .root
+                            .path(&node.id)
+                            .is_some_and(|path| path.iter().any(|n| n.is_interactive()))
+                    })
+                    .map(|(_, node)| node.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         let on_element: sheet::OnElement = match mode {
-            Mode::Play => Rc::new(move |layer, _, cx| {
-                if layer == super::model::Layer::Action {
+            Mode::Play => Rc::new(move |pick, _, cx| {
+                let follows = match &pick {
+                    Pick::Layer(layer) => *layer == super::model::Layer::Action,
+                    Pick::Node(node) => acts.contains(node),
+                };
+                if follows {
                     let id = id.clone();
                     entity.update(cx, |this, cx| this.advance(&id, cx));
                 }
@@ -76,6 +102,7 @@ impl CanvasScreen {
                 entity.update(cx, |this, cx| this.locate(id, cx));
             }),
         };
+        let laid = self.laid_out(frame, window);
         sheet::render(
             SheetSpec {
                 frame,
@@ -87,6 +114,12 @@ impl CanvasScreen {
                 mode,
                 picked: None,
                 picture: self.images.get(&frame.image),
+                art: laid.as_deref().map(|laid| SheetArt {
+                    laid,
+                    tokens: &self.tokens,
+                    images: &self.images,
+                    selected: None,
+                }),
                 key,
             },
             Some(on_element),
@@ -97,6 +130,7 @@ impl CanvasScreen {
         &mut self,
         room_id: &str,
         close: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(canvas) = self.canvas().cloned() else {
@@ -133,6 +167,7 @@ impl CanvasScreen {
                         (FOCUS_W, FOCUS_H),
                         Mode::Focus,
                         &format!("focus-{}", frame.id),
+                        window,
                         cx,
                     )),
             );
@@ -238,6 +273,7 @@ impl CanvasScreen {
         frame_id: &str,
         dead_end: bool,
         close: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(canvas) = self.canvas().cloned() else {
@@ -248,15 +284,26 @@ impl CanvasScreen {
         };
         let title = format!("{} · {} · {}", room.stamp, room.title, frame.name);
         // An HTML or image screen has no drawn action inside it, so Play
-        // carries the action itself. A written screen's action is in the
-        // screen, where it is clickable.
-        let action = (!frame.action.is_empty() && frame.kind != "screen").then(|| {
+        // carries the action itself. A written screen's action, and a
+        // design's buttons and links, are in the screen, where they are
+        // clickable.
+        let clickable = frame.kind == "screen"
+            || frame.design.as_ref().is_some_and(|design| {
+                design
+                    .root
+                    .outline()
+                    .iter()
+                    .any(|(_, node)| node.is_interactive())
+            });
+        let action = (!frame.action.is_empty() && !clickable).then(|| {
             let id = frame.id.clone();
             Button::new("canvas-play-action", format!("{} →", frame.action))
                 .primary()
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.advance(&id, cx)))
         });
-        let hint = if frame.kind == "screen" && !frame.action.is_empty() {
+        let hint = if clickable && frame.kind == "design" {
+            "Click a button or link to follow the screen's link. Escape returns to the canvas."
+        } else if clickable && !frame.action.is_empty() {
             "Click the action to follow its link. Escape returns to the canvas."
         } else if action.is_some() {
             "Use the action to follow its link. Escape returns to the canvas."
@@ -272,6 +319,7 @@ impl CanvasScreen {
                 (PLAY_W, PLAY_H),
                 Mode::Play,
                 &format!("play-{}", frame.id),
+                window,
                 cx,
             ))
             .when_some(action, |el, action| el.child(action))
@@ -395,6 +443,7 @@ impl CanvasScreen {
     fn render_compare(
         &mut self,
         close: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(page) = self.page.clone() else {
@@ -428,6 +477,7 @@ impl CanvasScreen {
                         (FOCUS_W, FOCUS_H),
                         Mode::Focus,
                         &format!("before-{}", before.id),
+                        window,
                         cx,
                     )
                     .into_any_element(),
@@ -446,6 +496,7 @@ impl CanvasScreen {
                         (FOCUS_W, FOCUS_H),
                         Mode::Focus,
                         &format!("after-{}", after.id),
+                        window,
                         cx,
                     )),
             );
