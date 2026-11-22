@@ -210,6 +210,16 @@ impl TranscriptSelection {
 /// What a click on one of a block's link ranges does.
 pub type Click = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
+/// The cursor over selectable text: the pointing hand over a link, the
+/// I-beam everywhere else. One rule, used by every block.
+pub fn text_cursor(over_link: bool) -> CursorStyle {
+    if over_link {
+        CursorStyle::PointingHand
+    } else {
+        CursorStyle::IBeam
+    }
+}
+
 /// A `StyledText` block that participates in the transcript selection.
 pub struct SelectableText {
     element_id: ElementId,
@@ -307,6 +317,9 @@ impl Element for SelectableText {
         cx: &mut App,
     ) {
         let view = window.current_view();
+        // Selectable text always offers the I-beam; the link request below is
+        // pushed later and so wins while the pointer is over a link.
+        window.set_cursor_style(text_cursor(false), hitbox);
         let dragging = {
             let state = self.selection.0.borrow();
             state.moving
@@ -444,6 +457,12 @@ pub fn selected_slice(text: &str, anchor: usize, head: usize) -> Option<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_is_an_ibeam_and_links_are_a_pointing_hand() {
+        assert_eq!(text_cursor(false), CursorStyle::IBeam);
+        assert_eq!(text_cursor(true), CursorStyle::PointingHand);
+    }
 
     #[test]
     fn a_drag_copies_the_slice_in_either_direction() {
