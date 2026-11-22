@@ -14,10 +14,8 @@ test("append preserves a historical timestamp for imported events", async () => 
     exec: async () => {},
     close: async () => {},
   } as unknown as Db;
-  const db = {
-    ...inner,
-    tx: async (fn: (tx: Db) => Promise<unknown>) => fn(inner),
-  } as Db;
+  inner.tx = async <T>(fn: (tx: Db) => Promise<T>) => fn(inner);
+  const db = inner;
 
   const store = new EventStore(db);
   const stored = await store.append(
@@ -49,10 +47,8 @@ test("append leaves live events on the database clock", async () => {
     exec: async () => {},
     close: async () => {},
   } as unknown as Db;
-  const db = {
-    ...inner,
-    tx: async (fn: (tx: Db) => Promise<unknown>) => fn(inner),
-  } as Db;
+  inner.tx = async <T>(fn: (tx: Db) => Promise<T>) => fn(inner);
+  const db = inner;
 
   const store = new EventStore(db);
   const stored = await store.append("ws_live", [
@@ -133,10 +129,8 @@ test("append bounds an oversized tool result before it reaches the database", as
     exec: async () => {},
     close: async () => {},
   } as unknown as Db;
-  const db = {
-    ...inner,
-    tx: async (fn: (tx: Db) => Promise<unknown>) => fn(inner),
-  } as Db;
+  inner.tx = async <T>(fn: (tx: Db) => Promise<T>) => fn(inner);
+  const db = inner;
 
   const huge = "x".repeat(500_000);
   const store = new EventStore(db);

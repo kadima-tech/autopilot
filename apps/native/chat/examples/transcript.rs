@@ -11,7 +11,8 @@
 //!
 //! `--state` is one of working, started, queued, waiting, access, completed,
 //! failed, interrupted, recovering, resumed, unavailable, restoring, empty,
-//! loading, error. `access` pins an environment write approval.
+//! loading, error. `access` pins an environment write approval; `github` an
+//! approval-gated GitHub operation.
 
 use autopilot_chat::ChatView;
 use autopilot_chat::{
@@ -44,7 +45,26 @@ use std::rc::Rc;
 
 const TURN: &str = "t1";
 const BURST: &str = "activity:t1:3";
-const USER_TEXT: &str = "Make ongoing work clear. Follow ptask_e6b7833df3 and [the pull request](https://example.com/pr/436) from the transcript.";
+const USER_TEXT: &str = "Make ongoing work clear.\n\n\
+### Original objective\n\n\
+Deliver [the pull request](https://example.com/pr/436) from the transcript: every reference works \
+and Markdown stays inside its own message. Keep the Quiet-tray in place and do not change the \
+shared chat renderer twice.\n\n\
+### What the agent reported\n\n\
+- The previous run left the branch `agent/gh-436` targeting main.\n\
+- The fenced code in this request belongs to the user, not to the agent below.\n\n\
+```\ncode that belongs to the user\n```\n";
+
+const ANSWER_TEXT: &str = "I'll start with discovery: reading the guide and the chat code.\n\n\
+### Findings\n\n\
+1. The transcript is one row per entry.\n\
+2. Each message owns its background.\n\n\
+```rust\n\
+fn main() {\n\
+    println!(\"the code stays in the answer\");\n\
+}\n\
+```\n\n\
+Next I'll write the regression test.";
 
 struct Fixed {
     view: ChatViewModel,
@@ -293,6 +313,34 @@ fn write_approval() -> ChatEntry {
     }
 }
 
+/// An approval-gated GitHub operation: one call, no "Always allow" and no
+/// "Auto-approve all", with the line that says auto-approve does not apply.
+fn github_approval() -> ChatEntry {
+    ChatEntry {
+        key: "apv_github".into(),
+        turn_id: Some(TURN.into()),
+        created_at: ago(5),
+        role: ChatRole::System,
+        kind: ChatEntryKind::Widget,
+        widget: Some(ChatWidgetData {
+            kind: WidgetKind::Approval,
+            data: json!({
+                "approvalId": "apv_github",
+                "action": "tool",
+                "title": "Run `git push --force origin main`",
+                "detail": "Rewrite main after the rebase\n\ngit push --force origin main\n\nThis GitHub operation always asks (A force push rewrites published history, which cannot be undone from the run.) Approve allows this one call; Always allow and auto-approve do not apply.",
+                "scope": {
+                    "tool": "Bash",
+                    "rule": null,
+                    "alwaysAsk": true,
+                    "operation": "git push --force"
+                }
+            }),
+        }),
+        ..Default::default()
+    }
+}
+
 fn model(state: &str) -> ChatViewModel {
     if matches!(state, "empty" | "loading" | "error") {
         return ChatViewModel {
@@ -303,7 +351,7 @@ fn model(state: &str) -> ChatViewModel {
     }
     let (status, newest) = match state {
         "queued" => ("queued", 12),
-        "waiting" | "access" => ("pending_approval", 12),
+        "waiting" | "access" | "github" => ("pending_approval", 12),
         "completed" => ("completed", 0),
         "failed" => ("failed", 0),
         "interrupted" => ("cancelled", 0),
@@ -330,12 +378,7 @@ fn model(state: &str) -> ChatViewModel {
     };
     let mut entries = vec![
         text("u1", ChatRole::User, USER_TEXT, newest + 72),
-        text(
-            "a1",
-            ChatRole::Agent,
-            "I’ll inspect the existing conversation widgets and keep the Quiet-tray in place.",
-            newest + 60,
-        ),
+        text("a1", ChatRole::Agent, ANSWER_TEXT, newest + 60),
         burst,
     ];
     // Running, with nothing from the agent yet: only the request.
@@ -374,6 +417,8 @@ fn model(state: &str) -> ChatViewModel {
     };
     let (pinned, open_decisions) = if state == "access" {
         (vec![write_approval()], ["apv_write".to_owned()].into_iter().collect())
+    } else if state == "github" {
+        (vec![github_approval()], ["apv_github".to_owned()].into_iter().collect())
     } else {
         Default::default()
     };

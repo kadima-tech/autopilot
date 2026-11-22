@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { addNode, DesignError, DesignNode, designRoot, moveNode, NodeChanges, removeNode, updateNode } from "./design";
 
 /*
  * The design canvas: one document per project that the user and the agent
@@ -11,8 +12,10 @@ import { z } from "zod";
  *   several, the user makes one current, combines frames from several into a
  *   new one, and adds the chosen one to the app.
  * - Frames are screens on the canvas: a heading, a detail line and one
- *   action whose link (`next`) is the flow to the next frame. A frame may
- *   also carry a full HTML page or an image.
+ *   action whose link (`next`) is the flow to the next frame. A design frame
+ *   carries the screen as an element tree (`design.ts`) the user and the
+ *   agent edit element by element; a frame may instead carry a full HTML
+ *   page or an image.
  * - Every change is an operation batch (`CanvasOp[]`). The user's batches
  *   apply at once. The agent's apply at once only when they stay inside its
  *   own uncommitted proposals; anything touching the app or the user's
@@ -40,7 +43,7 @@ export const MAX_OPS = 200;
 /** Versions kept per project. */
 export const HISTORY_LIMIT = 80;
 
-export const FrameKind = z.enum(["screen", "html", "image"]);
+export const FrameKind = z.enum(["screen", "design", "html", "image"]);
 export type FrameKind = z.infer<typeof FrameKind>;
 export const FrameStyle = z.enum(["project", "local"]);
 export const RoomRole = z.enum(["app", "proposal"]);
@@ -71,6 +74,8 @@ export interface CanvasFrame {
   html: string;
   /** An image URL or data URI, for `kind: "image"`. */
   image: string;
+  /** The screen as elements, for `kind: "design"`. */
+  design: DesignNode | null;
   author: Author;
 }
 
@@ -129,6 +134,7 @@ const frameFields = {
   kind: FrameKind.optional(),
   html: z.string().max(MAX_HTML).optional(),
   image: z.string().max(MAX_IMAGE).optional(),
+  design: DesignNode.nullable().optional(),
 };
 
 export const CanvasOp = z.discriminatedUnion("op", [
@@ -158,12 +164,34 @@ export const CanvasOp = z.discriminatedUnion("op", [
   z.object({ op: z.literal("frame.add"), id: id.optional(), room: id, ...frameFields }),
   z.object({ op: z.literal("frame.update"), frame: id, room: id.optional(), ...frameFields }),
   z.object({ op: z.literal("frame.remove"), frame: id }),
+  /** Add an element (with its children) into a box of a design frame, at `index` or last. */
+  z.object({ op: z.literal("node.add"), frame: id, parent: id, index: z.number().int().min(0).optional(), node: DesignNode }),
+  /** Change an element's properties; `null` clears one. */
+  z.object({ op: z.literal("node.update"), frame: id, node: id, set: NodeChanges }),
+  z.object({ op: z.literal("node.move"), frame: id, node: id, parent: id, index: z.number().int().min(0).optional() }),
+  z.object({ op: z.literal("node.remove"), frame: id, node: id }),
 ]);
 export type CanvasOp = z.infer<typeof CanvasOp>;
 
 export const CanvasOps = z.array(CanvasOp).min(1).max(MAX_OPS);
 
 export class CanvasError extends Error {}
+
+/** A frame's design, or the sentence saying it has none. */
+function designOf(frame: CanvasFrame): DesignNode {
+  if (!frame.design) throw new CanvasError(`"${frame.name}" is not a design frame.`);
+  return frame.design;
+}
+
+/** Run a design change, worded as the canvas's own refusal when it fails. */
+function designed(work: () => DesignNode): DesignNode {
+  try {
+    return work();
+  } catch (err) {
+    if (err instanceof DesignError) throw new CanvasError(err.message);
+    throw err;
+  }
+}
 
 export function emptyCanvas(projectId: string, now = new Date().toISOString()): CanvasDoc {
   return { projectId, revision: 0, rooms: [], frames: [], pending: null, updatedAt: now };
@@ -349,7 +377,7 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
         const target = room(op.room);
         const slot = nextSlot(frames, target.id);
         const name = op.name?.trim() || op.heading?.trim() || "Screen";
-        const kind = op.kind ?? (op.html ? "html" : op.image ? "image" : "screen");
+        const kind = op.kind ?? (op.design ? "design" : op.html ? "html" : op.image ? "image" : "screen");
         frames.push({
           id: claim(op.id, "frame", name),
           room: target.id,
@@ -365,6 +393,7 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
           kind,
           html: op.html ?? "",
           image: op.image ?? "",
+          design: op.design ? designed(() => designRoot(op.design!)) : null,
           author,
         });
         // Links are resolved after the batch, so frames may link forward.
@@ -377,6 +406,7 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
         for (const key of ["name", "heading", "detail", "action", "note", "style", "kind", "html", "image"] as const) {
           if (op[key] !== undefined) (target as unknown as Record<string, unknown>)[key] = op[key];
         }
+        if (op.design !== undefined) target.design = op.design && designed(() => designRoot(op.design!));
         if (op.x !== undefined) target.x = Math.round(op.x);
         if (op.y !== undefined) target.y = Math.round(op.y);
         if (op.next !== undefined) target.next = op.next;
@@ -386,6 +416,26 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
         const target = frame(op.frame);
         frames.splice(frames.indexOf(target), 1);
         for (const candidate of frames) if (candidate.next === target.id) candidate.next = null;
+        break;
+      }
+      case "node.add": {
+        const target = frame(op.frame);
+        target.design = designed(() => addNode(designOf(target), op.parent, op.node, op.index));
+        break;
+      }
+      case "node.update": {
+        const target = frame(op.frame);
+        target.design = designed(() => updateNode(designOf(target), op.node, op.set));
+        break;
+      }
+      case "node.move": {
+        const target = frame(op.frame);
+        target.design = designed(() => moveNode(designOf(target), op.node, op.parent, op.index));
+        break;
+      }
+      case "node.remove": {
+        const target = frame(op.frame);
+        target.design = designed(() => removeNode(designOf(target), op.node));
         break;
       }
     }
@@ -438,6 +488,10 @@ export function agentAppliesDirectly(doc: CanvasDoc, ops: CanvasOp[]): boolean {
         if (op.next && !ownFrames.has(op.next)) return false;
         break;
       case "frame.remove":
+      case "node.add":
+      case "node.update":
+      case "node.move":
+      case "node.remove":
         if (!ownFrames.has(op.frame)) return false;
         break;
       case "room.current":
@@ -463,6 +517,10 @@ export function describeOps(doc: CanvasDoc, ops: CanvasOp[]): string {
       case "frame.add": return `Added ${op.name || op.heading || "a frame"}`;
       case "frame.update": return `Edited ${name(op.frame)}`;
       case "frame.remove": return `Removed ${name(op.frame)}`;
+      case "node.add": return `Added ${op.node.name || op.node.role || op.node.type} to ${name(op.frame)}`;
+      case "node.update": return `Edited ${op.node} on ${name(op.frame)}`;
+      case "node.move": return `Moved ${op.node} on ${name(op.frame)}`;
+      case "node.remove": return `Removed ${op.node} from ${name(op.frame)}`;
     }
   });
   const unique = [...new Set(lines)];

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { PluginStorage } from "@autopilot/plugin-api";
 import { AGENT_INSTRUCTIONS, canvasTools, readable, type ScreenRenderer } from "./agent";
-import { agentAppliesDirectly, applyOps, CanvasError, describeOps, emptyCanvas, nextSlot, roomStamp, type CanvasOp } from "./canvas";
+import { agentAppliesDirectly, applyOps, CanvasError, CanvasOp, describeOps, emptyCanvas, nextSlot, roomStamp } from "./canvas";
 import { CanvasStore, StaleChangeError } from "./store";
 
 function memoryStorage(): PluginStorage {
@@ -239,4 +239,78 @@ test("capture renders a screen into an image frame, reviewed like any agent chan
   assert.match(String(((await capture.handler({ frame: { id: "a" } }, toolContext)) as { error: string }).error), /not valid/);
   const failing = canvasTools(() => store, noRenderer).find((tool) => tool.id === "capture")!;
   assert.deepEqual(await failing.handler({ screen: "x", frame: { id: "home" } }, toolContext), { error: "No screenshot command" });
+});
+
+const screen = {
+  type: "box",
+  layout: "column",
+  padding: 24,
+  gap: 16,
+  fill: "background",
+  children: [
+    { id: "title", type: "text", text: "Sign in", textStyle: "title" },
+    { type: "box", role: "button", padding: [12, 20], fill: "primary", radius: 8, children: [{ type: "text", text: "Continue", color: "onPrimary" }] },
+  ],
+};
+
+test("a design frame keeps its screen as elements, each with an id, at the screen size", () => {
+  const doc = applyOps(emptyCanvas("p1"), [...app.slice(0, 1), { op: "frame.add", id: "d", room: "app", name: "Sign in", design: screen as never }], "user");
+  const frame = doc.frames[0]!;
+  assert.equal(frame.kind, "design");
+  assert.equal(frame.design!.width, 1280);
+  assert.equal(frame.design!.height, 960);
+  const button = frame.design!.children![1]!;
+  assert.equal(button.id, "button_1");
+  assert.equal(button.children![0]!.id, "text_1");
+  assert.equal(frame.design!.id, "box_1");
+});
+
+test("elements are added, changed, moved and removed one at a time", () => {
+  let doc = applyOps(emptyCanvas("p1"), [app[0]!, { op: "frame.add", id: "d", room: "app", name: "Sign in", design: screen as never }], "user");
+  doc = applyOps(doc, [
+    { op: "node.add", frame: "d", parent: "box_1", index: 1, node: { type: "box", role: "input", stroke: "border", children: [{ type: "text", text: "Email", color: "muted" }] } },
+    { op: "node.update", frame: "d", node: "title", set: { text: "Welcome back", textStyle: null, fontSize: 32 } },
+    { op: "node.move", frame: "d", node: "button_1", parent: "box_1", index: 0 },
+  ], "user");
+  const root = doc.frames[0]!.design!;
+  assert.deepEqual(root.children!.map((node) => node.id), ["button_1", "title", "input_1"]);
+  const title = root.children![1]!;
+  assert.equal(title.text, "Welcome back");
+  assert.equal(title.fontSize, 32);
+  assert.equal("textStyle" in title, false, "null clears a property");
+  assert.equal(root.children![2]!.children![0]!.id, "text_2", "added ids do not collide");
+  doc = applyOps(doc, [{ op: "node.remove", frame: "d", node: "input_1" }], "user");
+  assert.equal(doc.frames[0]!.design!.children!.length, 2);
+  assert.match(describeOps(doc, [{ op: "node.update", frame: "d", node: "title", set: { text: "x" } }]), /Edited title on Sign in/);
+});
+
+test("element changes that make no sense are refused with a sentence", () => {
+  const doc = applyOps(emptyCanvas("p1"), [app[0]!, { op: "frame.add", id: "d", room: "app", name: "Sign in", design: screen as never }, app[2]!], "user");
+  assert.throws(() => applyOps(doc, [{ op: "node.add", frame: "d", parent: "title", node: { type: "text", text: "x" } }], "user"), /go into a box; "title" is a text/);
+  assert.throws(() => applyOps(doc, [{ op: "node.move", frame: "d", node: "box_1", parent: "button_1" }], "user"), /cannot be moved/);
+  assert.throws(() => applyOps(doc, [{ op: "node.move", frame: "d", node: "button_1", parent: "title" }], "user"), /go into a box/);
+  assert.throws(() => applyOps(doc, [{ op: "node.remove", frame: "d", node: "box_1" }], "user"), /cannot be removed/);
+  assert.throws(() => applyOps(doc, [{ op: "node.update", frame: "d", node: "ghost", set: { text: "x" } }], "user"), /no element "ghost"/);
+  assert.throws(() => applyOps(doc, [{ op: "node.update", frame: "signin", node: "x", set: {} }], "user"), /not a design frame/);
+  assert.throws(() => applyOps(doc, [{ op: "node.add", frame: "d", parent: "box_1", node: { id: "title", type: "text" } }], "user"), /used twice/);
+  assert.throws(() => CanvasOp.parse({ op: "node.update", frame: "d", node: "title", set: { fill: "url(x)" } }), /token name or a hex/);
+  assert.throws(() => CanvasOp.parse({ op: "node.update", frame: "d", node: "title", set: { bogus: 1 } }));
+});
+
+test("an agent edits elements of its own proposals at once and waits on anything else", () => {
+  const doc = applyOps(emptyCanvas("p1"), [
+    app[0]!,
+    { op: "frame.add", id: "d", room: "app", name: "Sign in", design: screen as never },
+    { op: "room.add", id: "a", title: "A", feature: "F" },
+    { op: "room.add", id: "b", title: "B", feature: "F" },
+    { op: "frame.add", id: "b1", room: "b", name: "One", design: screen as never },
+  ], "agent");
+  assert.equal(agentAppliesDirectly(doc, [{ op: "node.update", frame: "b1", node: "title", set: { text: "x" } }]), true);
+  assert.equal(agentAppliesDirectly(doc, [{ op: "node.update", frame: "d", node: "title", set: { text: "x" } }]), false);
+});
+
+test("the read tool tells the agent the design tokens", () => {
+  const shown = readable(emptyCanvas("p1"));
+  assert.equal(shown.tokens.colors.primary.startsWith("#"), true);
+  assert.equal(shown.tokens.grid, 4);
 });

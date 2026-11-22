@@ -3,12 +3,15 @@
 //! A request that matches an approval rule is allowed at once; anything else
 //! becomes an `approval.requested` the user decides from the app. A rule is
 //! `bash:<words>` (a command whose leading words match) or `tool:<Name>`.
+//! An intercepted GitHub operation (`github_access`) carries an `intercept`
+//! and no rule, and no rule allows it.
 
 use std::sync::OnceLock;
 
 use regex::Regex;
 use serde_json::{Map, Value};
 
+use crate::github_access::{github_intercept, GithubInterceptMatch};
 use crate::{constant_table, view};
 
 #[crate::contract]
@@ -31,6 +34,8 @@ pub struct ToolApprovalSubject {
     /// The command does something no rule may cover (substitution, a redirect to a file).
     #[contract(rename = "unsafe")]
     pub unsafe_: bool,
+    /// An intercepted GitHub operation: refused for the platform, or always asked.
+    pub intercept: Option<GithubInterceptMatch>,
 }
 
 /// The `project.configuration` key that switches auto-approve on.
@@ -381,13 +386,15 @@ pub fn tool_approval_subject(tool: &str, input: &Map<String, Value>) -> ToolAppr
         let description = crate::js::trim(&text(input.get("description"))).to_string();
         let shown = if crate::js::length(&command) > 80 { format!("{}…", crate::js::slice(&command, 0, 77)) } else { command.clone() };
         let detail = if description.is_empty() { command.clone() } else { format!("{description}\n\n{command}") };
+        let intercept = github_intercept(&segments, &command, unsafe_);
         return ToolApprovalSubject {
             tool: tool.to_string(),
             summary: format!("Run `{shown}`"),
             detail: crate::js::truncate(&detail, 4000),
-            rule: if unsafe_ { None } else { shell_rule(&segments) },
+            rule: if unsafe_ || intercept.is_some() { None } else { shell_rule(&segments) },
             segments,
             unsafe_,
+            intercept,
         };
     }
     let target = crate::js::trim(&text(Some(first_present(input, &["url", "query", "file_path"]).unwrap_or(&Value::String(String::new()))))).to_string();
@@ -398,6 +405,7 @@ pub fn tool_approval_subject(tool: &str, input: &Map<String, Value>) -> ToolAppr
         rule: Some(format!("tool:{tool}")),
         segments: Vec::new(),
         unsafe_: false,
+        intercept: None,
     }
 }
 
@@ -406,7 +414,7 @@ pub fn tool_approval_allowed(subject: &ToolApprovalSubject, rules: &[String]) ->
     if !is_shell(&subject.tool) {
         return rules.iter().any(|rule| *rule == format!("tool:{}", subject.tool));
     }
-    if subject.unsafe_ || subject.segments.is_empty() {
+    if subject.intercept.is_some() || subject.unsafe_ || subject.segments.is_empty() {
         return false;
     }
     subject.segments.iter().all(|words| rules.iter().any(|rule| shell_rule_matches(rule, words)))

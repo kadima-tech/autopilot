@@ -22,6 +22,7 @@ import {
 } from "./environments";
 export * from "./routing";
 export * from "./tool-approval";
+export * from "./github-access";
 export * from "./access-grants";
 import { VisualEvidence } from "./visual-evidence";
 import { DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
@@ -358,6 +359,17 @@ export type RunStatus = z.infer<typeof RunStatus>;
 export const Severity = z.enum(["urgent", "normal", "low"]);
 
 /** Why a forge refused a push: the branch moved, the credential, a GitHub Actions workflow change without that scope, a branch rule or hook, or anything else. */
+/**
+ * Where a workstream's branch lives.
+ *
+ * forge: on the repository's forge. The worker fetches it from there and
+ *   pushes it back; the control plane keeps the branch name and `head_sha`
+ *   and never clones, checks out, packs or diffs the repository.
+ * mirror: in the control plane's bare mirror, with a checkout beside it.
+ */
+export const WorkspaceMode = z.enum(["mirror", "forge"]);
+export type WorkspaceMode = z.infer<typeof WorkspaceMode>;
+
 export const PushRefusalKind = z.enum(["branch_moved", "credential", "workflow_scope", "rule", "other"]);
 export type PushRefusalKind = z.infer<typeof PushRefusalKind>;
 export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", "merge", "discard", "push"]);
@@ -790,6 +802,8 @@ export const EventPayloads = {
     /** Completed steps and the total the worker advertised, when it advertised them. */
     stepsDone: z.number().int().default(0),
     stepsTotal: z.number().int().default(0),
+    /** The worker still holds the lease and may carry on: the run stays leased until it resumes or the lease lapses. */
+    leaseKept: z.boolean().default(false),
   }),
   /** The same run was leased again after an interruption, on its existing branch and worktree. */
   "run.resumed": z.object({
@@ -832,6 +846,10 @@ export const EventPayloads = {
     attachments: z.array(AttachmentRef).default([]),
   }),
   "run.cancelled": z.object({ runId: Id, reason: z.string().default("") }),
+  /** A steering message stopped the run; the worker's completion records how it ended. */
+  "run.stop.requested": z.object({ runId: Id }),
+  /** The run's stored status when it began to be derived from the log. */
+  "run.status.baselined": z.object({ runId: Id, status: z.string() }),
   "workstream.integrated": z.object({
     branch: z.string(),
     sha: z.string().default(""),
@@ -858,6 +876,30 @@ export const EventPayloads = {
     reason: z.enum(["pushed", "discarded"]),
     runtimeName: z.string().default(""),
     sha: z.string().default(""),
+  }),
+  /** The first claim chose where the workstream's checkout lives. */
+  "workstream.workspace.chosen": z.object({ mode: WorkspaceMode }),
+  /** The control plane's mirror of the repository is ready; a new branch records its fork point. */
+  "workstream.workspace.prepared": z.object({ branchBaseSha: z.string().nullable().default(null) }),
+  /** Preparing the mirror failed; the next claim chooses the mode again. */
+  "workstream.workspace.failed": z.object({ error: z.string().default("") }),
+  /** The workstream's branch is on the forge at this commit, as the worker pushed it. */
+  "git.pushed": z.object({ runId: Id.optional(), sha: z.string() }),
+  /** The forge's change request as last read; appended only when it changed. */
+  "change.observed": z.object({ status: z.record(z.string(), z.unknown()) }),
+  /**
+   * The workstream's stored state when it began to be derived from the log,
+   * so a rebuild reproduces what was written directly before.
+   */
+  "workstream.state.baselined": z.object({
+    headSha: z.string().nullable(),
+    prStatus: z.record(z.string(), z.unknown()).nullable(),
+    unpushed: z
+      .object({ runtimeId: Id, runtimeName: z.string(), sha: z.string(), refused: PushRefusalKind.nullable() })
+      .nullable(),
+    branchBaseSha: z.string().nullable(),
+    repoReady: z.boolean(),
+    workspaceMode: WorkspaceMode.nullable(),
   }),
   "change.requested": z.object({
     runId: Id,
@@ -2227,6 +2269,11 @@ export interface WorkstreamView {
   importedSession?: ConductorSessionSummary | null;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Seq of the last event the projection folded in. A newer projection of the
+   * same workstream never has a lower version.
+   */
+  version: number;
   prUrl: string | null;
   prNumber: number | null;
   prProvider: string | null;

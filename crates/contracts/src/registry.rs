@@ -69,6 +69,7 @@ named! {
     "schema:bugReportRequestSchema" => crate::bug_report::BugReportRequest,
     "schema:AttentionAction" => crate::domain::AttentionAction,
     "schema:PushRefusalKind" => crate::domain::PushRefusalKind,
+    "schema:WorkspaceMode" => crate::domain::WorkspaceMode,
     "schema:ChatDecisionWidget" => crate::domain::ChatDecisionWidget,
     "schema:ChatDeliveryMode" => crate::domain::ChatDeliveryMode,
     "schema:NoteCaptureStatus" => crate::domain::NoteCaptureStatus,
@@ -267,6 +268,7 @@ constants! {
         .map(|(kind, limits)| (kind.to_string(), limits.iter().map(|(field, max)| (field.to_string(), *max)).collect::<indexmap::IndexMap<_, _>>()))
         .collect::<indexmap::IndexMap<_, _>>(),
     "FALLBACK" => routing::FALLBACK,
+    "GITHUB_INTERCEPTS" => github_access::github_intercepts(),
     "HARNESS_DEFAULT_MODEL" => harness::HARNESS_DEFAULT_MODEL,
     "HARNESS_SETTING_KEYS" => harness_settings::HARNESS_SETTING_KEYS,
     "IMAGE_TOOL_PROMPT" => prompt_parts::image_tool_prompt(),

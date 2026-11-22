@@ -110,14 +110,16 @@ export const SUPERSEDED_PAUSE_REASON = "Superseded by a later run on this workst
  * one workstream or in all of them, and return them.
  *
  * Continuing such a run would do again what the later run already picked up,
- * so it is cancelled; the caller records why.
+ * so it is cancelled: the caller appends `supersededPauseEvent`, which sets the
+ * status, and a run that already has one is not returned again.
  */
 export async function supersedePauses(db: Db, workstreamId: string | null = null): Promise<Array<{ runId: string; workstreamId: string }>> {
   const closed = await db.rows<Row>(
-    `update runs r set status = 'cancelled', paused_until = null
+    `update runs r set paused_until = null
       where r.status = 'paused' and ($1::text is null or r.workstream_id = $1)
         and ${NOT_CONTINUED}
         and exists (select 1 from runs n where n.workstream_id = r.workstream_id and n.created_at > r.created_at)
+        and not exists (select 1 from events e where e.run_id = r.id and e.type = 'run.cancelled')
       returning r.id, r.workstream_id`,
     [workstreamId],
   );

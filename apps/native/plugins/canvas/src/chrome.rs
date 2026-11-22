@@ -128,7 +128,7 @@ impl Render for CanvasScreen {
                         )
                         .child(self.render_dock(cx)),
                 )
-                .child(self.render_inspector(cx))
+                .child(self.render_inspector(window, cx))
                 .into_any_element()
         } else {
             self.render_agent_tab(cx)

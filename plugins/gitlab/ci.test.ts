@@ -68,6 +68,20 @@ test("a branch's runs include its merge request's pipelines once, newest first",
   ]);
 });
 
+test("a commit's pipelines are looked up by commit, whichever ref ran them", async (t) => {
+  const asked: string[] = [];
+  fakeGitLab(t, (path) => {
+    asked.push(path);
+    if (path.endsWith("/projects/acme%2Fapp/pipelines?sha=ccc&per_page=100&page=1")) {
+      return { body: [{ id: 31, iid: 9, sha: "ccc", status: "running", source: "merge_request_event", created_at: "2026-11-20T03:00:00Z" }] };
+    }
+    return { status: 500, body: {} };
+  });
+  const runs = await gitlabCi(() => "https://gitlab.test", async () => "t").commitRuns("acme/app", "ccc");
+  assert.deepEqual(runs.map((r) => [r.id, r.sha, r.status, r.trigger]), [["31", "ccc", "running", "change"]]);
+  assert.equal(asked.length, 1);
+});
+
 test("a pipeline's jobs carry their traces; an erased or refused one says why", async (t) => {
   fakeGitLab(t, (path) => {
     if (path.endsWith("/pipelines/21")) return { body: { id: 21, iid: 8, sha: "ccc", status: "failed", source: "push", duration: 120 } };

@@ -21,6 +21,8 @@ import {
   changeRequestNumber,
   changeRequestReadiness,
   emptyHarnessModelCatalog,
+  githubApprovalReach,
+  githubPlatformMessage,
   projectHarnessAccount,
   projectAutoApprovesTools,
   projectHarnessPolicy,
@@ -119,7 +121,7 @@ import {
   supersedePauses,
 } from "./run-pause";
 import { MAX_AUTO_CONTINUES } from "./usage-limit";
-import { readRunCheckpoint, reopenParkedRun } from "./run-checkpoint";
+import { observeCheckpointEvent, readRunCheckpoint, reopenParkedRun } from "./run-checkpoint";
 import {
   chooseModelWithJev,
   loadJevCredential,
@@ -1080,12 +1082,6 @@ export class CommandService {
   private async recordUnpushedWork(ws: Row, next: UnpushedWork | null, actorId = "worker"): Promise<void> {
     const current = unpushedWorkOf(ws);
     if (current?.runtimeId === next?.runtimeId && current?.sha === next?.sha && current?.refused === next?.refused) return;
-    await this.db.rows(`update workstreams set unpushed_runtime_id = $2, unpushed_sha = $3, unpushed_refused = $4 where id = $1`, [
-      ws.id,
-      next?.runtimeId ?? null,
-      next?.sha ?? null,
-      next?.refused ?? null,
-    ]);
     const event: EventInput = next
       ? {
           type: "workstream.unpushed.held",
@@ -1138,7 +1134,6 @@ export class CommandService {
     const held = unpushedWorkOf(ws);
     if (!held) return { ok: false, error: "No computer holds unpushed commits of this workstream" };
     const runtimeName = await this.runtimeName(held.runtimeId);
-    await this.db.rows(`update workstreams set unpushed_runtime_id = null, unpushed_sha = null, unpushed_refused = null where id = $1`, [workstreamId]);
     await this.db.rows(`update runs set waiting = null where workstream_id = $1 and status = 'queued'`, [workstreamId]);
     await this.store.append(
       workstreamId,
@@ -1237,6 +1232,11 @@ export class CommandService {
    * A rule is decided once per run: a call whose rule is already waiting shares
    * that approval, one the user approved in this run is allowed, and one they
    * denied is answered again without a new card, naming the missing grant.
+   *
+   * An intercepted GitHub operation (`GITHUB_INTERCEPTS`) is decided before
+   * any of that: a platform-tracked one is refused with the platform's way to
+   * do it, and an approval-gated one always asks, whatever auto-approve and
+   * the project's rules say.
    */
   async requestToolApproval(input: {
     token?: string;
@@ -1255,6 +1255,21 @@ export class CommandService {
         : {};
     const subject = toolApprovalSubject(tool, toolInput);
     const allow = { ok: true, result: { decision: "allow" satisfies ToolApprovalDecision } } as const;
+
+    if (subject.intercept?.handling === "platform") {
+      return {
+        ok: true,
+        result: { decision: "deny" satisfies ToolApprovalDecision, message: githubPlatformMessage(subject.intercept) },
+      };
+    }
+    if (subject.intercept?.handling === "approval") {
+      return this.askToolApproval(
+        requester,
+        { tool, rule: null, input: toolInput, alwaysAsk: true, operation: subject.intercept.operation },
+        subject.summary,
+        `${subject.detail}\n\n${githubApprovalReach(subject.intercept)}`,
+      );
+    }
 
     const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [requester.projectId]);
     const policy = await toolApprovalPolicy(this.db, requester.projectId, await effectiveConfiguration(this.db, project?.configuration));
@@ -1286,8 +1301,22 @@ export class CommandService {
       }
     }
 
+    return this.askToolApproval(
+      requester,
+      { tool, rule: subject.rule, input: toolInput },
+      subject.summary,
+      `${subject.detail}\n\n${toolApprovalReach(subject.rule)}`,
+    );
+  }
+
+  /** Record a pending `tool` approval and tell the workstream; the harness hook polls its status. */
+  private async askToolApproval(
+    requester: ToolApprovalRequester,
+    scope: Record<string, unknown>,
+    title: string,
+    detail: string,
+  ): Promise<CommandResult> {
     const approvalId = newId("apv");
-    const scope = { tool, rule: subject.rule, input: toolInput };
     await this.db.rows(
       `insert into approvals (id, workstream_id, review_id, task_id, run_id, action, scope, status)
        values ($1,$2,$3,$4,$5,'tool',$6::jsonb,'pending')`,
@@ -1302,8 +1331,8 @@ export class CommandService {
             approvalId,
             runId: requester.runId,
             action: "tool",
-            title: subject.summary,
-            detail: `${subject.detail}\n\n${toolApprovalReach(subject.rule)}`,
+            title,
+            detail,
             severity: "normal",
             scope,
           },
@@ -1936,8 +1965,8 @@ export class CommandService {
     if (running) return running;
     const work = this.prepareWorkstreamRepository(workstreamId)
       .then(
-        async () => {
-          await this.db.rows(`update workstreams set repo_ready = true where id = $1`, [workstreamId]);
+        async (branchBaseSha) => {
+          await this.store.append(workstreamId, [{ type: "workstream.workspace.prepared", payload: { branchBaseSha } }], "system");
           this.hub?.wake();
         },
         async (err) => {
@@ -1947,7 +1976,7 @@ export class CommandService {
             [workstreamId],
           );
           for (const run of queued) await failUnleasedRun(this.db, this.store, run, error);
-          await this.db.rows(`update workstreams set workspace_mode = null where id = $1 and not repo_ready`, [workstreamId]);
+          await this.store.append(workstreamId, [{ type: "workstream.workspace.failed", payload: { error } }], "system");
           if (queued.length === 0) console.warn(`[api] could not prepare the repository of ${workstreamId}: ${error}`);
         },
       )
@@ -1979,10 +2008,11 @@ export class CommandService {
   }
 
   /** Mirror, fresh base and branch ref; the checkout is added when a run is leased. */
-  private async prepareWorkstreamRepository(workstreamId: string): Promise<void> {
+  /** Prepare the mirror and the branch; returns a new branch's fork point. */
+  private async prepareWorkstreamRepository(workstreamId: string): Promise<string | null> {
     const ws = await this.db.one<Row>(`select repo_id, branch, base_branch from workstreams where id = $1`, [workstreamId]);
     const repo = ws?.repo_id ? await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]) : null;
-    if (!ws || !repo) return;
+    if (!ws || !repo) return null;
     // Imported Conductor projects point at the checkout that already has the
     // objects, so the first task does not re-download the repository.
     const sourcePath = repo.source_path && existsSync(repo.source_path) ? String(repo.source_path) : null;
@@ -2013,15 +2043,7 @@ export class CommandService {
     // new branch records its fork point, which the Changes panel diffs from.
     const existed = await this.repos.hasRef(repoPath, `refs/heads/${ws.branch}`);
     await this.repos.createBranch(repoPath, String(ws.branch), baseRef);
-    if (!existed) {
-      const fork = await this.repos.revParse(repoPath, baseRef).catch(() => null);
-      if (fork) {
-        await this.db.rows(
-          `update workstreams set branch_base_sha = coalesce(branch_base_sha, $2) where id = $1`,
-          [workstreamId, fork],
-        );
-      }
-    }
+    return existed ? null : await this.repos.revParse(repoPath, baseRef).catch(() => null);
   }
 
   /**
@@ -2650,16 +2672,15 @@ export class CommandService {
     if (run.status === "stalled") {
       const checkpoint = await readRunCheckpoint(this.db, runId);
       if (checkpoint?.parkedReason) {
-        const claimed = await this.db.one<Row>(
-          `update runs set status = 'queued', runtime_id = null, error = null, waiting = null, finished_at = null
-            where id = $1 and status = 'stalled' returning id`,
-          [runId],
-        );
-        if (!claimed) return { ok: false, error: "This run is no longer parked." };
-        await reopenParkedRun(this.db, runId);
-        await this.store.append(
-          run.workstream_id,
-          [
+        const { result: claimed } = await this.store.transact(String(run.workstream_id), actorId, async (tx, append) => {
+          const reopened = await tx.one<Row>(
+            `update runs set runtime_id = null, error = null, waiting = null, finished_at = null
+              where id = $1 and status = 'stalled' returning id`,
+            [runId],
+          );
+          if (!reopened) return false;
+          await reopenParkedRun(tx, runId);
+          append([
             { type: "attention.resolved", payload: { dedupeKey: `run-failed:${runId}`, by: actorId } },
             {
               type: "run.queued",
@@ -2671,9 +2692,10 @@ export class CommandService {
                 model: run.model ?? "",
               },
             },
-          ],
-          actorId,
-        );
+          ]);
+          return true;
+        });
+        if (!claimed) return { ok: false, error: "This run is no longer parked." };
         return { ok: true, result: { runId } };
       }
     }
@@ -2887,16 +2909,14 @@ export class CommandService {
   private async cancelRun(runId: string, actorId: string): Promise<CommandResult> {
     const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
     if (!run) return { ok: false, error: "Unknown run" };
-    await this.db.rows(
-      `update runs set status = 'cancelled', finished_at = now() where id = $1 and status not in ('completed','failed','cancelled')`,
-      [runId],
-    );
+    await this.store.transact(String(run.workstream_id), actorId, async (tx, append) => {
+      const cancelling = await tx.one<Row>(
+        `update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
+        [runId],
+      );
+      if (cancelling) append([{ type: "run.cancelled", payload: { runId, reason: "cancelled by user" } }]);
+    });
     this.hub?.cancelRun(runId);
-    await this.store.append(
-      run.workstream_id,
-      [{ type: "run.cancelled", payload: { runId, reason: "cancelled by user" } }],
-      actorId,
-    );
     return { ok: true };
   }
 
@@ -3081,15 +3101,18 @@ export class CommandService {
       // Steering now: stop this turn, keep the work it already produced, and let
       // the completion path start the follow-up with this message and images.
       //
-      // The cancellation event is deliberately not appended here: the worker's
-      // completion (or `reconcileEndedRuns` after a restart) owns that, so the
+      // Only the stop request is recorded here: the worker's completion (or
+      // `reconcileEndedRuns` after a restart) appends run.cancelled, so the
       // timeline shows one cancellation with the real reason instead of two.
       this.interrupted.add(String(latest.id));
       this.hub?.cancelRun(String(latest.id));
-      await this.db.rows(
-        `update runs set status = 'cancelled', finished_at = now() where id = $1 and status not in ('completed','failed','cancelled')`,
-        [latest.id],
-      );
+      await this.store.transact(workstreamId, actorId, async (tx, append) => {
+        const stopping = await tx.one<Row>(
+          `update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
+          [latest.id],
+        );
+        if (stopping) append([{ type: "run.stop.requested", payload: { runId: String(latest.id) } }]);
+      });
       return {
         ok: true,
         result: { interrupted: true, workstreamId, runId: latest.id, attachmentCount: attachments.length },
@@ -3378,7 +3401,6 @@ export class CommandService {
 
     if (gatesRun && run) {
       if (decision === "approved") {
-        await this.db.rows(`update runs set status = 'queued' where id = $1`, [approval.run_id]);
         events.push({
           type: "run.queued",
           payload: {
@@ -3392,7 +3414,7 @@ export class CommandService {
           },
         });
       } else {
-        await this.db.rows(`update runs set status = 'cancelled', finished_at = now() where id = $1`, [
+        await this.db.rows(`update runs set finished_at = now() where id = $1`, [
           approval.run_id,
         ]);
         events.push({ type: "run.cancelled", payload: { runId: approval.run_id, reason: "approval denied" } });
@@ -3437,6 +3459,7 @@ export class CommandService {
    *
    * Runs elsewhere in the project are blocked on the same kind of question; an
    * approval whose run already ended is left for `resolveApproval` to refuse.
+   * An always-ask one (an approval-gated GitHub operation) waits for the user.
    */
   private async releasePendingToolApprovals(projectId: string, actorId: string): Promise<void> {
     const pending = await this.db.rows<Row>(
@@ -3444,6 +3467,7 @@ export class CommandService {
          left join workstreams w on w.id = a.workstream_id
          left join design_reviews r on r.id = a.review_id
         where coalesce(w.project_id, r.project_id) = $1 and a.action = 'tool' and a.status = 'pending'
+          and coalesce(a.scope->>'alwaysAsk', 'false') <> 'true'
         order by a.requested_at`,
       [projectId],
     );
@@ -6186,10 +6210,7 @@ export class CommandService {
         mergeableState: "merged",
         ...(mergeCommitSha === undefined ? {} : { mergeCommitSha }),
       };
-      await this.db.rows(`update workstreams set pr_status = $2::jsonb where id = $1`, [
-        ws.id,
-        JSON.stringify(mergedStatus),
-      ]);
+      await this.store.append(ws.id, [{ type: "change.observed", payload: { status: { ...mergedStatus } } }], actorId);
     }
     await this.store.append(ws.id, [{ type: "workstream.integrated", payload: { branch: ws.base_branch, sha } }], actorId);
     if (await advanceProjectTaskForDelivery(this.db, ws.project_task_id, "done")) {
@@ -6235,10 +6256,7 @@ export class CommandService {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
 
-    await this.db.rows(`update workstreams set pr_status = $2::jsonb where id = $1`, [
-      ws.id,
-      JSON.stringify(change),
-    ]);
+    await this.store.append(ws.id, [{ type: "change.observed", payload: { status: { ...change } } }], actorId);
     await this.store.append(
       ws.id,
       [
@@ -6602,7 +6620,11 @@ export class CommandService {
     }
     // The worker pushed a forge workspace's branch itself and measured it; nothing below reads a repository for one.
     const forge = ws?.workspace_mode === "forge" ? forgeReport(reported) : null;
-    if (forge?.headSha) await this.db.rows(`update workstreams set head_sha = $2 where id = $1`, [ws!.id, forge.headSha]);
+    if (forge?.headSha) {
+      const pushed = { type: "git.pushed" as const, payload: { runId, sha: forge.headSha } };
+      await this.store.append(ws!.id, [pushed], "worker");
+      await observeCheckpointEvent(this.db, runId, pushed);
+    }
     if (ws) {
       const next = unpushedAfterRun(unpushedWorkOf(ws), {
         runtimeId: run.runtime_id ? String(run.runtime_id) : null,
@@ -6732,14 +6754,13 @@ export class CommandService {
     await noteCredentialOutcome(this.db, run.profile_id, finalStatus, error);
 
     await this.db.rows(
-      `update runs set status = $2, summary = $3, error = $4, finished_at = now(),
-              input_tokens = $5, output_tokens = $6, cost_usd = $7, duration_ms = $8,
-              usage_source = $9, usage_detail = $10, usage_recorded_at = now(),
-              paused_until = $11
+      `update runs set summary = $2, error = $3, finished_at = now(),
+              input_tokens = $4, output_tokens = $5, cost_usd = $6, duration_ms = $7,
+              usage_source = $8, usage_detail = $9, usage_recorded_at = now(),
+              paused_until = $10
         where id = $1`,
       [
         runId,
-        pause ? "paused" : finalStatus,
         summary ?? "",
         error ?? integrationError ?? null,
         inputTokens,

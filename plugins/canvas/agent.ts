@@ -1,6 +1,7 @@
 import type { AgentExtension, PluginTool } from "@autopilot/plugin-api";
 import { z } from "zod";
 import { CanvasError, MAX_IMAGE, type CanvasDoc, type CanvasOp } from "./canvas";
+import { DESIGN_GUIDE, DESIGN_TOKENS } from "./design";
 import type { CanvasStore } from "./store";
 
 export const PLUGIN_ID = "autopilot.canvas";
@@ -25,9 +26,13 @@ const OPERATIONS = [
   "room.current {room}",
   "room.merge {room}",
   "rooms.combine {id, title, frames:[frameId…], feature?}",
-  'frame.add {id, room, name, heading?, detail?, action?, next?, x?, y?, note?, kind?:"screen"|"html"|"image", html?, image?}',
+  'frame.add {id, room, name, heading?, detail?, action?, next?, x?, y?, note?, kind?:"screen"|"design"|"html"|"image", design?, html?, image?}',
   "frame.update {frame, …any frame.add field; next:null unlinks}",
   "frame.remove {frame}",
+  "node.add {frame, parent, node, index?}",
+  "node.update {frame, node, set:{…properties; null clears one}}",
+  "node.move {frame, node, parent, index?}",
+  "node.remove {frame, node}",
 ].join("; ");
 
 /** What the canvas agent is told, on top of the platform's canvas agent rules. */
@@ -35,9 +40,10 @@ export const AGENT_INSTRUCTIONS: AgentExtension = {
   role: "canvas",
   instructions: [
     `The design canvas is your shared workspace with the user. Read it first with ${READ_TOOL}; change it only with ${APPLY_TOOL}. Rooms with role "app" hold the product as it is; "proposal" rooms are directions for a feature.`,
-    `Rendering the app: when the app room is missing screens, or the user asks to see the product as it is, render them with ${CAPTURE_TOOL}, one screen per call, into frames of the app room (create it with room.add id "app", role "app" first). Lay frames out left to right in the order a user meets them, one row per area, and link them with next. Where the look matters for a direction, replicate the screen as an HTML frame (a self-contained page, inline CSS, no external requests).`,
+    `Rendering the app: when the app room is missing screens, or the user asks to see the product as it is, render them with ${CAPTURE_TOOL}, one screen per call, into frames of the app room (create it with room.add id "app", role "app" first). Lay frames out left to right in the order a user meets them, one row per area, and link them with next. For a direction, build each screen as a design frame (kind "design"), its elements editable on the canvas.`,
     "Design shotgun: for a new feature or a request with more than one reasonable answer, propose two to four distinct directions, each its own proposal room with the same feature name, a one-line brief and linked frames for the flow. Give rooms and frames ids so links can name them. Your new proposal rooms appear at once as alternatives; changes to the app room or to rooms the user owns or has made current wait for the user to apply them, so say what you proposed and let them choose.",
-    "When the user picks a direction or asks to combine frames from several, use room.current, rooms.combine and room.merge as they ask. Use image frames with a URL or data URI for generated images, and open the images the user attaches when they are references for a screen.",
+    "When the user picks a direction or asks to combine frames from several, use room.current, rooms.combine and room.merge as they ask. Build screens as design frames; use image frames with a URL or data URI only for generated images, and open the images the user attaches when they are references for a screen.",
+    DESIGN_GUIDE,
   ].join(" "),
 };
 
@@ -52,6 +58,7 @@ export function readable(doc: CanvasDoc) {
       image: frame.image.startsWith("data:") ? `${frame.image.slice(0, 40)}… (data URI)` : frame.image,
     })),
     pending: doc.pending ? { summary: doc.pending.summary, baseRevision: doc.pending.baseRevision } : null,
+    tokens: DESIGN_TOKENS,
   };
 }
 
@@ -104,7 +111,7 @@ export function canvasTools(store: () => CanvasStore, render: ScreenRenderer, lo
       id: "read",
       name: "Read the design canvas",
       description: "The project's design canvas: its rooms (the app and the proposed directions), frames and links.",
-      usage: `autopilot tool ${READ_TOOL} '{}' — returns {revision, rooms, frames, pending}. Rooms with role "app" hold the product as it is; "proposal" rooms are directions for a feature. A frame's next is the frame its action leads to.`,
+      usage: `autopilot tool ${READ_TOOL} '{}' — returns {revision, rooms, frames, pending, tokens}. Rooms with role "app" hold the product as it is; "proposal" rooms are directions for a feature. A frame's next is the frame its action leads to.`,
       permission: "design:read",
       parameters: [],
       roles: ROLES,

@@ -310,6 +310,7 @@ function mapWorkstreamView(row: Row, attentions: Row[]): WorkstreamView {
     importedSession: parseImportedSession(row.imported_session),
     createdAt: toIso(row.created_at) ?? new Date().toISOString(),
     updatedAt: toIso(row.updated_at) ?? new Date().toISOString(),
+    version: Number(row.version ?? 0),
     prUrl: row.pr_url ?? null,
     prNumber: row.pr_number == null ? null : Number(row.pr_number),
     prProvider: row.pr_provider ?? null,

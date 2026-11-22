@@ -272,6 +272,9 @@ pub struct WorkstreamView {
     pub imported_session: Option<Option<ConductorSessionSummary>>,
     pub created_at: String,
     pub updated_at: String,
+    /// Seq of the last event the projection folded in; never lower for a newer projection.
+    #[contract(default)]
+    pub version: i64,
     pub pr_url: Option<String>,
     pub pr_number: Option<i64>,
     pub pr_provider: Option<String>,

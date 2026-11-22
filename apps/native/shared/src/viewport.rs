@@ -133,6 +133,18 @@ impl Viewport {
         }
     }
 
+    /// The screen spacing of a dotted ground whose dots sit `pitch` world
+    /// points apart, doubled until they are at least `min_gap` screen points
+    /// apart: zooming out thins the dots, so the ground never costs more
+    /// than a screenful at `min_gap`.
+    pub fn grid_step(&self, pitch: f64, min_gap: f64) -> f64 {
+        let mut step = self.scale(pitch).max(f64::EPSILON);
+        while step < min_gap {
+            step *= 2.;
+        }
+        step
+    }
+
     /// The view that puts the world point at the centre of the screen.
     pub fn centred_on(&self, x: f64, y: f64, width: f64, height: f64) -> Self {
         Self {
@@ -181,6 +193,19 @@ mod tests {
         assert_eq!((cx, cy), (260.0, 260.0));
         let small = Viewport::fit(Rect::new(0.0, 0.0, 10.0, 10.0), 500.0, 500.0, 0.0, RANGE);
         assert_eq!(small.zoom, 2.0, "never past the range");
+    }
+
+    #[test]
+    fn the_ground_thins_out_instead_of_crowding_when_zoomed_out() {
+        let at = |zoom| Viewport {
+            zoom,
+            pan: (0., 0.),
+        };
+        assert_eq!(at(1.0).grid_step(18., 12.), 18.);
+        assert_eq!(at(0.5).grid_step(18., 12.), 18.);
+        assert_eq!(at(0.25).grid_step(18., 12.), 18.);
+        assert_eq!(at(0.6).grid_step(18., 12.), 18. * 0.6 * 2.);
+        assert_eq!(at(3.0).grid_step(18., 12.), 54.);
     }
 
     #[test]

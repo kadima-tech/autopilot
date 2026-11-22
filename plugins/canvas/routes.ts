@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Db } from "../../apps/api/src/db";
 import { AGENT_TITLE } from "./agent";
 import { CanvasError, roomStamp, type CanvasDoc, type CanvasVersion } from "./canvas";
+import { DESIGN_TOKENS } from "./design";
 import { StaleChangeError, type CanvasStore } from "./store";
 
 type Params = { projectId: string };
@@ -58,6 +59,7 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
         preview: preview && stamped(preview),
         history: await store().history(req.params.projectId),
         links: await store().links(req.params.projectId),
+        tokens: DESIGN_TOKENS,
       };
     }),
   );

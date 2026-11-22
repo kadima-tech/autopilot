@@ -1,14 +1,15 @@
 //! The inspector beside the canvas: Inspect edits the selected frame (its
-//! heading or action, position, link and note) and combines picked frames,
-//! and Patterns switches a frame between the project's styling and a local
-//! override. The design agent has its own tab (`agent`).
+//! heading or action, or a design frame's elements, position, link and
+//! note) and combines picked frames, and Patterns switches a frame between
+//! the project's styling and a local override. The design agent has its own
+//! tab (`agent`).
 
 use super::model::{InspectorTab, Layer, COMBINE_HINT, SELECT_HINT};
 use super::CanvasScreen;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, EmptyNote, Segmented, Select, Tabs};
-use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Div, Entity, FontWeight};
+use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Div, Entity, FontWeight, Window};
 
 /// The inspector's width, as the design has it.
 pub const WIDTH: f32 = 258.;
@@ -49,7 +50,7 @@ fn field(label: &'static str, input: &Entity<autopilot_ui::TextInput>) -> Div {
 }
 
 impl CanvasScreen {
-    pub(super) fn render_inspector(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         let tabs = Tabs::new("canvas-inspector-tabs")
             .items(InspectorTab::ALL.map(InspectorTab::label))
@@ -65,7 +66,7 @@ impl CanvasScreen {
                 }
             }));
         let body: AnyElement = match self.inspector {
-            InspectorTab::Inspect => self.render_inspect(cx),
+            InspectorTab::Inspect => self.render_inspect(window, cx),
             InspectorTab::Patterns => self.render_patterns(cx),
         };
         div()
@@ -89,13 +90,14 @@ impl CanvasScreen {
             .into_any_element()
     }
 
-    fn render_inspect(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_inspect(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let scroll = div()
             .id("canvas-inspect")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll();
         let combine = self.render_combine(cx);
+        let elements = self.render_elements(window, cx);
         let (Some(canvas), Some(frame)) = (self.canvas(), self.selected_frame()) else {
             return scroll
                 .child(
@@ -124,31 +126,46 @@ impl CanvasScreen {
             .collect();
         let labels = std::iter::once("Unlinked".to_owned())
             .chain(destinations.into_iter().map(|(_, label)| label));
+        let designed = !elements.is_empty();
         scroll
-            .child(
-                section()
-                    .child(
+            .when(designed, |el| {
+                el.child(
+                    section().child(
                         div()
                             .flex()
                             .gap(px(5.))
                             .child(heading(frame.name.clone()))
-                            .child(muted(format!("· {stamp}"))),
-                    )
-                    .child(
-                        Segmented::new("canvas-layer")
-                            .items(layers.map(Layer::label))
-                            .selected(
-                                layers
-                                    .iter()
-                                    .position(|layer| *layer == self.layer)
-                                    .unwrap_or(0),
-                            )
-                            .on_select(cx.listener(move |this, ix: &usize, window, cx| {
-                                this.set_layer(layers[*ix], window, cx)
-                            })),
-                    )
-                    .child(field("Label", &self.fields.label)),
-            )
+                            .child(muted(format!("· {stamp} · Design"))),
+                    ),
+                )
+            })
+            .children(elements)
+            .when(!designed, |el| {
+                el.child(
+                    section()
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(5.))
+                                .child(heading(frame.name.clone()))
+                                .child(muted(format!("· {stamp}"))),
+                        )
+                        .child(
+                            Segmented::new("canvas-layer")
+                                .items(layers.map(Layer::label))
+                                .selected(
+                                    layers
+                                        .iter()
+                                        .position(|layer| *layer == self.layer)
+                                        .unwrap_or(0),
+                                )
+                                .on_select(cx.listener(move |this, ix: &usize, window, cx| {
+                                    this.set_layer(layers[*ix], window, cx)
+                                })),
+                        )
+                        .child(field("Label", &self.fields.label)),
+                )
+            })
             .child(
                 section()
                     .child(heading("Layout and link"))

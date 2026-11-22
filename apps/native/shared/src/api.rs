@@ -374,6 +374,9 @@ pub struct ChangeRequest {
     pub mergeable: Option<bool>,
     #[serde(deserialize_with = "de::string")]
     pub mergeable_state: String,
+    /// The commit the change request points at, as last synced from the forge.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub head_sha: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

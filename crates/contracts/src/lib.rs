@@ -36,6 +36,7 @@ pub mod domain;
 pub mod environments;
 pub mod events;
 pub mod git_access;
+pub mod github_access;
 pub mod harness;
 pub mod harness_credentials;
 pub mod harness_settings;

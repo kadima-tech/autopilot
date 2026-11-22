@@ -56,6 +56,12 @@ test("existing GIT_CONFIG_* entries are kept and the new ones are appended after
   assert.equal(env.GIT_CONFIG_KEY_1, "credential.https://github.com.helper");
   assert.equal(env.GIT_CONFIG_COUNT, String(1 + 4));
   assert.equal(env.AUTOPILOT_GITHUB_TOKEN, "gho_resolved");
+  assert.equal(env.GH_TOKEN, "gho_resolved", "gh uses the same token, not the machine's own login");
+  assert.deepEqual(
+    [...new Set(Object.entries(env).filter(([key]) => !key.startsWith("GIT_CONFIG_")).map(([, value]) => value))],
+    ["gho_resolved"],
+    "no credential beyond the one token",
+  );
   assert.doesNotMatch(JSON.stringify(Object.entries(env).filter(([key]) => key.startsWith("GIT_CONFIG_"))), /gho_resolved/, "the token is never part of the config values");
 });
 

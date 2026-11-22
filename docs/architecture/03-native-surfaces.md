@@ -98,7 +98,7 @@ migration step.
 | `autopilot-plugin-engineering` | `plugins/engineering/` | yes | The Engineering view (`view.rs`: the `EngineeringScreen` struct, constructor and `Render`; its sidebar in `view/chrome.rs`; the workstream detail, its header actions, the read-only Run context inspector and the Changes and Memory tabs with their writes in `view/detail.rs`; its workstream list, selection and what the stream says about them in `view/data.rs`), its chat backend (`backend.rs`) and the "Continue in a new workstream" dialog (`fork.rs`) |
 | `autopilot-plugin-planning` | `plugins/planning/` | yes | The Planning view: the screen's state, loads and `Render` in `lib.rs`, the chat backend in `backend.rs`, conversation picking, breakouts and autonomy in `conversations.rs`, the header in `header.rs`, the Memory tab in `memory.rs`, the other tabs in `tabs.rs`, and the Board in `board.rs` with `board/{toolbar,column,card,drag}.rs` |
 | `autopilot-plugin-design` | `plugins/design/` | yes | The Design view: the canvas tabs in `canvas.rs`, the live previews, gallery and full-screen viewer in `preview.rs`, and the inline answer form for a turn's questions in `questions.rs` (its wording and reply in `shared/src/design/questions.rs`) |
-| `autopilot-plugin-canvas` | `plugins/canvas/` | yes | The Canvas view: the design canvas the user and the design agent edit with the same operations. The read model, link routing and operation payloads in `model.rs` (tested), the infinite canvas and its input in `board.rs`, frame sheets in `sheet.rs`, the inspector (Inspect, Patterns) in `inspector.rs`, the Agent tab and the quick composer over the canvas in `agent.rs`, Full screen, Play, History and Compare in `overlays.rs`. Its server half is `plugins/canvas` |
+| `autopilot-plugin-canvas` | `plugins/canvas/` | yes | The Canvas view: the design canvas the user and the design agent edit with the same operations. The read model, link routing and operation payloads in `model.rs` (tested), the infinite canvas and its input in `board.rs`, frame sheets in `sheet.rs`, the inspector (Inspect, Patterns) in `inspector.rs`, the Agent tab and the composer docked at the bottom of both tabs in `agent.rs`, Full screen, Play, History and Compare in `overlays.rs`. A design frame's element tree (`design/`: the lenient model, tokens and node operations in `mod.rs`, Figma-style auto-layout in `layout.rs`, the interface rules in `rules.rs`, all tested) is drawn natively by `artboard.rs` and edited element by element in `elements.rs` (layers, properties, insert, order, rule issues). Its server half is `plugins/canvas` (`design.ts` is the element schema and `DESIGN_TOKENS`) |
 | `autopilot-plugin-projects` | `plugins/projects/` | yes | The Projects view: the Head of Product in `supervisor/`, the portfolio in `overview.rs`, a project's page (header, area strip, Overview) in `detail.rs` and its grouped Settings in `settings.rs`, laid out by `shared/src/projects/sections.rs`; the shared tools' editor and grant dialogs in `tools/{editor,grant}.rs`. Its Integrations tab shows the panels the tracker plugins contribute |
 | `autopilot-plugin-linear`, `autopilot-plugin-github` | `plugins/linear/`, `plugins/github/` | yes | The client halves of the Linear and GitHub plugins: each tracker's connection panel in a project's Integrations tab |
 | `autopilot-plugin-settings` | `plugins/settings/` | yes | The Settings view, which the layout places in the Preferences window |
@@ -847,6 +847,17 @@ squeezed. The native view lives in the element's state, which GPUI drops
 the first frame the element is not drawn, so switching tab or screen,
 closing an overlay or the window removes it.
 
+- **Stills.** A live view trails its element by a frame and re-lays its page
+  out, in its own web process, whenever its size changes. Where a page is
+  drawn at a size that changes every frame (the Canvas while it zooms),
+  `web_preview::still` is used instead: WebKit lays the page out once, off
+  screen, at a fixed size (the Canvas uses the app's 1280×960 window), and
+  its snapshot is an ordinary GPUI image, painted in the same frame as its
+  frame and scaled by the GPU. Stills are cached by page, render three at a
+  time, and a slot keeps its previous still while a changed page renders.
+  The Canvas's full screen and Play still show the live page.
+  New Canvas screens are not HTML: a design frame is an element tree drawn
+  natively (see the Canvas below), so stills only serve older HTML frames.
 - **Overlays.** A native view always draws above GPUI. Overlays mark
   themselves with `web_preview::cover()` (the dialog, a select's menu, the
   design gallery and viewer); a preview painted before the last cover hides

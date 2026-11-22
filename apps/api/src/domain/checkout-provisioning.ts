@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type { LeaseGitForgeWorkspace, LeaseGitMirror, SealedBoxEnvelope, WorkspaceCheckout } from "@autopilot/contracts";
+import type { LeaseGitForgeWorkspace, LeaseGitMirror, SealedBoxEnvelope, WorkspaceCheckout, WorkspaceMode } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { fixedWorkspaceMode, unpushedWorkOf, type UnpushedWork, type WorkspaceMode } from "./forge-workspace";
+import { fixedWorkspaceMode, unpushedWorkOf, type UnpushedWork } from "./forge-workspace";
 import { sameToken, type GitGrant } from "./git-http";
 import { baseRefFor, type RepoManager } from "./repo-manager";
 

@@ -945,6 +945,7 @@ fn workstream_line(row: &ChatEventRow) -> String {
                 "Unpushed commits were pushed".to_string()
             }
         }
+        "git.pushed" => format!("Pushed {} to the forge", crate::js::slice(&s(get("sha")), 0, 7)),
         other => other.to_string(),
     }
 }
@@ -968,6 +969,19 @@ fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEn
     let kind = row.kind.as_str();
     if WORKSTREAM_ACTIVITY_TYPES.contains(&kind) {
         return activity_entries(row);
+    }
+    // State the header already shows, not something that happened in the conversation.
+    if matches!(
+        kind,
+        "change.observed"
+            | "workstream.workspace.chosen"
+            | "workstream.workspace.prepared"
+            | "workstream.workspace.failed"
+            | "workstream.state.baselined"
+            | "run.stop.requested"
+            | "run.status.baselined"
+    ) {
+        return Vec::new();
     }
     vec![match kind {
         "user.message" => text_entry(row, ChatRole::User, s(p.get("text")), p.get("attachments")),
@@ -1683,6 +1697,22 @@ mod tests {
         let entries = chat_entries_from_events(&WorkstreamProjection, &rows, false);
         let texts: Vec<_> = entries.iter().map(|entry| (entry.role, entry.text.as_deref())).collect();
         assert_eq!(texts, vec![(ChatRole::System, Some("Discovery · Needs you")), (ChatRole::System, Some("Risk accepted by Ada."))]);
+    }
+
+    #[test]
+    fn a_push_shows_in_the_conversation_but_header_state_does_not() {
+        let at = "2026-11-22T10:00:00Z";
+        let rows = vec![
+            row(1, "git.pushed", json!({ "sha": "0123456789abcdef" }), at, None),
+            row(2, "change.observed", json!({ "status": { "state": "open" } }), at, None),
+            row(3, "workstream.workspace.chosen", json!({ "mode": "forge" }), at, None),
+            row(4, "workstream.workspace.prepared", json!({ "branchBaseSha": null }), at, None),
+            row(5, "workstream.workspace.failed", json!({ "error": "x" }), at, None),
+            row(6, "workstream.state.baselined", json!({ "repoReady": true }), at, None),
+        ];
+        let entries = chat_entries_from_events(&WorkstreamProjection, &rows, false);
+        let texts: Vec<_> = entries.iter().map(|entry| (entry.role, entry.text.as_deref())).collect();
+        assert_eq!(texts, vec![(ChatRole::System, Some("Pushed 0123456 to the forge"))]);
     }
 
     #[test]

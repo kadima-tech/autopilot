@@ -718,6 +718,8 @@ function workstreamLine(row: ChatEventRow): string {
         : `Unpushed commits are held on ${str(p.runtimeName)}`;
     case "workstream.unpushed.cleared":
       return p.reason === "discarded" ? `Unpushed commits on ${str(p.runtimeName)} were discarded` : "Unpushed commits were pushed";
+    case "git.pushed":
+      return `Pushed ${str(p.sha).slice(0, 7)} to the forge`;
     default:
       return row.type;
   }
@@ -790,6 +792,15 @@ function workstreamEntries(row: ChatEventRow, state: WorkstreamState): ChatEntry
     case "change.ready":
     case "change.failed":
       return [widgetEntry(row, "system", "change", p)];
+    // State the header already shows, not something that happened in the conversation.
+    case "change.observed":
+    case "workstream.workspace.chosen":
+    case "workstream.workspace.prepared":
+    case "workstream.workspace.failed":
+    case "workstream.state.baselined":
+    case "run.stop.requested":
+    case "run.status.baselined":
+      return [];
     default:
       return [textEntry(row, "system", workstreamLine(row))];
   }

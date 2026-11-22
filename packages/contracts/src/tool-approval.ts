@@ -17,7 +17,13 @@
  *
  * A project can also auto-approve: every tool call is allowed without asking,
  * and turning it on releases the calls already waiting.
+ *
+ * GitHub access is allowed by default (`bash:gh`), except the operations in
+ * `GITHUB_INTERCEPTS` (`github-access.ts`): those carry an `intercept` and no
+ * rule, and no rule or auto-approve allows them.
  */
+
+import { githubIntercept, type GithubInterceptMatch } from "./github-access";
 
 export type ToolApprovalDecision = "allow" | "deny" | "pending";
 
@@ -34,6 +40,8 @@ export interface ToolApprovalSubject {
   segments: string[][];
   /** The command does something no rule may cover (substitution, redirect to a file). */
   unsafe: boolean;
+  /** An intercepted GitHub operation: refused for the platform, or always asked. */
+  intercept: GithubInterceptMatch | null;
 }
 
 /** The `project.configuration` key that switches auto-approve on. */
@@ -68,6 +76,8 @@ export const DEFAULT_TOOL_APPROVAL_RULES: readonly string[] = [
   ...["go test", "go build", "go vet", "make test", "make check", "pytest", "python -m pytest", "ruff check"],
   // The run's own command: every verb checks the run's grants on the control plane.
   ...["autopilot", "sleep"],
+  // GitHub, minus the intercepted operations, which no rule covers (`github-access.ts`).
+  ...["gh", "git ls-remote"],
 ].map((words) => `bash:${words}`);
 
 /** A shell command as the rules read it. */
@@ -294,13 +304,15 @@ export function toolApprovalSubject(tool: string, input: Record<string, unknown>
     const command = text(input.command).trim();
     const { segments, unsafe } = parseShell(command);
     const description = text(input.description).trim();
+    const intercept = githubIntercept(segments, command, unsafe);
     return {
       tool,
       summary: `Run \`${command.length > 80 ? `${command.slice(0, 77)}…` : command}\``,
       detail: (description ? `${description}\n\n${command}` : command).slice(0, 4000),
-      rule: unsafe ? null : shellRule(segments),
+      rule: unsafe || intercept ? null : shellRule(segments),
       segments,
       unsafe,
+      intercept,
     };
   }
   const target = text(input.url ?? input.query ?? input.file_path ?? "").trim();
@@ -311,6 +323,7 @@ export function toolApprovalSubject(tool: string, input: Record<string, unknown>
     rule: `tool:${tool}`,
     segments: [],
     unsafe: false,
+    intercept: null,
   };
 }
 
@@ -323,7 +336,7 @@ function shellRuleMatches(rule: string, words: string[]): boolean {
 /** Whether `rules` cover the whole request; a shell command needs every segment covered. */
 export function toolApprovalAllowed(subject: ToolApprovalSubject, rules: readonly string[]): boolean {
   if (!SHELL_TOOLS.has(subject.tool)) return rules.includes(`tool:${subject.tool}`);
-  if (subject.unsafe || subject.segments.length === 0) return false;
+  if (subject.intercept || subject.unsafe || subject.segments.length === 0) return false;
   return subject.segments.every((words) => rules.some((rule) => shellRuleMatches(rule, words)));
 }
 

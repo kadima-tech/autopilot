@@ -1,8 +1,9 @@
 # Workstream state: one source of truth
 
-> **Status:** Phase 0 implemented on 2026-11-22. Not done from it: flagging
-> GitHub connections made before the `workflow` scope was requested (the
-> refused-push attention names the fix instead). Phases 1–5 not started.
+> **Status:** Phases 0–2 implemented on 2026-11-22, except step 2c, which was
+> dropped (see Phase 2). Not done from Phase 0: flagging GitHub connections
+> made before the `workflow` scope was requested (the refused-push attention
+> names the fix instead). Phases 3–5 not started.
 >
 > **Trigger:** workstream `ws_bafadf79e2` ("App locks up when volume disappears
 > for a moment"). The agent reported the work as committed and the pull request
@@ -124,14 +125,69 @@ follow-up prompt that names the rejection.
 
 ### Phase 1 — Atomic projection (D2)
 
-- `EventStore.append` takes a per-workstream lock (`select … for update` on the
-  workstream row; serialised on PGlite), appends, folds and writes the
-  projection in one transaction.
-- Add `workstreams.version`; every `workstream` bus message carries it.
-- Tests: concurrent appends on one workstream end with the projection equal to
-  a fresh rebuild.
+- `EventStore.append` takes a per-workstream lock (a transaction-scoped
+  advisory lock on the workstream id, so it also holds before the row exists;
+  PGlite already runs one transaction at a time), appends, folds and writes the
+  projection in one transaction. `refreshWorkstream` takes the same lock.
+- Add `workstreams.version`, the seq of the last event folded in; every
+  `workstream` bus message carries it in `WorkstreamView.version`.
+- Tests (`projection-atomic.test.ts`): concurrent appends on one workstream end
+  with the projection equal to a fresh rebuild, on PGlite and, when
+  `TEST_DATABASE_URL` is set, on Postgres; every published view has its own
+  version.
+- Until Phase 2, direct column writes (`change-sync`'s `pr_status`) publish a
+  view without a new version, so Phase 4 clients must accept an equal version.
 
 ### Phase 2 — Everything through the log (D1, D3, D5)
+
+Shipped in four steps:
+
+- **2a (done): workstream columns.** `head_sha` (`git.pushed`), `pr_status`
+  (`change.observed`, appended only when the status changed), `unpushed_*`
+  (the existing `workstream.unpushed.held` / `.cleared`), `branch_base_sha`,
+  `repo_ready` and `workspace_mode` (`workstream.workspace.chosen` /
+  `.prepared` / `.failed`) are written only by the projector. The claim's
+  compare-and-set uses `EventStore.appendIf`, which checks under the
+  workstream lock. `repo_ready` is true unless the log has
+  `workstream.created`, as the column default always meant. A one-off
+  `workstream.state.baselined` event per workstream (marker
+  `migration.workstream_state_baselined` in `app_settings`) records what was
+  written directly before. `projection-guard.test.ts` fails if other code
+  writes a projected column; conductor adoption's `status`/`stats` and the
+  create insert's `repo_ready = false` are named exceptions.
+  `forge.head.observed` was not needed: nothing reads a forge head other than
+  the one the worker pushed.
+- **2b (done): run status.** `runs.status` is written only by the projector,
+  from the run map it already folded (open question 1, answered: the status
+  is projected; the other run columns stay direct writes, made in the same
+  transaction as the event through `EventStore.transact`). A continued pause
+  stays `paused`; `run.interrupted` with `leaseKept` (a restart where the
+  same worker may carry on) leaves the run leased; a steer or Stop records
+  `run.stop.requested` (cancelled now, `run.cancelled` from the completion).
+  `completeRun` no longer marks the run ended before the screenshot step, so
+  the sidebar, the chat and the claim gate agree until `run.completed`.
+  `run.status.baselined` covers runs whose stored status their events do not
+  reproduce (none in production on 2026-11-22). The guard test covers
+  `runs.status`.
+- **2c (dropped): lease transitions as events.** The transitions already are
+  events (`run.leased`, `run.resumed`, `run.interrupted`, the endings). What
+  the `leases` row adds must not or cannot be in the log: the git endpoint
+  token is a secret, the expiry is renewed by every heartbeat, and the row's
+  status turns `completed` the moment the worker reports, before
+  `run.completed` is written, which is what keeps a reconnecting worker from
+  adopting a run whose screenshot step is still running. The row stays an
+  operational record of the connection; who holds a run is read from the
+  projected run status.
+- **2d (done): checkpoint safe points.** `run_checkpoints.head_sha` is the
+  newest commit known to have left the computer (the lease's starting head,
+  or `git.pushed`); a mid-run `git.commit` goes to `local_head_sha`. A resume
+  on the same worker continues from the local commit; anywhere else the safe
+  point names the pushed one and says later commits may exist only on the
+  first computer. `reconcileEndedRuns` also ends a run whose completion
+  report arrived (`finished_at` set) but whose ending event was still waiting
+  on the screenshot step when the API stopped.
+
+The original plan:
 
 - New events: `git.pushed { sha }`, `git.push.rejected { kind, detail }`,
   `change.observed { status }` (replacing direct `pr_status` writes),
