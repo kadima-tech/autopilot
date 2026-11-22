@@ -3,6 +3,7 @@ import {
   CiError,
   ciFailureForStatus,
   logStateForStatus,
+  mergeRuns,
   rollupStatus,
   RUN_LOG_JOBS,
   runSeconds,
@@ -149,14 +150,7 @@ export function gitlabCi(baseUrl: () => string, token: () => Promise<string | nu
       const project = encodeURIComponent(target);
       const reads = [json<Pipeline[]>(`/projects/${project}/pipelines?ref=${encodeURIComponent(branch)}&per_page=${BRANCH_RUNS}`)];
       if (change != null) reads.push(json<Pipeline[]>(`/projects/${project}/merge_requests/${change}/pipelines?per_page=${BRANCH_RUNS}`));
-      const seen = new Map<string, CiRun>();
-      for (const pipeline of (await Promise.all(reads)).flat()) {
-        const run = gitlabRun(pipeline);
-        if (!seen.has(run.id)) seen.set(run.id, run);
-      }
-      return [...seen.values()]
-        .sort((a, b) => Date.parse(b.startedAt ?? "") - Date.parse(a.startedAt ?? "") || Number(b.id) - Number(a.id))
-        .slice(0, BRANCH_RUNS);
+      return mergeRuns((await Promise.all(reads)).map((pipelines) => pipelines.map((pipeline) => gitlabRun(pipeline))));
     },
     async run(target, runId) {
       const project = encodeURIComponent(target);

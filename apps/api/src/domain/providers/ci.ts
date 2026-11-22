@@ -153,6 +153,20 @@ export function logStateForStatus(status: number): CiLogState {
   return "missing";
 }
 
+/**
+ * Several reads of a branch's and its change request's runs as one list:
+ * each run once, newest first, at most `BRANCH_RUNS`.
+ */
+export function mergeRuns(lists: CiRun[][]): CiRun[] {
+  const seen = new Map<string, CiRun>();
+  for (const run of lists.flat()) if (!seen.has(run.id)) seen.set(run.id, run);
+  const started = (run: CiRun) => {
+    const at = Date.parse(run.startedAt ?? "");
+    return Number.isFinite(at) ? at : 0;
+  };
+  return [...seen.values()].sort((a, b) => started(b) - started(a) || Number(b.id) - Number(a.id)).slice(0, BRANCH_RUNS);
+}
+
 /** The runs of the newest commit a branch has runs for, rolled up: what the branch's CI says now. */
 export function latestCommitRuns(runs: CiRun[]): CiRun[] {
   const sha = runs[0]?.sha;

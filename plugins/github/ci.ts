@@ -3,6 +3,7 @@ import {
   CiError,
   ciFailureForStatus,
   logStateForStatus,
+  mergeRuns,
   rollupStatus,
   RUN_LOG_JOBS,
   runSeconds,
@@ -59,6 +60,10 @@ interface WorkflowRun {
   created_at?: string | null;
   updated_at?: string | null;
   html_url?: string | null;
+}
+
+interface PullRequest {
+  head?: { ref?: string; sha?: string };
 }
 
 interface WorkflowStep {
@@ -151,12 +156,25 @@ export function githubCi(token: () => Promise<string | null>): CiSource {
       const checks = (body.check_runs ?? []).map((run) => githubCheck(run));
       return { branch: defaultBranch, sha: head.sha, status: rollupStatus(checks), checks };
     },
-    // A pull request's runs are on its head branch, so one read covers the branch and its change request.
-    async runs(target, branch) {
-      const body = await json<{ workflow_runs?: WorkflowRun[] }>(
-        `/repos/${target}/actions/runs?branch=${encodeURIComponent(branch)}&per_page=${BRANCH_RUNS}`,
-      );
-      return (body.workflow_runs ?? []).map((run) => githubRun(run));
+    // A pull request's runs are filed under its own head branch and commit, which need not be the
+    // workstream's branch (a renamed or continued branch, a newer push). The branch is read
+    // beside the pull request; its head's runs are read too when the branch read lacks them.
+    async runs(target, branch, change) {
+      const list = async (query: string) =>
+        ((await json<{ workflow_runs?: WorkflowRun[] }>(`/repos/${target}/actions/runs?${query}&per_page=${BRANCH_RUNS}`)).workflow_runs ?? []).map(
+          (run) => githubRun(run),
+        );
+      const [own, pull] = await Promise.all([
+        list(`branch=${encodeURIComponent(branch)}`),
+        // A pull request that cannot be read leaves the branch's own runs to answer.
+        change == null ? null : json<PullRequest>(`/repos/${target}/pulls/${encodeURIComponent(String(change))}`).catch(() => null),
+      ]);
+      const sha = pull?.head?.sha;
+      const ref = pull?.head?.ref;
+      if (!sha || own.some((run) => run.sha === sha && run.trigger === "change")) return own;
+      const extra = [list(`head_sha=${encodeURIComponent(sha)}`)];
+      if (ref && ref !== branch) extra.push(list(`branch=${encodeURIComponent(ref)}`));
+      return mergeRuns([own, ...(await Promise.all(extra))]);
     },
     async run(target, runId) {
       const id = encodeURIComponent(runId);
