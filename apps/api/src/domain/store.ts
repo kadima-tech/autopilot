@@ -3,7 +3,7 @@ import type { ChatRef, ChatStoredEvent, EventInput, NoteCaptureView, StoredEvent
 import { capEventPayload, capStoredEvent, parseEvent } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
-import { refreshWorkstream } from "./projector";
+import { lockWorkstream, refreshWorkstream } from "./projector";
 
 /**
  * A stored row from a chat other than a workstream. It travels as its own
@@ -180,11 +180,14 @@ export class EventStore {
       event: boundedEvent(input as EventInput),
       createdAt: input.createdAt ?? null,
     }));
-    const stored = await insertWorkstreamEvents(this.db, workstreamId, parsed, actorId);
-
-    const view = parsed.some(({ event }) => affectsProjection(event))
-      ? await refreshWorkstream(this.db, workstreamId)
-      : null;
+    const projects = parsed.some(({ event }) => affectsProjection(event));
+    // One transaction under the workstream's lock: the projection a client
+    // receives is the log as of this append, never an older fold written last.
+    const { stored, view } = await this.db.tx(async (tx) => {
+      if (projects) await lockWorkstream(tx, workstreamId);
+      const stored = await insertWorkstreamEvents(tx, workstreamId, parsed, actorId);
+      return { stored, view: projects ? await refreshWorkstream(tx, workstreamId) : null };
+    });
 
     for (const event of stored) this.bus.emit("message", { kind: "event", seq: event.seq, event } satisfies StreamMessage);
     if (view) this.bus.emit("message", { kind: "workstream", workstream: view } satisfies StreamMessage);

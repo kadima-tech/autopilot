@@ -439,9 +439,31 @@ export function attentionId(dedupeKey: string): string {
   return `att_${createHash("sha1").update(dedupeKey).digest("hex").slice(0, 12)}`;
 }
 
-/** Rebuild one workstream's projected state from its event log. */
+/**
+ * Hold one workstream's projection until the transaction ends. Appends take it
+ * before inserting, so every projection write folds a log at least as new as
+ * the one the previous write folded. A no-op on PGlite, which runs one
+ * transaction at a time.
+ */
+export async function lockWorkstream(tx: Db, workstreamId: string): Promise<void> {
+  await tx.rows(`select pg_advisory_xact_lock(hashtextextended($1, 0))`, [workstreamId]);
+}
+
+/**
+ * Rebuild one workstream's projected state from its event log, in one
+ * transaction under the workstream's lock; `version` is the seq of the last
+ * event folded in. Inside a caller's transaction it joins that transaction.
+ */
 export async function refreshWorkstream(db: Db, workstreamId: string) {
-  const events = await db.rows<StoredEvent>(
+  return db.tx(async (tx) => {
+    await lockWorkstream(tx, workstreamId);
+    await writeProjection(tx, workstreamId);
+    return loadWorkstreamView(tx, workstreamId);
+  });
+}
+
+async function writeProjection(tx: Db, workstreamId: string): Promise<void> {
+  const events = await tx.rows<StoredEvent>(
     `select seq, workstream_id as "workstreamId", run_id as "runId", type, payload,
             actor_id as "actorId", created_at as "createdAt"
        from events
@@ -452,52 +474,51 @@ export async function refreshWorkstream(db: Db, workstreamId: string) {
   );
 
   const projection = project(events);
+  const version = Number(events.at(-1)?.seq ?? 0);
 
-  await db.tx(async (tx) => {
+  await tx.rows(
+    `update workstreams
+        set status = $2, stats = $3::jsonb, updated_at = now(),
+            pr_url = coalesce($4, pr_url),
+            pr_number = coalesce($5, pr_number),
+            pr_provider = coalesce($6, pr_provider),
+            archived = case when $7 then $8 else archived end,
+            version = $9
+      where id = $1`,
+    [
+      workstreamId,
+      projection.status,
+      JSON.stringify(projection.stats),
+      projection.changeRequest?.url ?? null,
+      projection.changeRequest?.number ?? null,
+      projection.changeRequest?.provider ?? null,
+      projection.archivedChanged,
+      projection.archived,
+      version,
+    ],
+  );
+  await tx.rows(`delete from attention_items where workstream_id = $1`, [workstreamId]);
+  for (const item of projection.attentions) {
     await tx.rows(
-      `update workstreams
-          set status = $2, stats = $3::jsonb, updated_at = now(),
-              pr_url = coalesce($4, pr_url),
-              pr_number = coalesce($5, pr_number),
-              pr_provider = coalesce($6, pr_provider),
-              archived = case when $7 then $8 else archived end
-        where id = $1`,
+      `insert into attention_items
+         (id, workstream_id, run_id, dedupe_key, kind, severity, title, detail, action, approval_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       on conflict (dedupe_key) do update set
+         severity = excluded.severity, title = excluded.title, detail = excluded.detail`,
       [
+        attentionId(item.dedupeKey),
         workstreamId,
-        projection.status,
-        JSON.stringify(projection.stats),
-        projection.changeRequest?.url ?? null,
-        projection.changeRequest?.number ?? null,
-        projection.changeRequest?.provider ?? null,
-        projection.archivedChanged,
-        projection.archived,
+        item.runId ?? null,
+        item.dedupeKey,
+        item.kind,
+        item.severity,
+        item.title,
+        item.detail,
+        item.action,
+        item.approvalId ?? null,
       ],
     );
-    await tx.rows(`delete from attention_items where workstream_id = $1`, [workstreamId]);
-    for (const item of projection.attentions) {
-      await tx.rows(
-        `insert into attention_items
-           (id, workstream_id, run_id, dedupe_key, kind, severity, title, detail, action, approval_id)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-         on conflict (dedupe_key) do update set
-           severity = excluded.severity, title = excluded.title, detail = excluded.detail`,
-        [
-          attentionId(item.dedupeKey),
-          workstreamId,
-          item.runId ?? null,
-          item.dedupeKey,
-          item.kind,
-          item.severity,
-          item.title,
-          item.detail,
-          item.action,
-          item.approvalId ?? null,
-        ],
-      );
-    }
-  });
-
-  return loadWorkstreamView(db, workstreamId);
+  }
 }
 
 /**

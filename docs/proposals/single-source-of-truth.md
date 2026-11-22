@@ -1,8 +1,8 @@
 # Workstream state: one source of truth
 
-> **Status:** Phase 0 implemented on 2026-11-22. Not done from it: flagging
-> GitHub connections made before the `workflow` scope was requested (the
-> refused-push attention names the fix instead). Phases 1–5 not started.
+> **Status:** Phases 0 and 1 implemented on 2026-11-22. Not done from Phase 0:
+> flagging GitHub connections made before the `workflow` scope was requested
+> (the refused-push attention names the fix instead). Phases 2–5 not started.
 >
 > **Trigger:** workstream `ws_bafadf79e2` ("App locks up when volume disappears
 > for a moment"). The agent reported the work as committed and the pull request
@@ -124,12 +124,18 @@ follow-up prompt that names the rejection.
 
 ### Phase 1 — Atomic projection (D2)
 
-- `EventStore.append` takes a per-workstream lock (`select … for update` on the
-  workstream row; serialised on PGlite), appends, folds and writes the
-  projection in one transaction.
-- Add `workstreams.version`; every `workstream` bus message carries it.
-- Tests: concurrent appends on one workstream end with the projection equal to
-  a fresh rebuild.
+- `EventStore.append` takes a per-workstream lock (a transaction-scoped
+  advisory lock on the workstream id, so it also holds before the row exists;
+  PGlite already runs one transaction at a time), appends, folds and writes the
+  projection in one transaction. `refreshWorkstream` takes the same lock.
+- Add `workstreams.version`, the seq of the last event folded in; every
+  `workstream` bus message carries it in `WorkstreamView.version`.
+- Tests (`projection-atomic.test.ts`): concurrent appends on one workstream end
+  with the projection equal to a fresh rebuild, on PGlite and, when
+  `TEST_DATABASE_URL` is set, on Postgres; every published view has its own
+  version.
+- Until Phase 2, direct column writes (`change-sync`'s `pr_status`) publish a
+  view without a new version, so Phase 4 clients must accept an equal version.
 
 ### Phase 2 — Everything through the log (D1, D3, D5)
 

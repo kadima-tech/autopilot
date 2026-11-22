@@ -310,7 +310,7 @@ test("a projection refresh reads only the events it can project", async () => {
 
   await refreshWorkstream(db as never, "ws_test");
 
-  const query = sql[0] ?? "";
+  const query = sql.find((statement) => /from events/.test(statement)) ?? "";
   assert.match(query, /type not in/);
   assert.match(query, /agent\.message/);
   assert.match(query, /tool\.call/);

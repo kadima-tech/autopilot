@@ -2227,6 +2227,11 @@ export interface WorkstreamView {
   importedSession?: ConductorSessionSummary | null;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Seq of the last event the projection folded in. A newer projection of the
+   * same workstream never has a lower version.
+   */
+  version: number;
   prUrl: string | null;
   prNumber: number | null;
   prProvider: string | null;
