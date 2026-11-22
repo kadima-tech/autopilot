@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { CHAT_AGENT_STREAM_TYPES, chatDelivery, chatEntriesFromEvents, deliveryNote, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, ImageAttachmentInput, MAX_ATTACHMENTS, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, withDesignDecision, wrapPlanningContext, PM_REPORT_EVENT, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type ChatDelivery, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, leaseChat } from "@autopilot/contracts";
+import { CHAT_AGENT_STREAM_TYPES, INTENT_ACTIVITY_TYPES, chatDelivery, chatEntriesFromEvents, deliveryNote, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, ImageAttachmentInput, MAX_ATTACHMENTS, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, withDesignDecision, wrapPlanningContext, PM_REPORT_EVENT, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type ChatDelivery, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, leaseChat } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandResult, CommandService } from "./commands";
@@ -737,7 +737,10 @@ export class PlanningService {
   async chatEntries(ref: ChatRef, options: { before?: number; limit?: number } = {}) {
     const c = await this.conversation(ref.id);
     if (planningChatRef(ref.id, c.kind).surface !== ref.surface) throw new Error("Conversation not found");
-    const [page, detail] = await Promise.all([this.store.readChat(ref, options), this.detail(ref.id)]);
+    const [page, detail] = await Promise.all([
+      this.store.readChat(ref, { ...options, alignActivity: INTENT_ACTIVITY_TYPES }),
+      this.detail(ref.id),
+    ]);
     const entries = chatEntriesFromEvents(
       planningProjection({
         actions: detail.actions,

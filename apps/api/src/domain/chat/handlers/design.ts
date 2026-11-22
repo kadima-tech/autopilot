@@ -1,4 +1,10 @@
-import { chatEntriesFromDesignEvents, designGateForStage, type ChatRef, type ChatTurnState } from "@autopilot/contracts";
+import {
+  chatEntriesFromDesignEvents,
+  designGateForStage,
+  WORKSTREAM_ACTIVITY_TYPES,
+  type ChatRef,
+  type ChatTurnState,
+} from "@autopilot/contracts";
 import type { Db } from "../../../db";
 import type { CommandService } from "../../commands";
 import type { DesignAgentService } from "../../design-agent";
@@ -91,7 +97,11 @@ export class DesignChatHandler implements ChatHandler {
     const review = await loadDesignReviewView(this.db, ref.id);
     if (!review) throw new ChatError("Unknown design review", 404);
     const [stored, userTurns] = await Promise.all([
-      this.store.readChat(ref, { before: page.before, limit: page.limit }),
+      this.store.readChat(ref, {
+        before: page.before,
+        limit: page.limit,
+        alignActivity: WORKSTREAM_ACTIVITY_TYPES,
+      }),
       this.db.rows<{ turn_id: string | null }>(
         `select distinct turn_id from events
           where chat_surface = 'design' and chat_id = $1 and type = 'user.message'`,
