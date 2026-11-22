@@ -8,6 +8,7 @@ import {
   type ChangeRequest,
   type ChangeRequestInput,
   type ChangeRequestStatus,
+  type CloseChangeRequestInput,
   type MergeChangeRequestInput,
   type MergeChangeRequestResult,
   type ProviderStatus,
@@ -379,6 +380,39 @@ class GitHubProvider implements RepoProvider {
       sha: payload.sha ?? null,
       message: String(payload.message ?? "merged"),
     };
+  }
+
+  /** A pull request is an issue to GitHub, so the reason is an issue comment; the close is a state update. */
+  async closeChangeRequest(input: CloseChangeRequestInput): Promise<ChangeRequestStatus> {
+    const slug = parseRepoSlug(input.repo.remoteUrl) ?? input.repo.slug;
+    const identity = await this.identity();
+    if (!identity) throw new Error("GitHub is not authenticated");
+    const headers = {
+      authorization: `Bearer ${identity.token}`,
+      accept: "application/vnd.github+json",
+      "content-type": "application/json",
+      "user-agent": "autopilot",
+    };
+    const refused = async (res: Response) => {
+      const payload = (await res.json().catch(() => ({}))) as { message?: string };
+      return new Error(`GitHub refused to close pull request #${input.number}: ${payload.message ?? `HTTP ${res.status}`}`);
+    };
+
+    if (input.comment) {
+      const res = await fetch(`${API}/repos/${slug}/issues/${input.number}/comments`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ body: input.comment }),
+      });
+      if (!res.ok) throw await refused(res);
+    }
+    const res = await fetch(`${API}/repos/${slug}/pulls/${input.number}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ state: "closed" }),
+    });
+    if (!res.ok) throw await refused(res);
+    return this.getChangeRequest(input.repo, input.number);
   }
 
   async compare(remoteUrl: string, base: string, head: string): Promise<BranchComparison> {

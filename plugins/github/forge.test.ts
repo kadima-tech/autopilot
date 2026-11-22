@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { openMemoryDb } from "../../apps/api/src/db/testing";
+import type { SentRequest } from "../../apps/api/src/plugins/testing";
 import { github } from "./forge";
 
 const REMOTE = "git@github.com:acme/app.git";
 
-/** GitHub answering `/user` and one comparison; returns the comparison URLs it was asked for. */
-function fakeGitHub(t: { after(fn: () => void): void }, comparison: { status?: number; body: unknown }) {
+/** GitHub answering `/user` and one comparison; returns the comparison URLs it was asked for, and records each request in `sent`. */
+function fakeGitHub(t: { after(fn: () => void): void }, comparison: { status?: number; body: unknown }, sent: SentRequest[] = []) {
   const saved = process.env.GITHUB_TOKEN;
   const realFetch = globalThis.fetch;
   t.after(() => {
@@ -18,10 +19,11 @@ function fakeGitHub(t: { after(fn: () => void): void }, comparison: { status?: n
   process.env.GITHUB_TOKEN = "ghp_test";
   github.useAccountCredential(null);
   const asked: string[] = [];
-  globalThis.fetch = (async (url: string, init?: { headers?: Record<string, string> }) => {
+  globalThis.fetch = (async (url: string, init?: { method?: string; body?: string; headers?: Record<string, string> }) => {
     assert.equal(init?.headers?.authorization, "Bearer ghp_test");
     if (url.endsWith("/user")) return new Response(JSON.stringify({ login: "octo" }));
     asked.push(url);
+    sent.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body) : null });
     return new Response(JSON.stringify(comparison.body), { status: comparison.status ?? 200 });
   }) as typeof fetch;
   return asked;
@@ -144,4 +146,30 @@ test("a refused git credential writes the project's reconnect state and names th
   const row = await db.one<Record<string, any>>(`select status from project_integrations where id = 'int_1'`);
   assert.equal(row?.status.auth, "needs_reauth");
   assert.equal(row?.status.authMessage, message);
+});
+
+test("GitHub closes a superseded pull request with a comment saying why", async (t) => {
+  const sent: SentRequest[] = [];
+  fakeGitHub(t, { body: { number: 7, html_url: "https://github.com/acme/app/pull/7", state: "closed", merged: false } }, sent);
+
+  const closed = await github.closeChangeRequest({ repo: { slug: "acme/app", remoteUrl: REMOTE }, number: 7, comment: "Superseded." });
+
+  assert.deepEqual(
+    sent.map(({ url, method, body }) => [method, url, body]),
+    [
+      ["POST", "https://api.github.com/repos/acme/app/issues/7/comments", { body: "Superseded." }],
+      ["PATCH", "https://api.github.com/repos/acme/app/pulls/7", { state: "closed" }],
+      ["GET", "https://api.github.com/repos/acme/app/pulls/7", null],
+    ],
+  );
+  assert.equal(closed.state, "closed");
+  assert.equal(closed.merged, false);
+});
+
+test("GitHub names its reason when it refuses to close a pull request", async (t) => {
+  fakeGitHub(t, { status: 403, body: { message: "Resource not accessible by integration" } });
+  await assert.rejects(
+    github.closeChangeRequest({ repo: { slug: "acme/app", remoteUrl: REMOTE }, number: 7 }),
+    /GitHub refused to close pull request #7: Resource not accessible by integration/,
+  );
 });

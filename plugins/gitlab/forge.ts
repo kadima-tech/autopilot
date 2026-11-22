@@ -9,6 +9,7 @@ import {
   type ChangeRequest,
   type ChangeRequestInput,
   type ChangeRequestStatus,
+  type CloseChangeRequestInput,
   type MergeChangeRequestInput,
   type MergeChangeRequestResult,
   type ProviderStatus,
@@ -208,6 +209,27 @@ class GitLabProvider implements RepoProvider {
       sha: payload.merge_commit_sha ?? payload.sha ?? null,
       message: payload.state === "merged" ? "merged" : "merge accepted",
     };
+  }
+
+  /** The reason is a note on the merge request; the close is a `state_event`. */
+  async closeChangeRequest(input: CloseChangeRequestInput): Promise<ChangeRequestStatus> {
+    const slug = parseRepoSlug(input.repo.remoteUrl) ?? input.repo.slug;
+    const token = await this.token();
+    if (!token) throw new Error("GitLab is not authenticated");
+    const base = `${this.baseUrl}/api/v4/projects/${encodeURIComponent(slug)}/merge_requests/${input.number}`;
+    const headers = { "private-token": token, "content-type": "application/json" };
+    const refused = async (res: Response) => {
+      const payload = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      return new Error(`GitLab refused to close merge request !${input.number}: ${payload.message ?? payload.error ?? `HTTP ${res.status}`}`);
+    };
+
+    if (input.comment) {
+      const res = await fetch(`${base}/notes`, { method: "POST", headers, body: JSON.stringify({ body: input.comment }) });
+      if (!res.ok) throw await refused(res);
+    }
+    const res = await fetch(base, { method: "PUT", headers, body: JSON.stringify({ state_event: "close" }) });
+    if (!res.ok) throw await refused(res);
+    return this.getChangeRequest(input.repo, input.number);
   }
 
   async compare(remoteUrl: string, base: string, head: string): Promise<BranchComparison> {
