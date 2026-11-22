@@ -164,6 +164,8 @@ pub fn delivery_label(state: &str) -> &str {
 pub fn composer() -> ComposerSpec {
     ComposerSpec {
         stop: true,
+        // `CHAT_SPECS.supervisor.composer`: any harness and model the app allows.
+        harness_picker: true,
         placeholder: ComposerPlaceholder {
             idle: "Ask for a portfolio report, or choose a PM destination".into(),
             running: "Routing…".into(),
@@ -227,6 +229,10 @@ mod tests {
         r.bind(Some(destination("removed"))).unwrap();
         r.access_changed(&[]);
         assert!(r.destination.is_none());
+    }
+    #[test]
+    fn head_of_product_composer_offers_the_harness_picker() {
+        assert!(composer().harness_picker && composer().stop);
     }
     #[test]
     fn pm_response_never_claims_completion() {
