@@ -1,0 +1,36 @@
+# The worker on Windows, as a job for .github/workflows/images.yml.
+#
+# Not applied yet: the agent's forge credential may not change workflow files
+# (GitHub requires the `workflow` scope). To apply it, paste the job below
+# under `jobs:` in .github/workflows/images.yml (after `worker-rust`), add
+# `worker-windows` to the `needs:` of the `publish` job, and push with a
+# credential that has the `workflow` scope.
+#
+# A GitHub-hosted runner, because the build needs MSVC. The release build and
+# clippy gate; the exe is uploaded for docs/windows-runtime.md step 3. The
+# test suite was written on macOS and Linux, so its Windows result is
+# reported without failing the run until it is known to pass there.
+
+  worker-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p autopilot-worker --target x86_64-pc-windows-msvc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: autopilot-worker-windows-x64
+          path: |
+            target/x86_64-pc-windows-msvc/release/autopilot-worker.exe
+            deploy/windows/install-worker.ps1
+          retention-days: 30
+      - run: cargo clippy -p 'autopilot-worker*' -p autopilot-platform --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+      - run: cargo test -p 'autopilot-worker*' -p autopilot-platform --target x86_64-pc-windows-msvc
+        continue-on-error: true
