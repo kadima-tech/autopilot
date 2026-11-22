@@ -15,6 +15,7 @@ pub fn code_frame() -> Div {
     div()
         .min_w_0()
         .w_full()
+        .cursor_text()
         .overflow_hidden()
         .rounded(theme().radius())
         .border_1()
