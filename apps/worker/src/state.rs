@@ -83,11 +83,12 @@ impl Shared {
         self.protocol.load(Ordering::Relaxed)
     }
 
-    /// Send on the current connection; dropped while disconnected, as the
-    /// TypeScript worker did.
-    pub fn send(&self, message: Value) {
-        if let Some(outbox) = self.outbox.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
-            let _ = outbox.send(message.to_string());
+    /// Send on the current connection; dropped while disconnected, which the
+    /// return value reports.
+    pub fn send(&self, message: Value) -> bool {
+        match self.outbox.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            Some(outbox) => outbox.send(message.to_string()).is_ok(),
+            None => false,
         }
     }
 
@@ -100,7 +101,7 @@ impl Shared {
     }
 
     pub fn log(&self, message: &str) {
-        println!("[runtime] {message}");
+        crate::logfile::line(message);
     }
 
     pub fn active_count(&self) -> usize {

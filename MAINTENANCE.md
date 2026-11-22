@@ -2,6 +2,15 @@
 
 ## Maintenance Log
 
+### 2026-11-22 — The worker keeps a log file
+
+A run on rt_local sent no events for 16 minutes after an API restart while its
+lease kept renewing; the worker's output had gone with its terminal, so the
+cause could not be found. The worker now appends every log line to
+`<AUTOPILOT_WORKER_DATA_DIR>/worker.log` (rotated at 10 MB) and logs each run's
+start, messages lost to a disconnect, and every 5 minutes without a harness
+event. Look there first when a run looks stuck.
+
 ### 2026-11-22 — A push the forge refuses for good no longer repeats on every run
 
 - **Why:** workstream `ws_bafadf79e2` changed `.github/workflows/images.yml`. GitHub refused the push because the OAuth connection had only the `repo` scope, the worker reported it as "needs push rights … its next run there pushes them", and the follow-up run pushed again and failed the same way. The agent, resuming its session, reported the work as committed and the pull request as on its way.

@@ -12,7 +12,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -51,7 +51,14 @@ struct LeaseSink {
     epoch: i64,
     redactor: Mutex<Redactor>,
     usage: Mutex<ReportedRunUsage>,
+    /// Messages lost to a disconnect since the last one that was sent.
+    dropped: AtomicU64,
+    /// The harness's latest event: when, and its type.
+    last_event: Mutex<(Instant, String)>,
 }
+
+/// How long a run may go without an event from its harness before the log says so.
+const QUIET_LOG_AFTER: Duration = Duration::from_secs(5 * 60);
 
 impl LeaseSink {
     fn redactor(&self) -> Redactor {
@@ -79,12 +86,35 @@ impl LeaseSink {
     }
 
     fn send(&self, kind: LeaseMessageKind, fields: Value) {
-        self.shared.send(self.message(kind, fields));
+        if self.shared.send(self.message(kind, fields)) {
+            let dropped = self.dropped.swap(0, Ordering::SeqCst);
+            if dropped > 0 {
+                self.log(&format!("reconnected: {dropped} message(s) of {} were lost while disconnected", self.run_id));
+            }
+        } else if self.dropped.fetch_add(1, Ordering::SeqCst) == 0 {
+            self.log(&format!("not connected: {}'s {kind:?} message and any after it are lost until the worker reconnects", self.run_id));
+        }
+    }
+
+    /// Log, every `QUIET_LOG_AFTER`, that the harness has sent nothing.
+    fn note_quiet(&self, logged: &mut Option<Instant>) {
+        let (at, kind) = self.last_event.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let quiet = at.elapsed();
+        if quiet < QUIET_LOG_AFTER {
+            *logged = None;
+            return;
+        }
+        if logged.is_some_and(|last| last.elapsed() < QUIET_LOG_AFTER) {
+            return;
+        }
+        *logged = Some(Instant::now());
+        self.log(&format!("{}: no event from the harness for {} min; the last was {kind}", self.run_id, quiet.as_secs() / 60));
     }
 }
 
 impl RunSink for LeaseSink {
     fn emit(&self, kind: &str, payload: Map<String, Value>) {
+        *self.last_event.lock().unwrap_or_else(|p| p.into_inner()) = (Instant::now(), kind.to_owned());
         let payload = self.redactor().value(Value::Object(cap_event_payload(kind, &payload)));
         self.send(LeaseMessageKind::Event, json!({ "event": { "type": kind, "payload": payload } }));
     }
@@ -282,7 +312,10 @@ async fn run_lease_with(
         epoch: lease.epoch,
         redactor: Mutex::default(),
         usage: Mutex::new(no_usage()),
+        dropped: AtomicU64::new(0),
+        last_event: Mutex::new((Instant::now(), "none yet".to_owned())),
     });
+    sink.log(&format!("started {} (lease epoch {}, {})", lease.run_id, lease.epoch, lease.adapter));
     // The mint capability can spend the account's lineage, so it is redacted
     // like a credential.
     if let Some(broker) = lease.broker.as_ref() {
@@ -294,9 +327,11 @@ async fn run_lease_with(
         tokio::spawn(async move {
             let mut ticker = tokio::time::interval(Duration::from_millis(crate::config::HEARTBEAT_MS));
             ticker.tick().await;
+            let mut quiet_logged = None;
             loop {
                 ticker.tick().await;
                 sink.send(LeaseMessageKind::Heartbeat, json!({}));
+                sink.note_quiet(&mut quiet_logged);
             }
         })
     };
