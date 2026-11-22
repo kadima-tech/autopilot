@@ -385,6 +385,24 @@ impl Command {
         )
     }
 
+    /// Keep `harness` as the chat's harness from its next turn on, for every
+    /// client; no adapter returns it to the default routing.
+    pub fn select_harness(
+        chat: &crate::chat::ChatRef,
+        harness: &crate::harness::RequestFields,
+    ) -> Self {
+        Self::new(
+            "chat.harness.select",
+            json!({
+                "ref": chat,
+                "adapter": harness.adapter,
+                "profileId": harness.profile_id,
+                "model": harness.model,
+            }),
+            "Could not keep the harness choice.",
+        )
+    }
+
     /// Send the command: its result, else the server's refusal, else the fallback.
     pub fn run(self, client: &crate::api::ApiClient) -> Result<Option<Value>, String> {
         crate::api::run_command(client, self.kind, self.payload, &self.fallback_error)

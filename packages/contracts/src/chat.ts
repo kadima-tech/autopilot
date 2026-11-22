@@ -219,6 +219,19 @@ export function deliveryNote(delivery: ChatDelivery | null): string | undefined 
     : "The user sent this while you were still working on the previous turn; it was queued until that turn finished. Answer it as a follow-up.";
 }
 
+/**
+ * The harness a user explicitly chose for a chat (`chat.harness.select`). It
+ * holds until they choose again, on every client, and a turn sent without a
+ * harness runs on it; if it cannot run the send is refused, never rerouted.
+ */
+export interface ChatHarnessChoice {
+  adapter: string;
+  /** The imported account; `null` is the project's account for the harness. */
+  profileId: string | null;
+  /** `null` leaves the model to the project's saved one or the harness default. */
+  model: string | null;
+}
+
 export interface ChatView {
   ref: ChatRef;
   spec: ChatSpec;
@@ -227,6 +240,8 @@ export interface ChatView {
   hasOlder: boolean;
   /** Messages accepted but not yet delivered, in delivery order. */
   pending: ChatPendingMessage[];
+  /** The explicit harness choice; `null` is the surface's default routing. */
+  harness: ChatHarnessChoice | null;
 }
 
 /* ------------------------------------------------------------------ */

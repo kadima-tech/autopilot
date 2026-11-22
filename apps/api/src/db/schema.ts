@@ -1452,6 +1452,20 @@ create table if not exists chat_requests (
   primary key (surface, chat_id, request_key)
 );
 
+-- The harness/account/model a user explicitly chose for one chat
+-- (chat.harness.select). Kept until they choose again, and applied to every
+-- turn sent without one, so every client shows and runs the same choice.
+-- No row: the surface's default routing.
+create table if not exists chat_harness_choices (
+  surface      text not null,
+  chat_id      text not null,
+  adapter      text not null,
+  profile_id   text,
+  model        text,
+  updated_at   timestamptz not null default now(),
+  primary key (surface, chat_id)
+);
+
 -- Messages a chat accepted while a turn was running, waiting to be delivered
 -- (chat/pending.ts). Delivery order is steer before queue, then position.
 -- A delivered row keeps the turn it became; a failed one keeps its reason.
