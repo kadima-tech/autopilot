@@ -171,6 +171,28 @@ test("an agent change outside its proposals waits, goes stale after an edit, and
   await assert.rejects(store.decide("p1", "dismiss"), /no agent change/);
 });
 
+test("a user's draft collects direct edits, previews them, and is committed or discarded as one change", async () => {
+  const store = new CanvasStore(memoryStorage());
+  await store.apply("p1", app, "user");
+  const before = (await store.read("p1")).revision;
+  const first = await store.apply("p1", [{ op: "frame.update", frame: "home", heading: "Draft heading" }], "user", "Edited heading", true);
+  assert.equal(first.state, "pending");
+  await store.apply("p1", [{ op: "frame.update", frame: "signin", note: "Draft note" }], "user", "Added note", true);
+  const waiting = await store.read("p1");
+  assert.equal(waiting.revision, before, "a draft is not a version");
+  assert.deepEqual([waiting.pending!.author, waiting.pending!.ops.length, waiting.pending!.summary], ["user", 2, "Edited heading; Added note"]);
+  assert.equal((await store.preview(waiting))!.frames[0]!.heading, "Draft heading");
+  await assert.rejects(store.apply("p1", [{ op: "frame.update", frame: "home", note: "x" }], "agent"), /draft is waiting/);
+
+  const committed = await store.decide("p1", "accept");
+  assert.equal(committed.frames[0]!.heading, "Draft heading");
+  assert.deepEqual([(await store.history("p1")).at(-1)!.author, (await store.history("p1")).at(-1)!.title], ["user", "Edited heading; Added note · committed"]);
+
+  await store.apply("p1", [{ op: "frame.update", frame: "home", heading: "Thrown away" }], "user", undefined, true);
+  assert.equal((await store.decide("p1", "dismiss")).pending, null);
+  assert.equal((await store.read("p1")).frames[0]!.heading, "Draft heading");
+});
+
 test("an agent batch that would not apply is refused rather than kept", async () => {
   const store = new CanvasStore(memoryStorage());
   await assert.rejects(store.apply("p1", [{ op: "frame.update", frame: "ghost", heading: "x" }], "agent"), /no frame "ghost"/);

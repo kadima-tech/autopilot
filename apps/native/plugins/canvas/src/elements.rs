@@ -82,7 +82,7 @@ impl CanvasScreen {
         self.edit(ops, Some(title), cx);
     }
 
-    fn remove_node(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn remove_node(&mut self, cx: &mut Context<Self>) {
         let Some((frame, node)) = self.selected_node() else {
             return;
         };
