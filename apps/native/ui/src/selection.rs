@@ -12,7 +12,7 @@ use gpui::{
     HitboxBehavior, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString,
     StyledText, TextLayout, Window,
 };
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -210,36 +210,14 @@ impl TranscriptSelection {
 /// What a click on one of a block's link ranges does.
 pub type Click = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// The cursor over selectable text: the pointing hand over a link range, the
-/// I-beam everywhere else in the block. One rule, used by every block.
+/// The cursor over selectable text: the pointing hand over a link, the
+/// I-beam everywhere else. One rule, used by every block.
 pub fn text_cursor(over_link: bool) -> CursorStyle {
     if over_link {
         CursorStyle::PointingHand
     } else {
         CursorStyle::IBeam
     }
-}
-
-/// The hitbox and the last link-hover state. The state persists across frames
-/// so a move inside one block (plain text ↔ link) asks for the repaint that
-/// applies the new cursor.
-pub struct CursorState {
-    hitbox: Hitbox,
-    over_link: Rc<Cell<Option<bool>>>,
-}
-
-/// Whether `position` is inside the block and over one of its link ranges.
-fn link_at(
-    layout: &TextLayout,
-    ranges: &[Range<usize>],
-    position: Point<Pixels>,
-    bounds: Bounds<Pixels>,
-) -> bool {
-    bounds.contains(&position)
-        && layout
-            .index_for_position(position)
-            .ok()
-            .is_some_and(|index| ranges.iter().any(|range| range.contains(&index)))
 }
 
 /// A `StyledText` block that participates in the transcript selection.
@@ -284,7 +262,7 @@ impl SelectableText {
 
 impl Element for SelectableText {
     type RequestLayoutState = TextLayout;
-    type PrepaintState = CursorState;
+    type PrepaintState = Hitbox;
 
     fn id(&self) -> Option<ElementId> {
         Some(self.element_id.clone())
@@ -307,13 +285,13 @@ impl Element for SelectableText {
 
     fn prepaint(
         &mut self,
-        id: Option<&gpui::GlobalElementId>,
+        _id: Option<&gpui::GlobalElementId>,
         inspector_id: Option<&gpui::InspectorElementId>,
         bounds: Bounds<Pixels>,
         _layout: &mut TextLayout,
         window: &mut Window,
         cx: &mut App,
-    ) -> CursorState {
+    ) -> Hitbox {
         self.text
             .prepaint(None, inspector_id, bounds, &mut (), window, cx);
         self.selection.register(
@@ -325,23 +303,7 @@ impl Element for SelectableText {
                 layout: self.text.layout().clone(),
             },
         );
-        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let over_link = window.with_element_state(
-            id.expect("selectable text has an element id"),
-            |state: Option<Rc<Cell<Option<bool>>>>, _| {
-                let cell = state.unwrap_or_default();
-                (cell.clone(), cell)
-            },
-        );
-        let link = link_at(
-            self.text.layout(),
-            &self.click_ranges,
-            window.mouse_position(),
-            bounds,
-        );
-        over_link.set(Some(link));
-        window.set_cursor_style(text_cursor(link), &hitbox);
-        CursorState { hitbox, over_link }
+        window.insert_hitbox(bounds, HitboxBehavior::Normal)
     }
 
     fn paint(
@@ -350,30 +312,14 @@ impl Element for SelectableText {
         inspector_id: Option<&gpui::InspectorElementId>,
         bounds: Bounds<Pixels>,
         layout: &mut TextLayout,
-        cursor: &mut CursorState,
+        hitbox: &mut Hitbox,
         window: &mut Window,
         cx: &mut App,
     ) {
         let view = window.current_view();
-        {
-            // A move inside the block changes the cursor without changing the
-            // hitbox, so ask for the frame that applies the new style.
-            let over_link = cursor.over_link.clone();
-            let hitbox = cursor.hitbox.clone();
-            let hover_layout = layout.clone();
-            let ranges = self.click_ranges.clone();
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                if phase != DispatchPhase::Bubble {
-                    return;
-                }
-                let link = hitbox.is_hovered(window)
-                    && link_at(&hover_layout, &ranges, event.position, bounds);
-                if over_link.get() != Some(link) {
-                    over_link.set(Some(link));
-                    cx.notify(view);
-                }
-            });
-        }
+        // Selectable text always offers the I-beam; the link request below is
+        // pushed later and so wins while the pointer is over a link.
+        window.set_cursor_style(text_cursor(false), hitbox);
         let dragging = {
             let state = self.selection.0.borrow();
             state.moving
@@ -430,7 +376,7 @@ impl Element for SelectableText {
             let message_id = self.message_id.clone();
             let message = self.message.clone();
             let base = self.base;
-            let press_hitbox = cursor.hitbox.clone();
+            let press_hitbox = hitbox.clone();
             let press_layout = layout.clone();
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble
@@ -450,6 +396,32 @@ impl Element for SelectableText {
                 );
                 window.focus(&selection.focus_handle());
                 cx.notify(view);
+            });
+
+            // A link gets the pointing hand without making the text a button.
+            // GPUI accepts a cursor style only during paint, so the move
+            // handler repaints when the pointer crosses a link's edge.
+            let ranges = self.click_ranges.clone();
+            let over_link = move |layout: &TextLayout, hitbox: &Hitbox, window: &Window, position| {
+                hitbox.is_hovered(window)
+                    && layout
+                        .index_for_position(position)
+                        .ok()
+                        .is_some_and(|index| ranges.iter().any(|range| range.contains(&index)))
+            };
+            let painted_over_link = over_link(layout, hitbox, window, window.mouse_position());
+            if painted_over_link {
+                window.set_cursor_style(CursorStyle::PointingHand, hitbox);
+            }
+            let hover_hitbox = hitbox.clone();
+            let hover_layout = layout.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble
+                    && over_link(&hover_layout, &hover_hitbox, window, event.position)
+                        != painted_over_link
+                {
+                    cx.notify(view);
+                }
             });
         }
 
