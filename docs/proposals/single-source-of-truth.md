@@ -1,7 +1,7 @@
 # Workstream state: one source of truth
 
 > **Status:** Phases 0–2 implemented on 2026-11-22, except step 2c, which was
-> dropped (see Phase 2). Not done from Phase 0: flagging GitHub connections
+> dropped (see Phase 2). The rebuild-from-log test landed on 2026-11-23. Not done from Phase 0: flagging GitHub connections
 > made before the `workflow` scope was requested (the refused-push attention
 > names the fix instead). Phases 3–5 not started.
 >
@@ -186,6 +186,19 @@ Shipped in four steps:
   first computer. `reconcileEndedRuns` also ends a run whose completion
   report arrived (`finished_at` set) but whose ending event was still waiting
   on the screenshot step when the API stopped.
+
+- **Rebuild from the log (done, 2026-11-23).** `projection-rebuild.test.ts`
+  seeds a forge workstream (a completed run, a paused and continued one, one
+  interrupted with its lease kept then stopped, a failed one with a refused
+  push, pushes, a change request, unpushed commits held, cleared and held
+  again, an approval) and a workstream written directly before Phase 2 and
+  baselined. It wipes every projected column, run status and attention item,
+  rebuilds with `rebuildAllWorkstreams` and asserts the tables match what they
+  held. No divergence was found.
+- **`git.push.rejected` (not needed).** A refused push already reaches the log
+  as `workstream.unpushed.held { refused: { kind } }`, which the projector
+  folds into `unpushed_refused` and the refused-push attention; nothing would
+  read a separate event.
 
 The original plan:
 
