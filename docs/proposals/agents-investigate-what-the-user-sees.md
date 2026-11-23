@@ -1,6 +1,9 @@
 # Agents investigate what the user is seeing
 
-> **Status:** proposal, 2026-11-23. Nothing implemented. Tickets: #589 (step 1), #590 (2), #591 (3), #592 (4), #593 (5), #594 (6). Extends #555 ("Agents
+> **Status:** proposal, 2026-11-23. Step 2 (§3.3) is implemented: a report
+> names the computer (machine id and its runtime), a report from a failed
+> call carries that call with a symptom key, and a follow-up links the earlier
+> issues and their pull requests (reproductions follow with step 3). Tickets: #589 (step 1), #590 (2), #591 (3), #592 (4), #593 (5), #594 (6). Extends #555 ("Agents
 > should request access to things they don't have yet") and builds on the
 > shipped access grants from #398 (`packages/contracts/src/access-grants.ts`).
 >

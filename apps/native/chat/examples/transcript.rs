@@ -511,7 +511,8 @@ fn main() {
                     ..Default::default()
                 }]);
                 let links = LinkHandler::new(|url: &str, cx: &mut App| cx.open_url(url))
-                    .with_tasks(Rc::new(RefCell::new(tasks)), |_, _| {});
+                    .with_tasks(Rc::new(RefCell::new(tasks)), |_, _| {})
+                    .with_report(|_, _| {});
                 let chat = chat_view(source, Rc::new(widgets::builtins()), links, cx);
                 if select {
                     let start = USER_TEXT.find("ongoing").unwrap_or(0);
