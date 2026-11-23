@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import {
   sealForgeGitAccess,
   splitGitConfigEnv,
@@ -92,6 +94,15 @@ export async function sealedForgeAccess(remoteUrl: string, publicKey: string | n
   const access = splitGitConfigEnv(await forgeGitEnv(remoteUrl).catch(() => ({})));
   const hasCredential = Object.keys(access.env).length > 0 || access.config.length > 0;
   return hasCredential && publicKey ? sealForgeGitAccess(access, publicKey).catch(() => null) : null;
+}
+
+/** The commit `branch` points at on `remoteUrl`, read with the forge's credential; null when the remote has no such branch. */
+export async function forgeBranchTip(remoteUrl: string, branch: string, timeoutMs = 60_000): Promise<string | null> {
+  const { stdout } = await promisify(execFile)("git", ["ls-remote", "--heads", remoteUrl, `refs/heads/${branch}`], {
+    env: { ...process.env, ...(await forgeGitEnv(remoteUrl)), GIT_TERMINAL_PROMPT: "0" },
+    timeout: timeoutMs,
+  });
+  return stdout.trim().split(/\s+/)[0] || null;
 }
 
 /** Every forge that can create a repository, with the owners its connected account can create one under. */

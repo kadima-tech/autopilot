@@ -33,7 +33,7 @@ A canvas the user and the design agent edit together, with one toolset.
   as a design frame from canvas elements, so every part is selectable; the
   agent is refused a screenshot or HTML frame in the app room.
   `autopilot.canvas.capture` screenshots one screen with the project's
-  playbook `capture` command (run in the repository's local checkout) and
+  playbook `capture` command (run in a checkout on a connected computer: the agent's own workstream's, one recorded for the repository, or one an online computer prepares from the base branch; see `docs/design-grounding.md`) and
   returns it to the agent as a reference file (`files: [{name, data}]`,
   which the `autopilot tool` command writes under `.autopilot/tool-files`);
   it never changes the canvas. A render that outlasts the call is kept for

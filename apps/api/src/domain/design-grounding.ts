@@ -19,11 +19,14 @@ import type {
   DesignIntent,
   DesignProposalImpact,
   DesignStage,
+  WorkspaceCheckout,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { attachmentPayloads } from "./attachments";
 import { newId } from "./ids";
+import { checkoutProvisioner, WORKSPACE_EXEC_TIMEOUT_MS, type CheckoutLeases, type VerifyRuntime } from "./checkout-provisioning";
 import { projectPlaybook } from "./project-playbook";
+import { forgeBranchTip, sealedForgeAccess } from "./providers";
 import { pngProblem } from "./png-evidence";
 
 type Row = Record<string, any>;
@@ -79,10 +82,12 @@ export interface DesignGroundingCollectorOptions {
 
 /**
  * The slice of the worker hub a playbook capture needs to run on a connected
- * computer: which approved runtimes are online, and `workspace.exec`.
+ * computer: which approved runtimes are online, `workspace.exec`, and the
+ * leases under which one prepares a checkout it does not have.
  */
 export interface CaptureRuntimes {
-  verifyRuntimes?(): Promise<Array<{ runtimeId: string; name: string }>>;
+  verifyRuntimes?(): Promise<Array<Pick<VerifyRuntime, "runtimeId" | "name"> & Partial<VerifyRuntime>>>;
+  checkoutLeases?: CheckoutLeases;
   execInWorkspace?(input: {
     runtimeId?: string | null;
     workstreamId: string;
@@ -92,6 +97,7 @@ export interface CaptureRuntimes {
     workspaceOnRuntime?: boolean;
     route?: string;
     timeoutMs?: number;
+    checkout?: WorkspaceCheckout;
   }): Promise<{ ok: boolean; detail: string; output?: string; screenshot?: { data: string } }>;
 }
 
@@ -1452,36 +1458,116 @@ const RUNTIME_CAPTURE_TIMEOUT_MS = 10 * 60_000;
 
 /**
  * Screenshot the product by running the playbook's capture command on a
- * connected computer, in the repository's checkout recorded on that computer.
- * The control plane never opens that path; the runtime runs the command there
- * and sends the PNG back.
+ * connected computer: in a workstream's checkout that computer holds, or in
+ * the repository's checkout recorded there (`path`). The control plane never
+ * opens that path; the runtime runs the command there and sends the PNG back.
  */
 export function createRuntimeScreenshotCapture(
   runtimes: Required<Pick<CaptureRuntimes, "execInWorkspace">>,
-  target: { runtimeId: string; runtimeName: string; path: string; projectId: string },
+  target: { runtimeId: string; runtimeName: string; workstreamId: string; path?: string },
   command: string,
 ): DesignGroundingScreenCapture {
   return {
     needsUrl: false,
     describe: () => `Command on ${target.runtimeName}`,
     async capture(input) {
-      const result = await runtimes.execInWorkspace({
-        runtimeId: target.runtimeId,
-        // No workstream owns this checkout; the recorded path is the workspace.
-        workstreamId: target.projectId,
-        action: "capture",
-        command,
-        workspace: target.path,
-        workspaceOnRuntime: true,
-        ...(input.url ? { route: input.url } : {}),
-        timeoutMs: input.timeoutMs ?? RUNTIME_CAPTURE_TIMEOUT_MS,
+      await runCaptureOnRuntime(runtimes, { ...target, where: target.path ?? "this work's checkout" }, command, input);
+    },
+  };
+}
+
+/** The capture command on one computer; its PNG written to `outFile`, or its failure thrown with the computer's reason. */
+async function runCaptureOnRuntime(
+  runtimes: Required<Pick<CaptureRuntimes, "execInWorkspace">>,
+  target: { runtimeId: string; runtimeName: string; workstreamId: string; where: string; path?: string; checkout?: WorkspaceCheckout },
+  command: string,
+  input: { url?: string; outFile: string; timeoutMs?: number },
+): Promise<void> {
+  const result = await runtimes.execInWorkspace({
+    runtimeId: target.runtimeId,
+    workstreamId: target.workstreamId,
+    action: "capture",
+    command,
+    ...(target.path ? { workspace: target.path, workspaceOnRuntime: true } : {}),
+    ...(target.checkout ? { checkout: target.checkout } : {}),
+    ...(input.url ? { route: input.url } : {}),
+    timeoutMs: input.timeoutMs ?? RUNTIME_CAPTURE_TIMEOUT_MS,
+  });
+  if (!result.ok || !result.screenshot?.data) {
+    const output = String(result.output ?? "").trim().split("\n").filter(Boolean).slice(-3).join(" ");
+    const why = [result.ok ? "The capture command wrote no screenshot." : result.detail, output].filter(Boolean).join(" ");
+    throw new Error(`The screenshot command failed on ${target.runtimeName} in ${target.where}: ${why}`);
+  }
+  await writeFile(input.outFile, Buffer.from(result.screenshot.data, "base64"));
+}
+
+/** The checkout a project-level capture prepares: one per repository, kept between captures so builds stay warm. */
+export function baseCaptureWorkspaceId(repoId: string): string {
+  return `capture_${repoId}`;
+}
+
+/**
+ * Screenshot the product in a checkout of the repository's base branch that
+ * an online computer prepares for the request, at the tip the forge reports
+ * now. For a caller with no workstream and no checkout recorded anywhere.
+ */
+export function createBaseCheckoutScreenshotCapture(
+  runtimes: Required<Pick<CaptureRuntimes, "execInWorkspace" | "verifyRuntimes" | "checkoutLeases">>,
+  repo: { id: string; remoteUrl: string; baseBranch: string },
+  command: string,
+): DesignGroundingScreenCapture {
+  return {
+    needsUrl: false,
+    describe: () => `Command in a prepared checkout of ${repo.baseBranch}`,
+    async capture(input) {
+      const provisioner = checkoutProvisioner({ leases: runtimes.checkoutLeases, sealForgeAccess: sealedForgeAccess });
+      if ("error" in provisioner) throw new Error(provisioner.error);
+      const tip = await forgeBranchTip(repo.remoteUrl, repo.baseBranch).catch((err: unknown) => {
+        throw new Error(`Could not read ${repo.baseBranch} on ${repo.remoteUrl}: ${err instanceof Error ? err.message : String(err)}`);
       });
-      if (!result.ok || !result.screenshot?.data) {
-        const output = String(result.output ?? "").trim().split("\n").filter(Boolean).slice(-3).join(" ");
-        const why = [result.ok ? "The capture command wrote no screenshot." : result.detail, output].filter(Boolean).join(" ");
-        throw new Error(`The screenshot command failed on ${target.runtimeName} in ${target.path}: ${why}`);
+      if (!tip) throw new Error(`${repo.remoteUrl} has no ${repo.baseBranch} branch yet, so there is no product to screenshot.`);
+      const workstreamId = baseCaptureWorkspaceId(repo.id);
+      const online = (await runtimes.verifyRuntimes()).map((runtime) => ({
+        transport: "git" as const,
+        forgeWorkspace: false,
+        checkoutOnDemand: false,
+        publicKey: null,
+        ...runtime,
+      }));
+      const plan = await provisioner.plan(
+        {
+          workstreamId,
+          branch: repo.baseBranch,
+          baseBranch: repo.baseBranch,
+          mode: "forge",
+          repo: { id: repo.id, remoteUrl: repo.remoteUrl },
+          recordedHead: tip,
+          mirrorBaseRef: null,
+          lastRuntimeId: null,
+          unpushed: null,
+          names: {},
+          sharedPath: "",
+        },
+        online,
+        WORKSPACE_EXEC_TIMEOUT_MS,
+      );
+      if (!plan.ok) throw new Error(`The screenshot command could not run: ${plan.detail}`);
+      try {
+        await runCaptureOnRuntime(
+          runtimes,
+          {
+            runtimeId: plan.runtimeId,
+            runtimeName: plan.runtimeName,
+            workstreamId,
+            where: `a checkout of ${repo.baseBranch} it prepared at ${tip.slice(0, 7)}`,
+            ...(plan.checkout ? { checkout: plan.checkout } : {}),
+          },
+          command,
+          input,
+        );
+      } finally {
+        plan.release();
       }
-      await writeFile(input.outFile, Buffer.from(result.screenshot.data, "base64"));
     },
   };
 }
@@ -1490,26 +1576,48 @@ export function createRuntimeScreenshotCapture(
  * The project's own way to screenshot its product. How to screenshot is the
  * project's knowledge (its playbook's `capture` command), not a global
  * setting, and the command runs in a checkout of the repository: the one the
- * control plane can see itself (`source_path`), else one the app recorded on
- * a computer whose runtime is online. Null when the playbook names no
- * command; `missing` says why one cannot run.
+ * control plane can see itself (`source_path`), else the calling workstream's
+ * own checkout on the online computer that ran it last, else one the app
+ * recorded on a computer whose runtime is online. Null when the playbook
+ * names no command; `missing` says why one cannot run.
  */
 export async function playbookScreenCapture(
   db: Db,
   projectId: string,
   repo?: { id?: unknown; source_path?: unknown } | null,
   runtimes?: CaptureRuntimes | null,
+  workstreamId?: string | null,
 ): Promise<{ capture: DesignGroundingScreenCapture | null; missing: string | null } | null> {
   const playbook = projectPlaybook((await db.one<Row>(`select configuration from projects where id = $1`, [projectId]))?.configuration);
-  if (!playbook.capture) return null;
+  const command = playbook.capture;
+  if (!command) return null;
   const checkout =
     repo ??
     (await db.one<Row>(`select id, source_path from repos where project_id = $1 order by sort_order asc, created_at asc limit 1`, [projectId]));
+  const remote = checkout?.id
+    ? await db.one<Row>(`select remote_url, default_branch from repos where id = $1`, [String(checkout.id)])
+    : null;
   const sourcePath = typeof checkout?.source_path === "string" && checkout.source_path ? checkout.source_path : null;
   if (sourcePath && existsSync(sourcePath)) {
-    return { capture: createCommandScreenshotCapture(playbook.capture, sourcePath), missing: null };
+    return { capture: createCommandScreenshotCapture(command, sourcePath), missing: null };
   }
   const missing = (detail: string) => ({ capture: null, missing: `The project's playbook names a screenshot command, but ${detail}` });
+  const able = runtimes?.execInWorkspace ? (runtimes as Required<Pick<CaptureRuntimes, "execInWorkspace">>) : null;
+  const online = able ? ((await runtimes!.verifyRuntimes?.()) ?? []) : [];
+  if (able && workstreamId) {
+    // A computer that keeps its own checkouts holds this work's at its home.
+    const last = await db.one<Row>(
+      `select runtime_id from runs where workstream_id = $1 and runtime_id is not null order by created_at desc limit 1`,
+      [workstreamId],
+    );
+    const holder = online.find((runtime) => runtime.runtimeId === String(last?.runtime_id) && runtime.transport !== "shared");
+    if (holder) {
+      return {
+        capture: createRuntimeScreenshotCapture(able, { runtimeId: holder.runtimeId, runtimeName: holder.name, workstreamId }, command),
+        missing: null,
+      };
+    }
+  }
   const recorded = checkout?.id
     ? await db.rows<Row>(
         `select s.path, rt.id as runtime_id, rt.name as runtime_name from repo_local_sources s
@@ -1518,25 +1626,46 @@ export async function playbookScreenCapture(
         [String(checkout.id)],
       )
     : [];
+  // No checkout anywhere that can run it: an online computer prepares one of the base branch.
+  const prepared = (): { capture: DesignGroundingScreenCapture; missing: null } | null => {
+    const remoteUrl = typeof remote?.remote_url === "string" ? remote.remote_url.trim() : "";
+    if (!able || !remoteUrl || !runtimes?.verifyRuntimes || !runtimes.checkoutLeases) return null;
+    if (!online.some((runtime) => runtime.transport === "git" && runtime.forgeWorkspace && runtime.checkoutOnDemand)) return null;
+    const baseBranch = typeof remote?.default_branch === "string" && remote.default_branch ? remote.default_branch : "main";
+    return {
+      capture: createBaseCheckoutScreenshotCapture(
+        runtimes as Required<Pick<CaptureRuntimes, "execInWorkspace" | "verifyRuntimes" | "checkoutLeases">>,
+        { id: String(checkout!.id), remoteUrl, baseBranch },
+        command,
+      ),
+      missing: null,
+    };
+  };
   if (recorded.length === 0) {
+    const fallback = prepared();
+    if (fallback) return fallback;
     return missing(
-      "no checkout of the repository is recorded on a computer that runs Autopilot, so there is nowhere to run it. Choose the repository's folder in the project's settings on a computer with a runtime.",
+      workstreamId
+        ? "the computer that holds this work's checkout is not online, and no checkout of the repository is recorded on a computer that runs Autopilot. Start this work's runtime again, or choose the repository's folder in the project's settings on a computer with a runtime."
+        : "no checkout of the repository is recorded on a computer that runs Autopilot, so there is nowhere to run it. Ask from a workstream, whose checkout is used, or choose the repository's folder in the project's settings on a computer with a runtime.",
     );
   }
-  const online = runtimes?.execInWorkspace ? ((await runtimes.verifyRuntimes?.()) ?? []) : [];
   // The hub's order: the local runtime first.
   for (const runtime of online) {
     const source = recorded.find((row) => String(row.runtime_id) === runtime.runtimeId);
     if (!source) continue;
     return {
       capture: createRuntimeScreenshotCapture(
-        runtimes as Required<Pick<CaptureRuntimes, "execInWorkspace">>,
-        { runtimeId: runtime.runtimeId, runtimeName: runtime.name, path: String(source.path), projectId },
-        playbook.capture,
+        able!,
+        // No workstream owns a recorded checkout; the project names the request.
+        { runtimeId: runtime.runtimeId, runtimeName: runtime.name, path: String(source.path), workstreamId: projectId },
+        command,
       ),
       missing: null,
     };
   }
+  const fallback = prepared();
+  if (fallback) return fallback;
   const names = [...new Set(recorded.map((row) => String(row.runtime_name || row.runtime_id)))].join(", ");
   return missing(`the computers with a checkout of the repository (${names}) are not online, so it cannot run. Start Autopilot on one of them and try again.`);
 }

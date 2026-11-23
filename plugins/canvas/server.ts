@@ -44,8 +44,8 @@ function started(): CanvasStore {
  * connected computer that has one.
  */
 export function playbookRenderer(db: Db, runtimes?: CaptureRuntimes): ScreenRenderer {
-  return async (projectId, screen) => {
-    const found = await playbookScreenCapture(db, projectId, null, runtimes);
+  return async (projectId, screen, workstreamId) => {
+    const found = await playbookScreenCapture(db, projectId, null, runtimes, workstreamId);
     if (!found) throw new Error("This project's playbook has no screenshot command, so its screens cannot be rendered. Ask the user to add one (autopilot playbook set capture), or work from screenshots they attach.");
     if (!found.capture) throw new Error(found.missing ?? "The project's screenshot command cannot run here.");
     const dir = await mkdtemp(path.join(os.tmpdir(), "autopilot-canvas-"));

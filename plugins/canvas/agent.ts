@@ -78,7 +78,7 @@ export function readable(doc: CanvasDoc) {
 const ROLES: PluginTool["roles"] = ["canvas"];
 
 /** Renders one screen of the project's product to a PNG; throws a sentence the agent can act on. */
-export type ScreenRenderer = (projectId: string, screen: string) => Promise<Buffer>;
+export type ScreenRenderer = (projectId: string, screen: string, workstreamId: string | null) => Promise<Buffer>;
 
 const CaptureInput = z.object({
   screen: z.string().trim().min(1, "Name the screen (its route or name) to render").max(200),
@@ -182,7 +182,7 @@ export function canvasTools(store: () => CanvasStore, render: ScreenRenderer, lo
         const parsed = CaptureInput.safeParse(input ?? {});
         if (!parsed.success) return { error: `The capture is not valid: ${parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}` };
         const { screen } = parsed.data;
-        const work = rendering(`${context.projectId}\u0000${screen}`, () => render(context.projectId, screen))
+        const work = rendering(`${context.projectId}\u0000${context.workstreamId ?? ""}\u0000${screen}`, () => render(context.projectId, screen, context.workstreamId))
           .then((png) => referenceResult(screen, png))
           .catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }));
         const waited = await Promise.race([work, new Promise<null>((resolve) => setTimeout(resolve, CAPTURE_WAIT_MS, null).unref?.())]);
