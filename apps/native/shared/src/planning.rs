@@ -640,7 +640,8 @@ pub fn note_bulk(notes: &[ProjectNote], selected: &BTreeSet<String>) -> NoteBulk
     let refine = ids(&chosen);
     let refine_label = (!refine.is_empty()).then(|| format!("Refine {} selected", refine.len()));
     let archive = refine.clone();
-    let archive_label = (!archive.is_empty()).then(|| format!("Archive {} selected", archive.len()));
+    let archive_label =
+        (!archive.is_empty()).then(|| format!("Archive {} selected", archive.len()));
     NoteBulk {
         refine,
         refine_label,
@@ -1336,14 +1337,13 @@ impl ApiClient {
     }
 
     /// A note command whose refusal is shown as the server worded it.
-    fn note_command(
-        &self,
-        kind: &str,
-        payload: Value,
-        fallback: &str,
-    ) -> ApiResult<Option<Value>> {
-        crate::api::command_outcome(self.command(kind, payload), fallback)
-            .map_err(|message| ApiError::Status { status: 200, message })
+    fn note_command(&self, kind: &str, payload: Value, fallback: &str) -> ApiResult<Option<Value>> {
+        crate::api::command_outcome(self.command(kind, payload), fallback).map_err(|message| {
+            ApiError::Status {
+                status: 200,
+                message,
+            }
+        })
     }
 
     pub fn planning(&self, project_id: &str) -> ApiResult<PlanningOverview> {
@@ -1943,9 +1943,16 @@ mod tests {
         let some = note_bulk(&notes, &picked);
         assert_eq!(some.refine, ["n1", "n2"]);
         assert_eq!(some.refine_label.as_deref(), Some("Refine 2 selected"));
-        assert_eq!(some.archive, ["n1", "n2"], "an archived note is not archived again");
+        assert_eq!(
+            some.archive,
+            ["n1", "n2"],
+            "an archived note is not archived again"
+        );
         assert_eq!(some.archive_label.as_deref(), Some("Archive 2 selected"));
-        assert_eq!(some.selected, 3, "a selected id that is gone is not counted");
+        assert_eq!(
+            some.selected, 3,
+            "a selected id that is gone is not counted"
+        );
         let archived_only: BTreeSet<String> = ["n3".to_owned()].into();
         let past = note_bulk(&notes, &archived_only);
         assert_eq!((past.refine_label, past.archive_label), (None, None));
@@ -1957,9 +1964,15 @@ mod tests {
         assert_eq!(note_editor_text("Title", ""), "Title");
         assert_eq!(note_editor_text("Title", "Body\nmore"), "Title\nBody\nmore");
         for (title, body) in [("Title", ""), ("Title", "Body\nmore"), ("", "Body")] {
-            assert_eq!(split_note_text(&note_editor_text(title, body)), (title.into(), body.into()));
+            assert_eq!(
+                split_note_text(&note_editor_text(title, body)),
+                (title.into(), body.into())
+            );
         }
-        assert_eq!(split_note_text("Only a title"), ("Only a title".into(), String::new()));
+        assert_eq!(
+            split_note_text("Only a title"),
+            ("Only a title".into(), String::new())
+        );
     }
 
     #[test]

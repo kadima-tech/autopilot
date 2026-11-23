@@ -76,7 +76,13 @@ impl AreaLayout {
     ) -> Vec<WrappedLine> {
         window
             .text_system()
-            .shape_text(SharedString::from(text.to_owned()), font_size, runs, Some(width), None)
+            .shape_text(
+                SharedString::from(text.to_owned()),
+                font_size,
+                runs,
+                Some(width),
+                None,
+            )
             .map(|lines| lines.into_vec())
             .unwrap_or_default()
     }
@@ -113,7 +119,8 @@ impl AreaLayout {
             if hard.len() > 1 {
                 // The `\n` after the heading belongs to neither part.
                 let (_, rest_runs) = split_runs(&rest_runs, 1);
-                let rest = Self::shape_lines(&text[first + 1..], &rest_runs, font_size, width, window);
+                let rest =
+                    Self::shape_lines(&text[first + 1..], &rest_runs, font_size, width, window);
                 heights.extend(std::iter::repeat_n(line_height, rest.len()));
                 lines.extend(rest);
             }
@@ -180,6 +187,10 @@ impl AreaLayout {
             return 0;
         };
         let y = position.y.max(px(0.));
+        // Below the last line (a tall field's empty space) is the end.
+        if y >= self.tops[last] + self.lines[last].size(self.heights[last]).height {
+            return self.starts[last] + self.lines[last].len();
+        }
         let ix = (0..=last)
             .find(|&ix| y < self.tops[ix] + self.lines[ix].size(self.heights[ix]).height)
             .unwrap_or(last);
@@ -327,7 +338,10 @@ impl gpui::Element for AreaElement {
             } else {
                 let mut quads = vec![rect(start, point(right, start.y + start_row))];
                 if end.y > start.y + start_row {
-                    quads.push(rect(point(px(0.), start.y + start_row), point(right, end.y)));
+                    quads.push(rect(
+                        point(px(0.), start.y + start_row),
+                        point(right, end.y),
+                    ));
                 }
                 quads.push(rect(point(px(0.), end.y), point(end.x, end.y + end_row)));
                 quads
@@ -366,14 +380,7 @@ impl gpui::Element for AreaElement {
             }
             for ((line, top), row) in layout.lines.iter().zip(&layout.tops).zip(&layout.heights) {
                 let origin = point(bounds.left(), bounds.top() + *top - scroll_y);
-                let _ = line.paint(
-                    origin,
-                    *row,
-                    TextAlign::Left,
-                    None,
-                    window,
-                    cx,
-                );
+                let _ = line.paint(origin, *row, TextAlign::Left, None, window, cx);
             }
             if focus_handle.is_focused(window) {
                 if let Some(cursor) = prepaint.cursor.take() {

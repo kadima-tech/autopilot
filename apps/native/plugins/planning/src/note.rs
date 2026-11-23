@@ -263,12 +263,12 @@ impl PlanningScreen {
             })
             .when(bulk.selected > 0, |el| {
                 el.child(
-                    Button::new("notes-clear-selection", "Clear selection").on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                    Button::new("notes-clear-selection", "Clear selection").on_click(cx.listener(
+                        |this, _: &ClickEvent, _, cx| {
                             this.notes_selected.clear();
                             cx.notify();
-                        }),
-                    ),
+                        },
+                    )),
                 )
             })
             .child(Button::new("notes-new", "New note").primary().on_click(
@@ -475,9 +475,5 @@ impl PlanningScreen {
                 .text_size(px(14.)),
         )
         .into_any_element()
-    }
-
-    fn note_listed(&self, id: &str) -> Option<&ProjectNote> {
-        self.notes.value.as_ref()?.iter().find(|n| n.id == id)
     }
 }

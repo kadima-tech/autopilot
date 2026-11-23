@@ -668,7 +668,10 @@ impl EntityInputHandler for TextInput {
             let (start, end) = (layout.position(range.start), layout.position(range.end));
             return Some(Bounds::from_corners(
                 point(origin.x + start.x, origin.y + start.y),
-                point(origin.x + end.x, origin.y + end.y + layout.line_height_at(range.end)),
+                point(
+                    origin.x + end.x,
+                    origin.y + end.y + layout.line_height_at(range.end),
+                ),
             ));
         }
         let last_layout = self.last_layout.as_ref()?;
