@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { githubGitEnv, isGithubRemote } from "./forge-git-auth";
+import { GITHUB_PACKAGES_AUTH_VAR, githubGitEnv, isGithubRemote } from "./forge-git-auth";
 import { github } from "./forge";
 
 /** Run git with an isolated global config, the way the API would with `extra`. */
@@ -63,6 +63,26 @@ test("existing GIT_CONFIG_* entries are kept and the new ones are appended after
     "no credential beyond the one token",
   );
   assert.doesNotMatch(JSON.stringify(Object.entries(env).filter(([key]) => key.startsWith("GIT_CONFIG_"))), /gho_resolved/, "the token is never part of the config values");
+});
+
+test("npm authenticates to GitHub Packages with the run's token, and to no other registry", () => {
+  const env = githubGitEnv("gho_resolved", {});
+  assert.equal(env[GITHUB_PACKAGES_AUTH_VAR], "gho_resolved");
+  const home = mkdtempSync(path.join(tmpdir(), "forge-npm-auth-"));
+  try {
+    writeFileSync(path.join(home, ".npmrc"), "");
+    // `npm config ls` prints every registry token it would send; the value itself is hidden.
+    const listed = execFileSync("npm", ["config", "ls"], {
+      cwd: home,
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, HOME: home, npm_config_userconfig: path.join(home, ".npmrc"), ...env },
+    });
+    assert.match(listed, /^\/\/npm\.pkg\.github\.com\/:_authToken = \(protected\)$/m);
+    assert.doesNotMatch(listed, /registry\.npmjs\.org\/:_authToken/);
+    assert.doesNotMatch(listed, /gho_resolved/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("without an environment token the provider uses the app's GitHub connection, for REST and git alike", async (t) => {

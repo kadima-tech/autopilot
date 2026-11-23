@@ -266,6 +266,21 @@ mod tests {
         );
     }
 
+    /// A forge may scope a registry token to its host (`npm_config_//host/:_authToken`);
+    /// such a name must reach the harness's child processes unchanged.
+    #[cfg(unix)]
+    #[test]
+    fn a_host_scoped_registry_token_reaches_a_child_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = crate::testing::context(dir.path());
+        let name = "npm_config_//npm.pkg.github.com/:_authToken";
+        ctx.git_env = vec![(name.into(), "tok-123".into())];
+        let env = with_git_access(&ctx, Env::new());
+        let out = std::process::Command::new("/usr/bin/env").env_clear().envs(&env).output().unwrap();
+        let listed = String::from_utf8(out.stdout).unwrap();
+        assert!(listed.lines().any(|line| line == format!("{name}=tok-123")), "{listed}");
+    }
+
     #[test]
     fn an_existing_git_config_count_is_kept_and_extended() {
         let dir = tempfile::tempdir().unwrap();
