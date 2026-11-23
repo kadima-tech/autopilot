@@ -259,11 +259,13 @@ export interface PlanningConversation { id: string; projectId: string; title: st
  * project. It always names the PM conversation that opened it, and it returns
  * findings through the existing note and planning-action stores.
  *
- * `open` means the focused conversation is still working. `returned` means the
- * user reviewed the compact return dialog and sent a summary back to the PM
- * thread; the breakout stays readable and findable afterwards.
+ * `open` means the focused conversation is still working. `closed` means the
+ * breakout works refinement sessions and every one is complete; replying in
+ * it reopens them, as a follow-up reopens a finished workstream. `returned`
+ * means the user reviewed the compact return dialog and sent a summary back
+ * to the PM thread; the breakout stays readable and findable afterwards.
  */
-export type PlanningBreakoutStatus = "open" | "returned";
+export type PlanningBreakoutStatus = "open" | "closed" | "returned";
 export const BreakoutOpenSchema = z.object({
   title: z.string().trim().min(1, "Give the breakout a title").max(160),
   problem: z.string().trim().min(1, "Describe the problem to focus on").max(10000),

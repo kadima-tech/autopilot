@@ -4,7 +4,7 @@
 //! button posts as `projectTask.reorder`.
 
 use crate::design::{stage_label, BoardColumn, ProjectTask, TaskAssignee, BOARD_COLUMNS};
-use crate::present::count_noun;
+use crate::present::{contains_needle, count_noun};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 
@@ -173,24 +173,14 @@ fn hidden_as_ignored(task: &ProjectTask, filters: &BoardFilters) -> bool {
 }
 
 fn matches_query(task: &ProjectTask, project_name: &str, needle: &str) -> bool {
-    if needle.is_empty() {
-        return true;
-    }
-    let workstreams: Vec<&str> = task
-        .workstreams
-        .iter()
-        .map(|ws| ws.title.as_str())
-        .collect();
-    format!(
-        "{} {} {} {} {}",
-        task.title,
-        task.kind,
+    let mut fields = vec![
+        task.title.as_str(),
+        task.kind.as_str(),
         project_name,
         task.design_for_task_title.as_deref().unwrap_or(""),
-        workstreams.join(" ")
-    )
-    .to_lowercase()
-    .contains(needle)
+    ];
+    fields.extend(task.workstreams.iter().map(|ws| ws.title.as_str()));
+    contains_needle(&fields, needle)
 }
 
 fn in_scope(task: &ProjectTask, scope: BoardScope, viewer: Option<&BoardViewer>) -> bool {

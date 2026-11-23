@@ -239,6 +239,7 @@ impl PlanningScreen {
         self.busy = None;
         match result {
             Ok(breakout) => {
+                self.breakout_dialog = false;
                 self.want = Some(breakout.conversation_id);
                 self.tab = PlanningTab::Conversation;
                 self.load(cx);
