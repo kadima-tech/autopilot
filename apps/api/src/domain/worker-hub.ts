@@ -485,6 +485,11 @@ export class WorkerHub {
     action: "test" | "run" | "fake" | "real" | "capture";
     command: string;
     workspace?: string;
+    /**
+     * `workspace` is a checkout recorded on the target runtime's own computer
+     * (`repo_local_sources`), so it is sent whatever the runtime's transport.
+     */
+    workspaceOnRuntime?: boolean;
     route?: string;
     /** Bound one capture to the run step that asked for it. */
     timeoutMs?: number;
@@ -493,7 +498,7 @@ export class WorkerHub {
     onProgress?: (detail: string) => void;
   }): Promise<RuntimeRequestResult> {
     const target = input.runtimeId ? this.sockets.get(input.runtimeId) : undefined;
-    const shared = target ? target.mode !== "git" : true;
+    const shared = input.workspaceOnRuntime || (target ? target.mode !== "git" : true);
     const timeoutMs = input.timeoutMs ?? WORKSPACE_EXEC_TIMEOUT_MS;
     const minutes = Math.max(1, Math.round(timeoutMs / 60_000));
     return this.requestRuntime({

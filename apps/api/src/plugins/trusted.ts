@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { HarnessDefinition } from "@autopilot/contracts";
 import type { PluginHost } from "@autopilot/plugin-api";
 import type { Db } from "../db";
+import type { CaptureRuntimes } from "../domain/design-grounding";
 import type { RepoProvider } from "../domain/providers";
 import type { EventStore } from "../domain/store";
 import type { TrackerDriver } from "../domain/trackers";
@@ -25,6 +26,8 @@ export interface TrustedHost extends Omit<PluginHost, "trackers"> {
 export interface TrustedCore {
   db: Db;
   store: EventStore;
+  /** The connected computers a playbook command can run on. Absent when no worker hub runs (tests). */
+  runtimes?: CaptureRuntimes;
 }
 
 export interface TrustedPlugin {

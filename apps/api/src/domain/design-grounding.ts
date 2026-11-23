@@ -73,6 +73,26 @@ export interface DesignGroundingCollectorOptions {
   runtimeUrl?: string | null;
   runtimeCommit?: string | null;
   capture?: DesignGroundingScreenCapture | null;
+  /** The connected computers a playbook capture can run on, in a checkout recorded there. */
+  runtimes?: CaptureRuntimes | null;
+}
+
+/**
+ * The slice of the worker hub a playbook capture needs to run on a connected
+ * computer: which approved runtimes are online, and `workspace.exec`.
+ */
+export interface CaptureRuntimes {
+  verifyRuntimes?(): Promise<Array<{ runtimeId: string; name: string }>>;
+  execInWorkspace?(input: {
+    runtimeId?: string | null;
+    workstreamId: string;
+    action: "capture";
+    command: string;
+    workspace?: string;
+    workspaceOnRuntime?: boolean;
+    route?: string;
+    timeoutMs?: number;
+  }): Promise<{ ok: boolean; detail: string; output?: string; screenshot?: { data: string } }>;
 }
 
 const SCREEN_WIDTH = 1440;
@@ -723,7 +743,7 @@ export function createDesignGroundingCollector(
       }
 
       const { provenance, repoPath } = resolved;
-      const fromPlaybook = await playbookScreenCapture(db, input.projectId, repo);
+      const fromPlaybook = await playbookScreenCapture(db, input.projectId, repo, options.runtimes);
       const capture = fromPlaybook?.capture ?? options.capture;
       const captureMissing = fromPlaybook?.missing ?? null;
       const inventory = await collectInventory(repos, repoPath, provenance.commit, input.context);
@@ -1427,26 +1447,98 @@ export function createCommandScreenshotCapture(commandLine: string, cwd?: string
   };
 }
 
+/** A first build of a native app can take minutes before its frame is captured. */
+const RUNTIME_CAPTURE_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * Screenshot the product by running the playbook's capture command on a
+ * connected computer, in the repository's checkout recorded on that computer.
+ * The control plane never opens that path; the runtime runs the command there
+ * and sends the PNG back.
+ */
+export function createRuntimeScreenshotCapture(
+  runtimes: Required<Pick<CaptureRuntimes, "execInWorkspace">>,
+  target: { runtimeId: string; runtimeName: string; path: string; projectId: string },
+  command: string,
+): DesignGroundingScreenCapture {
+  return {
+    needsUrl: false,
+    describe: () => `Command on ${target.runtimeName}`,
+    async capture(input) {
+      const result = await runtimes.execInWorkspace({
+        runtimeId: target.runtimeId,
+        // No workstream owns this checkout; the recorded path is the workspace.
+        workstreamId: target.projectId,
+        action: "capture",
+        command,
+        workspace: target.path,
+        workspaceOnRuntime: true,
+        ...(input.url ? { route: input.url } : {}),
+        timeoutMs: input.timeoutMs ?? RUNTIME_CAPTURE_TIMEOUT_MS,
+      });
+      if (!result.ok || !result.screenshot?.data) {
+        const output = String(result.output ?? "").trim().split("\n").filter(Boolean).slice(-3).join(" ");
+        const why = [result.ok ? "The capture command wrote no screenshot." : result.detail, output].filter(Boolean).join(" ");
+        throw new Error(`The screenshot command failed on ${target.runtimeName} in ${target.path}: ${why}`);
+      }
+      await writeFile(input.outFile, Buffer.from(result.screenshot.data, "base64"));
+    },
+  };
+}
+
 /**
  * The project's own way to screenshot its product. How to screenshot is the
  * project's knowledge (its playbook's `capture` command), not a global
- * setting, and the command runs in the repository's local checkout. Null
- * when the playbook names no command; `missing` says why one cannot run.
+ * setting, and the command runs in a checkout of the repository: the one the
+ * control plane can see itself (`source_path`), else one the app recorded on
+ * a computer whose runtime is online. Null when the playbook names no
+ * command; `missing` says why one cannot run.
  */
 export async function playbookScreenCapture(
   db: Db,
   projectId: string,
-  repo?: { source_path?: unknown } | null,
+  repo?: { id?: unknown; source_path?: unknown } | null,
+  runtimes?: CaptureRuntimes | null,
 ): Promise<{ capture: DesignGroundingScreenCapture | null; missing: string | null } | null> {
   const playbook = projectPlaybook((await db.one<Row>(`select configuration from projects where id = $1`, [projectId]))?.configuration);
   if (!playbook.capture) return null;
   const checkout =
     repo ??
-    (await db.one<Row>(`select source_path from repos where project_id = $1 order by sort_order asc, created_at asc limit 1`, [projectId]));
-  const cwd = typeof checkout?.source_path === "string" && checkout.source_path ? checkout.source_path : undefined;
-  return cwd
-    ? { capture: createCommandScreenshotCapture(playbook.capture, cwd), missing: null }
-    : { capture: null, missing: "The project's playbook names a screenshot command, but the repository has no local checkout to run it in." };
+    (await db.one<Row>(`select id, source_path from repos where project_id = $1 order by sort_order asc, created_at asc limit 1`, [projectId]));
+  const sourcePath = typeof checkout?.source_path === "string" && checkout.source_path ? checkout.source_path : null;
+  if (sourcePath && existsSync(sourcePath)) {
+    return { capture: createCommandScreenshotCapture(playbook.capture, sourcePath), missing: null };
+  }
+  const missing = (detail: string) => ({ capture: null, missing: `The project's playbook names a screenshot command, but ${detail}` });
+  const recorded = checkout?.id
+    ? await db.rows<Row>(
+        `select s.path, rt.id as runtime_id, rt.name as runtime_name from repo_local_sources s
+           join runtimes rt on rt.machine_id = s.machine_id
+          where s.repo_id = $1`,
+        [String(checkout.id)],
+      )
+    : [];
+  if (recorded.length === 0) {
+    return missing(
+      "no checkout of the repository is recorded on a computer that runs Autopilot, so there is nowhere to run it. Choose the repository's folder in the project's settings on a computer with a runtime.",
+    );
+  }
+  const online = runtimes?.execInWorkspace ? ((await runtimes.verifyRuntimes?.()) ?? []) : [];
+  // The hub's order: the local runtime first.
+  for (const runtime of online) {
+    const source = recorded.find((row) => String(row.runtime_id) === runtime.runtimeId);
+    if (!source) continue;
+    return {
+      capture: createRuntimeScreenshotCapture(
+        runtimes as Required<Pick<CaptureRuntimes, "execInWorkspace">>,
+        { runtimeId: runtime.runtimeId, runtimeName: runtime.name, path: String(source.path), projectId },
+        playbook.capture,
+      ),
+      missing: null,
+    };
+  }
+  const names = [...new Set(recorded.map((row) => String(row.runtime_name || row.runtime_id)))].join(", ");
+  return missing(`the computers with a checkout of the repository (${names}) are not online, so it cannot run. Start Autopilot on one of them and try again.`);
 }
 
 /** The environment's fallback backend for a web product with no playbook: headless Chrome. */

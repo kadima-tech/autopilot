@@ -23,6 +23,7 @@ import {
 } from "@autopilot/plugin-api";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../db";
+import type { CaptureRuntimes } from "../domain/design-grounding";
 import { setForges, type RepoProvider } from "../domain/providers";
 import type { EventStore } from "../domain/store";
 import { setTrackers, type TrackerDriver } from "../domain/trackers";
@@ -128,6 +129,8 @@ export class PluginRuntime {
       log?(message: string): void;
       /** The event store, handed to built-in plugins. Absent in tests that need none. */
       store?: EventStore;
+      /** The connected computers, handed to built-in plugins that run a playbook command on one. */
+      runtimes?: CaptureRuntimes;
       /** The HTTP server built-in plugins add routes to. Without one their routes are not served. */
       app?: FastifyInstance;
       /** Called after each reload, once what the plugins provide is in effect. */
@@ -283,7 +286,11 @@ export class PluginRuntime {
   }
 
   private core(): TrustedCore {
-    return { db: this.db, store: this.options.store as EventStore };
+    return {
+      db: this.db,
+      store: this.options.store as EventStore,
+      ...(this.options.runtimes ? { runtimes: this.options.runtimes } : {}),
+    };
   }
 
   private async setupBuiltin(manifest: PluginManifest): Promise<Provided> {

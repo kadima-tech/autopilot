@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { playbookPrompt, projectPlaybook } from "./project-playbook";
@@ -14,7 +14,9 @@ import {
   createDesignGroundingCollector,
   deliverDesignGrounding,
   ensureDesignGrounding,
+  playbookScreenCapture,
   requestedGroundingScreens,
+  type CaptureRuntimes,
   type DesignGroundingRepoReader,
   type DesignGroundingScreenCapture,
 } from "./design-grounding";
@@ -542,6 +544,69 @@ test("grounding finds components and tokens in the tree when nothing is configur
   assert.deepEqual(discoverComponentFiles(tree), ["apps/native/ui/src/button.rs", "web/src/components/Card.tsx"]);
   assert.equal(discoverTokenSource(tree), "apps/native/shared/src/theme.tokens.css");
   assert.equal(discoverTokenSource(["README.md"]), "");
+});
+
+test("a playbook capture runs on the connected computer that has the repository checked out", async (t) => {
+  const db = await seedAccounts(await openMemoryDb());
+  t.after(async () => db.close());
+  await seedProject(db);
+  await db.rows(`update projects set configuration = $1::jsonb where id = 'proj_1'`, [
+    JSON.stringify({ playbook: { capture: "pnpm native -- --capture {out} --screen {route}" } }),
+  ]);
+  await db.rows(`update runtimes set machine_id = 'mach_studio', name = 'Mac Studio' where id = 'rt_1'`);
+  await db.rows(
+    `insert into runtimes (id, name, status, token, machine_id) values ('rt_laptop','MacBook','offline','token2','mach_laptop')`,
+  );
+
+  // A repository added by its remote URL has no checkout on the control plane's disk.
+  const none = await playbookScreenCapture(db, "proj_1");
+  assert.equal(none?.capture, null);
+  assert.match(none?.missing ?? "", /no checkout of the repository is recorded/);
+
+  await db.rows(
+    `insert into repo_local_sources (repo_id, machine_id, path) values
+       ('repo_1','mach_laptop','/Users/me/autopilot'), ('repo_1','mach_studio','/Volumes/dev/autopilot')`,
+  );
+  const calls: Array<Record<string, unknown>> = [];
+  const runtimes: CaptureRuntimes = {
+    verifyRuntimes: async () => [{ runtimeId: "rt_1", name: "Mac Studio" }],
+    execInWorkspace: async (input) => {
+      calls.push(input);
+      return { ok: true, detail: "Finished successfully.", screenshot: { data: PNG } };
+    },
+  };
+
+  const offline = await playbookScreenCapture(db, "proj_1", null, { ...runtimes, verifyRuntimes: async () => [] });
+  assert.equal(offline?.capture, null);
+  assert.match(offline?.missing ?? "", /MacBook, Mac Studio|Mac Studio, MacBook/);
+  assert.match(offline?.missing ?? "", /not online/);
+
+  const found = await playbookScreenCapture(db, "proj_1", null, runtimes);
+  assert.equal(found?.missing, null);
+  assert.ok(found?.capture);
+  assert.equal(found.capture.needsUrl, false);
+  const dir = await mkdtemp(path.join(os.tmpdir(), "runtime-capture-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const outFile = path.join(dir, "screen.png");
+  await found.capture.capture({ url: "canvas", outFile });
+  assert.deepEqual(await readFile(outFile), Buffer.from(PNG, "base64"));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.runtimeId, "rt_1");
+  assert.equal(calls[0]!.action, "capture");
+  assert.equal(calls[0]!.command, "pnpm native -- --capture {out} --screen {route}");
+  assert.equal(calls[0]!.workspace, "/Volumes/dev/autopilot");
+  assert.equal(calls[0]!.workspaceOnRuntime, true);
+  assert.equal(calls[0]!.route, "canvas");
+
+  // A failure on the computer reaches the agent with the runtime's reason.
+  const failing = await playbookScreenCapture(db, "proj_1", null, {
+    ...runtimes,
+    execInWorkspace: async () => ({ ok: false, detail: "Exited with status 1.", output: "error: no such command" }),
+  });
+  await assert.rejects(
+    failing!.capture!.capture({ url: "canvas", outFile }),
+    /failed on Mac Studio in \/Volumes\/dev\/autopilot: Exited with status 1\. error: no such command/,
+  );
 });
 
 test("a project's playbook says how to screenshot it, with no product URL or global setting", async (t) => {
