@@ -185,9 +185,10 @@ of truth. A runtime that shares `DATA_DIR` (proved by the install-id probe) work
 control plane's worktree by path (`shared`). Any other runtime that advertises `git` works
 in its own clone: it fetches the repository from its forge (the credential sealed to the
 runtime's key), only the workstream's own commits from `/api/git/<repoId>.git` with a
-lease-scoped token, and pushes only to `refs/autopilot/runs/<runId>`. Archiving a
-workstream removes its checkouts on the control plane and on every git runtime
-(`workspaces.release`). The control plane still owns the branch: on
+lease-scoped token, and pushes only to `refs/autopilot/runs/<runId>`. Merging or
+archiving a workstream removes its checkouts on the control plane and on every git
+runtime (`workspaces.release`), keeping only each checkout's HEAD under
+`refs/autopilot/released/<id>`. The control plane still owns the branch: on
 `complete` it checks the pushed ref against the reported `headSha` and fast-forwards the
 workstream branch itself, inside its own worktree, before the completion lifecycle. The
 token dies with the lease, so fencing covers git writes too: a stale or expired lease can

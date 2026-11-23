@@ -225,7 +225,7 @@ async fn handle_workspaces_release(shared: Arc<Shared>, ids: Vec<String>) {
     let busy: HashSet<String> = shared.active.lock().unwrap_or_else(|p| p.into_inner()).values().map(|run| run.workstream_id.clone()).collect();
     let released = release_git_worktrees(&shared.git, &ids, &busy).await;
     if !released.is_empty() {
-        shared.log(&format!("removed the worktrees of {} archived workstream(s)", released.len()));
+        shared.log(&format!("removed the worktrees of {} finished workstream(s)", released.len()));
     }
 }
 

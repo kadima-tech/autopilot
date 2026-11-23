@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { baseRefFor, forgeRefused, RepoManager } from "./repo-manager";
+import { baseRefFor, forgeRefused, releasedRef, RepoManager } from "./repo-manager";
 
 const run = promisify(execFile);
 
@@ -215,7 +215,7 @@ test("a branch that merged the base is mergeable; an unreadable head is unknown 
   assert.ok(unknown.detail, "git's reason is reported");
 });
 
-test("releasing an archived workstream removes its checkout and keeps its leftovers on the branch", async (t) => {
+test("releasing a finished workstream removes its checkout and keeps only its commit", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-mirror-release-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = path.join(root, "source");
@@ -230,17 +230,21 @@ test("releasing an archived workstream removes its checkout and keeps its leftov
   await manager.createBranch(mirror, "ws/one", "refs/heads/main");
   assert.equal(existsSync(home), false, "creating the branch checks nothing out");
   await manager.resetTo(mirror, home, "ws/one");
+  await writeFile(path.join(home, "done.txt"), "committed work\n");
+  const committed = await manager.commitAll(home, "Done");
   await writeFile(path.join(home, "unfinished.txt"), "work nobody committed\n");
+  assert.deepEqual(await manager.checkedOutWorkstreams(), ["ws_1"]);
 
-  const kept = await manager.releaseWorkstream(mirror, "ws_1", "ws/one", "Archived: One");
-  assert.ok(kept, "the uncommitted work is committed before the checkout goes");
+  const kept = await manager.releaseWorkstream(mirror, "ws_1");
+  assert.equal(kept, committed?.sha, "the checkout's commit is what is kept");
   assert.equal(existsSync(path.dirname(home)), false);
+  assert.deepEqual(await manager.checkedOutWorkstreams(), []);
   assert.equal((await manager.worktreeList(mirror)).some((entry) => entry.path.includes("ws_1")), false);
-  assert.equal(await manager.revParse(mirror, "refs/heads/ws/one"), kept);
-  assert.equal(await manager.readFileAt(mirror, "ws/one", "unfinished.txt"), "work nobody committed");
+  assert.equal(await manager.revParse(mirror, releasedRef("ws_1")), kept, "the commit stays restorable");
+  assert.equal(await manager.revParse(mirror, "refs/heads/ws/one"), kept, "uncommitted files are not committed onto the branch");
 
-  // Releasing again is harmless, and a restored workstream's next run checks the branch out again.
-  assert.equal(await manager.releaseWorkstream(mirror, "ws_1", "ws/one", "Archived: One"), null);
+  // Releasing again is harmless, and a later run checks the branch out again.
+  assert.equal(await manager.releaseWorkstream(mirror, "ws_1"), null);
   await manager.resetTo(mirror, home, "ws/one");
   assert.equal(await manager.currentSha(home), kept);
 });

@@ -189,8 +189,8 @@ function socketAnswers(ws: WebSocket, ms: number): Promise<boolean> {
     }
   });
 }
-/** How many archived workstreams a connecting `git` runtime is told to release. */
-const ARCHIVED_RELEASE_LIMIT = 500;
+/** How many finished workstreams a connecting `git` runtime is told to release. */
+const FINISHED_RELEASE_LIMIT = 2000;
 /** The installer itself is capped at 15 minutes; leave room for transfer + cleanup. */
 const SANDBOX_INSTALL_TIMEOUT_MS = 20 * 60_000;
 const MODEL_REFRESH_TIMEOUT_MS = 30_000;
@@ -750,7 +750,7 @@ export class WorkerHub {
           }
           const becameGit = mode === "git" && entry.mode !== "git";
           entry.mode = mode;
-          if (becameGit && entry.approved) void this.releaseArchivedOn(entry);
+          if (becameGit && entry.approved) void this.releaseFinishedOn(entry);
           if (mode !== "none") this.wake();
           return;
         }
@@ -1028,7 +1028,7 @@ export class WorkerHub {
 
   /**
    * Tell every approved `git` transport runtime to remove its worktrees for
-   * these archived workstreams. A `shared` runtime works in the control
+   * these finished (merged or archived) workstreams. A `shared` runtime works in the control
    * plane's own checkout, which the archive already removed.
    */
   releaseWorkspaces(workstreamIds: string[]): void {
@@ -1039,13 +1039,17 @@ export class WorkerHub {
   }
 
   /**
-   * A runtime that was away when workstreams were archived still holds their
-   * worktrees; send it the most recently archived ones when it connects. Its
-   * removal is idempotent, so ids it never checked out cost nothing.
+   * A runtime that was away when workstreams were merged or archived still
+   * holds their worktrees; send it the most recently finished ones when it
+   * connects. Its removal is idempotent, so ids it never checked out cost
+   * nothing, and it keeps the worktree of a workstream it is running.
    */
-  private async releaseArchivedOn(entry: SocketEntry): Promise<void> {
+  private async releaseFinishedOn(entry: SocketEntry): Promise<void> {
     const rows = await this.db
-      .rows<Row>(`select id from workstreams where archived = true order by updated_at desc limit ${ARCHIVED_RELEASE_LIMIT}`)
+      .rows<Row>(
+        `select id from workstreams where archived = true or status = 'done'
+          order by updated_at desc limit ${FINISHED_RELEASE_LIMIT}`,
+      )
       .catch(() => [] as Row[]);
     if (rows.length > 0) this.send(entry.ws, { type: "workspaces.release", workstreamIds: rows.map((row) => String(row.id)) });
   }

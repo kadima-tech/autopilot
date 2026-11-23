@@ -2,6 +2,13 @@
 
 ## Maintenance Log
 
+### 2026-11-23 — Merging a workstream removes its worktrees
+
+- **Changed:** a merged workstream (provider sync, Merge in the app, or a local fast-forward) now has its checkouts removed like an archived one: the API's `DATA_DIR/worktrees/<id>` and every git runtime's worktree (`workspaces.release`). About 199 GB of worktrees of already-merged pull requests had piled up on the Mac Studio runtime.
+- **Changed:** releasing no longer commits uncommitted leftovers onto the branch as `Archived: <title>`. It keeps only the checkout's HEAD commit under `refs/autopilot/released/<id>` (API mirror and worker repository cache), so the worktree can be restored with `git worktree add <path> refs/autopilot/released/<id>`.
+- **Added:** the backlog is cleaned up without a manual step. On start, the API removes its checkouts of every merged or archived workstream with no run in flight; a git runtime that connects is sent the 2000 most recently finished (merged or archived) workstreams instead of the 500 most recently archived.
+- **Watch after deploy:** the runtime's `worktrees/` directory should shrink once the worker reconnects to the updated API (`worker.log`: "removed the worktrees of N finished workstream(s)").
+
 ### 2026-11-22 — The worker keeps a log file
 
 A run on rt_local sent no events for 16 minutes after an API restart while its

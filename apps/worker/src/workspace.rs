@@ -915,8 +915,16 @@ pub async fn prepare_git_worktree(
     })
 }
 
-/// Remove the worktrees kept for archived workstreams, skipping `busy` ones.
-/// The bare repository cache stays. Returns the workstreams removed.
+/// Where a released workstream's last checked-out commit is kept in the
+/// repository cache, like the control plane's `releasedRef`.
+fn released_ref(workstream_id: &str) -> String {
+    format!("refs/autopilot/released/{}", segment(workstream_id))
+}
+
+/// Remove the worktrees kept for finished (merged or archived) workstreams,
+/// skipping `busy` ones. The bare repository cache stays, holding each
+/// worktree's HEAD under `released_ref` so it can be restored; uncommitted
+/// files are not kept. Returns the workstreams removed.
 pub async fn release_git_worktrees(config: &GitTransport, workstream_ids: &[String], busy: &HashSet<String>) -> Vec<String> {
     let mut released = Vec::new();
     for id in workstream_ids {
@@ -936,6 +944,9 @@ pub async fn release_git_worktrees(config: &GitTransport, workstream_ids: &[Stri
         match repo.as_ref() {
             Some(repo) => {
                 let _guard = repo_lock(repo).await;
+                if let Ok(head) = git(&home, &["rev-parse", "--verify", "HEAD^{commit}"]).await {
+                    let _ = git(repo, &["update-ref", &released_ref(id), &head]).await;
+                }
                 // `worktree remove` and `prune` drop only this worktree's registration.
                 let _ = git(repo, &["worktree", "remove", "--force", &home_str]).await;
                 remove_path(&root).await;
@@ -1263,8 +1274,12 @@ mod tests {
     }
 
     fn forge_lease(url: &str, expected: Option<&str>) -> LeaseGit {
+        forge_lease_on(url, "ws/feature", expected)
+    }
+
+    fn forge_lease_on(url: &str, branch: &str, expected: Option<&str>) -> LeaseGit {
         serde_json::from_value(serde_json::json!({
-            "mode": "forge", "repoId": "repo_1", "branch": "ws/feature", "baseBranch": "main",
+            "mode": "forge", "repoId": "repo_1", "branch": branch, "baseBranch": "main",
             "expectedHead": expected, "forge": { "url": url, "access": null }
         }))
         .unwrap()
@@ -1291,6 +1306,37 @@ mod tests {
         let second = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, None), "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         assert_eq!(git(&empty, &["rev-list", "--count", "main"]).await.unwrap(), "1", "the second run does not create another initial commit");
         assert!(second.path.exists());
+    }
+
+    #[tokio::test]
+    async fn releasing_a_finished_workstream_removes_its_worktree_and_keeps_only_its_commit() {
+        let root = tempfile::tempdir().unwrap();
+        let (_forge, url) = forge(root.path()).await;
+        let config = GitTransport { data_dir: root.path().join("data"), control_base: "http://127.0.0.1:1".into() };
+        let quiet = |_: &str| {};
+        let quiet = &quiet as &(dyn Fn(&str) + Sync);
+        let lease = forge_lease(&url, None);
+        let done = prepare_git_worktree(&config, "ws_1", &lease, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        commit(&done.path, "done.txt", "1\n").await;
+        let head = git(&done.path, &["rev-parse", "HEAD"]).await.unwrap();
+        tokio::fs::write(done.path.join("scratch.txt"), "uncommitted\n").await.unwrap();
+        let other = forge_lease_on(&url, "ws/other", None);
+        let running = prepare_git_worktree(&config, "ws_2", &other, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+
+        let ids = vec!["ws_1".to_owned(), "ws_2".to_owned(), "ws_never".to_owned()];
+        let busy = HashSet::from(["ws_2".to_owned()]);
+        assert_eq!(release_git_worktrees(&config, &ids, &busy).await, vec!["ws_1".to_owned()]);
+
+        assert!(!workstream_path(&config, "ws_1").exists(), "the finished worktree is gone");
+        assert!(running.path.exists(), "a workstream with a run in flight keeps its worktree");
+        let registered = git(&done.repo, &["worktree", "list", "--porcelain"]).await.unwrap();
+        assert!(!registered.contains("ws_1"), "{registered}");
+        assert_eq!(git(&done.repo, &["rev-parse", &released_ref("ws_1")]).await.unwrap(), head, "its commit stays restorable");
+
+        // Releasing again is harmless, and a later run checks the branch out again.
+        assert!(release_git_worktrees(&config, &ids, &busy).await.is_empty());
+        let again = prepare_git_worktree(&config, "ws_1", &lease, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        assert!(again.path.exists());
     }
 
     #[tokio::test]
