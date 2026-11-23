@@ -878,6 +878,9 @@ test("a project runs more workers than its old cap while the computer has slots;
   assert.equal(await commands.capacityRefusal(), null, "five of six slots are busy, so a start is admitted");
 
   await queueRun(f.db, "run_cap_5");
+  // A run queued straight into the table has no `run.queued` event to wake
+  // dispatch; without this the lease waits for the 5s sweep and races `until`.
+  f.hub.wake();
   await until(async () => worker.leases().length === 6);
   const refusal = String(await commands.capacityRefusal());
   assert.match(refusal, /^Every agent slot is in use: rt_a runs 6 of 6 agents at once\./);
