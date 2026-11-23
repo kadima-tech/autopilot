@@ -270,6 +270,22 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     ],
     roles: ["engineering"],
   },
+  {
+    key: "investigate",
+    name: "Investigate a computer or an app on it",
+    description:
+      "Look where the user's problem happens: list the computers and approved targets, propose a target (a computer, or an app on it with its logs, data folder, process and port) for the user to approve once, then read files and logs, run commands and watch a log while the user reproduces the issue. Runs through the worker on that computer, outside any checkout, under the user's permission rules: reads inside the target never ask, other commands ask unless a rule allows them, and deny rules always win.",
+    permission: "computer:investigate",
+    parameters: [
+      param("operation", "string", "targets, request, status, read, run, watch, output or stop.", true),
+      param("target", "string", "The target's name or id."),
+      param("computer", "string", "The computer's runtime id or name."),
+      param("command", "string", "For run or watch: the shell command."),
+      param("path", "string", "For read or watch: the file, folder or local URL."),
+      param("scope", "string", "For request: what you want to investigate and why."),
+    ],
+    roles: ["engineering"],
+  },
 ];
 
 /**
@@ -279,7 +295,7 @@ const BUILTIN_TOOLS: BuildinTool[] = [
  * at all. A revoked grant keeps its row, so an upgrade never resurrects it; a
  * grant that was never seeded has no row, so an upgrade can add it.
  */
-const SEED_VERSION = 8;
+const SEED_VERSION = 9;
 const SEED_KEY = "toolCatalogSeedVersion";
 
 function asRecord(value: unknown): Record<string, unknown> {

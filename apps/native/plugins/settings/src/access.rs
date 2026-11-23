@@ -40,6 +40,8 @@ pub struct AccessPanel {
     busy: bool,
     dialog_error: Option<String>,
     note: Option<String>,
+    /// Investigation targets and rules, shown below the environment grants.
+    investigations: Entity<crate::investigate::InvestigatePanel>,
 }
 
 impl EventEmitter<ScreenEvent> for AccessPanel {}
@@ -48,7 +50,12 @@ impl AccessPanel {
     pub fn new(client: ApiClient, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| TextInput::new("Search projects or environments", cx));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        let investigations = {
+            let client = client.clone();
+            cx.new(|cx| crate::investigate::InvestigatePanel::new(client, cx))
+        };
         let mut panel = Self {
+            investigations,
             client,
             entries: Vec::new(),
             loading: false,
@@ -68,6 +75,7 @@ impl AccessPanel {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.investigations.update(cx, |panel, cx| panel.refresh(cx));
         self.loading = true;
         screen::fetch(
             &self.client,
@@ -428,6 +436,7 @@ impl Render for AccessPanel {
             .children(self.note.clone().map(Banner::neutral))
             .children(self.error.clone().filter(|_| !self.entries.is_empty()).map(Banner::error))
             .child(body)
+            .child(self.investigations.clone())
             .children(self.confirm.clone().map(|confirm| self.dialog(&confirm, cx)))
     }
 }

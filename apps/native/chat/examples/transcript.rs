@@ -16,7 +16,8 @@
 //! `--state` is one of working, started, queued, waiting, access, completed,
 //! failed, interrupted, recovering, resumed, unavailable, restoring, empty,
 //! loading, error. `access` pins an environment write approval; `github` an
-//! approval-gated GitHub operation.
+//! approval-gated GitHub operation. `investigate` pins an investigation
+//! command approval and `investigate-target` a proposed target.
 
 use autopilot_chat::ChatView;
 use autopilot_chat::{
@@ -361,6 +362,58 @@ fn github_approval() -> ChatEntry {
     }
 }
 
+/// An investigation approval beside its command (design G2): `investigate`
+/// pins a command with an allowed and an asking part, `investigate-target`
+/// the target an agent proposes for an app on the user's computer.
+fn investigation_approval(target: bool) -> ChatEntry {
+    let (id, data) = if target {
+        (
+            "apv_target",
+            json!({
+                "approvalId": "apv_target",
+                "action": "investigate_target",
+                "title": "Approve investigation target",
+                "scope": {
+                    "target": "Desktop app (dev build)", "computer": "Mac Studio", "project": "Autopilot",
+                    "scope": "Read the desktop app's logs and data folder while it freezes on project reopen.",
+                    "logs": ["~/Library/Logs/Autopilot/app.log"], "dataDir": "~/Library/Application Support/Autopilot",
+                    "process": "Autopilot", "port": 3001,
+                    "reaches": ["computer", "project"], "approveLabel": "Approve", "declineLabel": "Decline", "alwaysAsk": true
+                }
+            }),
+        )
+    } else {
+        (
+            "apv_command",
+            json!({
+                "approvalId": "apv_command",
+                "action": "investigate_command",
+                "title": "Approve a command",
+                "scope": {
+                    "target": "Desktop app", "computer": "Mac Studio", "project": "Autopilot", "mode": "ask", "modeLabel": "Ask mode",
+                    "command": "tail -n 20 app.log && appctl restart",
+                    "parts": [
+                        { "text": "tail -n 20 app.log", "decision": "allow", "reason": "Read-only command inside the target", "rule": null },
+                        { "text": "appctl restart", "decision": "ask", "reason": "Not covered by a rule", "rule": null }
+                    ],
+                    "prefix": "Run(appctl restart:*)", "prefixLabel": "appctl restart",
+                    "reaches": ["computer", "project"], "reach": "computer",
+                    "approveLabel": "Yes", "declineLabel": "No, tell the agent what to do instead", "alwaysAsk": true
+                }
+            }),
+        )
+    };
+    ChatEntry {
+        key: id.into(),
+        turn_id: Some(TURN.into()),
+        created_at: ago(5),
+        role: ChatRole::System,
+        kind: ChatEntryKind::Widget,
+        widget: Some(ChatWidgetData { kind: WidgetKind::Approval, data }),
+        ..Default::default()
+    }
+}
+
 fn model(state: &str) -> ChatViewModel {
     if matches!(state, "empty" | "loading" | "error") {
         return ChatViewModel {
@@ -371,7 +424,7 @@ fn model(state: &str) -> ChatViewModel {
     }
     let (status, newest) = match state {
         "queued" => ("queued", 12),
-        "waiting" | "access" | "github" => ("pending_approval", 12),
+        "waiting" | "access" | "github" | "investigate" | "investigate-target" => ("pending_approval", 12),
         "completed" => ("completed", 0),
         "failed" => ("failed", 0),
         "interrupted" => ("cancelled", 0),
@@ -439,6 +492,10 @@ fn model(state: &str) -> ChatViewModel {
         (vec![write_approval()], ["apv_write".to_owned()].into_iter().collect())
     } else if state == "github" {
         (vec![github_approval()], ["apv_github".to_owned()].into_iter().collect())
+    } else if state == "investigate" || state == "investigate-target" {
+        let entry = investigation_approval(state == "investigate-target");
+        let id = entry.key.clone();
+        (vec![entry], [id].into_iter().collect())
     } else {
         Default::default()
     };

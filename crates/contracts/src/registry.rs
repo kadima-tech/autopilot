@@ -189,6 +189,23 @@ macro_rules! constants {
 use crate::*;
 
 constants! {
+    "INVESTIGATE_APPROVAL_ACTIONS" => investigate::INVESTIGATE_APPROVAL_ACTIONS,
+    "INVESTIGATION_BEHAVIORS" => investigate::INVESTIGATION_BEHAVIORS,
+    "INVESTIGATION_BEHAVIOR_LABELS" => investigate::investigation_behavior_labels(),
+    "INVESTIGATION_HOOK_KEY" => investigate::INVESTIGATION_HOOK_KEY,
+    "INVESTIGATION_LEVEL_LABELS" => investigate::investigation_level_labels(),
+    "INVESTIGATION_MODES" => investigate::INVESTIGATION_MODES,
+    "INVESTIGATION_MODE_KEY" => investigate::INVESTIGATION_MODE_KEY,
+    "INVESTIGATION_MODE_LABELS" => investigate::investigation_mode_labels(),
+    "INVESTIGATION_OUTPUT_LIMIT" => investigate::INVESTIGATION_OUTPUT_LIMIT,
+    "INVESTIGATION_REACHES" => investigate::INVESTIGATION_REACHES,
+    "INVESTIGATION_REACH_LABELS" => investigate::investigation_reach_labels(),
+    "INVESTIGATION_RULE_LEVELS" => investigate::INVESTIGATION_RULE_LEVELS,
+    "INVESTIGATION_TARGET_STATE_LABELS" => investigate::investigation_target_state_labels(),
+    "READ_ONLY_COMMANDS" => investigate::read_only_commands(),
+    "READ_ONLY_FILE_COMMANDS" => investigate::read_only_file_commands(),
+    "READ_ONLY_SYSTEM_COMMANDS" => investigate::read_only_system_commands(),
+    "REDACTED" => investigate::REDACTED,
     "ACCESS_APPROVAL_ACTIONS" => access_grants::ACCESS_APPROVAL_ACTIONS,
     "ACCESS_GRANT_STATE_LABELS" => access_grants::access_grant_state_labels(),
     "ACCESS_SETUP_MODES" => access_grants::ACCESS_SETUP_MODES,

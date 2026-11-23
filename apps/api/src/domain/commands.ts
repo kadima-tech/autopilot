@@ -1,4 +1,5 @@
 import type { DesignStageExecution } from "./design-review";
+import { Investigations, type InvestigateHub } from "./investigate";
 import {
   createConfiguredScreenCapture,
   createDesignGroundingCollector,
@@ -51,7 +52,7 @@ import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/c
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { activeRunRefusal, countActiveRuns, type AppUpdater } from "./app-update";
-import { isAccessApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
+import { isAccessApprovalAction, isInvestigateApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
 import {
   authorizeWrite,
   completeWrite,
@@ -547,7 +548,15 @@ export class CommandService {
     private store: EventStore,
     private repos: RepoManager,
     private updates: AppUpdater,
-  ) {}
+  ) {
+    this.investigations = new Investigations(db, store, () => {
+      const hub = this.hub as (RuntimeSink & Partial<InvestigateHub>) | null;
+      return hub && typeof hub.investigateExec === "function" ? (hub as unknown as InvestigateHub) : null;
+    });
+  }
+
+  /** Investigation targets, rules and watches (`autopilot investigate`, Settings › Access). */
+  readonly investigations: Investigations;
 
   attachHub(hub: RuntimeSink) {
     this.hub = hub;
@@ -638,6 +647,7 @@ export class CommandService {
             actorId,
             input.payload.remember === true,
             input.payload.autoApprove === true,
+            input.payload.reach,
           );
         case "workstream.integrate":
           return await this.integrate(input.payload.workstreamId, actorId);
@@ -1441,6 +1451,60 @@ export class CommandService {
       default:
         return { ok: false, error: `Unknown access operation: ${input.op}` };
     }
+  }
+
+  /**
+   * The agent's investigation tool (`autopilot investigate …`): targets,
+   * requests, reads, commands and watches on the user's computers, decided
+   * by the permission rules and run through the worker there.
+   */
+  async investigateTool(input: { token?: string; op: string; body: Record<string, unknown> }): Promise<AccessToolResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished");
+    if (!access.ok) return access;
+    const { lease, run, ws } = access;
+    const denied = await this.verifyRunToolAccess(lease, "investigate", String(ws.project_id));
+    if (denied) return denied;
+    const who = {
+      workstreamId: String(ws.id),
+      runId: String(run.id),
+      taskId: run.task_id ? String(run.task_id) : null,
+      projectId: String(ws.project_id),
+      runtimeId: lease.runtime_id ? String(lease.runtime_id) : null,
+    };
+    const inv = this.investigations;
+    const { body } = input;
+    let result: { ok: boolean; error?: string; needsYou?: string } & Record<string, unknown>;
+    switch (input.op) {
+      case "targets":
+        result = await inv.targets(who);
+        break;
+      case "request":
+        result = await inv.request(who, body);
+        break;
+      case "status":
+        result = await inv.status(who, String(body.approvalId ?? ""));
+        break;
+      case "run":
+        result = await inv.run(who, body);
+        break;
+      case "read":
+        result = await inv.read(who, body);
+        break;
+      case "watch":
+        result = await inv.watch(who, body);
+        break;
+      case "output":
+        result = inv.output(who, body);
+        break;
+      case "stop":
+        result = await inv.stopWatch(String(body.watchId ?? ""), "agent", who.workstreamId);
+        break;
+      default:
+        return { ok: false, error: `Unknown investigate operation: ${input.op}` };
+    }
+    if (!result.ok) return { ok: false, error: result.error, ...(result.needsYou ? { needsYou: result.needsYou } : {}) };
+    const { ok: _ok, ...rest } = result;
+    return { ok: true, result: rest };
   }
 
   /** The decision on a tool approval, for the harness hook that is waiting on it. */
@@ -3493,10 +3557,29 @@ export class CommandService {
     actorId: string,
     remember = false,
     autoApprove = false,
+    reach?: "computer" | "project",
   ): Promise<CommandResult> {
     const approval = await this.db.one<Row>(`select * from approvals where id = $1`, [approvalId]);
     if (!approval) return { ok: false, error: "Unknown approval" };
     if (approval.status !== "pending") return { ok: false, error: "Approval already resolved" };
+
+    // A target with its reach, or a command with "don't ask again" at a
+    // reach: the investigation module records it. Auto-approve never applies.
+    if (isInvestigateApprovalAction(approval.action)) {
+      if (autoApprove) return { ok: false, error: "Investigation approvals always ask; auto-approve does not apply" };
+      const decided = await this.investigations.resolveApproval(approval, decision, actorId, { reach, remember });
+      if (!decided.ok) return { ok: false, error: decided.error };
+      await this.db.rows(
+        `update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1`,
+        [approvalId, decision, note ?? null, actorId],
+      );
+      await this.store.append(
+        String(approval.workstream_id),
+        [{ type: "approval.resolved", payload: { approvalId, decision, ...(note ? { note } : {}), ...(decided.rule ? { rule: decided.rule } : {}) } }],
+        actorId,
+      );
+      return { ok: true };
+    }
 
     if (autoApprove) {
       if (decision !== "approved" || approval.action !== "tool") {

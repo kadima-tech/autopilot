@@ -56,6 +56,7 @@
 //!   and testable without a window.
 
 pub mod access_inventory;
+pub mod investigate;
 pub mod actions;
 pub mod api;
 pub mod app_update;

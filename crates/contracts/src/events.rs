@@ -688,6 +688,34 @@ pub struct AttentionResolved {
     pub by: Option<String>,
 }
 
+/// The agent started watching a log or command on an investigation target.
+#[contract]
+pub struct InvestigateWatchStarted {
+    #[contract(id)]
+    pub run_id: String,
+    #[contract(id)]
+    pub watch_id: String,
+    #[contract(id)]
+    pub target_id: String,
+    pub target: String,
+    pub computer: String,
+    /// What is watched, as the bar names it.
+    pub stream: String,
+}
+
+#[contract]
+pub struct InvestigateWatchStopped {
+    #[contract(id)]
+    pub run_id: String,
+    #[contract(id)]
+    pub watch_id: String,
+    #[contract(default)]
+    pub stream: String,
+    /// Why it stopped.
+    #[contract(default)]
+    pub reason: String,
+}
+
 payloads! {
     /// One workstream event: `{ type, payload }`.
     EventPayload, schema: event_payload_schema, parse: parse_event_payload, unknown: "Unknown event type: {}",
@@ -741,6 +769,8 @@ payloads! {
         "change.ready" => ChangeReady(ChangeReady),
         "change.failed" => ChangeFailed(ChangeFailed),
         "attention.resolved" => AttentionResolved(AttentionResolved),
+        "investigate.watch.started" => InvestigateWatchStarted(InvestigateWatchStarted),
+        "investigate.watch.stopped" => InvestigateWatchStopped(InvestigateWatchStopped),
     }
 }
 

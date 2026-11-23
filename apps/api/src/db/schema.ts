@@ -132,6 +132,48 @@ create table if not exists access_grants (
   updated_at      timestamptz not null default now()
 );
 create index if not exists access_grants_project_idx on access_grants (project_id, environment_key);
+-- What an agent may investigate where the user's problem happens: a computer
+-- (a runtime) or an app on one (its logs, data folder, process and port).
+-- Approved once with a reach: the computer it was asked for, or every
+-- computer the project uses. Reads inside it are retained for later runs.
+create table if not exists investigation_targets (
+  id               text primary key,
+  project_id       text not null,
+  name             text not null,
+  name_key         text not null,
+  kind             text not null default 'app',
+  runtime_id       text not null,
+  scope            text not null default '',
+  details          jsonb not null default '{}'::jsonb,
+  reach            text not null default 'computer',
+  state            text not null default 'awaiting_approval',
+  approval_id      text,
+  requested_by_run text,
+  approved_by      text,
+  approved_at      timestamptz,
+  last_used_at     timestamptz,
+  last_used_for    text,
+  revoked_at       timestamptz,
+  created_at       timestamptz not null default now()
+);
+create index if not exists investigation_targets_project_idx on investigation_targets (project_id, name_key);
+-- Claude Code-style permission rules for investigation commands. A null
+-- project applies to every project, a null runtime to every computer the
+-- project uses. origin_runtime_id is the computer a rule was written for, so
+-- its reach can be narrowed again after widening.
+create table if not exists investigation_rules (
+  id                text primary key,
+  level             text not null,
+  behavior          text not null,
+  pattern           text not null,
+  project_id        text,
+  runtime_id        text,
+  origin_runtime_id text,
+  source            text,
+  created_by        text,
+  created_at        timestamptz not null default now()
+);
+create index if not exists investigation_rules_project_idx on investigation_rules (project_id);
 -- Where a repository is checked out on someone's computer. The path is that
 -- computer's; the control plane records it and never opens it.
 create table if not exists repo_local_sources (

@@ -15,6 +15,7 @@ import * as contracts from "../src/index";
 import { HARNESS_DEFINITIONS } from "../src/harnesses";
 import { renderConformance } from "./conformance";
 import { renderPrompts } from "./prompts";
+import { renderInvestigateVectors } from "./investigate-vectors";
 
 const FIXTURES = path.resolve(import.meta.dirname, "../src/fixtures");
 
@@ -54,6 +55,8 @@ export function generatedFixtures(): Array<{ file: string; contents: string }> {
     { file: path.join(FIXTURES, "harness-definitions.json"), contents: `${JSON.stringify(HARNESS_DEFINITIONS, null, 2)}\n` },
     { file: path.join(FIXTURES, "prompts.json"), contents: renderPrompts() },
     { file: path.join(FIXTURES, "constants.json"), contents: `${JSON.stringify(constants(), asJson, 2)}\n` },
+    // Permission decisions, redaction and labels, with their answers.
+    { file: path.join(FIXTURES, "investigate.json"), contents: renderInvestigateVectors() },
   ];
 }
 

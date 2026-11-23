@@ -3,7 +3,15 @@
 > **Status:** proposal, 2026-11-23. Step 2 (§3.3) is implemented: a report
 > names the computer (machine id and its runtime), a report from a failed
 > call carries that call with a symptom key, and a follow-up links the earlier
-> issues and their pull requests (reproductions follow with step 3). Tickets: #589 (step 1), #590 (2), #591 (3), #592 (4), #593 (5), #594 (6). Extends #555 ("Agents
+> issues and their pull requests (reproductions follow with step 3). Step 1
+> (§3.1, §3.2, §5) is implemented for computers and apps on them:
+> `autopilot investigate targets|request|read|run|watch|output|stop`
+> (`packages/contracts/src/investigate.ts` and its Rust port decide each call;
+> `apps/api/src/domain/investigate.ts` keeps targets, rules and watches; the
+> worker runs `investigate.exec` outside any checkout), the approval beside
+> the command, the watching bar and Settings › Access. Not yet: per-login
+> first-use approval and inventory for the user's local logins (§6), and
+> live systems (step 4). Tickets: #589 (step 1), #590 (2), #591 (3), #592 (4), #593 (5), #594 (6). Extends #555 ("Agents
 > should request access to things they don't have yet") and builds on the
 > shipped access grants from #398 (`packages/contracts/src/access-grants.ts`).
 >

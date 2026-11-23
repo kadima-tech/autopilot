@@ -24,6 +24,7 @@ export * from "./routing";
 export * from "./tool-approval";
 export * from "./github-access";
 export * from "./access-grants";
+export * from "./investigate";
 import { VisualEvidence } from "./visual-evidence";
 import { DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
@@ -929,6 +930,27 @@ export const EventPayloads = {
     dedupeKey: z.string(),
     by: z.string().optional(),
   }),
+  /**
+   * The agent started watching a log or command on an investigation target
+   * while the user reproduces the issue. The app shows a "the agent is
+   * watching" bar with Stop until `investigate.watch.stopped`.
+   */
+  "investigate.watch.started": z.object({
+    runId: Id,
+    watchId: Id,
+    targetId: Id,
+    target: z.string(),
+    computer: z.string(),
+    /** What is watched, as the bar names it ("Desktop app log"). */
+    stream: z.string(),
+  }),
+  "investigate.watch.stopped": z.object({
+    runId: Id,
+    watchId: Id,
+    stream: z.string().default(""),
+    /** Why it stopped: the user's Stop, the agent, the time limit or the command ending. */
+    reason: z.string().default(""),
+  }),
 } as const;
 
 export type EventType = keyof typeof EventPayloads;
@@ -1184,6 +1206,12 @@ export const CommandPayloads = {
      * later tool call, and every one already waiting, is allowed.
      */
     autoApprove: z.boolean().optional(),
+    /**
+     * An investigation approval's reach: the computer it was asked for, or
+     * every computer the project uses. For a target it is the grant's reach;
+     * with `remember` it is where the "don't ask again" rule applies.
+     */
+    reach: z.enum(["computer", "project"]).optional(),
   }),
   "workstream.integrate": z.object({ workstreamId: Id }),
   /**
@@ -4080,6 +4108,8 @@ export type WorkerHello = {
     forgeWorkspace?: boolean;
     /** Prepares a checkout on demand for `workspace.exec` (`checkout`); older workers must not receive one. */
     checkoutOnDemand?: boolean;
+    /** Runs `investigate.exec` and `investigate.stop`; older workers must not receive one. */
+    investigate?: boolean;
     /** The commit the worker was built from, when its supervisor knows it. */
     commit?: string;
     /** Why its supervisor cannot update it to the latest main (local changes, another branch, a failed build). */
@@ -4205,6 +4235,8 @@ export type WorkerToControl =
       screenshot?: { name: string; mimeType: string; data: string };
       /** Where it ran, or why not; absent from a worker that predates on-demand checkouts. */
       checkout?: ExecCheckout;
+      /** The command's exit status, when it exited; absent from older workers. */
+      exitCode?: number;
     }
   | {
       /** A line of progress while a `workspace.exec` prepares its checkout. */
@@ -4493,6 +4525,30 @@ export type ControlToWorker =
       detached: boolean;
       /** Prepare the checkout first, under a checkout lease; sent only to a runtime that advertised `checkoutOnDemand`. */
       checkout?: WorkspaceCheckout;
+    }
+  | {
+      /**
+       * Run one investigation command through the shell on this computer,
+       * outside any checkout, and answer with `workspace.exec.result` (with
+       * `exitCode`). `cwd` is the target's folder (`~` is this computer's
+       * home); absent means the home folder. With `stream`, each output line
+       * is sent as `workspace.exec.progress` while it runs, until it exits,
+       * `timeoutMs` passes or `investigate.stop` arrives. Output is capped
+       * and redacted on the worker.
+       */
+      type: "investigate.exec";
+      requestId: string;
+      command: string;
+      cwd?: string;
+      timeoutMs: number;
+      stream: boolean;
+      /** Extra environment for the command (the project hook reads the command it decides). */
+      env?: Record<string, string>;
+    }
+  | {
+      /** Stop a running `investigate.exec`; it answers with its result so far. */
+      type: "investigate.stop";
+      requestId: string;
     }
   | {
       /** The answer to `broker.token`: a short-lived access token, or why there is none. */

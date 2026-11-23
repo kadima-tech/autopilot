@@ -114,6 +114,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
             workspaces: Some(vec![WorkspaceTransport::Shared, WorkspaceTransport::Git]),
             forge_workspace: Some(true),
             checkout_on_demand: Some(true),
+            investigate: Some(true),
             commit: autopilot_worker_kit::env::raw_var(crate::self_update::COMMIT_ENV).filter(|commit| !commit.trim().is_empty()),
             update_note: autopilot_worker_kit::env::raw_var(crate::self_update::NOTE_ENV).filter(|note| !note.trim().is_empty()),
         },
@@ -360,6 +361,31 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
                     let result = crate::workspace_exec::handle(&request, &ctx).await;
                     send(&shared, WorkerToControl::WorkspaceExecResult(result));
                 });
+            }
+        }
+        "investigate.exec" => {
+            if let Some(request) = parse::<autopilot_contracts::worker::InvestigateExec>(shared, &kind, message) {
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    let request_id = request.request_id.clone();
+                    let outbox = shared.clone();
+                    let progress: crate::investigate::OnLine = std::sync::Arc::new(move |line: &str| {
+                        send(
+                            &outbox,
+                            WorkerToControl::WorkspaceExecProgress(autopilot_contracts::worker::WorkspaceExecProgress {
+                                request_id: request_id.clone(),
+                                detail: line.to_owned(),
+                            }),
+                        )
+                    });
+                    let result = crate::investigate::handle(&request, progress).await;
+                    send(&shared, WorkerToControl::WorkspaceExecResult(result));
+                });
+            }
+        }
+        "investigate.stop" => {
+            if let Some(request) = parse::<autopilot_contracts::worker::InvestigateStop>(shared, &kind, message) {
+                crate::investigate::stop(&request.request_id);
             }
         }
         "vault.update" => {

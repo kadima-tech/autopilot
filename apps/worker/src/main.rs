@@ -30,6 +30,7 @@ mod state;
 mod vault;
 mod workspace;
 mod workspace_exec;
+mod investigate;
 mod workspace_vault;
 
 use std::sync::Arc;

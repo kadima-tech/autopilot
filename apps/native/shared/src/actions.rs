@@ -332,6 +332,29 @@ impl Command {
         )
     }
 
+    /// Decide an investigation approval: its reach, whether "don't ask again"
+    /// writes an allow rule, and the user's instructions when they say no.
+    pub fn resolve_investigation(
+        approval_id: &str,
+        approved: bool,
+        remember: bool,
+        reach: autopilot_contracts::investigate::InvestigationReach,
+        note: Option<&str>,
+    ) -> Self {
+        let mut payload = json!({
+            "approvalId": approval_id,
+            "decision": if approved { "approved" } else { "denied" },
+            "reach": reach.as_str(),
+        });
+        if remember {
+            payload["remember"] = json!(true);
+        }
+        if let Some(note) = note.map(str::trim).filter(|note| !note.is_empty()) {
+            payload["note"] = json!(note);
+        }
+        Self::new("approval.resolve", payload, "Could not resolve the approval.")
+    }
+
     /// Approve a tool approval and allow matching calls in this project from now on.
     pub fn always_allow(approval_id: &str) -> Self {
         Self::new(

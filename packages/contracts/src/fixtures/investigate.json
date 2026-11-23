@@ -1,0 +1,1002 @@
+{
+  "checks": [
+    {
+      "name": "a read inside the target never asks",
+      "input": {
+        "op": "read",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "~/Library/Logs/MyApp/app.log"
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "~/Library/Logs/MyApp/app.log",
+            "decision": "allow",
+            "reason": "Read inside the target",
+            "rule": null
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "a relative read resolves in the target",
+      "input": {
+        "op": "read",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "app.log"
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "app.log",
+            "decision": "allow",
+            "reason": "Read inside the target",
+            "rule": null
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "a read outside the target asks and offers its folder",
+      "input": {
+        "op": "read",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "/etc/hosts"
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "/etc/hosts",
+            "decision": "ask",
+            "reason": "Outside the approved target",
+            "rule": null
+          }
+        ],
+        "prefix": "Read(/etc/**)"
+      }
+    },
+    {
+      "name": "accept reads lets a read outside pass",
+      "input": {
+        "op": "read",
+        "rules": [],
+        "mode": "acceptReads",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "/etc/hosts"
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "/etc/hosts",
+            "decision": "allow",
+            "reason": "Accept reads mode",
+            "rule": null
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "a deny Read rule blocks a read inside",
+      "input": {
+        "op": "read",
+        "rules": [
+          {
+            "behavior": "deny",
+            "pattern": "Read(~/Library/Application Support/MyApp/secrets.*)"
+          }
+        ],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "~/Library/Application Support/MyApp/secrets.json"
+      },
+      "expected": {
+        "decision": "deny",
+        "parts": [
+          {
+            "text": "~/Library/Application Support/MyApp/secrets.json",
+            "decision": "deny",
+            "reason": "Deny rule",
+            "rule": "Read(~/Library/Application Support/MyApp/secrets.*)"
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "a URL asks and offers its domain",
+      "input": {
+        "op": "read",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "http://localhost:3000/health"
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "http://localhost:3000/health",
+            "decision": "ask",
+            "reason": "Not covered by a rule",
+            "rule": null
+          }
+        ],
+        "prefix": "Fetch(domain:localhost)"
+      }
+    },
+    {
+      "name": "a Fetch rule allows a URL",
+      "input": {
+        "op": "read",
+        "rules": [
+          {
+            "behavior": "allow",
+            "pattern": "Fetch(domain:localhost)"
+          }
+        ],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "http://localhost:3000/health"
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "http://localhost:3000/health",
+            "decision": "allow",
+            "reason": "Allow rule",
+            "rule": "Fetch(domain:localhost)"
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "tail of a log in the target runs",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "tail -n 20 app.log"
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "tail -n 20 app.log",
+            "decision": "allow",
+            "reason": "Read-only command inside the target",
+            "rule": null
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "a read-only system command runs",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "ps aux | grep MyApp"
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "ps aux",
+            "decision": "allow",
+            "reason": "Read-only command",
+            "rule": null
+          },
+          {
+            "text": "grep MyApp",
+            "decision": "allow",
+            "reason": "Read-only command",
+            "rule": null
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "an uncovered command asks with its prefix",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "appctl restart --soft"
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "appctl restart --soft",
+            "decision": "ask",
+            "reason": "Not covered by a rule",
+            "rule": null
+          }
+        ],
+        "prefix": "Run(appctl restart:*)"
+      }
+    },
+    {
+      "name": "a and b with only a allowed asks for b",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "tail -n 20 app.log && appctl restart"
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "tail -n 20 app.log",
+            "decision": "allow",
+            "reason": "Read-only command inside the target",
+            "rule": null
+          },
+          {
+            "text": "appctl restart",
+            "decision": "ask",
+            "reason": "Not covered by a rule",
+            "rule": null
+          }
+        ],
+        "prefix": "Run(appctl restart:*)"
+      }
+    },
+    {
+      "name": "an allow rule with a prefix covers the command",
+      "input": {
+        "op": "run",
+        "rules": [
+          {
+            "behavior": "allow",
+            "pattern": "Run(appctl restart:*)"
+          }
+        ],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "appctl restart --soft"
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "appctl restart --soft",
+            "decision": "allow",
+            "reason": "Allow rule",
+            "rule": "Run(appctl restart:*)"
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "a deny rule beats a broader allow",
+      "input": {
+        "op": "run",
+        "rules": [
+          {
+            "behavior": "allow",
+            "pattern": "Run(appctl clear-*)"
+          },
+          {
+            "behavior": "deny",
+            "pattern": "Run(appctl clear-data)"
+          }
+        ],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "appctl clear-data"
+      },
+      "expected": {
+        "decision": "deny",
+        "parts": [
+          {
+            "text": "appctl clear-data",
+            "decision": "deny",
+            "reason": "Deny rule",
+            "rule": "Run(appctl clear-data)"
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "an ask rule beats an allow and offers no prefix",
+      "input": {
+        "op": "run",
+        "rules": [
+          {
+            "behavior": "allow",
+            "pattern": "Run(npm run:*)"
+          },
+          {
+            "behavior": "ask",
+            "pattern": "Run(npm run test:*)"
+          }
+        ],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "npm run test:e2e"
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "npm run test:e2e",
+            "decision": "ask",
+            "reason": "Ask rule",
+            "rule": "Run(npm run test:*)"
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "an allowed prefix cannot hide a second command",
+      "input": {
+        "op": "run",
+        "rules": [
+          {
+            "behavior": "allow",
+            "pattern": "Run(git status)"
+          }
+        ],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "git status; rm -rf ~/x"
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "git status",
+            "decision": "allow",
+            "reason": "Allow rule",
+            "rule": "Run(git status)"
+          },
+          {
+            "text": "rm -rf ~/x",
+            "decision": "ask",
+            "reason": "Not covered by a rule",
+            "rule": null
+          }
+        ],
+        "prefix": "Run(rm:*)"
+      }
+    },
+    {
+      "name": "two unknown programs ask without a prefix",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "make debug && ./run.sh"
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "make debug",
+            "decision": "ask",
+            "reason": "Not covered by a rule",
+            "rule": null
+          },
+          {
+            "text": "./run.sh",
+            "decision": "ask",
+            "reason": "Not covered by a rule",
+            "rule": null
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "a file redirect asks",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "cat app.log > /tmp/copy.log"
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "cat app.log",
+            "decision": "allow",
+            "reason": "Read-only command inside the target",
+            "rule": null
+          },
+          {
+            "text": "cat app.log > /tmp/copy.log",
+            "decision": "ask",
+            "reason": "Uses substitution or a file redirect",
+            "rule": null
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "bypass allows what no rule denies",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "bypass",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "appctl restart"
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "appctl restart",
+            "decision": "allow",
+            "reason": "Bypass mode",
+            "rule": null
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "bypass still honours deny",
+      "input": {
+        "op": "run",
+        "rules": [
+          {
+            "behavior": "deny",
+            "pattern": "Run(appctl clear-data)"
+          }
+        ],
+        "mode": "bypass",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "appctl clear-data"
+      },
+      "expected": {
+        "decision": "deny",
+        "parts": [
+          {
+            "text": "appctl clear-data",
+            "decision": "deny",
+            "reason": "Deny rule",
+            "rule": "Run(appctl clear-data)"
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "a hook can allow",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": "allow",
+        "subject": "appctl restart"
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "appctl restart",
+            "decision": "allow",
+            "reason": "The project's hook allowed it",
+            "rule": null
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "a hook can deny a read-only command",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": "deny",
+        "subject": "ls"
+      },
+      "expected": {
+        "decision": "deny",
+        "parts": [
+          {
+            "text": "ls",
+            "decision": "deny",
+            "reason": "The project's hook denied it",
+            "rule": null
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "a hook allow does not beat a deny rule",
+      "input": {
+        "op": "run",
+        "rules": [
+          {
+            "behavior": "deny",
+            "pattern": "Run(appctl clear-data)"
+          }
+        ],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": "allow",
+        "subject": "appctl clear-data"
+      },
+      "expected": {
+        "decision": "deny",
+        "parts": [
+          {
+            "text": "appctl clear-data",
+            "decision": "deny",
+            "reason": "Deny rule",
+            "rule": "Run(appctl clear-data)"
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "cat outside the target asks in ask mode",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "cat /etc/passwd"
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "cat /etc/passwd",
+            "decision": "ask",
+            "reason": "Reads /etc/passwd, outside the approved target",
+            "rule": null
+          }
+        ],
+        "prefix": "Read(/etc/**)"
+      }
+    },
+    {
+      "name": "a dot-dot escape is outside the target",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "cat ../../../../etc/passwd"
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "cat ../../../../etc/passwd",
+            "decision": "ask",
+            "reason": "Reads ../../../../etc/passwd, outside the approved target",
+            "rule": null
+          }
+        ],
+        "prefix": "Read(~/../etc/**)"
+      }
+    },
+    {
+      "name": "a bare Run rule allows every command",
+      "input": {
+        "op": "run",
+        "rules": [
+          {
+            "behavior": "allow",
+            "pattern": "Run"
+          }
+        ],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "appctl restart"
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "appctl restart",
+            "decision": "allow",
+            "reason": "Allow rule",
+            "rule": "Run"
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "no target means file reads ask",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [],
+        "cwd": null,
+        "hook": null,
+        "subject": "cat app.log"
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "cat app.log",
+            "decision": "ask",
+            "reason": "Reads app.log, outside the approved target",
+            "rule": null
+          }
+        ],
+        "prefix": "Read(app.log)"
+      }
+    },
+    {
+      "name": "a count or a flag's value is not a file",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp/app.log"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "tail -n 2 app.log"
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "tail -n 2 app.log",
+            "decision": "allow",
+            "reason": "Read-only command inside the target",
+            "rule": null
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "grep's pattern is not a file",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "grep -m 5 -A 2 error app.log"
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "grep -m 5 -A 2 error app.log",
+            "decision": "allow",
+            "reason": "Read-only command inside the target",
+            "rule": null
+          }
+        ],
+        "prefix": null
+      }
+    },
+    {
+      "name": "grep outside the target asks for its file only",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "grep error /var/log/system.log"
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "grep error /var/log/system.log",
+            "decision": "ask",
+            "reason": "Reads /var/log/system.log, outside the approved target",
+            "rule": null
+          }
+        ],
+        "prefix": "Read(/var/log/**)"
+      }
+    },
+    {
+      "name": "jq's filter is not a file",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "jq .version ~/Library/Logs/MyApp/state.json"
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "jq .version ~/Library/Logs/MyApp/state.json",
+            "decision": "allow",
+            "reason": "Read-only command inside the target",
+            "rule": null
+          }
+        ],
+        "prefix": null
+      }
+    }
+  ],
+  "redactions": [
+    {
+      "text": "token=abcd1234efgh",
+      "known": [
+        "s3cr3t-value"
+      ],
+      "expected": "token=[redacted]"
+    },
+    {
+      "text": "Authorization: Bearer abc.def.ghijklmnop",
+      "known": [
+        "s3cr3t-value"
+      ],
+      "expected": "Authorization: Bearer [redacted]"
+    },
+    {
+      "text": "key ghp_0123456789abcdefghijABCDEFGHIJ end",
+      "known": [
+        "s3cr3t-value"
+      ],
+      "expected": "key [redacted] end"
+    },
+    {
+      "text": "aws AKIAABCDEFGHIJKLMNOP",
+      "known": [
+        "s3cr3t-value"
+      ],
+      "expected": "aws [redacted]"
+    },
+    {
+      "text": "OPENAI sk-proj-abcdefghijklmnopqrstuvwxyz",
+      "known": [
+        "s3cr3t-value"
+      ],
+      "expected": "OPENAI [redacted]"
+    },
+    {
+      "text": "retry account=sjaak@example.com password: hunter22",
+      "known": [
+        "s3cr3t-value"
+      ],
+      "expected": "retry account=sjaak@example.com password: [redacted]"
+    },
+    {
+      "text": "the vault value s3cr3t-value appears",
+      "known": [
+        "s3cr3t-value"
+      ],
+      "expected": "the vault value [redacted] appears"
+    },
+    {
+      "text": "nothing secret here, just 12 lines",
+      "known": [
+        "s3cr3t-value"
+      ],
+      "expected": "nothing secret here, just 12 lines"
+    }
+  ],
+  "paths": [
+    {
+      "path": "app.log",
+      "cwd": "~/Library/Logs/MyApp",
+      "expected": "~/Library/Logs/MyApp/app.log"
+    },
+    {
+      "path": "../x",
+      "cwd": "/a/b",
+      "expected": "/a/x"
+    },
+    {
+      "path": "/a/./b/../c/",
+      "cwd": null,
+      "expected": "/a/c"
+    },
+    {
+      "path": "~/../..",
+      "cwd": null,
+      "expected": "~/../.."
+    }
+  ],
+  "labels": [
+    {
+      "pattern": "Run(appctl restart:*)",
+      "expected": "appctl restart"
+    },
+    {
+      "pattern": "Run(git status)",
+      "expected": "git status"
+    },
+    {
+      "pattern": "Read(~/Library/Logs/**)",
+      "expected": "~/Library/Logs/**"
+    },
+    {
+      "pattern": "Run",
+      "expected": "any command"
+    },
+    {
+      "pattern": "Fetch(domain:localhost)",
+      "expected": "domain:localhost"
+    }
+  ],
+  "caps": [
+    {
+      "text": "abcdefghij",
+      "limit": 4,
+      "expected": "[… 6 earlier characters not kept]\nghij"
+    }
+  ]
+}
