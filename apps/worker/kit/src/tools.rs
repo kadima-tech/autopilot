@@ -153,6 +153,10 @@ pub async fn agent_tool_env(ctx: &AdapterContext) -> anyhow::Result<Env> {
     let mut env = Env::new();
     if let Some((home, _)) = toolchain.as_ref() {
         env.insert(TOOLCHAIN_HOME_ENV.to_owned(), home.display().to_string());
+        let token = ctx.git_env.iter().find(|(name, _)| name == crate::gh_cli::GH_TOKEN_ENV).map(|(_, value)| value.as_str());
+        if let Some(note) = crate::gh_cli::provide_gh(token, &base_path, &home.join("bin")).await {
+            ctx.progress(note);
+        }
     }
     let Some(tools) = ctx.tools.as_ref() else {
         env.insert("PATH".to_owned(), base_path);

@@ -13,6 +13,7 @@ pub mod buffers;
 pub mod command;
 pub mod context;
 pub mod env;
+pub mod gh_cli;
 pub mod git;
 pub mod harness;
 pub mod homes;
