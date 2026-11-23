@@ -90,9 +90,10 @@ One tool family for engineering runs, design and canvas agents, and the PM:
   capability report).
 - `investigate request --target … --scope "<what and why>"`: proposes a
   scope; the user approves it once (an `access_identity` approval).
-- `investigate run --target … -- <command>`: runs a command on that target
-  within an approved scope. Read-only commands from the scope or the playbook
-  run straight away. Anything else asks first (`access_write`).
+- `investigate run --target … -- <command>`: runs any command on that
+  target, checked against the permission rules in §5.2.
+- `investigate watch --target … --until stopped`: streams logs, processes
+  or traffic while the user reproduces the issue (§5.3).
 - `investigate read --target … <path|log|url>`: reads a file, the tail of a
   log or a local URL, within scope.
 
@@ -160,13 +161,66 @@ reports it, and the agent looks there, reproduces it, fixes it and shows it
 fixed. They would also have caught the capture failure, since one read of
 the control plane showed no recorded checkout.
 
-## 5. Open questions
+## 5. Decisions (2026-11-23)
 
-- Is a scope approved per computer and app, or per project across all
-  of the user's computers?
-- Read-only by declaration: should a command count as read-only because
-  the agent says so, because it is on a per-OS allowlist (`ls`, `tail`,
-  `ps`, `lsof`, `log show`…), or only once the user has approved it?
-- Should the agent be able to watch for a while, for example tailing a log
-  while the user reproduces the bug, with a "start/stop recording" control in
-  the app?
+### 5.1 Where an approval applies: the user chooses
+
+Every investigation approval offers its reach, and the user picks:
+
+- **This computer:** the scope covers the target on the computer it was
+  asked for.
+- **All my computers in this project:** the same scope on every approved
+  computer the project uses, including ones added later.
+
+Settings → Access lists each grant with its reach and can narrow or widen it.
+
+### 5.2 Permissions work like Claude Code's
+
+Deciding which commands may run without asking is a solved problem. We copy
+Claude Code's permission model rather than inventing one:
+
+- **Rules, not a fixed list.** Each rule is `allow`, `ask` or `deny`, and
+  names a tool with an optional pattern: `Run(tail -f ~/Library/Logs/MyApp/*)`,
+  `Run(git status)`, `Run(npm run test:*)` (a prefix match), `Read(~/Library/Logs/**)`,
+  `Fetch(domain:localhost)`. Deny beats ask, and ask beats allow.
+- **Reading is free.** Reading files, listing directories and searching
+  inside the approved scope never asks, the way Claude Code's Read, Grep and
+  Glob don't. A small built-in set of read-only shell commands (`ls`, `cat`,
+  `ps`, `lsof`, `log show`, …) is treated the same way.
+- **Everything else asks, with "don't ask again".** The prompt offers
+  **Yes**, **Yes, and don't ask again for `<command prefix>`** (which writes
+  an allow rule at the reach the user picks in §5.1), and **No, tell the
+  agent what to do instead**.
+- **Compound commands are checked part by part.** In `a && b | c`, every part
+  must be allowed, so an allowed prefix can't hide another command after it.
+- **Modes.** One setting per project picks the default: *ask* (the default
+  above), *accept reads* (reads and listed commands pass, the rest ask), or
+  *bypass* for a sandboxed or throwaway computer. Bypass is never the default
+  and is shown on every run that uses it.
+- **Levels.** Rules live per user (all projects), per project (shared with
+  the project) and per computer (local). They are merged as Claude Code
+  merges user, project and local settings.
+- **Hooks.** A project can add a check that runs before a command and allows,
+  asks or denies it, like a PreToolUse hook.
+
+The #398 rule still holds on top of this: a **write to a live system**
+(database, API, deployment through a grant) always asks, and no allow rule
+or mode can cover it (`accessApprovalCoveredByAutoApprove`).
+
+### 5.3 The agent does whatever diagnosis needs
+
+Investigation is not limited to reading. Within the permission rules
+above, the agent can:
+
+- start, stop and restart the app or a service;
+- add temporary logging or a debug build, and run it;
+- **watch while the user reproduces it**: tail logs, record a process, and
+  capture network traffic or screenshots. The app shows a "the agent is
+  watching *target*" bar with **Stop**, and the agent can ask the user,
+  "reproduce it now, I'm watching";
+- attach a debugger or profiler, or query local databases;
+- install a missing diagnostic tool (this asks, as any write does).
+
+The only limits are the permission rules and the always-ask rule for live
+writes. Each command and its output is kept on the run, so the user can see
+everything the agent did.
