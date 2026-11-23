@@ -234,8 +234,12 @@ and the real dev and prod databases through the user's own `gcloud`/`bq`
 logins. It offered options, and it fixed the problem across 3 repositories.
 What this adds:
 
-- **Use my local logins** as a grant kind next to an agent identity
-  (amendment on #589 and #592).
+- **Use my local logins**, always available for anything signed in on
+  the user's computer, not one provider. It stands next to an agent
+  identity, as an equal option. The first use of each login asks. What
+  agents can use is always listed in Settings → Access, with when it was
+  last used and what for, and each entry can be revoked at once, even
+  during a run (amendment on #589 and #592).
 - **Options before committing** when approaches differ in manual work or
   risk, and the user's stated constraints carried into the brief (#597).
 - **Work across repositories** (#565) and **asking for missing repositories**
