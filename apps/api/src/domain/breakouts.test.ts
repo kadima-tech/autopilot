@@ -250,7 +250,7 @@ test("the canvas agent has its own conversation and surface, and each turn resum
   assert.match(first.workspace.path, /canvas/);
   // Its plugin tools (the canvas plugin's capture and apply) are granted to the
   // canvas role only; a call checked as "pm" is refused as revoked.
-  const caller = await f.service.turnToolCaller(first.tools.token);
+  const caller = await f.service.turnToolCaller(first.tools?.token ?? "");
   assert.equal(caller?.role, "canvas", "the canvas agent's tool calls are checked under the canvas role");
   assert.equal(caller?.leaseId, first.runId);
   const fence = { runId: first.runId, leaseId: first.leaseId, epoch: first.epoch };
