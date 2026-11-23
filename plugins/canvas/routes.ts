@@ -4,7 +4,7 @@ import type { Db } from "../../apps/api/src/db";
 import { AGENT_TITLE } from "./agent";
 import { CanvasError, roomStamp, type CanvasDoc, type CanvasVersion } from "./canvas";
 import { DESIGN_TOKENS } from "./design";
-import { StaleChangeError, type CanvasStore } from "./store";
+import { StaleChangeError, type CanvasLinks, type CanvasStore } from "./store";
 
 type Params = { projectId: string };
 
@@ -40,6 +40,16 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
     if (!row) throw new Error("Project not found");
     return row;
   };
+  /**
+   * The project's design agent conversation, read from the core every time.
+   * Only the canvas-kind conversation counts: a conversation the agent once
+   * ran in under another kind (it began as a PM breakout) is not opened as
+   * the canvas chat, where its history and harness choice could not load.
+   */
+  const links = async (projectId: string): Promise<CanvasLinks> => {
+    const row = await db.one<{ id: string }>(`select id from planning_conversations where project_id=$1 and kind='canvas'`, [projectId]);
+    return { conversationId: row ? String(row.id) : null };
+  };
   /** Call another control-plane route as the caller, so the core's own rules and auth apply. */
   const call = async (req: FastifyRequest, options: { method: "GET" | "POST"; url: string; payload?: unknown }) => {
     const { "content-length": _length, "content-type": _type, ...headers } = req.headers;
@@ -58,7 +68,7 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
         canvas: stamped(canvas),
         preview: preview && stamped(preview),
         history: await store().history(req.params.projectId),
-        links: await store().links(req.params.projectId),
+        links: await links(req.params.projectId),
         tokens: DESIGN_TOKENS,
       };
     }),
@@ -110,7 +120,6 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
       });
       const conversationId = String(opened.conversation?.id ?? "");
       if (!conversationId) throw new CanvasError("The design agent's conversation could not be opened.");
-      if ((await store().links(projectId)).conversationId !== conversationId) await store().setLinks(projectId, { conversationId });
       return { ok: true, conversationId };
     }),
   );

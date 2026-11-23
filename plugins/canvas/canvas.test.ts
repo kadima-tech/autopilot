@@ -5,6 +5,9 @@ import { AGENT_INSTRUCTIONS, canvasTools, readable, type ScreenRenderer } from "
 import { agentAppliesDirectly, applyOps, CanvasError, CanvasOp, describeOps, emptyCanvas, nextSlot, roomStamp } from "./canvas";
 import { CanvasStore, StaleChangeError } from "./store";
 import { AGENT_INSTRUCTIONS_MAX } from "../../apps/api/src/domain/tools";
+import Fastify from "fastify";
+import { openMemoryDb } from "../../apps/api/src/db/testing";
+import { registerCanvasRoutes } from "./routes";
 
 function memoryStorage(): PluginStorage {
   const data = new Map<string, unknown>();
@@ -425,4 +428,22 @@ test("history kept as one list of whole versions still reads, and moves to one v
   assert.deepEqual((await store.history("p1")).map((entry) => entry.title), ["Old", 'Removed Sign in']);
   assert.equal((await storage.get("history", "p1") as object[]).some((entry) => "frames" in entry), false);
   assert.equal((await store.version("p1", 1))!.frames.length, 2);
+});
+
+test("the canvas opens only the project's canvas-kind agent conversation, never the breakout it once ran in", async (t) => {
+  const db = await openMemoryDb();
+  const app = Fastify({ logger: false });
+  const store = new CanvasStore(memoryStorage());
+  registerCanvasRoutes(app, db, () => store);
+  t.after(async () => { await app.close(); await db.close(); });
+  await db.rows(`insert into projects (id, name, slug) values ('p1', 'One', 'one')`);
+  const linked = async () => (await app.inject({ method: "GET", url: "/api/canvas/p1" })).json().links.conversationId;
+
+  // The design agent began as a PM breakout. Opened as the canvas chat, its
+  // history 404s and a harness choice is refused, so it is not offered.
+  await db.rows(`insert into planning_conversations (id, project_id, title, kind) values ('pconv_breakout', 'p1', 'Design canvas', 'breakout')`);
+  assert.equal(await linked(), null, "the client starts the canvas conversation instead");
+
+  await db.rows(`insert into planning_conversations (id, project_id, title, kind) values ('pconv_canvas', 'p1', 'Design canvas', 'canvas')`);
+  assert.equal(await linked(), "pconv_canvas");
 });
