@@ -403,8 +403,12 @@ impl EngineeringScreen {
                             .flex()
                             .items_center()
                             .gap(px(8.))
+                            // The title shrinks and wraps rather than running
+                            // underneath the actions beside it.
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .text_size(px(16.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(ws.title.clone()),
