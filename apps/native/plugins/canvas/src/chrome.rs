@@ -17,8 +17,14 @@ const BAR_H: f32 = 46.;
 impl Render for CanvasScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let base = theme().base;
+        // The host stacks its top bar, this view and its status bar in a
+        // column: the view takes what is left between them and may shrink
+        // below its content, so the composer and the status bar stay inside
+        // the window however small it gets.
         let root = div()
-            .size_full()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
             .flex()
             .flex_col()
             .bg(color(base.bg))
