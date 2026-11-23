@@ -420,30 +420,3 @@ test("boot titles stored untitled notes and the refinement breakouts named befor
   assert.equal(conversation?.title, "Refine: Faster checkout +1 more");
   assert.equal(await titleUntitledNotes(db), 0, "the backfill is idempotent");
 });
-
-test("notes are deleted together, inside their project only, and never from an open refinement", async (t) => {
-  const { db, commands, close } = await fixture();
-  t.after(close);
-  const one = await createNote(commands, { title: "One" });
-  const two = await createNote(commands, { title: "Two" });
-  const kept = await createNote(commands, { title: "Kept" });
-  const foreign = await createNote(commands, { projectId: "p2", title: "Elsewhere" });
-
-  const crossing = await noteCommand(commands, "projectNote.delete", { projectId: "p1", noteIds: [one.id, foreign.id] });
-  assert.equal(crossing.ok, false);
-  assert.match(crossing.error ?? "", /not in this project/i);
-  assert.equal((await listProjectNoteViews(db, "p1")).length, 3, "a refused delete removes nothing");
-
-  await db.rows(`insert into planning_conversations (id, project_id, title, kind) values ('pm1','p1','PM','pm')`);
-  await db.rows(`insert into note_refinement_sessions (id, project_id, conversation_id) values ('s1','p1','pm1')`);
-  await db.rows(`insert into note_refinement_items (id, session_id, note_id) values ('i1','s1',$1)`, [kept.id]);
-  const held = await noteCommand(commands, "projectNote.delete", { projectId: "p1", noteIds: [one.id, kept.id] });
-  assert.equal(held.ok, false);
-  assert.match(held.error ?? "", /open refinement session/i);
-
-  const deleted = await noteCommand(commands, "projectNote.delete", { projectId: "p1", noteIds: [one.id, two.id] });
-  assert.equal(deleted.ok, true, deleted.error);
-  assert.deepEqual([...(deleted.result?.deleted as string[])].sort(), [one.id, two.id].sort());
-  assert.deepEqual((await listProjectNoteViews(db, "p1")).map((n) => n.id), [kept.id]);
-  assert.ok(await getProjectNoteView(db, "p2", foreign.id));
-});

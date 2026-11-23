@@ -1608,15 +1608,6 @@ export const CommandPayloads = {
     noteId: Id,
     expectedRevision: z.number().int().positive().optional(),
   }),
-  /**
-   * Delete notes for good. The tickets a note produced stay; only their
-   * origin link goes. A note held by an open refinement session is refused,
-   * so a live session never loses a note under it.
-   */
-  "projectNote.delete": z.object({
-    projectId: Id,
-    noteIds: z.array(Id).min(1).max(100),
-  }),
   "projectNote.restore": z.object({
     projectId: Id,
     noteId: Id,

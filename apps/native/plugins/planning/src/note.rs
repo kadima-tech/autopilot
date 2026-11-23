@@ -1,22 +1,23 @@
 //! The Notes tab, laid out like a notes app. All controls sit at the top:
-//! the actions (refine or delete the ticked notes, new note), search and the
-//! status filter. Below a separator, the list (a checkbox per note for
-//! multi-select) and the clicked note, edited in place. Edits save on their
-//! own shortly after typing stops, guarded by the revision the note was read
-//! at; a new note is created once it has some text.
+//! the actions (refine or archive the ticked notes, new note), search and
+//! the status filter. Below a separator, the list (a checkbox per note for
+//! multi-select) and the clicked note in one field that fills the pane, its
+//! title the heading on the first line. Edits save on their own shortly
+//! after typing stops, guarded by the revision the note was read at; a new
+//! note is created once it has some text.
 
 use super::tabs::note;
 use super::{Busy, Loaded, PlanningScreen};
-use autopilot_kit::cards::hint;
 use autopilot_kit::screen::{self, section_head};
 use autopilot_shared::planning::{
-    note_bulk, note_delete_label, note_listing, note_status_label, NoteFilter, NoteListing,
+    note_bulk, note_editor_text, note_listing, split_note_text, NoteFilter, NoteListing,
     ProjectNote, ProjectNoteBody,
 };
 use autopilot_shared::present::{now_seconds, relative_time};
 use autopilot_ui::choice::ChoiceBuilder;
+use autopilot_ui::text_input::newline_on_enter;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Banner, Button, Checkbox, Count, Segmented, Tag};
+use autopilot_ui::{Banner, Button, Checkbox, Segmented, Tag};
 use gpui::prelude::*;
 use gpui::{div, px, AnyElement, ClickEvent, Context, Focusable, FontWeight, SharedString, Window};
 use std::time::Duration;
@@ -38,7 +39,6 @@ impl PlanningScreen {
         // An edit still waiting for its pause is saved before the pane moves on.
         self.save_note(cx);
         self.note_draft = false;
-        self.notes_confirm = None;
         self.note_open = Loaded {
             key: id.clone(),
             loading: true,
@@ -61,12 +61,9 @@ impl PlanningScreen {
         self.note_sent = Default::default();
         self.note_draft = true;
         self.note_error = None;
-        self.notes_confirm = None;
-        self.note_title
+        self.note_editor
             .update(cx, |input, cx| input.set_text("", cx));
-        self.note_body
-            .update(cx, |input, cx| input.set_text("", cx));
-        window.focus(&self.note_title.focus_handle(cx));
+        window.focus(&self.note_editor.focus_handle(cx));
         cx.notify();
     }
 
@@ -83,10 +80,9 @@ impl PlanningScreen {
         match result {
             Ok(opened) if opened.id == self.note_open.key => {
                 self.note_sent = (opened.title.clone(), opened.body.clone());
-                self.note_title
-                    .update(cx, |input, cx| input.set_text(opened.title.clone(), cx));
-                self.note_body
-                    .update(cx, |input, cx| input.set_text(opened.body.clone(), cx));
+                let text = note_editor_text(&opened.title, &opened.body);
+                self.note_editor
+                    .update(cx, |input, cx| input.set_text(text, cx));
                 self.note_open.value = Some(opened);
                 self.note_open.error = None;
             }
@@ -102,12 +98,9 @@ impl PlanningScreen {
         self.load_notes(cx);
     }
 
-    /// The editor's title and body as typed.
+    /// The editor's title (its first line) and body as typed.
     fn note_fields(&self, cx: &Context<Self>) -> (String, String) {
-        (
-            self.note_title.read(cx).text().to_owned(),
-            self.note_body.read(cx).text().to_owned(),
-        )
+        split_note_text(self.note_editor.read(cx).text())
     }
 
     /// A field changed: save once typing pauses. Opening a note fills the
@@ -200,32 +193,25 @@ impl PlanningScreen {
         } else {
             self.notes_selected.remove(&id);
         }
-        self.notes_confirm = None;
         cx.notify();
     }
 
-    /// The two-step delete: the first click asks, the second deletes `ids`.
-    fn delete_notes(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+    /// Archive `ids`. Archiving is undone by restoring, so it asks nothing.
+    fn archive_notes(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
             return;
         };
-        if ids.is_empty() || self.notes_deleting {
+        if ids.is_empty() || self.notes_archiving {
             return;
         }
-        if self.notes_confirm.as_ref() != Some(&ids) {
-            self.notes_confirm = Some(ids);
-            cx.notify();
-            return;
-        }
-        self.notes_confirm = None;
-        self.notes_deleting = true;
+        self.notes_archiving = true;
         self.write_error = None;
         screen::fetch(
             &self.client,
             cx,
-            move |client| client.delete_project_notes(&project, &ids).map(|_| ids),
+            move |client| client.archive_project_notes(&project, &ids).map(|_| ids),
             |this, result, cx| {
-                this.notes_deleting = false;
+                this.notes_archiving = false;
                 match result {
                     Ok(ids) => {
                         for id in &ids {
@@ -234,44 +220,26 @@ impl PlanningScreen {
                         if ids.contains(&this.note_open.key) {
                             this.close_note(cx);
                         }
-                        this.reload_notes(cx);
                     }
                     Err(error) => this.write_error = Some(format!("Notes: {}", error.message())),
                 }
+                // Part of a batch may have been archived before a refusal.
+                this.reload_notes(cx);
                 cx.notify();
             },
         );
         cx.notify();
     }
 
-    fn delete_button(&self, id: &str, ids: Vec<String>, cx: &mut Context<Self>) -> Button {
-        let confirming = self.notes_confirm.as_ref() == Some(&ids);
-        Button::new(
-            SharedString::from(id.to_owned()),
-            note_delete_label(ids.len(), confirming),
-        )
-        .danger()
-        .pending(self.notes_deleting)
-        .on_click(
-            cx.listener(move |this, _: &ClickEvent, _, cx| this.delete_notes(ids.clone(), cx)),
-        )
-    }
-
     pub(super) fn render_notes(&self, cx: &mut Context<Self>) -> AnyElement {
         let refining = self.busy == Some(Busy::Refinement);
         let notes: &[ProjectNote] = self.notes.value.as_deref().unwrap_or(&[]);
         let bulk = note_bulk(notes, &self.notes_selected);
-        let selected = bulk.delete.len();
         let head = div()
             .flex()
             .items_center()
             .gap(px(8.))
             .child(section_head("Notes", None))
-            .child(Tag::new("Rough notes"))
-            .when_some(self.notes.value.as_ref(), |el, notes| {
-                el.child(Count::new(notes.iter().filter(|n| n.is_open()).count()))
-            })
-            .child(hint("Capture an idea before it becomes a ticket."))
             .child(div().flex_1())
             .when_some(bulk.refine_label.clone(), |el, label| {
                 let ids = bulk.refine.clone();
@@ -283,17 +251,25 @@ impl PlanningScreen {
                         })),
                 )
             })
-            .when(selected > 0, |el| {
-                el.child(self.delete_button("notes-delete-selected", bulk.delete.clone(), cx))
-                    .child(
-                        Button::new("notes-clear-selection", "Clear selection").on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.notes_selected.clear();
-                                this.notes_confirm = None;
-                                cx.notify();
-                            }),
-                        ),
-                    )
+            .when_some(bulk.archive_label.clone(), |el, label| {
+                let ids = bulk.archive.clone();
+                el.child(
+                    Button::new("notes-archive-selected", label)
+                        .pending(self.notes_archiving)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.archive_notes(ids.clone(), cx)
+                        })),
+                )
+            })
+            .when(bulk.selected > 0, |el| {
+                el.child(
+                    Button::new("notes-clear-selection", "Clear selection").on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.notes_selected.clear();
+                            cx.notify();
+                        }),
+                    ),
+                )
             })
             .child(Button::new("notes-new", "New note").primary().on_click(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.new_note(window, cx)),
@@ -461,8 +437,8 @@ impl PlanningScreen {
     }
 
     /// The right-hand pane: the open note, the draft, or a prompt to pick one.
-    /// It has no buttons: edits save themselves, and refine and delete act
-    /// on the ticked notes from the controls above.
+    /// It holds only the note: edits save themselves, and refine and archive
+    /// act on the ticked notes from the controls above.
     fn render_note_pane(&self) -> AnyElement {
         let base = theme().base;
         let pane = div()
@@ -489,34 +465,15 @@ impl PlanningScreen {
                 }))
                 .into_any_element();
         }
-        let now = now_seconds();
-        let saving = if self.note_busy {
-            "Saving…".to_owned()
-        } else {
-            match opened.and_then(|opened| self.note_listed(&opened.id)) {
-                Some(listed) => format!("Saved {}", relative_time(&listed.updated_at, now)),
-                None if opened.is_none() => {
-                    "New note: it is saved once it has some text. An empty title is made from the first line.".to_owned()
-                }
-                None => String::new(),
-            }
-        };
-        pane.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .when_some(opened, |el, opened| {
-                    el.child(Tag::new(note_status_label(&opened.status).to_owned()))
-                })
-                .child(hint(saving)),
-        )
-        .when_some(
+        pane.when_some(
             self.note_error.as_ref().or(self.note_open.error.as_ref()),
             |el, error| el.child(Banner::error(format!("Note: {error}"))),
         )
-        .child(div().flex().child(self.note_title.clone()))
-        .child(div().flex().child(self.note_body.clone()))
+        .child(
+            newline_on_enter(&self.note_editor)
+                .flex_1()
+                .text_size(px(14.)),
+        )
         .into_any_element()
     }
 

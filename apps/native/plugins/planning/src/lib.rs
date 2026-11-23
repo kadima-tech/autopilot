@@ -113,9 +113,7 @@ pub struct PlanningScreen {
     notes_filter: NoteFilter,
     /// The notes ticked for a bulk refine or delete.
     notes_selected: BTreeSet<String>,
-    /// The ids a delete button is waiting to have confirmed.
-    notes_confirm: Option<Vec<String>>,
-    notes_deleting: bool,
+    notes_archiving: bool,
     /// The editor pane holds a new, not yet created note.
     note_draft: bool,
     /// The title and body last saved (or read), so an edit is told from a fill.
@@ -124,8 +122,8 @@ pub struct PlanningScreen {
     note_edits: u64,
     /// The note opened in full, keyed by its id, and its editable fields.
     note_open: Loaded<ProjectNoteBody>,
-    note_title: Entity<TextInput>,
-    note_body: Entity<TextInput>,
+    /// The open note in one field: the title on its first line, as a heading.
+    note_editor: Entity<TextInput>,
     note_busy: bool,
     note_error: Option<String>,
     memory: Loaded<MemorySearchResponse>,
@@ -186,12 +184,15 @@ impl PlanningScreen {
             })
             .detach();
         }
-        let note_title = cx.new(|cx| TextInput::new("Title", cx));
-        let note_body = cx.new(|cx| TextInput::new("Write the note…", cx).multiline(30));
-        for input in [&note_title, &note_body] {
-            cx.observe(input, |this, _, cx| this.note_edited(cx))
-                .detach();
-        }
+        let note_editor = cx.new(|cx| {
+            TextInput::new("Title", cx)
+                .multiline(10_000)
+                .min_rows(30)
+                .heading_first_line()
+                .bare()
+        });
+        cx.observe(&note_editor, |this, _, cx| this.note_edited(cx))
+            .detach();
         let memory_query = cx.new(|cx| TextInput::new("Search project memory…", cx));
         let notes_query = cx.new(|cx| TextInput::new("Search notes…", cx));
         cx.observe(&notes_query, |_, _, cx| cx.notify()).detach();
@@ -241,14 +242,12 @@ impl PlanningScreen {
             notes_query,
             notes_filter: NoteFilter::default(),
             notes_selected: BTreeSet::new(),
-            notes_confirm: None,
-            notes_deleting: false,
+            notes_archiving: false,
             note_draft: false,
             note_sent: Default::default(),
             note_edits: 0,
             note_open: Loaded::default(),
-            note_title,
-            note_body,
+            note_editor,
             note_busy: false,
             note_error: None,
             memory: Loaded::default(),
@@ -339,7 +338,6 @@ impl PlanningScreen {
             self.note_open = Loaded::default();
             self.note_draft = false;
             self.notes_selected.clear();
-            self.notes_confirm = None;
             self.memory = Loaded::default();
             self.memory_detail = Loaded::default();
             self.memory_contexts.clear();

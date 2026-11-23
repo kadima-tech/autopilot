@@ -603,50 +603,68 @@ impl NoteFilter {
 
 /// What the Notes tab's bulk buttons act on. With nothing selected, Refine
 /// takes every note that can still be refined; with a selection, Refine and
-/// Delete take the selected notes.
+/// Archive take the selected notes that can still be refined or archived
+/// (raw or shaping: an archived, ticketed or dismissed note is past both).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteBulk {
     pub refine: Vec<String>,
     /// `None` when there is nothing worth a bulk Refine button.
     pub refine_label: Option<String>,
-    pub delete: Vec<String>,
+    pub archive: Vec<String>,
+    /// `None` when nothing selected can be archived.
+    pub archive_label: Option<String>,
+    /// How many listed notes are ticked.
+    pub selected: usize,
 }
 
 pub fn note_bulk(notes: &[ProjectNote], selected: &BTreeSet<String>) -> NoteBulk {
-    if selected.is_empty() {
-        let refine: Vec<String> = notes
+    let ids = |notes: &[&ProjectNote]| -> Vec<String> {
+        notes
             .iter()
             .filter(|n| n.is_refinable())
             .map(|n| n.id.clone())
-            .collect();
+            .collect()
+    };
+    if selected.is_empty() {
+        let refine = ids(&notes.iter().collect::<Vec<_>>());
         let refine_label = (refine.len() > 1).then(|| format!("Refine all {}", refine.len()));
         return NoteBulk {
             refine,
             refine_label,
-            delete: Vec::new(),
+            archive: Vec::new(),
+            archive_label: None,
+            selected: 0,
         };
     }
     let chosen: Vec<&ProjectNote> = notes.iter().filter(|n| selected.contains(&n.id)).collect();
-    let refine: Vec<String> = chosen
-        .iter()
-        .filter(|n| n.is_refinable())
-        .map(|n| n.id.clone())
-        .collect();
+    let refine = ids(&chosen);
     let refine_label = (!refine.is_empty()).then(|| format!("Refine {} selected", refine.len()));
+    let archive = refine.clone();
+    let archive_label = (!archive.is_empty()).then(|| format!("Archive {} selected", archive.len()));
     NoteBulk {
         refine,
         refine_label,
-        delete: chosen.iter().map(|n| n.id.clone()).collect(),
+        archive,
+        archive_label,
+        selected: chosen.len(),
     }
 }
 
-/// The delete button: a first click asks, the second deletes.
-pub fn note_delete_label(count: usize, confirming: bool) -> String {
-    match (count, confirming) {
-        (1, false) => "Delete".to_owned(),
-        (1, true) => "Delete for good?".to_owned(),
-        (n, false) => format!("Delete {n} selected"),
-        (n, true) => format!("Delete {n} for good?"),
+/// The editor's one field: the title is its first line, the body the rest.
+pub fn note_editor_text(title: &str, body: &str) -> String {
+    if body.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title}\n{body}")
+    }
+}
+
+/// [`note_editor_text`] read back: the first line is the title (an empty one
+/// is generated from the body when saved), everything after it the body.
+pub fn split_note_text(text: &str) -> (String, String) {
+    match text.split_once('\n') {
+        Some((title, body)) => (title.to_owned(), body.to_owned()),
+        None => (text.to_owned(), String::new()),
     }
 }
 
@@ -1303,14 +1321,18 @@ impl ApiClient {
             .unwrap_or_default())
     }
 
-    /// Delete notes for good (`projectNote.delete`), all or none.
-    pub fn delete_project_notes(&self, project_id: &str, note_ids: &[String]) -> ApiResult<()> {
-        self.note_command(
-            "projectNote.delete",
-            json!({ "projectId": project_id, "noteIds": note_ids }),
-            "the notes could not be deleted",
-        )
-        .map(|_| ())
+    /// Archive notes (`projectNote.archive`, one per note), stopping at the
+    /// first refusal. An archived note stays listed under Archived and can
+    /// be restored.
+    pub fn archive_project_notes(&self, project_id: &str, note_ids: &[String]) -> ApiResult<()> {
+        for note_id in note_ids {
+            self.note_command(
+                "projectNote.archive",
+                json!({ "projectId": project_id, "noteId": note_id }),
+                "the note could not be archived",
+            )?;
+        }
+        Ok(())
     }
 
     /// A note command whose refusal is shown as the server worded it.
@@ -1916,17 +1938,28 @@ mod tests {
         let none = note_bulk(&notes, &BTreeSet::new());
         assert_eq!(none.refine, ["n1", "n2"]);
         assert_eq!(none.refine_label.as_deref(), Some("Refine all 2"));
-        assert!(none.delete.is_empty());
-        let picked: BTreeSet<String> = ["n2", "n3", "gone"].map(String::from).into();
+        assert!(none.archive.is_empty() && none.archive_label.is_none());
+        let picked: BTreeSet<String> = ["n1", "n2", "n3", "gone"].map(String::from).into();
         let some = note_bulk(&notes, &picked);
-        assert_eq!(some.refine, ["n2"]);
-        assert_eq!(some.refine_label.as_deref(), Some("Refine 1 selected"));
-        assert_eq!(some.delete, ["n2", "n3"], "a selected id that is gone is ignored");
+        assert_eq!(some.refine, ["n1", "n2"]);
+        assert_eq!(some.refine_label.as_deref(), Some("Refine 2 selected"));
+        assert_eq!(some.archive, ["n1", "n2"], "an archived note is not archived again");
+        assert_eq!(some.archive_label.as_deref(), Some("Archive 2 selected"));
+        assert_eq!(some.selected, 3, "a selected id that is gone is not counted");
         let archived_only: BTreeSet<String> = ["n3".to_owned()].into();
-        assert_eq!(note_bulk(&notes, &archived_only).refine_label, None);
-        assert_eq!(note_delete_label(1, false), "Delete");
-        assert_eq!(note_delete_label(3, false), "Delete 3 selected");
-        assert_eq!(note_delete_label(3, true), "Delete 3 for good?");
+        let past = note_bulk(&notes, &archived_only);
+        assert_eq!((past.refine_label, past.archive_label), (None, None));
+        assert_eq!(past.selected, 1);
+    }
+
+    #[test]
+    fn the_editor_holds_the_title_as_its_first_line() {
+        assert_eq!(note_editor_text("Title", ""), "Title");
+        assert_eq!(note_editor_text("Title", "Body\nmore"), "Title\nBody\nmore");
+        for (title, body) in [("Title", ""), ("Title", "Body\nmore"), ("", "Body")] {
+            assert_eq!(split_note_text(&note_editor_text(title, body)), (title.into(), body.into()));
+        }
+        assert_eq!(split_note_text("Only a title"), ("Only a title".into(), String::new()));
     }
 
     #[test]

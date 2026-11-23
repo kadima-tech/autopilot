@@ -165,7 +165,6 @@ import { decideDiscovery, discoveryFromRow, discoveryStartBlock, recordDiscovery
 import { trackerDriver, trackerForTask, type TrackerWorkLink } from "./trackers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
 import { getProjectNoteView, projectNoteTitle } from "./project-notes";
-import { openRefinementsForNotes } from "./note-refinement";
 import { transferProjectNote } from "./note-transfer";
 import type { NoteCaptureService } from "./note-capture";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
@@ -724,11 +723,6 @@ export class CommandService {
         }
         case "projectNote.restore": {
           const result = await this.updateProjectNote(input.payload, "restore");
-          if (result.ok) this.notesChanged(String(input.payload.projectId));
-          return result;
-        }
-        case "projectNote.delete": {
-          const result = await this.deleteProjectNotes(input.payload);
           if (result.ok) this.notesChanged(String(input.payload.projectId));
           return result;
         }
@@ -4409,36 +4403,6 @@ export class CommandService {
   }
 
   /** Note rows are control-plane state; other windows re-read the collection. */
-  /**
-   * Delete notes of one project, all or none. Every id must be a note of this
-   * project, and no note may be held by an open refinement session. Tickets a
-   * note produced stay on the board; the link rows go with the note.
-   */
-  private async deleteProjectNotes(payload: CommandPayload<"projectNote.delete">): Promise<CommandResult> {
-    const projectId = String(payload.projectId);
-    const noteIds = [...new Set((payload.noteIds as unknown[]).map(String))];
-    const found = await this.db.rows<Row>(
-      `select id from project_notes where project_id = $1 and id = any($2::text[])`,
-      [projectId, noteIds],
-    );
-    if (found.length !== noteIds.length) {
-      return { ok: false, error: "Some of those notes are not in this project. Nothing was deleted." };
-    }
-    const refining = await openRefinementsForNotes(this.db, projectId, noteIds);
-    if (refining.length > 0) {
-      const held = noteIds.filter((id) => refining.some((session) => session.noteIds.includes(id)));
-      return {
-        ok: false,
-        error: `${held.length === 1 ? "A note is" : `${held.length} notes are`} in an open refinement session. Finish or close that session before deleting. Nothing was deleted.`,
-      };
-    }
-    const deleted = await this.db.rows<Row>(
-      `delete from project_notes where project_id = $1 and id = any($2::text[]) returning id`,
-      [projectId, noteIds],
-    );
-    return { ok: true, result: { projectId, deleted: deleted.map((row) => String(row.id)) } };
-  }
-
   private notesChanged(projectId: string) {
     this.store.bus.emit("message", { kind: "notes", projectId });
   }
