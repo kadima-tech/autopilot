@@ -1101,6 +1101,8 @@ pub const PLANNING_TRANSCRIPT_TYPES: &[&str] = &[
     "memory.corrected",
     "breakout.opened",
     "breakout.returned",
+    "approval.requested",
+    "approval.resolved",
     PM_REPORT_EVENT,
 ];
 

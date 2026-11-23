@@ -42,12 +42,13 @@ import {
   recordDraftRevision,
   scopeNotesForRefinement,
 } from "./note-refinement";
-import { listHarnessViews, loadProjectView, listWorkstreamViews } from "./views";
+import { listHarnessViews, loadProjectView, listWorkstreamViews, loadWorkstreamView } from "./views";
 import { createPmNotes } from "./pm-notes";
 import { createConfigurationRequest } from "./configuration";
 import type { MemoryService } from "./memory";
 import { MemoryToolSchema, type MemorySelection } from "@autopilot/contracts";
-import { ACTIVE_WORKSTREAM_STATUSES, TURN_BRIEF_HINT, WORKSTREAM_REPLY_EXCERPT, countBy, turnBrief } from "./planning-brief";
+import { ACTIVE_WORKSTREAM_STATUSES, TURN_BRIEF_HINT, countBy, turnBrief } from "./planning-brief";
+import { WORKSTREAM_CONVERSATION_LIMIT, WORKSTREAM_CONVERSATION_TYPES, WORKSTREAM_NOT_IN_PROJECT, clipMessage, latestWorkstreamReplies, pmWorkstream, workstreamMessages } from "./planning-workstreams";
 import { RESUMED_TURN_HINT, planSession, reportedSession, sessionState, startedSession, unseenEvents, type SessionPlan } from "./planning-session";
 import { checkToolAccess, grantsForSurface, leaseHasPinnedTools, pinLeaseTools, resolveLeaseToolGrants } from "./tools";
 import { attachmentPayloadsForTurn, attachmentRefs, insertAttachments, prepareAttachments } from "./attachments";
@@ -79,7 +80,7 @@ function sameNotes(a: string[], b: string[]): boolean {
   return true;
 }
 function contextReadError(err: unknown): Error {
-  if (err instanceof Error && (err.message === "Project not found" || err.message === TASK_NOT_IN_PROJECT)) return err;
+  if (err instanceof Error && (err.message === "Project not found" || err.message === TASK_NOT_IN_PROJECT || err.message === WORKSTREAM_NOT_IN_PROJECT)) return err;
   return new Error(CONTEXT_READ_FAILED);
 }
 /**
@@ -111,6 +112,8 @@ export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action",
  */
 const planningContextRequest = z.object({
   taskId: z.string().trim().min(1).max(120).optional(),
+  /** One workstream with its conversation: the messages sent to its worker and each run's final reply. */
+  workstreamId: z.string().trim().min(1).max(120).optional(),
   /** The brief and recent conversation a fresh turn starts from, for a turn whose session could not be resumed. */
   turn: z.literal("full").optional(),
 }).strict();
@@ -270,7 +273,7 @@ function objectiveMessages(transcript: Row[]) {
     const delivery = e.type === "user.message" ? chatDelivery(payload) : null;
     return {
       type: e.type,
-      text: String(payload.text ?? JSON.stringify(payload)).slice(0, i === transcript.length - 1 ? 30000 : 4000),
+      text: clipMessage(String(payload.text ?? JSON.stringify(payload)), i === transcript.length - 1),
       ...(delivery ? { delivery: delivery.mode, sentAt: delivery.sentAt, deliveryNote: deliveryNote(delivery) } : {}),
     };
   });
@@ -794,7 +797,7 @@ export class PlanningService {
    */
   private async transcript(ref: ChatRef, options: { before?: number; limit: number; types?: string[] }) {
     return this.db.rows<Row>(
-      `select e.seq,e.turn_id,e.type,e.payload,e.created_at from events e
+      `select e.seq,e.turn_id,e.type,e.payload,e.actor_id,e.created_at from events e
         where e.chat_surface=$1 and e.chat_id=$2 and ($3::bigint is null or e.seq<$3)
           and e.type <> all($4::text[])
           and ($6::text[] is null or e.type = any($6::text[]))
@@ -1035,7 +1038,9 @@ export class PlanningService {
     const recentPlanning = await this.db.rows<Row>(`select e.type,e.payload from events e join planning_conversations c on c.id=e.chat_id where e.chat_surface in ('planning','breakout') and c.project_id=$1 and e.type in ('user.message','action.result',$2) order by e.seq desc limit 30`,[projectId,PM_REPORT_EVENT]);
     const pendingActions = await this.db.rows<Row>(`select a.id,a.action,a.reason,a.created_at from planning_actions a join planning_conversations c on c.id=a.conversation_id where c.project_id=$1 and a.status='pending' order by a.created_at desc limit 20`,[projectId]);
     const memoryCandidates = this.memory ? await this.memory.listCandidates(projectId, "pending", 10) : [];
-    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:(event.type===PM_REPORT_EVENT&&typeof event.payload?.text==="string"?event.payload.text:JSON.stringify(event.payload)).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,counts:{tasks:countBy(tasks,"status"),workstreams:countBy(workstreams,"status"),notes:countBy(notes,"status")},tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,discovery:task.discovery,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:workstreams.slice(0,50).map(w=>({id:w.id,projectTaskId:w.projectTaskId,title:w.title,status:w.status,attentions:w.attentions,latestRun:w.latestRun?{status:w.latestRun.status,adapter:w.latestRun.adapter,model:w.latestRun.model,summary:w.latestRun.summary?.slice(0,WORKSTREAM_REPLY_EXCERPT)??null,error:w.latestRun.error?.slice(0,1000)??null}:null})),archivedWorkstreams:archivedWorkstreams.map(w=>({id:w.id,projectTaskId:w.project_task_id??null,title:w.title})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
+    const listed = workstreams.slice(0,50);
+    const replies = await latestWorkstreamReplies(this.db,listed.map(w=>w.id));
+    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:(event.type===PM_REPORT_EVENT&&typeof event.payload?.text==="string"?event.payload.text:JSON.stringify(event.payload)).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,counts:{tasks:countBy(tasks,"status"),workstreams:countBy(workstreams,"status"),notes:countBy(notes,"status")},tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,discovery:task.discovery,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:listed.map(w=>pmWorkstream(w,replies.get(w.id))),archivedWorkstreams:archivedWorkstreams.map(w=>({id:w.id,projectTaskId:w.project_task_id??null,title:w.title})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
   }
   /**
    * A PM/breakout turn's bounded memory selection. The query is the latest
@@ -1318,6 +1323,25 @@ export class PlanningService {
       ? `This project has ${choice.repos.length} repositories. Set repoId to the one this work belongs in: ${choices}.`
       : `Repository does not belong to this project. Choose one of: ${choices}.`);
   }
+  /**
+   * One workstream of the project as the PM reads it: its state, the worker's
+   * latest reply and the conversation, so the PM can read what a worker
+   * answered and follow up with message_workstream. Archived ones are included
+   * so the PM can read an archived worker before deciding to restore it.
+   */
+  private async workstreamConversation(id:string,projectId:string) {
+    const row=await this.db.one<Row>(`select id,archived from workstreams where id=$1 and project_id=$2`,[id,projectId]);
+    if(!row) throw new Error(WORKSTREAM_NOT_IN_PROJECT);
+    const workstreamId=String(row.id);
+    const view=await loadWorkstreamView(this.db,workstreamId);
+    const events=(await this.transcript({surface:"workstream",id:workstreamId},{limit:WORKSTREAM_CONVERSATION_LIMIT,types:WORKSTREAM_CONVERSATION_TYPES})).reverse();
+    const replies=await latestWorkstreamReplies(this.db,[workstreamId]);
+    return {
+      workstream:{...pmWorkstream(view??{id:workstreamId},replies.get(workstreamId)),archived:Boolean(row.archived)},
+      hasEarlier:events.length===WORKSTREAM_CONVERSATION_LIMIT,
+      conversation:workstreamMessages(events),
+    };
+  }
   private async taskInProject(id:string,projectId:string) {
     const task=await findProjectTaskRow(this.db,projectId,id);
     if(!task)throw new Error(TASK_NOT_IN_PROJECT);
@@ -1364,6 +1388,7 @@ export class PlanningService {
       const query=parsed.data;
       try {
         if(query.taskId) { const found=await this.taskInProject(query.taskId,t.project_id); return {ok:true,result:{task:await getProjectTaskView(this.db,String(found.id))}}; }
+        if(query.workstreamId) return {ok:true,result:await this.workstreamConversation(query.workstreamId,String(t.project_id))};
         // The turn's own recorded selection, so re-reading context never widens
         // what memory the turn started with.
         const memorySelection=(await this.memory?.injection("pm_turn",String(t.id)))??undefined;

@@ -8,7 +8,7 @@
  * fine. The brief instead selects by relevance, not by age:
  *
  * - what needs a decision now: pending proposals, workstreams that are blocked,
- *   failed or asking something (with their latest run reply), memory candidates;
+ *   failed or asking something (with the worker's latest reply), memory candidates;
  * - what is moving: open tickets and active workstreams, as a compact index;
  * - the inbox: notes still waiting to be shaped;
  * - what the PM can use: ready harnesses with their default model and only the
@@ -40,7 +40,7 @@ const USAGE_WARNING_PERCENT = 80;
 const RECENT_REPORTS = 5;
 
 export const TURN_BRIEF_HINT =
-  "This is the turn brief: what needs a decision, what is open or moving, the note inbox and the usable harnesses. Settled history (closed tickets, finished workstreams, processed notes) is only counted. Read the complete live project with `autopilot planning context`, or one ticket with `autopilot planning context --input '{\"taskId\":\"…\"}'`, when you need something the brief leaves out.";
+  "This is the turn brief: what needs a decision, what is open or moving, the note inbox and the usable harnesses. Settled history (closed tickets, finished workstreams, processed notes) is only counted. Read the complete live project with `autopilot planning context`, one ticket with `autopilot planning context --input '{\"taskId\":\"…\"}'`, or one workstream's conversation and its worker's full reply with `autopilot planning context --input '{\"workstreamId\":\"…\"}'`, when you need something the brief leaves out.";
 
 const list = (value: unknown): Row[] => (Array.isArray(value) ? value : []);
 
@@ -73,7 +73,7 @@ function decisionWorkstream(workstream: Row): Row {
     title: workstream.title,
     status: workstream.status,
     attentions: list(workstream.attentions).map((attention) => compact({ kind: attention.kind, severity: attention.severity, title: attention.title, detail: attention.detail })),
-    latestRun: compact({ status: run.status, summary: run.summary, error: run.error }),
+    latestRun: compact({ status: run.status, summary: run.summary, reply: run.reply, error: run.error }),
   });
 }
 

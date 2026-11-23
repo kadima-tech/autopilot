@@ -25,7 +25,7 @@ function context() {
       { id: "n2", title: "Shipped", status: "promoted", excerpt: "Became t3", producedTickets: ["t3"] },
     ],
     workstreams: [
-      { id: "w1", projectTaskId: "t1", title: "Importer", status: "needs_action", attentions: [{ kind: "clarification", severity: "normal", title: "Question", detail: "Legacy ids?", dedupeKey: "x" }], latestRun: { status: "completed", summary: reply, error: null } },
+      { id: "w1", projectTaskId: "t1", title: "Importer", status: "needs_action", attentions: [{ kind: "clarification", severity: "normal", title: "Question", detail: "Legacy ids?", dedupeKey: "x" }], latestRun: { status: "completed", summary: reply, reply: `${reply} And the full answer.`, error: null } },
       { id: "w2", projectTaskId: "t2", title: "Exporter", status: "running", attentions: [], latestRun: { status: "running", summary: "Working through the exporter in detail", error: null } },
       { id: "w3", projectTaskId: "t3", title: "Old login", status: "done", attentions: [], latestRun: { status: "completed", summary: "Long finished history", error: null } },
     ],
@@ -55,6 +55,7 @@ test("the brief puts what needs a decision first and keeps the reply a PM must a
   const brief = turnBrief(context());
   assert.deepEqual(brief.needsDecision.workstreams.map((w: any) => w.id), ["w1"]);
   assert.equal(brief.needsDecision.workstreams[0].latestRun.summary, reply, "the worker's question is kept whole");
+  assert.equal(brief.needsDecision.workstreams[0].latestRun.reply, `${reply} And the full answer.`, "the worker's reply, not only the run summary, reaches the PM");
   assert.deepEqual(brief.needsDecision.workstreams[0].attentions, [{ kind: "clarification", severity: "normal", title: "Question", detail: "Legacy ids?" }]);
   assert.deepEqual(brief.needsDecision.proposals, [{ id: "a1", kind: "create_task", title: "Add CSV", reason: "From note n1", createdAt: "now" }], "a proposal is identified, its objective lives in the context tool");
   assert.deepEqual(brief.needsDecision.memoryCandidates, [{ id: "c1", statement: "Prefer CSV" }]);
