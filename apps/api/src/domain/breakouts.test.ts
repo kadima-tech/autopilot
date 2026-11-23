@@ -4,7 +4,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { SCHEMA, MIGRATIONS } from "../db/schema";
 import type { Db } from "../db";
 import { seedAccounts } from "../db/testing";
-import { PlanningService } from "./planning";
+import { PlanningService, conversationToolRole } from "./planning";
 import { EventStore } from "./store";
 import { CommandService } from "./commands";
 
@@ -248,6 +248,11 @@ test("the canvas agent has its own conversation and surface, and each turn resum
   assert.equal(first.resumeSessionId, null);
   assert.match(first.task.objective, /Show me the settings screen/);
   assert.match(first.workspace.path, /canvas/);
+  // Its plugin tools (the canvas plugin's capture and apply) are granted to the
+  // canvas role only; a call checked as "pm" is refused as revoked.
+  const caller = await f.service.turnToolCaller(first.tools.token);
+  assert.equal(caller?.role, "canvas", "the canvas agent's tool calls are checked under the canvas role");
+  assert.equal(caller?.leaseId, first.runId);
   const fence = { runId: first.runId, leaseId: first.leaseId, epoch: first.epoch };
   await f.service.handle("rt", { type: "planning.event", ...fence, event: { type: "session.started", payload: { sessionId: "sess-1", resumable: true } } });
   await f.service.handle("rt", { type: "planning.complete", ...fence, status: "completed", summary: "Rendered it." });
@@ -260,4 +265,12 @@ test("the canvas agent has its own conversation and surface, and each turn resum
   assert.doesNotMatch(second.task.objective, /settings screen/, "a resumed session already holds the earlier turns");
   const detail = await f.service.detail(canvas.id);
   assert.equal(detail.conversation.kind, "canvas");
+});
+
+test("each conversation kind's tool calls are checked under its own role", () => {
+  assert.equal(conversationToolRole("canvas"), "canvas");
+  assert.equal(conversationToolRole("breakout"), "breakout");
+  assert.equal(conversationToolRole("pm"), "pm");
+  assert.equal(conversationToolRole("mcp"), "pm", "MCP conversations are the planning surface");
+  assert.equal(conversationToolRole(undefined), "pm");
 });
