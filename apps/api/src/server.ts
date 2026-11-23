@@ -224,7 +224,7 @@ async function main() {
   // the same project/ticket, note and delegation paths exposed to the PM.
   registerMcpRoutes(app, db, new McpService(db, store, planning));
   registerToolRoutes(app, db);
-  const plugins = new PluginRuntime(db, { dataDir: DATA_DIR, store, app, onReload: () => hub.pushWorkerPlugins() });
+  const plugins = new PluginRuntime(db, { dataDir: DATA_DIR, store, runtimes: hub, app, onReload: () => hub.pushWorkerPlugins() });
   hub.setWorkerPlugins(() => plugins.workerPackages());
   commands.attachPlugins(plugins);
   registerPluginRoutes(app, { db, runtime: plugins, commands, planning });

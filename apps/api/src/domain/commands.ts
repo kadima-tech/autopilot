@@ -317,6 +317,7 @@ interface RuntimeSink {
     action: "test" | "run" | "fake" | "real" | "capture";
     command: string;
     workspace?: string;
+    workspaceOnRuntime?: boolean;
     route?: string;
     /** Override the runtime's command timeout, for a bounded run step. */
     timeoutMs?: number;
@@ -471,6 +472,7 @@ export class CommandService {
       runtimeUrl: process.env.AUTOPILOT_WORKBENCH_URL?.trim() || null,
       runtimeCommit,
       capture: createConfiguredScreenCapture(),
+      runtimes: this.hub,
     });
     return { ...this.designExecution, grounding };
   }

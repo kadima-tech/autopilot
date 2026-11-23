@@ -616,3 +616,28 @@ test("a Verify step for a computer that never ran the work carries a checkout le
   assert.match(await gitFails(dir, "fetch", "-q", "origin", "+refs/heads/ws/one:refs/remotes/origin/ws/one"), /401|lease token|Authentication|could not read Username/i);
 });
 
+test("a git runtime is sent a workspace only when it is a checkout recorded on its own computer", async (t) => {
+  const f = await fixture(t);
+  const worker = await f.connect("rt_git", { workspaces: ["git"], installId: null });
+  await until(async () => (await f.hub.verifyRuntimes()).some((runtime) => runtime.runtimeId === "rt_git"));
+  const exec = async (workspaceOnRuntime: boolean) => {
+    const before = worker.received.length;
+    const pending = f.hub.execInWorkspace({
+      runtimeId: "rt_git",
+      workstreamId: "proj_1",
+      action: "capture",
+      command: "shot {out}",
+      workspace: "/Users/me/autopilot",
+      ...(workspaceOnRuntime ? { workspaceOnRuntime } : {}),
+    });
+    await until(() => worker.received.slice(before).some((msg) => msg.type === "workspace.exec"));
+    const sent = worker.received.slice(before).find((msg) => msg.type === "workspace.exec") as Extract<ControlToWorker, { type: "workspace.exec" }>;
+    worker.send({ type: "workspace.exec.result", requestId: sent.requestId, ok: true, detail: "Finished successfully." });
+    await pending;
+    return sent.workspace;
+  };
+  // The control plane's own path means nothing on a computer that keeps its own checkouts.
+  assert.equal(await exec(false), undefined);
+  assert.equal(await exec(true), "/Users/me/autopilot");
+});
+
