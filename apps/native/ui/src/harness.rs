@@ -134,6 +134,32 @@ fn type_keys(input: TestInput, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Draw the window's frames one after another while `more` says so, with
+/// no display link (which macOS does not run for a window it is not
+/// showing): a scripted run sees every frame drawn, screen on or not.
+pub fn drive_frames(window: &mut Window, cx: &mut App, more: impl Fn() -> bool + 'static) {
+    let Ok(view) = content_view(window) else {
+        return;
+    };
+    window
+        .spawn(cx, async move |cx| {
+            while more() {
+                if cx.update(|window, _| window.refresh()).is_err() {
+                    break;
+                }
+                // Before the window has a layer there is nothing to draw yet.
+                #[cfg(target_os = "macos")]
+                let _ = layer::draw_frame(view);
+                #[cfg(not(target_os = "macos"))]
+                let _ = view;
+                cx.background_executor()
+                    .timer(Duration::from_millis(1))
+                    .await;
+            }
+        })
+        .detach();
+}
+
 /// The window's NSView, as an address that can cross into a later main-thread
 /// task.
 #[cfg(target_os = "macos")]

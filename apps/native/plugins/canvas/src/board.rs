@@ -3,15 +3,17 @@
 //! HUD, and the pointer and keyboard input that pan, zoom, select and move.
 
 use super::model::{self, connectors, Canvas, Segment, FRAME_H, FRAME_W, TAG_H, ZOOM_IN, ZOOM_OUT};
+use super::bench::{Probe, Step};
 use super::sheet::{self, palette, Mode, Pick, SheetArt, SheetSpec};
 use super::design;
 use super::{CanvasScreen, Drag, Overlay};
+use autopilot_shared::viewport::{wheel_zoom, Rect};
 use autopilot_ui::theme::{color, text, theme, translucent};
 use autopilot_ui::{Button, EmptyNote};
 use gpui::{
     canvas, div, point, prelude::*, px, AnyElement, Bounds, ClickEvent, Context, Focusable,
     FontWeight, KeyBinding, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PathBuilder, Pixels, Point, ScrollWheelEvent, SharedString, Window,
+    MouseUpEvent, PathBuilder, Pixels, Point, ScrollDelta, ScrollWheelEvent, SharedString, Window,
 };
 use std::rc::Rc;
 
@@ -42,7 +44,10 @@ const DRAG_SLOP: f64 = 4.;
 /// The ground's dots sit this many world points apart, and never closer
 /// than the gap on screen.
 const GROUND_PITCH: f64 = 18.;
-const GROUND_MIN_GAP: f64 = 12.;
+const GROUND_MIN_GAP: f64 = 16.;
+/// What lies this many screen points outside the canvas is still drawn, so
+/// a frame's tag or a link's label does not pop in at the edge.
+const CULL_MARGIN: f64 = 48.;
 
 /// The canvas's keys; plain keys only while the canvas, not a field, has focus.
 pub fn bindings() -> Vec<KeyBinding> {
@@ -238,8 +243,10 @@ impl CanvasScreen {
     }
 
     fn scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let delta = event.delta.pixel_delta(px(16.));
-        let factor = (f(delta.y) * 0.002).exp().clamp(0.8, 1.25);
+        let factor = match event.delta {
+            ScrollDelta::Pixels(delta) => wheel_zoom(f(delta.y), 0.),
+            ScrollDelta::Lines(delta) => wheel_zoom(0., delta.y as f64),
+        };
         let anchor = self.local(event.position);
         self.zoom_by(factor, Some(anchor), cx);
     }
@@ -268,9 +275,26 @@ impl CanvasScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if let Some(probe) = &self.probe {
+            probe.start();
+        }
         if !self.fitted && self.page.is_some() && self.bounds.get().is_some() {
             self.fitted = true;
             self.fit(cx);
+            if let Some(factor) = self.initial_zoom.take() {
+                self.zoom_by(factor, None, cx);
+            }
+        }
+        let shown = self.fitted && self.page.is_some();
+        if let Some(probe) = self.probe.clone() {
+            probe.drive(window, cx);
+            for step in probe.moves(shown).unwrap_or_default() {
+                match step {
+                    Step::Zoom(factor) => self.zoom_by(factor, None, cx),
+                    Step::Pan(dx, dy) => self.viewport.pan_by(dx, dy),
+                    Step::Phase(_) => {}
+                }
+            }
         }
         // The document is lent to the frame, not copied every frame: its
         // HTML screens can be large.
@@ -292,6 +316,12 @@ impl CanvasScreen {
         let base = theme().base;
         let view = self.viewport;
         let zoom = view.zoom as f32;
+        // Only what the canvas shows is built: zoomed in on a few screens,
+        // the rest of the document costs nothing.
+        let (view_w, view_h) = self.view_size();
+        let shown = view
+            .visible(view_w, view_h)
+            .inflate(CULL_MARGIN / view.zoom.max(f64::EPSILON));
 
         // The ground and the canvas's bounds, painted first.
         let bounds_cell = self.bounds.clone();
@@ -322,7 +352,10 @@ impl CanvasScreen {
         .inset_0();
 
         // Links, over the room outlines and under the frames.
-        let routes = connectors(canvas_doc);
+        let routes: Vec<_> = connectors(canvas_doc)
+            .into_iter()
+            .filter(|(route, _, _)| route_bounds(route).intersects(&shown))
+            .collect();
         let paint_routes = routes.clone();
         let wires = canvas(
             |_, _, _| (),
@@ -442,7 +475,10 @@ impl CanvasScreen {
 
         // Room outlines and their legends.
         for room in &canvas_doc.rooms {
-            let Some(rect) = canvas_doc.room_rect(&room.id) else {
+            let Some(rect) = canvas_doc
+                .room_rect(&room.id)
+                .filter(|rect| rect.intersects(&shown))
+            else {
                 continue;
             };
             let (left, top) = view.to_screen(rect.min_x, rect.min_y);
@@ -525,7 +561,7 @@ impl CanvasScreen {
 
         // Frames: the tag to select and drag, the sheet, the note pin.
         let selected = self.selected.clone();
-        for frame in &canvas_doc.frames {
+        for frame in canvas_doc.frames.iter().filter(|frame| frame.rect().intersects(&shown)) {
             let (left, top) = view.to_screen(frame.x, frame.y);
             let is_selected = selected.as_deref() == Some(frame.id.as_str());
             let picked = self.picked.contains(&frame.id);
@@ -628,7 +664,7 @@ impl CanvasScreen {
                     mode: Mode::Edit,
                     picked: is_selected.then_some(self.layer),
                     picture: still.as_ref().or_else(|| self.images.get(&frame.image)),
-                    art: laid.as_deref().map(|laid| SheetArt {
+                    art: laid.as_ref().map(|laid| SheetArt {
                         laid,
                         tokens: &self.tokens,
                         images: &self.images,
@@ -735,6 +771,7 @@ impl CanvasScreen {
                     }),
             )
             .child(self.render_hud(window, cx))
+            .children(self.probe.as_ref().map(Probe::finish))
             .into_any_element()
     }
 
@@ -856,6 +893,22 @@ impl CanvasScreen {
             )
             .into_any_element()
     }
+}
+
+/// The world rectangle a link's path (with its curves' handles) stays inside.
+fn route_bounds(route: &model::Connector) -> Rect {
+    let point = |(x, y): (f64, f64)| Rect::new(x, y, x, y);
+    let mut rect = point(route.start);
+    for segment in &route.segments {
+        rect = match *segment {
+            Segment::Line(to) => rect.union(point(to)),
+            Segment::Cubic { ctrl_a, ctrl_b, to } => {
+                rect.union(point(ctrl_a)).union(point(ctrl_b)).union(point(to))
+            }
+        };
+    }
+    // An arrowhead or the start dot reaches a little past the path.
+    rect.inflate(8.)
 }
 
 /// The label in the canvas's corner.

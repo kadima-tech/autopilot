@@ -383,6 +383,30 @@ pub fn visit<'a>(root: &'a Node, laid: &'a Boxed, f: &mut dyn FnMut(&Visit<'_>))
     go(root, laid, (0., 0.), &mut Vec::new(), f);
 }
 
+/// Whether an element cuts its content off at its edge.
+pub fn clips(node: &Node) -> bool {
+    node.clip || node.kind == Kind::Image
+}
+
+/// The element a click at `point` (design points) lands on: the deepest
+/// visible element under it, the later of two overlapping ones (it is drawn
+/// on top), and never a part a clipping ancestor cuts off.
+pub fn hit(root: &Node, laid: &Boxed, point: (f64, f64)) -> Option<String> {
+    let inside =
+        |r: &Rect| point.0 >= r.min_x && point.0 < r.max_x && point.1 >= r.min_y && point.1 < r.max_y;
+    let mut found = None;
+    visit(root, laid, &mut |v| {
+        let shown = v
+            .ancestors
+            .iter()
+            .all(|(node, rect)| !clips(node) || inside(rect));
+        if shown && inside(&v.rect) {
+            found = Some(v.node.id.clone());
+        }
+    });
+    found
+}
+
 /// Where an element is on the screen.
 pub fn rect_of(root: &Node, laid: &Boxed, id: &str) -> Option<Rect> {
     let mut found = None;
@@ -473,6 +497,29 @@ pub(crate) mod tests {
 
     fn at(b: &Boxed) -> (f64, f64, f64, f64) {
         (b.x, b.y, b.w, b.h)
+    }
+
+    #[test]
+    fn a_click_lands_on_the_deepest_topmost_element_a_clip_still_shows() {
+        let (node, laid) = lay(json!({
+            "id": "screen", "type": "box", "width": 400, "height": 300, "layout": "free",
+            "children": [
+                { "id": "card", "type": "box", "x": 10, "y": 10, "width": 100, "height": 100, "clip": true,
+                  "layout": "free", "children": [
+                    { "id": "inner", "type": "box", "x": 50, "y": 50, "width": 100, "height": 20 }
+                ] },
+                { "id": "over", "type": "box", "x": 90, "y": 90, "width": 40, "height": 40 },
+                { "id": "gone", "type": "box", "x": 300, "y": 10, "width": 40, "height": 40, "hidden": true }
+            ]
+        }));
+        assert_eq!(hit(&node, &laid, (20., 20.)).as_deref(), Some("card"));
+        assert_eq!(hit(&node, &laid, (70., 65.)).as_deref(), Some("inner"));
+        // Drawn later, on top of the card and its child.
+        assert_eq!(hit(&node, &laid, (100., 100.)).as_deref(), Some("over"));
+        // The card's clip cuts its child off past its edge.
+        assert_eq!(hit(&node, &laid, (140., 65.)).as_deref(), Some("screen"));
+        assert_eq!(hit(&node, &laid, (310., 20.)).as_deref(), Some("screen"));
+        assert_eq!(hit(&node, &laid, (500., 20.)), None);
     }
 
     #[test]

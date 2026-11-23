@@ -50,6 +50,14 @@ impl Rect {
         )
     }
 
+    /// Whether the two overlap (touching edges do not).
+    pub fn intersects(&self, other: &Rect) -> bool {
+        self.min_x < other.max_x
+            && other.min_x < self.max_x
+            && self.min_y < other.max_y
+            && other.min_y < self.max_y
+    }
+
     /// The union of every rectangle, or `None` for none.
     pub fn bounding(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
         rects.into_iter().reduce(Rect::union)
@@ -67,6 +75,16 @@ impl ZoomRange {
     pub fn clamp(&self, zoom: f64) -> f64 {
         zoom.clamp(self.min, self.max)
     }
+}
+
+/// How much one scroll-wheel event zooms: a trackpad's exact pixel deltas
+/// zoom smoothly in proportion (`pixels`), a mouse wheel's notches by a
+/// fixed step each (`lines`); upward is in. One event never zooms by more
+/// than a quarter, so a burst of momentum cannot jump.
+pub fn wheel_zoom(pixels: f64, lines: f64) -> f64 {
+    const PER_PIXEL: f64 = 0.002;
+    const PER_LINE: f64 = 0.1;
+    (pixels * PER_PIXEL + lines * PER_LINE).exp().clamp(0.8, 1.25)
 }
 
 /// Screen = world × zoom + pan.
@@ -145,6 +163,14 @@ impl Viewport {
         step
     }
 
+    /// The world a `width` × `height` screen shows: what is outside it need
+    /// not be drawn.
+    pub fn visible(&self, width: f64, height: f64) -> Rect {
+        let (min_x, min_y) = self.to_world(0.0, 0.0);
+        let (max_x, max_y) = self.to_world(width, height);
+        Rect::new(min_x, min_y, max_x, max_y)
+    }
+
     /// The view that puts the world point at the centre of the screen.
     pub fn centred_on(&self, x: f64, y: f64, width: f64, height: f64) -> Self {
         Self {
@@ -162,6 +188,31 @@ mod tests {
         min: 0.25,
         max: 2.0,
     };
+
+    #[test]
+    fn the_wheel_zooms_in_proportion_and_never_jumps() {
+        assert_eq!(wheel_zoom(0.0, 0.0), 1.0);
+        let small = wheel_zoom(10.0, 0.0);
+        assert!(small > 1.0 && small < 1.03);
+        // Equal and opposite events cancel out, so zooming back returns.
+        assert!((wheel_zoom(10.0, 0.0) * wheel_zoom(-10.0, 0.0) - 1.0).abs() < 1e-12);
+        assert!((wheel_zoom(0.0, 1.0) - 1.1052).abs() < 1e-3);
+        assert_eq!(wheel_zoom(5_000.0, 0.0), 1.25);
+        assert_eq!(wheel_zoom(0.0, -40.0), 0.8);
+    }
+
+    #[test]
+    fn the_visible_world_is_what_the_screen_shows() {
+        let view = Viewport {
+            zoom: 2.0,
+            pan: (-100.0, 50.0),
+        };
+        let shown = view.visible(400.0, 300.0);
+        assert_eq!(shown, Rect::new(50.0, -25.0, 250.0, 125.0));
+        assert!(shown.intersects(&Rect::new(240.0, 100.0, 300.0, 200.0)));
+        assert!(!shown.intersects(&Rect::new(250.0, 0.0, 300.0, 10.0)));
+        assert!(!shown.intersects(&Rect::new(0.0, -100.0, 40.0, 200.0)));
+    }
 
     #[test]
     fn screen_and_world_are_inverse() {
