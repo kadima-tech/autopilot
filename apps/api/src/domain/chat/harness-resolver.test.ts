@@ -405,6 +405,28 @@ test("workstream: a follow-up re-checks the project's harness policy", async (t)
   assert.deepEqual({ ...(await continueWorkstream(allowed)) }, { adapter: "claude", model: "claude/opus" });
 });
 
+test("workstream: a retry never queues on a harness the project disabled since", async (t) => {
+  const retry = async (configuration: Record<string, unknown>, defaults?: Record<string, unknown>) => {
+    const db = await seedAccounts(await openMemoryDb());
+    t.after(() => db.close());
+    await seedProject(db, configuration, [caps(["claude", "codex"])]);
+    if (defaults) assert.equal((await saveAppSettings(db, { harnessDefaults: defaults })).ok, true);
+    await seedWorkstream(db, { adapter: "claude", model: "claude/opus" }, null);
+    await db.rows(`update runs set status = 'failed'`);
+    const service = commandsFor(db) as unknown as {
+      retryTask(runId: string, actorId: string): Promise<{ ok: boolean; result?: any; error?: string }>;
+    };
+    const result = await service.retryTask("run_0", "user");
+    assert.equal(result.ok, true, result.error);
+    return db.one<any>(`select adapter, profile_id from runs where attempt = 2`);
+  };
+  // Disabled on the project, and disabled in the global defaults the project inherits.
+  assert.deepEqual({ ...(await retry({ allowedHarnesses: ["codex"] })) }, { adapter: "codex", profile_id: "acct_codex" });
+  assert.deepEqual({ ...(await retry({}, { allowedHarnesses: ["codex"] })) }, { adapter: "codex", profile_id: "acct_codex" });
+  // Still allowed: the retry keeps the harness it ran on.
+  assert.equal((await retry({ allowedHarnesses: ["claude", "codex"] }))?.adapter, "claude");
+});
+
 test("workstream: a follow-up re-checks the account it inherits at send", async (t) => {
   const followUp = async (profileId: string, configuration: Record<string, unknown>, runtimeCaps: Caps[] = [caps(["claude"])]) => {
     const db = await seedAccounts(await openMemoryDb());

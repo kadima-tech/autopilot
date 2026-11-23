@@ -2302,6 +2302,10 @@ export const MIGRATIONS: string[] = [
   // chain has used. The chain is capped, so a limit that never clears stops.
   `alter table runs add column if not exists paused_until timestamptz`,
   `alter table runs add column if not exists continues integer not null default 0`,
+  // The agent found its checkout is the wrong repository of the project and
+  // asked to move (`autopilot repo switch`): the repository it chose and why.
+  // Applied when the run ends, so the wrong checkout is never pushed.
+  `alter table runs add column if not exists repo_switch jsonb`,
   // A mint capability is bound to the lease that carried it; the token is a
   // random secret, never the refresh token or an access token.
   `alter table leases add column if not exists broker_token text`,

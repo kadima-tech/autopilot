@@ -107,6 +107,21 @@ impl Project {
             .iter()
             .find(|integration| integration.provider == provider)
     }
+
+    /// The configuration whose harness settings are in effect: resolved
+    /// against the global defaults when the API sent them. Every reader of a
+    /// project's harness policy uses this, never the stored overrides alone,
+    /// or a harness disabled in the defaults would still be offered.
+    pub fn harness_configuration(&self) -> &Map<String, Value> {
+        self.effective_configuration
+            .as_ref()
+            .unwrap_or(&self.configuration)
+    }
+
+    /// The harness policy in effect for this project.
+    pub fn harness_policy(&self) -> crate::harness::HarnessPolicy {
+        crate::harness::HarnessPolicy::read(self.harness_configuration())
+    }
 }
 
 /// `ProjectView.routing`: the switch and the credential state, never the key.

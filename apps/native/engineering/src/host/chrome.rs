@@ -5,7 +5,6 @@
 use super::{AppWindow, PendingClose};
 use crate::shell::{OpenTab, StatusBar, TopBar, TopBarActions};
 use crate::usage::{UsageEvent, UsagePanel};
-use autopilot_shared::harness::HarnessPolicy;
 use autopilot_shared::present::{close_guard, runtimes_online, ProjectScope};
 use autopilot_shared::usage::ActiveHarness;
 use autopilot_ui::theme::{color, text, theme};
@@ -59,7 +58,7 @@ impl AppWindow {
             return active;
         }
         if let Some(project) = self.app(cx).scope_project() {
-            let policy = HarnessPolicy::read(&project.configuration);
+            let policy = project.harness_policy();
             if let Some(adapter) = policy.default_harness.clone() {
                 return ActiveHarness {
                     profile: policy.account(&adapter).map(|p| Some(p.to_owned())),

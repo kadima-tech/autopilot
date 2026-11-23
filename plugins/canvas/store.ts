@@ -18,7 +18,6 @@ const DOCS = "canvas";
 /** Per project: the version list (summaries); each version's rooms and frames are their own value in VERSIONS. */
 const HISTORY = "history";
 const VERSIONS = "version";
-const LINKS = "links";
 
 /**
  * A plugin's stored value is at most 256 KB, and a canvas of screens rebuilt
@@ -67,7 +66,7 @@ export interface VersionSummary {
   at: string;
 }
 
-/** The canvas agent's conversation, once the project's canvas has opened it. */
+/** The canvas agent's conversation, once the project's canvas has opened it (the core's canvas-kind conversation). */
 export interface CanvasLinks {
   conversationId: string | null;
 }
@@ -114,20 +113,6 @@ export class CanvasStore {
     if (entry.frames) return entry as CanvasVersion;
     const kept = (await readLarge(this.storage, VERSIONS, versionKey(projectId, revision))) as Pick<CanvasVersion, "rooms" | "frames"> | null;
     return kept ? { ...entry, rooms: kept.rooms, frames: kept.frames } : null;
-  }
-
-  async links(projectId: string): Promise<CanvasLinks> {
-    const value = (await this.storage.get(LINKS, projectId)) as Partial<CanvasLinks> | null;
-    return { conversationId: value?.conversationId ?? null };
-  }
-
-  async setLinks(projectId: string, patch: Partial<CanvasLinks>): Promise<CanvasLinks> {
-    return this.serial(projectId, async () => {
-      const next = { ...(await this.links(projectId)), ...patch };
-      await this.storage.put(LINKS, projectId, next);
-      this.changed(projectId);
-      return next;
-    });
   }
 
   /** The document with its pending change applied, for comparing before accepting. */

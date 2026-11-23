@@ -42,6 +42,7 @@ import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, 
 import { effectiveConfiguration } from "../../app-settings";
 import { playbookPrompt, playbookRecordPrompt, playbookRecords, projectPlaybook } from "../../project-playbook";
 import { prepareDiscoveryRun } from "../../discovery";
+import { projectRepos, repoSwitchOffered, repoSwitchPrompt } from "../../repo-switch";
 import {
   MAX_RUN_RECOVERIES,
   markRunResumed,
@@ -876,6 +877,11 @@ export class WorkstreamTurnSource implements TurnSource {
       approvalUrl: `${this.apiBaseUrl}/api/agent/tools/approval`,
       token: toolToken,
     };
+    // A project with another repository lets the agent move there when this
+    // checkout turns out to be the wrong one; a conflict-fix run repairs this
+    // branch and never moves.
+    const projectRepoList = project?.project_id ? await projectRepos(this.db, String(project.project_id)) : [];
+    const switchable = run.mode !== "conflict_fix" && !project?.pr_url && repoSwitchOffered(projectRepoList, project?.repo_id);
     // The shared library is the authority on which of these endpoints a run may
     // use. A revoked grant is absent; a granted tool whose endpoint does not
     // apply to this repository (no review remote) stays out of the lease.
@@ -889,6 +895,7 @@ export class WorkstreamTurnSource implements TurnSource {
         "memory.propose": tools.memoryUrl,
         "discovery.record": `${this.apiBaseUrl}/api/agent/tools/discovery`,
         "playbook.record": `${this.apiBaseUrl}/api/agent/tools/playbook`,
+        "repo.switch": switchable ? `${this.apiBaseUrl}/api/agent/tools/repo-switch` : null,
       },
     });
     // The prompt is built from the advertised URLs, so a revoked tool must not
@@ -1011,6 +1018,7 @@ export class WorkstreamTurnSource implements TurnSource {
     task.objective += await previousRunBrief(this.db, String(wsId), String(run.id));
     // Recording is offered only to a run that can do it.
     if (granted.has("playbook.record")) task.objective += playbookRecordPrompt(playbook);
+    if (granted.has("repo.switch")) task.objective += repoSwitchPrompt(projectRepoList, project?.repo_id);
     // An engineering ticket starts with discovery: the agent inspects before it
     // implements and records the result on the ticket. A tool the library
     // revoked is not offered, and the ticket then gets no discovery step.

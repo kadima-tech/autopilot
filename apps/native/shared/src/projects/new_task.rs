@@ -110,7 +110,7 @@ impl TaskDraft {
     pub fn resolve<'a>(&self, projects: &'a [Project]) -> Resolved<'a> {
         let project = projects.iter().find(|p| p.id == self.project_id);
         let policy = project
-            .map(|p| HarnessPolicy::read(&p.configuration))
+            .map(Project::harness_policy)
             .unwrap_or_default();
         let repositories = project.map_or(&[][..], |p| p.repositories.as_slice());
         let repo = repositories
