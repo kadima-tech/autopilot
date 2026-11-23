@@ -490,6 +490,12 @@ pub struct Workstream {
     pub attentions: Vec<Attention>,
     #[serde(deserialize_with = "de::opt")]
     pub change_request: Option<ChangeRequest>,
+    /// The branch's CI as the control plane last observed it.
+    #[serde(deserialize_with = "de::opt")]
+    pub ci: Option<autopilot_contracts::workstream_presentation::CiObservation>,
+    /// How to show it, as the control plane decided; see [`crate::branch::presentation`].
+    #[serde(deserialize_with = "de::opt")]
+    pub presentation: Option<autopilot_contracts::workstream_presentation::WorkstreamPresentation>,
     #[serde(deserialize_with = "de::opt_string")]
     pub pr_provider: Option<String>,
     /// `None` when the server did not send the field (older control planes),
@@ -1668,12 +1674,6 @@ impl ApiClient {
             encode(workstream_id),
             encode(run_id)
         ))
-    }
-
-    /// Each listed workstream's branch CI in one word.
-    pub fn ci_summaries(&self, workstream_ids: &[String]) -> ApiResult<crate::ci::CiSummaries> {
-        let ids: Vec<String> = workstream_ids.iter().map(|id| encode(id)).collect();
-        self.read_fresh(&format!("/api/ci/summary?workstreams={}", ids.join(",")))
     }
 
     /// The default branch's CI of each repository a project owns.

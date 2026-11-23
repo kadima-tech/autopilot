@@ -22,13 +22,9 @@ pub fn offered(ws: &Workstream) -> bool {
     !ws.archived && !ws.latest_run.as_ref().is_some_and(Run::is_active)
 }
 
-/// The "This run stopped." banner: the latest run failed or stalled.
+/// The "This run stopped." banner, as the control plane presents it.
 pub fn stopped(ws: &Workstream) -> bool {
-    !ws.archived
-        && ws
-            .latest_run
-            .as_ref()
-            .is_some_and(|run| matches!(run.status.as_str(), "failed" | "stalled"))
+    crate::branch::presentation(ws).stopped
 }
 
 /// The run's harness, else the imported session's.

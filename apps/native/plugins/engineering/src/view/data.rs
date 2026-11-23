@@ -60,11 +60,7 @@ impl EngineeringScreen {
     fn set_workstreams(&mut self, mut list: Vec<Workstream>, cx: &mut Context<Self>) {
         workstreams::sort_recent(&mut list);
         let before = self.selected_status();
-        let unread = list.iter().any(|ws| !self.ci_summaries.contains_key(&ws.id));
         self.workstreams = list;
-        if unread {
-            self.load_ci_summaries(cx);
-        }
         if let Some(ws) = self.selected_workstream().cloned() {
             self.forward_workstream(ws);
         }

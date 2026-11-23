@@ -88,15 +88,9 @@ impl GroupKey {
         self == GroupKey::NeedsAction
     }
 
-    fn holds(self, status: &str) -> bool {
-        match self {
-            GroupKey::Ready => super::awaiting_review(status),
-            GroupKey::Running => status == "running",
-            GroupKey::Backlog => status == "backlog",
-            GroupKey::Queued => status == "queued",
-            GroupKey::Recent => matches!(status, "done" | "cancelled" | "failed"),
-            GroupKey::NeedsAction | GroupKey::Archived => false,
-        }
+    /// Whether a workstream's row lists here; Needs Action and Archived build their own rows.
+    fn holds(self, ws: &Workstream) -> bool {
+        !matches!(self, GroupKey::NeedsAction | GroupKey::Archived) && crate::branch::presentation(ws).group.as_str() == self.key()
     }
 }
 
@@ -220,7 +214,7 @@ pub fn sidebar_groups<'a>(
                     .collect(),
                 _ => workstreams
                     .iter()
-                    .filter(|ws| key.holds(&ws.status))
+                    .filter(|ws| key.holds(ws))
                     .map(plain_row)
                     .collect(),
             };

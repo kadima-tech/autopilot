@@ -944,10 +944,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     async (req: FastifyRequest<{ Params: { id: string; runId: string } }>, reply) =>
       repositoryCi.run(req.params.id, req.params.runId).catch((err) => ciError(err, reply)),
   );
-  /** Each listed workstream's branch CI in one word, for the selector. */
-  app.get("/api/ci/summary", async (req: FastifyRequest<{ Querystring: { workstreams?: string } }>) => ({
-    items: await repositoryCi.summaries(String(req.query.workstreams ?? "").split(",")),
-  }));
   /** The default branch's CI of each repository a project owns. */
   app.get("/api/projects/:id/ci", async (req: FastifyRequest<{ Params: { id: string } }>, reply) =>
     repositoryCi

@@ -8,7 +8,7 @@ use autopilot_kit::screen;
 use autopilot_kit::screen::section_head;
 use autopilot_chat::{ApiChatSource, ChatView};
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
-use autopilot_shared::branch::{BranchState, ButtonTone};
+use autopilot_shared::branch::{branch_state, BranchMarks, BranchState, ButtonTone};
 use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, UsageTotals, Workstream};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::memory::WorkerMemoryContext;
@@ -267,14 +267,9 @@ impl EngineeringScreen {
         self.branch_state(ws).action(actions::primary_action(&context))
     }
 
-    /// Where the branch stands: the detail's own change read when it has one, and the CI summary.
+    /// Where the branch stands, as the control plane presents it: the same state the sidebar row shows.
     pub(super) fn branch_state(&self, ws: &Workstream) -> BranchState {
-        let change = self
-            .detail
-            .as_ref()
-            .filter(|d| d.workstream_id == ws.id)
-            .and_then(|d| d.change.as_ref());
-        BranchState::of(ws, change, self.ci_summaries.get(&ws.id))
+        branch_state(ws)
     }
 
     pub(super) fn load_diff(&mut self, cx: &mut Context<Self>) {
@@ -473,7 +468,7 @@ impl EngineeringScreen {
         let state = self.branch_state(ws);
         let primary = action.map(|action| {
             let pending = busy.as_deref() == Some("primary");
-            let variant = match state.tone(action.kind) {
+            let variant = match state.button_tone(action.kind) {
                 ButtonTone::Plain => ButtonVariant::Plain,
                 ButtonTone::Primary => ButtonVariant::Primary,
                 ButtonTone::Success => ButtonVariant::Success,

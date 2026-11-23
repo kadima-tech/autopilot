@@ -11,7 +11,7 @@ use crate::screen;
 use crate::WriteStatus;
 use autopilot_shared::api::{ApiClient, ApiError, Workstream};
 use autopilot_shared::ci::{
-    self, BranchCiView, CiJob, CiRun, CiRunDetail, CiSummary, Display, HeldRuns,
+    self, BranchCiView, CiJob, CiRun, CiRunDetail, Display, HeldRuns,
 };
 use autopilot_shared::present::{self, glyph, workstream_forge, Forge};
 use autopilot_ui::theme::{color, text, theme, MONO_FONT};
@@ -29,8 +29,6 @@ use std::rc::Rc;
 pub enum CiEvent {
     /// The user asked for Provider connections.
     OpenConnections,
-    /// A read answered: the workstream's CI in one word, for the selector and the next-step button.
-    Read(CiSummary),
 }
 
 impl EventEmitter<CiEvent> for CiPanel {}
@@ -229,7 +227,6 @@ impl CiPanel {
             self.target
                 .update(cx, |input, cx| input.set_text(source.target.clone(), cx));
         }
-        cx.emit(CiEvent::Read(view.summary(&self.subject.id)));
         self.held.observe(&view.runs);
         // The open run stays open while it is still listed; else the newest opens.
         let keep = self

@@ -3,7 +3,8 @@
 > **Status:** Phases 0–2 implemented on 2026-11-22, except step 2c, which was
 > dropped (see Phase 2). The rebuild-from-log test landed on 2026-11-23. Not done from Phase 0: flagging GitHub connections
 > made before the `workflow` scope was requested (the refused-push attention
-> names the fix instead). Phases 3–5 not started.
+> names the fix instead). Phase 3 implemented on 2026-11-24. Phases 4–5 not
+> started.
 >
 > **Trigger:** workstream `ws_bafadf79e2` ("App locks up when volume disappears
 > for a moment"). The agent reported the work as committed and the pull request
@@ -217,6 +218,31 @@ The original plan:
   database.
 
 ### Phase 3 — One derivation (D4)
+
+Done (3a–3c):
+
+- **3a:** `workstreamPresentation` (`packages/contracts/src/workstream-presentation.ts`)
+  decides the state with its label and tone, the sidebar group, `active`,
+  `needsAction` and the stopped banner from the view alone. The Rust port
+  (`crates/contracts/src/workstream_presentation.rs`) is held to
+  `fixtures/presentation.json`.
+- **3b:** CI is an observation. `ci.observed` is appended when a read's
+  state, status or conclusion changed (a failed read is not recorded, so a
+  hiccup keeps the last known CI). `CiWatch` reads the CI of every workstream
+  awaiting review once a minute, and the projector folds it into
+  `workstreams.ci_status`. Every view carries `ci` and `presentation`. The
+  API's five active-status lists are `ACTIVE_WORKSTREAM_STATUSES`; the
+  supervisor's health reads the presentation (its `failed` check read a
+  status nothing produces).
+- **3c:** the app renders the presentation: the header, the sidebar row and
+  its group, and the stopped banner. `BranchState` is the contract's
+  `WorkstreamState`; the app keeps only glyphs and button tones. It no longer
+  polls `/api/ci/summary` (removed) or combines a separate change read, which
+  is what let the header and the sidebar disagree. A view without
+  `presentation` (an older control plane, the cache) is presented here by the
+  same Rust port.
+
+The original plan:
 
 - Add `presentation` to the workstream view: sidebar group, header state and
   tone, banner, needs action, active. Implemented once in contracts; the Rust
