@@ -16,6 +16,7 @@ import { HARNESS_DEFINITIONS } from "../src/harnesses";
 import { renderConformance } from "./conformance";
 import { renderPrompts } from "./prompts";
 import { renderInvestigateVectors } from "./investigate-vectors";
+import { renderPresentationVectors } from "./presentation-vectors";
 
 const FIXTURES = path.resolve(import.meta.dirname, "../src/fixtures");
 
@@ -57,6 +58,8 @@ export function generatedFixtures(): Array<{ file: string; contents: string }> {
     { file: path.join(FIXTURES, "constants.json"), contents: `${JSON.stringify(constants(), asJson, 2)}\n` },
     // Permission decisions, redaction and labels, with their answers.
     { file: path.join(FIXTURES, "investigate.json"), contents: renderInvestigateVectors() },
+    // Workstream presentation: state, group, active, needs action, stopped banner.
+    { file: path.join(FIXTURES, "presentation.json"), contents: renderPresentationVectors() },
   ];
 }
 

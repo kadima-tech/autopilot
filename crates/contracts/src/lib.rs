@@ -55,6 +55,7 @@ pub mod prompt_parts;
 pub mod routing;
 pub mod runtime_identity;
 pub mod supervisor;
+pub mod workstream_presentation;
 pub mod tool_approval;
 pub mod tools;
 pub mod vault_settings;

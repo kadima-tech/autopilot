@@ -18,6 +18,13 @@
   ],
   "ACCESS_TOKEN_SAFETY_MARGIN_MS": 60000,
   "ACCESS_WRITE_NEVER_RETAINED": "Future writes each require explicit approval.",
+  "ACTIVE_WORKSTREAM_STATUSES": [
+    "queued",
+    "running",
+    "needs_action",
+    "ready_for_review",
+    "ready_to_merge"
+  ],
   "AEAD_NONCE_BYTES": 24,
   "APPROVED_PERMISSIONS": [
     "worker:execute"
@@ -2523,6 +2530,15 @@
   "SEALED_BOX_ALGORITHM": "x25519-xsalsa20-poly1305-sealedbox",
   "SELECT_JEV": "select.jev",
   "SERVER_PLUGIN_API_VERSION": 1,
+  "SIDEBAR_GROUPS": [
+    "ready",
+    "needs_action",
+    "running",
+    "backlog",
+    "queued",
+    "recent",
+    "archived"
+  ],
   "SQL_READ_STARTS": [
     "select",
     "show",
@@ -2768,5 +2784,84 @@
     "file.changed",
     "git.commit",
     "test.result"
-  ]
+  ],
+  "WORKSTREAM_STATES": [
+    "archived",
+    "no_branch",
+    "queued",
+    "working",
+    "needs_you",
+    "run_failed",
+    "cancelled",
+    "conflict",
+    "ci_failing",
+    "ci_running",
+    "draft",
+    "blocked",
+    "ready_to_merge",
+    "in_review",
+    "merged"
+  ],
+  "WORKSTREAM_STATE_LABELS": {
+    "archived": {
+      "label": "Archived",
+      "tone": "faint"
+    },
+    "no_branch": {
+      "label": "No branch",
+      "tone": "faint"
+    },
+    "queued": {
+      "label": "Queued",
+      "tone": "faint"
+    },
+    "working": {
+      "label": "Working",
+      "tone": "amber"
+    },
+    "needs_you": {
+      "label": "Needs you",
+      "tone": "amber"
+    },
+    "run_failed": {
+      "label": "Run failed",
+      "tone": "red"
+    },
+    "cancelled": {
+      "label": "Cancelled",
+      "tone": "faint"
+    },
+    "conflict": {
+      "label": "Merge conflicts",
+      "tone": "amber"
+    },
+    "ci_failing": {
+      "label": "CI failing",
+      "tone": "red"
+    },
+    "ci_running": {
+      "label": "CI running",
+      "tone": "amber"
+    },
+    "draft": {
+      "label": "Draft",
+      "tone": "normal"
+    },
+    "blocked": {
+      "label": "Blocked",
+      "tone": "amber"
+    },
+    "ready_to_merge": {
+      "label": "Ready to merge",
+      "tone": "green"
+    },
+    "in_review": {
+      "label": "In review",
+      "tone": "accent"
+    },
+    "merged": {
+      "label": "Merged",
+      "tone": "green"
+    }
+  }
 }

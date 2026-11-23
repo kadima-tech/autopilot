@@ -1,0 +1,781 @@
+{
+  "cases": [
+    {
+      "name": "archived wins over everything",
+      "input": {
+        "status": "running",
+        "archived": true,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "failed"
+      },
+      "expected": {
+        "state": "archived",
+        "label": "Archived",
+        "tone": "faint",
+        "group": "archived",
+        "active": false,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "merged work",
+      "input": {
+        "status": "done",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "merged",
+        "label": "Merged",
+        "tone": "green",
+        "group": "recent",
+        "active": false,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "cancelled work",
+      "input": {
+        "status": "cancelled",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "cancelled",
+        "label": "Cancelled",
+        "tone": "faint",
+        "group": "recent",
+        "active": false,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "a failed workstream",
+      "input": {
+        "status": "failed",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "failed"
+      },
+      "expected": {
+        "state": "run_failed",
+        "label": "Run failed",
+        "tone": "red",
+        "group": "recent",
+        "active": false,
+        "needsAction": false,
+        "stopped": true
+      }
+    },
+    {
+      "name": "needs the user",
+      "input": {
+        "status": "needs_action",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 1,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "needs_you",
+        "label": "Needs you",
+        "tone": "amber",
+        "group": "needs_action",
+        "active": true,
+        "needsAction": true,
+        "stopped": false
+      }
+    },
+    {
+      "name": "running",
+      "input": {
+        "status": "running",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "running"
+      },
+      "expected": {
+        "state": "working",
+        "label": "Working",
+        "tone": "amber",
+        "group": "running",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "retired in_progress is running",
+      "input": {
+        "status": "in_progress",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "working",
+        "label": "Working",
+        "tone": "amber",
+        "group": "running",
+        "active": false,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "backlog has no branch",
+      "input": {
+        "status": "backlog",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "no_branch",
+        "label": "No branch",
+        "tone": "faint",
+        "group": "backlog",
+        "active": false,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "no branch yet",
+      "input": {
+        "status": "ready_for_review",
+        "archived": false,
+        "branch": "  ",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "no_branch",
+        "label": "No branch",
+        "tone": "faint",
+        "group": "ready",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "queued",
+      "input": {
+        "status": "queued",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "queued"
+      },
+      "expected": {
+        "state": "queued",
+        "label": "Queued",
+        "tone": "faint",
+        "group": "queued",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "conflicts come before CI",
+      "input": {
+        "status": "ready_for_review",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": {
+          "provider": "github",
+          "number": 4,
+          "url": "https://github.com/o/r/pull/4",
+          "state": "open",
+          "merged": false,
+          "mergeable": false,
+          "mergeableState": "dirty",
+          "headBranch": "agent/x",
+          "headSha": null,
+          "baseSha": null,
+          "mergeCommitSha": null
+        },
+        "ci": {
+          "state": "ok",
+          "status": "failed",
+          "conclusion": null,
+          "verifiedAt": "2026-11-23T10:00:00Z"
+        },
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "conflict",
+        "label": "Merge conflicts",
+        "tone": "amber",
+        "group": "ready",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "CI failing before ready",
+      "input": {
+        "status": "ready_for_review",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": {
+          "provider": "github",
+          "number": 4,
+          "url": "https://github.com/o/r/pull/4",
+          "state": "open",
+          "merged": false,
+          "mergeable": true,
+          "mergeableState": "clean",
+          "headBranch": "agent/x",
+          "headSha": null,
+          "baseSha": null,
+          "mergeCommitSha": null
+        },
+        "ci": {
+          "state": "ok",
+          "status": "failed",
+          "conclusion": null,
+          "verifiedAt": "2026-11-23T10:00:00Z"
+        },
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "ci_failing",
+        "label": "CI failing",
+        "tone": "red",
+        "group": "ready",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "CI running",
+      "input": {
+        "status": "ready_for_review",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": {
+          "provider": "github",
+          "number": 4,
+          "url": "https://github.com/o/r/pull/4",
+          "state": "open",
+          "merged": false,
+          "mergeable": true,
+          "mergeableState": "clean",
+          "headBranch": "agent/x",
+          "headSha": null,
+          "baseSha": null,
+          "mergeCommitSha": null
+        },
+        "ci": {
+          "state": "ok",
+          "status": "running",
+          "conclusion": null,
+          "verifiedAt": "2026-11-23T10:00:00Z"
+        },
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "ci_running",
+        "label": "CI running",
+        "tone": "amber",
+        "group": "ready",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "CI pending is running",
+      "input": {
+        "status": "ready_for_review",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": {
+          "provider": "github",
+          "number": 4,
+          "url": "https://github.com/o/r/pull/4",
+          "state": "open",
+          "merged": false,
+          "mergeable": true,
+          "mergeableState": "clean",
+          "headBranch": "agent/x",
+          "headSha": null,
+          "baseSha": null,
+          "mergeCommitSha": null
+        },
+        "ci": {
+          "state": "ok",
+          "status": "pending",
+          "conclusion": null,
+          "verifiedAt": "2026-11-23T10:00:00Z"
+        },
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "ci_running",
+        "label": "CI running",
+        "tone": "amber",
+        "group": "ready",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "ready to merge",
+      "input": {
+        "status": "ready_for_review",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": {
+          "provider": "github",
+          "number": 4,
+          "url": "https://github.com/o/r/pull/4",
+          "state": "open",
+          "merged": false,
+          "mergeable": true,
+          "mergeableState": "clean",
+          "headBranch": "agent/x",
+          "headSha": null,
+          "baseSha": null,
+          "mergeCommitSha": null
+        },
+        "ci": {
+          "state": "ok",
+          "status": "passed",
+          "conclusion": null,
+          "verifiedAt": "2026-11-23T10:00:00Z"
+        },
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "ready_to_merge",
+        "label": "Ready to merge",
+        "tone": "green",
+        "group": "ready",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "unread CI says nothing",
+      "input": {
+        "status": "ready_for_review",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": {
+          "provider": "github",
+          "number": 4,
+          "url": "https://github.com/o/r/pull/4",
+          "state": "open",
+          "merged": false,
+          "mergeable": true,
+          "mergeableState": "clean",
+          "headBranch": "agent/x",
+          "headSha": null,
+          "baseSha": null,
+          "mergeCommitSha": null
+        },
+        "ci": {
+          "state": "connection_required",
+          "status": null,
+          "conclusion": null,
+          "verifiedAt": "2026-11-23T10:00:00Z"
+        },
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "ready_to_merge",
+        "label": "Ready to merge",
+        "tone": "green",
+        "group": "ready",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "a draft",
+      "input": {
+        "status": "ready_for_review",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": {
+          "provider": "github",
+          "number": 4,
+          "url": "https://github.com/o/r/pull/4",
+          "state": "open",
+          "merged": false,
+          "mergeable": true,
+          "mergeableState": "clean",
+          "headBranch": "agent/x",
+          "headSha": null,
+          "baseSha": null,
+          "mergeCommitSha": null,
+          "draft": true
+        },
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "draft",
+        "label": "Draft",
+        "tone": "normal",
+        "group": "ready",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "CI failing beats draft",
+      "input": {
+        "status": "ready_for_review",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": {
+          "provider": "github",
+          "number": 4,
+          "url": "https://github.com/o/r/pull/4",
+          "state": "open",
+          "merged": false,
+          "mergeable": true,
+          "mergeableState": "draft",
+          "headBranch": "agent/x",
+          "headSha": null,
+          "baseSha": null,
+          "mergeCommitSha": null
+        },
+        "ci": {
+          "state": "ok",
+          "status": "failed",
+          "conclusion": null,
+          "verifiedAt": "2026-11-23T10:00:00Z"
+        },
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "ci_failing",
+        "label": "CI failing",
+        "tone": "red",
+        "group": "ready",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "blocked by the forge",
+      "input": {
+        "status": "ready_for_review",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": {
+          "provider": "github",
+          "number": 4,
+          "url": "https://github.com/o/r/pull/4",
+          "state": "open",
+          "merged": false,
+          "mergeable": false,
+          "mergeableState": "blocked",
+          "headBranch": "agent/x",
+          "headSha": null,
+          "baseSha": null,
+          "mergeCommitSha": null
+        },
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "blocked",
+        "label": "Blocked",
+        "tone": "amber",
+        "group": "ready",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "merged on the forge",
+      "input": {
+        "status": "ready_for_review",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": {
+          "provider": "github",
+          "number": 4,
+          "url": "https://github.com/o/r/pull/4",
+          "state": "merged",
+          "merged": true,
+          "mergeable": null,
+          "mergeableState": "merged",
+          "headBranch": "agent/x",
+          "headSha": null,
+          "baseSha": null,
+          "mergeCommitSha": null
+        },
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "merged",
+        "label": "Merged",
+        "tone": "green",
+        "group": "ready",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "in review without an answer",
+      "input": {
+        "status": "ready_for_review",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "in_review",
+        "label": "In review",
+        "tone": "accent",
+        "group": "ready",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "a local merge with no change request is ready",
+      "input": {
+        "status": "ready_to_merge",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": null,
+        "prUrl": null,
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "ready_to_merge",
+        "label": "Ready to merge",
+        "tone": "green",
+        "group": "ready",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "a linked change with an unknown answer stays in review",
+      "input": {
+        "status": "ready_to_merge",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "in_review",
+        "label": "In review",
+        "tone": "accent",
+        "group": "ready",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "an attention item needs action",
+      "input": {
+        "status": "ready_for_review",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 2,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "in_review",
+        "label": "In review",
+        "tone": "accent",
+        "group": "ready",
+        "active": true,
+        "needsAction": true,
+        "stopped": false
+      }
+    },
+    {
+      "name": "a stalled run shows the stopped banner",
+      "input": {
+        "status": "needs_action",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "stalled"
+      },
+      "expected": {
+        "state": "needs_you",
+        "label": "Needs you",
+        "tone": "amber",
+        "group": "needs_action",
+        "active": true,
+        "needsAction": true,
+        "stopped": true
+      }
+    },
+    {
+      "name": "an archived stopped run shows no banner",
+      "input": {
+        "status": "ready_for_review",
+        "archived": true,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "failed"
+      },
+      "expected": {
+        "state": "archived",
+        "label": "Archived",
+        "tone": "faint",
+        "group": "archived",
+        "active": false,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "done is not active",
+      "input": {
+        "status": "done",
+        "archived": false,
+        "branch": "agent/x",
+        "prNumber": 4,
+        "prUrl": "https://github.com/o/r/pull/4",
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "completed"
+      },
+      "expected": {
+        "state": "merged",
+        "label": "Merged",
+        "tone": "green",
+        "group": "recent",
+        "active": false,
+        "needsAction": false,
+        "stopped": false
+      }
+    }
+  ]
+}
