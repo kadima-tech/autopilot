@@ -1,6 +1,6 @@
 # Agents investigate what the user is seeing
 
-> **Status:** proposal, 2026-11-23. Nothing implemented. Extends #555 ("Agents
+> **Status:** proposal, 2026-11-23. Nothing implemented. Tickets: #589 (step 1), #590 (2), #591 (3), #592 (4), #593 (5), #594 (6). Extends #555 ("Agents
 > should request access to things they don't have yet") and builds on the
 > shipped access grants from #398 (`packages/contracts/src/access-grants.ts`).
 >
