@@ -696,6 +696,21 @@ pub fn move_error(refusal: &str, failed: bool) -> String {
     }
 }
 
+/// What the board says the moment a move is dropped that asks the server to
+/// start work, until its answer replaces it: the server's rule (`reorderProjectTask`)
+/// is a move into In Progress, or a drag dropped on In Progress again to retry.
+pub fn move_starting(from: &str, mv: &TaskMove, design: bool) -> Option<String> {
+    let starts =
+        mv.status == "in_progress" && (from != "in_progress" || mv.trigger == MoveTrigger::Drag);
+    starts.then(|| {
+        if design {
+            "Starting the design stage…".to_owned()
+        } else {
+            "Starting a worker for this card…".to_owned()
+        }
+    })
+}
+
 /// What the web's banner says after a move that may have started work.
 pub fn move_outcome(result: Option<&Value>, design: bool) -> Option<String> {
     let result = result?;
@@ -1112,6 +1127,37 @@ mod tests {
                 .unwrap()
                 .starts_with("Approval requested")
         );
+    }
+
+    #[test]
+    fn a_drop_that_starts_work_says_so_at_once() {
+        let mv = |status: &str, trigger| TaskMove {
+            task_id: "t".into(),
+            status: status.into(),
+            before: None,
+            after: None,
+            trigger,
+        };
+        assert_eq!(
+            move_starting("planned", &mv("in_progress", MoveTrigger::Keyboard), false).unwrap(),
+            "Starting a worker for this card…"
+        );
+        assert_eq!(
+            move_starting("planned", &mv("in_progress", MoveTrigger::Drag), true).unwrap(),
+            "Starting the design stage…"
+        );
+        // A drag dropped on In Progress again is the server's start retry.
+        assert!(
+            move_starting("in_progress", &mv("in_progress", MoveTrigger::Drag), false).is_some()
+        );
+        // Reordering within In Progress, or moving anywhere else, starts nothing.
+        assert!(move_starting(
+            "in_progress",
+            &mv("in_progress", MoveTrigger::Reorder),
+            false
+        )
+        .is_none());
+        assert!(move_starting("backlog", &mv("planned", MoveTrigger::Drag), false).is_none());
     }
 
     #[test]

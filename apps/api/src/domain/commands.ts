@@ -177,7 +177,7 @@ import { syncProjectIntegrations as syncIntegrationsForProject } from "./integra
 import { getProjectNoteView, projectNoteTitle } from "./project-notes";
 import { transferProjectNote } from "./note-transfer";
 import type { NoteCaptureService } from "./note-capture";
-import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
+import { getProjectTaskView, listProjectTaskViews, mergeColumnOrder } from "./project-tasks";
 import {
   activeProjectTaskWork,
   boardStartRequiresApproval,
@@ -5337,39 +5337,28 @@ export class CommandService {
     if (!task) return { ok: false, error: "Unknown planning task" };
     const previousStatus = String(task.status);
 
-    const ordered: string[] = [];
-    for (const id of taskIds) if (!ordered.includes(id)) ordered.push(id);
-    if (!ordered.includes(taskId)) return { ok: false, error: "The moved task must be part of the new order" };
-    if (ordered.length !== taskIds.length) return { ok: false, error: "The new order contains duplicate tasks" };
+    if (!taskIds.includes(taskId)) return { ok: false, error: "The moved task must be part of the new order" };
+    if (new Set(taskIds).size !== taskIds.length) return { ok: false, error: "The new order contains duplicate tasks" };
 
-    const placeholders = ordered.map((_, index) => `$${index + 1}`).join(", ");
-    const rows = await this.db.rows<Row>(
-      `select id, project_id, status from project_tasks where id in (${placeholders})`,
-      ordered,
-    );
-    if (rows.length !== ordered.length) return { ok: false, error: "The board changed; refresh and try again" };
-
-    // Every task currently in the destination column must be present in the
-    // submitted order. Otherwise a card created in another window would be
-    // leapfrogged by a stale drag and end up with a duplicate sort_order.
-    const current = await this.db.rows<Row>(
-      `select id from project_tasks where status = $1`,
-      [status],
-    );
-    const currentIds = new Set(current.map((row) => row.id));
-    if (currentIds.has(taskId)) currentIds.delete(taskId);
-    const expected = new Set([...currentIds, taskId]);
-    if (ordered.length !== expected.size || ordered.some((id) => !expected.has(id))) {
-      return { ok: false, error: "The board changed; refresh and try again" };
-    }
-
-    await this.db.tx(async (tx) => {
-      for (const [index, id] of ordered.entries()) {
+    // The client's order is the user's intent for the cards it knew about. A
+    // card that entered or left the column since its last read (another
+    // window, a worker start, a tracker import) is merged in, not a reason to
+    // refuse the move: refusing snapped the card back and started nothing.
+    // Only the moved card changes column; the others only get a position.
+    const ordered = await this.db.tx(async (tx) => {
+      const current = await tx.rows<Row>(
+        `select id from project_tasks where status = $1 order by sort_order asc, created_at asc`,
+        [status],
+      );
+      const merged = mergeColumnOrder(current.map((row) => String(row.id)), taskIds, taskId);
+      for (const [index, id] of merged.entries()) {
         await tx.rows(
-          `update project_tasks set status = $2, sort_order = $3, updated_at = now() where id = $1`,
-          [id, status, index],
+          `update project_tasks set status = $2, sort_order = $3, updated_at = now()
+            where id = $1 and (id = $4 or status = $2)`,
+          [id, status, index, taskId],
         );
       }
+      return merged;
     });
 
     // A user gesture into In Progress is the start trigger. A same-column drop

@@ -42,15 +42,21 @@ function tickets(value: unknown): Ticket[] {
 /**
  * Bring a tracker's tickets onto a project's board: a card per ticket,
  * matched by the tracker's own id. A ticket seen before has its title,
- * description, link and status refreshed; a card is never deleted here, so a
- * ticket the tracker stops listing keeps its card and its history.
+ * description and link refreshed; a card is never deleted here, so a ticket
+ * the tracker stops listing keeps its card and its history.
+ *
+ * The tracker's status is recorded as the card's external state, and the
+ * card's column follows it only when it changes there. A card the user moved
+ * on the board stays where it was put until the tracker itself moves on,
+ * instead of being snapped back on every sync pass.
  */
 async function importTickets(db: Db, projectId: string, provider: string, list: Ticket[]) {
   let imported = 0;
   let updated = 0;
   for (const ticket of list) {
     const existing = await db.one<Row>(
-      `select id, title, objective, status, external_url, external_identifier from project_tasks
+      `select id, title, objective, status, external_url, external_identifier, external_state_id
+         from project_tasks
         where project_id = $1 and external_source = $2 and external_id = $3`,
       [projectId, provider, ticket.id],
     );
@@ -62,26 +68,31 @@ async function importTickets(db: Db, projectId: string, provider: string, list: 
       await db.rows(
         `insert into project_tasks
            (id, project_id, title, objective, status, sort_order,
-            external_source, external_id, external_identifier, external_url, last_synced_at)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())`,
+            external_source, external_id, external_identifier, external_url, external_state_id, last_synced_at)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$5,now())`,
         [newId("ptask"), projectId, ticket.title, ticket.description, ticket.status, Number(order?.next ?? 0), provider, ticket.id, ticket.identifier, ticket.url],
       );
       imported += 1;
       continue;
     }
+    // A card imported before the tracker's state was recorded adopts the
+    // current one without moving: its column may be the user's choice.
+    const remoteMoved = existing.external_state_id != null && existing.external_state_id !== ticket.status;
+    const status = remoteMoved ? ticket.status : String(existing.status);
     const changed =
       existing.title !== ticket.title ||
       existing.objective !== ticket.description ||
-      existing.status !== ticket.status ||
+      existing.status !== status ||
+      existing.external_state_id !== ticket.status ||
       (existing.external_url ?? null) !== ticket.url ||
       existing.external_identifier !== ticket.identifier;
     if (!changed) continue;
     await db.rows(
       `update project_tasks
           set title = $2, objective = $3, status = $4, external_url = $5, external_identifier = $6,
-              last_synced_at = now(), updated_at = now()
-        where id = $1`,
-      [existing.id, ticket.title, ticket.description, ticket.status, ticket.url, ticket.identifier],
+              external_state_id = $7, last_synced_at = now(), updated_at = now()
+        where id = $1 and status = $8`,
+      [existing.id, ticket.title, ticket.description, status, ticket.url, ticket.identifier, ticket.status, existing.status],
     );
     updated += 1;
   }
