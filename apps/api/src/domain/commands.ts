@@ -174,7 +174,7 @@ import {
 } from "./repo-switch";
 import { trackerDriver, trackerForTask, type TrackerWorkLink } from "./trackers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
-import { getProjectNoteView } from "./project-notes";
+import { getProjectNoteView, projectNoteTitle } from "./project-notes";
 import { transferProjectNote } from "./note-transfer";
 import type { NoteCaptureService } from "./note-capture";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
@@ -4585,7 +4585,7 @@ export class CommandService {
     await this.db.rows(
       `insert into project_notes (id, project_id, title, body, status)
        values ($1,$2,$3,$4,'raw')`,
-      [noteId, projectId, title, body],
+      [noteId, projectId, projectNoteTitle(title, body), body],
     );
     return {
       ok: true,
@@ -4638,7 +4638,7 @@ export class CommandService {
               set title = $3, body = $4, revision = revision + 1, updated_at = now()
             where id = $1 and project_id = $2 and status in ('raw','shaping') and revision = $5
             returning id`,
-          [noteId, projectId, title, body, revision],
+          [noteId, projectId, projectNoteTitle(title, body), body, revision],
         );
         if (updated.length === 0) return this.noteRevisionConflict();
       } else if (action === "shape") {

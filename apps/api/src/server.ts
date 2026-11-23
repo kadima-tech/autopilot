@@ -15,7 +15,7 @@ import { syncConductorWorkspaces } from "./domain/conductor";
 import { syncAllIntegrations } from "./domain/integration-sync";
 import { migrateLegacyDesignReviews } from "./domain/design-tickets";
 import { NoteCaptureService } from "./domain/note-capture";
-import { repairPromotedNotes } from "./domain/project-notes";
+import { repairPromotedNotes, titleUntitledNotes } from "./domain/project-notes";
 import { RepoManager } from "./domain/repo-manager";
 import { rebuildAllWorkstreams } from "./domain/projector";
 import { reconcileEndedRuns } from "./domain/run-reconcile";
@@ -150,6 +150,10 @@ async function main() {
   if (repairedNotes > 0) {
     console.log(`[api] returned ${repairedNotes} promoted note(s) without a ticket to shaping`);
   }
+  // Notes written before titles were generated get theirs, and so do the
+  // refinement breakouts named after them.
+  const titledNotes = await titleUntitledNotes(db);
+  if (titledNotes > 0) console.log(`[api] titled ${titledNotes} untitled note(s)`);
   // v1 project-level design reviews are migrated into feature-scoped design
   // tickets so old records stay readable instead of being stranded off-board.
   const migratedDesigns = await migrateLegacyDesignReviews(db);

@@ -1,14 +1,14 @@
 //! The Planning screen's tabs besides the conversation (History,
-//! Breakouts, Notes, Board, Plan) and the active-work panel. Each reads the
+//! Breakouts, Board, Plan; Notes is `note.rs`) and the active-work panel. Each reads the
 //! same endpoint as its web counterpart.
 
-use super::{Busy, PlanningScreen};
-use autopilot_kit::cards::{self, card, hint, row, title};
+use super::PlanningScreen;
+use autopilot_kit::cards::{self, card, hint, title};
 use autopilot_kit::screen::{section_head, tab_body, ScreenEvent};
 use autopilot_shared::planning::{active_work, history_entry, PlanningTab};
-use autopilot_shared::present::{now_seconds, plural, relative_time, status_label};
+use autopilot_shared::present::{now_seconds, relative_time, status_label};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{markdown, Button, Count, EmptyNote, Panel, Pill, Tag};
+use autopilot_ui::{markdown, Button, Count, EmptyNote, Panel, Pill};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
 
 pub(super) fn note(text_: impl Into<SharedString>) -> AnyElement {
@@ -106,107 +106,6 @@ impl PlanningScreen {
                 el.child(hint(format!("Could not refresh the history: {error}")))
             })
             .into_any_element()
-    }
-
-    pub(super) fn render_notes(&self, cx: &mut Context<Self>) -> AnyElement {
-        if !self.note_open.key.is_empty() {
-            return self.render_note_editor(cx);
-        }
-        let refining = self.busy == Some(Busy::Refinement);
-        let refinable: Vec<String> = self
-            .notes
-            .value
-            .iter()
-            .flatten()
-            .filter(|n| matches!(n.status.as_str(), "raw" | "shaping"))
-            .map(|n| n.id.clone())
-            .collect();
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(section_head("Notes", None))
-            .child(Tag::new("Rough notes"))
-            .when_some(self.notes.value.as_ref(), |el, notes| {
-                el.child(Count::new(notes.iter().filter(|n| n.is_open()).count()))
-            })
-            .child(hint("Capture an idea before it becomes a ticket."))
-            .child(div().flex_1())
-            .when(refinable.len() > 1, |el| {
-                let ids = refinable.clone();
-                el.child(
-                    Button::new("notes-refine-all", format!("Refine all {}", ids.len()))
-                        .pending(refining)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.start_refinement(ids.clone(), cx)
-                        })),
-                )
-            });
-        let body = tab_body("planning-notes").child(head);
-        let Some(notes) = &self.notes.value else {
-            return body
-                .child(note(match &self.notes.error {
-                    Some(error) => format!("Could not load notes: {error}"),
-                    None => "Loading notes…".to_owned(),
-                }))
-                .into_any_element();
-        };
-        let open: Vec<_> = notes.iter().filter(|n| n.is_open()).collect();
-        let closed = notes.len() - open.len();
-        let now = now_seconds();
-        body.when(open.is_empty(), |el| {
-            el.child(note(
-                "No notes yet. Capture rough ideas here before they become tickets.",
-            ))
-        })
-        .children(open.into_iter().map(|n| {
-            let id = n.id.clone();
-            let open_id = n.id.clone();
-            card()
-                .flex_none()
-                .child(
-                    row()
-                        .child(title(n.heading()))
-                        .child(Tag::new(match n.status.as_str() {
-                            "raw" => "Raw".to_owned(),
-                            "shaping" => "Shaping".to_owned(),
-                            "promoted" => "Ticketed".to_owned(),
-                            other => other.to_owned(),
-                        }))
-                        .child(div().flex_1())
-                        .child(hint(relative_time(&n.updated_at, now)))
-                        .child(
-                            Button::new(SharedString::from(format!("open-{open_id}")), "Open")
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.open_note(open_id.clone(), cx)
-                                })),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!("refine-{id}")), "Refine")
-                                .pending(refining)
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.start_refinement(vec![id.clone()], cx)
-                                })),
-                        ),
-                )
-                .when(!n.excerpt.trim().is_empty(), |el| {
-                    el.child(cards::dim(n.excerpt.trim().to_owned()))
-                })
-                .children(n.produced_tickets.iter().map(|ticket| {
-                    hint(format!(
-                        "→ {} · {}",
-                        ticket.title,
-                        ticket.status.replace('_', " ")
-                    ))
-                }))
-        }))
-        .when(closed > 0, |el| {
-            el.child(hint(format!(
-                "{closed} archived or dismissed note{} are not listed in the native app.",
-                plural(closed)
-            )))
-        })
-        .into_any_element()
     }
 
     pub(super) fn render_plan(&self, cx: &mut Context<Self>) -> AnyElement {

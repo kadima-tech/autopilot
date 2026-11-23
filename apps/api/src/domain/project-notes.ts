@@ -35,21 +35,93 @@ function noteStatus(value: unknown): ProjectNoteStatus {
     : "raw";
 }
 
-/** Collapse Markdown-ish text into one readable line without shipping the body. */
-export function projectNoteExcerpt(body: string, max = PROJECT_NOTE_EXCERPT_LENGTH): string {
-  const plain = String(body ?? "")
+/** Strip Markdown markers line by line; line breaks are kept. */
+function plainMarkdown(text: string): string {
+  return String(text ?? "")
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
     .replace(/^[ \t]*>[ \t]?/gm, "")
-    .replace(/^[ \t]*([-*+]|\d+[.)])[ \t]+/gm, "")
-    .replace(/[*_~]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/^[ \t]*([-*+]|\d+[.)])[ \t]+(\[[ xX]\][ \t]+)?/gm, "")
+    .replace(/[*_~]/g, "");
+}
+
+/** Cut one line to `max` characters, at a word boundary when one is near. */
+function clip(line: string, max: number): string {
+  if (line.length <= max) return line;
+  const cut = line.slice(0, Math.max(0, max - 1));
+  const space = cut.lastIndexOf(" ");
+  return `${(space >= max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.-]+$/, "")}…`;
+}
+
+/** Collapse Markdown-ish text into one readable line without shipping the body. */
+export function projectNoteExcerpt(body: string, max = PROJECT_NOTE_EXCERPT_LENGTH): string {
+  const plain = plainMarkdown(body).replace(/\s+/g, " ").trim();
   if (plain.length <= max) return plain;
   return `${plain.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
+}
+
+/** What a note with no title and no readable text is called. */
+export const UNTITLED_NOTE = "Untitled note";
+/** A generated title stays short enough to scan in a list. */
+export const GENERATED_NOTE_TITLE_LENGTH = 80;
+
+/**
+ * The title a note is stored with: the one given, else one generated from the
+ * body's first readable line. Every note write goes through this, so a note
+ * always has a title to list, search and name its breakout after.
+ */
+export function projectNoteTitle(title: unknown, body: unknown): string {
+  const given = String(title ?? "").trim();
+  if (given) return given;
+  const line = plainMarkdown(String(body ?? ""))
+    .split("\n")
+    .map((part) => part.replace(/\s+/g, " ").trim())
+    .find((part) => /[\p{L}\p{N}]/u.test(part));
+  return line ? clip(line, GENERATED_NOTE_TITLE_LENGTH) : UNTITLED_NOTE;
+}
+
+/** The title of the breakout a refinement of `notes` is worked in. */
+export function refinementBreakoutTitle(notes: ReadonlyArray<{ title: string; body?: string }>): string {
+  const first = notes[0] ? projectNoteTitle(notes[0].title, notes[0].body) : UNTITLED_NOTE;
+  return `Refine: ${first}${notes.length > 1 ? ` +${notes.length - 1} more` : ""}`.slice(0, 160);
+}
+
+/**
+ * Give every stored note without a title its generated one, and rename the
+ * refinement breakouts that were titled before their notes had one. Runs at
+ * boot; idempotent. The revision moves so an editor holding the untitled copy
+ * reloads instead of saving over the new title.
+ */
+export async function titleUntitledNotes(db: Db): Promise<number> {
+  const untitled = await db.rows<Row>(`select id, body from project_notes where btrim(title) = ''`);
+  for (const note of untitled) {
+    await db.rows(
+      `update project_notes set title = $2, revision = revision + 1 where id = $1 and btrim(title) = ''`,
+      [note.id, projectNoteTitle("", note.body)],
+    );
+  }
+  const breakouts = await db.rows<Row>(
+    `select b.id, b.conversation_id,
+            coalesce((select jsonb_agg(jsonb_build_object('title', n.title, 'body', n.body) order by i.created_at, i.id)
+                        from note_refinement_sessions s
+                        join note_refinement_items i on i.session_id = s.id
+                        join project_notes n on n.id = i.note_id
+                       where s.conversation_id = b.conversation_id), '[]'::jsonb) as notes
+       from planning_breakouts b
+      where b.title like $1`,
+    [`Refine: ${UNTITLED_NOTE}%`],
+  );
+  for (const breakout of breakouts) {
+    const notes = Array.isArray(breakout.notes) ? breakout.notes : [];
+    if (notes.length === 0) continue;
+    const title = refinementBreakoutTitle(notes);
+    await db.rows(`update planning_breakouts set title = $2 where id = $1`, [breakout.id, title]);
+    await db.rows(`update planning_conversations set title = $2 where id = $1`, [breakout.conversation_id, title]);
+  }
+  return untitled.length;
 }
 
 function createdAt(value: unknown): string {

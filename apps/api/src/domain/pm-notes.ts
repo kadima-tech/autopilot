@@ -15,7 +15,7 @@ import {
   routeNote,
   type RouteProject,
 } from "./note-capture";
-import { getProjectNoteView } from "./project-notes";
+import { getProjectNoteView, projectNoteTitle } from "./project-notes";
 import type { EventStore } from "./store";
 
 type Row = Record<string, any>;
@@ -238,7 +238,7 @@ async function storePmNote(
     [
       newId("pnote"),
       input.projectId,
-      input.title,
+      projectNoteTitle(input.title, input.body),
       input.body,
       input.basis,
       input.confidence,

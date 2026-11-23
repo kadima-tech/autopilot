@@ -111,6 +111,7 @@ pub struct TextInput {
     area: Option<area::AreaLayout>,
     secret: bool,
     bare: bool,
+    heading: bool,
     max_len: Option<usize>,
 }
 
@@ -136,6 +137,7 @@ impl TextInput {
             area: None,
             secret: false,
             bare: false,
+            heading: false,
             max_len: None,
         }
     }
@@ -159,6 +161,13 @@ impl TextInput {
     /// them (the sidebar search, the command palette).
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// A multiline field whose first line is a heading: larger and bold, as
+    /// a note's title on the first line of the note.
+    pub fn heading_first_line(mut self) -> Self {
+        self.heading = true;
         self
     }
 
@@ -286,7 +295,13 @@ impl TextInput {
         };
         let line_height = layout.line_height();
         let at = layout.position(self.cursor_offset());
-        let target_y = at.y + line_height * rows;
+        // Down leaves the cursor's own row, which may be a taller heading.
+        let step = if rows > 0. {
+            layout.line_height_at(self.cursor_offset())
+        } else {
+            line_height
+        };
+        let target_y = at.y + step * rows;
         let offset = if target_y < px(0.) {
             0
         } else {
@@ -653,7 +668,10 @@ impl EntityInputHandler for TextInput {
             let (start, end) = (layout.position(range.start), layout.position(range.end));
             return Some(Bounds::from_corners(
                 point(origin.x + start.x, origin.y + start.y),
-                point(origin.x + end.x, origin.y + end.y + layout.line_height()),
+                point(
+                    origin.x + end.x,
+                    origin.y + end.y + layout.line_height_at(range.end),
+                ),
             ));
         }
         let last_layout = self.last_layout.as_ref()?;

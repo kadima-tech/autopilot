@@ -55,6 +55,11 @@ pub fn awaiting_review(status: &str) -> bool {
     matches!(status, "ready_for_review" | "ready_to_merge")
 }
 
+/// A search box's query as [`contains_needle`] compares it: trimmed, lower case.
+pub fn search_needle(query: &str) -> String {
+    query.trim().to_lowercase()
+}
+
 /// Whether any of `fields` contains `needle`, ignoring case. An empty
 /// needle matches everything; the caller passes it trimmed and lowercased.
 pub fn contains_needle(fields: &[&str], needle: &str) -> bool {

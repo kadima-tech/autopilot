@@ -33,14 +33,15 @@ use autopilot_shared::design::ProjectTask;
 use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::memory::{MemoryDetail, MemorySearchResponse, WorkerMemoryContext};
 use autopilot_shared::planning::{
-    open_decisions, BreakoutFilter, PlanningConversation, PlanningDetail, PlanningOverview,
+    open_decisions, BreakoutFilter, NoteFilter, PlanningConversation, PlanningDetail,
+    PlanningOverview,
     PlanningTab, ProjectNote, ProjectNoteBody, AUTONOMY, AUTONOMY_HINT,
 };
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::{Banner, InputEvent, TextInput};
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, Subscription, Window};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 type Chat = Entity<ChatView<ApiChatSource>>;
@@ -109,10 +110,22 @@ pub struct PlanningScreen {
     history: Loaded<PlanningDetail>,
     history_before: Option<i64>,
     notes: Loaded<Vec<ProjectNote>>,
+    /// The Notes tab's search and status filter; both narrow the loaded list.
+    notes_query: Entity<TextInput>,
+    notes_filter: NoteFilter,
+    /// The notes ticked for a bulk refine or delete.
+    notes_selected: BTreeSet<String>,
+    notes_archiving: bool,
+    /// The editor pane holds a new, not yet created note.
+    note_draft: bool,
+    /// The title and body last saved (or read), so an edit is told from a fill.
+    note_sent: (String, String),
+    /// Counts edits; a pending save only runs if no edit came after it.
+    note_edits: u64,
     /// The note opened in full, keyed by its id, and its editable fields.
     note_open: Loaded<ProjectNoteBody>,
-    note_title: Entity<TextInput>,
-    note_body: Entity<TextInput>,
+    /// The open note in one field: the title on its first line, as a heading.
+    note_editor: Entity<TextInput>,
     note_busy: bool,
     note_error: Option<String>,
     memory: Loaded<MemorySearchResponse>,
@@ -181,9 +194,18 @@ impl PlanningScreen {
         let breakout_search =
             cx.new(|cx| TextInput::new("Search breakouts…", cx));
         cx.observe(&breakout_search, |_, _, cx| cx.notify()).detach();
-        let note_title = cx.new(|cx| TextInput::new("Title", cx));
-        let note_body = cx.new(|cx| TextInput::new("Write the note…", cx).multiline(30));
+        let note_editor = cx.new(|cx| {
+            TextInput::new("Title", cx)
+                .multiline(10_000)
+                .min_rows(30)
+                .heading_first_line()
+                .bare()
+        });
+        cx.observe(&note_editor, |this, _, cx| this.note_edited(cx))
+            .detach();
         let memory_query = cx.new(|cx| TextInput::new("Search project memory…", cx));
+        let notes_query = cx.new(|cx| TextInput::new("Search notes…", cx));
+        cx.observe(&notes_query, |_, _, cx| cx.notify()).detach();
         let memory_correction =
             cx.new(|cx| TextInput::new("Correct the statement…", cx).multiline(4));
         let memory_reason = cx.new(|cx| TextInput::new("Why is this correction needed?", cx));
@@ -227,9 +249,15 @@ impl PlanningScreen {
             history: Loaded::default(),
             history_before: None,
             notes: Loaded::default(),
+            notes_query,
+            notes_filter: NoteFilter::default(),
+            notes_selected: BTreeSet::new(),
+            notes_archiving: false,
+            note_draft: false,
+            note_sent: Default::default(),
+            note_edits: 0,
             note_open: Loaded::default(),
-            note_title,
-            note_body,
+            note_editor,
             note_busy: false,
             note_error: None,
             memory: Loaded::default(),
@@ -321,6 +349,8 @@ impl PlanningScreen {
             self.history = Loaded::default();
             self.notes = Loaded::default();
             self.note_open = Loaded::default();
+            self.note_draft = false;
+            self.notes_selected.clear();
             self.memory = Loaded::default();
             self.memory_detail = Loaded::default();
             self.memory_contexts.clear();
@@ -544,7 +574,7 @@ impl PlanningScreen {
             &self.client,
             cx,
             move |client| client.project_notes(&request),
-            move |this, result, stage, _| {
+            move |this, result, stage, cx| {
                 if this.notes.key != project {
                     return;
                 }
@@ -555,7 +585,20 @@ impl PlanningScreen {
                 this.notes.loading = stage.refreshing();
                 match result {
                     Ok(notes) => {
+                        this.notes_selected
+                            .retain(|id| notes.iter().any(|note| &note.id == id));
+                        // Like a notes app, the pane shows a note from the
+                        // start: the newest open one until another is picked.
+                        let first = notes
+                            .iter()
+                            .find(|note| note.is_open())
+                            .map(|note| note.id.clone());
                         this.notes.value = Some(notes);
+                        if this.note_open.key.is_empty() && !this.note_draft {
+                            if let Some(first) = first {
+                                this.open_note(first, cx);
+                            }
+                        }
                         this.notes.error = None;
                     }
                     Err(error) => this.notes.error = Some(error.to_string()),

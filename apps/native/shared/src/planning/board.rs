@@ -4,7 +4,7 @@
 //! button posts as `projectTask.reorder`.
 
 use crate::design::{stage_label, BoardColumn, ProjectTask, TaskAssignee, BOARD_COLUMNS};
-use crate::present::{contains_needle, count_noun};
+use crate::present::{contains_needle, count_noun, search_needle};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 
@@ -204,7 +204,7 @@ pub fn filter_tasks<'a>(
     project_name: &str,
     filters: &BoardFilters,
 ) -> Vec<&'a ProjectTask> {
-    let needle = filters.query.trim().to_lowercase();
+    let needle = search_needle(&filters.query);
     tasks
         .iter()
         .filter(|task| task.project_id == project_id)
@@ -248,7 +248,7 @@ pub fn board_view<'a>(
     project_name: &str,
     filters: &BoardFilters,
 ) -> BoardView<'a> {
-    let needle = filters.query.trim().to_lowercase();
+    let needle = search_needle(&filters.query);
     let viewer = filters.viewer.as_ref();
     let mut lists: [Vec<&ProjectTask>; BOARD_COLUMNS.len()] = Default::default();
     let mut base_in = [0usize; BOARD_COLUMNS.len()];
