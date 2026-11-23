@@ -118,6 +118,8 @@ type RuntimeRequestResult = {
   screenshot?: { name: string; mimeType: string; data: string };
   /** Where a `workspace.exec` ran, or why not; absent from an older worker. */
   checkout?: ExecCheckout;
+  /** The command's exit status, when it exited (`investigate.exec`). */
+  exitCode?: number;
 };
 
 
@@ -147,6 +149,8 @@ interface SocketEntry {
   forgeWorkspace: boolean;
   /** It advertised `capabilities.checkoutOnDemand`: it can prepare a checkout for `workspace.exec`. */
   checkoutOnDemand: boolean;
+  /** It advertised `capabilities.investigate`: it runs `investigate.exec`. */
+  investigate: boolean;
   protocol: number;
   /** The worker process behind this socket; a restart gets a new id. */
   incarnation: string | null;
@@ -523,6 +527,70 @@ export class WorkerHub {
   }
 
   /**
+   * Whether a runtime is connected, approved and runs investigation commands:
+   * `null` when it can, otherwise why not, in words for the agent.
+   */
+  investigateUnavailable(runtimeId: string): string | null {
+    const entry = this.sockets.get(runtimeId);
+    if (!entry || entry.ws.readyState !== WebSocket.OPEN) return `The computer ${runtimeId} is not online. Ask the user to start Autopilot's worker there.`;
+    if (!entry.approved) return `The computer ${runtimeId} is not approved yet; the user approves it in Settings › Computers.`;
+    if (!entry.investigate) return `The worker on ${runtimeId} is too old to investigate; it updates itself to the latest main, or the user updates it.`;
+    return null;
+  }
+
+  /** Runtimes that are connected now, by id. */
+  onlineRuntimeIds(): Set<string> {
+    return new Set([...this.sockets.values()].filter((entry) => entry.ws.readyState === WebSocket.OPEN).map((entry) => entry.runtimeId));
+  }
+
+  /**
+   * Run one investigation command on a runtime, outside any checkout, and
+   * wait for its result. `stream` sends each output line to `onProgress`
+   * while it runs; `requestId` lets `stopInvestigation` end it.
+   */
+  investigateExec(input: {
+    runtimeId: string;
+    command: string;
+    cwd?: string | null;
+    timeoutMs: number;
+    stream?: boolean;
+    env?: Record<string, string>;
+    requestId?: string;
+    onProgress?: (line: string) => void;
+  }): Promise<RuntimeRequestResult> {
+    const unavailable = this.investigateUnavailable(input.runtimeId);
+    if (unavailable) return Promise.resolve({ ok: false, detail: unavailable });
+    const seconds = Math.max(1, Math.round(input.timeoutMs / 1000));
+    return this.requestRuntime({
+      runtimeId: input.runtimeId,
+      ...(input.requestId ? { requestId: input.requestId } : {}),
+      doing: "running an investigation command",
+      nobody: "No runtime is online.",
+      // A little longer than the worker's own limit, so its answer (with the output so far) arrives first.
+      timeoutMs: input.timeoutMs + 15_000,
+      timeoutDetail: `The computer did not answer within ${seconds} seconds.`,
+      ...(input.onProgress ? { onProgress: input.onProgress } : {}),
+      message: (requestId) => ({
+        type: "investigate.exec",
+        requestId,
+        command: input.command,
+        ...(input.cwd ? { cwd: input.cwd } : {}),
+        timeoutMs: input.timeoutMs,
+        stream: input.stream === true,
+        ...(input.env ? { env: input.env } : {}),
+      }),
+    });
+  }
+
+  /** End a running `investigateExec`; its result arrives with the output so far. */
+  stopInvestigation(runtimeId: string, requestId: string): boolean {
+    const entry = this.sockets.get(runtimeId);
+    if (!entry || entry.ws.readyState !== WebSocket.OPEN) return false;
+    this.send(entry.ws, { type: "investigate.stop", requestId });
+    return true;
+  }
+
+  /**
    * Send one request to a runtime and wait for its result message.
    *
    * Without a runtime id the local runtime is preferred, because that is the
@@ -530,6 +598,8 @@ export class WorkerHub {
    */
   private requestRuntime(options: {
     runtimeId?: string;
+    /** Use this id, so the caller can address the request later (`investigate.stop`). */
+    requestId?: string;
     doing: string;
     nobody: string;
     timeoutMs: number;
@@ -549,7 +619,7 @@ export class WorkerHub {
           : options.nobody,
       });
     }
-    const requestId = randomUUID();
+    const requestId = options.requestId ?? randomUUID();
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.runtimeRequests.delete(requestId);
@@ -684,6 +754,7 @@ export class WorkerHub {
             transports: advertisedTransports(msg.capabilities as Record<string, unknown>),
             forgeWorkspace: msg.capabilities?.forgeWorkspace === true,
             checkoutOnDemand: msg.capabilities?.checkoutOnDemand === true,
+            investigate: msg.capabilities?.investigate === true,
             protocol,
             incarnation:
               typeof msg.incarnation === "string" && msg.incarnation.trim()
@@ -805,6 +876,7 @@ export class WorkerHub {
             ...(typeof msg.output === "string" ? { output: msg.output } : {}),
             ...(msg.screenshot ? { screenshot: msg.screenshot } : {}),
             ...(typeof msg.checkout === "string" ? { checkout: msg.checkout } : {}),
+            ...(typeof msg.exitCode === "number" ? { exitCode: msg.exitCode } : {}),
           });
           return;
         }

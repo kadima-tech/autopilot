@@ -15,6 +15,7 @@
 //! autopilot playbook set …      playbook.record: record how to run, test or screenshot the project
 //! autopilot repo switch …       repo.switch: move the ticket to another repository of the project
 //! autopilot planning <tool> …   planning.<tool>: PM and breakout project tools
+//! autopilot investigate …       investigate: look at a computer or an app on it, under the user's permission rules
 //! autopilot tool <key> …        a tool a plugin provides (files it returns are written to .autopilot/tool-files)
 //! autopilot approval hook       Claude Code's PreToolUse hook
 //! ```
@@ -36,6 +37,8 @@ use crate::context::AdapterContext;
 use crate::env::Env;
 use crate::homes::run_dir;
 use crate::process::APPROVAL_WAIT_MS;
+
+mod investigate;
 
 /// The file beside the wrapper holding the run's grants and token.
 const CONFIG_FILE: &str = "autopilot-tool.json";
@@ -217,6 +220,13 @@ const USAGE: &str = "usage:
   autopilot playbook set <toolchains|run|runFake|runReal|build|test|capture> --command \"...\" [--note \"...\"]
   autopilot repo switch <repository> [--reason \"...\"]
   autopilot planning context|focus|action|plan|refine|note|config|memory [--input JSON | --input-file FILE]
+  autopilot investigate targets
+  autopilot investigate request --target \"<name>\" [--computer <id|name>] --scope \"<what and why>\" [--kind app|computer] [--log PATH]... [--data-dir PATH] [--process NAME] [--port N] [--cwd PATH]
+  autopilot investigate read --target <name> [--computer <c>] [--lines N] <path|url>
+  autopilot investigate run --target <name> [--computer <c>] -- <command>
+  autopilot investigate watch --target <name> [--computer <c>] [--label \"...\"] [--for SECONDS] (--log PATH | -- <command>)
+  autopilot investigate output <watchId> [--since N]
+  autopilot investigate stop <watchId>
   autopilot tool <key> [JSON | --input-file FILE]";
 
 /// How the command ended: what to print and the exit code.
@@ -305,6 +315,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             };
             (format!("planning.{tool}"), rest, Verb::Planning)
         }
+        ["investigate", rest @ ..] => ("investigate".into(), rest, Verb::Investigate),
         ["tool", rest @ ..] => {
             let Some(key) = rest.first() else { return ToolOutcome::usage("tool needs the tool's key") };
             ((*key).to_owned(), rest, Verb::Plugin)
@@ -319,6 +330,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             Verb::RepoSwitch => "repo switch is not available on this run: this project has no other repository to move to".to_owned(),
             Verb::Planning => format!("planning {} is not available on this run", rest[0]),
             Verb::Plugin => format!("the tool {} is not available on this run", rest[0]),
+            Verb::Investigate => "investigate is not available on this run".to_owned(),
             _ => "this command is not available on this run".to_owned(),
         };
         return ToolOutcome::usage(&refusal);
@@ -338,6 +350,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         Verb::RepoSwitch => repo_switch(&rest[1..], url, &auth).await,
         Verb::Planning => planning_tool(&rest, url, &auth).await,
         Verb::Plugin => plugin_tool(&rest[1..], url, &auth).await,
+        Verb::Investigate => investigate::run(&rest, url, &auth, &config).await,
     }
 }
 
@@ -352,6 +365,7 @@ enum Verb {
     RepoSwitch,
     Planning,
     Plugin,
+    Investigate,
 }
 
 /// POST to the control plane; `Err` holds the message to print.

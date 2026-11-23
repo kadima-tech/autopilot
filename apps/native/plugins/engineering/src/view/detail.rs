@@ -23,7 +23,8 @@ use autopilot_ui::images::{self, thumbnail};
 use autopilot_ui::markdown;
 use autopilot_shared::present::{diff_file_entries, keep_diff_file, parse_patch, ParsedDiff};
 use autopilot_ui::prelude::*;
-use autopilot_ui::theme::{color, theme};
+use autopilot_ui::theme::{color, text, theme};
+use autopilot_shared::investigate::{WatchView, WATCHING};
 use autopilot_ui::{
     code_block, diff_row, mono, Banner, Button, ButtonVariant, EmptyNote, ImageViewer, Pill,
     SelectableList, Tag, Tabs,
@@ -90,6 +91,8 @@ pub(super) struct Detail {
     pub(super) busy: Option<String>,
     pub(super) action_error: Option<String>,
     pub(super) action_note: Option<String>,
+    /// What the agent is watching on a computer now, for the watching bar.
+    pub(super) watches: Vec<WatchView>,
 }
 
 impl Detail {
@@ -116,6 +119,7 @@ impl Detail {
             busy: None,
             action_error: None,
             action_note: None,
+            watches: Vec::new(),
         }
     }
 
@@ -1987,6 +1991,71 @@ impl EngineeringScreen {
         );
     }
 
+    /// The watches running on this workstream, for the watching bar.
+    pub(super) fn load_watches(&mut self, cx: &mut Context<Self>) {
+        let Some(workstream_id) = self.selected.clone() else {
+            return;
+        };
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.active_watches(&workstream_id),
+            move |this, result, _| {
+                if let (Some(detail), Ok(watches)) = (this.detail.as_mut(), result) {
+                    detail.watches = watches;
+                }
+            },
+        );
+    }
+
+    fn stop_watch(&mut self, id: String, cx: &mut Context<Self>) {
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.stop_watch(&id),
+            move |this, result, cx| {
+                if let (Err(error), Some(detail)) = (result, this.detail.as_mut()) {
+                    detail.action_error = Some(format!("Could not stop watching: {}", error.message()));
+                }
+                this.load_watches(cx);
+            },
+        );
+    }
+
+    /// "The agent is watching · <stream> · <computer>" with Stop, under the
+    /// run's head while a watch runs (design annotation a2).
+    fn render_watching(&self, detail: &Detail, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let watch = detail.watches.first()?.clone();
+        let base = theme().base;
+        let id = watch.id.clone();
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(9.))
+                .px(px(20.))
+                .py(px(8.))
+                .bg(color(base.panel))
+                .border_b_1()
+                .border_color(color(base.line))
+                .text_size(text::control())
+                .child(div().text_color(color(base.green)).child("●"))
+                .child(
+                    div()
+                        .flex()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(WATCHING))
+                        .child(div().text_color(color(base.dim)).child(watch.bar_detail())),
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new(SharedString::from(format!("watch-stop-{id}")), "Stop")
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.stop_watch(id.clone(), cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// The immutable starting-context note for this workstream's latest run.
     pub(super) fn render_memory(&self, detail: &Detail) -> AnyElement {
         let base = theme().base;
@@ -2127,6 +2196,7 @@ impl EngineeringScreen {
             .flex()
             .flex_col()
             .child(self.render_detail_head(&ws, cx))
+            .children(self.render_watching(detail, cx))
             .child(body)
             .into_any_element()
     }

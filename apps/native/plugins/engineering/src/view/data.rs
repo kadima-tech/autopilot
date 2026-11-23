@@ -167,6 +167,7 @@ impl EngineeringScreen {
         let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
         self.detail = Some(Detail::new(id.clone(), chat, backend));
         self.load_usage(cx);
+        self.load_watches(cx);
         match self.current_tab() {
             Tab::Changes => self.load_diff(cx),
             Tab::Memory => self.load_memory_context(cx),
@@ -204,6 +205,10 @@ impl EngineeringScreen {
         }
         if event.kind.starts_with("run.") {
             self.load_usage(cx);
+        }
+        // A watch starts or stops, or the run behind it ends.
+        if autopilot_shared::investigate::touches_watches(&event.kind) || matches!(event.kind.as_str(), "run.completed" | "run.failed" | "run.cancelled") {
+            self.load_watches(cx);
         }
     }
 }

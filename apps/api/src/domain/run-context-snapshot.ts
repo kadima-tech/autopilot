@@ -41,6 +41,7 @@ const EXPECTED_WORKSTREAM_TOOLS = [
   { id: "memory.propose", name: "Propose memory" },
   { id: "discovery.record", name: "Record discovery" },
   { id: "playbook.record", name: "Record playbook entry" },
+  { id: "investigate", name: "Investigate a computer or an app on it" },
 ] as const;
 
 export interface RunContextAttachmentInput {

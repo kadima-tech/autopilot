@@ -70,6 +70,9 @@ pub struct WorkerCapabilities {
     /// (`WorkspaceExec::checkout`); an older worker must not be sent one.
     #[contract(optional)]
     pub checkout_on_demand: Option<bool>,
+    /// Runs `investigate.exec` and `investigate.stop`; an older worker must not be sent one.
+    #[contract(optional)]
+    pub investigate: Option<bool>,
     /// The commit the worker was built from, when its supervisor knows it.
     #[contract(optional)]
     pub commit: Option<String>,
@@ -549,6 +552,32 @@ pub struct WorkspaceExecResult {
     /// Absent from a worker that predates on-demand checkouts.
     #[contract(optional)]
     pub checkout: Option<ExecCheckout>,
+    /// The command's exit status, when it exited; absent from older workers.
+    #[contract(optional)]
+    pub exit_code: Option<i64>,
+}
+
+/// Run one investigation command through the shell on this computer, outside
+/// any checkout; answered by `workspace.exec.result` (with `exit_code`). With
+/// `stream`, each output line is a `workspace.exec.progress` while it runs.
+#[view]
+pub struct InvestigateExec {
+    pub request_id: String,
+    pub command: String,
+    /// The target's folder (`~` is this computer's home); absent means home.
+    #[contract(optional)]
+    pub cwd: Option<String>,
+    pub timeout_ms: i64,
+    pub stream: bool,
+    /// Extra environment for the command.
+    #[contract(optional)]
+    pub env: Option<std::collections::BTreeMap<String, String>>,
+}
+
+/// Stop a running `investigate.exec`; it answers with its result so far.
+#[view]
+pub struct InvestigateStop {
+    pub request_id: String,
 }
 
 #[view]
@@ -587,6 +616,10 @@ pub enum ControlToWorker {
     WorkspacesRelease(WorkspacesRelease),
     #[serde(rename = "workspace.exec")]
     WorkspaceExec(Box<WorkspaceExec>),
+    #[serde(rename = "investigate.exec")]
+    InvestigateExec(InvestigateExec),
+    #[serde(rename = "investigate.stop")]
+    InvestigateStop(InvestigateStop),
     #[serde(rename = "broker.token.result")]
     BrokerTokenResult(BrokerTokenResult),
     #[serde(rename = "error")]

@@ -96,6 +96,11 @@ pub fn pill(status: &str, tokens: &Tokens) -> PillColors {
             fg: 0xff8a72,
             ..plain
         },
+        // An investigation part that asks, as the approval card tags it.
+        "attention" => PillColors {
+            fg: tokens.amber,
+            ..plain
+        },
         "cancelled" | "archived" => PillColors {
             fg: tokens.faint,
             ..plain

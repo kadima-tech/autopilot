@@ -41,6 +41,7 @@ pub mod harness;
 pub mod harness_credentials;
 pub mod harness_settings;
 pub mod harnesses;
+pub mod investigate;
 pub mod mcp;
 pub mod memory;
 pub mod mentions;

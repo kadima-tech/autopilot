@@ -17,7 +17,7 @@ type Row = Record<string, any>;
 
 export const SETTINGS_ACTOR = "local-user";
 
-export type AuditSubjectKind = "runtime" | "device" | "credential" | "vault" | "broker";
+export type AuditSubjectKind = "runtime" | "device" | "credential" | "vault" | "broker" | "investigation_target" | "investigation_rule" | "project";
 
 export interface AuditInput {
   action: string;

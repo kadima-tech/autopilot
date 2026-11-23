@@ -64,6 +64,12 @@ pub enum VaultAuditSubjectKind {
     Credential,
     Vault,
     Broker,
+    /// An investigation target approved, re-reached or revoked.
+    InvestigationTarget,
+    /// An investigation permission rule added, re-reached or revoked.
+    InvestigationRule,
+    /// A project's investigation mode.
+    Project,
 }
 
 /// One approval, revocation or rotation, with who did it and when.

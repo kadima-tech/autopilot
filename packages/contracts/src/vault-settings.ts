@@ -89,7 +89,7 @@ export interface VaultAuditEntry {
    * `device.reject`, `device.revoke`, `credential.rotate`, `vault.rotate`,
    * `broker.account.*`, `broker.mint`. */
   action: string;
-  subjectKind: "runtime" | "device" | "credential" | "vault" | "broker";
+  subjectKind: "runtime" | "device" | "credential" | "vault" | "broker" | "investigation_target" | "investigation_rule" | "project";
   subjectId: string;
   subjectLabel: string;
   actorId: string;

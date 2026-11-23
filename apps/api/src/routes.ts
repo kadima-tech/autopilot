@@ -1626,6 +1626,46 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     const result = await commands.accessTool({ token: runToken(req.headers as Record<string, unknown>, body), op, body });
     return reply.code(toolResultStatus(result)).send(result);
   };
+  // `autopilot investigate <op>`: targets, requests, reads, commands and watches.
+  app.post("/api/agent/tools/investigate/:op", async (req: FastifyRequest<{ Params: { op: string } }>, reply: FastifyReply) => {
+    const body = { ...((req.body ?? {}) as Record<string, unknown>) };
+    const result = await commands.investigateTool({ token: runToken(req.headers as Record<string, unknown>, body), op: req.params.op, body });
+    return reply.code(toolResultStatus(result)).send(result);
+  });
+
+  // Settings › Access: investigation targets and rules, and the run's watching bar.
+  const investigations = commands.investigations;
+  const answer = (reply: FastifyReply, result: { ok: boolean; error?: string } & Record<string, unknown>) =>
+    result.ok ? reply.send(result) : reply.code(400).send({ error: result.error });
+  // Like every other settings route: the operator of this install.
+  const actor = (_req: FastifyRequest) => "local-user";
+  app.get("/api/investigations", async () => investigations.overview());
+  app.post("/api/investigations/targets/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) =>
+    answer(reply, await investigations.setTargetReach(req.params.id, (req.body as Record<string, unknown> | undefined)?.reach, actor(req))),
+  );
+  app.post("/api/investigations/targets/:id/revoke", async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) =>
+    answer(reply, await investigations.revokeTarget(req.params.id, actor(req))),
+  );
+  app.post("/api/investigations/rules", async (req: FastifyRequest, reply: FastifyReply) =>
+    answer(reply, await investigations.addRule((req.body ?? {}) as Record<string, unknown>, actor(req))),
+  );
+  app.post("/api/investigations/rules/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) =>
+    answer(reply, await investigations.setRuleReach(req.params.id, (req.body as Record<string, unknown> | undefined)?.reach, actor(req))),
+  );
+  app.post("/api/investigations/rules/:id/revoke", async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) =>
+    answer(reply, await investigations.revokeRule(req.params.id, actor(req))),
+  );
+  app.post("/api/investigations/mode", async (req: FastifyRequest, reply: FastifyReply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    return answer(reply, await investigations.setMode(String(body.projectId ?? ""), body.mode, actor(req)));
+  });
+  app.get("/api/workstreams/:id/investigations/watches", async (req: FastifyRequest<{ Params: { id: string } }>) => ({
+    watches: await investigations.activeWatches(req.params.id),
+  }));
+  app.post("/api/investigations/watches/:id/stop", async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) =>
+    answer(reply, await investigations.stopWatch(req.params.id, "user")),
+  );
+
   app.post("/api/agent/tools/access/propose", accessTool("propose"));
   app.post("/api/agent/tools/access/read", accessTool("read"));
   app.post("/api/agent/tools/access/write", accessTool("write"));

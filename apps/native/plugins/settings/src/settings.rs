@@ -3283,7 +3283,7 @@ impl SettingsSection {
             SettingsSection::Computers => "Computers",
             SettingsSection::HarnessDefaults => "Harness defaults",
             SettingsSection::Security => "Security",
-            SettingsSection::ExternalAccess => "External access",
+            SettingsSection::ExternalAccess => "Access",
             SettingsSection::Activity => "Activity",
             SettingsSection::Voice => "Voice",
         }
@@ -3296,7 +3296,7 @@ impl SettingsSection {
             SettingsSection::Computers => "The computers that run the app or take work, and whether they are allowed to.",
             SettingsSection::HarnessDefaults => "How every project runs unless it overrides a setting in its Harnesses tab.",
             SettingsSection::Security => "Advanced: the encrypted store your accounts are kept in, its recovery key, and per-account keys.",
-            SettingsSection::ExternalAccess => "Manage retained read access for projects' Engineering runs across harnesses. Each write requires its own approval.",
+            SettingsSection::ExternalAccess => "What agents may reach: environments they read through a retained grant, and the computers and apps they investigate, with the rules and reach you approved. Each write requires its own approval.",
             SettingsSection::Activity => "Who approved, removed or changed what, and when.",
             SettingsSection::Voice => "Talk to Autopilot: the wake phrase, how speech becomes text, where audio goes, and the voice that answers.",
         }

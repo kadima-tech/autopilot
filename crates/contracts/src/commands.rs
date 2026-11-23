@@ -149,6 +149,16 @@ pub struct ApprovalResolve {
     pub remember: Option<bool>,
     /// Approve this call and switch the project to auto-approve.
     pub auto_approve: Option<bool>,
+    /// An investigation approval's reach: the computer it was asked for, or
+    /// every computer the project uses.
+    pub reach: Option<ApprovalReach>,
+}
+
+/// Where an investigation approval applies.
+#[contract]
+pub enum ApprovalReach {
+    Computer,
+    Project,
 }
 
 #[contract]

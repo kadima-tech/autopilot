@@ -43,6 +43,7 @@ import { effectiveConfiguration } from "../../app-settings";
 import { playbookPrompt, playbookRecordPrompt, playbookRecords, projectPlaybook } from "../../project-playbook";
 import { prepareDiscoveryRun } from "../../discovery";
 import { projectRepos, repoSwitchOffered, repoSwitchPrompt } from "../../repo-switch";
+import { investigatePrompt } from "../../investigate";
 import {
   MAX_RUN_RECOVERIES,
   markRunResumed,
@@ -896,6 +897,7 @@ export class WorkstreamTurnSource implements TurnSource {
         "discovery.record": `${this.apiBaseUrl}/api/agent/tools/discovery`,
         "playbook.record": `${this.apiBaseUrl}/api/agent/tools/playbook`,
         "repo.switch": switchable ? `${this.apiBaseUrl}/api/agent/tools/repo-switch` : null,
+        investigate: `${this.apiBaseUrl}/api/agent/tools/investigate`,
       },
     });
     // The prompt is built from the advertised URLs, so a revoked tool must not
@@ -1019,6 +1021,7 @@ export class WorkstreamTurnSource implements TurnSource {
     // Recording is offered only to a run that can do it.
     if (granted.has("playbook.record")) task.objective += playbookRecordPrompt(playbook);
     if (granted.has("repo.switch")) task.objective += repoSwitchPrompt(projectRepoList, project?.repo_id);
+    if (granted.has("investigate")) task.objective += investigatePrompt();
     // An engineering ticket starts with discovery: the agent inspects before it
     // implements and records the result on the ticket. A tool the library
     // revoked is not offered, and the ticket then gets no discovery step.

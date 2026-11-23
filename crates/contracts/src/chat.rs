@@ -938,6 +938,8 @@ fn workstream_line(row: &ChatEventRow) -> String {
         "run.leased" => format!("Leased to {} · epoch {}", s(get("runtimeId")), s(get("epoch"))),
         "run.started" => "Run started".to_string(),
         "attention.resolved" => format!("Attention resolved · {}", s(get("dedupeKey"))),
+        "investigate.watch.started" => crate::investigate::investigation_watch_label(&s(get("stream")), &s(get("computer"))),
+        "investigate.watch.stopped" => crate::investigate::investigation_watch_stopped_label(&s(get("stream")), &s(get("reason"))),
         // Discovery's own account of itself: one text, shared with the ticket.
         "discovery.recorded" | "discovery.decided" => {
             let message = s(get("message"));

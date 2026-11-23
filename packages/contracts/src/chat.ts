@@ -7,6 +7,7 @@ import { DESIGN_GATES, DESIGN_STAGE_LABELS } from "./design-review";
 import type { PromptPartId } from "./prompt-parts";
 import type { ConfigurationRequestView } from "./configuration";
 import { PM_REPORT_EVENT } from "./pm-reports";
+import { investigationWatchLabel, investigationWatchStoppedLabel } from "./investigate";
 
 /*
  * The unified chat model (docs/architecture/04-chat-module.md).
@@ -717,6 +718,10 @@ function workstreamLine(row: ChatEventRow): string {
       return "Run started";
     case "attention.resolved":
       return `Attention resolved · ${str(p.dedupeKey)}`;
+    case "investigate.watch.started":
+      return investigationWatchLabel(str(p.stream), str(p.computer));
+    case "investigate.watch.stopped":
+      return investigationWatchStoppedLabel(str(p.stream), str(p.reason));
     // Discovery's own account of itself: one text, shared with the ticket.
     case "discovery.recorded":
     case "discovery.decided":

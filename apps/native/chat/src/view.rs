@@ -643,6 +643,22 @@ impl<S: ChatSource> ChatView<S> {
 
     fn submit(&mut self, now: bool, cx: &mut Context<Self>) {
         let text = self.input.read(cx).text().trim().to_owned();
+        // "No, tell the agent what to do instead": the composer's text is the
+        // instructions the declined approval carries to the agent.
+        if let Some(approval) = self.answering.as_deref().and_then(autopilot_shared::investigate::declined_approval).map(str::to_owned) {
+            if text.is_empty() {
+                return;
+            }
+            let decision = autopilot_shared::investigate::InvestigationDecision {
+                approved: false,
+                remember: false,
+                reach: Default::default(),
+                note: Some(text),
+            };
+            self.decide(&approval, &decision.encode(), cx);
+            self.sent(cx);
+            return;
+        }
         let has_content = self.has_content(cx);
         let images = if self.takes_images(cx) {
             self.images.items().to_vec()
@@ -979,6 +995,9 @@ impl<S: ChatSource> ChatView<S> {
 
     fn placeholder(&self, cx: &App) -> String {
         if let Some(question) = &self.answering {
+            if autopilot_shared::investigate::declined_approval(question).is_some() {
+                return autopilot_shared::investigate::DECLINE_PLACEHOLDER.to_owned();
+            }
             return format!("Answer: {question}");
         }
         let source = self.source.read(cx);

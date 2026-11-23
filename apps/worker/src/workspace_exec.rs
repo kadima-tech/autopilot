@@ -32,7 +32,7 @@ fn tail(text: &str) -> String {
 }
 
 fn answer(request_id: &str, ok: bool, detail: impl Into<String>, output: Option<String>, screenshot: Option<ExecScreenshot>) -> WorkspaceExecResult {
-    WorkspaceExecResult { request_id: request_id.to_owned(), ok, detail: detail.into(), output, screenshot, checkout: None }
+    WorkspaceExecResult { request_id: request_id.to_owned(), ok, detail: detail.into(), output, screenshot, checkout: None, exit_code: None }
 }
 
 /// The command in the checkout this runtime already has.
