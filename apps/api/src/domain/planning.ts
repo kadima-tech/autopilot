@@ -8,7 +8,7 @@ import type { CommandResult, CommandService } from "./commands";
 import { getProvider } from "./providers";
 import type { EventStore } from "./store";
 import { newId } from "./ids";
-import { ActiveTurns, claimTurn, expiredTurns, fenceTurn, finishTurn, noteWaiting, queuedTurns, runningTurns, turnForToken } from "./chat/turn-store";
+import { ActiveTurns, activeTurn, claimTurn, expiredTurns, fenceTurn, finishTurn, noteWaiting, queuedTurns, runningTurns, turnForToken } from "./chat/turn-store";
 import { profilePayload } from "./harness-profiles";
 import { credentialUnavailableReason, leaseCredentialFor } from "./harness-credentials";
 import { billChatTurn } from "./credential-broker";
@@ -848,48 +848,108 @@ export class PlanningService {
     const prepared = prepareAttachments(body.attachments);
     const attachments = attachmentRefs(prepared);
     if (!body.text && attachments.length === 0) throw new Error("Write a message first");
+    const harness = await this.turnHarness(c, body);
+    return this.queueTurn(c, body.requestId, harness, {}, async (db, turnId) => {
+      await insertAttachments(db, prepared, {});
+      await this.event(c,turnId,"user.message",{text:body.text,attachments,...(options.delivery?{delivery:options.delivery}:{})},db);
+    });
+  }
+  /**
+   * The harness, model and account a turn runs on. A per-turn harness wins
+   * over the project setting. An explicitly chosen harness must be usable;
+   * silently routing it elsewhere would make the failed-model retry a lie.
+   */
+  private async turnHarness(c: Row, choice: { adapter?: string; model?: string; profileId?: string }) {
     const config = await this.settings(c.project_id);
     const project = await this.db.one<Row>(`select configuration from projects where id=$1`,[c.project_id]);
     const policy = projectHarnessPolicy(await effectiveConfiguration(this.db, project!.configuration));
     const runtimes = await this.db.rows<Row>(`select name,capabilities from runtimes where status='online' order by last_seen desc`);
-    // A per-turn harness wins over the project setting. An explicitly chosen
-    // harness must be usable; silently routing it elsewhere would make the
-    // failed-model retry a lie.
     const accounts = await configuredAccounts(this.db);
     const resolved = resolveHarness(
       withFallbackOrder(HARNESS_SPECS.planning, await loadHarnessFallbackOrder(this.db)),
       policy,
-      { adapter: body.adapter, model: body.model, surface: { adapter: config.adapter, model: config.model } },
+      { adapter: choice.adapter, model: choice.model, surface: { adapter: config.adapter, model: config.model } },
       harnessAvailability(runtimes, accounts),
     );
     if ("error" in resolved) throw new Error(resolved.error);
     const { adapter } = resolved;
-    if (body.profileId && body.adapter !== adapter) throw new Error("Choose the harness for this account before sending.");
-    const access = await checkHarnessAccess(HARNESS_SPECS.planning, policy, { adapter, profileId: body.profileId ?? projectHarnessAccount(policy, adapter) }, (profileId) => profilePayload(this.db, profileId), accounts);
+    if (choice.profileId && choice.adapter !== adapter) throw new Error("Choose the harness for this account before sending.");
+    const access = await checkHarnessAccess(HARNESS_SPECS.planning, policy, { adapter, profileId: choice.profileId ?? projectHarnessAccount(policy, adapter) }, (profileId) => profilePayload(this.db, profileId), accounts);
     if ("error" in access) throw new Error(access.error);
-    const model = resolved.model ?? "";
+    return { adapter, model: resolved.model ?? "", profileId: choice.profileId ?? null };
+  }
+  /**
+   * Queue one PM or breakout turn. `record` writes what starts it (a user
+   * message) in the same transaction; a continuation records nothing. Returns
+   * the existing turn for a repeated request key.
+   */
+  private async queueTurn(
+    c: Row,
+    requestKey: string,
+    harness: { adapter: string; model: string; profileId: string | null },
+    data: Record<string, unknown>,
+    record: (db: Db, turnId: string) => Promise<void>,
+  ) {
+    const id = String(c.id);
+    const existing = await this.db.one<Row>(`select id from chat_turns where conversation_id=$1 and request_key=$2`,[id,requestKey]);
+    if (existing) return {turnId:String(existing.id)};
     const turnId = newId("pturn");
     let queuedId = turnId;
     await this.tx(async db => {
       await this.conversation(id, db);
       // The partial unique index serializes turns, including two browser windows.
       const ref = planningChatRef(id, c.kind);
-      const inserted = await db.one(`insert into chat_turns(id,surface,chat_id,conversation_id,request_key,adapter,model,profile_id) values($1,$2,$3,$3,$4,$5,$6,$7) on conflict do nothing returning id`,[turnId,ref.surface,id,body.requestId,adapter,model,body.profileId??null]);
+      const inserted = await db.one(`insert into chat_turns(id,surface,chat_id,conversation_id,request_key,adapter,model,profile_id,data) values($1,$2,$3,$3,$4,$5,$6,$7,$8::jsonb) on conflict do nothing returning id`,[turnId,ref.surface,id,requestKey,harness.adapter,harness.model,harness.profileId,JSON.stringify(data)]);
       if (!inserted) {
-        const duplicate = await db.one<Row>(`select id from chat_turns where conversation_id=$1 and request_key=$2`,[id,body.requestId]);
+        const duplicate = await db.one<Row>(`select id from chat_turns where conversation_id=$1 and request_key=$2`,[id,requestKey]);
         if (duplicate) { queuedId = duplicate.id; return; }
-        throw new Error("The PM is still responding. Wait or stop this turn before sending another message.");
+        throw new Error(STILL_RESPONDING);
       }
-      await insertAttachments(db, prepared, {});
-      await this.event(c,turnId,"user.message",{text:body.text,attachments,...(options.delivery?{delivery:options.delivery}:{})},db);
+      await record(db, turnId);
       // Replying in a closed refinement session reopens it, as a follow-up
       // reopens a finished workstream; the turn's end closes it again if the
       // refinement is still complete.
       if (c.kind === "breakout") await reopenRefinementSessions(db, id);
       await this.event(c,turnId,"turn.status",{status:"queued"},db);
-    }).catch(async err=>{if(await this.db.one(`select id from chat_turns where conversation_id=$1 and status in ('queued','running')`,[id]))throw new Error("The PM is still responding. Wait or stop this turn before sending another message.");throw err;});
+    }).catch(async err=>{if(await this.db.one(`select id from chat_turns where conversation_id=$1 and status in ('queued','running')`,[id]))throw new Error(STILL_RESPONDING);throw err;});
     this.changed(c.project_id,id);
     return {turnId:queuedId};
+  }
+  /**
+   * Let an open breakout's agent carry on after the user approved one of its
+   * proposals, without the user having to say so.
+   *
+   * Runs after an approval and after a breakout turn ends. It queues a turn
+   * only when the breakout is open, no turn holds the chat, the latest turn
+   * completed (a stopped or failed turn holds, as queued messages do) and an
+   * approval exists that the latest turn has not seen. The continuation's own
+   * input includes the approval, so it cannot trigger another one.
+   */
+  private async continueAfterApproval(conversationId: string) {
+    const c = await this.conversation(conversationId);
+    if (c.kind !== "breakout") return;
+    const breakout = await this.breakoutForConversation(conversationId);
+    if (breakout?.status !== "open") return;
+    const ref = planningChatRef(conversationId, c.kind);
+    if (await activeTurn(this.db, ref.surface, ref.id)) return;
+    const latest = await this.db.one<Row>(`select id,status,adapter,model,profile_id,data from chat_turns where surface=$1 and chat_id=$2 order by created_at desc, id desc limit 1`,[ref.surface,ref.id]);
+    if (latest?.status !== "completed") return;
+    const seen = Number(sessionState(latest)?.throughSeq ?? 0);
+    const approval = await this.db.one<Row>(
+      `select max(seq) as seq from events where chat_surface=$1 and chat_id=$2 and type='action.result' and seq>$3 and payload->>'ok'='true'`,
+      [ref.surface, ref.id, seen],
+    );
+    if (!approval?.seq) return;
+    const harness = await this.turnHarness(c, {
+      adapter: String(latest.adapter),
+      ...(latest.model ? { model: String(latest.model) } : {}),
+      ...(latest.profile_id ? { profileId: String(latest.profile_id) } : {}),
+    });
+    await this.queueTurn(c, `continue:${approval.seq}`, harness, { continuation: "approval" }, async () => {});
+  }
+  /** The same check, for callers that must not fail because it could not start a turn. */
+  private continueQuietly(conversationId: string) {
+    return this.continueAfterApproval(conversationId).catch(() => undefined);
   }
   /**
    * The read-only project snapshot. A binding/query failure is a platform
