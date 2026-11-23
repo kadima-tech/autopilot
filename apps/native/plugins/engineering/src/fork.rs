@@ -45,7 +45,7 @@ impl ForkDialog {
             client,
             draft: ForkDraft::new(&workstream),
             policy: project
-                .map(|p| HarnessPolicy::read(&p.configuration))
+                .map(Project::harness_policy)
                 .unwrap_or_default(),
             workstream,
             _catalog: catalog

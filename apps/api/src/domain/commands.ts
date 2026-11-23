@@ -45,7 +45,7 @@ import {
   type ReportedRunUsage,
   type RepositoryInput,
 } from "@autopilot/contracts";
-import { PERMISSION_WORKER_EXECUTE, repositoryNameFromRemote, unapprovedPermissions, type SealedBoxEnvelope } from "@autopilot/contracts";
+import { PERMISSION_WORKER_EXECUTE, projectAllowsHarness, repositoryNameFromRemote, unapprovedPermissions, type SealedBoxEnvelope } from "@autopilot/contracts";
 import type { ExecCheckout, WorkspaceCheckout } from "@autopilot/contracts";
 import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/command-payload";
 import type { Db } from "../db";
@@ -2742,8 +2742,8 @@ export class CommandService {
     let retryModel = run.model == null ? null : String(run.model);
     let retryProfile = run.profile_id == null ? null : String(run.profile_id);
     let retryRouting: { reason: string; mode: RoutingDecision["mode"] } | null = null;
+    const policy = projectHarnessPolicy(await effectiveConfiguration(this.db, ws?.configuration));
     if (stored) {
-      const policy = projectHarnessPolicy(await effectiveConfiguration(this.db, ws?.configuration));
       const routing = await this.chooseRouting(stored.adapter, stored.model ?? undefined, policy);
       if ("error" in routing) return { ok: false, error: routing.error };
       const account = await checkHarnessAccess(
@@ -2767,6 +2767,26 @@ export class CommandService {
             : "the ticket's harness/model choice changed since the previous run",
         mode: routing.mode,
       };
+    } else if (!projectAllowsHarness(policy, retryAdapter)) {
+      // The project disabled the harness this run used since it ran: route the
+      // retry like a new task instead of queueing it on a disallowed harness.
+      const routing = await this.chooseRouting(undefined, undefined, policy, { projectId: String(ws?.project_id ?? "") });
+      if ("error" in routing) return { ok: false, error: routing.error };
+      const account = await checkHarnessAccess(
+        HARNESS_SPECS.workstream,
+        policy,
+        { adapter: routing.adapter, profileId: null },
+        (id) => profilePayload(this.db, id),
+        await configuredAccounts(this.db),
+      );
+      if ("error" in account) return { ok: false, error: account.error };
+      retryRouting = {
+        reason: `"${retryAdapter}" is no longer allowed by this project, so the retry was routed again`,
+        mode: routing.mode,
+      };
+      retryAdapter = routing.adapter;
+      retryModel = routing.model;
+      retryProfile = account.profileId;
     }
 
     const nextRunId = newId("run");

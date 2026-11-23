@@ -44,11 +44,14 @@ impl Default for HarnessDraft {
     }
 }
 
-/// What the panel starts from: an unset policy allows every ready harness.
-fn initial_allowed(policy: &HarnessPolicy, ready_adapters: &[String]) -> Vec<String> {
+/// What the panel starts from: an unset policy allows every harness, so the
+/// draft lists every one the control plane knows (`known`), offline or not.
+/// Seeding it with the ready ones only would make a list that leaves out an
+/// offline harness look like "all", and saving it would enable that harness.
+fn initial_allowed(policy: &HarnessPolicy, known: &[String]) -> Vec<String> {
     let raw: Vec<String> = match &policy.allowed {
         Some(list) => list.clone(),
-        None => ready_adapters
+        None => known
             .iter()
             .cloned()
             .chain(policy.default_harness.clone())
@@ -80,10 +83,24 @@ pub fn ready_adapters(ready: &[&Harness]) -> Vec<String> {
     ready.iter().map(|h| adapter(h).to_owned()).collect()
 }
 
+/// Every harness adapter the control plane lists, ready or not: what an
+/// unset ("every harness") policy stands for.
+pub fn known_adapters(harnesses: &[Harness]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for harness in harnesses {
+        let name = adapter(harness);
+        if !name.is_empty() && !out.iter().any(|seen| seen == name) {
+            out.push(name.to_owned());
+        }
+    }
+    out
+}
+
 impl HarnessDraft {
-    pub fn initial(policy: &HarnessPolicy, ready_adapters: &[String]) -> Self {
+    /// `known` is every adapter the control plane lists ([`known_adapters`]).
+    pub fn initial(policy: &HarnessPolicy, known: &[String]) -> Self {
         Self {
-            allowed: initial_allowed(policy, ready_adapters),
+            allowed: initial_allowed(policy, known),
             default_harness: policy.default_harness.clone().unwrap_or_default(),
             accounts: policy.accounts.clone(),
             models: policy.models.clone(),
@@ -152,8 +169,13 @@ impl HarnessDraft {
         }
     }
 
+    /// Adds every ready harness; harnesses that are offline keep their choice.
     pub fn enable_all(&mut self, ready_adapters: &[String]) {
-        self.allowed = ready_adapters.to_vec();
+        for adapter in ready_adapters {
+            if !self.allows(adapter) {
+                self.allowed.push(adapter.clone());
+            }
+        }
     }
 
     pub fn clear(&mut self) {
@@ -173,8 +195,8 @@ impl HarnessDraft {
         self.models.get(adapter).map(String::as_str).unwrap_or("")
     }
 
-    pub fn dirty(&self, policy: &HarnessPolicy, ready_adapters: &[String]) -> bool {
-        let initial = sorted(&initial_allowed(policy, ready_adapters));
+    pub fn dirty(&self, policy: &HarnessPolicy, known: &[String]) -> bool {
+        let initial = sorted(&initial_allowed(policy, known));
         initial != sorted(&self.allowed)
             || self.default_harness != policy.default_harness.clone().unwrap_or_default()
             || self.auto_route_models != policy.auto_route_models
@@ -224,11 +246,12 @@ pub fn unsupported_models(
 
 /// What Save writes, and the draft that matches it afterwards.
 ///
-/// Harnesses assigned earlier but offline now are kept, and so are accounts
-/// of an offline harness: a temporary outage must not erase the policy.
+/// Harnesses the draft allows but that are offline now are kept, and so are
+/// accounts of an offline harness: a temporary outage must not erase the
+/// policy. A harness the draft does not allow is never written, so it stays
+/// disabled however long it is offline.
 pub fn save(
     configuration: &Map<String, Value>,
-    policy: &HarnessPolicy,
     draft: &HarnessDraft,
     ready: &[&Harness],
 ) -> (Map<String, Value>, HarnessDraft) {
@@ -238,8 +261,8 @@ pub fn save(
         .filter(|a| draft.allows(a))
         .cloned()
         .collect();
-    for configured in policy.allowed.iter().flatten() {
-        if !adapters.contains(configured) && !allowed.contains(configured) {
+    for configured in &draft.allowed {
+        if !allowed.contains(configured) {
             allowed.push(configured.clone());
         }
     }
@@ -328,17 +351,12 @@ pub fn setting_label(key: &str) -> &'static str {
     }
 }
 
-/// A draft's value for one setting, comparable with an inherited one.
-fn draft_value(draft: &HarnessDraft, key: &str, ready: &[String]) -> Value {
+/// A draft's value for one setting, comparable with an inherited one. The
+/// harness list is compared whole, offline harnesses included: comparing only
+/// the ready ones would drop an override that disables an offline harness.
+fn draft_value(draft: &HarnessDraft, key: &str) -> Value {
     match key {
-        "allowedHarnesses" => json!(sorted(
-            &draft
-                .allowed
-                .iter()
-                .filter(|a| ready.contains(a))
-                .cloned()
-                .collect::<Vec<_>>()
-        )),
+        "allowedHarnesses" => json!(sorted(&draft.allowed)),
         "defaultHarness" => json!(draft.configured_default().unwrap_or("")),
         "harnessAccounts" => json!(draft.accounts),
         "harnessModels" => json!(draft.models),
@@ -353,17 +371,17 @@ fn draft_value(draft: &HarnessDraft, key: &str, ready: &[String]) -> Value {
 }
 
 /// The draft a scope starts from when it sets nothing itself.
-fn inherited_draft(inherited: &HarnessPolicy, ready: &[String]) -> HarnessDraft {
-    HarnessDraft::initial(inherited, ready)
+fn inherited_draft(inherited: &HarnessPolicy, known: &[String]) -> HarnessDraft {
+    HarnessDraft::initial(inherited, known)
 }
 
 /// Settings where the draft differs from what the project would inherit.
 pub fn overridden_keys(
     draft: &HarnessDraft,
     inherited: &HarnessPolicy,
-    ready: &[String],
+    known: &[String],
 ) -> Vec<&'static str> {
-    let base = inherited_draft(inherited, ready);
+    let base = inherited_draft(inherited, known);
     OVERRIDABLE_KEYS
         .into_iter()
         .filter(|key| match *key {
@@ -377,14 +395,14 @@ pub fn overridden_keys(
                 mine.iter()
                     .any(|(adapter, value)| theirs.get(adapter) != Some(value))
             }
-            _ => draft_value(draft, key, ready) != draft_value(&base, key, ready),
+            _ => draft_value(draft, key) != draft_value(&base, key),
         })
         .collect()
 }
 
 /// Put one setting back to the inherited value.
-pub fn reset_key(draft: &mut HarnessDraft, key: &str, inherited: &HarnessPolicy, ready: &[String]) {
-    let base = inherited_draft(inherited, ready);
+pub fn reset_key(draft: &mut HarnessDraft, key: &str, inherited: &HarnessPolicy, known: &[String]) {
+    let base = inherited_draft(inherited, known);
     match key {
         "allowedHarnesses" => draft.allowed = base.allowed,
         "defaultHarness" => draft.default_harness = base.default_harness,
@@ -396,20 +414,21 @@ pub fn reset_key(draft: &mut HarnessDraft, key: &str, inherited: &HarnessPolicy,
     }
 }
 
-/// What a project stores: only the settings that differ from the global
-/// defaults (map settings keep only their differing entries). A setting equal
-/// to the inherited value is removed, which is how Reset is saved.
+/// What a scope stores: only the settings that differ from what it inherits
+/// (map settings keep only their differing entries). A setting equal to the
+/// inherited value is removed, which is how Reset is saved. A project
+/// inherits the global defaults; the defaults inherit the built-in values
+/// ([`HarnessPolicy::default`]). `known` is [`known_adapters`].
 pub fn save_overrides(
     stored: &Map<String, Value>,
-    effective: &HarnessPolicy,
     inherited: &HarnessPolicy,
     draft: &HarnessDraft,
     ready: &[&Harness],
+    known: &[String],
 ) -> (Map<String, Value>, HarnessDraft) {
-    let (mut next, saved) = save(stored, effective, draft, ready);
-    let adapters = ready_adapters(ready);
-    let overridden = overridden_keys(&saved, inherited, &adapters);
-    let base = inherited_draft(inherited, &adapters);
+    let (mut next, saved) = save(stored, draft, ready);
+    let overridden = overridden_keys(&saved, inherited, known);
+    let base = inherited_draft(inherited, known);
     for key in OVERRIDABLE_KEYS {
         if !overridden.contains(&key) {
             next.remove(key);
@@ -569,7 +588,7 @@ mod tests {
         let policy = HarnessPolicy::read(&configuration);
         let mut draft = HarnessDraft::initial(&policy, &ready_adapters(&ready));
         draft.set_model("claude", "claude/opus");
-        let (next, saved) = save(&configuration, &policy, &draft, &ready);
+        let (next, saved) = save(&configuration, &draft, &ready);
         assert_eq!(next["allowedHarnesses"], json!(["claude", "opencode"]));
         assert_eq!(next["defaultHarness"], json!("claude"));
         assert_eq!(next["harnessAccounts"], json!({ "opencode": "remote" }));
@@ -580,7 +599,7 @@ mod tests {
         assert_eq!(saved.models.get("claude").map(String::as_str), Some("opus"));
 
         draft.default_harness.clear();
-        let (next, _) = save(&configuration, &policy, &draft, &ready);
+        let (next, _) = save(&configuration, &draft, &ready);
         assert_eq!(next["defaultHarness"], json!(null));
         assert_eq!(
             save_payload("proj-1", next.clone()),
@@ -610,7 +629,7 @@ mod tests {
         assert!(!draft.dirty(&policy, &adapters));
         draft.auto_approve_tools = true;
         assert!(draft.dirty(&policy, &adapters));
-        let (next, saved) = save(&configuration, &policy, &draft, &ready);
+        let (next, saved) = save(&configuration, &draft, &ready);
         assert_eq!(next["autoApproveTools"], json!(true));
         assert!(saved.auto_approve_tools);
         assert!(HarnessPolicy::read(&next).auto_approve_tools);
@@ -665,7 +684,7 @@ mod tests {
         let untouched = HarnessDraft::initial(&global, &adapters);
         assert!(overridden_keys(&untouched, &global, &adapters).is_empty());
         let stored = config(json!({"planning": {"autonomy": "delegate"}}));
-        let (next, _) = save_overrides(&stored, &global, &global, &untouched, &ready);
+        let (next, _) = save_overrides(&stored, &global, &untouched, &ready, &adapters);
         assert_eq!(
             next, stored,
             "other configuration is kept and no harness key is written"
@@ -677,7 +696,7 @@ mod tests {
         draft.billing_mode = "credits".into();
         let overridden = overridden_keys(&draft, &global, &adapters);
         assert_eq!(overridden, vec!["harnessAccounts", "billingMode"]);
-        let (next, _) = save_overrides(&stored, &global, &global, &draft, &ready);
+        let (next, _) = save_overrides(&stored, &global, &draft, &ready, &adapters);
         assert_eq!(
             next.get("harnessAccounts"),
             Some(&json!({"claude": "prof_work"})),
@@ -692,8 +711,71 @@ mod tests {
             overridden_keys(&draft, &global, &adapters),
             vec!["billingMode"]
         );
-        let (next, _) = save_overrides(&stored, &global, &global, &draft, &ready);
+        let (next, _) = save_overrides(&stored, &global, &draft, &ready, &adapters);
         assert_eq!(next.get("harnessAccounts"), None);
+    }
+
+    #[test]
+    fn a_disabled_harness_stays_disabled_when_saved_while_it_is_offline() {
+        // After a restart codex is listed but not ready yet; the project
+        // disabled it earlier and now saves an unrelated change.
+        let mut codex = harness("codex", "codex", &["prof_gpt"]);
+        codex.status = "missing".into();
+        let list = [harness("claude", "claude", &["prof_home"]), codex];
+        let ready = ready_harnesses(&list);
+        let known = known_adapters(&list);
+        assert_eq!(known, ["claude", "codex"]);
+        let stored = config(json!({ "allowedHarnesses": ["claude"] }));
+        let global = HarnessPolicy::default();
+        let mut draft = HarnessDraft::initial(&HarnessPolicy::read(&stored), &known);
+        draft.auto_approve_tools = true;
+        let (next, _) = save_overrides(&stored, &global, &draft, &ready, &known);
+        assert_eq!(next["allowedHarnesses"], json!(["claude"]));
+        assert!(!HarnessPolicy::read(&next).allows_harness("codex"));
+    }
+
+    #[test]
+    fn an_offline_harness_the_project_allows_is_kept_and_reset_inherits_every_harness() {
+        let mut codex = harness("codex", "codex", &["prof_gpt"]);
+        codex.status = "missing".into();
+        let list = [harness("claude", "claude", &["prof_home"]), codex];
+        let ready = ready_harnesses(&list);
+        let known = known_adapters(&list);
+        let global = HarnessPolicy::default();
+        // Nothing stored: every harness, offline ones included, and saving keeps it unset.
+        let untouched = HarnessDraft::initial(&global, &known);
+        assert_eq!(untouched.allowed, ["claude", "codex"]);
+        let (next, _) = save_overrides(&Map::new(), &global, &untouched, &ready, &known);
+        assert!(!next.contains_key("allowedHarnesses"));
+        // "Enable all" adds the ready harnesses and keeps an offline choice.
+        let mut draft = HarnessDraft { allowed: vec!["codex".into()], ..untouched.clone() };
+        draft.enable_all(&ready_adapters(&ready));
+        assert_eq!(sorted(&draft.allowed), ["claude", "codex"]);
+        // Reset puts "every harness" back and stores no list.
+        let stored = config(json!({ "allowedHarnesses": ["claude"] }));
+        let mut draft = HarnessDraft::initial(&HarnessPolicy::read(&stored), &known);
+        assert_eq!(overridden_keys(&draft, &global, &known), vec!["allowedHarnesses"]);
+        reset_key(&mut draft, "allowedHarnesses", &global, &known);
+        let (next, _) = save_overrides(&stored, &global, &draft, &ready, &known);
+        assert!(!next.contains_key("allowedHarnesses"));
+    }
+
+    #[test]
+    fn the_global_defaults_store_only_what_differs_from_the_built_in_values() {
+        let list = [harness("claude", "claude", &["prof_home"]), harness("codex", "codex", &["prof_gpt"])];
+        let ready = ready_harnesses(&list);
+        let known = known_adapters(&list);
+        let builtin = HarnessPolicy::default();
+        let mut draft = HarnessDraft::initial(&builtin, &known);
+        let (next, _) = save_overrides(&Map::new(), &builtin, &draft, &ready, &known);
+        // No empty account or model map is sent: the API refuses those.
+        assert!(!next.contains_key("allowedHarnesses"));
+        assert!(!next.contains_key("harnessAccounts"));
+        assert!(!next.contains_key("harnessModels"));
+        let options = harness_instance_options(&list, &builtin);
+        draft.toggle(&options[1], false, &options);
+        let (next, _) = save_overrides(&Map::new(), &builtin, &draft, &ready, &known);
+        assert_eq!(next["allowedHarnesses"], json!(["claude"]));
     }
 
     #[test]
