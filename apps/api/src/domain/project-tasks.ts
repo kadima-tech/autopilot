@@ -23,12 +23,14 @@ import type {
 } from "@autopilot/contracts";
 import {
   PROJECT_TASK_STATUSES,
+  effectiveProjectConfiguration,
   parseImageOutputs,
   parseVisualEvidence,
   projectHarnessPolicy,
   projectTaskDelivery,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { loadHarnessDefaults } from "./app-settings";
 import { toIso } from "../db";
 import { normalizeDesignIntent, normalizeDesignMode, ensureLegacyDesignReviewsMigrated } from "./design-tickets";
 import { designSkipFromRow } from "./project-task-start";
@@ -626,10 +628,12 @@ async function loadWorkerContexts(db: Db, projectIds: string[]): Promise<WorkerC
     taskWorkerAvailability(db),
   ]);
   const byProject = new Map<string, { settings: ReturnType<typeof planningSettingsFrom>; policy: ReturnType<typeof projectHarnessPolicy> }>();
+  const defaults = projects.length ? await loadHarnessDefaults(db) : {};
   for (const project of projects) {
     byProject.set(String(project.id), {
       settings: planningSettingsFrom(project.configuration),
-      policy: projectHarnessPolicy(project.configuration),
+      // The policy in effect: a harness disabled in the global defaults is disabled here too.
+      policy: projectHarnessPolicy(effectiveProjectConfiguration(defaults, project.configuration).configuration),
     });
   }
   return { fleet, byProject };

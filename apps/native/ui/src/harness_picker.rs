@@ -104,7 +104,7 @@ impl HarnessCatalog {
         let projects: Vec<&Project> = projects.into_iter().collect();
         let next: HashMap<String, HarnessPolicy> = projects
             .iter()
-            .map(|p| (p.id.clone(), HarnessPolicy::read(&p.configuration)))
+            .map(|p| (p.id.clone(), p.harness_policy()))
             .collect();
         self.configurations = projects
             .iter()
@@ -130,8 +130,10 @@ impl HarnessCatalog {
         };
         let previous = self.policies.get(project_id).cloned();
         let next = with_auto_approve(&configuration, on);
-        self.policies
-            .insert(project_id.to_owned(), HarnessPolicy::read(&next));
+        // Only auto-approve changes; the rest of the policy in effect stays.
+        if let Some(policy) = self.policies.get_mut(project_id) {
+            policy.auto_approve_tools = on;
+        }
         self.configurations.insert(project_id.to_owned(), next.clone());
         cx.notify();
         let client = self.client.clone();

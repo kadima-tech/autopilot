@@ -15,7 +15,8 @@ use autopilot_shared::harness::{
 };
 use autopilot_shared::present::plural;
 use autopilot_shared::projects::harness::{
-    self, ready_adapters, save_payload, stale_accounts, unsupported_models, HarnessDraft,
+    self, known_adapters, ready_adapters, save_payload, stale_accounts, unsupported_models,
+    HarnessDraft,
 };
 use autopilot_ui::harness_picker;
 use autopilot_ui::theme::{color, text, theme};
@@ -31,11 +32,6 @@ use serde_json::{json, Map, Value};
 
 /// The stand-in project id the tab uses while it edits the global defaults.
 const DEFAULTS_ID: &str = "__harness_defaults__";
-
-/// The harness settings in effect: resolved against the defaults when the API sent them.
-fn effective(project: &Project) -> &Map<String, Value> {
-    project.effective_configuration.as_ref().unwrap_or(&project.configuration)
-}
 
 /// The editor's unsaved draft and save state.
 #[derive(Default)]
@@ -103,6 +99,18 @@ impl HarnessEditor {
         ready_harnesses(&self.harnesses)
     }
 
+    /// Every harness the control plane lists, which an unset policy allows.
+    fn known(&self) -> Vec<String> {
+        known_adapters(&self.harnesses)
+    }
+
+    /// A project compares its draft with the global defaults, so it cannot
+    /// save before they are read: against an empty stand-in, an override
+    /// could be dropped and a disabled harness enabled.
+    fn can_save(&self, project: &Project) -> bool {
+        project.id == DEFAULTS_ID || self.edit.defaults.is_some()
+    }
+
     /// The global defaults as a project, so every control edits them unchanged.
     fn defaults_project(&self) -> Project {
         let defaults = self.edit.defaults.clone().unwrap_or_default();
@@ -159,10 +167,7 @@ impl HarnessEditor {
     fn harness_draft(&self, project: &Project) -> HarnessDraft {
         match &self.edit.draft {
             Some(draft) if self.edit.project_id == project.id => draft.clone(),
-            _ => HarnessDraft::initial(
-                &HarnessPolicy::read(effective(project)),
-                &ready_adapters(&self.ready()),
-            ),
+            _ => HarnessDraft::initial(&project.harness_policy(), &self.known()),
         }
     }
 
@@ -213,12 +218,22 @@ impl HarnessEditor {
             };
             project
         };
+        if !self.can_save(&project) {
+            return;
+        }
         let draft = self.harness_draft(&project);
         let ready = self.ready();
-        let policy = HarnessPolicy::read(effective(&project));
+        let known = self.known();
         let (command, payload, saved) = if global {
-            // The defaults are a complete setup: every setting is stored.
-            let (configuration, saved) = harness::save(&project.configuration, &policy, &draft, &ready);
+            // The defaults store what differs from the built-in values, so an
+            // unset harness list keeps meaning "every harness".
+            let (configuration, saved) = harness::save_overrides(
+                &project.configuration,
+                &HarnessPolicy::default(),
+                &draft,
+                &ready,
+                &known,
+            );
             let defaults: Map<String, Value> = harness::OVERRIDABLE_KEYS
                 .iter()
                 .filter_map(|key| configuration.get(*key).filter(|value| !value.is_null()).map(|value| ((*key).to_owned(), value.clone())))
@@ -228,7 +243,7 @@ impl HarnessEditor {
             // A project stores only what differs from the defaults.
             let inherited = HarnessPolicy::read(&self.edit.defaults.clone().unwrap_or_default());
             let (configuration, saved) =
-                harness::save_overrides(&project.configuration, &policy, &inherited, &draft, &ready);
+                harness::save_overrides(&project.configuration, &inherited, &draft, &ready, &known);
             ("project.update", save_payload(&project.id, configuration), saved)
         };
         self.edit.project_id = project.id.clone();
@@ -300,8 +315,7 @@ impl HarnessEditor {
             bar = bar.child(hint_text("Every project uses these unless it overrides a setting."));
             return bar.into_any_element();
         }
-        let ready = self.ready();
-        let adapters = ready_adapters(&ready);
+        let adapters = self.known();
         let inherited = HarnessPolicy::read(&self.edit.defaults.clone().unwrap_or_default());
         let draft = self.harness_draft(project);
         let overridden = harness::overridden_keys(&draft, &inherited, &adapters);
@@ -348,7 +362,9 @@ impl HarnessEditor {
         let catalog = harness_picker::catalog(cx);
         let ready = self.ready();
         let adapters = ready_adapters(&ready);
-        let policy = HarnessPolicy::read(effective(project));
+        let known = self.known();
+        let policy = project.harness_policy();
+        let can_save = self.can_save(project);
         let draft = self.harness_draft(project);
         let options = account_options(&ready);
         let selected_count = options.iter().filter(|o| draft.selected(o, &options)).count();
@@ -677,7 +693,7 @@ impl HarnessEditor {
                 unsupported.join(", ")
             )));
         }
-        let dirty = draft.dirty(&policy, &adapters);
+        let dirty = draft.dirty(&policy, &known);
         let save_pid = pid.clone();
         policy_box = policy_box.child(
             div()
@@ -694,7 +710,7 @@ impl HarnessEditor {
                         .primary()
                         .pending(busy)
                         .pending_label("Saving…")
-                        .disabled(!dirty || !unsupported.is_empty())
+                        .disabled(!dirty || !can_save || !unsupported.is_empty())
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.save_harnesses(save_pid.clone(), cx)
                         })),
