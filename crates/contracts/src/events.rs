@@ -618,6 +618,18 @@ pub struct ChangeObserved {
     pub status: Map<String, Value>,
 }
 
+/// The branch's CI as last read; appended only when it changed.
+#[contract]
+pub struct CiObserved {
+    pub state: String,
+    #[contract(nullable, default)]
+    pub status: Option<String>,
+    #[contract(nullable, default)]
+    pub conclusion: Option<String>,
+    #[contract(nullable, default)]
+    pub verified_at: Option<String>,
+}
+
 /// Unpushed commits as a baseline records them.
 #[contract]
 pub struct BaselineUnpushed {
@@ -763,6 +775,7 @@ payloads! {
         "workstream.workspace.failed" => WorkstreamWorkspaceFailed(WorkstreamWorkspaceFailed),
         "git.pushed" => GitPushed(GitPushed),
         "change.observed" => ChangeObserved(ChangeObserved),
+        "ci.observed" => CiObserved(CiObserved),
         "workstream.state.baselined" => WorkstreamStateBaselined(WorkstreamStateBaselined),
         "change.requested" => ChangeRequested(ChangeRequested),
         "change.opened" => ChangeOpened(ChangeOpened),

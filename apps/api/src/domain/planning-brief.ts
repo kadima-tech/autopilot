@@ -20,13 +20,13 @@
  */
 
 import { PM_REPORT_EVENT } from "@autopilot/contracts";
+import { ACTIVE_WORKSTREAM_STATUSES } from "@autopilot/contracts";
 
 type Row = Record<string, any>;
 
 /** How much of a worker's last reply the PM reads, so it can answer a question the worker asked. */
 export const WORKSTREAM_REPLY_EXCERPT = 4000;
 /** A workstream in one of these states still owns its ticket. */
-export const ACTIVE_WORKSTREAM_STATUSES = ["queued", "running", "in_progress", "needs_action", "ready_for_review", "ready_to_merge"];
 
 /** Workstream states that wait on someone other than the worker. */
 const DECISION_WORKSTREAM_STATUSES = new Set(["needs_action", "failed"]);
@@ -103,7 +103,7 @@ export function turnBrief(context: Row): Row {
   const notes = list(context.notes);
   const harnesses = list(context.harnesses);
   const decisions = workstreams.filter(needsDecision);
-  const active = workstreams.filter((workstream) => !needsDecision(workstream) && ACTIVE_WORKSTREAM_STATUSES.includes(workstream.status));
+  const active = workstreams.filter((workstream) => !needsDecision(workstream) && (ACTIVE_WORKSTREAM_STATUSES as readonly string[]).includes(workstream.status));
   const { instructions, ...settings } = context.settings ?? {};
   return compact({
     project: context.project,

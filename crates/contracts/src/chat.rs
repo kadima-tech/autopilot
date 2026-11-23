@@ -988,6 +988,7 @@ fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEn
     if matches!(
         kind,
         "change.observed"
+            | "ci.observed"
             | "workstream.workspace.chosen"
             | "workstream.workspace.prepared"
             | "workstream.workspace.failed"

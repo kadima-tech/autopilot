@@ -47,7 +47,8 @@ import { createPmNotes } from "./pm-notes";
 import { createConfigurationRequest } from "./configuration";
 import type { MemoryService } from "./memory";
 import { MemoryToolSchema, type MemorySelection } from "@autopilot/contracts";
-import { ACTIVE_WORKSTREAM_STATUSES, TURN_BRIEF_HINT, countBy, turnBrief } from "./planning-brief";
+import { TURN_BRIEF_HINT, countBy, turnBrief } from "./planning-brief";
+import { ACTIVE_WORKSTREAM_SQL } from "./workstream-activity";
 import { WORKSTREAM_CONVERSATION_LIMIT, WORKSTREAM_CONVERSATION_TYPES, WORKSTREAM_NOT_IN_PROJECT, clipMessage, latestWorkstreamReplies, pmWorkstream, workstreamMessages } from "./planning-workstreams";
 import { RESUMED_TURN_HINT, planSession, reportedSession, sessionState, startedSession, unseenEvents, type SessionPlan } from "./planning-session";
 import { checkToolAccess, grantsForSurface, leaseHasPinnedTools, pinLeaseTools, resolveLeaseToolGrants } from "./tools";
@@ -245,7 +246,6 @@ const refineRequest = z.discriminatedUnion("operation", [
   }),
 ]);
 
-const ACTIVE_WORKSTREAM_SQL = ACTIVE_WORKSTREAM_STATUSES.map(status => `'${status}'`).join(",");
 const SUPERSEDED_BY_NEWER = "Replaced by a newer worker-start proposal for this ticket.";
 const ALREADY_STARTED = "This ticket already has an active worker, so this proposal can no longer start one.";
 const STALE_PROPOSAL = "This task changed after the proposal. Ask the PM to refresh its plan before applying it.";

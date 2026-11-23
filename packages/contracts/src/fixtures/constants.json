@@ -21,6 +21,7 @@
   "ACTIVE_WORKSTREAM_STATUSES": [
     "queued",
     "running",
+    "in_progress",
     "needs_action",
     "ready_for_review",
     "ready_to_merge"

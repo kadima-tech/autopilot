@@ -1655,6 +1655,8 @@ export const MIGRATIONS: string[] = [
   `alter table workstreams add column if not exists version bigint not null default 0`,
   // A commit a run made that may not have left its computer; head_sha is what is known to have.
   `alter table run_checkpoints add column if not exists local_head_sha text`,
+  // The branch's CI as last observed (`ci.observed`).
+  `alter table workstreams add column if not exists ci_status jsonb`,
   // A workstream can execute one planning task. The FK is nullable because
   // imported/standalone workstreams were never planned on the board.
   `alter table workstreams add column if not exists project_task_id text references project_tasks(id) on delete set null`,

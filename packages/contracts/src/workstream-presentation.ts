@@ -53,8 +53,8 @@ export const WORKSTREAM_STATE_LABELS: Record<WorkstreamState, { label: string; t
   merged: { label: "Merged", tone: "green" },
 };
 
-/** The workstream statuses that are still in play: not finished, not backlog. */
-export const ACTIVE_WORKSTREAM_STATUSES = ["queued", "running", "needs_action", "ready_for_review", "ready_to_merge"] as const;
+/** The workstream statuses that are still in play: not finished, not backlog. `in_progress` is the retired name of `running`. */
+export const ACTIVE_WORKSTREAM_STATUSES = ["queued", "running", "in_progress", "needs_action", "ready_for_review", "ready_to_merge"] as const;
 
 /** A CI reading of the branch, as the control plane last observed it. */
 export interface CiObservation {

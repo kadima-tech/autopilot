@@ -6,6 +6,7 @@ import {
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
+import { listWorkstreamViews } from "./views";
 import type { EventStore } from "./store";
 import type { PlanningService } from "./planning";
 import { ensurePmConversation } from "./pm-reports";
@@ -59,6 +60,7 @@ export class SupervisorService implements ChatHandler {
 
   async overview(): Promise<SupervisorOverview> {
     const projects = await this.projects();
+    const views = await listWorkstreamViews(this.db);
     const result: SupervisorProject[] = [];
     for (const project of projects) {
       const conversation = await this.db.one<Row>(
@@ -84,7 +86,7 @@ export class SupervisorService implements ChatHandler {
         const parsed = PmReportSchema.safeParse(row.payload);
         return parsed.success ? [{ seq: Number(row.seq), conversationId: String(row.chat_id), report: parsed.data, unresolved: !!row.unresolved }] : [];
       }).sort((a,b) => b.seq-a.seq);
-      const work = await this.db.rows<Row>(`select id,status from workstreams where project_id=$1 and not archived`, [project.id]);
+      const work = views.filter((view) => view.projectId === project.id);
       const attention = await this.db.one<Row>(`select count(*)::int as n from attention_items a join workstreams w on w.id=a.workstream_id where w.project_id=$1 and not w.archived`, [project.id]);
       const newestAt = reports[0]?.report.occurredAt ?? null;
       // Older reports remain inspectable, but never certify current health.
@@ -94,12 +96,12 @@ export class SupervisorService implements ChatHandler {
         : work.some(w=>!coveredWork.has(w.id)) ? "partial" : "current";
       const conditions = projectConditions({ reports, coverageKnown: coverage === "current",
         blocked: reports.some(r => r.unresolved && ["blocked", "needs_decision"].includes(r.report.kind)),
-        failed: work.some(w => w.status === "failed") || reports.some(r => r.unresolved && r.report.kind === "failed"),
+        failed: work.some(w => w.presentation.stopped || w.presentation.state === "run_failed") || reports.some(r => r.unresolved && r.report.kind === "failed"),
         needsDecision: Number(attention?.n ?? 0) > 0,
       });
       result.push({ id: project.id, name: project.name, stage: project.stage,
         conversationId: conversation?.id ?? null, conditions, reports,
-        activeWork: work.filter(w => ["queued", "running", "leased"].includes(w.status)).length,
+        activeWork: work.filter(w => w.presentation.active).length,
         sourceAt: newestAt, coverage });
     }
     return { readAt: new Date().toISOString(), limits: SUPERVISOR_LIMITS, projects: result,

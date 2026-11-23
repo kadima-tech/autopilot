@@ -1,26 +1,9 @@
 import type { ProjectTaskDesignSkip } from "@autopilot/contracts";
+import { ACTIVE_WORKSTREAM_SQL } from "./workstream-activity";
 import type { Db } from "../db";
 import { offeredCapabilities } from "./runtime-capabilities";
 
 type Row = Record<string, any>;
-
-/**
- * A workstream in one of these states still owns its ticket.
- *
- * `needs_action` covers a run parked on an approval; `ready_to_merge` still
- * owns the branch and would race a second worker, so a new start waits until
- * that work is finished or archived.
- */
-export const ACTIVE_WORKSTREAM_STATUSES = [
-  "queued",
-  "running",
-  "in_progress",
-  "needs_action",
-  "ready_for_review",
-  "ready_to_merge",
-] as const;
-
-const ACTIVE_WORKSTREAM_SQL = ACTIVE_WORKSTREAM_STATUSES.map((status) => `'${status}'`).join(",");
 
 export interface ActiveProjectTaskWork {
   workstreamId: string;
@@ -47,6 +30,7 @@ export async function activeProjectTaskWork(
        from workstreams w
       where w.project_task_id = $1 and w.archived = false
         and (
+          -- An active workstream still owns its ticket: ready_to_merge holds the branch a second worker would race.
           w.status in (${ACTIVE_WORKSTREAM_SQL})
           or exists(
             select 1 from runs r

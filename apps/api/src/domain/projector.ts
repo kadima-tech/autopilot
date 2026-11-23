@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { AttentionItem, StoredEvent } from "@autopilot/contracts";
+import type { AttentionItem, CiObservation, StoredEvent } from "@autopilot/contracts";
 import { PushRefusalKind, WorkspaceMode, WorkstreamStatus } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { unpushedAttentionDetail, unpushedRefusedAttention } from "./forge-workspace";
@@ -58,6 +58,7 @@ export interface WorkspaceState {
   branchBaseSha: string | null;
   repoReady: boolean;
   workspaceMode: WorkspaceMode | null;
+  ci: CiObservation | null;
 }
 
 type ChangeTotals = { files: number; additions: number; deletions: number };
@@ -132,7 +133,7 @@ export function project(events: StoredEvent[]): Projection {
   // pull request it knows about, exactly like status and stats.
   let changeRequest: { provider: string; number: number; url: string } | null = null;
   // Ready unless Autopilot created the branch: adopted and older workstreams already have their checkout.
-  const workspace: WorkspaceState = { headSha: null, prStatus: null, unpushed: null, branchBaseSha: null, repoReady: true, workspaceMode: null };
+  const workspace: WorkspaceState = { headSha: null, prStatus: null, unpushed: null, branchBaseSha: null, repoReady: true, workspaceMode: null, ci: null };
 
   const touchRun = (runId: string, taskId: string | null, status: string) => {
     const existing = runs.get(runId);
@@ -306,6 +307,14 @@ export function project(events: StoredEvent[]): Projection {
         break;
       case "change.observed":
         workspace.prStatus = p.status && typeof p.status === "object" ? (p.status as Record<string, unknown>) : null;
+        break;
+      case "ci.observed":
+        workspace.ci = {
+          state: String(p.state ?? ""),
+          status: typeof p.status === "string" ? p.status : null,
+          conclusion: typeof p.conclusion === "string" ? p.conclusion : null,
+          verifiedAt: typeof p.verifiedAt === "string" ? p.verifiedAt : null,
+        };
         break;
       case "workstream.state.baselined": {
         const held = p.unpushed as Record<string, unknown> | null | undefined;
@@ -557,7 +566,7 @@ async function writeProjection(tx: Db, workstreamId: string): Promise<void> {
             version = $9,
             head_sha = $10, pr_status = $11::jsonb,
             unpushed_runtime_id = $12, unpushed_sha = $13, unpushed_refused = $14,
-            branch_base_sha = $15, repo_ready = $16, workspace_mode = $17
+            branch_base_sha = $15, repo_ready = $16, workspace_mode = $17, ci_status = $18::jsonb
       where id = $1`,
     [
       workstreamId,
@@ -577,6 +586,7 @@ async function writeProjection(tx: Db, workstreamId: string): Promise<void> {
       ws.branchBaseSha,
       ws.repoReady,
       ws.workspaceMode,
+      ws.ci ? JSON.stringify(ws.ci) : null,
     ],
   );
   if (projection.runStatuses.size > 0) {

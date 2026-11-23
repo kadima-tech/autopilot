@@ -814,6 +814,7 @@ function workstreamEntries(row: ChatEventRow, state: WorkstreamState): ChatEntry
       return [widgetEntry(row, "system", "change", p)];
     // State the header already shows, not something that happened in the conversation.
     case "change.observed":
+    case "ci.observed":
     case "workstream.workspace.chosen":
     case "workstream.workspace.prepared":
     case "workstream.workspace.failed":

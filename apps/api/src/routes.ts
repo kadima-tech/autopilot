@@ -78,6 +78,8 @@ interface Deps {
   noteCaptures: NoteCaptureService;
   hub: WorkerHub;
   environments?: EnvironmentService;
+  /** Live CI; the server builds it with the observer that records each reading. */
+  repositoryCi?: RepositoryCi;
 }
 
 function sseWrite(reply: FastifyReply, payload: string) {
@@ -86,6 +88,7 @@ function sseWrite(reply: FastifyReply, payload: string) {
 
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
   const { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub, environments } = deps;
+  const repositoryCi = deps.repositoryCi ?? new RepositoryCi(db);
   registerRoutingRoutes(app, db);
 
   app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));
@@ -915,7 +918,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
    * provider the repository's CI is assigned to. Read-only: nothing here
    * re-runs, cancels or merges.
    */
-  const repositoryCi = new RepositoryCi(db);
   const ciError = (err: unknown, reply: FastifyReply) => {
     const message = err instanceof Error ? err.message : String(err);
     const failure = (err as { failure?: string }).failure;

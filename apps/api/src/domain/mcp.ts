@@ -18,17 +18,9 @@ import { loadProjectView } from "./views";
 import type { EventStore } from "./store";
 import type { PlanningService } from "./planning";
 import type { CommandService } from "./commands";
+import { ACTIVE_WORKSTREAM_STATUSES } from "@autopilot/contracts";
 
 type Row = Record<string, any>;
-
-const ACTIVE_WORKSTREAM_STATUSES = [
-  "queued",
-  "running",
-  "in_progress",
-  "needs_action",
-  "ready_for_review",
-  "ready_to_merge",
-] as const;
 
 /**
  * Secrets can only reach a message by accident (a lower layer including a

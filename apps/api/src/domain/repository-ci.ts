@@ -1,3 +1,4 @@
+import type { CiObservation } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { CiStore } from "./ci-store";
 import {
@@ -124,6 +125,8 @@ export class RepositoryCi {
   constructor(
     private readonly db: Db,
     private readonly store = new CiStore(),
+    /** Told each reading of a workstream's CI, to record it (`ciObserver`). */
+    private readonly observed?: (workstreamId: string, reading: CiObservation) => Promise<void>,
   ) {}
 
   private async workstream(workstreamId: string): Promise<{ ws: Row; repo: Row }> {
@@ -238,10 +241,12 @@ export class RepositoryCi {
     const latest = latestCommitRuns(view.runs);
     const status = latest.length ? rollupStatus(latest) : null;
     const failed = latest.find((run) => run.status === status && run.conclusion);
+    const conclusion = failed?.conclusion ?? null;
     this.cache.set(workstreamId, {
       at: Date.now(),
-      summary: { workstreamId, state: view.state, status, conclusion: failed?.conclusion ?? null, verifiedAt: view.verifiedAt, message: view.message },
+      summary: { workstreamId, state: view.state, status, conclusion, verifiedAt: view.verifiedAt, message: view.message },
     });
+    void this.observed?.(workstreamId, { state: view.state, status, conclusion, verifiedAt: view.verifiedAt ?? null }).catch(() => undefined);
   }
 
   /**

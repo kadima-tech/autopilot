@@ -10,6 +10,8 @@ import { openDb } from "./db";
 import { backfillAttachmentBlobs, configureAttachmentStore } from "./domain/attachments";
 import { AppUpdater } from "./domain/app-update";
 import { ChangeRequestSync } from "./domain/change-sync";
+import { CiWatch, ciObserver } from "./domain/ci-observation";
+import { RepositoryCi } from "./domain/repository-ci";
 import { CommandService } from "./domain/commands";
 import { syncConductorWorkspaces } from "./domain/conductor";
 import { syncAllIntegrations } from "./domain/integration-sync";
@@ -212,7 +214,9 @@ async function main() {
   // With auth on, every legitimate browser client is same-origin; reflecting any origin would only widen exposure.
   await app.register(cors, { origin: auth.apiToken ? false : true, exposedHeaders: ["x-idempotency-key"] });
   registerAuth(app, auth);
-  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub, environments });
+  const repositoryCi = new RepositoryCi(db, undefined, ciObserver(db, store));
+  const ciWatch = new CiWatch(db, repositoryCi);
+  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub, environments, repositoryCi });
   registerVerifyRoutes(app, { db, repos, stepRuns, verifyActivity: commands.verifyActivity });
   registerMemoryRoutes(app, memory);
   registerPlanningRoutes(app, planning, chat);
@@ -246,6 +250,7 @@ async function main() {
   // Mergeability is forge state. Poll it after listening so startup is never
   // blocked on a slow provider, and let the broadcast refresh every client.
   changes.start();
+  ciWatch.start();
 
   // Tracker sync is per-project configuration, so it is polled centrally and
   // each enabled connection (Linear or GitHub Issues) is synced independently.
@@ -284,6 +289,7 @@ async function main() {
     if (stopping) return;
     stopping = true;
     changes.stop();
+    ciWatch.stop();
     if (trackerSyncTimer) clearInterval(trackerSyncTimer);
     terminals.closeAll();
     stepRuns.closeAll();

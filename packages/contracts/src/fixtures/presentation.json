@@ -156,7 +156,7 @@
         "label": "Working",
         "tone": "amber",
         "group": "running",
-        "active": false,
+        "active": true,
         "needsAction": false,
         "stopped": false
       }

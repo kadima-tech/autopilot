@@ -1,4 +1,5 @@
 import { HARNESS_DEFINITIONS, type HarnessDefinition } from "./harnesses";
+import type { CiObservation, WorkstreamPresentation } from "./workstream-presentation";
 import type { HarnessSettingKey, HarnessSettingSource, HarnessSettings } from "./harness-settings";
 import { z } from "zod";
 
@@ -889,6 +890,13 @@ export const EventPayloads = {
   "git.pushed": z.object({ runId: Id.optional(), sha: z.string() }),
   /** The forge's change request as last read; appended only when it changed. */
   "change.observed": z.object({ status: z.record(z.string(), z.unknown()) }),
+  /** The branch's CI as last read; appended only when its state, status or conclusion changed. */
+  "ci.observed": z.object({
+    state: z.string(),
+    status: z.string().nullable().default(null),
+    conclusion: z.string().nullable().default(null),
+    verifiedAt: z.string().nullable().default(null),
+  }),
   /**
    * The workstream's stored state when it began to be derived from the log,
    * so a rebuild reproduces what was written directly before.
@@ -2327,12 +2335,16 @@ export interface WorkstreamView {
    * has been read yet, never "mergeable".
    */
   changeRequest?: ChangeRequestStatus | null;
+  /** The branch's CI as last observed (`ci.observed`); null when nothing was read. */
+  ci?: CiObservation | null;
   /** Hidden from the normal lists, but kept so it can be restored. */
   archived: boolean;
   latestRun: RunView | null;
   runCount: number;
   attentions: AttentionItem[];
   stats: WorkstreamStats;
+  /** How clients show it, decided once (`workstreamPresentation`). */
+  presentation: WorkstreamPresentation;
 }
 
 /**

@@ -4,12 +4,9 @@
 //! `fixtures/presentation.json` holds inputs with the TypeScript answers, and
 //! the tests below hold this port to them.
 
-use serde::{Deserialize, Serialize};
-
 use crate::change_request::{change_request_readiness, ChangeRequestReadiness, ChangeRequestStatus};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[crate::contract]
 pub enum WorkstreamState {
     Archived,
     NoBranch,
@@ -29,44 +26,6 @@ pub enum WorkstreamState {
 }
 
 impl WorkstreamState {
-    pub const ALL: &'static [WorkstreamState] = &[
-        Self::Archived,
-        Self::NoBranch,
-        Self::Queued,
-        Self::Working,
-        Self::NeedsYou,
-        Self::RunFailed,
-        Self::Cancelled,
-        Self::Conflict,
-        Self::CiFailing,
-        Self::CiRunning,
-        Self::Draft,
-        Self::Blocked,
-        Self::ReadyToMerge,
-        Self::InReview,
-        Self::Merged,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Archived => "archived",
-            Self::NoBranch => "no_branch",
-            Self::Queued => "queued",
-            Self::Working => "working",
-            Self::NeedsYou => "needs_you",
-            Self::RunFailed => "run_failed",
-            Self::Cancelled => "cancelled",
-            Self::Conflict => "conflict",
-            Self::CiFailing => "ci_failing",
-            Self::CiRunning => "ci_running",
-            Self::Draft => "draft",
-            Self::Blocked => "blocked",
-            Self::ReadyToMerge => "ready_to_merge",
-            Self::InReview => "in_review",
-            Self::Merged => "merged",
-        }
-    }
-
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|state| state.as_str() == value)
     }
@@ -103,8 +62,7 @@ impl WorkstreamState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[crate::contract]
 pub enum PresentationTone {
     Faint,
     Normal,
@@ -114,8 +72,7 @@ pub enum PresentationTone {
     Green,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[crate::contract]
 pub enum SidebarGroup {
     Ready,
     NeedsAction,
@@ -126,37 +83,20 @@ pub enum SidebarGroup {
     Archived,
 }
 
-impl SidebarGroup {
-    /// Top to bottom.
-    pub const ALL: &'static [SidebarGroup] = &[Self::Ready, Self::NeedsAction, Self::Running, Self::Backlog, Self::Queued, Self::Recent, Self::Archived];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Ready => "ready",
-            Self::NeedsAction => "needs_action",
-            Self::Running => "running",
-            Self::Backlog => "backlog",
-            Self::Queued => "queued",
-            Self::Recent => "recent",
-            Self::Archived => "archived",
-        }
-    }
-}
-
 /// The workstream statuses that are still in play: not finished, not backlog.
-pub const ACTIVE_WORKSTREAM_STATUSES: &[&str] = &["queued", "running", "needs_action", "ready_for_review", "ready_to_merge"];
+pub const ACTIVE_WORKSTREAM_STATUSES: &[&str] = &["queued", "running", "in_progress", "needs_action", "ready_for_review", "ready_to_merge"];
 
 /// A CI reading of the branch, as the control plane last observed it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[crate::view]
 pub struct CiObservation {
+    /// `ok` when it was read; anything else says why it was not.
     pub state: String,
     pub status: Option<String>,
     pub conclusion: Option<String>,
     pub verified_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PresentationInput {
     pub status: String,
@@ -170,8 +110,7 @@ pub struct PresentationInput {
     pub latest_run_status: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[crate::view]
 pub struct WorkstreamPresentation {
     pub state: WorkstreamState,
     pub label: String,
@@ -179,6 +118,7 @@ pub struct WorkstreamPresentation {
     pub group: SidebarGroup,
     pub active: bool,
     pub needs_action: bool,
+    /// The "This run stopped." banner: the latest run failed or stalled.
     pub stopped: bool,
 }
 

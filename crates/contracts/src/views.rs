@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::attachments::ImageOutput;
 use crate::change_request::ChangeRequestStatus;
+use crate::workstream_presentation::{CiObservation, WorkstreamPresentation};
 use crate::credential_broker::{BillingMode, BillingSource};
 use crate::design_review::{DesignGate, DesignIntent, DesignOutputMode, DesignReviewStatus, DesignStage};
 use crate::events::{Diffstat, DiscoveryDecisionKind};
@@ -281,11 +282,17 @@ pub struct WorkstreamView {
     /// Last known provider state; null means nothing has been read, never "mergeable".
     #[contract(optional)]
     pub change_request: Option<Option<ChangeRequestStatus>>,
+    /// The branch's CI as last observed; null when nothing was read.
+    #[contract(optional)]
+    pub ci: Option<Option<CiObservation>>,
     pub archived: bool,
     pub latest_run: Option<RunView>,
     pub run_count: i64,
     pub attentions: Vec<AttentionItem>,
     pub stats: WorkstreamStats,
+    /// How clients show it; absent from an older control plane.
+    #[contract(optional)]
+    pub presentation: Option<WorkstreamPresentation>,
 }
 
 /// One execution attempt group attached to a planning task.

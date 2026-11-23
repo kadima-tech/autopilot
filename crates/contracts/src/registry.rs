@@ -191,8 +191,8 @@ use crate::*;
 constants! {
     "INVESTIGATE_APPROVAL_ACTIONS" => investigate::INVESTIGATE_APPROVAL_ACTIONS,
     "ACTIVE_WORKSTREAM_STATUSES" => workstream_presentation::ACTIVE_WORKSTREAM_STATUSES,
-    "SIDEBAR_GROUPS" => workstream_presentation::SidebarGroup::ALL.iter().map(|group| group.as_str()).collect::<Vec<_>>(),
-    "WORKSTREAM_STATES" => workstream_presentation::WorkstreamState::ALL.iter().map(|state| state.as_str()).collect::<Vec<_>>(),
+    "SIDEBAR_GROUPS" => workstream_presentation::SidebarGroup::WIRE,
+    "WORKSTREAM_STATES" => workstream_presentation::WorkstreamState::WIRE,
     "WORKSTREAM_STATE_LABELS" => workstream_presentation::workstream_state_labels(),
     "INVESTIGATION_BEHAVIORS" => investigate::INVESTIGATION_BEHAVIORS,
     "INVESTIGATION_BEHAVIOR_LABELS" => investigate::investigation_behavior_labels(),

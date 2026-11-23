@@ -24,6 +24,7 @@ const PROJECTED = [
   "branch_base_sha",
   "repo_ready",
   "workspace_mode",
+  "ci_status",
 ];
 
 /** Writers allowed for now, by file and column. */
