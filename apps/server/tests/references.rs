@@ -1,11 +1,21 @@
 //! `GET /api/references` end to end: the workstream, runs, planning action
 //! and note behind ids an agent wrote, in the order asked, with unknown ids
-//! left out and an oversized request refused.
+//! left out and an oversized request refused. The TypeScript API answers the
+//! same route (it serves it when it runs alone, as in the Docker image), and
+//! every request here must get the same answer from both.
 
 mod support;
 
 use serde_json::{json, Value};
-use support::{start, Database, Side};
+use support::{start, Database, Server, Side};
+
+/// The Rust answer, after checking the TypeScript API gives the same one.
+async fn same(server: &Server, path: &str) -> (u16, Value) {
+    let rust = server.call(Side::Rust, "GET", path, None).await;
+    let typescript = server.call(Side::TypeScript, "GET", path, None).await;
+    assert_eq!(rust, typescript, "GET {path}: rust and typescript differ");
+    rust
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn reference_ids_resolve_to_what_they_name() {
@@ -30,7 +40,7 @@ async fn reference_ids_resolve_to_what_they_name() {
     }
 
     let path = "/api/references?ids=pnote_3580a4c83a,run_00000000b2,ws_40d8bfa532,ws_ffffffffff,paction_e6b7833df3,run_00000000a1,ptask_x";
-    let (status, answer) = server.call(Side::Rust, "GET", path, None).await;
+    let (status, answer) = same(&server, path).await;
     assert_eq!(status, 200, "{answer}");
     let references = answer["references"].as_array().unwrap();
     let ids: Vec<&str> = references.iter().map(|r| r["id"].as_str().unwrap()).collect();
@@ -57,11 +67,10 @@ async fn reference_ids_resolve_to_what_they_name() {
     assert_eq!(action["action"]["title"], "Ship login");
     assert_eq!(action["status"], "applied");
 
-    let (status, answer) = server.call(Side::Rust, "GET", "/api/references", None).await;
+    let (status, answer) = same(&server, "/api/references").await;
     assert_eq!((status, answer["references"].clone()), (200, json!([])));
     let many: Vec<String> = (0..101).map(|n| format!("ws_{n:010x}")).collect();
-    let (status, answer): (u16, Value) =
-        server.call(Side::Rust, "GET", &format!("/api/references?ids={}", many.join(",")), None).await;
+    let (status, answer): (u16, Value) = same(&server, &format!("/api/references?ids={}", many.join(","))).await;
     assert_eq!(status, 400, "{answer}");
 
     drop(server);

@@ -17,6 +17,7 @@ import {
   loadDesignReviewView,
 } from "./domain/design-review";
 import { listProjectNoteViews } from "./domain/project-notes";
+import { MAX_REFERENCE_IDS, parseReferenceIds, resolveReferences } from "./domain/references";
 import { loadUsageReport } from "./domain/usage";
 import { getProjectNoteViewWithTransfers } from "./domain/note-transfer";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
@@ -390,6 +391,21 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/import/conductor", async () => loadConductorImportStatus(db));
 
   app.get("/api/runtimes", async () => ({ runtimes: await listRuntimeViews(db) }));
+
+  // The names behind reference ids in chat text. The Rust server serves this;
+  // see domain/references.ts.
+  app.get(
+    "/api/references",
+    async (req: FastifyRequest<{ Querystring: { ids?: string } }>, reply) => {
+      const ids = parseReferenceIds(req.query.ids ?? "");
+      if (ids.length > MAX_REFERENCE_IDS) {
+        return reply
+          .code(400)
+          .send({ ok: false, error: `Ask for at most ${MAX_REFERENCE_IDS} references at once.` });
+      }
+      return { references: await resolveReferences(db, ids) };
+    },
+  );
 
   /**
    * The install's credential vault as ciphertext plus recipient metadata.
