@@ -224,3 +224,19 @@ above, the agent can:
 The only limits are the permission rules and the always-ask rule for live
 writes. Each command and its output is kept on the run, so the user can see
 everything the agent did.
+
+## 6. Second case: iam-service P3009 (2026-11-23)
+
+Autopilot's workstream `ws_c4f1a0dcf1` diagnosed the failed migration from the
+GitHub log and a local Postgres. It ended with a runbook of manual database
+steps. A Claude Code session on the same problem read the Cloud Run job logs
+and the real dev and prod databases through the user's own `gcloud`/`bq`
+logins. It offered options, and it fixed the problem across 3 repositories.
+What this adds:
+
+- **Use my local logins** as a grant kind next to an agent identity
+  (amendment on #589 and #592).
+- **Options before committing** when approaches differ in manual work or
+  risk, and the user's stated constraints carried into the brief (#597).
+- **Work across repositories** (#565) and **asking for missing repositories**
+  (#566), moved up next to #589–#591.
