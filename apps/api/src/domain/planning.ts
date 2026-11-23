@@ -1,11 +1,15 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { CHAT_AGENT_STREAM_TYPES, INTENT_ACTIVITY_TYPES, chatDelivery, chatEntriesFromEvents, deliveryNote, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, ImageAttachmentInput, MAX_ATTACHMENTS, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, withDesignDecision, wrapPlanningContext, PM_REPORT_EVENT, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type PlanningConversationKind, type ToolRole, type ChatDelivery, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, leaseChat } from "@autopilot/contracts";
+import { CHAT_AGENT_STREAM_TYPES, INTENT_ACTIVITY_TYPES, chatDelivery, chatEntriesFromEvents, deliveryNote, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, ImageAttachmentInput, MAX_ATTACHMENTS, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, withDesignDecision, wrapPlanningContext, PM_REPORT_EVENT, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type PlanningConversationKind, type ToolRole, type ChatDelivery, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, type LeaseGitForgeWorkspace, leaseChat } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandResult, CommandService } from "./commands";
-import { getProvider } from "./providers";
+import { getProvider, sealedForgeAccess } from "./providers";
+import { projectPlaybook } from "./project-playbook";
+import { remoteHost } from "./providers/types";
+import { FORGE_ACCESS_PATH } from "./forge-workspace";
+import type { ClaimOptions } from "./chat/turn-source";
 import type { EventStore } from "./store";
 import { newId } from "./ids";
 import { ActiveTurns, activeTurn, claimTurn, expiredTurns, fenceTurn, finishTurn, noteWaiting, queuedTurns, runningTurns, turnForToken } from "./chat/turn-store";
@@ -377,10 +381,11 @@ const CANVAS_TRANSCRIPT_MESSAGES = 40;
  * already holds the conversation, so it gets only this turn's messages; a
  * fresh session gets the recent transcript instead.
  */
-export function canvasObjective(project: { name: string; description?: string | null }, transcript: Row[], resumed: boolean): string {
+export function canvasObjective(project: { name: string; description?: string | null }, transcript: Row[], resumed: boolean, workspace?: string): string {
   const messages = objectiveMessages(transcript);
   return wrapPlanningContext([
     `Project: ${JSON.stringify({ name: project.name, description: String(project.description ?? "").slice(0, 4000) })}`,
+    workspace ?? "Working directory: a scratch directory kept for this conversation; no checkout of the repository could be prepared on this computer.",
     resumed
       ? "This turn continues your session; the earlier conversation is in it. New messages:"
       : "Conversation so far (oldest first):",
@@ -1046,7 +1051,7 @@ export class PlanningService {
   }
 
   /** Called by the normal runtime dispatcher; PM turns share its capacity. */
-  async lease(runtimeId: string, adapters: string[]): Promise<Extract<ControlToWorker,{type:"lease"}> | null> {
+  async lease(runtimeId: string, adapters: string[], options?: ClaimOptions): Promise<Extract<ControlToWorker,{type:"lease"}> | null> {
     const rows = await queuedTurns(this.db, PLANNING_SURFACES);
     for (const t of rows) {
       if (!adapters.includes(t.adapter)) continue;
@@ -1067,7 +1072,7 @@ export class PlanningService {
       if (!claimed) continue;
       this.active.set(t.id,runtimeId);
       if (conversationKind(c.kind) === "canvas") {
-        try { return await this.canvasLease(t, c, runtimeId, { leaseId, token, epoch: claimed.epoch, profile, profileId, credential: delivered.credential, projectConfiguration }); }
+        try { return await this.canvasLease(t, c, runtimeId, { leaseId, token, epoch: claimed.epoch, profile, profileId, credential: delivered.credential, projectConfiguration }, options); }
         catch(err) {await this.finish(t.id,"failed","",String(err));throw err;}
       }
       try {
@@ -1137,7 +1142,40 @@ export class PlanningService {
    * session this runtime recorded for the same harness is resumed, so each
    * turn continues the last one.
    */
-  private async canvasLease(t: Row, c: Row, runtimeId: string, lease: { leaseId: string; token: string; epoch: number; profile: Lease["profile"]; profileId: string | null; credential: Lease["credential"]; projectConfiguration: Parameters<typeof billChatTurn>[1]["projectConfiguration"] }): Promise<Lease | null> {
+  /**
+   * The repository checkout a canvas turn works in: the base branch on a
+   * branch of its own, prepared by a runtime that fetches from the forge.
+   * Nothing reaches the base; the branch is pushed only if the agent commits.
+   * Null when this runtime or repository cannot have one; the turn then
+   * works in a scratch directory.
+   */
+  private async canvasCheckout(c: Row, runtimeId: string, options?: ClaimOptions): Promise<{ git: LeaseGitForgeWorkspace; branch: string; baseBranch: string; note: string } | null> {
+    if (options?.transport !== "git" || !options.forgeWorkspace) return null;
+    const repo = await this.db.one<Row>(
+      `select id, name, remote_url, default_branch from repos where project_id = $1 order by sort_order asc, created_at asc limit 1`,
+      [c.project_id],
+    );
+    const url = typeof repo?.remote_url === "string" ? repo.remote_url.trim() : "";
+    if (!repo || !url || !remoteHost(url)) return null;
+    const runtime = await this.db.one<Row>(`select name, public_key from runtimes where id = $1`, [runtimeId]);
+    const access = await sealedForgeAccess(url, runtime?.public_key ? String(runtime.public_key) : null);
+    if (!access) return null;
+    const baseBranch = typeof repo.default_branch === "string" && repo.default_branch ? repo.default_branch : "main";
+    const branch = `canvas/${String(c.id)}`;
+    const playbook = projectPlaybook((await this.db.one<Row>(`select configuration from projects where id = $1`, [c.project_id]))?.configuration);
+    const note = [
+      `Working directory: a checkout of ${String(repo.name)} (${url}) at the latest ${baseBranch}, on ${String(runtime?.name ?? runtimeId)}, on its own branch ${branch}. Run commands in it as you need; it is kept between turns of this conversation.`,
+      playbook.capture ? `The playbook's capture command: ${playbook.capture} ({out} is the PNG to write, {route} the screen).` : "",
+      `The control plane this turn came from is ${this.apiUrl}.`,
+    ].filter(Boolean).join("\n");
+    return {
+      branch,
+      baseBranch,
+      note,
+      git: { mode: "forge", repoId: String(repo.id), branch, baseBranch, expectedHead: null, forge: { url, access, refreshUrl: FORGE_ACCESS_PATH } },
+    };
+  }
+  private async canvasLease(t: Row, c: Row, runtimeId: string, lease: { leaseId: string; token: string; epoch: number; profile: Lease["profile"]; profileId: string | null; credential: Lease["credential"]; projectConfiguration: Parameters<typeof billChatTurn>[1]["projectConfiguration"] }, options?: ClaimOptions): Promise<Lease | null> {
     const chatRef = planningChatRef(String(c.id), c.kind);
     const session = await this.db.one<Row>(
       `select data->>'harnessSessionId' as session_id from chat_turns
@@ -1159,11 +1197,15 @@ export class PlanningService {
     const billed=await billChatTurn(this.db,{turnId:String(t.id),leaseId:lease.leaseId,adapter:t.adapter,profileId:lease.profileId,profileSettings:lease.profile?.settings,projectConfiguration:lease.projectConfiguration});
     if(!billed.ok){await this.finish(t.id,"failed","",billed.error);return null;}
     const tools={openChangeUrl:null,imageUrl:"",token:lease.token};
-    return {type:"lease",purpose:"canvas",chat:leaseChat("canvas",{tools,toolGrants:resolvedTools.grants,instructions:resolvedTools.instructions}),runId:t.id,workstreamId:c.id,leaseId:lease.leaseId,epoch:lease.epoch,adapter:t.adapter,model:t.model,profile:lease.profile,credential:billed.billing.mode==="subscription"?null:lease.credential,
+    const checkout = await this.canvasCheckout(c, runtimeId, options).catch(() => null);
+    const chat = leaseChat("canvas",{tools,toolGrants:resolvedTools.grants,instructions:resolvedTools.instructions});
+    return {type:"lease",purpose:"canvas",chat:checkout?{...chat,workspace:"git-worktree"}:chat,...(checkout?{git:checkout.git}:{}),runId:t.id,workstreamId:c.id,leaseId:lease.leaseId,epoch:lease.epoch,adapter:t.adapter,model:t.model,profile:lease.profile,credential:billed.billing.mode==="subscription"?null:lease.credential,
       billing:billed.billing,...(billed.broker?{broker:billed.broker}:{}),resumeSessionId,
       tools,
-      task:{title:`Design canvas: ${project.name}`,risk:"low",objective:canvasObjective(project,transcript,Boolean(resumeSessionId)),attachments},
-      workspace:{path:path.resolve(this.dataDir,"canvas",String(c.id)),branch:"",baseBranch:"",baseRef:"",repoPath:""}};
+      task:{title:`Design canvas: ${project.name}`,risk:"low",objective:canvasObjective(project,transcript,Boolean(resumeSessionId),checkout?.note),attachments},
+      workspace:checkout
+        ?{path:"",branch:checkout.branch,baseBranch:checkout.baseBranch,baseRef:"",repoPath:""}
+        :{path:path.resolve(this.dataDir,"canvas",String(c.id)),branch:"",baseBranch:"",baseRef:"",repoPath:""}};
   }
   async handle(runtimeId: string, msg: Extract<WorkerToControl,{type:"planning.heartbeat"|"planning.event"|"planning.complete"}>) {
     const t = await fenceTurn(this.db, PLANNING_SURFACES, runtimeId, msg, { message: "Stale planning lease" });

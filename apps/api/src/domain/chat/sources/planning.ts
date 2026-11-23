@@ -1,7 +1,7 @@
 import type { ChatRef } from "@autopilot/contracts";
 import type { Db } from "../../../db";
 import type { PlanningService } from "../../planning";
-import type { EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
+import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
 
 /** PM, breakout and canvas agent turns: chat_turns rows driven by PlanningService. */
 export class PlanningTurnSource implements TurnSource {
@@ -13,8 +13,8 @@ export class PlanningTurnSource implements TurnSource {
   get activeCount() { return this.planning.activeCount; }
   activeForRuntime(runtimeId: string) { return this.planning.activeForRuntime(runtimeId); }
 
-  claimNext(runtimeId: string, adapters: string[]): Promise<LeaseGrant | null> {
-    return this.planning.lease(runtimeId, adapters);
+  claimNext(runtimeId: string, adapters: string[], options?: ClaimOptions): Promise<LeaseGrant | null> {
+    return this.planning.lease(runtimeId, adapters, options);
   }
 
   async onHeartbeat(runtimeId: string, msg: LeaseFence) {
