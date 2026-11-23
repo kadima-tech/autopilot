@@ -188,6 +188,7 @@ mod tests {
             [
                 ("New task", "Action"),
                 ("Capture a note", "Action"),
+                ("Reset panel sizes", "Action"),
                 ("All Work", "Project"),
                 ("Projects overview", "View"),
                 ("Autopilot", "Project"),
@@ -195,7 +196,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            items[5].target,
+            items[6].target,
             PaletteTarget::Workstream {
                 id: "w1".into(),
                 project_id: "p1".into()
