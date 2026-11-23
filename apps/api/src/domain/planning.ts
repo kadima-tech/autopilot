@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { CHAT_AGENT_STREAM_TYPES, INTENT_ACTIVITY_TYPES, chatDelivery, chatEntriesFromEvents, deliveryNote, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, ImageAttachmentInput, MAX_ATTACHMENTS, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, withDesignDecision, wrapPlanningContext, PM_REPORT_EVENT, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type PlanningConversationKind, type ChatDelivery, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, leaseChat } from "@autopilot/contracts";
+import { CHAT_AGENT_STREAM_TYPES, INTENT_ACTIVITY_TYPES, chatDelivery, chatEntriesFromEvents, deliveryNote, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, ImageAttachmentInput, MAX_ATTACHMENTS, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, withDesignDecision, wrapPlanningContext, PM_REPORT_EVENT, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type PlanningConversationKind, type ToolRole, type ChatDelivery, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, leaseChat } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandResult, CommandService } from "./commands";
@@ -338,6 +338,16 @@ const PLANNING_STREAM_ONLY_TYPES = [...CHAT_AGENT_STREAM_TYPES].filter((type) =>
 /** A conversation's stored kind, read the same way everywhere; anything unknown is a PM thread. */
 export function conversationKind(kind: unknown): PlanningConversationKind {
   return kind === "mcp" || kind === "breakout" || kind === "canvas" ? kind : "pm";
+}
+
+/**
+ * The tool role a conversation's turns are leased and checked under. It must
+ * match the role the turn's lease was pinned with, or every call is refused as
+ * revoked: the canvas agent's tools are granted to "canvas", never to "pm".
+ */
+export function conversationToolRole(kind: unknown): Extract<ToolRole, "pm" | "breakout" | "canvas"> {
+  const read = conversationKind(kind);
+  return read === "breakout" || read === "canvas" ? read : "pm";
 }
 
 /** PM and MCP conversations are the planning surface; a breakout and the canvas agent are their own. */
@@ -1076,7 +1086,7 @@ export class PlanningService {
     if (!project) throw new Error("Project not found");
     await this.event(c,t.id,"turn.status",{status:"running"});
     this.changed(c.project_id,c.id);
-    const granted = await resolveLeaseToolGrants(this.db, { projectId: String(c.project_id), role: "canvas", apiBaseUrl: this.apiUrl, endpoints: {} });
+    const granted = await resolveLeaseToolGrants(this.db, { projectId: String(c.project_id), role: conversationToolRole(c.kind), apiBaseUrl: this.apiUrl, endpoints: {} });
     const resolvedTools = grantsForSurface(granted, CHAT_SPECS.canvas.tools);
     await pinLeaseTools(this.db, String(t.id), resolvedTools);
     const billed=await billChatTurn(this.db,{turnId:String(t.id),leaseId:lease.leaseId,adapter:t.adapter,profileId:lease.profileId,profileSettings:lease.profile?.settings,projectConfiguration:lease.projectConfiguration});
@@ -1173,14 +1183,14 @@ export class PlanningService {
     return {...t,project_id:c.project_id};
   }
   /** The PM or breakout turn a tool token belongs to, as a plugin tool call needs it. Null when it is not a running turn's. */
-  async turnToolCaller(token: string): Promise<{ leaseId: string; projectId: string; role: "pm" | "breakout"; workstreamId: null } | null> {
+  async turnToolCaller(token: string): Promise<{ leaseId: string; projectId: string; role: ReturnType<typeof conversationToolRole>; workstreamId: null } | null> {
     const turn = await this.authorize(token).catch(() => null);
     if (!turn) return null;
     const conversation = await this.conversation(turn.conversation_id);
     return {
       leaseId: String(turn.id),
       projectId: String(turn.project_id),
-      role: conversation.kind === "breakout" ? "breakout" : "pm",
+      role: conversationToolRole(conversation.kind),
       workstreamId: null,
     };
   }
@@ -1210,7 +1220,7 @@ export class PlanningService {
       const access = await checkToolAccess(this.db, {
         leaseId: String(t.id),
         projectId: String(t.project_id),
-        role: c.kind === "breakout" ? "breakout" : "pm",
+        role: conversationToolRole(c.kind),
         toolKey: `planning.${request.tool}`,
       });
       if (!access.ok) throw new Error(access.error ?? "This tool is not available.");
