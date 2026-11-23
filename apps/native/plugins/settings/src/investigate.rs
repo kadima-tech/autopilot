@@ -1,6 +1,7 @@
 //! Settings › Access: what agents may investigate (design annotation a4).
 //!
-//! The targets users approved (a computer, or an app on one) and the
+//! The targets users approved (a computer, an app on one, a live system
+//! through a grant, the control plane, or one of their logins) and the
 //! permission rules, each with its reach, which can be changed or revoked;
 //! a rule can be added, and each project's mode chosen. Reading and wording
 //! live in `autopilot_shared::investigate`.
@@ -15,7 +16,7 @@ use autopilot_shared::investigate::{
 };
 use autopilot_shared::present::now_seconds;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{hint_text, mono, Banner, Button, EmptyNote, Pill, Select, TextInput};
+use autopilot_ui::{hint_text, mono, Banner, Button, EmptyNote, Pill, Select, Tag, TextInput};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, FontWeight, SharedString, Window};
 
 pub struct InvestigatePanel {
@@ -140,10 +141,11 @@ impl InvestigatePanel {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{} target", target.name)))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(target.name.clone()))
+                        .child(Tag::new(target.kind_label()))
                         .child(Pill::new(if target.state == "approved" { "done" } else { "attention" }, target.state_label())),
                 )
-                .child(div().text_size(text::small()).text_color(color(base.dim)).child(format!("{} · {}", target.reach_line(), target.project_name)))
+                .child(div().text_size(text::small()).text_color(color(base.dim)).child(format!("{} · {}", target.where_line(), target.project_name)))
                 .when(!target.scope.is_empty(), |el| el.child(hint_text(target.scope.clone())))
                 .child(hint_text(target.last_used_line(now)))
                 .child(
@@ -151,14 +153,17 @@ impl InvestigatePanel {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(self.reach_select(&id, saved, cx))
-                        .child(Button::new(SharedString::from(format!("target-save-{id}")), "Save reach").disabled(self.busy).on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, cx| {
-                                let reach = this.picked.remove(&save_id).unwrap_or(saved);
-                                let id = save_id.clone();
-                                this.change(notes::TARGET_REACH, move |client| client.set_target_reach(&id, reach), cx);
-                            },
-                        )))
+                        .when(target.has_reach(), |el| {
+                            el.child(self.reach_select(&id, saved, cx)).child(
+                                Button::new(SharedString::from(format!("target-save-{id}")), "Save reach").disabled(self.busy).on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _, cx| {
+                                        let reach = this.picked.remove(&save_id).unwrap_or(saved);
+                                        let id = save_id.clone();
+                                        this.change(notes::TARGET_REACH, move |client| client.set_target_reach(&id, reach), cx);
+                                    },
+                                )),
+                            )
+                        })
                         .child(Button::new(SharedString::from(format!("target-revoke-{id}")), "Revoke").danger().disabled(self.busy).on_click(cx.listener(
                             move |this, _: &ClickEvent, _, cx| {
                                 let id = revoke_id.clone();
@@ -169,7 +174,9 @@ impl InvestigatePanel {
             );
         }
         if self.overview.targets.is_empty() {
-            list = list.child(EmptyNote::new("No targets yet. An agent proposes one when it needs to look at your computer or an app on it."));
+            list = list.child(EmptyNote::new(
+                "No targets yet. An agent proposes one when it needs to look at your computer, an app on it, a live system or the control plane, or the first time it uses one of your logins.",
+            ));
         }
         list.into_any_element()
     }
@@ -335,7 +342,7 @@ impl Render for InvestigatePanel {
             .bg(color(base.panel))
             .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Investigation"))
             .child(hint_text(
-                "What agents may look at on your computers. Reads inside an approved target never ask; other commands follow these rules. Deny beats ask, and ask beats allow.",
+                "What agents may look at: your computers and apps, live systems through a grant, the control plane, and your logins. Reads inside an approved target never ask; other commands follow these rules, and a write to a live system always asks. Deny beats ask, and ask beats allow.",
             ));
         if !self.loaded {
             return panel.child(EmptyNote::new("Reading investigation access…"));

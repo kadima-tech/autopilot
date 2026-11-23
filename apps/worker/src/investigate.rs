@@ -8,14 +8,21 @@
 //! while the user reproduces the issue. It ends when it exits, when its time
 //! limit passes, or when `investigate.stop` names it; the answer carries what
 //! it printed so far. Output is redacted (the worker's own secret-named
-//! environment values and common token formats) and capped before it leaves.
+//! environment values, the grant credentials it opened and common token
+//! formats) and capped before it leaves.
+//!
+//! A live-system command carries its #398 grant's credential as vault
+//! ciphertext. It is opened here with this runtime's vault key into the
+//! variable the target names, for this command only; when it does not open,
+//! the command does not run.
 
 use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use autopilot_contracts::investigate::{cap_investigation_output, redact_secrets, INVESTIGATION_OUTPUT_LIMIT};
+use autopilot_contracts::harness_credentials::decrypt_harness_credential;
+use autopilot_contracts::investigate::{cap_investigation_output, is_investigation_env_var, redact_secrets, INVESTIGATION_OUTPUT_LIMIT};
 use autopilot_contracts::worker::{InvestigateExec, WorkspaceExecResult};
 use autopilot_worker_kit::paths::{expand_home, home_dir};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
@@ -110,18 +117,51 @@ fn kill_group(child: &mut tokio::process::Child) {
     let _ = child.start_kill();
 }
 
+/// Open the request's grant credentials with the vault key, as variable
+/// and value; why not, when one does not open.
+fn open_credentials(request: &InvestigateExec, vault_key: Option<&str>) -> Result<Vec<(String, String)>, String> {
+    let credentials = request.credentials.as_deref().unwrap_or_default();
+    if credentials.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(key) = vault_key else {
+        return Err("This computer has no vault key, so the grant's credential cannot be opened here. Approve it for the vault in Settings.".to_owned());
+    };
+    credentials
+        .iter()
+        .map(|credential| {
+            if !is_investigation_env_var(&credential.env_var) {
+                return Err(format!("{} cannot hold a credential.", credential.env_var));
+            }
+            match decrypt_harness_credential(key, &credential.ciphertext) {
+                Ok(value) if !value.trim().is_empty() => Ok((credential.env_var.clone(), value)),
+                _ => Err(format!("The grant's credential for {} could not be opened on this computer; store it again in Settings › Access.", credential.env_var)),
+            }
+        })
+        .collect()
+}
+
 /// Run one investigation command. `progress` gets each redacted output line
-/// when the request streams.
-pub async fn handle(request: &InvestigateExec, progress: OnLine) -> WorkspaceExecResult {
+/// when the request streams; `vault_key` opens its grant credentials.
+pub async fn handle(request: &InvestigateExec, vault_key: Option<&str>, progress: OnLine) -> WorkspaceExecResult {
     let id = request.request_id.as_str();
     let cwd = request.cwd.as_deref().filter(|cwd| !cwd.trim().is_empty()).map(expand_home).unwrap_or_else(home_dir);
     if !cwd.is_dir() {
         return answer(id, false, format!("The folder {} does not exist on this computer.", cwd.display()), String::new(), None);
     }
-    let known = Arc::new(known_secrets());
+    let opened = match open_credentials(request, vault_key) {
+        Ok(opened) => opened,
+        Err(why) => return answer(id, false, why, String::new(), None),
+    };
+    let mut secrets = known_secrets();
+    secrets.extend(opened.iter().map(|(_, value)| value.clone()));
+    let known = Arc::new(secrets);
     let mut command = shell(&request.command);
     command.current_dir(&cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     for (name, value) in request.env.iter().flatten() {
+        command.env(name, value);
+    }
+    for (name, value) in &opened {
         command.env(name, value);
     }
     #[cfg(unix)]
@@ -179,7 +219,7 @@ mod tests {
     use super::*;
 
     fn request(id: &str, command: &str, stream: bool, timeout_ms: i64) -> InvestigateExec {
-        InvestigateExec { request_id: id.into(), command: command.into(), cwd: None, timeout_ms, stream, env: None }
+        InvestigateExec { request_id: id.into(), command: command.into(), cwd: None, timeout_ms, stream, env: None, credentials: None }
     }
 
     fn quiet() -> Arc<dyn Fn(&str) + Send + Sync> {
@@ -188,7 +228,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_command_runs_through_the_shell_and_reports_its_exit() {
-        let result = handle(&request("r1", "echo hi && echo err >&2; exit 3", false, 10_000), quiet()).await;
+        let result = handle(&request("r1", "echo hi && echo err >&2; exit 3", false, 10_000), None, quiet()).await;
         assert!(!result.ok);
         assert_eq!(result.exit_code, Some(3));
         let output = result.output.unwrap();
@@ -201,7 +241,7 @@ mod tests {
         let mut req = request("r2", "pwd; echo \"$AUTOPILOT_INVESTIGATE_COMMAND\"", false, 10_000);
         req.cwd = Some(dir.path().display().to_string());
         req.env = Some([("AUTOPILOT_INVESTIGATE_COMMAND".to_owned(), "appctl restart".to_owned())].into());
-        let result = handle(&req, quiet()).await;
+        let result = handle(&req, None, quiet()).await;
         assert!(result.ok);
         let output = result.output.unwrap();
         assert!(output.contains("appctl restart"));
@@ -212,7 +252,7 @@ mod tests {
     async fn a_missing_folder_is_answered() {
         let mut req = request("r3", "true", false, 1_000);
         req.cwd = Some("/definitely/not/here".into());
-        let result = handle(&req, quiet()).await;
+        let result = handle(&req, None, quiet()).await;
         assert!(!result.ok);
         assert!(result.detail.contains("does not exist"));
     }
@@ -223,7 +263,7 @@ mod tests {
         let seen = lines.clone();
         let progress: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |line: &str| seen.lock().unwrap().push(line.to_owned()));
         let req = request("r4", "echo start; echo token=abcdef123456; sleep 30", true, 60_000);
-        let running = tokio::spawn(async move { handle(&req, progress).await });
+        let running = tokio::spawn(async move { handle(&req, None, progress).await });
         for _ in 0..100 {
             if lines.lock().unwrap().len() >= 2 {
                 break;
@@ -238,8 +278,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_grant_credential_is_opened_into_its_variable_and_redacted() {
+        use autopilot_contracts::harness_credentials::encrypt_harness_credential;
+        use autopilot_contracts::worker::InvestigateCredential;
+        let key = autopilot_contracts::harness_credentials::create_vault_key().unwrap();
+        let ciphertext = encrypt_harness_credential(&key, "postgres://agent:pa55word-xyz@db/app", None).unwrap();
+        let mut req = request("r6", "echo \"url=$DATABASE_URL\"; test -n \"$DATABASE_URL\"", false, 10_000);
+        req.credentials = Some(vec![InvestigateCredential { env_var: "DATABASE_URL".into(), ciphertext }]);
+        let result = handle(&req, Some(&key), quiet()).await;
+        assert!(result.ok, "{}", result.detail);
+        let output = result.output.unwrap();
+        assert!(!output.contains("pa55word-xyz"), "{output}");
+        assert!(output.contains("[redacted]"), "{output}");
+
+        let refused = handle(&req, None, quiet()).await;
+        assert!(!refused.ok);
+        assert!(refused.detail.contains("vault key"), "{}", refused.detail);
+        let other = autopilot_contracts::harness_credentials::create_vault_key().unwrap();
+        let refused = handle(&req, Some(&other), quiet()).await;
+        assert!(!refused.ok && refused.detail.contains("could not be opened"), "{}", refused.detail);
+    }
+
+    #[tokio::test]
     async fn the_time_limit_ends_it() {
-        let result = handle(&request("r5", "echo before; sleep 30", false, 300), quiet()).await;
+        let result = handle(&request("r5", "echo before; sleep 30", false, 300), None, quiet()).await;
         assert_eq!(result.detail, "Time limit reached");
         assert!(result.output.unwrap().contains("before"));
     }

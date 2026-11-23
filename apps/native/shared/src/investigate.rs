@@ -6,8 +6,8 @@
 
 pub use autopilot_contracts::investigate::{InvestigationBehavior, InvestigationMode, InvestigationReach, INVESTIGATION_BEHAVIORS};
 use autopilot_contracts::investigate::{
-    investigation_rule_label, investigation_rule_line, investigation_target_state_label, InvestigationRuleLevel,
-    INVESTIGATION_MODES, INVESTIGATION_REACHES,
+    control_plane_view_labels, investigation_rule_label, investigation_rule_line, investigation_target_kind_label,
+    investigation_target_state_label, InvestigationRuleLevel, CONTROL_PLANE_VIEWS, INVESTIGATION_MODES, INVESTIGATION_REACHES,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -40,6 +40,12 @@ pub struct ApprovalPart {
 #[derive(Debug, Clone, PartialEq)]
 pub struct InvestigationApproval {
     pub target_kind: bool,
+    /// The approval offers a reach (the control plane runs on no computer; a write is never remembered).
+    pub has_reach: bool,
+    /// A write to a live system through one of the user's logins: one write, never remembered.
+    pub write: bool,
+    /// The approve button's words.
+    pub approve_label: String,
     pub title: String,
     /// `<target> · <computer> · <project>`, plus the mode for a command.
     pub where_line: String,
@@ -82,6 +88,23 @@ impl InvestigationApproval {
             })
             .unwrap_or_default();
         let mut facts = Vec::new();
+        let kind = scope_text(scope, "kind");
+        let write = scope.and_then(|scope| scope.get("write")).and_then(Value::as_bool) == Some(true);
+        // An empty list of reaches: the approval covers the whole project.
+        let reaches_offered = scope.and_then(|scope| scope.get("reaches")).and_then(Value::as_array).is_none_or(|reaches| !reaches.is_empty());
+        if kind == "login" {
+            facts.push(format!("Login · {} · stays on this computer, never copied or stored", scope_text(scope, "login")));
+        }
+        if kind == "control_plane" {
+            let labels = control_plane_view_labels();
+            facts.extend(CONTROL_PLANE_VIEWS.iter().filter_map(|view| labels.get(view)).map(|label| format!("Reads · {label}")));
+        }
+        if let Some(logins) = scope.and_then(|scope| scope.get("logins")).and_then(Value::as_array) {
+            let logins: Vec<String> = logins.iter().map(|login| de::text(Some(login))).filter(|login| !login.is_empty()).collect();
+            if !logins.is_empty() {
+                facts.push(format!("Runs under your {} login", logins.join(", ")));
+            }
+        }
         if target_kind {
             for log in scope.and_then(|scope| scope.get("logs")).and_then(Value::as_array).into_iter().flatten() {
                 facts.push(format!("Log · {}", de::text(Some(log))));
@@ -97,8 +120,15 @@ impl InvestigationApproval {
             title if title.is_empty() => if target_kind { "Approve investigation target" } else { "Approve a command" }.to_owned(),
             title => title,
         };
+        let approve_label = match scope_text(scope, "approveLabel") {
+            label if label.is_empty() => if target_kind { "Approve" } else { "Yes" }.to_owned(),
+            label => label,
+        };
         Some(Self {
             target_kind,
+            has_reach: reaches_offered && !write,
+            write,
+            approve_label,
             title,
             where_line: where_parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · "),
             subject: match (if target_kind { scope_text(scope, "scope") } else { scope_text(scope, "command") }, data.text("detail")) {
@@ -243,6 +273,8 @@ pub struct TargetView {
     #[serde(deserialize_with = "de::string")]
     pub name: String,
     #[serde(deserialize_with = "de::string")]
+    pub kind: String,
+    #[serde(deserialize_with = "de::string")]
     pub runtime_id: String,
     #[serde(deserialize_with = "de::string")]
     pub computer: String,
@@ -258,6 +290,14 @@ pub struct TargetView {
     pub last_used_at: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub last_used_for: Option<String>,
+    /// A live system: its grant's environment and the variable its credential is put in.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub environment: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub env_var: Option<String>,
+    /// A login target: which login.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub login: Option<String>,
 }
 
 impl TargetView {
@@ -268,6 +308,34 @@ impl TargetView {
     /// "Mac Studio · This computer".
     pub fn reach_line(&self) -> String {
         format!("{} · {}", self.computer, self.reach().label())
+    }
+
+    /// "Live system", "Your login", … as the row's tag.
+    pub fn kind_label(&self) -> &'static str {
+        investigation_target_kind_label(&self.kind)
+    }
+
+    /// Whether the user picks this target's reach: a live system and the
+    /// control plane cover the whole project.
+    pub fn has_reach(&self) -> bool {
+        !matches!(self.kind.as_str(), "system" | "control_plane")
+    }
+
+    /// Where the row says it reaches: the computer and reach, the grant a
+    /// live system reads through, or the control plane.
+    pub fn where_line(&self) -> String {
+        match self.kind.as_str() {
+            "system" => {
+                let environment = self.environment.as_deref().unwrap_or("its grant");
+                match self.env_var.as_deref().filter(|var| !var.is_empty()) {
+                    Some(var) => format!("Through {environment} · ${var} · writes always ask"),
+                    None => format!("Through {environment} · writes always ask"),
+                }
+            }
+            "control_plane" => "This Autopilot install · reads only".to_owned(),
+            "login" => format!("{} · writes always ask", self.reach_line()),
+            _ => self.reach_line(),
+        }
     }
 
     pub fn state_label(&self) -> &'static str {
@@ -571,6 +639,8 @@ mod tests {
         );
         let card = InvestigationApproval::from_data(&data).unwrap();
         assert!(card.target_kind);
+        assert!(card.has_reach);
+        assert_eq!(card.approve_label, "Approve");
         assert_eq!(card.subject, "Read logs");
         assert_eq!(card.facts, vec!["Log · ~/a.log".to_owned(), "Port · 3000".to_owned()]);
         assert!(InvestigationApproval::from_data(&approval("tool", json!({}))).is_none());
@@ -584,6 +654,14 @@ mod tests {
         assert_eq!(rule.reach(), InvestigationReach::Computer);
         let target: TargetView = serde_json::from_value(json!({ "id": "itg_1", "name": "Desktop app", "computer": "Mac Studio", "reach": "project", "state": "approved" })).unwrap();
         assert_eq!(target.reach_line(), "Mac Studio · All my computers in this project");
+        assert_eq!(target.where_line(), target.reach_line());
+        let system: TargetView = serde_json::from_value(json!({ "id": "itg_2", "name": "Production database", "kind": "system", "computer": "Mac Studio", "reach": "project", "state": "approved", "environment": "Prod DB", "envVar": "DATABASE_URL" })).unwrap();
+        assert_eq!(system.kind_label(), "Live system");
+        assert_eq!(system.where_line(), "Through Prod DB · $DATABASE_URL · writes always ask");
+        assert!(!system.has_reach());
+        let login: TargetView = serde_json::from_value(json!({ "id": "itg_3", "name": "gcloud login", "kind": "login", "login": "gcloud", "computer": "Mac Studio", "reach": "computer", "state": "approved" })).unwrap();
+        assert_eq!(login.where_line(), "Mac Studio · This computer · writes always ask");
+        assert!(login.has_reach());
         assert_eq!(target.state_label(), "Reads retained");
         assert_eq!(target.last_used_line(0), "Not used yet");
         assert_eq!(reach_options(), vec!["This computer", "All my computers in this project"]);
@@ -613,5 +691,32 @@ mod tests {
         let watch = WatchView { id: "iwt_1".into(), stream: "Desktop app log".into(), computer: "Mac Studio".into() };
         assert_eq!(format!("{WATCHING}{}", watch.bar_detail()), "The agent is watching · Desktop app log · Mac Studio");
         assert!(touches_watches("investigate.watch.stopped"));
+    }
+
+    #[test]
+    fn a_login_write_and_a_control_plane_approval_read_as_what_they_are() {
+        let write = InvestigationApproval::from_data(&approval(
+            "investigate_command",
+            json!({ "target": "Desktop app", "computer": "Mac Studio", "command": "gcloud run jobs execute migrate", "write": true, "logins": ["gcloud"], "approveLabel": "Yes, this one write", "prefix": null }),
+        ))
+        .unwrap();
+        assert!(write.write && !write.has_reach);
+        assert_eq!(write.approve_label, "Yes, this one write");
+        assert_eq!(write.facts, vec!["Runs under your gcloud login".to_owned()]);
+        let control = InvestigationApproval::from_data(&approval(
+            "investigate_target",
+            json!({ "target": "Autopilot control plane", "kind": "control_plane", "computer": "Control plane", "scope": "Why capture fails", "reaches": [] }),
+        ))
+        .unwrap();
+        assert!(!control.has_reach);
+        assert_eq!(control.facts.len(), 3);
+        let login = InvestigationApproval::from_data(&approval(
+            "investigate_target",
+            json!({ "target": "gcloud login", "kind": "login", "login": "gcloud", "computer": "Mac Studio", "reaches": ["computer", "project"], "approveLabel": "Allow this login" }),
+        ))
+        .unwrap();
+        assert!(login.has_reach);
+        assert_eq!(login.approve_label, "Allow this login");
+        assert!(login.facts[0].starts_with("Login · gcloud"));
     }
 }

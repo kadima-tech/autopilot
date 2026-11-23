@@ -49,6 +49,9 @@ pub(super) fn parse(args: &[String]) -> Result<(String, Value), String> {
             "--for" => "seconds",
             "--since" => "since",
             "--approval" => "approvalId",
+            "--grant" => "grant",
+            "--env" => "envVar",
+            "--login" => "login",
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => {
                 positional.push(other.to_owned());
@@ -137,7 +140,13 @@ pub(super) fn render(op: &str, result: &Value) -> ToolOutcome {
             }
             for target in targets {
                 let logs = target.get("logs").and_then(Value::as_array).map(|logs| logs.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default();
-                lines.push(format!("  {} · {} · {} · reach {} · logs: {}", text(&target, "name"), text(&target, "computer"), text(&target, "state"), text(&target, "reach"), if logs.is_empty() { "-".into() } else { logs }));
+                let reaches = match text(&target, "kind").as_str() {
+                    "system" => format!("through {} · ${}", text(&target, "environment"), text(&target, "envVar")),
+                    "control_plane" => "control plane: read runtimes, checkouts, tool-errors".to_owned(),
+                    "login" => format!("your {} login", text(&target, "login")),
+                    _ => format!("logs: {}", if logs.is_empty() { "-".into() } else { logs }),
+                };
+                lines.push(format!("  {} · {} · {} · reach {} · {reaches}", text(&target, "name"), text(&target, "computer"), text(&target, "state"), text(&target, "reach")));
             }
             ToolOutcome::print(lines)
         }
@@ -152,7 +161,9 @@ pub(super) fn render(op: &str, result: &Value) -> ToolOutcome {
         "read" | "run" => {
             let mut lines = vec![text(result, "output")];
             let detail = text(result, "detail");
-            lines.push(format!("[{detail}]"));
+            if !detail.is_empty() {
+                lines.push(format!("[{detail}]"));
+            }
             let failed = result.get("exitCode").and_then(Value::as_i64).is_some_and(|code| code != 0) || result.get("ran") == Some(&Value::Bool(false));
             ToolOutcome { stdout: lines, stderr: Vec::new(), code: i32::from(failed) }
         }
@@ -227,6 +238,10 @@ mod tests {
         assert_eq!(body, json!({ "target": "MyApp", "lines": 50, "path": "app.log" }));
         let (_, body) = parse(&words(&["watch", "--target", "MyApp", "--log", "~/a.log", "--label", "App log", "--for", "120"])).unwrap();
         assert_eq!(body, json!({ "target": "MyApp", "path": "~/a.log", "label": "App log", "seconds": 120 }));
+        let (_, body) = parse(&words(&["request", "--kind", "system", "--target", "Prod DB", "--grant", "gnt_1", "--env", "DATABASE_URL", "--scope", "failed runs"])).unwrap();
+        assert_eq!(body, json!({ "kind": "system", "name": "Prod DB", "grant": "gnt_1", "envVar": "DATABASE_URL", "scope": "failed runs" }));
+        let (_, body) = parse(&words(&["read", "--target", "Autopilot control plane", "checkouts"])).unwrap();
+        assert_eq!(body, json!({ "target": "Autopilot control plane", "path": "checkouts" }));
         let (_, body) = parse(&words(&["output", "iwt_1", "--since", "4"])).unwrap();
         assert_eq!(body, json!({ "watchId": "iwt_1", "since": 4 }));
     }

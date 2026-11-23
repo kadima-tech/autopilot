@@ -73,6 +73,10 @@ pub struct WorkerCapabilities {
     /// Runs `investigate.exec` and `investigate.stop`; an older worker must not be sent one.
     #[contract(optional)]
     pub investigate: Option<bool>,
+    /// Opens an `investigate.exec` request's grant credentials into the
+    /// command's environment; an older worker must not be sent one.
+    #[contract(optional)]
+    pub investigate_live: Option<bool>,
     /// The commit the worker was built from, when its supervisor knows it.
     #[contract(optional)]
     pub commit: Option<String>,
@@ -572,6 +576,18 @@ pub struct InvestigateExec {
     /// Extra environment for the command.
     #[contract(optional)]
     pub env: Option<std::collections::BTreeMap<String, String>>,
+    /// Credentials from #398 grants, as vault ciphertext: the worker opens
+    /// each into its variable and redacts its value from the output. One
+    /// that does not open stops the command before it runs.
+    #[contract(optional)]
+    pub credentials: Option<Vec<InvestigateCredential>>,
+}
+
+/// A grant's credential for one investigation command.
+#[view]
+pub struct InvestigateCredential {
+    pub env_var: String,
+    pub ciphertext: crate::harness_credentials::CredentialCiphertext,
 }
 
 /// Stop a running `investigate.exec`; it answers with its result so far.
