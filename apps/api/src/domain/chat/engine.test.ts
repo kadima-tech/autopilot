@@ -266,6 +266,23 @@ test("a harness chosen for a chat is kept, shown in its view and runs every turn
   assert.equal((await f.engine.view({ surface: "planning", id: other.id })).harness, null);
 });
 
+test("the canvas design agent runs on the harness chosen in its composer, over the project's PM harness", async (t) => {
+  const f = await fixture(t);
+  await f.db.rows(`update projects set configuration = jsonb_set(configuration, '{planning}', '{"adapter":"dsh"}'::jsonb) where id = 'p1'`);
+  const canvas = await f.planning.openCanvas("p1", "Design canvas");
+  const ref = { surface: "canvas", id: canvas.id } as ChatRef;
+  assert.equal((await f.engine.view(ref)).spec.composer.harnessPicker, true);
+  await assert.rejects(f.engine.send(ref, { text: "Map the app", requestKey: "c0" }), /dsh/, "the PM harness is offline");
+  await f.engine.selectHarness(ref, { adapter: "claude", model: null });
+  assert.deepEqual((await f.engine.view(ref)).harness, { adapter: "claude", profileId: null, model: null });
+  const sent = await f.engine.send(ref, { text: "Map the app", requestKey: "c1" });
+  assert.deepEqual(await f.db.one(`select adapter, surface from chat_turns where id = $1`, [sent.turnId]), { adapter: "claude", surface: "canvas" });
+  // The conversation it once ran in as a breakout is not this chat.
+  const breakout = await f.planning.create("p1", "Old design agent");
+  await f.db.rows(`update planning_conversations set kind = 'breakout' where id = $1`, [breakout.id]);
+  await assert.rejects(f.engine.selectHarness({ surface: "canvas", id: breakout.id }, { adapter: "claude" }), /not found/);
+});
+
 test("a chat that keeps its harness refuses a harness choice", async (t) => {
   const f = await fixture(t);
   await assert.rejects(f.engine.selectHarness({ surface: "workstream", id: "ws1" }, { adapter: "claude" }), ChatError);
