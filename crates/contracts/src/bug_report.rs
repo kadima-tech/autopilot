@@ -4,6 +4,10 @@ use crate::{contract, view};
 
 pub const BUG_REPORT_MAX_ERRORS: usize = 20;
 pub const BUG_REPORT_MAX_SCREENSHOT_BYTES: usize = 8 * 1024 * 1024;
+/// The label a filed report carries; a ticket with it is a bug.
+pub const BUG_REPORT_LABEL: &str = "bug";
+/// The first line of a filed report's body, so a ticket made from one is known as a bug.
+pub const BUG_REPORT_MARKER: &str = "<!-- autopilot:bug-report v1 -->";
 /// How many earlier reports a follow-up may name.
 pub const BUG_REPORT_MAX_EARLIER: usize = 10;
 
