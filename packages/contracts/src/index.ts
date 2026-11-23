@@ -55,6 +55,7 @@ import {
 } from "./project-vault";
 import {
   CredentialCiphertextSchema,
+  type CredentialCiphertext,
   HarnessCredentialKindSchema,
   RecoveryWrapSchema,
   VaultRecipientSchema,
@@ -4113,6 +4114,8 @@ export type WorkerHello = {
     checkoutOnDemand?: boolean;
     /** Runs `investigate.exec` and `investigate.stop`; older workers must not receive one. */
     investigate?: boolean;
+    /** Opens `investigate.exec` grant credentials into the command's environment; older workers must not receive one. */
+    investigateLive?: boolean;
     /** The commit the worker was built from, when its supervisor knows it. */
     commit?: string;
     /** Why its supervisor cannot update it to the latest main (local changes, another branch, a failed build). */
@@ -4547,6 +4550,12 @@ export type ControlToWorker =
       stream: boolean;
       /** Extra environment for the command (the project hook reads the command it decides). */
       env?: Record<string, string>;
+      /**
+       * Credentials from #398 grants, as vault ciphertext: the worker opens
+       * each into its variable and redacts its value; one that does not open
+       * stops the command before it runs. Sent only to `investigateLive` runtimes.
+       */
+      credentials?: Array<{ envVar: string; ciphertext: CredentialCiphertext }>;
     }
   | {
       /** Stop a running `investigate.exec`; it answers with its result so far. */

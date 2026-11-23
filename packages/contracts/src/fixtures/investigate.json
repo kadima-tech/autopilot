@@ -24,7 +24,8 @@
             "rule": null
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -51,7 +52,8 @@
             "rule": null
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -78,7 +80,8 @@
             "rule": null
           }
         ],
-        "prefix": "Read(/etc/**)"
+        "prefix": "Read(/etc/**)",
+        "write": false
       }
     },
     {
@@ -105,7 +108,8 @@
             "rule": null
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -137,7 +141,8 @@
             "rule": "Read(~/Library/Application Support/MyApp/secrets.*)"
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -164,7 +169,8 @@
             "rule": null
           }
         ],
-        "prefix": "Fetch(domain:localhost)"
+        "prefix": "Fetch(domain:localhost)",
+        "write": false
       }
     },
     {
@@ -196,7 +202,8 @@
             "rule": "Fetch(domain:localhost)"
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -223,7 +230,8 @@
             "rule": null
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -256,7 +264,8 @@
             "rule": null
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -283,7 +292,8 @@
             "rule": null
           }
         ],
-        "prefix": "Run(appctl restart:*)"
+        "prefix": "Run(appctl restart:*)",
+        "write": false
       }
     },
     {
@@ -316,7 +326,8 @@
             "rule": null
           }
         ],
-        "prefix": "Run(appctl restart:*)"
+        "prefix": "Run(appctl restart:*)",
+        "write": false
       }
     },
     {
@@ -348,7 +359,8 @@
             "rule": "Run(appctl restart:*)"
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -384,7 +396,8 @@
             "rule": "Run(appctl clear-data)"
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -420,7 +433,8 @@
             "rule": "Run(npm run test:*)"
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -458,7 +472,8 @@
             "rule": null
           }
         ],
-        "prefix": "Run(rm:*)"
+        "prefix": "Run(rm:*)",
+        "write": false
       }
     },
     {
@@ -491,7 +506,8 @@
             "rule": null
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -524,7 +540,8 @@
             "rule": null
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -551,7 +568,8 @@
             "rule": null
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -583,7 +601,8 @@
             "rule": "Run(appctl clear-data)"
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -610,7 +629,8 @@
             "rule": null
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -637,7 +657,8 @@
             "rule": null
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -669,7 +690,8 @@
             "rule": "Run(appctl clear-data)"
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -696,7 +718,8 @@
             "rule": null
           }
         ],
-        "prefix": "Read(/etc/**)"
+        "prefix": "Read(/etc/**)",
+        "write": false
       }
     },
     {
@@ -723,7 +746,8 @@
             "rule": null
           }
         ],
-        "prefix": "Read(~/../etc/**)"
+        "prefix": "Read(~/../etc/**)",
+        "write": false
       }
     },
     {
@@ -755,7 +779,8 @@
             "rule": "Run"
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -779,7 +804,8 @@
             "rule": null
           }
         ],
-        "prefix": "Read(app.log)"
+        "prefix": "Read(app.log)",
+        "write": false
       }
     },
     {
@@ -805,7 +831,8 @@
             "rule": null
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -832,7 +859,8 @@
             "rule": null
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
       }
     },
     {
@@ -859,7 +887,8 @@
             "rule": null
           }
         ],
-        "prefix": "Read(/var/log/**)"
+        "prefix": "Read(/var/log/**)",
+        "write": false
       }
     },
     {
@@ -886,7 +915,378 @@
             "rule": null
           }
         ],
-        "prefix": null
+        "prefix": null,
+        "write": false
+      }
+    },
+    {
+      "name": "a read-only query through a grant runs",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [],
+        "cwd": null,
+        "hook": null,
+        "subject": "psql \"$DATABASE_URL\" -c \"select id from runs limit 5\"",
+        "liveSystem": true
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "psql $DATABASE_URL -c select id from runs limit 5",
+            "decision": "allow",
+            "reason": "Reads a live system through approved access",
+            "rule": null
+          }
+        ],
+        "prefix": null,
+        "write": false
+      }
+    },
+    {
+      "name": "a write through a grant asks even in bypass",
+      "input": {
+        "op": "run",
+        "rules": [
+          {
+            "behavior": "allow",
+            "pattern": "Run"
+          }
+        ],
+        "mode": "bypass",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "psql \"$DATABASE_URL\" -c \"delete from runs\"",
+        "liveSystem": true
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "psql $DATABASE_URL -c delete from runs",
+            "decision": "ask",
+            "reason": "Writes to a live system: always asks",
+            "rule": null,
+            "write": true
+          }
+        ],
+        "prefix": null,
+        "write": true
+      }
+    },
+    {
+      "name": "an unknown program against a live system is a write",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": "allow",
+        "subject": "prisma migrate deploy",
+        "liveSystem": true
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "prisma migrate deploy",
+            "decision": "ask",
+            "reason": "Writes to a live system: always asks",
+            "rule": null,
+            "write": true
+          }
+        ],
+        "prefix": null,
+        "write": true
+      }
+    },
+    {
+      "name": "a built-in read-only command on a live system stays local",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "ls",
+        "liveSystem": true
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "ls",
+            "decision": "allow",
+            "reason": "Read-only command",
+            "rule": null
+          }
+        ],
+        "prefix": null,
+        "write": false
+      }
+    },
+    {
+      "name": "a GET through a grant reads",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "curl -sS https://api.example.com/v1/jobs",
+        "liveSystem": true
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "curl -sS https://api.example.com/v1/jobs",
+            "decision": "allow",
+            "reason": "Reads a live system through approved access",
+            "rule": null
+          }
+        ],
+        "prefix": null,
+        "write": false
+      }
+    },
+    {
+      "name": "a POST through a grant writes",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "curl -sS -X POST https://api.example.com/v1/jobs",
+        "liveSystem": true
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "curl -sS -X POST https://api.example.com/v1/jobs",
+            "decision": "ask",
+            "reason": "Writes to a live system: always asks",
+            "rule": null,
+            "write": true
+          }
+        ],
+        "prefix": null,
+        "write": true
+      }
+    },
+    {
+      "name": "a URL read of a live system reads",
+      "input": {
+        "op": "read",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "https://api.example.com/health",
+        "liveSystem": true
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "https://api.example.com/health",
+            "decision": "allow",
+            "reason": "Reads a live system through approved access",
+            "rule": null
+          }
+        ],
+        "prefix": null,
+        "write": false
+      }
+    },
+    {
+      "name": "a substitution against a live system is a write",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "psql -c \"$(cat q.sql)\"",
+        "liveSystem": true
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "psql -c $(cat q.sql)",
+            "decision": "ask",
+            "reason": "Writes to a live system: always asks",
+            "rule": null,
+            "write": true
+          },
+          {
+            "text": "psql -c \"$(cat q.sql)\"",
+            "decision": "ask",
+            "reason": "Writes to a live system: always asks (uses substitution or a file redirect)",
+            "rule": null,
+            "write": true
+          }
+        ],
+        "prefix": null,
+        "write": true
+      }
+    },
+    {
+      "name": "a deny rule still beats a live write",
+      "input": {
+        "op": "run",
+        "rules": [
+          {
+            "behavior": "deny",
+            "pattern": "Run(psql:*)"
+          }
+        ],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "psql -c \"drop table runs\"",
+        "liveSystem": true
+      },
+      "expected": {
+        "decision": "deny",
+        "parts": [
+          {
+            "text": "psql -c drop table runs",
+            "decision": "deny",
+            "reason": "Deny rule",
+            "rule": "Run(psql:*)"
+          }
+        ],
+        "prefix": null,
+        "write": false
+      }
+    },
+    {
+      "name": "a login read on an app target runs",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "gcloud logging read 'severity>=ERROR' --limit 50"
+      },
+      "expected": {
+        "decision": "allow",
+        "parts": [
+          {
+            "text": "gcloud logging read severity>=ERROR --limit 50",
+            "decision": "allow",
+            "reason": "Reads a live system through approved access",
+            "rule": null
+          }
+        ],
+        "prefix": null,
+        "write": false
+      }
+    },
+    {
+      "name": "a login write on an app target asks even when allowed",
+      "input": {
+        "op": "run",
+        "rules": [
+          {
+            "behavior": "allow",
+            "pattern": "Run(gcloud:*)"
+          }
+        ],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "gcloud run jobs execute migrate"
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "gcloud run jobs execute migrate",
+            "decision": "ask",
+            "reason": "Writes to a live system: always asks",
+            "rule": null,
+            "write": true
+          }
+        ],
+        "prefix": null,
+        "write": true
+      }
+    },
+    {
+      "name": "gh api with a field writes",
+      "input": {
+        "op": "run",
+        "rules": [],
+        "mode": "ask",
+        "scope": [
+          "~/Library/Logs/MyApp",
+          "~/Library/Application Support/MyApp"
+        ],
+        "cwd": "~/Library/Logs/MyApp",
+        "hook": null,
+        "subject": "gh api -f title=x repos/o/r/issues"
+      },
+      "expected": {
+        "decision": "ask",
+        "parts": [
+          {
+            "text": "gh api -f title=x repos/o/r/issues",
+            "decision": "ask",
+            "reason": "Writes to a live system: always asks",
+            "rule": null,
+            "write": true
+          }
+        ],
+        "prefix": null,
+        "write": true
       }
     }
   ],
@@ -997,6 +1397,300 @@
       "text": "abcdefghij",
       "limit": 4,
       "expected": "[… 6 earlier characters not kept]\nghij"
+    }
+  ],
+  "live": [
+    {
+      "words": [
+        "psql",
+        "-c",
+        "select 1"
+      ],
+      "expected": "read"
+    },
+    {
+      "words": [
+        "psql",
+        "--command=SHOW search_path"
+      ],
+      "expected": "read"
+    },
+    {
+      "words": [
+        "psql",
+        "-c",
+        "select 1",
+        "-c",
+        "update t set a = 1"
+      ],
+      "expected": "write"
+    },
+    {
+      "words": [
+        "psql",
+        "-f",
+        "x.sql"
+      ],
+      "expected": "write"
+    },
+    {
+      "words": [
+        "mysql",
+        "-e",
+        "select * from t"
+      ],
+      "expected": "read"
+    },
+    {
+      "words": [
+        "/usr/local/bin/psql",
+        "-c",
+        "\\d runs"
+      ],
+      "expected": "read"
+    },
+    {
+      "words": [
+        "curl",
+        "-I",
+        "https://x"
+      ],
+      "expected": "read"
+    },
+    {
+      "words": [
+        "curl",
+        "-XDELETE",
+        "https://x"
+      ],
+      "expected": "write"
+    },
+    {
+      "words": [
+        "curl",
+        "--json",
+        "{}",
+        "https://x"
+      ],
+      "expected": "write"
+    },
+    {
+      "words": [
+        "wget",
+        "-qO-",
+        "https://x"
+      ],
+      "expected": "read"
+    },
+    {
+      "words": [
+        "wget",
+        "--post-data=a",
+        "https://x"
+      ],
+      "expected": "write"
+    },
+    {
+      "words": [
+        "bq",
+        "query",
+        "SELECT 1"
+      ],
+      "expected": "read"
+    },
+    {
+      "words": [
+        "bq",
+        "query",
+        "--destination_table",
+        "d.t",
+        "SELECT 1"
+      ],
+      "expected": "write"
+    },
+    {
+      "words": [
+        "bq",
+        "rm",
+        "d.t"
+      ],
+      "expected": "write"
+    },
+    {
+      "words": [
+        "gh",
+        "pr",
+        "list"
+      ],
+      "expected": "read"
+    },
+    {
+      "words": [
+        "gh",
+        "pr",
+        "merge",
+        "1"
+      ],
+      "expected": "write"
+    },
+    {
+      "words": [
+        "gh",
+        "api",
+        "--method",
+        "GET",
+        "x"
+      ],
+      "expected": "read"
+    },
+    {
+      "words": [
+        "aws",
+        "ec2",
+        "describe-instances"
+      ],
+      "expected": "read"
+    },
+    {
+      "words": [
+        "aws",
+        "s3api",
+        "put-object"
+      ],
+      "expected": "write"
+    },
+    {
+      "words": [
+        "kubectl",
+        "rollout",
+        "status",
+        "deploy/x"
+      ],
+      "expected": "read"
+    },
+    {
+      "words": [
+        "kubectl",
+        "logs",
+        "pod"
+      ],
+      "expected": "read"
+    },
+    {
+      "words": [
+        "az",
+        "account",
+        "show"
+      ],
+      "expected": "read"
+    },
+    {
+      "words": [
+        "firebase",
+        "frobnicate"
+      ],
+      "expected": "write"
+    },
+    {
+      "words": [
+        "pg_restore",
+        "x"
+      ],
+      "expected": "write"
+    },
+    {
+      "words": [
+        "ls",
+        "-la"
+      ],
+      "expected": null
+    }
+  ],
+  "sql": [
+    {
+      "text": "select 1",
+      "expected": true
+    },
+    {
+      "text": "SELECT 'drop' -- delete\n",
+      "expected": true
+    },
+    {
+      "text": "select 1; select 2",
+      "expected": true
+    },
+    {
+      "text": "with a as (select 1) select * from a",
+      "expected": true
+    },
+    {
+      "text": "explain select 1",
+      "expected": true
+    },
+    {
+      "text": "explain analyze select 1",
+      "expected": false
+    },
+    {
+      "text": "select * from t for update",
+      "expected": false
+    },
+    {
+      "text": "select setval('s', 1)",
+      "expected": false
+    },
+    {
+      "text": "insert into t values (1)",
+      "expected": false
+    },
+    {
+      "text": "/* x */ select 1",
+      "expected": true
+    },
+    {
+      "text": "/* unterminated select 1",
+      "expected": false
+    },
+    {
+      "text": "select \"update\" from t",
+      "expected": true
+    },
+    {
+      "text": "\\dt",
+      "expected": true
+    },
+    {
+      "text": "\\copy t to x",
+      "expected": false
+    },
+    {
+      "text": "",
+      "expected": false
+    }
+  ],
+  "logins": [
+    {
+      "command": "gcloud config list && bq ls",
+      "expected": [
+        "gcloud"
+      ]
+    },
+    {
+      "command": "psql -c 'select 1' | grep x; aws s3 ls",
+      "expected": [
+        "postgres",
+        "aws"
+      ]
+    },
+    {
+      "command": "ls -la",
+      "expected": []
+    },
+    {
+      "command": "/opt/bin/kubectl get ns",
+      "expected": [
+        "kubectl"
+      ]
     }
   ]
 }

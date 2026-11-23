@@ -154,8 +154,9 @@ pub struct AppWindow {
     stream: Option<LiveStream>,
     /// The Preferences window, while it is open.
     preferences: Option<gpui::WindowHandle<crate::preferences::PreferencesWindow>>,
-    /// Development harness: a screenshot to take of the Preferences window.
-    preferences_capture: Option<CaptureFlags>,
+    /// Development harness: a screenshot to take of the Preferences window,
+    /// at `--window-size` when one is given.
+    preferences_capture: Option<(CaptureFlags, Option<(f32, f32)>)>,
     /// What the state file said, for views not opened yet.
     saved: ViewState,
     attention: attention::Tracker,
@@ -221,7 +222,7 @@ impl AppWindow {
         let mut preferences_capture = None;
         match options.capture.request() {
             Some(_) if options.open_settings.is_some() => {
-                preferences_capture = Some(options.capture.clone())
+                preferences_capture = Some((options.capture.clone(), options.window_size))
             }
             Some(request) => harness::capture_after(request, window, cx),
             None => {}

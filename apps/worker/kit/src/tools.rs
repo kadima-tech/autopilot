@@ -15,7 +15,7 @@
 //! autopilot playbook set …      playbook.record: record how to run, test or screenshot the project
 //! autopilot repo switch …       repo.switch: move the ticket to another repository of the project
 //! autopilot planning <tool> …   planning.<tool>: PM and breakout project tools
-//! autopilot investigate …       investigate: look at a computer or an app on it, under the user's permission rules
+//! autopilot investigate …       investigate: look at a computer, an app on it or a live system, under the user's permission rules
 //! autopilot tool <key> …        a tool a plugin provides (files it returns are written to .autopilot/tool-files)
 //! autopilot approval hook       Claude Code's PreToolUse hook
 //! ```
@@ -212,7 +212,7 @@ async fn set_mode(path: &Path, mode: u32) {
 const PLANNING_TOOLS: [&str; 8] = ["context", "focus", "action", "plan", "refine", "note", "config", "memory"];
 
 const USAGE: &str = "usage:
-  autopilot pr open --title \"...\" [--body \"...\"] [--body-file FILE] [--draft]
+  autopilot pr open --title \"...\" [--body \"...\"] [--body-file FILE] [--reproduced \"...\" | --reproduced-file FILE] [--draft]
   autopilot image add <file> [--caption \"...\"]
   autopilot image unavailable --reason \"...\"
   autopilot screenshot <file> [--caption \"...\"]
@@ -222,6 +222,9 @@ const USAGE: &str = "usage:
   autopilot planning context|focus|action|plan|refine|note|config|memory [--input JSON | --input-file FILE]
   autopilot investigate targets
   autopilot investigate request --target \"<name>\" [--computer <id|name>] --scope \"<what and why>\" [--kind app|computer] [--log PATH]... [--data-dir PATH] [--process NAME] [--port N] [--cwd PATH]
+  autopilot investigate request --kind system --target \"<name>\" --grant <grant id|environment> [--env VAR] --scope \"<what and why>\"
+  autopilot investigate request --kind control-plane --scope \"<why>\"   (then read runtimes|checkouts|tool-errors)
+  autopilot investigate request --kind login --login <gcloud|aws|…> [--computer <c>] --scope \"<why>\"
   autopilot investigate read --target <name> [--computer <c>] [--lines N] <path|url>
   autopilot investigate run --target <name> [--computer <c>] -- <command>
   autopilot investigate watch --target <name> [--computer <c>] [--label \"...\"] [--for SECONDS] (--log PATH | -- <command>)
@@ -404,11 +407,13 @@ fn take_value(args: &[String], index: usize, flag: &str) -> Result<String, ToolO
 
 async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut dyn std::io::Read) -> ToolOutcome {
     let (mut title, mut body, mut body_file, mut draft, mut as_json) = (None::<String>, String::new(), None::<String>, false, false);
+    // When discovery reproduced the failure: the same reproduction's output now.
+    let (mut reproduced, mut reproduced_file) = (None::<String>, None::<String>);
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
         match arg {
-            "--title" | "-t" | "--body" | "-b" | "--description" | "-d" | "--body-file" | "-F" => {
+            "--title" | "-t" | "--body" | "-b" | "--description" | "-d" | "--body-file" | "-F" | "--reproduced" | "--reproduced-file" => {
                 let value = match take_value(args, i, arg) {
                     Ok(value) => value,
                     Err(outcome) => return outcome,
@@ -416,6 +421,8 @@ async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut 
                 match arg {
                     "--title" | "-t" => title = Some(value),
                     "--body-file" | "-F" => body_file = Some(value),
+                    "--reproduced" => reproduced = Some(value),
+                    "--reproduced-file" => reproduced_file = Some(value),
                     _ => body = value,
                 }
                 i += 1;
@@ -428,21 +435,25 @@ async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut 
         i += 1;
     }
     if let Some(file) = body_file {
-        let read = if file == "-" {
-            let mut text = String::new();
-            stdin.read_to_string(&mut text).map(|_| text)
-        } else {
-            std::fs::read_to_string(&file)
-        };
-        match read {
+        match read_text_arg(&file, stdin) {
             Ok(text) => body = text,
-            Err(err) => return ToolOutcome::fail(format!("could not read {file}: {err}")),
+            Err(outcome) => return outcome,
+        }
+    }
+    if let Some(file) = reproduced_file {
+        match read_text_arg(&file, stdin) {
+            Ok(text) => reproduced = Some(text),
+            Err(outcome) => return outcome,
         }
     }
     let Some(title) = title.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) else {
         return ToolOutcome::usage("a pull request title is required");
     };
-    match post(url, auth, &json!({ "title": title, "body": body, "draft": draft })).await {
+    let mut payload = json!({ "title": title, "body": body, "draft": draft });
+    if let Some(reproduced) = reproduced {
+        payload["reproduced"] = Value::String(reproduced);
+    }
+    match post(url, auth, &payload).await {
         Err(message) => ToolOutcome::fail(message),
         Ok(data) if as_json => ToolOutcome::print(vec![data.to_string()]),
         Ok(data) => {
@@ -452,6 +463,17 @@ async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut 
             ToolOutcome::print(lines)
         }
     }
+}
+
+/// A file argument's text; `-` reads stdin.
+fn read_text_arg(file: &str, stdin: &mut dyn std::io::Read) -> Result<String, ToolOutcome> {
+    let read = if file == "-" {
+        let mut text = String::new();
+        stdin.read_to_string(&mut text).map(|_| text)
+    } else {
+        std::fs::read_to_string(file)
+    };
+    read.map_err(|err| ToolOutcome::fail(format!("could not read {file}: {err}")))
 }
 
 fn image_mime(file: &str) -> &'static str {
@@ -917,6 +939,29 @@ mod tests {
         assert!(outcome.stdout[0].contains("mem_1"));
         assert!(request.contains(r#""tool":"memory""#), "{request}");
         assert!(request.contains(r#""query":"release day""#), "{request}");
+    }
+
+    #[tokio::test]
+    async fn pr_open_sends_the_reproductions_output_after_the_change() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/api/agent/tools/pr", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            let read = stream.read(&mut buf).unwrap();
+            let request = String::from_utf8_lossy(&buf[..read]).to_string();
+            let body = json!({ "ok": true, "result": { "message": "Pull request details recorded." } }).to_string();
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            request
+        });
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), json!({ "grants": { "pr.open": url }, "token": "t" }).to_string()).unwrap();
+        let args = ["pr", "open", "--title", "Fix capture", "--reproduced-file", "-"].map(String::from).to_vec();
+        let outcome = run_tool_command(args, Some(dir.path()), &mut "capture ok: 1 frame".as_bytes()).await;
+        let request = server.join().unwrap();
+        assert_eq!(outcome.code, 0, "{:?}", outcome.stderr);
+        assert!(request.contains(r#""reproduced":"capture ok: 1 frame""#), "{request}");
     }
 
     #[tokio::test]

@@ -17,7 +17,9 @@
 //! failed, interrupted, recovering, resumed, unavailable, restoring, empty,
 //! loading, error. `access` pins an environment write approval; `github` an
 //! approval-gated GitHub operation. `investigate` pins an investigation
-//! command approval and `investigate-target` a proposed target.
+//! command approval and `investigate-target` a proposed target;
+//! `investigate-login` asks for the first use of one of the user's logins
+//! and `investigate-write` for one write to a live system through it.
 
 use autopilot_chat::ChatView;
 use autopilot_chat::{
@@ -364,9 +366,45 @@ fn github_approval() -> ChatEntry {
 
 /// An investigation approval beside its command (design G2): `investigate`
 /// pins a command with an allowed and an asking part, `investigate-target`
-/// the target an agent proposes for an app on the user's computer.
-fn investigation_approval(target: bool) -> ChatEntry {
-    let (id, data) = if target {
+/// the target an agent proposes for an app on the user's computer,
+/// `investigate-login` the first use of a login and `investigate-write` a
+/// write through it.
+fn investigation_approval(variant: &str) -> ChatEntry {
+    let (id, data) = if variant == "investigate-login" {
+        (
+            "apv_login",
+            json!({
+                "approvalId": "apv_login",
+                "action": "investigate_target",
+                "title": "Let agents use your gcloud login on Mac Studio",
+                "scope": {
+                    "target": "gcloud login", "kind": "login", "login": "gcloud", "computer": "Mac Studio", "project": "iam-service",
+                    "scope": "Commands that use gcloud",
+                    "reaches": ["computer", "project"], "reach": "computer",
+                    "approveLabel": "Allow this login", "declineLabel": "Decline", "alwaysAsk": true
+                }
+            }),
+        )
+    } else if variant == "investigate-write" {
+        (
+            "apv_live_write",
+            json!({
+                "approvalId": "apv_live_write",
+                "action": "investigate_command",
+                "title": "Approve one write · your gcloud login",
+                "scope": {
+                    "target": "iam-service (dev)", "computer": "Mac Studio", "project": "iam-service", "mode": "bypass", "modeLabel": "Bypass mode",
+                    "command": "gcloud run jobs execute migrate --region europe-west1",
+                    "parts": [
+                        { "text": "gcloud run jobs execute migrate --region europe-west1", "decision": "ask", "reason": "Writes to a live system: always asks", "rule": null, "write": true }
+                    ],
+                    "prefix": null, "prefixLabel": null, "write": true, "logins": ["gcloud"],
+                    "reaches": ["computer", "project"], "reach": "computer",
+                    "approveLabel": "Yes, this one write", "declineLabel": "No, tell the agent what to do instead", "alwaysAsk": true
+                }
+            }),
+        )
+    } else if variant == "investigate-target" {
         (
             "apv_target",
             json!({
@@ -424,7 +462,7 @@ fn model(state: &str) -> ChatViewModel {
     }
     let (status, newest) = match state {
         "queued" => ("queued", 12),
-        "waiting" | "access" | "github" | "investigate" | "investigate-target" => ("pending_approval", 12),
+        "waiting" | "access" | "github" | "investigate" | "investigate-target" | "investigate-login" | "investigate-write" => ("pending_approval", 12),
         "completed" => ("completed", 0),
         "failed" => ("failed", 0),
         "interrupted" => ("cancelled", 0),
@@ -492,8 +530,8 @@ fn model(state: &str) -> ChatViewModel {
         (vec![write_approval()], ["apv_write".to_owned()].into_iter().collect())
     } else if state == "github" {
         (vec![github_approval()], ["apv_github".to_owned()].into_iter().collect())
-    } else if state == "investigate" || state == "investigate-target" {
-        let entry = investigation_approval(state == "investigate-target");
+    } else if state.starts_with("investigate") {
+        let entry = investigation_approval(state);
         let id = entry.key.clone();
         (vec![entry], [id].into_iter().collect())
     } else {

@@ -162,7 +162,7 @@ import {
   startDesignTicket,
 } from "./design-review";
 import { clearDesignTicket, designWorkStarted, ensureDesignTicket, reenableDesignGate, skipDesignGate } from "./design-tickets";
-import { decideDiscovery, discoveryFromRow, discoveryStartBlock, recordDiscovery } from "./discovery";
+import { decideDiscovery, discoveryFromRow, discoveryStartBlock, proveReproduction, recordDiscovery } from "./discovery";
 import {
   INVESTIGATION_START_NOTE,
   investigationDue,
@@ -1829,6 +1829,9 @@ export class CommandService {
    * deferred: the platform has not committed the harness's work yet, and a PR
    * must point at the commit the platform is about to make. The completed run
    * consumes the latest request and opens the change request itself.
+   *
+   * When discovery reproduced the failure, `reproduced` is the same
+   * reproduction's output now; the description gains its before and after.
    */
   async requestChange(input: {
     token?: string;
@@ -1836,6 +1839,7 @@ export class CommandService {
     body?: string;
     description?: string;
     draft?: boolean;
+    reproduced?: string;
   }): Promise<CommandResult> {
     const access = await this.activeRunForToken(
       input.token,
@@ -1882,7 +1886,10 @@ export class CommandService {
 
     const title = String(input.title ?? "").trim();
     if (!title) return { ok: false, error: "A pull request title is required" };
-    const body = String(input.body ?? input.description ?? "").trim();
+    const proof = await proveReproduction(this.db, ws.project_task_id ?? null, input.reproduced);
+    if (!proof.ok) return { ok: false, error: proof.error };
+    const described = String(input.body ?? input.description ?? "").trim();
+    const body = proof.section ? [described, proof.section].filter(Boolean).join("\n\n") : described;
     const draft = Boolean(input.draft);
 
     await this.store.append(

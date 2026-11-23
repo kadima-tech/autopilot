@@ -273,8 +273,8 @@ impl AppWindow {
             return;
         };
         let element = open.view.element();
-        let capture = self.preferences_capture.take();
-        self.preferences = crate::preferences::open(self.preferences.take(), element, capture, cx);
+        let (capture, size) = self.preferences_capture.take().map_or((None, None), |(flags, size)| (Some(flags), size));
+        self.preferences = crate::preferences::open(self.preferences.take(), element, capture, size, cx);
     }
 
     /// Hand an intent to the view on show. `false` when it does not handle it.

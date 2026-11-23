@@ -4,7 +4,8 @@ import path from "node:path";
 import test from "node:test";
 import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
-import { readCommand, shellPath, targetCwd, watchLogCommand, type InvestigateHub } from "./investigate";
+import { CONTROL_PLANE_TARGET_NAME, createVaultKey, encryptHarnessCredential } from "@autopilot/contracts";
+import { READ_ONLY_POSTGRES, readCommand, shellPath, targetCwd, watchLogCommand, type InvestigateHub } from "./investigate";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import { openMemoryDb } from "../db/testing";
@@ -13,13 +14,14 @@ const LOG = "~/Library/Logs/MyApp";
 
 /** A worker hub that records what it was asked to run and answers each command. */
 function fakeHub() {
-  const ran: Array<{ runtimeId: string; command: string; cwd?: string | null; stream?: boolean; requestId?: string; env?: Record<string, string> }> = [];
+  const ran: Array<{ runtimeId: string; command: string; cwd?: string | null; stream?: boolean; requestId?: string; env?: Record<string, string>; credentials?: Array<{ envVar: string; ciphertext: unknown }> }> = [];
   const streams = new Map<string, { onProgress?: (line: string) => void; finish: (detail: string) => void }>();
   const hub: InvestigateHub & { ran: typeof ran; streams: typeof streams; hookExit: number | null } = {
     ran,
     streams,
     hookExit: null,
     investigateUnavailable: () => null,
+    investigateLiveUnavailable: () => null,
     onlineRuntimeIds: () => new Set(["rt_mac"]),
     investigateExec(input) {
       ran.push(input);
@@ -232,4 +234,167 @@ test("paths are quoted for the shell and relative paths resolve in the target", 
   assert.equal(shellPath("/tmp/it's"), `'/tmp/it'\\''s'`);
   assert.equal(targetCwd({ cwd: null, logs: ["~/Library/Logs/MyApp/*.log"], dataDir: null }), "~/Library/Logs/MyApp");
   assert.equal(targetCwd({ cwd: null, logs: [], dataDir: "~/data" }), "~/data");
+});
+
+/* ------------------------------------------------------------------ */
+/* Live systems                                                        */
+/* ------------------------------------------------------------------ */
+
+const RECOVERY = {
+  v: 1,
+  alg: "hkdf-sha256+xchacha20poly1305-ietf",
+  salt: Buffer.alloc(16).toString("base64url"),
+  nonce: Buffer.alloc(24).toString("base64url"),
+  ciphertext: Buffer.from("wrap").toString("base64url"),
+};
+
+/** A ready grant for the project's database, its credential in the vault and the run's computer able to open it. */
+async function readyGrant(f: Awaited<ReturnType<typeof fixture>>) {
+  await f.db.rows(`insert into credential_vaults (id, recovery_wrap) values ('vault_install',$1::jsonb)`, [JSON.stringify(RECOVERY)]);
+  await f.db.rows(`update runtimes set public_key = 'x25519:key', fingerprint = 'fp-mac' where id = 'rt_mac'`);
+  await f.db.rows(
+    `insert into credential_vault_recipients (vault_id, recipient_kind, recipient_id, recipient_fingerprint, envelope) values ('vault_install','runtime','rt_mac','fp-mac','{}'::jsonb)`,
+  );
+  const ciphertext = await encryptHarnessCredential(await createVaultKey(), "postgres://agent:secret@db/app");
+  await f.db.rows(
+    `insert into access_grants (id, project_id, environment, environment_key, kind, identity, state, setup, vault_id, ciphertext, approved_by, approved_at)
+     values ('gnt_db','proj_1','Autopilot / Production database','autopilot-production-database','database','autopilot-agent-ro','ready','[]'::jsonb,'vault_install',$1::jsonb,'local-user',now())`,
+    [JSON.stringify(ciphertext)],
+  );
+  return ciphertext;
+}
+
+test("an agent with an approved grant queries the project's database read-only without asking again", async (t) => {
+  const f = await fixture(t);
+  const ciphertext = await readyGrant(f);
+  const first = await f.startRun();
+  const requested = await first("request", { kind: "system", name: "Production database", grant: "Autopilot / Production database", env: "DATABASE_URL", scope: "Which runs failed and why" });
+  assert.equal(requested.state, "approved", "the grant's identity approval is the read approval");
+  assert.equal((await f.db.rows(`select id from approvals`)).length, 0);
+
+  const later = await f.startRun();
+  const query = `psql "$DATABASE_URL" -c "select id, status from runs order by created_at desc limit 5"`;
+  const read = await later("run", { target: "Production database", command: query });
+  assert.equal(read.decision, "allow");
+  const sent = f.hub.ran.at(-1)!;
+  assert.equal(sent.runtimeId, "rt_mac");
+  assert.deepEqual(sent.credentials, [{ envVar: "DATABASE_URL", ciphertext }]);
+  assert.deepEqual(sent.env, READ_ONLY_POSTGRES, "a read runs in a read-only Postgres session");
+  assert.equal((await f.db.rows(`select id from approvals`)).length, 0, "no approval was asked for");
+  const call = (await f.events("tool.call")).at(-1)!.payload as any;
+  assert.equal(call.args.grant, "Autopilot / Production database");
+  // Revoking the grant stops the next command, even in a running run.
+  await f.db.rows(`update access_grants set state = 'revoked', ciphertext = null where id = 'gnt_db'`);
+  const revoked = await f.commands.investigateTool({ token: "token-2", op: "run", body: { target: "Production database", command: query } });
+  assert.equal(revoked.ok, false);
+});
+
+test("a write through the grant always asks, whatever the rules or mode, and its approval is used once", async (t) => {
+  const f = await fixture(t);
+  await readyGrant(f);
+  const tool = await f.startRun();
+  await tool("request", { kind: "system", name: "Production database", grant: "gnt_db", env: "DATABASE_URL", scope: "Fix a stuck run" });
+  await f.commands.investigations.addRule({ level: "project", behavior: "allow", pattern: "Run", projectId: "proj_1" }, "local-user");
+  await f.commands.investigations.setMode("proj_1", "bypass", "local-user");
+  const write = `psql "$DATABASE_URL" -c "update runs set status = 'failed' where id = 'run_9'"`;
+  const asked = await tool("run", { target: "Production database", command: write });
+  assert.equal(asked.decision, "pending");
+  assert.equal(asked.write, true);
+  const approval = await f.db.one<any>(`select action, scope from approvals where id = $1`, [asked.approvalId]);
+  assert.equal(approval.action, "access_write");
+  assert.equal(approval.scope.command, write);
+  assert.equal(approval.scope.grantId, "gnt_db");
+  const before = f.hub.ran.length;
+  // Auto-approve can never decide it.
+  assert.equal((await f.commands.execute({ type: "approval.resolve", payload: { approvalId: asked.approvalId, decision: "approved", autoApprove: true } })).ok, false);
+  // An approval for this write does not cover another command.
+  const other = await tool("run", { target: "Production database", command: `psql "$DATABASE_URL" -c "delete from runs"`, approvalId: asked.approvalId });
+  assert.equal(other.decision, "pending");
+  assert.notEqual(other.approvalId, asked.approvalId);
+  assert.deepEqual(await f.decide(asked.approvalId, "approved"), { ok: true });
+  const done = await tool("run", { target: "Production database", command: write, approvalId: asked.approvalId });
+  assert.equal(done.decision, "allow");
+  assert.equal(f.hub.ran.length, before + 1);
+  assert.equal(f.hub.ran.at(-1)!.env, undefined, "an approved write is not forced read-only");
+  const again = await f.commands.investigateTool({ token: "token-1", op: "run", body: { target: "Production database", command: write, approvalId: asked.approvalId } });
+  assert.equal(again.ok, false, "a write approval is used once");
+});
+
+test("an Autopilot agent lists runtimes, the repository's recorded checkouts and recent tool-call failures", async (t) => {
+  const f = await fixture(t);
+  await f.db.rows(
+    `update runtimes set machine_id = 'm-mac', capabilities = $1::jsonb where id = 'rt_mac'`,
+    [JSON.stringify({ adapters: ["claude"], protocol: 3, commit: "abc123def4567890", investigate: true, investigateLive: true, harnesses: [{ id: "claude", installed: true, version: "2.1.0", status: "ready" }] })],
+  );
+  await f.db.rows(`insert into repos (id, project_id, name, mirror_path, remote_url) values ('repo_app','proj_1','autopilot','/m/app','git@github.com:o/autopilot.git'), ('repo_docs','proj_1','docs','/m/docs',null)`);
+  await f.db.rows(`insert into repo_local_sources (repo_id, machine_id, path) values ('repo_app','m-mac','/Users/me/autopilot')`);
+  await f.store.append("ws_1", [{ type: "tool.call", payload: { runId: "run_x", name: "image.add", args: { caption: "after" }, ok: false, output: "No checkout is recorded for this workstream" } }], "worker");
+  await f.store.append("ws_1", [{ type: "tool.call", payload: { runId: "run_x", name: "repo.tree", args: {}, ok: true, output: "fine" } }], "worker");
+
+  const tool = await f.startRun();
+  const requested = await tool("request", { kind: "control-plane", scope: "See why capture fails for this caller" });
+  assert.equal(requested.state, "pending");
+  const early = await f.commands.investigateTool({ token: "token-1", op: "read", body: { target: CONTROL_PLANE_TARGET_NAME, path: "runtimes" } });
+  assert.equal(early.ok, false, "nothing is read before the user approves");
+  assert.deepEqual(await f.decide(requested.approvalId, "approved", { reach: "computer" }), { ok: true });
+  const target = await f.db.one<any>(`select reach from investigation_targets where id = $1`, [requested.targetId]);
+  assert.equal(target.reach, "project", "the control plane runs on no computer");
+
+  const later = await f.startRun();
+  const runtimes = await later("read", { target: CONTROL_PLANE_TARGET_NAME, path: "runtimes" });
+  const mac = runtimes.runtimes.find((item: any) => item.runtimeId === "rt_mac");
+  assert.equal(mac.online, true);
+  assert.equal(mac.worker.commit, "abc123def4567890");
+  assert.equal(mac.worker.protocol, 3);
+  assert.equal(mac.capabilities.investigateLive, true);
+  assert.match(runtimes.output, /Mac Studio \(rt_mac\) · online/);
+
+  const checkouts = await later("read", { target: CONTROL_PLANE_TARGET_NAME, path: "checkouts" });
+  assert.deepEqual(checkouts.checkouts.find((repo: any) => repo.repoId === "repo_app").checkouts.map((c: any) => [c.computer, c.path]), [["Mac Studio", "/Users/me/autopilot"]]);
+  assert.deepEqual(checkouts.checkouts.find((repo: any) => repo.repoId === "repo_docs").checkouts, []);
+  assert.match(checkouts.output, /No checkout is recorded on any computer/);
+
+  const errors = await later("read", { target: CONTROL_PLANE_TARGET_NAME, path: "tool-errors" });
+  assert.equal(errors.toolErrors.length, 1);
+  assert.equal(errors.toolErrors[0].tool, "image.add");
+  assert.match(errors.toolErrors[0].error, /No checkout is recorded/);
+  // Nothing runs on a computer for it, and it answers reads only.
+  assert.equal(f.hub.ran.length, 0);
+  assert.equal((await f.commands.investigateTool({ token: "token-2", op: "run", body: { target: CONTROL_PLANE_TARGET_NAME, command: "ls" } })).ok, false);
+});
+
+test("the first use of one of the user's logins on a computer asks; reads through it then don't, writes always do", async (t) => {
+  const f = await fixture(t);
+  const tool = await f.startRun();
+  await approvedTarget(f, tool);
+  const read = "gcloud logging read 'severity>=ERROR' --limit 20";
+  const first = await tool("run", { target: "MyApp (dev build)", command: read });
+  assert.equal(first.decision, "pending");
+  assert.equal(first.login, "gcloud");
+  const approval = await f.db.one<any>(`select action, scope from approvals where id = $1`, [first.approvalId]);
+  assert.equal(approval.action, "investigate_target");
+  assert.equal(approval.scope.kind, "login");
+  assert.deepEqual(await f.decide(first.approvalId, "approved", { reach: "computer" }), { ok: true });
+
+  const later = await f.startRun();
+  const ran = await later("run", { target: "MyApp (dev build)", command: read });
+  assert.equal(ran.decision, "allow");
+  const call = (await f.events("tool.call")).at(-1)!.payload as any;
+  assert.deepEqual(call.args.logins, ["gcloud"]);
+  const login = (await f.commands.investigations.overview()).targets.find((target) => target.kind === "login")!;
+  assert.equal(login.login, "gcloud");
+  assert.match(login.lastUsedFor ?? "", /gcloud logging read/);
+
+  // A write through the login asks even with an allow rule, and cannot be remembered.
+  await f.commands.investigations.addRule({ level: "project", behavior: "allow", pattern: "Run(gcloud:*)", projectId: "proj_1" }, "local-user");
+  const write = await later("run", { target: "MyApp (dev build)", command: "gcloud run jobs execute migrate --region europe-west1" });
+  assert.equal(write.decision, "pending");
+  const writeApproval = await f.db.one<any>(`select action, scope from approvals where id = $1`, [write.approvalId]);
+  assert.equal(writeApproval.scope.write, true);
+  assert.equal(writeApproval.scope.prefix, null);
+  assert.equal((await f.decide(write.approvalId, "approved", { remember: true })).ok, false);
+
+  // Revoking the login asks again on the next command.
+  assert.deepEqual(await f.commands.investigations.revokeTarget(login.id, "local-user"), { ok: true });
+  assert.equal((await later("run", { target: "MyApp (dev build)", command: read })).decision, "pending");
 });

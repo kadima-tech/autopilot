@@ -115,6 +115,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
             forge_workspace: Some(true),
             checkout_on_demand: Some(true),
             investigate: Some(true),
+            investigate_live: Some(true),
             commit: autopilot_worker_kit::env::raw_var(crate::self_update::COMMIT_ENV).filter(|commit| !commit.trim().is_empty()),
             update_note: autopilot_worker_kit::env::raw_var(crate::self_update::NOTE_ENV).filter(|note| !note.trim().is_empty()),
         },
@@ -378,7 +379,8 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
                             }),
                         )
                     });
-                    let result = crate::investigate::handle(&request, progress).await;
+                    let vault_key = shared.vault.lock().unwrap_or_else(|p| p.into_inner()).key.clone();
+                    let result = crate::investigate::handle(&request, vault_key.as_deref(), progress).await;
                     send(&shared, WorkerToControl::WorkspaceExecResult(result));
                 });
             }

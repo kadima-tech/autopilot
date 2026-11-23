@@ -1,6 +1,14 @@
 # Agents investigate what the user is seeing
 
-> **Status:** proposal, 2026-11-23. Step 2 (§3.3) is implemented: a report
+> **Status:** proposal, 2026-11-23. Step 3 (§3.4) is implemented: on a bug
+> ticket (a tracker label naming a bug, or a report filed from the app)
+> discovery refuses a recommendation without a `reproduction` (how, target,
+> command, the output that showed the failure); when it cannot reproduce, it
+> records `blocked` with the missing access, the needs-you item.
+> `autopilot pr open --reproduced …` must carry the same reproduction's output
+> after the change, and the pull request gains its before and after
+> (`packages/contracts/src/discovery.ts`, `apps/api/src/domain/discovery.ts`).
+> The "platform before user" rule is in AGENTS.md and the run rules. Step 2 (§3.3) is implemented: a report
 > names the computer (machine id and its runtime), a report from a failed
 > call carries that call with a symptom key, and a follow-up links the earlier
 > issues and their pull requests (reproductions follow with step 3). Step 1
@@ -9,9 +17,16 @@
 > (`packages/contracts/src/investigate.ts` and its Rust port decide each call;
 > `apps/api/src/domain/investigate.ts` keeps targets, rules and watches; the
 > worker runs `investigate.exec` outside any checkout), the approval beside
-> the command, the watching bar and Settings › Access. Not yet: per-login
-> first-use approval and inventory for the user's local logins (§6), and
-> live systems (step 4). Tickets: #589 (step 1), #590 (2), #591 (3), #592 (4), #593 (5), #594 (6). Extends #555 ("Agents
+> the command, the watching bar and Settings › Access. Step 4 is
+> implemented: a live-system target reads through a ready #398 grant (the
+> worker opens its credential into the command's environment; read-only
+> queries run without asking in a read-only Postgres session, and every write
+> is an `access_write` approval bound to that exact command, which no rule,
+> hook or mode covers); the Autopilot control plane is a target answering
+> runtimes, recorded checkouts and failed tool calls; and the first use of
+> each of the user's logins (`gcloud`, `aws`, `psql`, …) on a computer asks,
+> is listed and revocable in Settings › Access, and every write through it
+> asks (§6 amendment). Tickets: #589 (step 1), #590 (2), #591 (3), #592 (4), #593 (5), #594 (6). Extends #555 ("Agents
 > should request access to things they don't have yet") and builds on the
 > shipped access grants from #398 (`packages/contracts/src/access-grants.ts`).
 >

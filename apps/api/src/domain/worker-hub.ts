@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { PlanningService } from "./planning";
 import { WebSocket, WebSocketServer } from "ws";
 import type {
+  CredentialCiphertext,
   BrokerUsageProfile,
   ChatRef,
   ChatSurface,
@@ -151,6 +152,8 @@ interface SocketEntry {
   checkoutOnDemand: boolean;
   /** It advertised `capabilities.investigate`: it runs `investigate.exec`. */
   investigate: boolean;
+  /** Opens grant credentials for live-system investigation commands. */
+  investigateLive: boolean;
   protocol: number;
   /** The worker process behind this socket; a restart gets a new id. */
   incarnation: string | null;
@@ -538,6 +541,15 @@ export class WorkerHub {
     return null;
   }
 
+  /** Why a runtime cannot run a live-system command with a grant's credential now, or null when it can. */
+  investigateLiveUnavailable(runtimeId: string): string | null {
+    const unavailable = this.investigateUnavailable(runtimeId);
+    if (unavailable) return unavailable;
+    const entry = this.sockets.get(runtimeId)!;
+    if (!entry.investigateLive) return `The worker on ${runtimeId} is too old to use a grant's credential; it updates itself to the latest main, or the user updates it.`;
+    return null;
+  }
+
   /** Runtimes that are connected now, by id. */
   onlineRuntimeIds(): Set<string> {
     return new Set([...this.sockets.values()].filter((entry) => entry.ws.readyState === WebSocket.OPEN).map((entry) => entry.runtimeId));
@@ -555,10 +567,11 @@ export class WorkerHub {
     timeoutMs: number;
     stream?: boolean;
     env?: Record<string, string>;
+    credentials?: Array<{ envVar: string; ciphertext: CredentialCiphertext }>;
     requestId?: string;
     onProgress?: (line: string) => void;
   }): Promise<RuntimeRequestResult> {
-    const unavailable = this.investigateUnavailable(input.runtimeId);
+    const unavailable = input.credentials?.length ? this.investigateLiveUnavailable(input.runtimeId) : this.investigateUnavailable(input.runtimeId);
     if (unavailable) return Promise.resolve({ ok: false, detail: unavailable });
     const seconds = Math.max(1, Math.round(input.timeoutMs / 1000));
     return this.requestRuntime({
@@ -578,6 +591,7 @@ export class WorkerHub {
         timeoutMs: input.timeoutMs,
         stream: input.stream === true,
         ...(input.env ? { env: input.env } : {}),
+        ...(input.credentials?.length ? { credentials: input.credentials } : {}),
       }),
     });
   }
@@ -755,6 +769,7 @@ export class WorkerHub {
             forgeWorkspace: msg.capabilities?.forgeWorkspace === true,
             checkoutOnDemand: msg.capabilities?.checkoutOnDemand === true,
             investigate: msg.capabilities?.investigate === true,
+            investigateLive: msg.capabilities?.investigateLive === true,
             protocol,
             incarnation:
               typeof msg.incarnation === "string" && msg.incarnation.trim()

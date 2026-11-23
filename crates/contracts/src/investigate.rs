@@ -462,6 +462,337 @@ fn file_arguments(words: &[String]) -> Vec<String> {
 }
 
 /* ------------------------------------------------------------------ */
+/* Live systems                                                        */
+/* ------------------------------------------------------------------ */
+
+/// What a command does to a live system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LiveEffect {
+    Read,
+    Write,
+}
+
+/// The login a program signs in with, by program name.
+pub fn investigation_login_programs() -> &'static BTreeMap<String, String> {
+    constant_table!("INVESTIGATION_LOGIN_PROGRAMS", BTreeMap<String, String>)
+}
+
+/// Every login a command can run under.
+pub fn investigation_logins() -> Vec<String> {
+    investigation_login_programs().values().cloned().collect::<BTreeSet<_>>().into_iter().collect()
+}
+
+fn live_table(name: &'static str) -> &'static [String] {
+    match name {
+        "LIVE_READ_VERBS" => constant_table!("LIVE_READ_VERBS", Vec<String>),
+        "LIVE_WRITE_VERBS" => constant_table!("LIVE_WRITE_VERBS", Vec<String>),
+        "LIVE_READ_PREFIXES" => constant_table!("LIVE_READ_PREFIXES", Vec<String>),
+        "LIVE_WRITE_PREFIXES" => constant_table!("LIVE_WRITE_PREFIXES", Vec<String>),
+        "SQL_WRITE_WORDS" => constant_table!("SQL_WRITE_WORDS", Vec<String>),
+        "SQL_READ_STARTS" => constant_table!("SQL_READ_STARTS", Vec<String>),
+        "LIVE_HTTP_DATA_FLAGS" => constant_table!("LIVE_HTTP_DATA_FLAGS", Vec<String>),
+        "LIVE_READ_METHODS" => constant_table!("LIVE_READ_METHODS", Vec<String>),
+        _ => &[],
+    }
+}
+
+pub fn live_read_verbs() -> &'static [String] {
+    live_table("LIVE_READ_VERBS")
+}
+pub fn live_write_verbs() -> &'static [String] {
+    live_table("LIVE_WRITE_VERBS")
+}
+pub fn live_read_prefixes() -> &'static [String] {
+    live_table("LIVE_READ_PREFIXES")
+}
+pub fn live_write_prefixes() -> &'static [String] {
+    live_table("LIVE_WRITE_PREFIXES")
+}
+pub fn sql_write_words() -> &'static [String] {
+    live_table("SQL_WRITE_WORDS")
+}
+pub fn sql_read_starts() -> &'static [String] {
+    live_table("SQL_READ_STARTS")
+}
+pub fn live_http_data_flags() -> &'static [String] {
+    live_table("LIVE_HTTP_DATA_FLAGS")
+}
+pub fn live_read_methods() -> &'static [String] {
+    live_table("LIVE_READ_METHODS")
+}
+
+fn has(table: &[String], word: &str) -> bool {
+    table.iter().any(|entry| entry == word)
+}
+
+/// The program a command runs, without its folder.
+fn program_name(words: &[String]) -> &str {
+    let program = words.first().map(String::as_str).unwrap_or_default();
+    program.rsplit('/').next().unwrap_or(program)
+}
+
+/// The login of the user's that one command of a compound uses.
+pub fn investigation_login(words: &[String]) -> Option<String> {
+    investigation_login_programs().get(program_name(words)).cloned()
+}
+
+/// The logins a whole command uses, each once, in order.
+pub fn investigation_logins_of(command: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for words in parse_shell(command).segments {
+        if let Some(login) = investigation_login(&words) {
+            if !out.contains(&login) {
+                out.push(login);
+            }
+        }
+    }
+    out
+}
+
+fn plain_words(words: &[String]) -> Vec<String> {
+    words.iter().skip(1).filter(|word| !word.starts_with('-')).cloned().collect()
+}
+
+fn verb_effect(words: &[String]) -> LiveEffect {
+    let plain: Vec<String> = plain_words(words).iter().map(|word| word.to_lowercase()).collect();
+    let writes = plain.iter().any(|word| has(live_write_verbs(), word) || live_write_prefixes().iter().any(|prefix| word.starts_with(prefix.as_str())));
+    if writes {
+        return LiveEffect::Write;
+    }
+    let reads = plain.iter().any(|word| has(live_read_verbs(), word) || live_read_prefixes().iter().any(|prefix| word.starts_with(prefix.as_str())));
+    if reads {
+        LiveEffect::Read
+    } else {
+        LiveEffect::Write
+    }
+}
+
+/// The values a flag carries; None when it is absent.
+fn flag_values(words: &[String], short: &[&str], long: &[&str]) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    let mut seen = false;
+    let mut i = 1;
+    while i < words.len() {
+        let word = &words[i];
+        if let Some(flag) = long.iter().find(|flag| word == *flag || word.starts_with(&format!("{flag}="))) {
+            seen = true;
+            if word == flag {
+                out.push(words.get(i + 1).cloned().unwrap_or_default());
+                i += 1;
+            } else {
+                out.push(word[flag.len() + 1..].to_owned());
+            }
+        } else if let Some(flag) = short.iter().find(|flag| word.starts_with(*flag)) {
+            seen = true;
+            if word == flag {
+                out.push(words.get(i + 1).cloned().unwrap_or_default());
+                i += 1;
+            } else {
+                out.push(word[flag.len()..].to_owned());
+            }
+        }
+        i += 1;
+    }
+    seen.then_some(out)
+}
+
+struct SqlPatterns {
+    meta: Regex,
+    dollar: Regex,
+    word: Regex,
+}
+
+fn sql_patterns() -> &'static SqlPatterns {
+    static PATTERNS: OnceLock<SqlPatterns> = OnceLock::new();
+    PATTERNS.get_or_init(|| SqlPatterns {
+        meta: Regex::new(r"^\\(?:d[a-zA-Z]*\+?|l\+?|conninfo|x)(?:\s|$)").unwrap(),
+        dollar: Regex::new(r"^\$[A-Za-z_]*\$").unwrap(),
+        word: Regex::new(r"[a-z_][a-z0-9_]*").unwrap(),
+    })
+}
+
+/// Whether a query only reads: every statement starts like a read and no
+/// word that changes anything appears outside a literal or comment.
+pub fn sql_is_read(sql: &str) -> bool {
+    let p = sql_patterns();
+    let trimmed = sql.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.starts_with('\\') {
+        return trimmed.split('\n').all(|line| line.trim().is_empty() || p.meta.is_match(line.trim()));
+    }
+    let chars: Vec<char> = trimmed.chars().collect();
+    let mut bare = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '-' && chars.get(i + 1) == Some(&'-') {
+            i = (i..chars.len()).find(|&j| chars[j] == '\n').unwrap_or(chars.len());
+            bare.push(' ');
+            i += 1;
+            continue;
+        }
+        if c == '/' && chars.get(i + 1) == Some(&'*') {
+            let Some(end) = (i + 2..chars.len().saturating_sub(1)).find(|&j| chars[j] == '*' && chars[j + 1] == '/') else { return false };
+            i = end + 2;
+            bare.push(' ');
+            continue;
+        }
+        if c == '\'' || c == '"' || c == '`' {
+            let mut j = i + 1;
+            while j < chars.len() {
+                if chars[j] == c {
+                    if chars.get(j + 1) == Some(&c) {
+                        j += 1;
+                    } else {
+                        break;
+                    }
+                }
+                j += 1;
+            }
+            if j >= chars.len() {
+                return false;
+            }
+            i = j + 1;
+            bare.push_str(" x ");
+            continue;
+        }
+        if c == '$' && p.dollar.is_match(&chars[i..].iter().collect::<String>()) {
+            return false;
+        }
+        bare.push(c);
+        i += 1;
+    }
+    let statements: Vec<&str> = bare.split(';').map(str::trim).filter(|statement| !statement.is_empty()).collect();
+    if statements.is_empty() {
+        return false;
+    }
+    statements.iter().all(|statement| {
+        let lower = statement.to_lowercase();
+        let words: Vec<&str> = p.word.find_iter(&lower).map(|m| m.as_str()).collect();
+        if !has(sql_read_starts(), words.first().copied().unwrap_or_default()) {
+            return false;
+        }
+        !words.iter().any(|word| has(sql_write_words(), word))
+    })
+}
+
+fn sql_client_effect(words: &[String], short: &[&str], long: &[&str]) -> LiveEffect {
+    if words.iter().any(|word| word == "-f" || word == "--file" || word.starts_with("--file=") || word.starts_with("-f")) {
+        return LiveEffect::Write;
+    }
+    match flag_values(words, short, long) {
+        Some(queries) if !queries.is_empty() && queries.iter().all(|query| sql_is_read(query)) => LiveEffect::Read,
+        _ => LiveEffect::Write,
+    }
+}
+
+fn methods_read(methods: Option<Vec<String>>) -> LiveEffect {
+    if methods.unwrap_or_default().iter().all(|method| has(live_read_methods(), &method.to_uppercase())) {
+        LiveEffect::Read
+    } else {
+        LiveEffect::Write
+    }
+}
+
+fn http_effect(words: &[String]) -> LiveEffect {
+    if program_name(words) == "curl" {
+        let sends = words.iter().any(|word| {
+            live_http_data_flags().iter().any(|flag| {
+                word == flag || word.starts_with(&format!("{flag}=")) || (flag.len() == 2 && word.starts_with(flag.as_str()) && word.len() > 2)
+            })
+        });
+        if sends {
+            return LiveEffect::Write;
+        }
+        return methods_read(flag_values(words, &["-X"], &["--request"]));
+    }
+    let posts = words.iter().any(|word| {
+        ["--post-data", "--post-file", "--body-data", "--body-file"].iter().any(|flag| word == flag || word.starts_with(&format!("{flag}=")))
+    });
+    if posts {
+        return LiveEffect::Write;
+    }
+    methods_read(flag_values(words, &[], &["--method"]))
+}
+
+fn gh_api_effect(words: &[String]) -> LiveEffect {
+    let fields = words.iter().any(|word| {
+        ["-f", "-F", "--field", "--raw-field", "--input"].iter().any(|flag| word == flag || word.starts_with(&format!("{flag}=")))
+            || ((word.starts_with("-f") || word.starts_with("-F")) && word.chars().count() > 2)
+    });
+    if fields {
+        return LiveEffect::Write;
+    }
+    methods_read(flag_values(words, &["-X"], &["--method"]))
+}
+
+/// What one command of a compound does to a live system, or None when it is
+/// not a client this module knows.
+pub fn live_command_effect(words: &[String]) -> Option<LiveEffect> {
+    let program = program_name(words);
+    Some(match program {
+        "psql" => sql_client_effect(words, &["-c"], &["--command"]),
+        "mysql" | "mariadb" => sql_client_effect(words, &["-e"], &["--execute"]),
+        "pg_dump" | "mysqldump" => LiveEffect::Read,
+        "pg_restore" => LiveEffect::Write,
+        "curl" | "wget" => http_effect(words),
+        "bq" => {
+            let plain = plain_words(words);
+            if plain.first().map(String::as_str) == Some("query") {
+                let sql = &plain[1..];
+                if sql.len() == 1 && sql_is_read(&sql[0]) && !words.iter().any(|word| word == "--destination_table") {
+                    LiveEffect::Read
+                } else {
+                    LiveEffect::Write
+                }
+            } else {
+                verb_effect(words)
+            }
+        }
+        "gh" => {
+            if plain_words(words).first().map(String::as_str) == Some("api") {
+                gh_api_effect(words)
+            } else {
+                verb_effect(words)
+            }
+        }
+        _ if investigation_login_programs().contains_key(program) => verb_effect(words),
+        _ => return None,
+    })
+}
+
+pub const INVESTIGATION_CREDENTIAL_ENV: &str = "AUTOPILOT_ACCESS_CREDENTIAL";
+
+/// Whether a name can be an environment variable a credential is put in.
+pub fn is_investigation_env_var(name: &str) -> bool {
+    let mut chars = name.chars();
+    let first_ok = chars.next().is_some_and(|c| c.is_ascii_uppercase() || c == '_');
+    first_ok
+        && name.len() <= 64
+        && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        && !["PATH", "HOME", "SHELL", "USER", "PWD"].contains(&name)
+}
+
+pub const CONTROL_PLANE_TARGET_NAME: &str = "Autopilot control plane";
+pub const CONTROL_PLANE_VIEWS: &[&str] = &["runtimes", "checkouts", "tool-errors"];
+
+pub fn control_plane_view_labels() -> BTreeMap<&'static str, &'static str> {
+    [
+        ("runtimes", "Computers with their capabilities and worker version"),
+        ("checkouts", "Where this project's repositories are checked out"),
+        ("tool-errors", "Recent failed tool calls in this project"),
+    ]
+    .into_iter()
+    .collect()
+}
+
+pub const LIVE_WRITE_REASON: &str = "Writes to a live system: always asks";
+pub const LIVE_READ_REASON: &str = "Reads a live system through approved access";
+
+/* ------------------------------------------------------------------ */
 /* The decision                                                        */
 /* ------------------------------------------------------------------ */
 
@@ -485,6 +816,9 @@ pub struct InvestigationCheckInput {
     pub cwd: Option<String>,
     #[serde(default)]
     pub hook: Option<InvestigationBehavior>,
+    /// The target is a live system reached through a grant.
+    #[serde(default)]
+    pub live_system: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -493,6 +827,9 @@ pub struct InvestigationPart {
     pub decision: InvestigationBehavior,
     pub reason: String,
     pub rule: Option<String>,
+    /// The part writes to a live system: it always asks, and nothing remembers it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub write: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -500,6 +837,8 @@ pub struct InvestigationCheck {
     pub decision: InvestigationBehavior,
     pub parts: Vec<InvestigationPart>,
     pub prefix: Option<String>,
+    #[serde(default)]
+    pub write: bool,
 }
 
 fn deciding_rule(rules: &[InvestigationRule], matches: impl Fn(&ParsedInvestigationRule) -> bool) -> Option<(InvestigationBehavior, String)> {
@@ -530,7 +869,11 @@ pub fn investigation_command_prefix(words: &[String]) -> String {
 }
 
 fn part(text: &str, decision: InvestigationBehavior, reason: impl Into<String>, rule: Option<String>) -> InvestigationPart {
-    InvestigationPart { text: text.to_owned(), decision, reason: reason.into(), rule }
+    InvestigationPart { text: text.to_owned(), decision, reason: reason.into(), rule, write: false }
+}
+
+fn write_part(text: &str, reason: impl Into<String>) -> InvestigationPart {
+    InvestigationPart { write: true, ..part(text, InvestigationBehavior::Ask, reason, None) }
 }
 
 fn check_path(input: &InvestigationCheckInput, raw: &str) -> InvestigationPart {
@@ -547,6 +890,9 @@ fn check_path(input: &InvestigationCheckInput, raw: &str) -> InvestigationPart {
     if let Some((behavior, pattern)) = rule {
         return part(raw, behavior, rule_reason(behavior), Some(pattern));
     }
+    if url && input.live_system {
+        return part(raw, Allow, LIVE_READ_REASON, None);
+    }
     if input.mode == InvestigationMode::Bypass {
         return part(raw, Allow, InvestigationMode::Bypass.label(), None);
     }
@@ -559,9 +905,21 @@ fn check_path(input: &InvestigationCheckInput, raw: &str) -> InvestigationPart {
     part(raw, Ask, if url { "Not covered by a rule" } else { "Outside the approved target" }, None)
 }
 
+/// What a command of a compound does to a live system, or None when it reaches none.
+fn live_effect_of(input: &InvestigationCheckInput, words: &[String]) -> Option<LiveEffect> {
+    if investigation_login(words).is_some() {
+        return Some(live_command_effect(words).unwrap_or(LiveEffect::Write));
+    }
+    if !input.live_system || read_only_kind(words).is_some() {
+        return None;
+    }
+    Some(live_command_effect(words).unwrap_or(LiveEffect::Write))
+}
+
 fn check_command(input: &InvestigationCheckInput, words: &[String]) -> InvestigationPart {
     use InvestigationBehavior::*;
     let text = words.join(" ");
+    let live = live_effect_of(input, words);
     let kind = read_only_kind(words);
     let files = if kind == Some(ReadOnly::File) { file_arguments(words) } else { Vec::new() };
     let file_parts: Vec<InvestigationPart> = files.iter().map(|file| check_path(input, file)).collect();
@@ -577,6 +935,9 @@ fn check_command(input: &InvestigationCheckInput, words: &[String]) -> Investiga
     if input.hook == Some(Deny) {
         return part(&text, Deny, "The project's hook denied it", None);
     }
+    if live == Some(LiveEffect::Write) {
+        return write_part(&text, LIVE_WRITE_REASON);
+    }
     if behavior == Some(Ask) {
         return part(&text, Ask, rule_reason(Ask), pattern);
     }
@@ -591,6 +952,9 @@ fn check_command(input: &InvestigationCheckInput, words: &[String]) -> Investiga
     }
     if input.hook == Some(Ask) {
         return part(&text, Ask, "The project's hook asks", None);
+    }
+    if live == Some(LiveEffect::Read) {
+        return part(&text, Allow, LIVE_READ_REASON, None);
     }
     match kind {
         Some(ReadOnly::System) => part(&text, Allow, "Read-only command", None),
@@ -619,16 +983,22 @@ pub fn check_investigation(input: &InvestigationCheckInput) -> InvestigationChec
             Some(host) => format!("Fetch(domain:{host})"),
             None => folder_read_rule(&normalize_investigation_path(&input.subject, input.cwd.as_deref())),
         });
-        return InvestigationCheck { decision: checked.decision, parts: vec![checked], prefix };
+        return InvestigationCheck { decision: checked.decision, parts: vec![checked], prefix, write: false };
     }
     let parsed = parse_shell(&input.subject);
     if parsed.segments.is_empty() {
-        return InvestigationCheck { decision: Ask, parts: vec![part(input.subject.trim(), Ask, "Nothing to run", None)], prefix: None };
+        return InvestigationCheck { decision: Ask, parts: vec![part(input.subject.trim(), Ask, "Nothing to run", None)], prefix: None, write: false };
     }
     let mut parts: Vec<InvestigationPart> = parsed.segments.iter().map(|words| check_command(input, words)).collect();
-    if parsed.unsafe_ && !parts.iter().any(|part| part.decision == Deny) && input.mode != InvestigationMode::Bypass {
-        parts.push(part(input.subject.trim(), Ask, "Uses substitution or a file redirect", None));
+    let reaches_live = parsed.segments.iter().any(|words| live_effect_of(input, words).is_some());
+    if parsed.unsafe_ && !parts.iter().any(|part| part.decision == Deny) {
+        if reaches_live {
+            parts.push(write_part(input.subject.trim(), format!("{LIVE_WRITE_REASON} (uses substitution or a file redirect)")));
+        } else if input.mode != InvestigationMode::Bypass {
+            parts.push(part(input.subject.trim(), Ask, "Uses substitution or a file redirect", None));
+        }
     }
+    let write = parts.iter().any(|part| part.write);
     let decision = parts.iter().map(|part| part.decision).max_by_key(|decision| decision.rank()).unwrap_or(Allow);
     let explicit_ask = parts.iter().any(|part| part.decision == Ask && part.rule.is_some());
     let mut offers = BTreeSet::new();
@@ -646,8 +1016,8 @@ pub fn check_investigation(input: &InvestigationCheckInput) -> InvestigationChec
             offers.insert(format!("Run({}:*)", investigation_command_prefix(words)));
         }
     }
-    let prefix = (decision == Ask && !parsed.unsafe_ && !explicit_ask && offers.len() == 1).then(|| offers.into_iter().next().unwrap());
-    InvestigationCheck { decision, parts, prefix }
+    let prefix = (decision == Ask && !write && !parsed.unsafe_ && !explicit_ask && offers.len() == 1).then(|| offers.into_iter().next().unwrap());
+    InvestigationCheck { decision, parts, prefix, write }
 }
 
 /* ------------------------------------------------------------------ */
@@ -686,6 +1056,27 @@ pub fn cap_investigation_output(text: &str, limit: usize) -> String {
 /* ------------------------------------------------------------------ */
 /* Read models                                                         */
 /* ------------------------------------------------------------------ */
+
+pub const INVESTIGATION_TARGET_KINDS: &[&str] = &["computer", "app", "system", "control_plane", "login"];
+
+pub fn investigation_target_kind_labels() -> BTreeMap<&'static str, &'static str> {
+    [("computer", "Computer"), ("app", "App"), ("system", "Live system"), ("control_plane", "Control plane"), ("login", "Your login")].into_iter().collect()
+}
+
+/// A target kind as the user reads it.
+pub fn investigation_target_kind_label(kind: &str) -> &'static str {
+    investigation_target_kind_labels().get(kind).copied().unwrap_or("App")
+}
+
+/// The name a login target has: "gcloud login".
+pub fn investigation_login_target_name(login: &str) -> String {
+    format!("{login} login")
+}
+
+/// What a login approval asks, in one line.
+pub fn investigation_login_question(login: &str, computer: &str) -> String {
+    format!("Let agents use your {login} login on {computer}")
+}
 
 pub fn investigation_target_state_labels() -> BTreeMap<&'static str, &'static str> {
     [
@@ -769,6 +1160,23 @@ mod tests {
         for case in all["caps"].as_array().unwrap() {
             let limit = case["limit"].as_u64().unwrap() as usize;
             assert_eq!(cap_investigation_output(case["text"].as_str().unwrap(), limit), case["expected"].as_str().unwrap());
+        }
+    }
+
+    #[test]
+    fn live_effects_sql_and_logins_match_typescript() {
+        let all = vectors();
+        for case in all["live"].as_array().unwrap() {
+            let words: Vec<String> = serde_json::from_value(case["words"].clone()).unwrap();
+            let expected: Option<LiveEffect> = serde_json::from_value(case["expected"].clone()).unwrap();
+            assert_eq!(live_command_effect(&words), expected, "{words:?}");
+        }
+        for case in all["sql"].as_array().unwrap() {
+            assert_eq!(sql_is_read(case["text"].as_str().unwrap()), case["expected"].as_bool().unwrap(), "{}", case["text"]);
+        }
+        for case in all["logins"].as_array().unwrap() {
+            let expected: Vec<String> = serde_json::from_value(case["expected"].clone()).unwrap();
+            assert_eq!(investigation_logins_of(case["command"].as_str().unwrap()), expected);
         }
     }
 

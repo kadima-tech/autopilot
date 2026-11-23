@@ -415,6 +415,13 @@ async function openFollowups(ctx: AccessContext, grantId: string, next?: Followu
   });
 }
 
+/** What a write approval is bound to besides its grant: an investigation command's target and exact command. */
+const WRITE_BINDING_KEYS = ["targetId", "op", "command", "computerId", "computer", "investigation"] as const;
+
+function writeBinding(scope: Record<string, any>): Record<string, unknown> {
+  return Object.fromEntries(WRITE_BINDING_KEYS.filter((key) => scope[key] !== undefined).map((key) => [key, scope[key]]));
+}
+
 function scopeOf(approval: Row): Record<string, any> {
   const value = typeof approval.scope === "string" ? JSON.parse(approval.scope) : approval.scope;
   return value && typeof value === "object" ? value : {};
@@ -475,7 +482,7 @@ export async function resolveAccessApproval(
     const run = await runOfApproval(ctx, approval);
     if (decision === "denied" && run) {
       const grant = await loadGrantRow(ctx.db, String(scope.grantId ?? ""));
-      if (grant) await requestFollowup(ctx, run, mapGrant(grant), "reconsider_write", { target: scope.target, operation: scope.operation });
+      if (grant) await requestFollowup(ctx, run, mapGrant(grant), "reconsider_write", { target: scope.target, operation: scope.operation, ...writeBinding(scope) });
     }
     return { ok: true };
   }
@@ -502,7 +509,7 @@ export async function resolveAccessApproval(
     if (scope.next === "reconsider_write" && run) {
       const row = await loadGrantRow(ctx.db, grantId);
       if (!row) return { ok: false, error: "Unknown access grant" };
-      await requestWriteApproval(ctx, run, mapGrant(row), String(scope.target ?? ""), String(scope.operation ?? ""));
+      await requestWriteApproval(ctx, run, mapGrant(row), String(scope.target ?? ""), String(scope.operation ?? ""), writeBinding(scope));
       return { ok: true };
     }
     return { ok: true };
@@ -514,7 +521,8 @@ export async function resolveAccessApproval(
 /* Use by a run                                                        */
 /* ------------------------------------------------------------------ */
 
-async function pickGrant(ctx: AccessContext, run: AccessRun, selector: { grantId?: unknown; environment?: unknown }) {
+/** The project's grant a call names, by id or environment; null when it has none. */
+export async function pickGrant(ctx: AccessContext, run: Pick<AccessRun, "projectId">, selector: { grantId?: unknown; environment?: unknown }) {
   const grantId = text(selector.grantId, 100);
   if (grantId) {
     const row = await loadGrantRow(ctx.db, grantId);
@@ -529,6 +537,17 @@ async function pickGrant(ctx: AccessContext, run: AccessRun, selector: { grantId
       [run.projectId, key],
     )) ?? null
   );
+}
+
+/** What still stands between a grant and retained read, as one step. */
+export function grantRemainingStep(grant: AccessGrantView): string {
+  return grant.state === "setup_pending"
+    ? nextSetupStepText(grant.setup) ?? "Verify the setup"
+    : grant.state === "awaiting_identity"
+      ? "Approve the agent identity"
+      : grant.state === "declined"
+        ? "Request a fresh identity review"
+        : "Propose a new agent identity";
 }
 
 /**
@@ -551,14 +570,7 @@ export async function readAccess(
   }
   const grant = mapGrant(row);
   if (grant.state !== "ready") {
-    const remaining =
-      grant.state === "setup_pending"
-        ? nextSetupStepText(grant.setup) ?? "Verify the setup"
-        : grant.state === "awaiting_identity"
-          ? "Approve the agent identity"
-          : grant.state === "declined"
-            ? "Request a fresh identity review"
-            : "Propose a new agent identity";
+    const remaining = grantRemainingStep(grant);
     if (grant.state === "setup_pending" && (await openFollowups(ctx, grant.id, "verify_setup")).length === 0) {
       await requestFollowup(ctx, run, grant, "verify_setup");
     }
@@ -575,12 +587,17 @@ export async function readAccess(
   return { ok: true, grant, credential: { ciphertext: row.ciphertext } };
 }
 
-async function requestWriteApproval(
+/**
+ * Ask for one write through a grant. `extra` binds it to what performs it
+ * (an investigation command keeps its target and exact command here).
+ */
+export async function requestWriteApproval(
   ctx: AccessContext,
   run: AccessRun,
   grant: AccessGrantView,
   target: string,
   operation: string,
+  extra: Record<string, unknown> = {},
 ): Promise<string> {
   const detail = [
     accessGrantFields(grant, grant.stateLabel),
@@ -596,6 +613,7 @@ async function requestWriteApproval(
     approveLabel: "Approve one write",
     declineLabel: "Decline write",
     alwaysAsk: true,
+    ...extra,
   });
 }
 
