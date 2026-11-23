@@ -536,7 +536,11 @@ impl ProjectsScreen {
                     })),
             )
             .into_any_element();
-        screen::list_column(head, vec![across, projects]).into_any_element()
+        screen::list_column(
+            autopilot_shared::panel_sizes::panels::PROJECTS_LIST,
+            head,
+            vec![across, projects],
+        ).into_any_element()
     }
 
     /// A project the state file or a link names that is not in the

@@ -213,6 +213,7 @@ impl AppWindow {
             views,
             workspace: Some(app.config.clone()),
             voice: self.voice.read(cx).settings().clone(),
+            panel_sizes: autopilot_ui::resizable::sizes(cx),
         }
     }
 

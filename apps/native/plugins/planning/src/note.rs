@@ -17,13 +17,13 @@ use autopilot_shared::present::{now_seconds, relative_time};
 use autopilot_ui::choice::ChoiceBuilder;
 use autopilot_ui::text_input::newline_on_enter;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Banner, Button, Checkbox, Segmented, Tag};
+use autopilot_shared::panel_sizes::{panels, Edge};
+use autopilot_ui::{Banner, Button, Checkbox, Resizable, Segmented, Tag};
 use gpui::prelude::*;
 use gpui::{div, px, AnyElement, ClickEvent, Context, Focusable, FontWeight, SharedString, Window};
 use std::time::Duration;
 
 /// The list pane's width; the open note takes the rest.
-const LIST_WIDTH: f32 = 340.;
 /// How long typing has to pause before an edit is saved.
 const SAVE_AFTER: Duration = Duration::from_millis(600);
 
@@ -415,9 +415,8 @@ impl PlanningScreen {
                         ),
                 )
         });
-        div()
-            .w(px(LIST_WIDTH))
-            .flex_none()
+        let list = div()
+            .size_full()
             .min_h_0()
             .flex()
             .flex_col()
@@ -432,8 +431,8 @@ impl PlanningScreen {
                     .gap(px(2.))
                     .children(empty.map(note))
                     .children(rows),
-            )
-            .into_any_element()
+            );
+        Resizable::new(panels::PLANNING_NOTES, Edge::Right, list).into_any_element()
     }
 
     /// The right-hand pane: the open note, the draft, or a prompt to pick one.

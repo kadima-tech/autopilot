@@ -5,7 +5,8 @@
 
 use super::detail::{fact, rules_tab, skills_tab};
 use super::{empty, panel, prose, ProjectsScreen};
-use autopilot_kit::screen::LIST_WIDTH;
+use autopilot_shared::panel_sizes::{panels, Edge};
+use autopilot_ui::resizable::{self, Resizable};
 use autopilot_shared::api::Project;
 use autopilot_shared::projects::sections::{self, ProjectPage};
 use autopilot_shared::projects::{description, source_label, DetailTab, Stage};
@@ -16,7 +17,6 @@ use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, Win
 
 /// Below this pane width the side list becomes a strip above the page.
 const SIDE_LIST_MIN: f32 = 760.;
-const SIDE_LIST_WIDTH: f32 = 196.;
 
 impl ProjectsScreen {
     pub(super) fn render_settings(
@@ -32,7 +32,8 @@ impl ProjectsScreen {
         }
         let selected = pages.iter().position(|page| *page == self.tab).unwrap_or(0);
         let labels: Vec<String> = pages.iter().map(|page| self.page_label(*page, project, cx)).collect();
-        let narrow = f32::from(window.viewport_size().width) - LIST_WIDTH < SIDE_LIST_MIN;
+        let list = resizable::width(&panels::PROJECTS_LIST, cx);
+        let narrow = f32::from(window.viewport_size().width) - list < SIDE_LIST_MIN;
 
         let mut nav = Tabs::new("project-settings-nav")
             .items(labels)
@@ -78,7 +79,11 @@ impl ProjectsScreen {
                 .items_start()
                 .gap(px(18.))
                 .min_w_0()
-                .child(div().flex_none().w(px(SIDE_LIST_WIDTH)).child(nav))
+                .child(Resizable::new(
+                    panels::PROJECTS_SETTINGS_NAV,
+                    Edge::Right,
+                    div().pr(px(6.)).child(nav),
+                ))
                 .child(page)
                 .into_any_element()
         }

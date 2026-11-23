@@ -16,6 +16,8 @@ pub const PALETTE_LIMIT: usize = 12;
 pub enum PaletteTarget {
     NewTask,
     CaptureNote,
+    /// Every sidebar and panel back to its default width in this project.
+    ResetPanels,
     /// A plugin's command, by contribution reference.
     Command(String),
     Project(String),
@@ -90,6 +92,12 @@ pub fn palette_items(
             "Capture a note",
             "Action",
             PaletteTarget::CaptureNote,
+        ),
+        item(
+            "reset-panels".into(),
+            crate::panel_sizes::RESET_PANELS,
+            "Action",
+            PaletteTarget::ResetPanels,
         ),
     ];
     items.extend(commands.iter().map(|command| {
@@ -180,6 +188,7 @@ mod tests {
             [
                 ("New task", "Action"),
                 ("Capture a note", "Action"),
+                ("Reset panel sizes", "Action"),
                 ("All Work", "Project"),
                 ("Projects overview", "View"),
                 ("Autopilot", "Project"),
@@ -187,7 +196,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            items[5].target,
+            items[6].target,
             PaletteTarget::Workstream {
                 id: "w1".into(),
                 project_id: "p1".into()

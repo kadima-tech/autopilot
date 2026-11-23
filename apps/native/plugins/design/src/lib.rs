@@ -837,7 +837,11 @@ impl Render for DesignScreen {
             .min_h_0()
             .min_w_0()
             .flex()
-            .child(list_column(self.render_tools(cx), self.render_list(cx)))
+            .child(list_column(
+                autopilot_shared::panel_sizes::panels::DESIGN_LIST,
+                self.render_tools(cx),
+                self.render_list(cx),
+            ))
             .child(self.render_detail(cx))
             .children(self.new_design.as_ref().map(|(dialog, _)| dialog.clone()))
             .children(self.request.as_ref().map(|(dialog, _)| dialog.clone()))

@@ -14,7 +14,7 @@
 //! - Display: [`Pill`], [`Tag`], [`Count`], [`Keycap`], [`StatusDot`],
 //!   [`StageBadge`], [`mono`], [`Banner`], [`EmptyNote`], [`Panel`],
 //!   [`markdown`], and [`web_preview`] (live HTML, on macOS).
-//! - Layout: [`Dialog`] (a modal over the window), [`Field`] and
+//! - Layout: [`Resizable`] (a sidebar or panel with a draggable edge), [`Dialog`] (a modal over the window), [`Field`] and
 //!   [`KeyedList`] (a virtualized list for long, variable-height rows).
 //! - Images: [`attachments`] (a draft's images and their strip), [`images`]
 //!   (`/api/attachments/:id` read once per id, thumbnails) and
@@ -54,6 +54,7 @@ pub mod markdown;
 pub mod meter;
 pub mod panel;
 pub mod path_field;
+pub mod resizable;
 pub mod popover;
 pub mod ring;
 pub mod search;
@@ -78,6 +79,7 @@ pub use empty_note::EmptyNote;
 pub use form::{hint_text, section_title, Checkbox, Field};
 pub use harness_picker::{HarnessCatalog, HarnessPicker};
 pub use image_viewer::ImageViewer;
+pub use resizable::Resizable;
 pub use keyed_list::KeyedList;
 pub use list::SelectableList;
 pub use meter::Meter;

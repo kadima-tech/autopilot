@@ -8,7 +8,8 @@ use autopilot_shared::present::ProjectScope;
 use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::usage::ActiveHarness;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::Panel;
+use autopilot_shared::panel_sizes::{Edge, PanelSpec};
+use autopilot_ui::{Panel, Resizable};
 use gpui::{
     div, prelude::*, px, AnyElement, App, Context, Div, Entity, EventEmitter, FontWeight,
     SharedString, Window,
@@ -297,16 +298,15 @@ pub fn fetch_in<V: 'static, T: Send + 'static>(
     .detach();
 }
 
-/// The screen's list column, the sidebar's width and surface: a fixed head
-/// (search and create) over the scrolling list.
-/// The width of a screen's [`list_column`].
-pub const LIST_WIDTH: f32 = 320.;
-
-pub fn list_column(head: AnyElement, children: Vec<AnyElement>) -> impl IntoElement {
-    Panel::new()
-        .w(px(LIST_WIDTH))
-        .flex_none()
-        .h_full()
+/// The screen's list column, the sidebar's surface: a fixed head (search and
+/// create) over the scrolling list, resizable as `spec`.
+pub fn list_column(
+    spec: PanelSpec,
+    head: AnyElement,
+    children: Vec<AnyElement>,
+) -> impl IntoElement {
+    let panel = Panel::new()
+        .size_full()
         .border_r_1()
         .child(head)
         .child(
@@ -318,7 +318,8 @@ pub fn list_column(head: AnyElement, children: Vec<AnyElement>) -> impl IntoElem
                 .flex()
                 .flex_col()
                 .children(children),
-        )
+        );
+    Resizable::new(spec, Edge::Right, panel)
 }
 
 /// A detail header: title, a line of facts, and actions on the right.
