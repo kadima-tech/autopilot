@@ -13,6 +13,7 @@
 //! autopilot memory propose …    memory.propose: surface a candidate learning
 //! autopilot discovery record …  discovery.record: record what discovery found on an engineering ticket
 //! autopilot playbook set …      playbook.record: record how to run, test or screenshot the project
+//! autopilot repo switch …       repo.switch: move the ticket to another repository of the project
 //! autopilot planning <tool> …   planning.<tool>: PM and breakout project tools
 //! autopilot tool <key> …        a tool a plugin provides (files it returns are written to .autopilot/tool-files)
 //! autopilot approval hook       Claude Code's PreToolUse hook
@@ -214,6 +215,7 @@ const USAGE: &str = "usage:
   autopilot screenshot <file> [--caption \"...\"]
   autopilot discovery record [--input JSON | --input-file FILE]
   autopilot playbook set <toolchains|run|runFake|runReal|build|test|capture> --command \"...\" [--note \"...\"]
+  autopilot repo switch <repository> [--reason \"...\"]
   autopilot planning context|focus|action|plan|refine|note|config|memory [--input JSON | --input-file FILE]
   autopilot tool <key> [JSON | --input-file FILE]";
 
@@ -291,6 +293,12 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             }
             ("playbook.record".into(), rest, Verb::Playbook)
         }
+        ["repo", rest @ ..] => {
+            if rest.first() != Some(&"switch") {
+                return ToolOutcome::usage("repo supports switch");
+            }
+            ("repo.switch".into(), rest, Verb::RepoSwitch)
+        }
         ["planning", rest @ ..] => {
             let Some(tool) = rest.first().filter(|tool| PLANNING_TOOLS.contains(tool)) else {
                 return ToolOutcome::usage("planning supports context, focus, action, plan, refine, note, config and memory");
@@ -308,6 +316,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             Verb::Memory => "memory propose is not available on this run".to_owned(),
             Verb::Discovery => "discovery record is not available on this run".to_owned(),
             Verb::Playbook => "playbook set is not available on this run".to_owned(),
+            Verb::RepoSwitch => "repo switch is not available on this run: this project has no other repository to move to".to_owned(),
             Verb::Planning => format!("planning {} is not available on this run", rest[0]),
             Verb::Plugin => format!("the tool {} is not available on this run", rest[0]),
             _ => "this command is not available on this run".to_owned(),
@@ -326,6 +335,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         Verb::Memory => memory_propose(&rest[1..], url, &auth).await,
         Verb::Discovery => discovery_record(&rest[1..], url, &auth).await,
         Verb::Playbook => playbook_set(&rest[1..], url, &auth).await,
+        Verb::RepoSwitch => repo_switch(&rest[1..], url, &auth).await,
         Verb::Planning => planning_tool(&rest, url, &auth).await,
         Verb::Plugin => plugin_tool(&rest[1..], url, &auth).await,
     }
@@ -339,6 +349,7 @@ enum Verb {
     Memory,
     Discovery,
     Playbook,
+    RepoSwitch,
     Planning,
     Plugin,
 }
@@ -606,6 +617,35 @@ fn playbook_entry(args: &[String]) -> Result<Value, ToolOutcome> {
     Ok(json!({ "field": field, "command": command, "note": note }))
 }
 
+/// `autopilot repo switch <repository> [--reason …]`: this checkout is the
+/// wrong repository; the ticket starts again in the named one when the run ends.
+async fn repo_switch(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
+    let payload = match repo_switch_request(args) {
+        Ok(payload) => payload,
+        Err(outcome) => return outcome,
+    };
+    match post(url, auth, &payload).await {
+        Err(message) => ToolOutcome::fail(message),
+        Ok(data) => ToolOutcome::print(vec![result_text(&data, "message").unwrap_or_else(|| "Repository switch recorded. Stop now.".to_owned())]),
+    }
+}
+
+fn repo_switch_request(args: &[String]) -> Result<Value, ToolOutcome> {
+    let Some(repo) = args.first().filter(|repo| !repo.starts_with("--")) else {
+        return Err(ToolOutcome::usage("repo switch needs the repository to move to"));
+    };
+    let mut reason = String::new();
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--reason" => reason = take_value(args, i, "--reason")?,
+            other => return Err(ToolOutcome::usage(&format!("unknown option {other}"))),
+        }
+        i += 2;
+    }
+    Ok(json!({ "repo": repo, "reason": reason }))
+}
+
 async fn planning_tool(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
     let input = match json_input(&args[1..]) {
         Ok(input) => input,
@@ -785,6 +825,30 @@ mod tests {
         assert_eq!(refused.stderr[0], "autopilot: discovery record is not available on this run");
         let other = run_tool_command(vec!["discovery".into(), "split".into()], Some(dir.path()), &mut std::io::empty()).await;
         assert_eq!(other.stderr[0], "autopilot: discovery supports record");
+    }
+
+    #[tokio::test]
+    async fn repo_switch_needs_its_grant_and_names_only_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), r#"{"grants":{"image.add":"http://127.0.0.1:9/x"},"token":"t"}"#).unwrap();
+        let refused = run_tool_command(["repo", "switch", "web"].map(String::from).to_vec(), Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(refused.code, 2);
+        assert!(refused.stderr[0].starts_with("autopilot: repo switch is not available on this run"));
+        let other = run_tool_command(["repo", "list"].map(String::from).to_vec(), Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(other.stderr[0], "autopilot: repo supports switch");
+    }
+
+    #[test]
+    fn a_repo_switch_is_the_repository_and_its_reason() {
+        let args = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            repo_switch_request(&args(&["lan-launcher", "--reason", "ticket targets the launcher"])).unwrap(),
+            json!({ "repo": "lan-launcher", "reason": "ticket targets the launcher" })
+        );
+        assert_eq!(repo_switch_request(&args(&["web"])).unwrap(), json!({ "repo": "web", "reason": "" }));
+        assert!(repo_switch_request(&args(&[])).is_err());
+        assert!(repo_switch_request(&args(&["--reason", "x"])).is_err());
+        assert!(repo_switch_request(&args(&["web", "--force"])).is_err());
     }
 
     #[tokio::test]

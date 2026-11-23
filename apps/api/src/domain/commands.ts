@@ -162,6 +162,16 @@ import {
 } from "./design-review";
 import { clearDesignTicket, designWorkStarted, ensureDesignTicket, reenableDesignGate, skipDesignGate } from "./design-tickets";
 import { decideDiscovery, discoveryFromRow, discoveryStartBlock, recordDiscovery } from "./discovery";
+import {
+  checkRepoSwitch,
+  projectRepos,
+  repoSwitchAccepted,
+  repoSwitchMessage,
+  repoSwitchObjective,
+  repoSwitchOf,
+  saveRepoSwitch,
+  type RepoSwitchRequest,
+} from "./repo-switch";
 import { trackerDriver, trackerForTask, type TrackerWorkLink } from "./trackers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
 import { getProjectNoteView } from "./project-notes";
@@ -233,6 +243,11 @@ export interface CommandResult {
 export interface ProjectTaskStartOverrides {
   repoId?: string;
   objective?: string;
+  /**
+   * The start replaces a worker that is ending (a repository switch), so it
+   * takes that worker's slot instead of asking for another one.
+   */
+  replacesWorker?: boolean;
 }
 
 interface ProjectTaskStartOutcome {
@@ -1443,6 +1458,91 @@ export class CommandService {
     );
     this.boardChanged();
     return { ok: true, result: { status: recorded.discovery.status, message: recorded.next } };
+  }
+
+  /**
+   * `autopilot repo switch`: the agent found its checkout is the wrong
+   * repository of the project. The request is recorded on the run and applied
+   * when the run ends (`completeRun`), so nothing from this checkout is pushed.
+   */
+  async switchRepoTool(input: { token?: string; input?: unknown }): Promise<CommandResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot switch repository");
+    if (!access.ok) return access;
+    const { lease, run, ws } = access;
+    const denied = await this.verifyRunToolAccess(lease, "repo.switch", String(ws.project_id));
+    if (denied) return denied;
+    const body = input.input && typeof input.input === "object" ? (input.input as Record<string, unknown>) : {};
+    const repos = await projectRepos(this.db, String(ws.project_id));
+    const checked = checkRepoSwitch(body, { repos, run, ws });
+    if (!checked.ok) return checked;
+    await saveRepoSwitch(this.db, String(run.id), checked.request);
+    const from = checked.request.fromRepoName ? ` from ${checked.request.fromRepoName}` : "";
+    await this.store.append(
+      String(ws.id),
+      [
+        {
+          type: "run.progress",
+          payload: {
+            runId: String(run.id),
+            message: `Switching repository${from} to ${checked.request.repoName} when this run ends.${
+              checked.request.reason ? ` Reason: ${checked.request.reason}` : ""
+            }`,
+          },
+        },
+      ],
+      "worker",
+    );
+    return { ok: true, result: { repoId: checked.request.repoId, message: repoSwitchAccepted(checked.request) } };
+  }
+
+  /**
+   * Apply a run's repository switch once it has ended: close the workstream in
+   * the wrong repository and start the same work in the chosen one through the
+   * ordinary start path. A failure to start is said in the old workstream,
+   * which then stays open so the user can act.
+   */
+  private async applyRepoSwitch(run: Row, ws: Row, request: RepoSwitchRequest): Promise<void> {
+    const actorId = "system:repo-switch";
+    let started: { workstreamId?: string; error?: string };
+    // The old workstream must not count as the ticket's live worker.
+    await this.setArchived(String(ws.id), true, actorId, `moved to ${request.repoName}`);
+    if (ws.project_task_id) {
+      const ticket = await this.db.one<Row>(`select objective from project_tasks where id = $1`, [ws.project_task_id]);
+      const result = await this.startProjectTask(String(ws.project_task_id), actorId, "repo_switch", {
+        repoId: request.repoId,
+        objective: repoSwitchObjective(String(ticket?.objective ?? ""), request),
+        replacesWorker: true,
+      });
+      const fields = (result.ok ? result.result : {}) as Record<string, unknown>;
+      started = !result.ok
+        ? { error: result.error ?? "the ticket could not be started" }
+        : typeof fields.workstreamId === "string"
+          ? { workstreamId: fields.workstreamId }
+          : { error: String(fields.error ?? fields.message ?? "the ticket could not be started") };
+    } else {
+      const task = await this.db.one<Row>(`select objective from tasks where id = $1`, [run.task_id]);
+      const result = await this.createTask(
+        {
+          projectId: String(ws.project_id),
+          title: String(ws.title ?? ""),
+          objective: repoSwitchObjective(String(task?.objective ?? ws.objective ?? ""), request),
+          repoId: request.repoId,
+          ...(run.adapter ? { adapter: String(run.adapter) } : {}),
+          ...(run.model ? { model: String(run.model) } : {}),
+          ...(run.profile_id ? { profileId: String(run.profile_id) } : {}),
+        },
+        actorId,
+      );
+      const id = result.ok ? (result.result as Record<string, unknown> | undefined)?.workstreamId : undefined;
+      started = typeof id === "string" ? { workstreamId: id } : { error: result.ok ? "no workstream was created" : (result.error ?? "the work could not be started") };
+    }
+    if (started.error) await this.setArchived(String(ws.id), false, actorId);
+    await this.store.append(
+      String(ws.id),
+      [{ type: "run.progress", payload: { runId: String(run.id), message: repoSwitchMessage(request, started) } }],
+      "system",
+    );
+    this.boardChanged();
   }
 
   /**
@@ -5459,7 +5559,7 @@ export class CommandService {
       return this.refuseProjectTaskStart(task, { actorId, trigger, kind, error: discoveryBlock });
     }
 
-    const full = await this.capacityRefusal();
+    const full = overrides.replacesWorker ? null : await this.capacityRefusal();
     if (full) return this.refuseProjectTaskStart(task, { actorId, trigger, kind, error: full });
 
     // The tracker the card came from, or the one that governs cards from no
@@ -6819,12 +6919,19 @@ export class CommandService {
       ],
     );
 
+    // The agent found this checkout is the wrong repository and asked to move
+    // (`autopilot repo switch`). Nothing from this checkout is captured or
+    // opened as a pull request; the work restarts in the chosen repository
+    // once the completion is written. A user's cancel or a usage-limit pause
+    // keeps the work where it is.
+    const repoSwitch = ws && finalStatus !== "cancelled" && !pause ? repoSwitchOf(run) : null;
+
     // Capture is a step of the run, not a hope in the prompt: when the change
     // is visual and the agent did not publish a screenshot, the platform tries
     // the project's documented capture (and its fixture/render fallback) now,
     // before the completion event is written. It never blocks the completion
     // itself: a failed capture is recorded as missing evidence.
-    if (finalStatus === "completed") {
+    if (finalStatus === "completed" && !repoSwitch) {
       try {
         await this.captureRunScreenshot(run, changedPaths);
       } catch (err) {
@@ -6883,6 +6990,11 @@ export class CommandService {
     }
 
     await this.store.append(run.workstream_id, events, "worker");
+
+    if (repoSwitch) {
+      await this.applyRepoSwitch(run, ws!, repoSwitch);
+      return;
+    }
 
     // Automatic review, after the run state is durable. The agent may have
     // supplied a title and description through its tool; if not, the platform
