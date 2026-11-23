@@ -211,8 +211,16 @@ fn forge_renewal(lease: &Lease, forge: Option<&LeaseGitForge>, control_base: &st
     Some(ForgeAccessRenewal { url, token, secret_key: secret_key.to_owned() })
 }
 
+/// A canvas turn works in a checkout to see the product; it never commits or pushes.
+fn read_only_checkout(lease: &Lease) -> bool {
+    matches!(lease.purpose, Some(autopilot_contracts::worker_protocol::LeasePurpose::Canvas))
+}
+
 /// Push what the turn left, when it has a git checkout.
 async fn push(lease: &Lease, state: &TurnState, keep: Option<&str>) -> anyhow::Result<GitPushReport> {
+    if read_only_checkout(lease) {
+        return Ok(GitPushReport::default());
+    }
     match (state.prepared.as_ref(), lease.git.as_ref()) {
         (Some(prepared), Some(git)) => push_git_worktree(prepared, git, keep, &state.credential, lease.conflict_fix == Some(true)).await,
         _ => Ok(GitPushReport::default()),
@@ -590,6 +598,7 @@ async fn turn(
     let ctx = AdapterContext {
         run_id: lease.run_id.clone(),
         workspace_kind: chat.workspace,
+        read_only_checkout: read_only_checkout(lease),
         prompt,
         workstream_id: Some(lease.workstream_id.clone()),
         worktree: worktree.clone(),
