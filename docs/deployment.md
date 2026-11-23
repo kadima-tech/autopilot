@@ -107,8 +107,9 @@ In `forge` mode:
   branch appears on the forge as soon as a run commits, before any pull
   request exists.** A run that commits nothing creates no branch.
 - **The forge credential needs push rights** to the repository (for GitHub, the
-  `repo` scope, plus `workflow` so a run can change `.github/workflows/`; the
-  OAuth connection requests both, and `GITHUB_OAUTH_SCOPE` overrides them). It travels in the lease sealed to the runtime's approved key.
+  `repo` scope, plus `workflow` so a run can change `.github/workflows/` and
+  `read:packages` so it can install private GitHub Packages; the OAuth
+  connection requests all three, and `GITHUB_OAUTH_SCOPE` overrides them). It travels in the lease sealed to the runtime's approved key.
   A run on a `forge` workstream whose credential is missing fails with that
   reason; it never falls back to the mirror, which does not hold the branch.
 - The lease names the head the API last recorded. The worker accepts the

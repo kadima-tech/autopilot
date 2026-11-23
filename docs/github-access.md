@@ -81,6 +81,28 @@ same value, so `gh` acts as the project's GitHub connection rather than as
 whatever account the machine's `gh` is logged in to. This adds no credential.
 The worker redacts every value of the forge credential from the run's output.
 
+### Private packages (GitHub Packages)
+
+The same token installs private npm packages from GitHub Packages. The run
+also gets `npm_config_//npm.pkg.github.com/:_authToken`, which npm and pnpm
+read as that registry's token. The name carries the host, so the token is sent
+to `npm.pkg.github.com` and to no other registry. Nothing is written to a file
+and the agent needs to do nothing.
+
+- The connection asks GitHub for `read:packages` (with `repo` and
+  `workflow`). It is read only. A connection made before this scope was
+  requested gets a 401 from the registry until GitHub is reconnected in the app.
+  The run rules tell the agent to report that and not to ask for a token.
+- The repository still names the registry for its scope, usually in a
+  tracked `.npmrc` (`@acme:registry=https://npm.pkg.github.com`). A project
+  `.npmrc` wins over the environment. When it reads the token from its own
+  variable (`//npm.pkg.github.com/:_authToken=${NPM_TOKEN}`), the run rules
+  tell the agent to set that variable to `$AUTOPILOT_GITHUB_TOKEN` on the
+  install command.
+- Yarn Berry reads `.yarnrc.yml`, not `npm_config_*`, and is not covered.
+- A token from `GITHUB_TOKEN`, `GH_TOKEN` or the `gh` CLI is used as it is.
+  It installs packages only if it has `read:packages`.
+
 ## Limits
 
 - Interception reads the commands an agent asks to run. It is a guardrail, not
