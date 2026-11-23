@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
+  BUG_REPORT_LABEL,
+  BUG_REPORT_MARKER,
   BUG_REPORT_MAX_EARLIER,
   BUG_REPORT_MAX_SCREENSHOT_BYTES,
   bugReportRequestSchema,
@@ -23,8 +25,7 @@ import {
 
 export const BUG_REPORT_REPOSITORY = AUTOPILOT_REPOSITORY;
 export const BUG_REPORT_ASSET_BRANCH = "bug-report-assets";
-export const BUG_REPORT_LABEL = "bug";
-export const BUG_REPORT_MARKER = "<!-- autopilot:bug-report v1 -->";
+export { BUG_REPORT_LABEL, BUG_REPORT_MARKER };
 
 /** GitHub rejects issue bodies longer than 65,536 characters. */
 const MAX_BODY_CHARS = 65_000;

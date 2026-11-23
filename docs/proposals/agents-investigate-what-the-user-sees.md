@@ -1,6 +1,14 @@
 # Agents investigate what the user is seeing
 
-> **Status:** proposal, 2026-11-23. Step 2 (§3.3) is implemented: a report
+> **Status:** proposal, 2026-11-23. Step 3 (§3.4) is implemented: on a bug
+> ticket (a tracker label naming a bug, or a report filed from the app)
+> discovery refuses a recommendation without a `reproduction` (how, target,
+> command, the output that showed the failure); when it cannot reproduce, it
+> records `blocked` with the missing access, the needs-you item.
+> `autopilot pr open --reproduced …` must carry the same reproduction's output
+> after the change, and the pull request gains its before and after
+> (`packages/contracts/src/discovery.ts`, `apps/api/src/domain/discovery.ts`).
+> The "platform before user" rule is in AGENTS.md and the run rules. Step 2 (§3.3) is implemented: a report
 > names the computer (machine id and its runtime), a report from a failed
 > call carries that call with a symptom key, and a follow-up links the earlier
 > issues and their pull requests (reproductions follow with step 3). Step 1

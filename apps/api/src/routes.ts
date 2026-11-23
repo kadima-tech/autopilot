@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { MAX_AGENTS_PER_COMPUTER, PROJECT_NOTE_STATUSES, changeRequestNumber, parseCommand } from "@autopilot/contracts";
+import { REPRODUCTION_HOWS } from "@autopilot/contracts/discovery";
 import type { Db } from "./db";
 import { toIso } from "./db";
 import { countActiveRuns, type AppUpdater } from "./domain/app-update";
@@ -1384,6 +1385,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       body: typeof body.body === "string" ? body.body : undefined,
       description: typeof body.description === "string" ? body.description : undefined,
       draft: body.draft === true,
+      reproduced: typeof body.reproduced === "string" ? body.reproduced : undefined,
     });
     return { status: toolResultStatus(result), payload: result };
   };
@@ -1481,6 +1483,11 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
             title: { type: "string", description: "Concise pull request title." },
             body: { type: "string", description: "What changed and why." },
             draft: { type: "boolean", description: "Open as a draft PR." },
+            reproduced: {
+              type: "string",
+              description:
+                "When discovery recorded a reproduction: the same reproduction's output after the change. Required then; the description gains its before and after.",
+            },
           },
         },
       },
@@ -1595,6 +1602,18 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
               type: "array",
               description: "For split: at least two work packages and the risk each removes.",
               items: { type: "object", properties: { title: { type: "string" }, risk: { type: "string" } } },
+            },
+            reproduction: {
+              type: "object",
+              description:
+                "For a bug: how the failure was observed before the change. Required on a bug ticket unless the record is blocked on the access needed to reproduce it.",
+              required: ["how", "command", "observed"],
+              properties: {
+                how: { type: "string", enum: [...REPRODUCTION_HOWS] },
+                target: { type: "string", description: "The investigation target or computer it ran on." },
+                command: { type: "string", description: "What was run." },
+                observed: { type: "string", description: "The output that shows the failure." },
+              },
             },
           },
         },

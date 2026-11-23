@@ -8,6 +8,7 @@ import { CommandService } from "./commands";
 import { discoveryFromRow, prepareDiscoveryRun } from "./discovery";
 import { getProjectTaskView } from "./project-tasks";
 import { project } from "./projector";
+import { setForges, type RepoProvider } from "./providers";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import { openMemoryDb } from "../db/testing";
@@ -15,14 +16,14 @@ import { openMemoryDb } from "../db/testing";
 type Row = Record<string, any>;
 
 /** An engineering ticket with one leased run on it, the way the agent's tool sees it. */
-async function fixture(t: { after(fn: () => Promise<void>): void }, kind = "feature") {
+async function fixture(t: { after(fn: () => Promise<void>): void }, kind = "feature", metadata: Record<string, unknown> = {}) {
   const db = await openMemoryDb();
   t.after(() => db.close());
   await db.rows(`insert into projects (id, name, slug) values ('proj_1','Autopilot','autopilot')`);
   await db.rows(
-    `insert into project_tasks (id, project_id, title, objective, status, sort_order, kind)
-     values ('ptask_1','proj_1','Move webhook delivery to the job queue','Deliver through the queue.','in_progress',0,$1)`,
-    [kind],
+    `insert into project_tasks (id, project_id, title, objective, status, sort_order, kind, external_metadata)
+     values ('ptask_1','proj_1','Move webhook delivery to the job queue','Deliver through the queue.','in_progress',0,$1,$2::jsonb)`,
+    [kind, JSON.stringify(metadata)],
   );
   await db.rows(
     `insert into workstreams (id, project_id, project_task_id, title, status, branch, base_branch)
@@ -263,4 +264,123 @@ test("the discovery decision needs two or more packages for a split and refuses 
   assert.equal(one.ok, false);
   assert.match(one.error ?? "", /at least two/);
   assert.equal((await f.stored())?.status, "split_proposed", "a refused decision changes nothing");
+});
+
+/** A bug ticket (labelled on its tracker) whose run can hand off to a forge that takes change requests. */
+async function bugFixture(t: { after(fn: () => Promise<void>): void }) {
+  const f = await fixture(t, "feature", { provider: "github", labels: ["type: bug"] });
+  const forge = {
+    id: "testforge",
+    label: "Test forge",
+    matchesRemote: (host: string) => host === "forge.test",
+    detect: async () => ({
+      id: "testforge",
+      label: "Test forge",
+      available: true,
+      account: null,
+      host: "forge.test",
+      detail: "",
+      capabilities: { push: true, changeRequests: true },
+    }),
+  } as unknown as RepoProvider;
+  setForges([forge]);
+  t.after(async () => setForges([]));
+  await f.db.rows(`insert into repos (id, project_id, name, mirror_path, remote_url) values ('repo_1','proj_1','app','/tmp/app','https://forge.test/acme/app.git')`);
+  await f.db.rows(`update workstreams set repo_id = 'repo_1' where id = 'ws_1'`);
+  const handoff = (reproduced?: string) =>
+    f.commands.requestChange({ token: "run-token", title: "Fix the capture", body: "Records the checkout.", reproduced });
+  return { ...f, handoff };
+}
+
+const reproduction = {
+  how: "investigate",
+  target: "MyApp on Mac Studio",
+  command: "tail -n 3 ~/Library/Logs/MyApp/app.log",
+  observed: "capture failed: no checkout recorded",
+};
+
+test("a bug ticket is told to reproduce first, and cannot recommend anything without a reproduction", async (t) => {
+  const f = await bugFixture(t);
+  const { prompt } = await f.begin();
+  assert.match(prompt, /Reproduce it first/);
+  assert.match(prompt, /does not count on its own/);
+  assert.equal((await f.stored())?.bug, true);
+
+  const guessed = await f.record({ recommendation: "proceed", inspected });
+  assert.equal(guessed.ok, false);
+  assert.match(guessed.error ?? "", /reproduce the failure before recommending anything/);
+  const split = await f.record({ recommendation: "split", inspected, packages });
+  assert.equal(split.ok, false);
+  assert.equal((await f.stored())?.status, "discovering", "nothing was recorded by a refusal");
+});
+
+test("a bug that cannot be reproduced becomes a needs-you item asking for the access", async (t) => {
+  const f = await bugFixture(t);
+  await f.begin();
+
+  const blocked = await f.record({
+    recommendation: "blocked",
+    inspected: ["Capture code path"],
+    couldNotInspect: ["MyApp's log on Sjaak's MacBook Pro"],
+    missingAccess: "An approved investigation target for MyApp on Sjaak's MacBook Pro",
+  });
+
+  assert.equal(blocked.ok, true, blocked.error);
+  const discovery = await f.stored();
+  assert.equal(discovery?.label, "Needs you · Missing access");
+  assert.equal(discovery?.reproduction, null);
+  const attention = (await f.projection()).attentions;
+  assert.equal(attention.length, 1);
+  const message = String(((await f.store.forWorkstream("ws_1")).find((e) => e.type === "discovery.recorded")?.payload as any).message);
+  assert.match(message, /could not be reproduced without that access/);
+});
+
+test("the hand-off shows the same reproduction passing, with its before and after output", async (t) => {
+  const f = await bugFixture(t);
+  await f.begin();
+  const recorded = await f.record({ recommendation: "proceed", inspected, reproduction });
+  assert.equal(recorded.ok, true, recorded.error);
+  const stored = await f.stored();
+  assert.deepEqual(stored?.reproduction, {
+    how: "investigate",
+    target: "MyApp on Mac Studio",
+    command: reproduction.command,
+    before: reproduction.observed,
+    after: null,
+    provedAt: null,
+  });
+  const message = String(((await f.store.forWorkstream("ws_1")).find((e) => e.type === "discovery.recorded")?.payload as any).message);
+  assert.match(message, /Reproduced with an investigate run on MyApp on Mac Studio: tail -n 3/);
+
+  // No proof, or the failure's own output again, is refused.
+  const unproved = await f.handoff();
+  assert.equal(unproved.ok, false);
+  assert.match(unproved.error ?? "", /Run that same reproduction again/);
+  const unchanged = await f.handoff(`  ${reproduction.observed}\n`);
+  assert.equal(unchanged.ok, false);
+  assert.match(unchanged.error ?? "", /same as when it failed/);
+  assert.equal((await f.store.forWorkstream("ws_1")).filter((e) => e.type === "change.requested").length, 0);
+
+  const proved = await f.handoff("capture ok: checkout /work/app recorded");
+  assert.equal(proved.ok, true, proved.error);
+  const requested = (await f.store.forWorkstream("ws_1")).find((e) => e.type === "change.requested")?.payload as any;
+  const body = String(requested.body);
+  assert.ok(body.startsWith("Records the checkout.\n\n## Reproduction"), body);
+  assert.match(body, /Reproduced with an investigate run on MyApp on Mac Studio:/);
+  assert.match(body, /\*\*Before the change\*\*\n\n```\ncapture failed: no checkout recorded\n```/);
+  assert.match(body, /\*\*After the change\*\*\n\n```\ncapture ok: checkout \/work\/app recorded\n```/);
+  assert.equal((await f.stored())?.reproduction?.after, "capture ok: checkout /work/app recorded");
+  assert.ok((await f.stored())?.reproduction?.provedAt);
+});
+
+test("a ticket that is not a bug hands off as before", async (t) => {
+  const f = await bugFixture(t);
+  await f.db.rows(`update project_tasks set external_metadata = '{}'::jsonb where id = 'ptask_1'`);
+  const { prompt } = await f.begin();
+  assert.doesNotMatch(prompt, /Reproduce it first/);
+  assert.equal((await f.record({ recommendation: "proceed", inspected })).ok, true);
+  const handed = await f.handoff();
+  assert.equal(handed.ok, true, handed.error);
+  const requested = (await f.store.forWorkstream("ws_1")).find((e) => e.type === "change.requested")?.payload as any;
+  assert.equal(requested.body, "Records the checkout.");
 });
