@@ -853,6 +853,8 @@ export const PLANNING_TRANSCRIPT_TYPES: ReadonlySet<string> = new Set([
   "memory.corrected",
   "breakout.opened",
   "breakout.returned",
+  "approval.requested",
+  "approval.resolved",
   PM_REPORT_EVENT,
 ]);
 
@@ -962,6 +964,9 @@ function planningEntries(row: ChatEventRow, { context, superseded, configuration
       return intentActivityEntries(row);
     case "panel.focus":
       return [widgetEntry(row, "agent", "planning.focus", { focus: p })];
+    case "approval.requested":
+    case "approval.resolved":
+      return approvalEntries(row);
     case "config.requested": {
       const request = configurations.get(str((p as { request?: { id?: unknown } }).request?.id));
       // One card per request, kept at the point it was asked for while later

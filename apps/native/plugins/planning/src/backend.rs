@@ -1,6 +1,7 @@
 //! The planning chat's backend: the PM or breakout conversation's chat ref,
 //! composer, sends, stop and decisions over `/api/planning/conversations`.
 
+use autopilot_chat::widgets::approval_command;
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
 use autopilot_shared::api::{run_command, ApiClient, ApiResult};
 use autopilot_shared::chat::DeliveryMode;
@@ -78,6 +79,12 @@ impl ChatBackend for PlanningBackend {
     }
 
     fn decide(&self, client: &ApiClient, target: &str, decision: &str) -> Outcome {
+        // A canvas agent's command waits on an approval card, decided like a workstream's.
+        if target.starts_with("apv_") {
+            if let Some(command) = approval_command(target, decision) {
+                return command.run(client).map(|_| None);
+            }
+        }
         let result = match PlanningTarget::parse(target) {
             Some(PlanningTarget::Action {
                 conversation_id,

@@ -1196,7 +1196,7 @@ export class PlanningService {
     await pinLeaseTools(this.db, String(t.id), resolvedTools);
     const billed=await billChatTurn(this.db,{turnId:String(t.id),leaseId:lease.leaseId,adapter:t.adapter,profileId:lease.profileId,profileSettings:lease.profile?.settings,projectConfiguration:lease.projectConfiguration});
     if(!billed.ok){await this.finish(t.id,"failed","",billed.error);return null;}
-    const tools={openChangeUrl:null,imageUrl:"",token:lease.token};
+    const tools={openChangeUrl:null,imageUrl:"",approvalUrl:`${this.apiUrl}/api/agent/tools/approval`,token:lease.token};
     const checkout = await this.canvasCheckout(c, runtimeId, options).catch(() => null);
     const chat = leaseChat("canvas",{tools,toolGrants:resolvedTools.grants,instructions:resolvedTools.instructions});
     return {type:"lease",purpose:"canvas",chat:checkout?{...chat,workspace:"git-worktree"}:chat,...(checkout?{git:checkout.git}:{}),runId:t.id,workstreamId:c.id,leaseId:lease.leaseId,epoch:lease.epoch,adapter:t.adapter,model:t.model,profile:lease.profile,credential:billed.billing.mode==="subscription"?null:lease.credential,

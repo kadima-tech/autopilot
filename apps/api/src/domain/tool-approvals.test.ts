@@ -311,3 +311,37 @@ test("a platform-tracked GitHub operation is refused with the platform's way, an
   assert.match(pushed.message, /platform pushes this run's branch/);
   assert.equal((await db.rows(`select id from approvals`)).length, 0);
 });
+
+test("a canvas agent's command waits on an approval card in its own conversation", async (t) => {
+  const db = await openMemoryDb();
+  t.after(() => db.close());
+  await db.exec(`
+    insert into projects (id, name, slug) values ('proj_1','Autopilot','autopilot');
+    insert into planning_conversations (id, project_id, title, kind) values ('pconv_c','proj_1','Canvas','canvas');
+    insert into chat_turns (id, surface, chat_id, conversation_id, request_key, status, adapter, token)
+      values ('pturn_c','canvas','pconv_c','pconv_c','r1','running','claude','canvas-token');
+  `);
+  const store = new EventStore(db);
+  const commands = new CommandService(db, store, new RepoManager(path.join(os.tmpdir(), "autopilot-tool-approvals")), {} as AppUpdater);
+  const asked = await commands.requestToolApproval({ token: "canvas-token", tool: "Bash", input: { command: "pnpm native -- --capture /tmp/x.png" } });
+  assert.equal(asked.ok, true, asked.error);
+  const { decision, approvalId } = asked.result as { decision: string; approvalId: string };
+  assert.equal(decision, "pending");
+  const row = await db.one<Record<string, any>>(`select workstream_id, review_id, run_id, scope from approvals where id = $1`, [approvalId]);
+  assert.equal(row?.workstream_id, null);
+  assert.equal(row?.review_id, null);
+  assert.equal(row?.run_id, "pturn_c");
+  assert.deepEqual(row?.scope.chat, { surface: "canvas", id: "pconv_c", projectId: "proj_1" });
+
+  const chat = await store.readChat({ surface: "canvas", id: "pconv_c" }, { limit: 20 });
+  assert.ok(chat.events.some((event) => event.type === "approval.requested"), "the card is in the canvas conversation");
+
+  const resolved = await commands.execute({ type: "approval.resolve", payload: { approvalId, decision: "approved" } } as any);
+  assert.equal(resolved.ok, true, resolved.error);
+  assert.deepEqual((await commands.toolApprovalStatus({ token: "canvas-token", approvalId })).result, { decision: "allow", note: undefined });
+  const after = await store.readChat({ surface: "canvas", id: "pconv_c" }, { limit: 20 });
+  assert.ok(after.events.some((event) => event.type === "approval.resolved"), "the decision is in the canvas conversation");
+
+  await db.rows(`update chat_turns set status = 'completed' where id = 'pturn_c'`);
+  assert.equal((await commands.requestToolApproval({ token: "canvas-token", tool: "Bash", input: { command: "ls" } })).ok, false);
+});

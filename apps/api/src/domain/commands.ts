@@ -397,6 +397,24 @@ interface ToolApprovalRequester {
   workstreamId: string | null;
   reviewId: string | null;
   taskId: string | null;
+  /** A canvas agent's conversation, which has neither a workstream nor a review. */
+  chat?: ApprovalChat | null;
+}
+
+/** Where a chat turn's approvals are shown and resolved; kept on the approval's scope. */
+interface ApprovalChat {
+  surface: "canvas";
+  id: string;
+  projectId: string;
+}
+
+/** The canvas chat an approval was asked from, as its scope records it. */
+function approvalChat(scope: unknown): ApprovalChat | null {
+  const parsed = typeof scope === "string" ? parseJson(scope) : scope;
+  const chat = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>).chat : null;
+  if (!chat || typeof chat !== "object") return null;
+  const { surface, id, projectId } = chat as Record<string, unknown>;
+  return surface === "canvas" && typeof id === "string" && typeof projectId === "string" ? { surface, id, projectId } : null;
 }
 
 /** The note on a tool call that switching auto-approve on released. */
@@ -1214,27 +1232,44 @@ export class CommandService {
     const token = String(rawToken ?? "").trim();
     const turn = token
       ? await this.db.one<Row>(
-          `select t.id, t.chat_id, t.status, r.project_id from chat_turns t join design_reviews r on r.id = t.chat_id
-            where t.surface = 'design' and t.token = $1 order by t.created_at desc limit 1`,
+          `select t.id, t.chat_id, t.surface, t.status, coalesce(r.project_id, c.project_id) as project_id from chat_turns t
+             left join design_reviews r on t.surface = 'design' and r.id = t.chat_id
+             left join planning_conversations c on t.surface = 'canvas' and c.id = t.chat_id
+            where t.surface in ('design', 'canvas') and t.token = $1 and coalesce(r.project_id, c.project_id) is not null
+            order by t.created_at desc limit 1`,
           [token],
         )
       : null;
     if (!turn) return access;
     if (turn.status !== "running") return { ok: false, error: finishedError };
+    const projectId = String(turn.project_id);
+    if (turn.surface === "canvas") {
+      return {
+        ok: true,
+        requester: { runId: String(turn.id), projectId, workstreamId: null, reviewId: null, taskId: null, chat: { surface: "canvas", id: String(turn.chat_id), projectId } },
+      };
+    }
     return {
       ok: true,
-      requester: { runId: String(turn.id), projectId: String(turn.project_id), workstreamId: null, reviewId: String(turn.chat_id), taskId: null },
+      requester: { runId: String(turn.id), projectId, workstreamId: null, reviewId: String(turn.chat_id), taskId: null },
     };
   }
 
-  /** Record approval events where the asking run's conversation is: its workstream, or its design review. */
+  /** Record approval events where the asking run's conversation is: its workstream, its design review, or its canvas chat. */
   private async appendApprovalEvents(
-    where: { workstreamId: string | null; reviewId: string | null; runId: string | null },
+    where: { workstreamId: string | null; reviewId: string | null; runId: string | null; chat?: ApprovalChat | null },
     events: EventInput[],
     actorId: string,
   ): Promise<void> {
     if (where.workstreamId) {
       await this.store.append(where.workstreamId, events, actorId);
+      return;
+    }
+    if (where.chat) {
+      for (const event of events) {
+        await this.store.appendChat({ surface: where.chat.surface, id: where.chat.id }, where.runId, event.type, event.payload as Record<string, unknown>, { actorId });
+      }
+      this.store.bus.emit("message", { kind: "planning", projectId: where.chat.projectId, conversationId: where.chat.id });
       return;
     }
     if (!where.reviewId) return;
@@ -1344,7 +1379,7 @@ export class CommandService {
     await this.db.rows(
       `insert into approvals (id, workstream_id, review_id, task_id, run_id, action, scope, status)
        values ($1,$2,$3,$4,$5,'tool',$6::jsonb,'pending')`,
-      [approvalId, requester.workstreamId, requester.reviewId, requester.taskId, requester.runId, JSON.stringify(scope)],
+      [approvalId, requester.workstreamId, requester.reviewId, requester.taskId, requester.runId, JSON.stringify(requester.chat ? { ...scope, chat: requester.chat } : scope)],
     );
     await this.appendApprovalEvents(
       requester,
@@ -3477,7 +3512,7 @@ export class CommandService {
     }
 
     if (approval.action === "tool") {
-      const live = approval.review_id
+      const live = approval.review_id || approvalChat(approval.scope)
         ? (await this.db.one<Row>(`select status from chat_turns where id = $1`, [approval.run_id]))?.status === "running"
         : runIsLive((await this.db.one<Row>(`select status from runs where id = $1`, [approval.run_id]))?.status);
       if (!live) return { ok: false, error: "The run that asked has already finished" };
@@ -3552,7 +3587,7 @@ export class CommandService {
     }
 
     await this.appendApprovalEvents(
-      { workstreamId: approval.workstream_id ?? null, reviewId: approval.review_id ?? null, runId: approval.run_id ?? null },
+      { workstreamId: approval.workstream_id ?? null, reviewId: approval.review_id ?? null, runId: approval.run_id ?? null, chat: approvalChat(approval.scope) },
       events,
       actorId,
     );
@@ -3562,6 +3597,8 @@ export class CommandService {
 
   /** The project an approval's run belongs to, through its workstream or its design review. */
   private async approvalProjectId(approval: Row): Promise<string | null> {
+    const chat = approvalChat(approval.scope);
+    if (chat) return chat.projectId;
     const owner = approval.review_id
       ? await this.db.one<Row>(`select project_id from design_reviews where id = $1`, [approval.review_id])
       : await this.db.one<Row>(`select project_id from workstreams where id = $1`, [approval.workstream_id]);
@@ -3596,7 +3633,7 @@ export class CommandService {
       `select a.id from approvals a
          left join workstreams w on w.id = a.workstream_id
          left join design_reviews r on r.id = a.review_id
-        where coalesce(w.project_id, r.project_id) = $1 and a.action = 'tool' and a.status = 'pending'
+        where coalesce(w.project_id, r.project_id, a.scope->'chat'->>'projectId') = $1 and a.action = 'tool' and a.status = 'pending'
           and coalesce(a.scope->>'alwaysAsk', 'false') <> 'true'
         order by a.requested_at`,
       [projectId],

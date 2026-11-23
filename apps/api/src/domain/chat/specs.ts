@@ -292,7 +292,7 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
     // Its tools are the canvas role's grants (the canvas plugin's), not core verbs.
     tools: [],
     prompt: ["role.canvas"],
-    widgets: ["run.progress", "tool.call", "image", "error"],
+    widgets: ["approval", "run.progress", "tool.call", "image", "error"],
     composer: {
       ...planningComposer,
       placeholder: placeholder(

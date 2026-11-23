@@ -1871,6 +1871,8 @@
     "memory.corrected",
     "breakout.opened",
     "breakout.returned",
+    "approval.requested",
+    "approval.resolved",
     "pm.report"
   ],
   "PLATFORM_ALIASES": {
