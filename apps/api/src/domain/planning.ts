@@ -52,6 +52,12 @@ type Row = Record<string, any>;
 type Lease = Extract<ControlToWorker,{type:"lease"}>;
 const object = (v: any) => typeof v === "string" ? JSON.parse(v) : v ?? {};
 const keySchema = z.string().trim().min(1).max(120);
+const STILL_RESPONDING = "The PM is still responding. Wait or stop this turn before sending another message.";
+/**
+ * What a breakout turn started by an approval is told. Its input already holds
+ * the approval; this only says why there is no new user message.
+ */
+const CONTINUATION_NOTE = "This turn has no new user message: the user approved your proposal (see the action.result above). Carry on with the next step of this breakout, for example the next note to refine. Do not ask whether to continue.";
 const CONTEXT_READ_FAILED = "Could not read the project planning context. Retry the read; if it keeps failing, report this to the project owner.";
 /** Keep intentional domain errors; never pass a driver/query message through. */
 /**
@@ -1095,11 +1101,12 @@ export class PlanningService {
         const billed=await billChatTurn(this.db,{turnId:String(t.id),leaseId,adapter:t.adapter,profileId,profileSettings:profile?.settings,projectConfiguration});
         if(!billed.ok){await this.finish(t.id,"failed","",billed.error);continue;}
         const refinements = breakout ? await listRefinementSessions(this.db,String(c.project_id),String(c.id)) : [];
-        const objective = session.mode==="resume"
+        const input = session.mode==="resume"
           ? resumedObjective(unseenEvents(events,session),snapshot.memory,refinements)
           : breakout
             ? breakoutObjective(breakout,String(parent?.title??"Project manager"),snapshot,transcript,refinements)
             : planningObjective(snapshot,transcript);
+        const objective = object(t.data).continuation === "approval" ? `${input}\n\n${CONTINUATION_NOTE}` : input;
         const throughSeq = events.reduce((max,event)=>Math.max(max,Number(event.seq)),session.mode==="resume"?session.throughSeq:0);
         await this.db.rows(`update chat_turns set data=data||jsonb_build_object('session',$2::jsonb) where id=$1`,[t.id,JSON.stringify(startedSession(session,{chars:objective.length,throughSeq,profileId:profileId??null}))]);
         return {type:"lease",purpose:breakout?"breakout":"planning",chat:leaseChat(breakout?"breakout":"planning",{tools,toolGrants:resolvedTools.grants,instructions:resolvedTools.instructions}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,credential:billed.billing.mode==="subscription"?null:delivered.credential,
@@ -1197,6 +1204,9 @@ export class PlanningService {
     // A pending message's delivery failure is recorded on the message itself,
     // never on the turn that just ended.
     await this.turnEnded?.(ref, status).catch(() => undefined);
+    // After any waiting message had its chance: a delivered message already
+    // carries the approval, so this then finds the chat busy and does nothing.
+    if (c.kind === "breakout" && status === "completed") await this.continueQuietly(String(c.id));
   }
   async cancel(id: string, reason = "Stopped by user") {
     const c = await this.conversation(id);
@@ -2501,6 +2511,7 @@ export class PlanningService {
         await refreshRefinementSessionState(this.db, action.sessionId);
       }
       this.changed(a.project_id,c.id);
+      if(c.kind==="breakout" && result.ok) await this.continueQuietly(String(c.id));
       return result;
     } finally {this.actionBusy.delete(id);}
   }
