@@ -48,6 +48,13 @@
   "BROKER_REFRESH_AAD": "autopilot.harness-credential.v1",
   "BROKER_REFRESH_BUDGET_MS": 8000,
   "BROKER_UNAVAILABLE_MESSAGE": "The credential broker is unavailable, so a subscription token cannot be minted. Runs that already hold a valid token continue; new runs and refreshes wait until the broker is back. Autopilot did not fall back to API credits.",
+  "BUG_REPORT_CALLER_KINDS": [
+    "workstream",
+    "canvas",
+    "pm",
+    "design"
+  ],
+  "BUG_REPORT_MAX_EARLIER": 10,
   "BUG_REPORT_MAX_ERRORS": 20,
   "BUG_REPORT_MAX_SCREENSHOT_BYTES": 8388608,
   "BUILTIN_PLUGINS": [

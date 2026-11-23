@@ -1,6 +1,7 @@
 //! Task references in rendered text: the directory every chat surface
 //! resolves `ptask_…` ids against, and where a click on one goes: a design
 //! task to the view that shows design tasks, any other to its project's board.
+//! "Report" on a failed call goes to the window's bug reporter.
 
 use super::data::Inbound;
 use super::AppWindow;
@@ -18,7 +19,8 @@ pub(super) fn link_handler(
 ) -> LinkHandler {
     let tasks_target = inbound.clone();
     let board_target = inbound.clone();
-    let workstream_target = inbound;
+    let workstream_target = inbound.clone();
+    let report_target = inbound;
     LinkHandler::new(|url: &str, cx: &mut App| cx.open_url(url))
         .with_tasks(tasks, move |id: &str, _: &mut App| {
             let _ = tasks_target.unbounded_send(Inbound::OpenTask(id.to_owned()));
@@ -31,6 +33,9 @@ pub(super) fn link_handler(
                 let _ = workstream_target.unbounded_send(Inbound::OpenWorkstream(id.to_owned()));
             },
         )
+        .with_report(move |call, _| {
+            let _ = report_target.unbounded_send(Inbound::ReportCall(Box::new(call)));
+        })
 }
 
 impl AppWindow {

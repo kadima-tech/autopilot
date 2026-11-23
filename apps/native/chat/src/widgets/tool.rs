@@ -7,12 +7,15 @@ use autopilot_shared::chat::tool::{
     clip, excerpt_text, output_summary, Clipped, ToolEdit, CHANGE_CONTEXT, COMMAND, DIFF_ROWS,
     EXCERPT_CAPTION, FULL, PREVIEW,
 };
+use autopilot_shared::bug_report::{self, FailingCall};
 use autopilot_shared::chat::{ChatEntry, ToolBody, ToolCall};
 use autopilot_shared::present::{count_noun, parse_patch};
 use autopilot_ui::disclosure::nested;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{code_block, code_frame, diff_row, Disclosure};
-use gpui::{div, prelude::*, px, AnyElement, App, Div, ElementId, SharedString, Window};
+use gpui::{
+    div, prelude::*, px, AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window,
+};
 
 pub struct ToolCallRow;
 
@@ -129,6 +132,29 @@ fn edit_body(call: &ToolCall, edit: ToolEdit, entry: &ChatEntry, ctx: &WidgetCx)
     body
 }
 
+/// "Report" beside a failed call: opens the bug reporter with the call as the
+/// failing call. Clicking it does not open the row.
+fn report_link(key: &str, call: FailingCall, ctx: &WidgetCx) -> AnyElement {
+    let base = theme().base;
+    let links = ctx.links.clone();
+    div()
+        .id(element_id(key, "report"))
+        .flex_none()
+        .px(px(4.))
+        .rounded(px(3.))
+        .cursor_pointer()
+        .text_size(text::small())
+        .text_color(color(base.faint))
+        .hover(|el| el.text_color(color(base.text)).bg(color(base.panel_2)))
+        .tooltip(autopilot_ui::tooltip(bug_report::REPORT_CALL_HINT))
+        .on_click(move |_: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            links.report(call.clone(), cx);
+        })
+        .child(bug_report::REPORT_CALL)
+        .into_any_element()
+}
+
 impl ChatWidget for ToolCallRow {
     fn kind(&self) -> &'static str {
         "tool.call"
@@ -144,6 +170,13 @@ impl ChatWidget for ToolCallRow {
         let running = clock.is_some();
         let facts = call.meta(running);
         let body = call.body(running);
+        let report = ctx
+            .actions
+            .chat
+            .as_ref()
+            .filter(|_| facts.failed && ctx.links.can_report())
+            .and_then(|chat| bug_report::failing_call(chat, &call))
+            .map(|failing| report_link(&entry.key, failing, ctx));
         let summary = div()
             .min_w_0()
             .flex()
@@ -172,7 +205,8 @@ impl ChatWidget for ToolCallRow {
                         .when(facts.failed, |el| el.text_color(color(base.red))),
                 )
             })
-            .children(clock.map(meta));
+            .children(clock.map(meta))
+            .children(report);
         let row = Disclosure::new(element_id(&entry.key, "call"), summary);
         if body == ToolBody::None {
             return div().flex_1().min_w_0().child(row).into_any_element();
