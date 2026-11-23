@@ -9,9 +9,16 @@
 > (`packages/contracts/src/investigate.ts` and its Rust port decide each call;
 > `apps/api/src/domain/investigate.ts` keeps targets, rules and watches; the
 > worker runs `investigate.exec` outside any checkout), the approval beside
-> the command, the watching bar and Settings › Access. Not yet: per-login
-> first-use approval and inventory for the user's local logins (§6), and
-> live systems (step 4). Tickets: #589 (step 1), #590 (2), #591 (3), #592 (4), #593 (5), #594 (6). Extends #555 ("Agents
+> the command, the watching bar and Settings › Access. Step 4 is
+> implemented: a live-system target reads through a ready #398 grant (the
+> worker opens its credential into the command's environment; read-only
+> queries run without asking in a read-only Postgres session, and every write
+> is an `access_write` approval bound to that exact command, which no rule,
+> hook or mode covers); the Autopilot control plane is a target answering
+> runtimes, recorded checkouts and failed tool calls; and the first use of
+> each of the user's logins (`gcloud`, `aws`, `psql`, …) on a computer asks,
+> is listed and revocable in Settings › Access, and every write through it
+> asks (§6 amendment). Tickets: #589 (step 1), #590 (2), #591 (3), #592 (4), #593 (5), #594 (6). Extends #555 ("Agents
 > should request access to things they don't have yet") and builds on the
 > shipped access grants from #398 (`packages/contracts/src/access-grants.ts`).
 >

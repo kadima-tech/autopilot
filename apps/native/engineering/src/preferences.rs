@@ -33,11 +33,13 @@ impl Render for PreferencesWindow {
 }
 
 /// Bring the open Preferences window forward, or open one on `screen`.
-/// `capture` is the development harness's screenshot of the new window.
+/// `capture` is the development harness's screenshot of the new window,
+/// taken at `size` when the harness asks for one.
 pub fn open(
     existing: Option<WindowHandle<PreferencesWindow>>,
     screen: AnyView,
     capture: Option<CaptureFlags>,
+    size_override: Option<(f32, f32)>,
     cx: &mut App,
 ) -> Option<WindowHandle<PreferencesWindow>> {
     if let Some(handle) = existing {
@@ -45,7 +47,8 @@ pub fn open(
             return Some(handle);
         }
     }
-    let bounds = Bounds::centered(None, size(px(980.), px(720.)), cx);
+    let (width, height) = size_override.unwrap_or((980., 720.));
+    let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {

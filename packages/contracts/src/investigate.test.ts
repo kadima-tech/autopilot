@@ -3,8 +3,11 @@ import { test } from "node:test";
 import {
   checkInvestigation,
   investigationHookDecision,
+  investigationLogins,
   investigationRuleLine,
+  liveCommandEffect,
   projectInvestigationMode,
+  sqlIsRead,
   redactSecrets,
   type InvestigationCheckInput,
 } from "./investigate";
@@ -71,4 +74,77 @@ test("output is redacted", () => {
 test("a rule names its level and reach", () => {
   assert.equal(investigationRuleLine({ level: "user", runtimeId: "rt_1" }), "User rule · This computer");
   assert.equal(investigationRuleLine({ level: "project", runtimeId: null }), "Project rule · All my computers in this project");
+});
+
+/* Live systems */
+
+const live = (subject: string, more: Partial<InvestigationCheckInput> = {}) =>
+  checkInvestigation({ op: "run", subject, rules: [], mode: "ask", scope: [], cwd: null, liveSystem: true, ...more });
+
+test("a read-only query through a grant runs without asking", () => {
+  for (const command of [
+    `psql "$DATABASE_URL" -c "select id, status from runs order by created_at desc limit 5"`,
+    `psql "$DATABASE_URL" -c '\\dt+'`,
+    `mysql -e "SHOW TABLES"`,
+    `curl -sS -H "Authorization: Bearer $AUTOPILOT_ACCESS_CREDENTIAL" https://api.example.com/v1/jobs`,
+    `pg_dump --schema-only "$DATABASE_URL"`,
+  ]) {
+    const check = live(command);
+    assert.equal(check.decision, "allow", command);
+    assert.equal(check.write, false, command);
+  }
+  assert.equal(checkInvestigation({ op: "read", subject: "https://api.example.com/health", rules: [], mode: "ask", scope: [], liveSystem: true }).decision, "allow");
+});
+
+test("a write through a grant always asks, whatever the rules, hook or mode", () => {
+  const allowAll = [{ behavior: "allow" as const, pattern: "Run" }];
+  for (const command of [
+    `psql "$DATABASE_URL" -c "update runs set status = 'failed'"`,
+    `psql "$DATABASE_URL" -c "select 1; delete from runs"`,
+    `psql "$DATABASE_URL" -c "with x as (delete from runs returning id) select * from x"`,
+    `psql "$DATABASE_URL" -c "explain analyze select * from runs"`,
+    `psql "$DATABASE_URL" -c "select nextval('seq')"`,
+    `psql "$DATABASE_URL" -c "select * into backup from runs"`,
+    `psql "$DATABASE_URL" -f migrate.sql`,
+    `psql "$DATABASE_URL"`,
+    `curl -X POST https://api.example.com/v1/jobs`,
+    `curl -d '{"a":1}' https://api.example.com/v1/jobs`,
+    `prisma migrate deploy`,
+    `psql "$DATABASE_URL" -c "$(cat q.sql)"`,
+  ]) {
+    for (const more of [{}, { rules: allowAll }, { hook: "allow" as const }, { mode: "bypass" as const }]) {
+      const check = live(command, more);
+      assert.equal(check.decision, "ask", `${command} ${JSON.stringify(more)}`);
+      assert.equal(check.write, true, command);
+      assert.equal(check.prefix, null, command);
+    }
+  }
+  // A deny rule still wins.
+  assert.equal(live(`psql -c "drop table runs"`, { rules: [{ behavior: "deny", pattern: "Run(psql:*)" }] }).decision, "deny");
+});
+
+test("a command run under one of the user's logins is a live read or write anywhere", () => {
+  const app = (subject: string) => run(subject);
+  assert.equal(app("gcloud logging read 'severity>=ERROR' --limit 50").decision, "allow");
+  assert.equal(app("kubectl get pods -n prod").decision, "allow");
+  assert.equal(app("aws sts get-caller-identity").decision, "allow");
+  assert.equal(app("bq query --use_legacy_sql=false 'SELECT count(*) FROM ds.t'").decision, "allow");
+  assert.equal(app("gh api repos/o/r/actions/runs").decision, "allow");
+  for (const command of ["gcloud run jobs execute migrate", "kubectl delete pod x", "aws s3 rm s3://b/k", "gh api -X POST repos/o/r/issues", "gcloud sql instances patch db --tier x"]) {
+    const check = run(command, { mode: "bypass", rules: [{ behavior: "allow", pattern: "Run" }] });
+    assert.equal(check.decision, "ask", command);
+    assert.equal(check.write, true, command);
+  }
+  assert.deepEqual(investigationLogins("gcloud config list && bq ls | grep x; kubectl get ns; gsutil ls"), ["gcloud", "kubectl"]);
+});
+
+test("SQL only reads when every statement does", () => {
+  assert.equal(sqlIsRead("SELECT 'delete' AS word -- drop table\n"), true);
+  assert.equal(sqlIsRead("select 1; select 2;"), true);
+  assert.equal(sqlIsRead("select * from t for update"), false);
+  assert.equal(sqlIsRead("set role admin"), false);
+  assert.equal(sqlIsRead("do $$ begin delete from t; end $$"), false);
+  assert.equal(sqlIsRead("select 'unterminated"), false);
+  assert.equal(sqlIsRead(""), false);
+  assert.equal(liveCommandEffect(["ls"]), null);
 });

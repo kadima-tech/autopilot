@@ -15,7 +15,7 @@
 //! autopilot playbook set …      playbook.record: record how to run, test or screenshot the project
 //! autopilot repo switch …       repo.switch: move the ticket to another repository of the project
 //! autopilot planning <tool> …   planning.<tool>: PM and breakout project tools
-//! autopilot investigate …       investigate: look at a computer or an app on it, under the user's permission rules
+//! autopilot investigate …       investigate: look at a computer, an app on it or a live system, under the user's permission rules
 //! autopilot tool <key> …        a tool a plugin provides (files it returns are written to .autopilot/tool-files)
 //! autopilot approval hook       Claude Code's PreToolUse hook
 //! ```
@@ -222,6 +222,9 @@ const USAGE: &str = "usage:
   autopilot planning context|focus|action|plan|refine|note|config|memory [--input JSON | --input-file FILE]
   autopilot investigate targets
   autopilot investigate request --target \"<name>\" [--computer <id|name>] --scope \"<what and why>\" [--kind app|computer] [--log PATH]... [--data-dir PATH] [--process NAME] [--port N] [--cwd PATH]
+  autopilot investigate request --kind system --target \"<name>\" --grant <grant id|environment> [--env VAR] --scope \"<what and why>\"
+  autopilot investigate request --kind control-plane --scope \"<why>\"   (then read runtimes|checkouts|tool-errors)
+  autopilot investigate request --kind login --login <gcloud|aws|…> [--computer <c>] --scope \"<why>\"
   autopilot investigate read --target <name> [--computer <c>] [--lines N] <path|url>
   autopilot investigate run --target <name> [--computer <c>] -- <command>
   autopilot investigate watch --target <name> [--computer <c>] [--label \"...\"] [--for SECONDS] (--log PATH | -- <command>)

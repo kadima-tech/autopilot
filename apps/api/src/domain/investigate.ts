@@ -14,12 +14,31 @@
  *
  * Approvals are rows in `approvals` (`investigate_target`,
  * `investigate_command`), shown in the run's conversation beside the command.
- * No auto-approve setting decides them. A write to a live system is not an
- * investigation command; it stays an `access_write` approval.
+ * No auto-approve setting decides them.
+ *
+ * Live systems (§3.1, step 4):
+ *  - a live-system target is a database, API or deployment reached through
+ *    a ready #398 grant. The grant's identity approval is the read approval,
+ *    so the target needs no second one; each command carries the grant's
+ *    ciphertext to the worker, which opens it into the target's variable.
+ *    A write through it is an `access_write` approval bound to that exact
+ *    command, used once; no rule, hook or mode covers it;
+ *  - the Autopilot control plane is a built-in target, approved once, that
+ *    answers its own reads (runtimes, recorded checkouts, failed tool calls)
+ *    for the project, in-process;
+ *  - a command run under one of the user's logins on a computer (`gcloud`,
+ *    `aws`, `psql`, …) needs that login approved for the computer the first
+ *    time (a `login` target, with a reach); later reads through it don't
+ *    ask, and every write through it asks.
  */
 
 import {
+  CONTROL_PLANE_TARGET_NAME,
+  CONTROL_PLANE_VIEWS,
+  CONTROL_PLANE_VIEW_LABELS,
   INVESTIGATION_BEHAVIORS,
+  INVESTIGATION_CREDENTIAL_ENV,
+  INVESTIGATION_LOGINS,
   INVESTIGATION_MODE_KEY,
   INVESTIGATION_MODE_LABELS,
   INVESTIGATION_MODES,
@@ -29,9 +48,16 @@ import {
   checkInvestigation,
   investigationDeclinedMessage,
   investigationHookDecision,
+  investigationLoginQuestion,
+  investigationLoginTargetName,
+  investigationLogins,
   investigationReach,
   investigationRuleLabel,
+  investigationTargetKind,
   investigationTargetPaths,
+  isControlPlaneView,
+  isCredentialCiphertext,
+  isInvestigationEnvVar,
   parseInvestigationRule,
   projectInvestigationHook,
   projectInvestigationMode,
@@ -47,7 +73,12 @@ import {
   type InvestigationTargetKind,
   type InvestigationTargetState,
   type InvestigationTargetView,
+  type CredentialCiphertext,
 } from "@autopilot/contracts";
+import { authorizeWrite, grantRemainingStep, pickGrant, requestWriteApproval } from "./access-grants";
+import { loadGrantRow, mapGrant } from "./access-grant-store";
+import { runtimeVaultAccess } from "./harness-credentials";
+import { offeredCapabilities } from "./runtime-capabilities";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { newId } from "./ids";
@@ -71,6 +102,7 @@ export interface InvestigateRun {
 /** What this module needs from the worker hub. */
 export interface InvestigateHub {
   investigateUnavailable(runtimeId: string): string | null;
+  investigateLiveUnavailable(runtimeId: string): string | null;
   onlineRuntimeIds(): Set<string>;
   investigateExec(input: {
     runtimeId: string;
@@ -79,6 +111,7 @@ export interface InvestigateHub {
     timeoutMs: number;
     stream?: boolean;
     env?: Record<string, string>;
+    credentials?: Array<{ envVar: string; ciphertext: CredentialCiphertext }>;
     requestId?: string;
     onProgress?: (line: string) => void;
   }): Promise<{ ok: boolean; detail: string; output?: string; exitCode?: number }>;
@@ -96,6 +129,13 @@ const WATCH_LINES = 5_000;
 const READ_DEFAULT_LINES = 400;
 
 const text = (value: unknown, max: number): string => (typeof value === "string" ? value.trim().slice(0, max) : "");
+
+/** The `runtime_id` the control-plane target keeps: it runs on no computer. */
+export const CONTROL_PLANE_RUNTIME = "control-plane";
+/** Makes a Postgres session read-only, so a read that slipped past the check still cannot write. */
+export const READ_ONLY_POSTGRES = { PGOPTIONS: "-c default_transaction_read_only=on" };
+/** How many failed tool calls the control plane answers. */
+const TOOL_ERRORS_LIMIT = 50;
 
 /** A stable key for a target name, so a re-request finds the same target. */
 export function investigationNameKey(name: string): string {
@@ -146,7 +186,9 @@ When the problem shows up on the user's computer or in their running app, look t
     autopilot investigate watch --target "<target>" --log <path> --label "<what you watch>"
     autopilot investigate output <watchId>   ·   autopilot investigate stop <watchId>
 
-Find out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output. Never use investigate to write to a live system (a database, an API, a deployment).`;
+Find out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.
+
+Live systems. A database, an API or a deployment is a target through an approved environment grant (\`propose_environment_access\`): \`autopilot investigate request --kind system --target "<name>" --grant <grant id or environment> [--env DATABASE_URL] --scope "<what and why>"\`. The grant's credential is put in that variable (default \`${INVESTIGATION_CREDENTIAL_ENV}\`) for each command, e.g. \`autopilot investigate run --target "<name>" -- psql "$DATABASE_URL" -c "select …"\`. Read-only queries (\`select\`, \`show\`, \`explain\`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (${INVESTIGATION_LOGINS.join(", ")}) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: \`autopilot investigate request --kind control-plane --scope "<why>"\`, then \`autopilot investigate read --target "${CONTROL_PLANE_TARGET_NAME}" <${CONTROL_PLANE_VIEWS.join("|")}>\` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.`;
 }
 
 interface TargetDetails {
@@ -155,6 +197,12 @@ interface TargetDetails {
   process: string | null;
   port: number | null;
   cwd: string | null;
+  /** A live system: its grant, that grant's environment and the variable its credential is put in. */
+  grantId: string | null;
+  environment: string | null;
+  envVar: string | null;
+  /** A login target: which login. */
+  login: string | null;
 }
 
 function parseObject(value: unknown): Record<string, any> {
@@ -181,6 +229,10 @@ function parseDetails(value: unknown): TargetDetails {
     process: textOrNull(raw.process),
     port: Number.isInteger(port) && port > 0 && port < 65536 ? port : null,
     cwd: textOrNull(raw.cwd),
+    grantId: textOrNull(raw.grantId),
+    environment: textOrNull(raw.environment),
+    envVar: textOrNull(raw.envVar),
+    login: textOrNull(raw.login),
   };
 }
 
@@ -222,6 +274,16 @@ interface ResolvedTarget {
   projectName: string;
 }
 
+/** What a run, watch or command on the control plane is told: it answers reads only. */
+function controlPlaneReadsOnly(): string {
+  return `The control plane answers reads: \`autopilot investigate read --target "${CONTROL_PLANE_TARGET_NAME}" <${CONTROL_PLANE_VIEWS.join("|")}>\`.`;
+}
+
+/** A line of a control-plane view: the facts that are known, joined. */
+function line(...parts: Array<string | null | undefined | false>): string {
+  return parts.filter((part): part is string => typeof part === "string" && part.trim() !== "").join(" · ");
+}
+
 export class Investigations {
   private watches = new Map<string, Watch>();
   /** Runs already told that their project runs in bypass mode. */
@@ -248,20 +310,25 @@ export class Investigations {
     const projects = await this.names("projects", [...new Set(rows.map((row) => String(row.project_id)))]);
     return rows.map((row) => {
       const details = parseDetails(row.details);
+      const kind = investigationTargetKind(row.kind);
       return {
         id: String(row.id),
         projectId: String(row.project_id),
         projectName: projects.get(String(row.project_id)) ?? String(row.project_id),
         name: String(row.name),
-        kind: (row.kind === "computer" ? "computer" : "app") as InvestigationTargetKind,
+        kind,
         runtimeId: String(row.runtime_id),
-        computer: computers.get(String(row.runtime_id)) ?? String(row.runtime_id),
+        computer: kind === "control_plane" ? "Control plane" : (computers.get(String(row.runtime_id)) ?? String(row.runtime_id)),
         scope: String(row.scope ?? ""),
         logs: details.logs,
         dataDir: details.dataDir,
         process: details.process,
         port: details.port,
         cwd: targetCwd(details),
+        grantId: details.grantId,
+        environment: details.environment,
+        envVar: details.envVar,
+        login: details.login,
         reach: investigationReach(row.reach),
         state: String(row.state) as InvestigationTargetState,
         approvedBy: row.approved_by ?? null,
@@ -384,13 +451,23 @@ export class Investigations {
 
   /** `investigate request`: propose a target; the user approves it once, with a reach. */
   async request(run: InvestigateRun, body: Record<string, unknown>): Promise<InvestigateResult> {
+    const kindWanted = text(body.kind, 40).replace(/-/g, "_");
+    if (kindWanted === "control_plane") return this.requestControlPlane(run, body);
+    if (kindWanted === "system") return this.requestSystem(run, body);
+    if (kindWanted === "login") {
+      const login = text(body.login ?? body.target, 40).toLowerCase().replace(/ login$/, "");
+      if (!INVESTIGATION_LOGINS.includes(login)) return { ok: false, error: `Name the login with --login: ${INVESTIGATION_LOGINS.join(", ")}.` };
+      const computer = await this.resolveComputer(text(body.computer, 200) || (run.runtimeId ?? ""), run);
+      if ("error" in computer) return { ok: false, error: computer.error };
+      return this.requestLogin(run, login, computer, text(body.scope, 2000));
+    }
     const name = text(body.name ?? body.target, 200);
     if (!name) return { ok: false, error: 'A target needs a name, such as "MyApp (dev build)".' };
     const scope = text(body.scope, 2000);
     if (!scope) return { ok: false, error: "Say what you want to investigate and why (--scope)." };
     const computer = await this.resolveComputer(text(body.computer, 200), run);
     if ("error" in computer) return { ok: false, error: computer.error };
-    const kind: InvestigationTargetKind = body.kind === "computer" ? "computer" : "app";
+    const kind: InvestigationTargetKind = kindWanted === "computer" ? "computer" : "app";
     const logs = (Array.isArray(body.logs) ? body.logs : typeof body.logs === "string" ? [body.logs] : [])
       .map((item) => text(item, 1000))
       .filter(Boolean)
@@ -448,6 +525,163 @@ export class Investigations {
     return { ok: true, state: "pending", targetId, approvalId, message: "Waiting for the user to approve this target in Autopilot." };
   }
 
+  /** An approved or waiting target of this project by name key, and the newest of them. */
+  private async liveTargets(projectId: string, key: string): Promise<Row[]> {
+    return this.db.rows<Row>(
+      `select * from investigation_targets where project_id = $1 and name_key = $2 and state <> 'revoked' order by created_at desc`,
+      [projectId, key],
+    );
+  }
+
+  /**
+   * `investigate request --kind system`: a database, an API or a deployment,
+   * reached through a ready #398 grant. The grant's identity approval is the
+   * read approval, so the target is approved at once (reach: every computer
+   * of the project); without a ready grant the agent is told the exact step.
+   */
+  private async requestSystem(run: InvestigateRun, body: Record<string, unknown>): Promise<InvestigateResult> {
+    const name = text(body.name ?? body.target, 200);
+    if (!name) return { ok: false, error: 'A live-system target needs a name, such as "Production database".' };
+    const scope = text(body.scope, 2000);
+    if (!scope) return { ok: false, error: "Say what you want to investigate and why (--scope)." };
+    // --grant is a grant id or its environment's name.
+    const ctx = { db: this.db, store: this.store };
+    const named = text(body.grantId ?? body.grant, 200);
+    const row =
+      (named ? await pickGrant(ctx, run, { grantId: named }) : null) ??
+      (await pickGrant(ctx, run, { environment: body.environment ?? body.grant }));
+    if (!row) {
+      return {
+        ok: false,
+        error: "No environment grant of this project matches --grant. Propose an agent identity for it first (propose_environment_access); the user's own login is never used for a grant.",
+        needsYou: "Propose an agent identity for this environment",
+      };
+    }
+    const grant = mapGrant(row);
+    if (grant.state !== "ready") {
+      const remaining = grantRemainingStep(grant);
+      return { ok: false, error: `${grant.stateLabel}. Remaining: ${remaining}`, needsYou: remaining };
+    }
+    const envVar = text(body.envVar ?? body.env, 64) || INVESTIGATION_CREDENTIAL_ENV;
+    if (!isInvestigationEnvVar(envVar)) return { ok: false, error: `--env names the variable the credential is put in, in capitals, such as DATABASE_URL (not ${envVar}).` };
+    const computer = await this.resolveComputer(text(body.computer, 200) || (run.runtimeId ?? ""), run);
+    if ("error" in computer) return { ok: false, error: computer.error };
+    const key = investigationNameKey(name);
+    const details = { ...parseDetails({}), grantId: grant.id, environment: grant.environment, envVar };
+    const existing = (await this.liveTargets(run.projectId, key)).find((candidate) => candidate.state === "approved" && candidate.kind === "system");
+    if (existing) {
+      await this.db.rows(`update investigation_targets set details = $2::jsonb, scope = $3 where id = $1`, [String(existing.id), JSON.stringify(details), scope]);
+      return { ok: true, state: "approved", targetId: String(existing.id), message: `${name} is approved through ${grant.environment}; read and run against it.` };
+    }
+    const targetId = newId("itg");
+    await this.db.rows(
+      `insert into investigation_targets (id, project_id, name, name_key, kind, runtime_id, scope, details, reach, state, requested_by_run, approved_by, approved_at)
+       values ($1,$2,$3,$4,'system',$5,$6,$7::jsonb,'project','approved',$8,$9,now())`,
+      [targetId, run.projectId, name, key, computer.id, scope, JSON.stringify(details), run.runId, grant.approvedBy ?? "grant"],
+    );
+    await this.audit("investigation.target.approve", "investigation_target", targetId, name, grant.approvedBy ?? "grant", { reach: "project", grantId: grant.id });
+    await this.store.append(
+      run.workstreamId,
+      [{ type: "run.progress", payload: { runId: run.runId, message: `Live system ${name} · through ${grant.environment} (${grant.identity}) · reads retained with the grant, every write asks.` } }],
+      "system",
+    );
+    return {
+      ok: true,
+      state: "approved",
+      targetId,
+      message: `${name} is approved through the grant for ${grant.environment}. Each command gets its credential in $${envVar}; read-only queries run without asking, writes ask the user each time.`,
+    };
+  }
+
+  /** `investigate request --kind control-plane`: the Autopilot control plane, approved once. */
+  private async requestControlPlane(run: InvestigateRun, body: Record<string, unknown>): Promise<InvestigateResult> {
+    const scope = text(body.scope, 2000);
+    if (!scope) return { ok: false, error: "Say what you want to look at in the control plane and why (--scope)." };
+    const name = CONTROL_PLANE_TARGET_NAME;
+    const key = investigationNameKey(name);
+    const existing = await this.liveTargets(run.projectId, key);
+    const approved = existing.find((row) => row.state === "approved");
+    if (approved) return { ok: true, state: "approved", targetId: String(approved.id), message: `${name} is approved; read ${CONTROL_PLANE_VIEWS.join(", ")}.` };
+    const waiting = existing.find((row) => row.state === "awaiting_approval" && row.approval_id);
+    if (waiting) return { ok: true, state: "pending", targetId: String(waiting.id), approvalId: String(waiting.approval_id), message: "Waiting for the user to approve this target." };
+    const targetId = newId("itg");
+    const approvalId = newId("apv");
+    const { name: project } = await this.project(run.projectId);
+    await this.db.rows(
+      `insert into investigation_targets (id, project_id, name, name_key, kind, runtime_id, scope, details, reach, approval_id, requested_by_run)
+       values ($1,$2,$3,$4,'control_plane',$5,$6,'{}'::jsonb,'project',$7,$8)`,
+      [targetId, run.projectId, name, key, CONTROL_PLANE_RUNTIME, scope, approvalId, run.runId],
+    );
+    const facts = [
+      `${name} · ${project}`,
+      scope,
+      ...CONTROL_PLANE_VIEWS.map((view) => `Reads: ${CONTROL_PLANE_VIEW_LABELS[view]}`),
+      "Approving keeps these reads for later runs in this project. The control plane changes nothing through them.",
+    ];
+    await this.insertApproval(run, approvalId, "investigate_target", "Approve investigation target", facts.join("\n"), {
+      targetId,
+      target: name,
+      kind: "control_plane",
+      computer: "Control plane",
+      project,
+      scope,
+      reaches: [],
+      reach: "project",
+      approveLabel: "Approve",
+      declineLabel: "Decline",
+      alwaysAsk: true,
+    });
+    return { ok: true, state: "pending", targetId, approvalId, message: "Waiting for the user to approve the control plane as a target in Autopilot." };
+  }
+
+  /**
+   * The first use of one of the user's logins on a computer asks: a `login`
+   * target, approved with a reach. Later reads through it don't ask.
+   */
+  private async requestLogin(run: InvestigateRun, login: string, computer: { id: string; name: string }, why: string): Promise<InvestigateResult> {
+    const name = investigationLoginTargetName(login);
+    const key = investigationNameKey(name);
+    const existing = await this.liveTargets(run.projectId, key);
+    const covering = existing.find((row) => row.state === "approved" && (row.reach === "project" || row.runtime_id === computer.id));
+    if (covering) return { ok: true, state: "approved", targetId: String(covering.id), message: `Your ${login} login on ${computer.name} is approved.` };
+    const waiting = existing.find((row) => row.state === "awaiting_approval" && row.runtime_id === computer.id && row.approval_id);
+    if (waiting) {
+      return { ok: true, state: "pending", targetId: String(waiting.id), approvalId: String(waiting.approval_id), message: `Waiting for the user to approve using their ${login} login on ${computer.name}.` };
+    }
+    const targetId = newId("itg");
+    const approvalId = newId("apv");
+    const { name: project } = await this.project(run.projectId);
+    const scope = why || `Commands that use ${login}`;
+    await this.db.rows(
+      `insert into investigation_targets (id, project_id, name, name_key, kind, runtime_id, scope, details, approval_id, requested_by_run)
+       values ($1,$2,$3,$4,'login',$5,$6,$7::jsonb,$8,$9)`,
+      [targetId, run.projectId, name, key, computer.id, scope, JSON.stringify({ login }), approvalId, run.runId],
+    );
+    const question = investigationLoginQuestion(login, computer.name);
+    const facts = [
+      `${name} · ${computer.name} · ${project}`,
+      scope,
+      `${question}. Commands run through the worker on ${computer.name} under that login; it is never copied or stored.`,
+      "Approving lets later reads through it run without asking. Every write through it still asks.",
+    ];
+    await this.insertApproval(run, approvalId, "investigate_target", question, facts.join("\n"), {
+      targetId,
+      target: name,
+      kind: "login",
+      login,
+      computerId: computer.id,
+      computer: computer.name,
+      project,
+      scope,
+      reaches: INVESTIGATION_REACHES,
+      reach: "computer",
+      approveLabel: "Allow this login",
+      declineLabel: "Decline",
+      alwaysAsk: true,
+    });
+    return { ok: true, state: "pending", targetId, approvalId, message: `This is the first use of the user's ${login} login on ${computer.name}; waiting for their approval in Autopilot.` };
+  }
+
   private async insertApproval(run: InvestigateRun, approvalId: string, action: string, title: string, detail: string, scope: Record<string, unknown>): Promise<void> {
     await this.db.rows(
       `insert into approvals (id, workstream_id, task_id, run_id, action, scope, status)
@@ -464,12 +698,15 @@ export class Investigations {
   /** `investigate status`: the decision on an approval this run asked for. */
   async status(run: InvestigateRun, approvalId: string): Promise<InvestigateResult> {
     const approval = await this.db.one<Row>(
-      `select status, note, action from approvals where id = $1 and run_id = $2 and action in ('investigate_target', 'investigate_command')`,
+      `select status, note, action from approvals where id = $1 and run_id = $2 and action in ('investigate_target', 'investigate_command', 'access_write')`,
       [approvalId, run.runId],
     );
     if (!approval) return { ok: false, error: "Unknown approval" };
     if (approval.status === "pending") return { ok: true, decision: "pending", message: "Waiting for the user's decision in Autopilot." };
-    if (approval.status === "approved") return { ok: true, decision: "allow", message: approval.action === "investigate_target" ? "Target approved." : "Approved." };
+    if (approval.status === "approved") {
+      const message = approval.action === "investigate_target" ? "Target approved." : approval.action === "access_write" ? "Write approved: run the same command again with --approval to perform it once." : "Approved.";
+      return { ok: true, decision: "allow", message };
+    }
     return { ok: true, decision: "deny", ...(approval.note ? { note: String(approval.note) } : {}), message: investigationDeclinedMessage(approval.note) };
   }
 
@@ -491,7 +728,13 @@ export class Investigations {
       };
     }
     const computerWanted = text(body.computer, 200);
-    let runtimeId = String(approved[0]!.runtime_id);
+    const kind = investigationTargetKind(approved[0]!.kind);
+    if (kind === "control_plane") {
+      const { name: projectName } = await this.project(run.projectId);
+      return { row: approved[0]!, details: parseDetails(approved[0]!.details), runtimeId: CONTROL_PLANE_RUNTIME, computer: "Control plane", projectName };
+    }
+    // A live system runs where the run is, unless the agent names a computer.
+    let runtimeId = kind === "system" && run.runtimeId ? run.runtimeId : String(approved[0]!.runtime_id);
     if (computerWanted) {
       const computer = await this.resolveComputer(computerWanted, run);
       if ("error" in computer) return { error: computer.error };
@@ -525,7 +768,8 @@ export class Investigations {
       });
       hook = investigationHookDecision(typeof answer?.exitCode === "number" ? answer.exitCode : null);
     }
-    const check = checkInvestigation({ op, subject, rules, mode, scope: investigationTargetPaths(target.details), cwd: targetCwd(target.details), hook });
+    const liveSystem = investigationTargetKind(target.row.kind) === "system";
+    const check = checkInvestigation({ op, subject, rules, mode, scope: investigationTargetPaths(target.details), cwd: targetCwd(target.details), hook, liveSystem });
     return { check, mode };
   }
 
@@ -555,12 +799,14 @@ export class Investigations {
     });
     if (waiting) return { ok: true, decision: "pending", approvalId: String(waiting.id), message: "Waiting for the user's decision in Autopilot." };
     const approvalId = newId("apv");
+    const logins = investigationLogins(subject);
     const detail = [
       `${target.row.name} · ${target.computer} · ${target.projectName} · ${INVESTIGATION_MODE_LABELS[mode]}`,
       subject,
       ...check.parts.map((part) => `${part.decision === "allow" ? "Allow" : part.decision === "deny" ? "Deny" : "Ask"} ${part.text} · ${part.reason}`),
     ].join("\n");
-    await this.insertApproval(run, approvalId, "investigate_command", op === "read" ? "Approve a read" : "Approve a command", detail, {
+    const title = check.write ? `Approve one write${logins.length ? ` · your ${logins.join(", ")} login` : ""}` : op === "read" ? "Approve a read" : "Approve a command";
+    await this.insertApproval(run, approvalId, "investigate_command", title, detail, {
       targetId: String(target.row.id),
       target: String(target.row.name),
       computerId: target.runtimeId,
@@ -575,7 +821,9 @@ export class Investigations {
       prefixLabel: check.prefix ? investigationRuleLabel(check.prefix) : null,
       reaches: INVESTIGATION_REACHES,
       reach: "computer",
-      approveLabel: "Yes",
+      ...(check.write ? { write: true } : {}),
+      ...(logins.length ? { logins } : {}),
+      approveLabel: check.write ? "Yes, this one write" : "Yes",
       declineLabel: "No, tell the agent what to do instead",
       alwaysAsk: true,
     });
@@ -608,7 +856,17 @@ export class Investigations {
           payload: {
             runId: run.runId,
             name: "investigate",
-            args: { op, target: String(target.row.name), computer: target.computer, [op.endsWith("read") ? "path" : "command"]: subject, decision, mode },
+            args: {
+              op,
+              target: String(target.row.name),
+              computer: target.computer,
+              [op.endsWith("read") ? "path" : "command"]: subject,
+              decision,
+              mode,
+              // Which access it ran under: the user's logins, or a grant's environment.
+              ...(op.endsWith("read") ? {} : investigationLogins(subject).length ? { logins: investigationLogins(subject) } : {}),
+              ...(target.details.environment ? { grant: target.details.environment } : {}),
+            },
             ok: outcome.ok,
             output: capInvestigationOutput(redactSecrets(outcome.output)),
             callId: newId("call"),
@@ -620,10 +878,17 @@ export class Investigations {
       "system",
     );
     if (decision !== "deny") {
-      await this.db.rows(`update investigation_targets set last_used_at = now(), last_used_for = $2 where id = $1`, [
-        String(target.row.id),
-        `${op}: ${subject}`.slice(0, 300),
-      ]);
+      const usedFor = `${op}: ${subject}`.slice(0, 300);
+      await this.db.rows(`update investigation_targets set last_used_at = now(), last_used_for = $2 where id = $1`, [String(target.row.id), usedFor]);
+      // Each login the command ran under shows when it was last used, and for what.
+      const logins = op.endsWith("read") ? [] : investigationLogins(subject).map((login) => investigationNameKey(investigationLoginTargetName(login)));
+      if (logins.length && investigationTargetKind(target.row.kind) !== "system") {
+        await this.db.rows(
+          `update investigation_targets set last_used_at = now(), last_used_for = $4
+            where project_id = $1 and kind = 'login' and state = 'approved' and name_key = any($2) and (reach = 'project' or runtime_id = $3)`,
+          [run.projectId, logins, target.runtimeId, usedFor],
+        );
+      }
     }
   }
 
@@ -635,7 +900,7 @@ export class Investigations {
     subject: string,
     approvalId: string,
     command: boolean,
-  ): Promise<{ go: true; mode: InvestigationMode; decision: InvestigationBehavior } | { go: false; result: InvestigateResult }> {
+  ): Promise<{ go: true; mode: InvestigationMode; decision: InvestigationBehavior; write: boolean } | { go: false; result: InvestigateResult }> {
     const { check, mode } = await this.decide(run, target, op, subject, command);
     if (check.decision === "deny") {
       const why = check.parts.find((part) => part.decision === "deny");
@@ -643,27 +908,114 @@ export class Investigations {
       await this.record(run, target, op, subject, mode, "deny", { ok: false, output: message });
       return { go: false, result: { ok: true, decision: "deny", message } };
     }
+    const system = investigationTargetKind(target.row.kind) === "system";
+    // The first use of each of the user's logins on this computer asks; a grant is its own identity.
+    if (command && !system) {
+      for (const login of investigationLogins(subject)) {
+        const asked = await this.requestLogin(run, login, { id: target.runtimeId, name: target.computer }, "");
+        if (asked.ok && asked.state === "approved") continue;
+        if (!asked.ok) return { go: false, result: asked };
+        return { go: false, result: { ok: true, decision: "pending", approvalId: asked.approvalId, login, message: asked.message } };
+      }
+    }
+    if (check.decision === "ask" && check.write && system) {
+      return this.liveWriteGate(run, target, op, subject, approvalId, check, mode);
+    }
     if (check.decision === "ask") {
       if (approvalId) {
         const state = await this.consumeApproval(run, approvalId, String(target.row.id), op, subject);
-        if (state === "approved") return { go: true, mode, decision: "ask" };
+        if (state === "approved") return { go: true, mode, decision: "ask", write: check.write };
         if (state === "pending") return { go: false, result: { ok: true, decision: "pending", approvalId, message: "Waiting for the user's decision in Autopilot." } };
         if (state === "denied") return { go: false, result: await this.status(run, approvalId) };
       }
       return { go: false, result: await this.ask(run, target, op, subject, check, mode) };
     }
-    return { go: true, mode, decision: "allow" };
+    return { go: true, mode, decision: "allow", write: false };
+  }
+
+  /**
+   * A write through a live-system target's grant: an `access_write` approval
+   * bound to this target and exact command, used once. Nothing earlier
+   * covers it, and an approval for another command does not.
+   */
+  private async liveWriteGate(
+    run: InvestigateRun,
+    target: ResolvedTarget,
+    op: InvestigationOp,
+    subject: string,
+    approvalId: string,
+    check: InvestigationCheck,
+    mode: InvestigationMode,
+  ): Promise<{ go: true; mode: InvestigationMode; decision: InvestigationBehavior; write: boolean } | { go: false; result: InvestigateResult }> {
+    const targetId = String(target.row.id);
+    const bound = (scope: Record<string, any>) => scope.targetId === targetId && scope.command === subject && (scope.op ?? "run") === op;
+    if (approvalId) {
+      const approval = await this.db.one<Row>(`select status, scope from approvals where id = $1 and run_id = $2 and action = 'access_write'`, [approvalId, run.runId]);
+      if (approval && bound(parseObject(approval.scope))) {
+        if (approval.status === "pending") return { go: false, result: { ok: true, decision: "pending", approvalId, message: "Waiting for the user's decision on this write in Autopilot." } };
+        if (approval.status !== "approved") return { go: false, result: await this.status(run, approvalId) };
+        const authorized = await authorizeWrite({ db: this.db, store: this.store }, run, approvalId);
+        if (!authorized.ok) return { go: false, result: { ok: false, error: authorized.error } };
+        return { go: true, mode, decision: "ask", write: true };
+      }
+    }
+    const waiting = (await this.db.rows<Row>(`select id, scope from approvals where run_id = $1 and action = 'access_write' and status = 'pending'`, [run.runId])).find((row) =>
+      bound(parseObject(row.scope)),
+    );
+    if (waiting) return { go: false, result: { ok: true, decision: "pending", approvalId: String(waiting.id), message: "Waiting for the user's decision on this write in Autopilot." } };
+    const row = target.details.grantId ? await loadGrantRow(this.db, target.details.grantId) : null;
+    if (!row) return { go: false, result: { ok: false, error: `The grant behind ${target.row.name} no longer exists.` } };
+    const grant = mapGrant(row);
+    if (grant.state !== "ready") return { go: false, result: { ok: false, error: `${grant.stateLabel}. A write needs a ready grant.`, needsYou: grantRemainingStep(grant) } };
+    const id = await requestWriteApproval({ db: this.db, store: this.store }, run, grant, `${target.row.name} · ${target.computer}`, subject, {
+      targetId,
+      op,
+      command: subject,
+      computerId: target.runtimeId,
+      computer: target.computer,
+      investigation: true,
+      parts: check.parts,
+    });
+    return {
+      go: false,
+      result: { ok: true, decision: "pending", approvalId: id, write: true, parts: check.parts, message: "This writes to a live system, so the user approves it once in Autopilot. Run the same command with --approval <id> after they do." },
+    };
+  }
+
+  /**
+   * What a command on this target runs with: for a live system, its grant's
+   * credential (checked on every call, so a revoked grant stops the next
+   * command) and, for a read, a read-only Postgres session.
+   */
+  private async execOptions(target: ResolvedTarget, write: boolean): Promise<{ credentials?: Array<{ envVar: string; ciphertext: CredentialCiphertext }>; env?: Record<string, string> } | { error: string; needsYou?: string }> {
+    if (investigationTargetKind(target.row.kind) !== "system") return {};
+    const row = target.details.grantId ? await loadGrantRow(this.db, target.details.grantId) : null;
+    if (!row || String(row.project_id) !== String(target.row.project_id)) return { error: `The grant behind ${target.row.name} no longer exists.` };
+    const grant = mapGrant(row);
+    if (grant.state !== "ready") {
+      const remaining = grantRemainingStep(grant);
+      return { error: `${grant.environment}: ${grant.stateLabel}. Remaining: ${remaining}`, needsYou: remaining };
+    }
+    if (!isCredentialCiphertext(row.ciphertext)) return { error: "The grant's credential is not in the vault", needsYou: "Store the issued credential in the vault" };
+    const access = await runtimeVaultAccess(this.db, target.runtimeId, String(row.vault_id ?? ""));
+    if (!access.ok) return { error: access.error, needsYou: "Approve this computer for the vault" };
+    await this.db.rows(`update access_grants set last_used_at = now() where id = $1`, [grant.id]);
+    return {
+      credentials: [{ envVar: target.details.envVar ?? INVESTIGATION_CREDENTIAL_ENV, ciphertext: row.ciphertext }],
+      ...(write ? {} : { env: READ_ONLY_POSTGRES }),
+    };
   }
 
   /** `investigate run`: a command on the target's computer. */
   async run(run: InvestigateRun, body: Record<string, unknown>): Promise<InvestigateResult> {
     const target = await this.resolveTarget(run, body);
     if ("error" in target) return { ok: false, error: target.error };
+    if (investigationTargetKind(target.row.kind) === "control_plane") return { ok: false, error: controlPlaneReadsOnly() };
     const command = text(body.command, 8000);
     if (!command) return { ok: false, error: "Give the command to run after --." };
     const gate = await this.gate(run, target, "run", command, text(body.approvalId, 80), true);
     if (!gate.go) return gate.result;
-    return this.execute(run, target, "run", command, command, gate.mode, gate.decision);
+    return this.execute(run, target, "run", command, command, gate.mode, gate.decision, gate.write);
   }
 
   /** `investigate read`: a file's tail, a folder's listing or a local URL. */
@@ -671,17 +1023,29 @@ export class Investigations {
     const target = await this.resolveTarget(run, body);
     if ("error" in target) return { ok: false, error: target.error };
     const subject = text(body.path, 2000);
+    if (investigationTargetKind(target.row.kind) === "control_plane") return this.controlPlaneRead(run, target, subject);
     if (!subject) return { ok: false, error: "Give the path or URL to read." };
     const lines = Math.min(Math.max(Math.floor(Number(body.lines)) || READ_DEFAULT_LINES, 1), 5000);
     const gate = await this.gate(run, target, "read", subject, text(body.approvalId, 80), false);
     if (!gate.go) return gate.result;
-    return this.execute(run, target, "read", subject, readCommand(subject, lines), gate.mode, gate.decision);
+    return this.execute(run, target, "read", subject, readCommand(subject, lines), gate.mode, gate.decision, gate.write);
   }
 
-  private async execute(run: InvestigateRun, target: ResolvedTarget, op: string, subject: string, command: string, mode: InvestigationMode, decision: InvestigationBehavior): Promise<InvestigateResult> {
+  private async execute(
+    run: InvestigateRun,
+    target: ResolvedTarget,
+    op: string,
+    subject: string,
+    command: string,
+    mode: InvestigationMode,
+    decision: InvestigationBehavior,
+    write: boolean,
+  ): Promise<InvestigateResult> {
     const hub = this.hub();
     if (!hub) return { ok: false, error: "No worker is connected to the control plane." };
-    const answer = await hub.investigateExec({ runtimeId: target.runtimeId, command, cwd: targetCwd(target.details), timeoutMs: RUN_TIMEOUT_MS });
+    const options = await this.execOptions(target, write);
+    if ("error" in options) return { ok: false, error: options.error, ...(options.needsYou ? { needsYou: options.needsYou } : {}) };
+    const answer = await hub.investigateExec({ runtimeId: target.runtimeId, command, cwd: targetCwd(target.details), timeoutMs: RUN_TIMEOUT_MS, ...options });
     const output = capInvestigationOutput(redactSecrets(answer.output ?? ""));
     const exit = typeof answer.exitCode === "number" ? { exitCode: answer.exitCode } : {};
     await this.record(run, target, op, subject, mode, decision, { ok: answer.ok, output: output || answer.detail, ...exit });
@@ -692,6 +1056,7 @@ export class Investigations {
   async watch(run: InvestigateRun, body: Record<string, unknown>): Promise<InvestigateResult> {
     const target = await this.resolveTarget(run, body);
     if ("error" in target) return { ok: false, error: target.error };
+    if (investigationTargetKind(target.row.kind) === "control_plane") return { ok: false, error: controlPlaneReadsOnly() };
     const path = text(body.path, 2000);
     const given = text(body.command, 8000);
     if (!path && !given) return { ok: false, error: "Watch a log with --log <path>, or a command after --." };
@@ -702,7 +1067,9 @@ export class Investigations {
     if (!gate.go) return gate.result;
     const hub = this.hub();
     if (!hub) return { ok: false, error: "No worker is connected to the control plane." };
-    const unavailable = hub.investigateUnavailable(target.runtimeId);
+    const options = await this.execOptions(target, gate.write);
+    if ("error" in options) return { ok: false, error: options.error, ...(options.needsYou ? { needsYou: options.needsYou } : {}) };
+    const unavailable = options.credentials ? hub.investigateLiveUnavailable(target.runtimeId) : hub.investigateUnavailable(target.runtimeId);
     if (unavailable) return { ok: false, error: unavailable };
     const seconds = Math.min(Math.max(Math.floor(Number(body.seconds)) || WATCH_DEFAULT_SECONDS, 5), WATCH_MAX_SECONDS);
     const stream = text(body.label, 120) || (path ? `${String(target.row.name)} log` : given.slice(0, 80));
@@ -737,6 +1104,7 @@ export class Investigations {
         timeoutMs: seconds * 1000,
         stream: true,
         requestId: watch.requestId,
+        ...options,
         onProgress: (line) => {
           watch.lines.push(redactSecrets(line));
           if (watch.lines.length > WATCH_LINES) {
@@ -766,6 +1134,157 @@ export class Investigations {
       "system",
     );
     await this.record(watch.run, target, `watch ${op}`, subject, mode, decision, { ok, output: watch.lines.join("\n") || detail });
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The control plane                                                 */
+  /* ---------------------------------------------------------------- */
+
+  /**
+   * `investigate read --target "Autopilot control plane" <view>`: answered
+   * here from the control plane's own records, scoped to the run's project
+   * (computers are the user's, shared by every project). Read only.
+   */
+  private async controlPlaneRead(run: InvestigateRun, target: ResolvedTarget, subject: string): Promise<InvestigateResult> {
+    const view = subject.toLowerCase();
+    if (!isControlPlaneView(view)) return { ok: false, error: `Read one of ${CONTROL_PLANE_VIEWS.join(", ")} from the control plane.` };
+    const answer =
+      view === "runtimes" ? await this.controlPlaneRuntimes() : view === "checkouts" ? await this.controlPlaneCheckouts(run.projectId) : await this.controlPlaneToolErrors(run.projectId);
+    const output = capInvestigationOutput(redactSecrets(answer.lines.join("\n")));
+    await this.record(run, target, "read", view, projectInvestigationMode((await this.project(run.projectId)).configuration), "allow", { ok: true, output });
+    return { ok: true, decision: "allow", view, output, [view === "tool-errors" ? "toolErrors" : view]: answer.items };
+  }
+
+  /** Every approved computer: online or not, what it can run and the worker it runs. */
+  async controlPlaneRuntimes(): Promise<{ items: Array<Record<string, unknown>>; lines: string[] }> {
+    const online = this.hub()?.onlineRuntimeIds() ?? new Set<string>();
+    const rows = await this.db.rows<Row>(
+      `select id, name, host, os, arch, status, last_seen, capabilities, approval_state, machine_id, max_concurrent from runtimes where removed_at is null order by name asc`,
+    );
+    const items = rows.map((row) => {
+      const caps = offeredCapabilities(row.capabilities);
+      const harnesses = (Array.isArray(caps.harnesses) ? caps.harnesses : []).map((harness: Record<string, any>) => ({
+        id: String(harness?.id ?? ""),
+        installed: harness?.installed === true,
+        status: harness?.status ?? null,
+        version: harness?.version ?? null,
+      }));
+      return {
+        runtimeId: String(row.id),
+        name: String(row.name ?? row.id),
+        host: row.host ?? null,
+        os: row.os ?? null,
+        arch: row.arch ?? null,
+        machineId: row.machine_id ?? null,
+        approval: String(row.approval_state ?? ""),
+        online: online.has(String(row.id)),
+        lastSeen: toIso(row.last_seen),
+        worker: {
+          commit: typeof caps.commit === "string" ? caps.commit : null,
+          protocol: typeof caps.protocol === "number" ? caps.protocol : 1,
+          updateNote: typeof caps.updateNote === "string" ? caps.updateNote : null,
+        },
+        capabilities: {
+          adapters: Array.isArray(caps.adapters) ? caps.adapters : [],
+          harnesses,
+          workspaces: Array.isArray(caps.workspaces) ? caps.workspaces : ["shared"],
+          investigate: caps.investigate === true,
+          investigateLive: caps.investigateLive === true,
+          checkoutOnDemand: caps.checkoutOnDemand === true,
+          maxConcurrent: row.max_concurrent ?? caps.maxConcurrent ?? null,
+        },
+      };
+    });
+    const lines = items.length
+      ? items.map((item) =>
+          line(
+            `${item.name} (${item.runtimeId})`,
+            item.online ? "online" : `offline${item.lastSeen ? `, last seen ${item.lastSeen}` : ""}`,
+            item.approval !== "approved" && `approval ${item.approval}`,
+            [item.os, item.arch].filter(Boolean).join("/"),
+            `worker ${item.worker.commit ? item.worker.commit.slice(0, 12) : "commit unknown"}, protocol ${item.worker.protocol}`,
+            item.worker.updateNote && `update: ${item.worker.updateNote}`,
+            item.capabilities.harnesses.length
+              ? `harnesses ${item.capabilities.harnesses.map((harness) => `${harness.id}${harness.installed ? (harness.version ? ` ${harness.version}` : "") : " (not installed)"}`).join(", ")}`
+              : "no harnesses reported",
+            `workspaces ${(item.capabilities.workspaces as string[]).join(", ")}`,
+            item.capabilities.investigate ? (item.capabilities.investigateLive ? "investigates, incl. live systems" : "investigates") : "cannot investigate",
+          ),
+        )
+      : ["No computers are registered."];
+    return { items, lines };
+  }
+
+  /** Where each of the project's repositories is checked out, and which have no recorded checkout. */
+  async controlPlaneCheckouts(projectId: string): Promise<{ items: Array<Record<string, unknown>>; lines: string[] }> {
+    const repos = await this.db.rows<Row>(`select id, name, remote_url, source_path, default_branch from repos where project_id = $1 order by sort_order asc, name asc`, [projectId]);
+    const sources = repos.length
+      ? await this.db.rows<Row>(
+          `select s.repo_id, s.machine_id, s.path, s.updated_at, r.id as runtime_id, r.name as runtime_name
+             from repo_local_sources s left join runtimes r on r.machine_id = s.machine_id and r.removed_at is null
+            where s.repo_id = any($1) order by s.updated_at desc`,
+          [repos.map((repo) => String(repo.id))],
+        )
+      : [];
+    const items = repos.map((repo) => ({
+      repoId: String(repo.id),
+      name: String(repo.name),
+      remote: repo.remote_url ?? null,
+      defaultBranch: String(repo.default_branch ?? "main"),
+      sourcePath: repo.source_path ?? null,
+      checkouts: sources
+        .filter((source) => String(source.repo_id) === String(repo.id))
+        .map((source) => ({
+          machineId: String(source.machine_id),
+          runtimeId: source.runtime_id ? String(source.runtime_id) : null,
+          computer: source.runtime_name ? String(source.runtime_name) : null,
+          path: String(source.path),
+          updatedAt: toIso(source.updated_at),
+        })),
+    }));
+    const lines = items.length
+      ? items.flatMap((repo) => [
+          line(`${repo.name} (${repo.repoId})`, repo.remote, repo.sourcePath && `source ${repo.sourcePath}`),
+          ...(repo.checkouts.length
+            ? repo.checkouts.map((checkout) => `  ${line(checkout.computer ?? `machine ${checkout.machineId}`, checkout.path, checkout.updatedAt && `recorded ${checkout.updatedAt}`)}`)
+            : ["  No checkout is recorded on any computer."]),
+        ])
+      : ["This project has no repositories."];
+    return { items, lines };
+  }
+
+  /** The project's most recent failed tool calls, from every surface: runs, the PM, design and canvas chats. */
+  async controlPlaneToolErrors(projectId: string): Promise<{ items: Array<Record<string, unknown>>; lines: string[] }> {
+    const rows = await this.db.rows<Row>(
+      `select e.seq, e.created_at, e.workstream_id, e.run_id, e.chat_surface, e.chat_id, e.payload, w.title as workstream_title
+         from events e
+         left join workstreams w on w.id = e.workstream_id
+        where e.type = 'tool.call' and e.payload->>'ok' = 'false'
+          and (w.project_id = $1
+               or (e.chat_surface = 'planning' and e.chat_id in (select id from planning_conversations where project_id = $1))
+               or (e.chat_surface = 'design' and e.chat_id in (select id from design_reviews where project_id = $1)))
+        order by e.seq desc limit ${TOOL_ERRORS_LIMIT}`,
+      [projectId],
+    );
+    const items = rows.map((row) => {
+      const payload = parseObject(row.payload);
+      const error = typeof payload.error === "string" && payload.error ? payload.error : typeof payload.output === "string" ? payload.output : "";
+      return {
+        at: toIso(row.created_at),
+        surface: row.workstream_id ? "workstream" : String(row.chat_surface ?? ""),
+        workstreamId: row.workstream_id ?? null,
+        workstream: row.workstream_title ?? null,
+        chatId: row.chat_id ?? null,
+        runId: row.run_id ?? payload.runId ?? null,
+        tool: String(payload.name ?? payload.tool ?? "tool"),
+        args: capInvestigationOutput(redactSecrets(JSON.stringify(payload.args ?? payload.input ?? {})), 600),
+        error: capInvestigationOutput(redactSecrets(error), 2000),
+      };
+    });
+    const lines = items.length
+      ? items.map((item) => line(item.at, item.surface, item.workstream ?? item.chatId, item.tool, item.args !== "{}" && item.args, item.error.replace(/\s+/g, " ").slice(0, 400)))
+      : ["No failed tool calls are recorded in this project."];
+    return { items, lines };
   }
 
   /** `investigate output`: the lines a watch has seen since `since`. */
@@ -834,18 +1353,21 @@ export class Investigations {
       const targetId = String(scope.targetId ?? "");
       const target = await this.db.one<Row>(`select * from investigation_targets where id = $1`, [targetId]);
       if (!target) return { ok: false, error: "The target no longer exists" };
+      // The control plane runs on no computer: its approval covers the project.
+      const targetReach = target.kind === "control_plane" || target.kind === "system" ? "project" : reach;
       if (decision === "approved") {
         await this.db.rows(
           `update investigation_targets set state = 'approved', reach = $2, approved_by = $3, approved_at = now(), revoked_at = null where id = $1`,
-          [targetId, reach, actorId],
+          [targetId, targetReach, actorId],
         );
       } else {
         await this.db.rows(`update investigation_targets set state = 'declined' where id = $1`, [targetId]);
       }
-      await this.audit(decision === "approved" ? "investigation.target.approve" : "investigation.target.decline", "investigation_target", targetId, String(target.name), actorId, { reach });
+      await this.audit(decision === "approved" ? "investigation.target.approve" : "investigation.target.decline", "investigation_target", targetId, String(target.name), actorId, { reach: targetReach });
       return { ok: true };
     }
     if (!options.remember || decision !== "approved") return { ok: true };
+    if (scope.write === true) return { ok: false, error: "A write to a live system is approved once and never remembered" };
     const prefix = typeof scope.prefix === "string" ? scope.prefix : "";
     if (!prefix || !parseInvestigationRule(prefix)) return { ok: false, error: "This approval cannot be remembered" };
     const ws = await this.db.one<Row>(`select project_id from workstreams where id = $1`, [approval.workstream_id]);

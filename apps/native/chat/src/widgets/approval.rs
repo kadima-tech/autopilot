@@ -93,10 +93,10 @@ impl Approval {
         let mut actions = div().flex().flex_wrap().items_center().gap(px(8.));
         if card.target_kind {
             actions = actions
-                .child(Self::button(ctx, approval, &decision(true, false), "Approve").primary())
+                .child(Self::button(ctx, approval, &decision(true, false), card.approve_label.clone()).primary())
                 .child(Self::button(ctx, approval, &decision(false, false), "Decline").danger());
         } else {
-            actions = actions.child(Self::button(ctx, approval, &decision(true, false), "Yes").primary());
+            actions = actions.child(Self::button(ctx, approval, &decision(true, false), card.approve_label.clone()).primary());
             if let Some(prefix) = &card.prefix_label {
                 actions = actions.child(Self::button(ctx, approval, &decision(true, true), dont_ask_again_label(prefix)));
             }
@@ -108,7 +108,7 @@ impl Approval {
                     .on_click(move |_: &ClickEvent, window, cx| answer(&question, window, cx)),
             );
         }
-        let tag = if card.target_kind { "Target" } else { "Ask" };
+        let tag = if card.target_kind { "Target" } else if card.write { "Write" } else { "Ask" };
         let body = div()
             .flex_1()
             .min_w_0()
@@ -144,15 +144,17 @@ impl Approval {
                     .child(div().child(part.text.clone()))
                     .child(div().text_size(text::small()).text_color(color(base.dim)).child(format!("· {}", part.reason)))
             }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .pt(px(4.))
-                    .child(div().text_size(text::small()).text_color(color(base.dim)).child("Reach"))
-                    .child(reach_select),
-            )
+            .when(card.has_reach, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .pt(px(4.))
+                        .child(div().text_size(text::small()).text_color(color(base.dim)).child("Reach"))
+                        .child(reach_select),
+                )
+            })
             .child(actions);
         // The request's amber edge on the left, as the design's panel has it.
         div()
