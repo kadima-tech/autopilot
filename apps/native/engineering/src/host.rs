@@ -93,6 +93,9 @@ pub struct Options {
     /// Development harness: start with the update dialog open, checking
     /// (`check`) or on a fixed state.
     pub open_updates: Option<String>,
+    /// Development harness: open the bug reporter, from a failed call when
+    /// one is given.
+    pub open_bug_report: Option<Option<autopilot_shared::bug_report::FailingCall>>,
     pub show_changes: Option<bool>,
     pub state: Option<PathBuf>,
     pub screen: Option<ViewId>,

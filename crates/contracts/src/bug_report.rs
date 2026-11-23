@@ -4,6 +4,8 @@ use crate::{contract, view};
 
 pub const BUG_REPORT_MAX_ERRORS: usize = 20;
 pub const BUG_REPORT_MAX_SCREENSHOT_BYTES: usize = 8 * 1024 * 1024;
+/// How many earlier reports a follow-up may name.
+pub const BUG_REPORT_MAX_EARLIER: usize = 10;
 
 #[contract]
 pub struct BugReportNamedRef {
@@ -159,6 +161,59 @@ pub struct BugReportEnvironment {
     pub time_zone: String,
 }
 
+/// Who made a call that failed: an engineering run, a canvas turn, a PM turn
+/// or a design turn (`BUG_REPORT_CALLER_KINDS`).
+#[contract]
+pub enum BugReportCallerKind {
+    Workstream,
+    Canvas,
+    Pm,
+    Design,
+}
+
+#[contract]
+pub struct BugReportComputerRuntime {
+    #[contract(max = 200)]
+    pub id: String,
+    #[contract(max = 500)]
+    pub name: String,
+    #[contract(max = 40)]
+    pub status: String,
+}
+
+/// The computer the user was on when they reported, named the way an
+/// investigation target names it: the machine id both the app and a worker
+/// report, and the runtime registered for that machine when there is one.
+#[contract]
+pub struct BugReportComputer {
+    #[contract(max = 500)]
+    pub name: String,
+    #[contract(max = 80, nullable)]
+    pub machine_id: Option<String>,
+    #[contract(max = 300, nullable)]
+    pub host: Option<String>,
+    #[contract(nullable)]
+    pub runtime: Option<BugReportComputerRuntime>,
+}
+
+/// The call a report starts from, when it starts from an error.
+#[contract]
+pub struct BugReportFailingCall {
+    /// The chat the call was made in: `workstream`, `canvas`, `planning`, …
+    #[contract(max = 40)]
+    pub surface: String,
+    #[contract(max = 200)]
+    pub surface_id: String,
+    pub caller_kind: BugReportCallerKind,
+    /// The tool's id: a plugin tool's key, else the harness tool's name.
+    #[contract(max = 200)]
+    pub tool_id: String,
+    #[contract(max = 4000)]
+    pub command: Option<String>,
+    #[contract(max = 20_000)]
+    pub error: String,
+}
+
 #[contract]
 pub struct BugReportContext {
     #[contract(max = 40)]
@@ -170,6 +225,9 @@ pub struct BugReportContext {
     pub environment: BugReportEnvironment,
     #[contract(max = BUG_REPORT_MAX_ERRORS)]
     pub errors: Vec<BugReportClientError>,
+    /// Optional so reports from older clients still read.
+    pub computer: Option<BugReportComputer>,
+    pub failing_call: Option<BugReportFailingCall>,
 }
 
 #[contract]
@@ -181,12 +239,33 @@ pub struct BugReportRequest {
     pub context: BugReportContext,
     #[contract(regex("^data:image\\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$", "", "The screenshot must be a PNG, JPEG or WebP data URL"))]
     pub screenshot: Option<Option<String>>,
+    /// Earlier reports of the same symptom ("still fails after #573"), by issue number.
+    #[contract(max = BUG_REPORT_MAX_EARLIER, items(positive), default)]
+    pub earlier_issues: Vec<i64>,
 }
 
 #[view]
 pub struct BugReportIssue {
     pub number: i64,
     pub url: String,
+}
+
+#[view]
+pub struct BugReportPullRequest {
+    pub number: i64,
+    pub url: String,
+    pub title: String,
+    pub state: String,
+}
+
+/// An earlier report of the same symptom, with the pull requests that tried to fix it.
+#[view]
+pub struct BugReportEarlierAttempt {
+    pub number: i64,
+    pub url: String,
+    pub title: String,
+    pub state: String,
+    pub pull_requests: Vec<BugReportPullRequest>,
 }
 
 #[view]
@@ -197,6 +276,9 @@ pub struct BugReportResult {
     pub issue: Option<BugReportIssue>,
     pub screenshot_url: Option<String>,
     pub warnings: Vec<String>,
+    /// Earlier reports of this symptom the issue links, with their pull requests.
+    #[contract(default)]
+    pub earlier: Vec<BugReportEarlierAttempt>,
     /// The Markdown that was (or, in a dry run, would have been) filed.
     pub body: String,
 }

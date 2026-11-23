@@ -225,6 +225,7 @@ mod tests {
                 answer: Rc::new(|_, _, _| {}),
                 open_images: Rc::new(|_, _, _, _| {}),
                 begin_config: Rc::new(|_, _, _| {}),
+                chat: None,
             };
             let clocks = HashMap::new();
             let labels = RoleLabels::default();
@@ -291,6 +292,7 @@ mod tests {
                 answer: Rc::new(|_, _, _| {}),
                 open_images: Rc::new(|_, _, _, _| {}),
                 begin_config: Rc::new(|_, _, _| {}),
+                chat: None,
             };
             let clocks = HashMap::new();
             let labels = RoleLabels::default();
@@ -410,6 +412,7 @@ mod tests {
                     answer: Rc::new(|_, _, _| {}),
                     open_images: Rc::new(|_, _, _, _| {}),
                     begin_config: Rc::new(|_, _, _| {}),
+                    chat: None,
                 },
                 clocks: HashMap::new(),
                 labels: RoleLabels::default(),

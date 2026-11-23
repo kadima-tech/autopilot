@@ -42,7 +42,7 @@ gpui::actions!(app, [Quit, CloseWindow, OpenPreferences]);
 const USAGE: &str = "usage: autopilot-engineering [--api URL] [--web URL] \
 [--screen VIEW] [--workstream ID] [--tab activity|changes] \
 [--state PATH] [--control] [--open-usage] [--open-voice] [--open-new-task] [--open-settings SECTION] \
-[--open-updates check|available|blocked|current|failed] \
+[--open-updates check|available|blocked|current|failed] [--open-bug-report none|FAILING_CALL_JSON] \
 [--window-size WxH] \
 [--capture PATH [--capture-delay-ms N] [--exit-after-capture] [--capture-hidden]]";
 
@@ -57,6 +57,7 @@ fn parse_args() -> Result<Options, String> {
     let mut open_new_task = false;
     let mut open_settings = None;
     let mut open_updates = None;
+    let mut open_bug_report = None;
     let mut show_changes = None;
     let mut state = None;
     let mut screen = None;
@@ -90,6 +91,19 @@ fn parse_args() -> Result<Options, String> {
             // Development harness: the update dialog, checking for real
             // (`check`) or showing a fixed state for a screenshot.
             "--open-updates" => open_updates = Some(value("--open-updates")?),
+            // Development harness: the bug reporter once the machines loaded,
+            // from the status bar (`none`) or from a failed call given as
+            // its JSON (`bugReportFailingCallSchema`).
+            "--open-bug-report" => {
+                let call = value("--open-bug-report")?;
+                open_bug_report = Some(match call.as_str() {
+                    "none" => None,
+                    json => Some(
+                        serde_json::from_str(json)
+                            .map_err(|error| format!("bad --open-bug-report call: {error}"))?,
+                    ),
+                });
+            }
             // Development harness: the minimum supported width and height.
             "--window-size" => {
                 let size = value("--window-size")?;
@@ -128,6 +142,7 @@ fn parse_args() -> Result<Options, String> {
         open_new_task,
         open_settings,
         open_updates,
+        open_bug_report,
         show_changes,
         state: state.or_else(default_state),
         screen,
@@ -173,6 +188,7 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
     let open_new_task = options.open_new_task;
     let open_settings = options.open_settings.clone();
     let open_updates = options.open_updates.clone();
+    let open_bug_report = options.open_bug_report.clone();
     Application::new()
         .with_assets(Assets)
         .run(move |cx: &mut App| {
@@ -260,6 +276,15 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
                 cx.spawn(async move |cx| {
                     cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
                     let _ = window.update(cx, |view, window, cx| view.open_new_task(window, cx));
+                })
+                .detach();
+            }
+            if let Some(call) = open_bug_report {
+                // The report names the runtime on this computer, so it opens
+                // after the machines are read.
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+                    let _ = window.update(cx, |view, window, cx| view.report_bug(call, window, cx));
                 })
                 .detach();
             }

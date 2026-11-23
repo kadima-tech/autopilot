@@ -5,7 +5,14 @@
 
 use crate::api::{ApiClient, ApiResult, Harness, Project, Runtime, Workstream};
 use crate::attachments::base64;
+use crate::chat::tool::ToolCall;
+use crate::chat::{ChatRef, ChatSurface};
 use crate::present::plural;
+pub use autopilot_contracts::bug_report::{
+    BugReportCallerKind as CallerKind, BugReportComputer as Computer,
+    BugReportComputerRuntime as ComputerRuntime, BugReportEarlierAttempt as EarlierAttempt,
+    BugReportFailingCall as FailingCall, BUG_REPORT_MAX_EARLIER as MAX_EARLIER,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -19,6 +26,10 @@ pub const TITLE_PLACEHOLDER: &str = "What went wrong?";
 pub const DESCRIPTION_PLACEHOLDER: &str =
     "What did you do, what did you expect, and what happened instead?";
 pub const FOOT_HINT: &str = "Files a GitHub issue on the Autopilot repository.";
+pub const EARLIER_LABEL: &str = "Still fails after";
+pub const EARLIER_PLACEHOLDER: &str = "Earlier issue numbers, such as #573, #583 (optional)";
+pub const REPORT_CALL: &str = "Report";
+pub const REPORT_CALL_HINT: &str = "Report this failed call as a bug";
 pub const DRY_RUN: &str =
     "Dry run: nothing was filed on GitHub. This is the issue that would have been created.";
 pub const MAX_TITLE: usize = 200;
@@ -38,6 +49,10 @@ pub struct Context {
     pub runtime: RuntimeInfo,
     pub environment: Environment,
     pub errors: Vec<ClientError>,
+    /// The computer the user is on; always sent by this client.
+    pub computer: Computer,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failing_call: Option<FailingCall>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -228,6 +243,9 @@ pub struct Filed {
     pub issue: Option<Issue>,
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// Earlier reports of the symptom the issue links.
+    #[serde(default)]
+    pub earlier: Vec<EarlierAttempt>,
     #[serde(default)]
     pub body: String,
 }
@@ -339,6 +357,183 @@ pub struct Snapshot<'a> {
     pub environment: Environment,
     pub errors: Vec<ClientError>,
     pub now: String,
+    pub here: Here,
+    /// The call the report starts from, when it starts from an error.
+    pub failing_call: Option<FailingCall>,
+}
+
+/// What this computer calls itself: the machine id the app and its workers
+/// both report, the host name, and the device name the app registers with.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Here {
+    pub machine_id: Option<String>,
+    pub host: Option<String>,
+    pub name: String,
+}
+
+impl Here {
+    pub fn detect() -> Self {
+        Self {
+            machine_id: crate::machine::machine_id(),
+            host: crate::machine::host_name(),
+            name: crate::client_identity::device_name(),
+        }
+    }
+}
+
+/// The computer the user is on, with the runtime registered for it: the one
+/// reporting the same machine id, else (for a worker that predates machine
+/// ids) the one on the same host.
+pub fn computer(here: &Here, runtimes: &[Runtime]) -> Computer {
+    let by_machine = here.machine_id.as_deref().and_then(|id| {
+        runtimes
+            .iter()
+            .find(|r| r.machine_id.as_deref() == Some(id))
+    });
+    let by_host = || {
+        let host = here.host.as_deref().filter(|host| !host.is_empty())?;
+        runtimes.iter().find(|r| {
+            r.machine_id.is_none()
+                && r.host
+                    .as_deref()
+                    .is_some_and(|h| h.eq_ignore_ascii_case(host))
+        })
+    };
+    let runtime = by_machine.or_else(by_host);
+    let name = runtime
+        .map(|r| r.name_or_id().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| here.name.clone());
+    Computer {
+        name: clip(&name, 500),
+        machine_id: here.machine_id.as_deref().map(|id| clip(id, 80)),
+        host: here.host.as_deref().map(|host| clip(host, 300)),
+        runtime: runtime.map(|r| ComputerRuntime {
+            id: clip(&r.id, 200),
+            name: clip(r.name_or_id(), 500),
+            status: clip(&r.status, 40),
+        }),
+    }
+}
+
+/// Who makes the calls in a chat on `surface`; `None` for a chat this client
+/// does not know.
+pub fn caller_kind(surface: ChatSurface) -> Option<CallerKind> {
+    match surface {
+        ChatSurface::Workstream => Some(CallerKind::Workstream),
+        ChatSurface::Canvas => Some(CallerKind::Canvas),
+        ChatSurface::Planning | ChatSurface::Breakout | ChatSurface::Supervisor => {
+            Some(CallerKind::Pm)
+        }
+        ChatSurface::Design => Some(CallerKind::Design),
+        ChatSurface::Unknown => None,
+    }
+}
+
+/// The plugin tool a command calls (`autopilot tool <key> '<json>'`), if it
+/// calls one.
+pub fn plugin_tool_key(command: &str) -> Option<&str> {
+    let mut words = command.split_whitespace();
+    while let Some(word) = words.next() {
+        if word.rsplit('/').next() == Some("autopilot") && words.next() == Some("tool") {
+            return words
+                .next()
+                .map(|key| key.trim_matches(|c| c == '\'' || c == '"'))
+                .filter(|key| !key.is_empty());
+        }
+    }
+    None
+}
+
+/// The failing call a report from this tool call carries: the chat it was
+/// made in, who made it, the tool (a plugin tool's key when the command
+/// called one) and the error as recorded. `None` for a call that did not
+/// fail or a chat this client does not know.
+pub fn failing_call(chat: &ChatRef, call: &ToolCall) -> Option<FailingCall> {
+    if call.ok() || call.started() {
+        return None;
+    }
+    let caller_kind = caller_kind(chat.surface)?;
+    let command = call.command();
+    let tool_id = command
+        .and_then(plugin_tool_key)
+        .unwrap_or_else(|| call.name());
+    let output = call.output().trim();
+    let error = if output.is_empty() {
+        call.outcome()
+    } else {
+        format!("{output}\n\n{}", call.outcome())
+    };
+    let surface = serde_json::to_value(chat.surface)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    Some(FailingCall {
+        surface,
+        surface_id: clip(&chat.id, 200),
+        caller_kind,
+        tool_id: clip(tool_id, 200),
+        command: command.map(|command| clip(command, 4000)),
+        error: clip_end(&error, 20_000),
+    })
+}
+
+/// What made the call, in words: "canvas turn".
+pub fn caller_label(kind: CallerKind) -> &'static str {
+    match kind {
+        CallerKind::Workstream => "workstream run",
+        CallerKind::Canvas => "canvas turn",
+        CallerKind::Pm => "PM turn",
+        CallerKind::Design => "design turn",
+    }
+}
+
+/// The title a report from a failing call starts with.
+pub fn failing_call_title(call: &FailingCall) -> String {
+    clip(
+        &format!("{} failed in a {}", call.tool_id, caller_label(call.caller_kind)),
+        MAX_TITLE,
+    )
+}
+
+/// The line over a failing call's error in the dialog:
+/// "Failing call · autopilot.canvas.capture · canvas turn".
+pub fn failing_call_line(call: &FailingCall) -> String {
+    format!("Failing call · {} · {}", call.tool_id, caller_label(call.caller_kind))
+}
+
+/// Issue numbers from what the user typed: `#573, 583 #590`. Duplicates and
+/// anything that is not a number are dropped; at most [`MAX_EARLIER`].
+pub fn issue_numbers(text: &str) -> Vec<i64> {
+    let mut numbers = Vec::new();
+    for word in text.split(|c: char| c == ',' || c.is_whitespace()) {
+        let Ok(number) = word.trim_start_matches('#').parse::<i64>() else {
+            continue;
+        };
+        if number > 0 && !numbers.contains(&number) && numbers.len() < MAX_EARLIER {
+            numbers.push(number);
+        }
+    }
+    numbers
+}
+
+/// The filed issue's line about earlier reports: "Linked #573 and #583 as
+/// earlier attempts (1 pull request)."
+pub fn earlier_line(earlier: &[EarlierAttempt]) -> Option<String> {
+    if earlier.is_empty() {
+        return None;
+    }
+    let issues = earlier
+        .iter()
+        .map(|attempt| format!("#{}", attempt.number))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let prs: usize = earlier.iter().map(|a| a.pull_requests.len()).sum();
+    Some(format!(
+        "Linked {issues} as earlier attempt{} ({prs} pull request{}).",
+        plural(earlier.len()),
+        plural(prs)
+    ))
 }
 
 pub fn context(snapshot: Snapshot<'_>) -> Context {
@@ -440,11 +635,19 @@ pub fn context(snapshot: Snapshot<'_>) -> Context {
         },
         environment: snapshot.environment,
         errors: snapshot.errors.into_iter().take(MAX_ERRORS).collect(),
+        computer: computer(&snapshot.here, snapshot.runtimes),
+        failing_call: snapshot.failing_call,
     }
 }
 
 fn clip(value: &str, max: usize) -> String {
     value.chars().take(max).collect()
+}
+
+/// The last `max` characters: an error's end says what failed.
+fn clip_end(value: &str, max: usize) -> String {
+    let count = value.chars().count();
+    value.chars().skip(count.saturating_sub(max)).collect()
 }
 
 /// The web's `formatBytes`.
@@ -456,12 +659,19 @@ pub fn format_bytes(bytes: usize) -> String {
     }
 }
 
-/// The details line: "Engineering · 2 recent errors".
+/// The details line: "Engineering · Mac Studio · 2 recent errors", with the
+/// failing tool first when the report starts from one.
 pub fn summary(context: &Context) -> String {
     let count = context.errors.len();
+    let call = context
+        .failing_call
+        .as_ref()
+        .map(|call| format!("{} failed · ", call.tool_id))
+        .unwrap_or_default();
     format!(
-        "{} · {count} recent error{}",
+        "{call}{} · {} · {count} recent error{}",
         context.view.label,
+        context.computer.name,
         plural(count)
     )
 }
@@ -475,12 +685,14 @@ pub fn request_body(
     description: &str,
     context: &Context,
     screenshot_png: Option<&[u8]>,
+    earlier_issues: &[i64],
 ) -> Value {
     json!({
         "title": clip(title.trim(), MAX_TITLE),
         "description": clip(description, MAX_DESCRIPTION),
         "context": context,
         "screenshot": screenshot_png.map(|png| format!("data:image/png;base64,{}", base64(png))),
+        "earlierIssues": earlier_issues,
     })
 }
 
@@ -614,7 +826,168 @@ mod tests {
             environment: environment(),
             errors: Vec::new(),
             now: "2026-11-12T18:00:00.000Z".into(),
+            here: Here {
+                machine_id: Some("mach_here".into()),
+                host: Some("studio".into()),
+                name: "Studio app".into(),
+            },
+            failing_call: None,
         }
+    }
+
+    fn runtime(id: &str, name: &str, machine: Option<&str>, host: Option<&str>) -> Runtime {
+        Runtime {
+            id: id.into(),
+            name: name.into(),
+            status: "online".into(),
+            machine_id: machine.map(Into::into),
+            host: host.map(Into::into),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_report_names_this_computer_and_its_runtime() {
+        let runtimes = [
+            runtime("rt_mbp", "MacBook Pro", Some("mach_other"), Some("mbp")),
+            runtime("rt_studio", "Mac Studio", Some("mach_here"), Some("studio")),
+        ];
+        let mut snap = snapshot(Shown::engineering(None), &[]);
+        snap.runtimes = &runtimes;
+        let value = serde_json::to_value(context(snap)).expect("json");
+        assert_eq!(
+            value["computer"],
+            json!({
+                "name": "Mac Studio",
+                "machineId": "mach_here",
+                "host": "studio",
+                "runtime": { "id": "rt_studio", "name": "Mac Studio", "status": "online" },
+            })
+        );
+        assert!(value.get("failingCall").is_none(), "only a report from a call carries one");
+        autopilot_contracts::parse::<autopilot_contracts::bug_report::BugReportContext>(&value)
+            .expect("the context passes the contract");
+    }
+
+    #[test]
+    fn a_computer_without_a_runtime_is_named_by_the_app() {
+        let here = Here {
+            machine_id: Some("mach_here".into()),
+            host: Some("studio".into()),
+            name: "Studio app".into(),
+        };
+        let other = [runtime("rt_mbp", "MacBook Pro", Some("mach_other"), Some("studio"))];
+        let found = computer(&here, &other);
+        assert_eq!(found.name, "Studio app");
+        assert_eq!(found.runtime, None, "a runtime with another machine id is another computer");
+        let older = [runtime("rt_old", "Old worker", None, Some("STUDIO"))];
+        assert_eq!(
+            computer(&here, &older).runtime.map(|r| r.id),
+            Some("rt_old".to_owned()),
+            "a worker without a machine id matches by host"
+        );
+    }
+
+    #[test]
+    fn a_failed_call_becomes_the_failing_call_of_a_report() {
+        let chat = ChatRef {
+            surface: ChatSurface::Canvas,
+            id: "pchat_1".into(),
+        };
+        let data = json!({
+            "name": "Bash", "ok": false, "exitCode": 1,
+            "command": "autopilot tool autopilot.canvas.capture '{\"frame\":\"f1\"}'",
+            "output": "{\"error\":\"No checkout is recorded\"}",
+        });
+        let call = failing_call(&chat, &ToolCall::from_data(&data)).expect("failed");
+        assert_eq!(call.surface, "canvas");
+        assert_eq!(call.surface_id, "pchat_1");
+        assert_eq!(call.caller_kind, CallerKind::Canvas);
+        assert_eq!(call.tool_id, "autopilot.canvas.capture");
+        assert_eq!(
+            call.error,
+            "{\"error\":\"No checkout is recorded\"}\n\nCommand failed with exit code 1."
+        );
+        assert_eq!(failing_call_title(&call), "autopilot.canvas.capture failed in a canvas turn");
+        assert_eq!(
+            failing_call_line(&call),
+            "Failing call · autopilot.canvas.capture · canvas turn"
+        );
+
+        let pm = ChatRef {
+            surface: ChatSurface::Planning,
+            id: "proj_1".into(),
+        };
+        let read = json!({ "name": "Read", "ok": false });
+        let call = failing_call(&pm, &ToolCall::from_data(&read)).expect("failed");
+        assert_eq!((call.caller_kind, call.tool_id.as_str()), (CallerKind::Pm, "Read"));
+        assert_eq!(call.error, "Call failed.");
+        assert_eq!(call.command, None);
+
+        let ok = json!({ "name": "Read", "ok": true });
+        assert!(failing_call(&pm, &ToolCall::from_data(&ok)).is_none());
+        let unknown = ChatRef {
+            surface: ChatSurface::Unknown,
+            id: "x".into(),
+        };
+        assert!(failing_call(&unknown, &ToolCall::from_data(&read)).is_none());
+    }
+
+    #[test]
+    fn a_report_from_a_call_passes_the_contract() {
+        let mut snap = snapshot(Shown::engineering(None), &[]);
+        snap.failing_call = Some(FailingCall {
+            surface: "workstream".into(),
+            surface_id: "ws_1".into(),
+            caller_kind: CallerKind::Workstream,
+            tool_id: "image.add".into(),
+            command: None,
+            error: "boom".into(),
+        });
+        let built = context(snap);
+        assert_eq!(summary(&built), "image.add failed · Engineering · Studio app · 0 recent errors");
+        let body = request_body("t", "", &built, None, &[573]);
+        assert_eq!(body["context"]["failingCall"]["callerKind"], "workstream");
+        assert_eq!(body["earlierIssues"], json!([573]));
+        autopilot_contracts::parse::<autopilot_contracts::bug_report::BugReportRequest>(&body)
+            .expect("the request passes the contract");
+    }
+
+    #[test]
+    fn plugin_tool_keys_and_issue_numbers_are_read_from_what_was_typed() {
+        assert_eq!(plugin_tool_key("autopilot tool image.add '{}'"), Some("image.add"));
+        assert_eq!(
+            plugin_tool_key("cd /x && /usr/local/bin/autopilot tool 'autopilot.canvas.read' '{}'"),
+            Some("autopilot.canvas.read")
+        );
+        assert_eq!(plugin_tool_key("autopilot pr open --title x"), None);
+        assert_eq!(plugin_tool_key("ls"), None);
+        assert_eq!(issue_numbers("#573, 583 #573 abc -2 0"), vec![573, 583]);
+        assert_eq!(issue_numbers(""), Vec::<i64>::new());
+        assert_eq!(issue_numbers(&(1..30).map(|n| n.to_string()).collect::<Vec<_>>().join(" ")).len(), MAX_EARLIER);
+    }
+
+    #[test]
+    fn the_filed_line_counts_earlier_attempts_and_their_pull_requests() {
+        assert_eq!(earlier_line(&[]), None);
+        let attempt = |number, prs: usize| EarlierAttempt {
+            number,
+            url: String::new(),
+            title: String::new(),
+            state: String::new(),
+            pull_requests: (0..prs)
+                .map(|n| autopilot_contracts::bug_report::BugReportPullRequest {
+                    number: n as i64,
+                    url: String::new(),
+                    title: String::new(),
+                    state: "merged".into(),
+                })
+                .collect(),
+        };
+        assert_eq!(
+            earlier_line(&[attempt(573, 1), attempt(583, 0)]).as_deref(),
+            Some("Linked #573, #583 as earlier attempts (1 pull request).")
+        );
     }
 
     #[test]
@@ -710,11 +1083,11 @@ mod tests {
     #[test]
     fn the_request_carries_a_png_data_url_and_trims_the_title() {
         let built = context(snapshot(Shown::engineering(None), &[]));
-        let body = request_body("  Broken  ", "desc", &built, Some(&[1, 2, 3]));
+        let body = request_body("  Broken  ", "desc", &built, Some(&[1, 2, 3]), &[]);
         assert_eq!(body["title"], "Broken");
         assert_eq!(body["screenshot"], "data:image/png;base64,AQID");
         assert_eq!(
-            request_body("t", "", &built, None)["screenshot"],
+            request_body("t", "", &built, None, &[])["screenshot"],
             Value::Null
         );
         assert!(!can_submit("   "));

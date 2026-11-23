@@ -1,12 +1,18 @@
-//! "Report bug": what the window shows, gathered for the report.
+//! "Report bug": what the window shows and the computer it runs on, gathered
+//! for the report, with the failed call it starts from when there is one.
 
 use super::AppWindow;
-use autopilot_shared::bug_report::{self as rules, Environment, Shown, Snapshot};
+use autopilot_shared::bug_report::{self as rules, Environment, FailingCall, Here, Shown, Snapshot};
 use autopilot_shared::surface::Route;
 use gpui::{Context, Window};
 
 impl AppWindow {
-    pub(super) fn report_bug(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn report_bug(
+        &mut self,
+        failing_call: Option<FailingCall>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let app = self.app(cx).clone();
         let shown = self
             .active_view()
@@ -41,6 +47,8 @@ impl AppWindow {
             ),
             errors: rules::recent_errors(),
             now: rules::now_iso(),
+            here: Here::detect(),
+            failing_call,
         });
         self.bug_report
             .update(cx, |reporter, cx| reporter.open(report, window, cx));

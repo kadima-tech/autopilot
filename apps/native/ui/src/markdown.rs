@@ -12,6 +12,7 @@ use crate::selection::{self, SelectableText, TranscriptSelection};
 use crate::theme::{color, theme, MONO_FONT};
 use crate::tooltip::tooltip;
 pub use autopilot_shared::markdown::is_openable;
+use autopilot_shared::bug_report::FailingCall;
 use autopilot_shared::markdown::{self, Alignment, Block, Span};
 use autopilot_shared::task_refs::{self, Resolved, TaskDirectory, TaskSummary};
 use gpui::{
@@ -25,6 +26,7 @@ use std::rc::Rc;
 
 type Open = Rc<dyn Fn(&str, &mut App)>;
 type Navigate = Rc<dyn Fn(&mut App)>;
+type Report = Rc<dyn Fn(FailingCall, &mut App)>;
 
 /// What a click on rendered text does, and the tasks references resolve
 /// against. Clones share the same live directory.
@@ -34,6 +36,7 @@ pub struct LinkHandler {
     open_task: Option<Open>,
     open_board: Option<Navigate>,
     open_workstream: Option<Open>,
+    report: Option<Report>,
     tasks: Rc<RefCell<TaskDirectory>>,
 }
 
@@ -49,6 +52,7 @@ impl LinkHandler {
             open_task: None,
             open_board: None,
             open_workstream: None,
+            report: None,
             tasks: Rc::new(RefCell::new(tasks)),
         }
     }
@@ -76,6 +80,24 @@ impl LinkHandler {
         self.open_board = Some(Rc::new(open_board));
         self.open_workstream = Some(Rc::new(open_workstream));
         self
+    }
+
+    /// Where "Report" on a failed call goes: the host's bug reporter. A
+    /// surface without one shows no Report action.
+    pub fn with_report(mut self, report: impl Fn(FailingCall, &mut App) + 'static) -> Self {
+        self.report = Some(Rc::new(report));
+        self
+    }
+
+    pub fn can_report(&self) -> bool {
+        self.report.is_some()
+    }
+
+    /// Open the bug reporter on a failed call, when this surface has one.
+    pub fn report(&self, call: FailingCall, cx: &mut App) {
+        if let Some(report) = &self.report {
+            report(call, cx);
+        }
     }
 
     /// The resolved title of a task reference, when the directory knows it.

@@ -262,7 +262,7 @@ impl AppWindow {
         let report = crate::bug_report::trigger(
             self.bug_report.read(cx).preparing(),
             move |window, cx| {
-                let _ = report_view.update(cx, |view, cx| view.report_bug(window, cx));
+                let _ = report_view.update(cx, |view, cx| view.report_bug(None, window, cx));
             },
         );
         StatusBar {

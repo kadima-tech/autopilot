@@ -679,6 +679,10 @@ pub struct Runtime {
     pub os: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub arch: Option<String>,
+    /// The machine id the worker reports (`autopilot_platform::machine`), so
+    /// the app can tell which runtime is on its own computer.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub machine_id: Option<String>,
     /// `online` or `offline`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,

@@ -13,6 +13,7 @@ use autopilot_shared::present::{workstreams, ProjectScope};
 use autopilot_shared::stream::{self, LiveUpdate, StreamMessage};
 use autopilot_shared::surface::{Control, ViewId, ViewState};
 use autopilot_ui::harness;
+use autopilot_shared::bug_report::FailingCall;
 use gpui::{App, Context, Window};
 use std::time::Duration;
 
@@ -30,6 +31,8 @@ pub(super) enum Inbound {
     OpenBoard,
     /// A workstream reference was clicked in some chat.
     OpenWorkstream(String),
+    /// "Report" on a failed call in some chat.
+    ReportCall(Box<FailingCall>),
     /// The workspace configuration the control plane served.
     Config(Box<WorkspaceConfig>),
 }
@@ -299,6 +302,7 @@ impl AppWindow {
                     cx,
                 );
             }
+            Inbound::ReportCall(call) => self.report_bug(Some(*call), window, cx),
             Inbound::Config(config) => self.set_config(*config, window, cx),
         }
         cx.notify();

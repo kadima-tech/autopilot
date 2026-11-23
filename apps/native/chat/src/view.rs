@@ -973,6 +973,7 @@ impl<S: ChatSource> ChatView<S> {
             begin_config: Rc::new(move |request, window, cx| {
                 let _ = config.update(cx, |this, cx| this.begin_config(request, window, cx));
             }),
+            chat: self.source.read(cx).draft_key(),
         }
     }
 
