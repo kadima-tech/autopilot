@@ -1,6 +1,7 @@
 //! `GET /api/references?ids=ws_…,run_…,paction_…,pnote_…`: the names behind
-//! reference ids in chat text, as `{ references }`. New in the Rust server;
-//! there is no TypeScript handler to hold it to.
+//! reference ids in chat text, as `{ references }`. The TypeScript handler
+//! (`apps/api/src/routes.ts`) is the reference `tests/references.rs` holds
+//! this to, and answers when the TypeScript API runs alone.
 
 use axum::extract::{Query, State};
 use axum::routing::get;

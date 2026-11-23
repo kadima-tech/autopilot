@@ -107,6 +107,7 @@ so that this comes late.
 | Built-in harness plugins in effect (registry) | Rust (`src/plugins.rs`), read from the same `plugins/*/definition.json` as the worker |
 | Tools (`/api/tools*`, 8 routes) | Rust, held by the parity test |
 | MCP settings (`GET /api/mcp`, clients, grants, calls; 8 routes) | Rust, held by the parity test. `POST /api/mcp`, the protocol, is still TypeScript: it writes notes and broadcasts |
+| References (`GET /api/references`) | Rust, held to the TypeScript handler by `tests/references.rs`. The TypeScript handler stays because the Docker image runs the TypeScript API alone; without it every reference in chat read as unavailable there |
 | Project workflow (`GET`/`PUT /api/projects/:id/workflow`) | Rust only, new here (no TypeScript handler); `tests/project_workflow.rs`. Stored at `projects.configuration.workflow`; `project.update` keeps it (`keepProjectWorkflow`) |
 | Memory reads, settings | Next: no event-bus writes |
 | Supervisor, memory writes from runs | With the chat engine |
