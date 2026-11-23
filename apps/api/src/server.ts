@@ -134,6 +134,11 @@ async function main() {
   await ensureSeed(db, repos, DATA_DIR);
   // Repository preparation runs in memory; restart what the previous process left unfinished.
   await commands.preparePending();
+  // Checkouts of merged or archived workstreams that were never removed.
+  void commands
+    .releaseFinishedCheckouts()
+    .then((released) => released && console.log(`[api] removed the checkouts of ${released} finished workstream(s)`))
+    .catch((err) => console.warn(`[api] could not remove finished checkouts: ${err instanceof Error ? err.message : String(err)}`));
   // A chat message sent during a turn waits as pending. Deliver what a restart
   // left behind a completed turn; one behind a failed turn stays held.
   const resumedPending = await chat.resumePending();

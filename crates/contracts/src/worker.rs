@@ -455,7 +455,7 @@ pub struct CancelRequest {
     pub keep_work: Option<bool>,
 }
 
-/// Workstreams that were archived: a `git` transport runtime removes its worktrees for them.
+/// Workstreams that finished (merged or archived): a `git` transport runtime removes its worktrees for them.
 #[view]
 pub struct WorkspacesRelease {
     pub workstream_ids: Vec<String>,

@@ -335,7 +335,7 @@ interface RuntimeSink {
   readonly checkoutLeases?: CheckoutLeases;
   /** Push a fresh sealed vault copy and credential probes to approved connections. */
   pushVault(): Promise<void>;
-  /** Tell connected `git` transport runtimes to remove their worktrees for these archived workstreams. */
+  /** Tell connected `git` transport runtimes to remove their worktrees for these finished (merged or archived) workstreams. */
   releaseWorkspaces(workstreamIds: string[]): void;
   /** Ask for a dispatch pass. */
   wake(): void;
@@ -400,6 +400,8 @@ interface ToolApprovalRequester {
 
 /** The note on a tool call that switching auto-approve on released. */
 const AUTO_APPROVED_NOTE = "auto-approved";
+/** Run statuses whose worktree may be in use (SQL list); a queued run checks its worktree out when it starts. */
+const IN_FLIGHT_RUN_STATUSES = "'leased','running','recovering'";
 
 /**
  * Where a `workspace.exec` ran, from the runtime's answer. A worker that
@@ -6380,10 +6382,19 @@ export class CommandService {
       };
       await this.store.append(ws.id, [{ type: "change.observed", payload: { status: { ...mergedStatus } } }], actorId);
     }
+    await this.recordIntegrated(ws, sha, actorId);
+  }
+
+  /**
+   * The workstream's branch is on its base: it is done, its ticket becomes
+   * Done, and its checkouts go (the branch keeps the work).
+   */
+  private async recordIntegrated(ws: Row, sha: string, actorId: string): Promise<void> {
     await this.store.append(ws.id, [{ type: "workstream.integrated", payload: { branch: ws.base_branch, sha } }], actorId);
     if (await advanceProjectTaskForDelivery(this.db, ws.project_task_id, "done")) {
       this.boardChanged();
     }
+    await this.releaseCheckouts(ws);
   }
 
   /**
@@ -6642,16 +6653,9 @@ export class CommandService {
         if (!after || after === before) {
           return { ok: false, error: `${ws.base_branch} did not advance; nothing was integrated.` };
         }
-        await this.store.append(
-          workstreamId,
-          [{ type: "workstream.integrated", payload: { branch: ws.base_branch, sha: after } }],
-          actorId,
-        );
         // The local mirror is the delivery target when no forge is configured;
         // this explicit integrate is the equivalent of a provider-confirmed merge.
-        if (await advanceProjectTaskForDelivery(this.db, ws.project_task_id, "done")) {
-          this.boardChanged();
-        }
+        await this.recordIntegrated(ws, after, actorId);
         return { ok: true, result: { branch: ws.base_branch, sha: after, action: decision.action } };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };

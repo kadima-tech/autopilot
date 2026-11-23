@@ -217,15 +217,20 @@ design turns need no repository: they run in the worker's `scratch/` directory
 with their context sent in the lease. Tool callbacks use the address the
 worker connected to, not `AUTOPILOT_API_URL`.
 
-**Archiving cleans up checkouts.** Archiving a `mirror` workstream removes the API's
-checkout (`DATA_DIR/worktrees/<id>`; uncommitted leftovers are first committed
-to the branch as `Archived: <title>`); a `forge` workstream has none, and its
-branch stays on the forge. Either way connected git runtimes are sent
-`workspaces.release`, which removes their worktree. The bare repositories are
-left as they are (refs and objects); pruning them is not done yet. A runtime that was offline gets the most recently archived
-workstreams when it next connects. A workstream with a run in flight keeps its
-checkouts. Restoring a workstream changes nothing on disk; its next run checks
-the branch out again.
+**Merging or archiving cleans up checkouts.** When a workstream finishes (its
+change request merges, or it is archived), the API removes its checkout
+(`DATA_DIR/worktrees/<id>`) and connected git runtimes are sent
+`workspaces.release`, which removes their worktree. Only the checkout's HEAD
+commit is kept, under `refs/autopilot/released/<id>` in the repository (the
+API's mirror, or the runtime's repository cache); uncommitted files are not
+kept, since every run's work is committed by the platform. A `forge` workstream
+has no API checkout, and its branch stays on the forge. The bare repositories
+are otherwise left as they are; pruning them is not done yet. A runtime that was
+offline gets the most recently finished workstreams when it next connects, and
+the API removes its own leftover checkouts of finished workstreams when it
+starts. A workstream with a run in flight keeps its checkouts. Restoring or
+following up on a workstream changes nothing on disk; its next run checks the
+branch out again.
 
 The endpoint is not behind the operator token. Each request needs the lease's
 own token, which works only for that lease's repository and only while the

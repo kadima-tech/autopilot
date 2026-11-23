@@ -4461,10 +4461,12 @@ export type ControlToWorker =
     }
   | {
       /**
-       * These workstreams were archived: remove the worktrees this `git`
-       * transport runtime keeps for them. Sent when a workstream is archived
-       * and, for the ones archived while it was away, when a runtime connects.
-       * The repository cache stays; a later run re-creates the worktree.
+       * These workstreams finished (merged or archived): remove the worktrees
+       * this `git` transport runtime keeps for them, keeping only each one's
+       * HEAD commit under `refs/autopilot/released/<id>`. Sent when a
+       * workstream is merged or archived and, for the ones that finished while
+       * it was away, when a runtime connects. The repository cache stays; a
+       * later run re-creates the worktree.
        */
       type: "workspaces.release";
       workstreamIds: string[];
