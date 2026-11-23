@@ -164,6 +164,13 @@ import {
 import { clearDesignTicket, designWorkStarted, ensureDesignTicket, reenableDesignGate, skipDesignGate } from "./design-tickets";
 import { decideDiscovery, discoveryFromRow, discoveryStartBlock, proveReproduction, recordDiscovery } from "./discovery";
 import {
+  INVESTIGATION_START_NOTE,
+  investigationDue,
+  investigationHandsOff,
+  investigationPullRequestBlock,
+  recordInvestigationNote,
+} from "./repeat-report";
+import {
   checkRepoSwitch,
   projectRepos,
   repoSwitchAccepted,
@@ -1499,12 +1506,56 @@ export class CommandService {
       case "stop":
         result = await inv.stopWatch(String(body.watchId ?? ""), "agent", who.workstreamId);
         break;
+      case "note":
+        return this.recordInvestigationNoteTool(ws, String(run.id), body);
       default:
         return { ok: false, error: `Unknown investigate operation: ${input.op}` };
     }
     if (!result.ok) return { ok: false, error: result.error, ...(result.needsYou ? { needsYou: result.needsYou } : {}) };
     const { ok: _ok, ...rest } = result;
     return { ok: true, result: rest };
+  }
+
+  /**
+   * `autopilot investigate note`: a repeat report's investigation run writes
+   * why the earlier fixes didn't hold on the ticket. It lands on the ticket
+   * and in the run's conversation; the engineering run starts once this run
+   * ends (`completeRun`).
+   */
+  private async recordInvestigationNoteTool(ws: Row, runId: string, body: Record<string, unknown>): Promise<AccessToolResult> {
+    const recorded = await recordInvestigationNote(
+      this.db,
+      { projectTaskId: ws.project_task_id ?? null, workstreamId: String(ws.id), runId },
+      body,
+    );
+    if (!recorded.ok) return { ok: false, error: recorded.error };
+    await this.store.append(String(ws.id), [{ type: "run.progress", payload: { runId, message: recorded.message } }], "worker");
+    this.boardChanged();
+    return { ok: true, result: { status: recorded.investigation.status, message: recorded.next } };
+  }
+
+  /**
+   * A repeat report's investigation run has ended with its note on the
+   * ticket: close it and start the engineering run through the ordinary start
+   * path, which briefs it with the note. A start that fails is said in the
+   * investigation workstream, which then stays open so the user can act.
+   */
+  private async handOffInvestigation(run: Row, ws: Row): Promise<void> {
+    const actorId = "system:investigation";
+    await this.setArchived(String(ws.id), true, actorId, "closed after its investigation");
+    const result = await this.startProjectTask(String(ws.project_task_id), actorId, "investigation", { replacesWorker: true });
+    const fields = (result.ok ? result.result : {}) as Record<string, unknown>;
+    const error = !result.ok
+      ? (result.error ?? "the ticket could not be started")
+      : typeof fields.workstreamId === "string" || typeof fields.approvalId === "string"
+        ? null
+        : String(fields.startError ?? fields.startMessage ?? "the ticket could not be started");
+    if (error) await this.setArchived(String(ws.id), false, actorId);
+    const message = error
+      ? `The investigation is on the ticket, but the engineering run could not start: ${error}`
+      : "The investigation is on the ticket. The engineering run starts from it.";
+    await this.store.append(String(ws.id), [{ type: "run.progress", payload: { runId: String(run.id), message } }], "system");
+    this.boardChanged();
   }
 
   /** The decision on a tool approval, for the harness hook that is waiting on it. */
@@ -1798,10 +1849,14 @@ export class CommandService {
     const { lease, run, ws } = access;
     const denied = await this.verifyRunToolAccess(lease, "pr.open", String(ws.project_id));
     if (denied) return denied;
-    // Nothing is delivered while discovery is waiting on the user.
-    const openDiscovery = ws.project_task_id
-      ? discoveryFromRow((await this.db.one<Row>(`select * from project_tasks where id = $1`, [ws.project_task_id])) ?? {})
+    // Nothing is delivered while discovery is waiting on the user, nor from
+    // a repeat report's investigation run.
+    const ticket = ws.project_task_id
+      ? await this.db.one<Row>(`select * from project_tasks where id = $1`, [ws.project_task_id])
       : null;
+    const investigating = investigationPullRequestBlock(ticket, String(ws.id));
+    if (investigating) return { ok: false, error: investigating };
+    const openDiscovery = ticket ? discoveryFromRow(ticket) : null;
     if (openDiscovery?.open) {
       return { ok: false, error: `Discovery is open on this ticket (${openDiscovery.label}). Nothing is implemented or delivered until the user decides.` };
     }
@@ -5780,9 +5835,12 @@ export class CommandService {
             )
           )?.id as string | undefined
         : undefined;
-    const message = requiresApproval
-      ? "Approval requested. The worker starts once the approval card is approved."
-      : "Ticket claimed and an agent was started for this card.";
+    const investigates = await investigationDue(this.db, task);
+    const message = `${
+      requiresApproval
+        ? "Approval requested. The worker starts once the approval card is approved."
+        : "Ticket claimed and an agent was started for this card."
+    }${investigates ? ` ${INVESTIGATION_START_NOTE}` : ""}`;
     if (workstreamId) {
       await this.store.append(
         workstreamId,
@@ -7140,6 +7198,13 @@ export class CommandService {
 
     if (repoSwitch) {
       await this.applyRepoSwitch(run, ws!, repoSwitch);
+      return;
+    }
+
+    // A repeat report's investigation run opens no pull request: once its
+    // note is on the ticket, the engineering run takes over.
+    if (finalStatus === "completed" && ws && (await investigationHandsOff(this.db, ws.project_task_id, String(ws.id)))) {
+      await this.handOffInvestigation(run, ws);
       return;
     }
 

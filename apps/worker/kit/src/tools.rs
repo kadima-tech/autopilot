@@ -230,6 +230,7 @@ const USAGE: &str = "usage:
   autopilot investigate watch --target <name> [--computer <c>] [--label \"...\"] [--for SECONDS] (--log PATH | -- <command>)
   autopilot investigate output <watchId> [--since N]
   autopilot investigate stop <watchId>
+  autopilot investigate note (--why \"<why the earlier fixes didn't hold>\" [--evidence \"...\"]... | --missing-access \"<access>\")
   autopilot tool <key> [JSON | --input-file FILE]";
 
 /// How the command ended: what to print and the exit code.

@@ -6,6 +6,7 @@
 
 use crate::design::{ProjectTask, TaskWorkstream};
 use crate::planning::discovery::{discovery_of, headline};
+use crate::planning::investigation;
 use crate::planning::board::{
     blocked_label, is_running, move_status, neighbour_column, tracker_label,
 };
@@ -110,7 +111,7 @@ fn any_ws<'a>(task: &'a ProjectTask, status: &str) -> Option<&'a TaskWorkstream>
 }
 
 pub fn detail_state(task: &ProjectTask) -> DetailState {
-    if discovery_of(task).is_some_and(|d| d.open) {
+    if discovery_of(task).is_some_and(|d| d.open) || investigation::needs_you(task) {
         return DetailState::NeedsAction;
     }
     match task.status.as_str() {
@@ -176,6 +177,13 @@ fn blockers(task: &ProjectTask) -> Vec<Blocker> {
             tone: Tone::Amber,
         });
     }
+    if let Some(blocked) = investigation::investigation_of(task).filter(|_| investigation::needs_you(task)) {
+        list.push(Blocker {
+            title: blocked.label.clone(),
+            needed: investigation::BLOCKED_NEEDED.to_owned(),
+            tone: Tone::Amber,
+        });
+    }
     if task.progress.needs_action > 0 {
         let n = task.progress.needs_action;
         list.push(Blocker {
@@ -199,6 +207,10 @@ fn blockers(task: &ProjectTask) -> Vec<Blocker> {
 }
 
 fn now_line(task: &ProjectTask, state: DetailState) -> String {
+    // A repeat report investigates before anything else runs on it.
+    if let Some(line) = investigation::now_line(task) {
+        return line.to_owned();
+    }
     // Discovery first: the run is inspecting, or stopped on the user.
     if let Some(discovery) = discovery_of(task) {
         match discovery.status.as_str() {

@@ -12,16 +12,17 @@ use serde_json::{json, Map, Value};
 use super::{post, Auth, ToolOutcome, ToolConfig};
 use crate::process::APPROVAL_WAIT_MS;
 
-const OPS: &[&str] = &["targets", "request", "status", "read", "run", "watch", "output", "stop"];
+const OPS: &[&str] = &["targets", "request", "status", "read", "run", "watch", "output", "stop", "note"];
 const POLL: Duration = Duration::from_secs(2);
 
 /// The operation and its body, from the words after `investigate`.
 pub(super) fn parse(args: &[String]) -> Result<(String, Value), String> {
     let Some(op) = args.first().filter(|op| OPS.contains(&op.as_str())) else {
-        return Err("investigate supports targets, request, read, run, watch, output and stop".into());
+        return Err("investigate supports targets, request, read, run, watch, output, stop and note".into());
     };
     let mut body = Map::new();
     let mut logs: Vec<Value> = Vec::new();
+    let mut evidence: Vec<Value> = Vec::new();
     let mut positional: Vec<String> = Vec::new();
     let mut i = 1;
     while i < args.len() {
@@ -49,6 +50,9 @@ pub(super) fn parse(args: &[String]) -> Result<(String, Value), String> {
             "--for" => "seconds",
             "--since" => "since",
             "--approval" => "approvalId",
+            "--why" => "why",
+            "--evidence" => "evidence",
+            "--missing-access" => "missingAccess",
             "--grant" => "grant",
             "--env" => "envVar",
             "--login" => "login",
@@ -64,6 +68,7 @@ pub(super) fn parse(args: &[String]) -> Result<(String, Value), String> {
         };
         match key {
             "log" => logs.push(json!(value)),
+            "evidence" => evidence.push(json!(value)),
             "port" | "lines" | "seconds" | "since" => {
                 let number: i64 = value.parse().map_err(|_| format!("{arg} needs a number"))?;
                 body.insert(key.into(), json!(number));
@@ -108,6 +113,12 @@ pub(super) fn parse(args: &[String]) -> Result<(String, Value), String> {
         "status" => {
             let Some(id) = positional.first() else { return Err("status needs the approval id".into()) };
             body.insert("approvalId".into(), json!(id));
+        }
+        "note" => {
+            if !body.contains_key("why") && !body.contains_key("missingAccess") {
+                return Err("note needs --why \"<why the earlier fixes didn't hold>\" or --missing-access \"<the access you need>\"".into());
+            }
+            body.insert("evidence".into(), Value::Array(evidence));
         }
         _ => {}
     }
@@ -244,6 +255,11 @@ mod tests {
         assert_eq!(body, json!({ "target": "Autopilot control plane", "path": "checkouts" }));
         let (_, body) = parse(&words(&["output", "iwt_1", "--since", "4"])).unwrap();
         assert_eq!(body, json!({ "watchId": "iwt_1", "since": 4 }));
+        let (op, body) = parse(&words(&["note", "--why", "The fix ran in the wrong process", "--evidence", "log line 1", "--evidence", "ps output"])).unwrap();
+        assert_eq!(op, "note");
+        assert_eq!(body, json!({ "why": "The fix ran in the wrong process", "evidence": ["log line 1", "ps output"] }));
+        let (_, body) = parse(&words(&["note", "--missing-access", "the MacBook is offline"])).unwrap();
+        assert_eq!(body, json!({ "missingAccess": "the MacBook is offline", "evidence": [] }));
     }
 
     #[test]
@@ -252,6 +268,7 @@ mod tests {
         assert!(parse(&words(&["run", "--target", "MyApp"])).is_err());
         assert!(parse(&words(&["watch", "--target", "MyApp"])).is_err());
         assert!(parse(&words(&["read", "--target"])).is_err());
+        assert!(parse(&words(&["note", "--evidence", "x"])).is_err());
     }
 
     #[test]

@@ -12,6 +12,7 @@ import {
   type BugReportFailingCall,
   type BugReportResult,
 } from "@autopilot/contracts";
+import { BUG_REPORT_EARLIER_HEADING, BUG_REPORT_SYMPTOM_PREFIX } from "@autopilot/contracts/repeat-report";
 import {
   AUTOPILOT_REPOSITORY,
   createGithubClient,
@@ -116,7 +117,7 @@ function normalizeError(error: string): string {
  */
 export function bugReportSymptom(call: BugReportFailingCall): string {
   const hash = createHash("sha256").update([call.callerKind, call.toolId.trim(), normalizeError(call.error)].join("\n"));
-  return `sym_${hash.digest("hex").slice(0, 12)}`;
+  return `${BUG_REPORT_SYMPTOM_PREFIX}${hash.digest("hex").slice(0, 12)}`;
 }
 
 function computerCell(computer: BugReportComputer | undefined): string {
@@ -152,7 +153,7 @@ function earlierSection(earlier: BugReportEarlierAttempt[]): string {
       : "none linked";
     return `${head}\n  - Pull requests: ${prs}`;
   });
-  return ["### Earlier attempts", "This symptom was reported before and still fails after these attempts.", lines.join("\n")].join(
+  return [BUG_REPORT_EARLIER_HEADING, "This symptom was reported before and still fails after these attempts.", lines.join("\n")].join(
     "\n\n",
   );
 }

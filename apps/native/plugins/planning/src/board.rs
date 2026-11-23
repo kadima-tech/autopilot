@@ -10,6 +10,7 @@ mod column;
 mod detail;
 mod discovery;
 mod drag;
+mod investigation;
 mod new_task;
 mod toolbar;
 

@@ -575,6 +575,7 @@ impl PlanningScreen {
             .child(
                 section("Now")
                     .child(div().text_color(color(base.text)).child(detail.now.clone()))
+                    .children(super::investigation::render_investigation(task))
                     .children(self.render_discovery(task, cx)),
             )
             .child(evidence)
