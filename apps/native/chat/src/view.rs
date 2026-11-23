@@ -1243,7 +1243,7 @@ mod draft_tests {
     use crate::keymap::SendMode;
     use crate::source::ChatViewModel;
     use crate::widgets;
-    use autopilot_shared::chat::{workstream_composer, ChatSurface, ComposerSpec};
+    use autopilot_shared::chat::{workstream_composer, ChatRole, ChatSurface, ComposerSpec};
     use gpui::TestAppContext;
 
     struct Conversation {
@@ -1353,5 +1353,55 @@ mod draft_tests {
         drop(chat);
         cx.run_until_parked();
         assert_eq!(text(&open("ws_1", cx), cx), "");
+    }
+
+    /// A host that sizes the chat from its content, as a `flex_1` column
+    /// in a row does while it measures (the Activity tab beside the run
+    /// inspector, Planning's main column).
+    struct SizedByContent(Entity<ChatView<Conversation>>);
+
+    impl Render for SizedByContent {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().flex().child(
+                div()
+                    .flex_none()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(self.0.clone()),
+            )
+        }
+    }
+
+    /// Issue #548: a host that measured the transcript's entries laid each
+    /// row out at the height of its text wrapped at that measuring width,
+    /// so the newest message ended in a screen-tall blank and the history
+    /// above it looked gone. The entries are laid out only at the size the
+    /// transcript gets, never measured for its host: one line that cannot
+    /// wrap does not make the chat any wider.
+    #[gpui::test]
+    fn the_transcript_is_not_measured_for_its_host(cx: &mut TestAppContext) {
+        let chat = open("ws_1", cx);
+        let source = cx.read(|cx| chat.read(cx).source.clone());
+        cx.update(|cx| {
+            source.update(cx, |source, cx| {
+                source.view.entries = vec![ChatEntry {
+                    key: "a1".into(),
+                    seq: Some(1),
+                    created_at: "2026-11-23T12:40:00.000Z".into(),
+                    role: ChatRole::Agent,
+                    text: Some(format!("`{}`", "x".repeat(4000))),
+                    ..Default::default()
+                }];
+                cx.notify();
+            })
+        });
+        let (_, window) = cx.add_window_view(|_, _| SizedByContent(chat.clone()));
+        window.run_until_parked();
+        let width = window.read(|cx| chat.read(cx).scroll.bounds().size.width);
+        assert!(
+            width < px(2000.),
+            "the transcript took the width of its longest line: {width:?}"
+        );
     }
 }

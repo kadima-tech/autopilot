@@ -144,12 +144,8 @@ pub fn render(
                 .on_click(move |_: &ClickEvent, window, cx| load_older(window, cx)),
         )
     });
-    div()
+    let list = div()
         .id("chat-timeline")
-        .flex_1()
-        .w_full()
-        .min_h_0()
-        .min_w_0()
         .overflow_y_scroll()
         .overflow_x_hidden()
         .track_scroll(scroll)
@@ -194,7 +190,20 @@ pub fn render(
                     .child(error)
                     .into_any_element(),
             )
-        }))
+        }));
+    // The list fills a slot it is positioned in, so it is laid out only at
+    // the slot's final size. A host that sizes the chat from its content (a
+    // `flex_1` column in a row, as the Activity tab and Planning do) would
+    // otherwise measure every entry at a near-zero width first, and GPUI
+    // 0.2.2 reuses that text measure: each row kept the height of its text
+    // wrapped word by word, a blank screen tall below it (issue #548).
+    div()
+        .flex_1()
+        .w_full()
+        .min_h_0()
+        .min_w_0()
+        .relative()
+        .child(list.absolute().inset_0())
         .into_any_element()
 }
 
