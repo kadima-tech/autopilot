@@ -587,6 +587,55 @@ test('the PM archives and replies in its project workstreams through the action 
  });
 });
 
+test('the PM reads a worker\'s whole reply and follows up with it in the same conversation',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.db.rows(`insert into workstreams(id,project_id,project_task_id,title,branch,status) values('ws-research','p1','task1','Middleware research','agent/research','ready_to_merge'),('ws-other','p2','task2','Other project','agent/other','ready_to_merge')`);
+ await f.db.rows(`insert into workstreams(id,project_id,title,branch,status,archived) values('ws-old','p1','Archived research','agent/old','ready_to_merge',true)`);
+ await f.db.rows(`insert into tasks(id,workstream_id,title) values('t-research','ws-research','Research'),('t-old','ws-old','Old')`);
+ // The worker's answer runs to sections 1-6; the run summary the worker stores is cut at 400 characters.
+ const reply=`Recommendation: HubRise.\n${Array.from({length:6},(_,i)=>`Section ${i+1}: ${'detail '.repeat(150)}`).join('\n')}\nEnd of summary.`;
+ await f.db.rows(`insert into runs(id,task_id,workstream_id,adapter,status,summary) values('run-1','t-research','ws-research','claude','completed',$1)`,[reply.slice(0,400)]);
+ const chat=`insert into events(workstream_id,run_id,type,payload,actor_id,chat_surface,chat_id,turn_id) values($1,$2,$3,$4::jsonb,$5,'workstream',$1,$2)`;
+ await f.db.rows(chat,['ws-research','run-1','user.message',JSON.stringify({text:'Research the middleware options.'}),'local-user']);
+ await f.db.rows(chat,['ws-research','run-1','agent.message',JSON.stringify({text:'Reading the HubRise docs.'}),'worker']);
+ await f.db.rows(chat,['ws-research','run-1','agent.message',JSON.stringify({text:reply}),'worker']);
+ await f.db.rows(chat,['ws-old','run-x','agent.message',JSON.stringify({text:'Old answer.'}),'worker']);
+ await f.db.rows(chat,['ws-other','run-y','agent.message',JSON.stringify({text:'Another project.'}),'worker']);
+
+ await t.test('the snapshot carries the worker\'s reply, not only the cut summary',async()=>{
+  const context=(await f.service.tool(f.token,{tool:'context'})).result as any;
+  const research=context.workstreams.find((w:any)=>w.id==='ws-research');
+  assert.equal(research.latestRun.summary.length,400);
+  assert.ok(research.latestRun.reply.startsWith('Recommendation: HubRise.'));
+  assert.equal(research.latestRun.reply.length,4000,'the snapshot reply is a bounded excerpt');
+ });
+ await t.test('a workstream read returns the conversation with the whole reply',async()=>{
+  const read=(await f.service.tool(f.token,{tool:'context',input:{workstreamId:'ws-research'}})).result as any;
+  assert.equal(read.workstream.id,'ws-research');
+  assert.equal(read.workstream.archived,false);
+  assert.equal(read.hasEarlier,false);
+  assert.deepEqual(read.conversation.map((m:any)=>m.from),['user','worker'],'only a run\'s final message is its reply');
+  assert.equal(read.conversation[1].text,reply,'the worker\'s whole answer, sections 1-6 included');
+  assert.equal(read.conversation[1].runId,'run-1');
+ });
+ await t.test('a PM follow-up reads as the PM\'s and keeps the reply whole',async()=>{
+  await f.service.saveSettings('p1',{autonomy:'board',maxWorkers:1});
+  const sent=await f.service.tool(f.token,action('follow-up',{kind:'message_workstream',workstreamId:'ws-research',text:'Which bridge does JET assign?'}));
+  assert.equal((sent.result as any).status,'applied',JSON.stringify(sent.result));
+  const read=(await f.service.tool(f.token,{tool:'context',input:{workstreamId:'ws-research'}})).result as any;
+  assert.deepEqual(read.conversation.map((m:any)=>m.from),['user','worker','pm']);
+  assert.equal(read.conversation[1].text,reply,'a follow-up after the reply does not cut it');
+  assert.equal(read.conversation[2].text,'Which bridge does JET assign?');
+ });
+ await t.test('an archived workstream of the project can be read; another project\'s cannot',async()=>{
+  const old=(await f.service.tool(f.token,{tool:'context',input:{workstreamId:'ws-old'}})).result as any;
+  assert.equal(old.workstream.archived,true);
+  assert.equal(old.conversation[0].text,'Old answer.');
+  await assert.rejects(f.service.tool(f.token,{tool:'context',input:{workstreamId:'ws-other'}}),/does not belong to this project/);
+  await assert.rejects(f.service.tool(f.token,{tool:'context',input:{workstreamId:'ws-missing'}}),/does not belong to this project/);
+ });
+});
+
 test('the PM stops, retries, continues and restores its project workers like the workstream header does',async t=>{
  const f=await fixture();t.after(f.close);
  await f.db.rows(`insert into repos(id,project_id,name,mirror_path,sort_order) values('r1','p1','api','/tmp/p1.git',0)`);
