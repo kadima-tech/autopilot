@@ -81,6 +81,29 @@ same value, so `gh` acts as the project's GitHub connection rather than as
 whatever account the machine's `gh` is logged in to. This adds no credential.
 The worker redacts every value of the forge credential from the run's output.
 
+## The `gh` binary
+
+A run holding `GH_TOKEN` needs `gh` on its PATH, or the access above is
+unusable. Without it, the agent either gave up ("this run isn't allowed to
+contact GitHub") or tried to download it with commands that each waited for an
+approval. So when a run holds `GH_TOKEN` and no `gh` is on its PATH, the worker
+installs the GitHub CLI into the repository's toolchain home
+(`$AUTOPILOT_TOOLCHAIN_HOME/bin`, which is already on the run's PATH) before the
+harness starts (`apps/worker/kit/src/gh_cli.rs`):
+
+- The release is pinned (`GH_VERSION`). Its archive must match the SHA-256
+  recorded beside it, or it is never unpacked. The download is public and
+  sends no credential.
+- It installs once per repository: later runs find it on PATH. A `gh` the
+  machine already has is always used as it is.
+- A failure (no network, an unsupported platform) only adds a progress line to
+  the run. The run rules' "Missing tools" paragraph still applies.
+
+When you change `GH_VERSION`, copy the archives' checksums from that release's
+`gh_<version>_checksums.txt` and run
+`cargo test -p autopilot-worker-kit gh_cli -- --include-ignored`. That test
+downloads the real archive for your platform.
+
 ## Limits
 
 - Interception reads the commands an agent asks to run. It is a guardrail, not
