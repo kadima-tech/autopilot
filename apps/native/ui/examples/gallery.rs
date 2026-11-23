@@ -20,7 +20,7 @@ use gpui::{
     WindowBounds, WindowOptions,
 };
 use autopilot_shared::design::ProjectTask;
-use autopilot_shared::task_refs::TaskDirectory;
+use autopilot_shared::refs::RefDirectory;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -334,7 +334,7 @@ impl Render for Gallery {
                 .into_any_element(),
         ]);
 
-        let mut tasks = TaskDirectory::default();
+        let mut tasks = RefDirectory::default();
         tasks.set(&[ProjectTask {
             id: "ptask_92e782f4a3".into(),
             title: "Add a health endpoint".into(),

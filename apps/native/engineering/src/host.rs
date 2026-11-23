@@ -33,7 +33,7 @@ use autopilot_shared::attention;
 use autopilot_shared::present::{CloseGuard, OpenProjects, ProjectScope};
 use autopilot_shared::stream::LiveStream;
 use autopilot_shared::surface::{Route, ViewId, ViewState, TEST_INPUT_ENV};
-use autopilot_shared::task_refs::TaskDirectory;
+use autopilot_shared::refs::RefDirectory;
 use autopilot_shared::view_state::EngineeringState;
 use autopilot_shared::window_capture::CaptureFlags;
 use autopilot_ui::harness;
@@ -121,7 +121,7 @@ pub struct AppWindow {
     client: ApiClient,
     links: LinkHandler,
     /// What task references in every chat resolve against.
-    tasks: Rc<RefCell<TaskDirectory>>,
+    tasks: Rc<RefCell<RefDirectory>>,
     task_read: autopilot_kit::screen::Coalesced,
     test_input: bool,
     state_path: Option<PathBuf>,
@@ -315,7 +315,7 @@ impl AppWindow {
         };
         let voice_events = cx.subscribe_in(&voice, window, Self::on_voice_event);
         let voice_redraw = cx.observe(&voice, |_, _, cx| cx.notify());
-        let tasks = Rc::new(RefCell::new(TaskDirectory::default()));
+        let tasks = Rc::new(RefCell::new(RefDirectory::default()));
 
         // The layout last served stands in until the control plane answers,
         // so the window opens on the user's own setup.

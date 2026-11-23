@@ -465,9 +465,7 @@ pub fn history_entry(
         },
     };
     let operation = match input {
-        Some(input) => {
-            action_label(input, &action_target(input, tasks, "task"))
-        }
+        Some(input) => action_operation(input, tasks),
         None => "Project change".to_owned(),
     };
     let or = |key: &str, fallback: &str| match text_at(payload, key) {
@@ -1220,12 +1218,16 @@ fn action_label(input: &Value, target: &str) -> String {
     }
 }
 
+/// What an action input does, naming its target ("Create task: Ship login").
+/// `tasks` names the task when the input carries only its id.
+pub fn action_operation(input: &Value, tasks: &[(String, String)]) -> String {
+    action_label(input, &action_target(input, tasks, "task"))
+}
+
 /// `planningHistoryEntry` for the event types the projection keeps.
 pub fn outcome_title(event_type: &str, payload: &Value) -> String {
     let operation = match payload.get("action") {
-        Some(input) if input.is_object() => {
-            action_label(input, &action_target(input, &[], "task"))
-        }
+        Some(input) if input.is_object() => action_operation(input, &[]),
         _ => "Project change".to_owned(),
     };
     match event_type {

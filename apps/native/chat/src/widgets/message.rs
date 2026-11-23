@@ -342,13 +342,13 @@ mod tests {
     #[gpui::test]
     fn link_callbacks_receive_only_real_targets(cx: &mut TestAppContext) {
         use autopilot_shared::design::ProjectTask;
-        use autopilot_shared::task_refs::TaskDirectory;
+        use autopilot_shared::refs::RefDirectory;
         use autopilot_ui::markdown::LinkHandler;
         use std::cell::RefCell;
         use std::rc::Rc;
 
         let opened = Rc::new(RefCell::new(Vec::new()));
-        let mut tasks = TaskDirectory::default();
+        let mut tasks = RefDirectory::default();
         tasks.set(&[ProjectTask {
             id: "ptask_known".into(),
             title: "Ship it".into(),
@@ -382,6 +382,80 @@ mod tests {
                 "board",
                 "ws:ws_1",
             ]
+        );
+    }
+
+    /// The bug this guards: ids an agent writes (in code spans, bold and
+    /// lists, of every kind) must resolve like ids the user sends. Laying out
+    /// the answer queues the ids it cannot name and wakes the host once; the
+    /// answer to that lookup names them.
+    #[gpui::test]
+    fn an_agent_answer_looks_up_the_ids_it_mentions(cx: &mut TestAppContext) {
+        use autopilot_shared::refs::{RefDirectory, Reference};
+        use autopilot_ui::markdown::LinkHandler;
+
+        struct AnswerProbe {
+            links: LinkHandler,
+        }
+
+        impl Render for AnswerProbe {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let mut fixture = Fixture::new();
+                fixture.links = self.links.clone();
+                let entry = ChatEntry {
+                    key: "a1".into(),
+                    role: ChatRole::Agent,
+                    kind: ChatEntryKind::Text,
+                    text: Some(
+                        concat!(
+                            "Delegated `ptask_e6b7833df3` as **ws_40d8bfa532**.\n\n",
+                            "- run `run_00000000b2`\n- proposal paction_0a1b2c3d4e\n",
+                            "- note `pnote_3580a4c83a`\n",
+                        )
+                        .into(),
+                    ),
+                    ..Default::default()
+                };
+                div().w(px(600.)).child(Answer.render(&entry, &fixture.ctx(), window, cx))
+            }
+        }
+
+        cx.update(autopilot_ui::init);
+        let directory = Rc::new(RefCell::new(RefDirectory::default()));
+        directory.borrow_mut().set(&[autopilot_shared::design::ProjectTask {
+            id: "ptask_e6b7833df3".into(),
+            title: "Ids in chat show as names".into(),
+            ..Default::default()
+        }]);
+        let wakes = Rc::new(RefCell::new(0));
+        let woke = wakes.clone();
+        let links = LinkHandler::new(|_, _| {})
+            .with_tasks(directory.clone(), |_, _| {})
+            .with_references(move || *woke.borrow_mut() += 1, |_, _| {});
+        let (_, cx) = cx.add_window_view(|_, _| AnswerProbe { links });
+        cx.run_until_parked();
+
+        assert_eq!(*wakes.borrow(), 1, "one wake for the whole message");
+        let asked = directory.borrow_mut().take_wanted();
+        assert_eq!(
+            asked,
+            ["ws_40d8bfa532", "run_00000000b2", "paction_0a1b2c3d4e", "pnote_3580a4c83a"]
+        );
+        assert_eq!(directory.borrow().label("ws_40d8bfa532"), "loading workstream…");
+        directory.borrow_mut().answer(
+            &asked,
+            vec![Reference {
+                id: "ws_40d8bfa532".into(),
+                kind: "workstream".into(),
+                title: "Readable ids".into(),
+                ..Default::default()
+            }],
+        );
+        assert_eq!(directory.borrow().label("ws_40d8bfa532"), "Readable ids");
+        assert_eq!(directory.borrow().label("pnote_3580a4c83a"), "unavailable note");
+        assert_eq!(
+            directory.borrow().label("ptask_e6b7833df3"),
+            "Ids in chat show as names"
         );
     }
 

@@ -5,8 +5,9 @@
 //! What a link click does belongs to the host ([`LinkHandler`]): a hosted
 //! surface asks the shell, a standalone one asks the platform.
 //!
-//! A task id in prose is looked up as it is laid out and shows the task's
-//! title as a link that opens it; the id itself is only in the tooltip.
+//! A reference id (task, workstream, run, planning action, note) is looked up
+//! as it is laid out and shows the thing's name as a link that opens it; the
+//! id itself is only in the tooltip.
 
 use crate::selection::{self, SelectableText, TranscriptSelection};
 use crate::theme::{color, theme, MONO_FONT};
@@ -14,7 +15,8 @@ use crate::tooltip::tooltip;
 pub use autopilot_shared::markdown::is_openable;
 use autopilot_shared::bug_report::FailingCall;
 use autopilot_shared::markdown::{self, Alignment, Block, Span};
-use autopilot_shared::task_refs::{self, Resolved, TaskDirectory, TaskSummary};
+use autopilot_shared::refs::{RefDirectory, Reference, Resolved, TaskSummary};
+use std::borrow::Cow;
 use gpui::{
     div, prelude::*, px, AnyElement, App, ElementId, FontStyle, FontWeight, HighlightStyle,
     InteractiveText, SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle,
@@ -27,8 +29,10 @@ use std::rc::Rc;
 type Open = Rc<dyn Fn(&str, &mut App)>;
 type Navigate = Rc<dyn Fn(&mut App)>;
 type Report = Rc<dyn Fn(FailingCall, &mut App)>;
+type OpenReference = Rc<dyn Fn(Reference, &mut App)>;
+type Wake = Rc<dyn Fn()>;
 
-/// What a click on rendered text does, and the tasks references resolve
+/// What a click on rendered text does, and the directory references resolve
 /// against. Clones share the same live directory.
 #[derive(Clone)]
 pub struct LinkHandler {
@@ -37,15 +41,18 @@ pub struct LinkHandler {
     open_board: Option<Navigate>,
     open_workstream: Option<Open>,
     report: Option<Report>,
-    tasks: Rc<RefCell<TaskDirectory>>,
+    open_reference: Option<OpenReference>,
+    /// Told when a layout queued ids for the host to look up.
+    wake: Option<Wake>,
+    tasks: Rc<RefCell<RefDirectory>>,
 }
 
 impl LinkHandler {
     /// `open_url` gets the http(s) links the user clicks; only openable ones
-    /// reach it. Without [`Self::with_tasks`], task references have nothing
-    /// to resolve against and read as unavailable.
+    /// reach it. Without [`Self::with_tasks`] and [`Self::with_references`],
+    /// references have nothing to resolve against and read as unavailable.
     pub fn new(open_url: impl Fn(&str, &mut App) + 'static) -> Self {
-        let mut tasks = TaskDirectory::default();
+        let mut tasks = RefDirectory::default();
         tasks.set_failed();
         Self {
             open_url: Rc::new(open_url),
@@ -53,15 +60,17 @@ impl LinkHandler {
             open_board: None,
             open_workstream: None,
             report: None,
+            open_reference: None,
+            wake: None,
             tasks: Rc::new(RefCell::new(tasks)),
         }
     }
 
-    /// Resolve task references against `tasks`; `open_task` gets the id of a
-    /// clicked, resolved reference.
+    /// Resolve references against `tasks`; `open_task` gets the id of a
+    /// clicked, resolved task reference.
     pub fn with_tasks(
         mut self,
-        tasks: Rc<RefCell<TaskDirectory>>,
+        tasks: Rc<RefCell<RefDirectory>>,
         open_task: impl Fn(&str, &mut App) + 'static,
     ) -> Self {
         self.tasks = tasks;
@@ -79,6 +88,22 @@ impl LinkHandler {
     ) -> Self {
         self.open_board = Some(Rc::new(open_board));
         self.open_workstream = Some(Rc::new(open_workstream));
+        self
+    }
+
+    /// Look up the workstreams, runs, actions and notes references name, and
+    /// open them. `wake` is told (during layout, so it only queues work) when
+    /// ids wait in the directory for the host to look up with
+    /// [`RefDirectory::take_wanted`]; `open` gets a clicked, resolved one.
+    /// Call after [`Self::with_tasks`], on the directory it set.
+    pub fn with_references(
+        mut self,
+        wake: impl Fn() + 'static,
+        open: impl Fn(Reference, &mut App) + 'static,
+    ) -> Self {
+        self.tasks.borrow_mut().enable_lookup();
+        self.wake = Some(Rc::new(wake));
+        self.open_reference = Some(Rc::new(open));
         self
     }
 
@@ -115,10 +140,25 @@ impl LinkHandler {
     /// A task reference's readable state: its title, `loading task…`, or
     /// `unavailable task`. Never the raw id while the directory can answer.
     pub fn task_text(&self, id: &str) -> Option<String> {
-        match self.tasks.borrow().resolve(id) {
-            Resolved::Task(task) => Some(task.label().to_owned()),
-            Resolved::Loading => Some(task_refs::LOADING.to_owned()),
-            Resolved::Unavailable => Some(task_refs::UNAVAILABLE.to_owned()),
+        Some(self.tasks.borrow().label(id).into_owned())
+    }
+
+    /// Open a resolved workstream, run, action or note reference.
+    pub fn open_reference(&self, id: &str, cx: &mut App) {
+        let item = self.tasks.borrow().item(id).cloned();
+        if let (Some(item), Some(open)) = (item, &self.open_reference) {
+            open(item, cx);
+        }
+    }
+
+    /// Queue the ids a layout could not name, and tell the host once.
+    fn want(&self, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        let wake = self.tasks.borrow_mut().want(ids.iter().map(String::as_str));
+        if let (true, Some(wake)) = (wake, &self.wake) {
+            wake();
         }
     }
 
@@ -159,17 +199,17 @@ impl LinkHandler {
         }
     }
 
-    /// Replace every resolved task id in a generated sentence with its title,
-    /// so a card never shows a raw id while a name exists.
-    pub fn task_labels(&self, text: &str) -> String {
+    /// Replace every resolved reference id in a generated sentence with its
+    /// name, so a card never shows a raw id while a name exists.
+    pub fn reference_labels(&self, text: &str) -> String {
         let tasks = self.tasks.borrow();
         let mut out = String::with_capacity(text.len());
         let mut at = 0;
-        for range in task_refs::find(text) {
+        for range in autopilot_shared::refs::find(text) {
             out.push_str(&text[at..range.start]);
             let id = &text[range.clone()];
             match tasks.resolve(id) {
-                Resolved::Task(task) => out.push_str(task.label()),
+                Resolved::Task(_) | Resolved::Item(_) => out.push_str(&tasks.label(id)),
                 _ => out.push_str(id),
             }
             at = range.end;
@@ -183,6 +223,17 @@ impl LinkHandler {
 enum Target {
     Url(String),
     Task(String),
+    Reference(String),
+}
+
+impl Target {
+    fn open(&self, on_link: &LinkHandler, cx: &mut App) {
+        match self {
+            Target::Url(url) => on_link.open_url(url, cx),
+            Target::Task(id) => on_link.open_task(id, cx),
+            Target::Reference(id) => on_link.open_reference(id, cx),
+        }
+    }
 }
 
 /// The blocks of `text`, for a flex column the caller styles. `id` keeps the
@@ -555,15 +606,12 @@ fn table_row(row: TableRow<'_>, ctx: &mut Ctx) -> AnyElement {
         .into_any_element()
 }
 
-/// What a span shows: its own text, or for a task reference the resolved
-/// label — never the raw id.
-fn shown<'a>(span: &'a Span, tasks: &'a TaskDirectory) -> (&'a str, Option<Resolved<'a>>) {
-    match span.task.as_deref() {
-        Some(task) => {
-            let resolved = tasks.resolve(task);
-            (resolved.label(), Some(resolved))
-        }
-        None => (span.text.as_str(), None),
+/// What a span shows: its own text, or for a reference the resolved label —
+/// never the raw id.
+fn shown<'a>(span: &'a Span, tasks: &'a RefDirectory) -> (Cow<'a, str>, Option<Resolved<'a>>) {
+    match span.reference.as_deref() {
+        Some(id) => (tasks.label(id), Some(tasks.resolve(id))),
+        None => (Cow::Borrowed(span.text.as_str()), None),
     }
 }
 
@@ -620,11 +668,12 @@ fn rich(spans: &[Span], ctx: &mut Ctx) -> AnyElement {
     let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
     let mut links: Vec<(Range<usize>, Target)> = Vec::new();
     let mut tips: Vec<(Range<usize>, SharedString)> = Vec::new();
+    let mut wanted: Vec<String> = Vec::new();
     let tasks = ctx.on_link.tasks.borrow();
     for span in spans {
         let start = text.len();
         let (label, resolved) = shown(span, &tasks);
-        text.push_str(label);
+        text.push_str(&label);
         let range = start..text.len();
         let mut style = HighlightStyle::default();
         if span.bold {
@@ -648,7 +697,16 @@ fn rich(spans: &[Span], ctx: &mut Ctx) -> AnyElement {
                 tips.push((range.clone(), task.tooltip().into()));
                 Some(Target::Task(task.id.clone()))
             }
-            Some(_) => {
+            Some(Resolved::Item(item)) if ctx.on_link.open_reference.is_some() => {
+                tips.push((range.clone(), item.tooltip(&tasks.task_titles()).into()));
+                Some(Target::Reference(item.id.clone()))
+            }
+            // A name with nowhere to go reads as plain text.
+            Some(Resolved::Task(_) | Resolved::Item(_)) => None,
+            Some(resolved) => {
+                if let (Resolved::Loading(_), Some(id)) = (resolved, &span.reference) {
+                    wanted.push(id.clone());
+                }
                 style.font_style = Some(FontStyle::Italic);
                 style.color = Some(color(theme().base.faint).into());
                 None
@@ -673,6 +731,7 @@ fn rich(spans: &[Span], ctx: &mut Ctx) -> AnyElement {
         }
     }
     drop(tasks);
+    ctx.on_link.want(&wanted);
     let _ = ctx.advance(&text);
     let (element_id, block_id) = ctx.next_id();
     let selection = ctx.selectable();
@@ -690,13 +749,11 @@ fn rich(spans: &[Span], ctx: &mut Ctx) -> AnyElement {
     match selection {
         Some((message_id, state)) => {
             let click = (!ranges.is_empty()).then(|| {
-                Rc::new(
-                    move |ix: usize, _: &mut Window, cx: &mut App| match targets.get(ix) {
-                        Some(Target::Url(url)) => on_link.open_url(url, cx),
-                        Some(Target::Task(task_id)) => on_link.open_task(task_id, cx),
-                        None => {}
-                    },
-                ) as Rc<dyn Fn(usize, &mut Window, &mut App)>
+                Rc::new(move |ix: usize, _: &mut Window, cx: &mut App| {
+                    if let Some(target) = targets.get(ix) {
+                        target.open(&on_link, cx);
+                    }
+                }) as Rc<dyn Fn(usize, &mut Window, &mut App)>
             });
             SelectableText::new(
                 ElementId::Name(SharedString::from(element_id)),
@@ -716,10 +773,10 @@ fn rich(spans: &[Span], ctx: &mut Ctx) -> AnyElement {
                 return styled.into_any_element();
             }
             let interactive = InteractiveText::new(SharedString::from(element_id), styled)
-                .on_click(ranges, move |ix, _, cx| match targets.get(ix) {
-                    Some(Target::Url(url)) => on_link.open_url(url, cx),
-                    Some(Target::Task(task_id)) => on_link.open_task(task_id, cx),
-                    None => {}
+                .on_click(ranges, move |ix, _, cx| {
+                    if let Some(target) = targets.get(ix) {
+                        target.open(&on_link, cx);
+                    }
                 });
             if tips.is_empty() {
                 return interactive.into_any_element();
@@ -781,7 +838,7 @@ mod tests {
     }
 
     /// What the paragraphs of `markdown` show, references resolved.
-    fn shown_text(markdown: &str, tasks: &TaskDirectory) -> Vec<String> {
+    fn shown_text(markdown: &str, tasks: &RefDirectory) -> Vec<String> {
         document(markdown)
             .iter()
             .map(|block| match block {
@@ -794,8 +851,8 @@ mod tests {
             .collect()
     }
 
-    fn directory(title: &str) -> TaskDirectory {
-        let mut tasks = TaskDirectory::default();
+    fn directory(title: &str) -> RefDirectory {
+        let mut tasks = RefDirectory::default();
         tasks.set(&[autopilot_shared::design::ProjectTask {
             id: "ptask_92e782f4a3".into(),
             title: title.into(),
@@ -806,16 +863,17 @@ mod tests {
     }
 
     #[test]
-    fn task_references_show_titles_and_code_stays_literal() {
+    fn task_references_show_titles_and_commands_stay_literal() {
         let message =
             "Blocked by ptask_92e782f4a3 and ptask_0000000000; see (ptask_92e782f4a3).\n\n\
-            Run `ptask_92e782f4a3` first.\n\n```\nptask_92e782f4a3\n```";
+            Start `ptask_92e782f4a3`, then run `autopilot task show ptask_92e782f4a3`.\n\n\
+            ```\nptask_92e782f4a3\n```";
         let shown = shown_text(message, &directory("Ship login"));
         assert_eq!(
             shown,
             [
                 "Blocked by Ship login and unavailable task; see (Ship login).",
-                "Run ptask_92e782f4a3 first.",
+                "Start Ship login, then run autopilot task show ptask_92e782f4a3.",
                 "ptask_92e782f4a3",
             ]
         );
@@ -826,7 +884,7 @@ mod tests {
             "Blocked by Ship sign-in and unavailable task; see (Ship sign-in)."
         );
         assert_eq!(
-            shown_text(message, &TaskDirectory::default())[0],
+            shown_text(message, &RefDirectory::default())[0],
             "Blocked by loading task… and loading task…; see (loading task…)."
         );
     }
@@ -858,7 +916,7 @@ mod link_tests {
     use autopilot_shared::design::ProjectTask;
 
     fn links() -> LinkHandler {
-        let mut tasks = TaskDirectory::default();
+        let mut tasks = RefDirectory::default();
         tasks.set(&[
             ProjectTask {
                 id: "ptask_known".into(),
@@ -879,7 +937,7 @@ mod link_tests {
     fn task_references_resolve_to_titles_and_unavailable_ids_stay_raw() {
         let handler = links();
         assert_eq!(
-            handler.task_labels("See ptask_known, ptask_untitled and ptask_gone."),
+            handler.reference_labels("See ptask_known, ptask_untitled and ptask_gone."),
             "See Ship the readable transcript, untitled task and ptask_gone."
         );
         assert_eq!(

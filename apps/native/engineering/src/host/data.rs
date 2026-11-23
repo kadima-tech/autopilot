@@ -31,6 +31,10 @@ pub(super) enum Inbound {
     OpenBoard,
     /// A workstream reference was clicked in some chat.
     OpenWorkstream(String),
+    /// A layout queued reference ids it could not name.
+    LookUpReferences,
+    /// A resolved workstream, run, action or note reference was clicked.
+    OpenReference(Box<autopilot_shared::refs::Reference>),
     /// "Report" on a failed call in some chat.
     ReportCall(Box<FailingCall>),
     /// The workspace configuration the control plane served.
@@ -302,6 +306,8 @@ impl AppWindow {
                     cx,
                 );
             }
+            Inbound::LookUpReferences => self.look_up_references(cx),
+            Inbound::OpenReference(reference) => self.open_reference(&reference, window, cx),
             Inbound::ReportCall(call) => self.report_bug(Some(*call), window, cx),
             Inbound::Config(config) => self.set_config(*config, window, cx),
         }

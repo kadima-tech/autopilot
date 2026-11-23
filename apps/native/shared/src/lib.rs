@@ -43,7 +43,8 @@
 //! - [`panel_sizes`]: every resizable sidebar and panel, its bounds, and the
 //!   widths the user chose per project.
 //! - [`view_state`]: what each built-in view saves in the state file.
-//! - [`task_refs`]: `ptask_…` ids in agent text and the titles they render as.
+//! - [`refs`]: the ids chat text mentions (tasks, workstreams, runs, planning
+//!   actions, notes) and the names they render as.
 //! - [`voice`]: voice mode: the wake phrase, listening, thinking and speaking
 //!   lifecycle, its wording, its settings and models, and what may be spoken.
 //! - [`text`]: pointer selection in plain text (the word a double-click hits).
@@ -88,12 +89,12 @@ pub mod present;
 pub mod projects;
 pub mod read_cache;
 pub mod refinement;
+pub mod refs;
 pub mod routing;
 /// Runtime identity and approval: the contracts' implementation.
 pub use autopilot_contracts::runtime_identity;
 pub mod stream;
 pub mod surface;
-pub mod task_refs;
 pub mod task_snapshot;
 pub mod text;
 pub mod theme;

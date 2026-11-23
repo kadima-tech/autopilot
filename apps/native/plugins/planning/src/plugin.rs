@@ -113,7 +113,13 @@ impl View for PlanningView {
                         screen.focus_task(id.to_owned(), cx);
                     }
                 }
-                intents::NOTES_OPEN => screen.show_notes(cx),
+                intents::NOTES_OPEN => {
+                    screen.show_notes(cx);
+                    // A note reference opens that note.
+                    if let Some(id) = intent.text("id") {
+                        screen.open_note(id.to_owned(), cx);
+                    }
+                }
                 intents::PM_OPEN => {
                     screen.show_pm(intent.text("conversation").map(str::to_owned), cx)
                 }

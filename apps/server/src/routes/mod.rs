@@ -4,6 +4,7 @@
 mod health;
 mod mcp;
 mod project_workflow;
+mod references;
 mod routing;
 mod tools;
 
@@ -13,5 +14,5 @@ use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new().merge(health::routes()).merge(mcp::routes())
-        .merge(project_workflow::routes()).merge(routing::routes()).merge(tools::routes())
+        .merge(project_workflow::routes()).merge(references::routes()).merge(routing::routes()).merge(tools::routes())
 }
