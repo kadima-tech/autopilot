@@ -526,6 +526,16 @@ the swarm, set `AUTOPILOT_PORT` and use that port in the URLs.
 - For `pnpm dev` the variables can live in the checkout's `.env`. A token in
   `.env` also switches a fully local `pnpm dev` to authenticated mode;
   `scripts/dev.mjs` passes it to the local worker.
+- **A remote worker follows main by itself.** Every 10 minutes `pnpm dev`
+  fetches main. When the checkout is a clean `main` that main has moved past,
+  the worker finishes the runs it has in flight, takes the first idle moment to
+  exit, and `pnpm dev` fast-forwards, rebuilds and starts it again
+  (`scripts/worker-update.mjs`, `apps/worker/src/self_update.rs`). A checkout on
+  another branch, with local commits or uncommitted changes is left alone, and
+  a main that does not build is skipped. Settings → Computers shows each
+  worker's commit and why it stays where it is. `AUTOPILOT_WORKER_AUTO_UPDATE=0`
+  turns this off. `scripts/dev.mjs` itself is the version that was running at
+  start; restart `pnpm dev` to pick up its own changes.
 
 ## Operations
 
@@ -602,3 +612,4 @@ vendor billing.
 | `AUTOPILOT_WORKER_TRANSPORT=git` | worker | use git mode even when the API's data directory is visible |
 | `AUTOPILOT_REMOTE_URL` | `pnpm dev` | start this machine's worker against a remote control plane |
 | `AUTOPILOT_REMOTE_WORKER=1` | `pnpm dev` | enroll this machine's worker against a remote control plane |
+| `AUTOPILOT_WORKER_AUTO_UPDATE=0` | `pnpm dev` | keep the remote worker on its current commit instead of following main |

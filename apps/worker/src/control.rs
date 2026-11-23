@@ -114,6 +114,8 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
             workspaces: Some(vec![WorkspaceTransport::Shared, WorkspaceTransport::Git]),
             forge_workspace: Some(true),
             checkout_on_demand: Some(true),
+            commit: autopilot_worker_kit::env::raw_var(crate::self_update::COMMIT_ENV).filter(|commit| !commit.trim().is_empty()),
+            update_note: autopilot_worker_kit::env::raw_var(crate::self_update::NOTE_ENV).filter(|note| !note.trim().is_empty()),
         },
     }))
 }

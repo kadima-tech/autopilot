@@ -2,6 +2,16 @@
 
 ## Maintenance Log
 
+### 2026-11-23 — Remote workers follow main by themselves
+
+A fix in the worker (the empty-repository fix, the canvas read-only checkout)
+reached no remote Mac until someone pulled and restarted it there, and nothing
+showed which build a worker ran. `pnpm dev` in remote-worker mode now fetches
+main every 10 minutes and, once the worker is idle, fast-forwards, rebuilds and
+restarts it. Workers report `commit` and `updateNote` in their capabilities,
+shown in Settings → Computers. Needs one last manual update on each Mac (pull
+and restart `pnpm dev`) to get the new supervisor. See `docs/deployment.md`.
+
 ### 2026-11-23 — Merging a workstream removes its worktrees
 
 - **Changed:** a merged workstream (provider sync, Merge in the app, or a local fast-forward) now has its checkouts removed like an archived one: the API's `DATA_DIR/worktrees/<id>` and every git runtime's worktree (`workspaces.release`). About 199 GB of worktrees of already-merged pull requests had piled up on the Mac Studio runtime.

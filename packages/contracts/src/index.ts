@@ -4080,6 +4080,10 @@ export type WorkerHello = {
     forgeWorkspace?: boolean;
     /** Prepares a checkout on demand for `workspace.exec` (`checkout`); older workers must not receive one. */
     checkoutOnDemand?: boolean;
+    /** The commit the worker was built from, when its supervisor knows it. */
+    commit?: string;
+    /** Why its supervisor cannot update it to the latest main (local changes, another branch, a failed build). */
+    updateNote?: string;
   };
 };
 

@@ -178,6 +178,21 @@ pub fn computer_detail(computer: &ComputerView, now: i64) -> String {
     parts.join(" · ")
 }
 
+/// Which build a worker runs and, when it cannot follow main, why; from its
+/// capabilities (`commit`, `updateNote`). A worker that reports neither
+/// predates version reporting or runs outside `pnpm dev`.
+pub fn worker_version_line(capabilities: &serde_json::Map<String, serde_json::Value>) -> String {
+    let text = |key: &str| capabilities.get(key).and_then(|value| value.as_str()).map(str::trim).filter(|value| !value.is_empty());
+    let version = match text("commit") {
+        Some(commit) => format!("Worker at {}", &commit[..commit.len().min(7)]),
+        None => "Worker version unknown: it predates version reporting or was not started by `pnpm dev`".to_owned(),
+    };
+    match text("updateNote") {
+        Some(note) => format!("{version}. {note}"),
+        None => version,
+    }
+}
+
 /// What work this computer can take, in one sentence.
 pub fn computer_work_line(computer: &ComputerView) -> String {
     if !computer
@@ -306,6 +321,17 @@ pub fn audit_actor(entry: &VaultAuditEntry) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_worker_says_which_build_it_runs_and_why_it_stays_there() {
+        let caps = |value: serde_json::Value| value.as_object().cloned().unwrap();
+        assert_eq!(worker_version_line(&caps(serde_json::json!({ "commit": "0f298d40abc" }))), "Worker at 0f298d4");
+        assert_eq!(
+            worker_version_line(&caps(serde_json::json!({ "commit": "0f298d40abc", "updateNote": "The worker's checkout has uncommitted changes, so it does not update itself." }))),
+            "Worker at 0f298d4. The worker's checkout has uncommitted changes, so it does not update itself."
+        );
+        assert!(worker_version_line(&caps(serde_json::json!({}))).starts_with("Worker version unknown"));
+    }
+
     use super::*;
     use crate::harness_credentials::{
         ComputerView, CredentialProfileRef, HarnessCredentialView, VaultAuditEntry, VaultDeviceView,

@@ -70,6 +70,12 @@ pub struct WorkerCapabilities {
     /// (`WorkspaceExec::checkout`); an older worker must not be sent one.
     #[contract(optional)]
     pub checkout_on_demand: Option<bool>,
+    /// The commit the worker was built from, when its supervisor knows it.
+    #[contract(optional)]
+    pub commit: Option<String>,
+    /// Why its supervisor cannot update it to the latest main (local changes, another branch, a failed build).
+    #[contract(optional)]
+    pub update_note: Option<String>,
 }
 
 #[view]

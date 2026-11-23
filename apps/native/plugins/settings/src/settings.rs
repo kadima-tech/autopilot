@@ -2380,6 +2380,12 @@ impl SettingsScreen {
                             .child("Runs, PM turns and design stages together, across every harness and account."),
                     ),
             );
+            card = card.child(
+                div()
+                    .text_size(text::small())
+                    .text_color(color(base.faint))
+                    .child(autopilot_shared::present::worker_version_line(&worker.capabilities)),
+            );
         }
         if !computer.installable.is_empty() && state == RuntimeApprovalState::Approved && computer.online {
             let installing = self.installing.clone();

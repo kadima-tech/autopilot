@@ -24,6 +24,7 @@ mod profile_usage;
 mod project_files;
 mod registry;
 mod scripted;
+mod self_update;
 mod sleep_guard;
 mod state;
 mod vault;
@@ -111,6 +112,21 @@ async fn harnesses(as_json: bool) -> i32 {
     0
 }
 
+/// Stop every run, release what the worker holds and exit with `code`.
+async fn shut_down(shared: &Arc<state::Shared>, code: i32) {
+    for run in shared.active.lock().unwrap_or_else(|p| p.into_inner()).values() {
+        run.cancel.cancel();
+    }
+    shared.sleep.stop();
+    // A sandbox left behind keeps a container and its credentials around.
+    autopilot_worker_kit::openshell::reap_sandboxes();
+    let workspace = shared.workspace.lock().unwrap_or_else(|p| p.into_inner()).take();
+    if let Some(workspace) = workspace {
+        workspace.close().await;
+    }
+    std::process::exit(code);
+}
+
 /// Ctrl-C, or SIGTERM from a supervisor (Docker, launchd, systemd).
 async fn stop_signal() {
     #[cfg(unix)]
@@ -176,18 +192,15 @@ async fn serve() -> i32 {
     let stopping = shared.clone();
     tokio::spawn(async move {
         stop_signal().await;
-        for run in stopping.active.lock().unwrap_or_else(|p| p.into_inner()).values() {
-            run.cancel.cancel();
-        }
-        stopping.sleep.stop();
-        // A sandbox left behind keeps a container and its credentials around.
-        autopilot_worker_kit::openshell::reap_sandboxes();
-        let workspace = stopping.workspace.lock().unwrap_or_else(|p| p.into_inner()).take();
-        if let Some(workspace) = workspace {
-            workspace.close().await;
-        }
-        std::process::exit(0);
+        shut_down(&stopping, 0).await;
     });
+    if let Some(file) = self_update::update_file() {
+        let updating = shared.clone();
+        tokio::spawn(async move {
+            self_update::idle_with_update(updating.clone(), file).await;
+            shut_down(&updating, self_update::UPDATE_EXIT_CODE).await;
+        });
+    }
     control::run(shared).await;
     0
 }
