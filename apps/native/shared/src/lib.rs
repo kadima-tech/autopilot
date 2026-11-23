@@ -70,6 +70,7 @@ pub mod client_identity;
 pub mod de;
 pub mod design;
 pub mod environments;
+pub mod frame_meter;
 pub mod harness;
 pub mod harness_credentials;
 pub mod images;

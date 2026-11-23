@@ -334,10 +334,11 @@ fn excerpt(text: &str) -> String {
 }
 
 /// A frame's design: its root element, and a fingerprint of what was stored
-/// so a layout is computed once per change rather than once per frame.
+/// so a layout is computed once per change rather than once per frame. The
+/// tree is shared, so what draws it can keep it without copying it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Design {
-    pub root: Node,
+    pub root: std::sync::Arc<Node>,
     pub fingerprint: u64,
 }
 
@@ -347,7 +348,7 @@ impl Design {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         value.to_string().hash(&mut hasher);
         Some(Design {
-            root,
+            root: std::sync::Arc::new(root),
             fingerprint: hasher.finish(),
         })
     }

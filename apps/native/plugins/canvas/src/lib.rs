@@ -11,6 +11,7 @@
 
 mod agent;
 mod artboard;
+mod bench;
 mod board;
 mod chrome;
 mod design;
@@ -39,11 +40,11 @@ pub fn render_design_frame(
         .iter()
         .find(|candidate| candidate["id"] == frame)?;
     let design = design::Design::read(&found["design"])?;
-    let laid = design::layout::layout(
+    let laid = Rc::new(artboard::Laid::new(design::layout::layout(
         &design.root,
         &tokens,
         &mut artboard::TextMeasure::new(window),
-    );
+    )));
     let images = HashMap::new();
     let art = artboard::Art {
         root: &design.root,
@@ -71,7 +72,6 @@ use autopilot_ui::images::{self, Picture};
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::web_preview;
 use autopilot_ui::TextInput;
-use design::layout::Boxed;
 use design::Tokens;
 use gpui::{
     prelude::*, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
@@ -193,7 +193,11 @@ pub struct CanvasScreen {
     tokens: Rc<Tokens>,
     /// Each design's layout, by frame and fingerprint: laid out once per
     /// change, so zooming only scales it.
-    layouts: RefCell<HashMap<(String, u64), Rc<Boxed>>>,
+    layouts: RefCell<HashMap<(String, u64), Rc<artboard::Laid>>>,
+    /// Frame times and the scripted run, when asked for (see `bench`).
+    probe: Option<Rc<bench::Probe>>,
+    /// `AUTOPILOT_CANVAS_ZOOM`: the first Fit, zoomed by this.
+    initial_zoom: Option<f64>,
     /// The inspector's field for each element property, made when first shown.
     prop_fields: HashMap<&'static str, Entity<TextInput>>,
     fields: Fields,
@@ -268,6 +272,8 @@ impl CanvasScreen {
             images: HashMap::new(),
             tokens: Rc::default(),
             layouts: RefCell::default(),
+            probe: bench::Probe::from_env(),
+            initial_zoom: bench::Probe::initial_zoom(),
             prop_fields: HashMap::new(),
             fields,
             agent: None,
@@ -318,7 +324,7 @@ impl CanvasScreen {
     }
 
     /// A design frame's layout, computed once per change of its design.
-    fn laid_out(&self, frame: &model::Frame, window: &Window) -> Option<Rc<Boxed>> {
+    fn laid_out(&self, frame: &model::Frame, window: &Window) -> Option<Rc<artboard::Laid>> {
         if frame.kind != "design" {
             return None;
         }
@@ -327,11 +333,11 @@ impl CanvasScreen {
         if let Some(laid) = self.layouts.borrow().get(&key) {
             return Some(laid.clone());
         }
-        let laid = Rc::new(design::layout::layout(
+        let laid = Rc::new(artboard::Laid::new(design::layout::layout(
             &design.root,
             &self.tokens,
             &mut artboard::TextMeasure::new(window),
-        ));
+        )));
         let mut layouts = self.layouts.borrow_mut();
         // Old versions' layouts go once the cache grows past any one canvas.
         if layouts.len() > 400 {

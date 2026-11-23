@@ -114,7 +114,7 @@ impl CanvasScreen {
                 mode,
                 picked: None,
                 picture: self.images.get(&frame.image),
-                art: laid.as_deref().map(|laid| SheetArt {
+                art: laid.as_ref().map(|laid| SheetArt {
                     laid,
                     tokens: &self.tokens,
                     images: &self.images,

@@ -4,15 +4,17 @@
 //! strips it back for flow review; both keep the same elements. A design
 //! frame's sheet is its element tree, drawn natively by [`artboard`].
 
-use super::artboard::{self, Art};
-use super::design::layout::Boxed;
+use super::artboard::{self, Art, Laid};
 use super::design::Tokens;
 use super::model::{Frame, Layer, Representation, FRAME_H, FRAME_W, SCREEN_W, TAG_H};
 use autopilot_shared::design::preview::preview_document;
-use autopilot_ui::images::{picture_element, Picture};
+use autopilot_ui::images::Picture;
 use autopilot_ui::theme::color;
 use autopilot_ui::web_preview::{self, web_preview};
-use gpui::{div, prelude::*, px, AnyElement, App, Div, FontWeight, SharedString, Stateful, Window};
+use gpui::{
+    div, img, prelude::*, px, AnyElement, App, Div, FontWeight, ObjectFit, SharedString, Stateful,
+    Window,
+};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -71,7 +73,7 @@ pub enum Mode {
 
 /// A design frame's layout and what it is drawn with.
 pub struct SheetArt<'a> {
-    pub laid: &'a Boxed,
+    pub laid: &'a Rc<Laid>,
     pub tokens: &'a Tokens,
     pub images: &'a HashMap<String, Picture>,
     /// The element selected in this frame, outlined in Edit mode.
@@ -184,8 +186,9 @@ pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
             well(look, scale, "No HTML page")
         } else if mode == Mode::Edit {
             match picture {
+                // The still is the frame's shape, so it fills it exactly.
                 Some(picture) => {
-                    picture_body(look, scale, picture, width, height, "Rendering screen…")
+                    picture_body(look, scale, picture, ObjectFit::Fill, "Rendering screen…")
                 }
                 None => well(look, scale, "HTML page · open Full screen to view"),
             }
@@ -210,7 +213,7 @@ pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
     // An image screen is the picture itself.
     if frame.kind == "image" {
         let body = match picture {
-            Some(picture) => picture_body(look, scale, picture, width, height, "Loading image…"),
+            Some(picture) => picture_body(look, scale, picture, ObjectFit::Contain, "Loading image…"),
             None => well(look, scale, "Loading image…"),
         };
         return div()
@@ -294,18 +297,21 @@ fn fitted_document(body: &str) -> String {
     preview_document(&fitted)
 }
 
-/// A screen's picture filling `width` × `height`, or a note while it loads
-/// or when it failed.
+/// A screen's picture scaled to its sheet by `fit`, at any zoom (never
+/// capped at the picture's own pixel size, so it stays locked to the
+/// frame), or a note while it loads or when it failed.
 fn picture_body(
     look: &palette::Sheet,
     scale: f32,
     picture: &Picture,
-    width: f32,
-    height: f32,
+    fit: ObjectFit,
     loading: &'static str,
 ) -> AnyElement {
     match picture {
-        Picture::Ready { .. } => picture_element(picture, width, height).into_any_element(),
+        Picture::Ready { image, .. } => img(image.clone())
+            .size_full()
+            .object_fit(fit)
+            .into_any_element(),
         Picture::Failed(reason) => well(look, scale, reason.clone()),
         Picture::Loading => well(look, scale, loading),
     }
