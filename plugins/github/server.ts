@@ -32,7 +32,7 @@ export default defineTrustedPlugin({
       fetch: (input, init) => fetch(input, init),
       resolveToken: () => github.token(),
     });
-    registerAppReleaseRoutes(app, db, {
+    registerAppReleaseRoutes(app, {
       ...appReleaseOptionsFromEnv(),
       fetch: (input, init) => fetch(input, init),
       download: (url, init) => fetch(url, init),

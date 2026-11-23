@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
-import type { Db } from "../../apps/api/src/db";
-import { activeRunRefusal } from "../../apps/api/src/domain/app-update";
 import {
   DEV_BUILD_MARKER,
   appReleaseOptionsFromEnv,
@@ -27,10 +25,6 @@ function release(build: number, overrides: Record<string, unknown> = {}) {
     assets: [{ id: 1000 + build, name: asset, size: 1234 }],
     ...overrides,
   };
-}
-
-function fakeDb(activeRuns: number): Db {
-  return { one: async () => ({ n: activeRuns }) } as unknown as Db;
 }
 
 function deps(releases: unknown[], overrides: Partial<AppReleaseDeps> = {}): AppReleaseDeps & { calls: string[] } {
@@ -71,33 +65,23 @@ test("the newest dev build is the highest build number, not the first listed", (
   assert.equal(newestDevBuild([]), null);
 });
 
-test("GET /api/app-releases/dev answers the newest build and the active-run guard", async () => {
+test("GET /api/app-releases/dev answers the newest build, and active runs never hold it back", async () => {
   const app = Fastify();
   const d = deps([release(5), release(6)]);
-  registerAppReleaseRoutes(app, fakeDb(2), { ...d, repository: "acme/app" });
+  registerAppReleaseRoutes(app, { ...d, repository: "acme/app" });
   const res = await app.inject({ method: "GET", url: "/api/app-releases/dev" });
   assert.equal(res.statusCode, 200);
   const body = res.json();
   assert.equal(body.release.build, 6);
   assert.equal(body.release.sha256, SHA);
-  assert.equal(body.activeRuns, 2);
-  assert.equal(body.blockedReason, activeRunRefusal(2));
+  assert.equal(body.blockedReason, undefined, "a run on a worker does not stop for an app update");
   assert.match(d.calls[0] ?? "", /\/repos\/acme\/app\/releases\?per_page=30$/);
-  await app.close();
-});
-
-test("without active runs nothing blocks the install", async () => {
-  const app = Fastify();
-  registerAppReleaseRoutes(app, fakeDb(0), deps([release(5)]));
-  const body = (await app.inject({ method: "GET", url: "/api/app-releases/dev" })).json();
-  assert.equal(body.activeRuns, 0);
-  assert.equal(body.blockedReason, null);
   await app.close();
 });
 
 test("without a GitHub credential the check says why", async () => {
   const app = Fastify();
-  registerAppReleaseRoutes(app, fakeDb(0), deps([], { resolveToken: async () => null }));
+  registerAppReleaseRoutes(app, deps([], { resolveToken: async () => null }));
   const res = await app.inject({ method: "GET", url: "/api/app-releases/dev" });
   assert.equal(res.statusCode, 502);
   assert.match(res.json().error, /no GitHub credential/);
@@ -109,7 +93,6 @@ test("an asset streams through the control plane with the credential", async () 
   const seen: Array<{ url: string; headers: Record<string, string> }> = [];
   registerAppReleaseRoutes(
     app,
-    fakeDb(0),
     deps([], {
       repository: "acme/app",
       download: async (url, init) => {
@@ -132,7 +115,6 @@ test("a failed asset download is a 502 with GitHub's status, and a bad id is ref
   const app = Fastify();
   registerAppReleaseRoutes(
     app,
-    fakeDb(0),
     deps([], { download: async () => new Response("Not Found", { status: 404 }) }),
   );
   const failed = await app.inject({ method: "GET", url: "/api/app-releases/assets/77" });

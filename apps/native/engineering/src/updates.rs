@@ -227,7 +227,6 @@ impl Updater {
     fn render_available(
         &self,
         release: &Release,
-        blocked: Option<&str>,
         installing: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -259,15 +258,11 @@ impl Updater {
                     &self.current,
                     &Check::Available {
                         release: release.clone(),
-                        blocked: None,
                     },
                 ))
                 .into_any_element(),
             details.into_any_element(),
         ];
-        if let Some(reason) = blocked {
-            body.push(Banner::warning(reason.to_owned()).into_any_element());
-        }
         if installing {
             body.push(hint_text("Downloading and verifying the new build. Autopilot relaunches when it is in place.").into_any_element());
         }
@@ -275,18 +270,12 @@ impl Updater {
     }
 }
 
-/// Re-check the guard, then install over the bundle this app runs from.
+/// Install over the bundle this app runs from.
 fn install(
     client: &ApiClient,
     current: &BuildInfo,
     release: &Release,
 ) -> Result<std::path::PathBuf, String> {
-    // Runs may have started since the dialog opened.
-    let answer =
-        rules::fetch(client).map_err(|e| format!("Could not check for active runs: {e}"))?;
-    if let Some(reason) = answer.blocked_reason.filter(|r| !r.trim().is_empty()) {
-        return Err(reason);
-    }
     if !current.is_published() {
         return Err("This is a local build, so there is nothing to update in place".to_owned());
     }
@@ -315,11 +304,11 @@ impl Render for Updater {
                     .child(hint_text(rules::CHECKING))
                     .child(hint_text(format!("You have {}.", self.current.label())));
             }
-            Phase::Found(Check::Available { release, blocked }) => {
+            Phase::Found(Check::Available { release }) => {
                 let install = release.clone();
                 dialog = dialog
                     .on_close(close)
-                    .children(self.render_available(&release, blocked.as_deref(), false, cx))
+                    .children(self.render_available(&release, false, cx))
                     .footer(div().flex_1())
                     .footer(Button::new("updates-later", rules::LATER).on_click(
                         cx.listener(|this, _: &ClickEvent, window, cx| this.close(window, cx)),
@@ -327,7 +316,6 @@ impl Render for Updater {
                     .footer(
                         Button::new("updates-install", rules::INSTALL)
                             .primary()
-                            .disabled(blocked.is_some())
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.install(install.clone(), cx)
                             })),
@@ -335,7 +323,7 @@ impl Render for Updater {
             }
             Phase::Installing(release) => {
                 dialog = dialog
-                    .children(self.render_available(&release, None, true, cx))
+                    .children(self.render_available(&release, true, cx))
                     .footer(div().flex_1())
                     .footer(Button::new("updates-later", rules::LATER).disabled(true))
                     .footer(

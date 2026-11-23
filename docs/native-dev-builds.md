@@ -23,7 +23,6 @@ them, installs them and relaunches into them.
   (`plugins/github/app-releases.ts`) returns the newest dev build. It uses
   the GitHub credential the API already holds for bug reports
   (`GITHUB_TOKEN`, `GH_TOKEN`, `gh auth`, or the app's GitHub connection).
-  The answer also carries the stack updater's active-run guard.
   `GET /api/app-releases/assets/:id` streams the zip. Set
   `AUTOPILOT_APP_RELEASE_REPO=owner/name` to read another repository's
   builds.
@@ -63,9 +62,8 @@ them, installs them and relaunches into them.
 **Autopilot → Check for Updates…** always reports a result: a newer build to
 install, "You're up to date", or why the check failed. The dialog names the
 running version, build number and commit. Bug reports carry the version too
-(`Autopilot native/0.1.N+N`). When runs are active, the dialog shows the
-stack updater's warning and the install stays disabled until they finish.
-The guard is checked again just before downloading. A build compiled
+(`Autopilot native/0.1.N+N`). Active runs never hold an install back:
+they run on workers, which the app neither starts nor stops. A build compiled
 locally (`pnpm native`) has no build number. It never polls and is never
 replaced in place.
 

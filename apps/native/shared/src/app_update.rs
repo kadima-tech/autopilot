@@ -7,8 +7,8 @@
 //! engineering crate's `updates.rs` only renders it and relaunches.
 //!
 //! The stack updater (`/api/updates`) updates a source checkout; this one
-//! updates the bundle. They share the active-run guard: the control plane
-//! answers the same refusal, and nothing installs while it stands.
+//! updates the bundle. Runs execute on workers, which the app never starts or
+//! stops, so an active run never holds an app update back.
 
 use crate::api::{ApiClient, ApiResult};
 use serde::Deserialize;
@@ -141,9 +141,6 @@ impl Release {
 #[serde(rename_all = "camelCase", default)]
 pub struct DevBuilds {
     pub release: Option<Release>,
-    pub active_runs: u32,
-    /// The stack updater's refusal while runs are active.
-    pub blocked_reason: Option<String>,
 }
 
 pub fn fetch(client: &ApiClient) -> ApiResult<DevBuilds> {
@@ -157,11 +154,8 @@ pub enum Check {
     UpToDate,
     /// This app was compiled locally, so there is nothing to install over.
     LocalBuild { newest: Option<Release> },
-    /// A newer build; `blocked` is why it cannot install yet.
-    Available {
-        release: Release,
-        blocked: Option<String>,
-    },
+    /// A newer build.
+    Available { release: Release },
 }
 
 pub fn assess(current: &BuildInfo, answer: DevBuilds) -> Check {
@@ -171,12 +165,7 @@ pub fn assess(current: &BuildInfo, answer: DevBuilds) -> Check {
         };
     }
     match answer.release {
-        Some(release) if release.build > current.build => Check::Available {
-            release,
-            blocked: answer
-                .blocked_reason
-                .filter(|reason| !reason.trim().is_empty()),
-        },
+        Some(release) if release.build > current.build => Check::Available { release },
         _ => Check::UpToDate,
     }
 }
@@ -455,13 +444,7 @@ pub fn preview(state: &str) -> Option<(BuildInfo, Result<Check, String>)> {
         },
     };
     let found = match state {
-        "available" => Ok(Check::Available { release: newer, blocked: None }),
-        "blocked" => Ok(Check::Available {
-            release: newer,
-            blocked: Some(
-                "A run is active (1 queued, leased, or running). Wait for it to finish or cancel it before updating.".into(),
-            ),
-        }),
+        "available" => Ok(Check::Available { release: newer }),
         "current" => Ok(Check::UpToDate),
         "failed" => Err(failure(
             "The download did not match its published checksum (expected 9f2c…, got 41ab…)",
@@ -499,12 +482,8 @@ mod tests {
         }
     }
 
-    fn answer(build: Option<u64>, blocked: Option<&str>) -> DevBuilds {
-        DevBuilds {
-            release: build.map(release),
-            active_runs: u32::from(blocked.is_some()),
-            blocked_reason: blocked.map(str::to_owned),
-        }
+    fn answer(build: Option<u64>) -> DevBuilds {
+        DevBuilds { release: build.map(release) }
     }
 
     #[test]
@@ -534,57 +513,49 @@ mod tests {
     #[test]
     fn a_higher_build_number_is_newer_and_anything_else_is_up_to_date() {
         let current = published(42);
-        assert_eq!(assess(&current, answer(Some(42), None)), Check::UpToDate);
+        assert_eq!(assess(&current, answer(Some(42))), Check::UpToDate);
         assert_eq!(
-            assess(&current, answer(Some(41), None)),
+            assess(&current, answer(Some(41))),
             Check::UpToDate,
             "never a downgrade"
         );
-        assert_eq!(assess(&current, answer(None, None)), Check::UpToDate);
+        assert_eq!(assess(&current, answer(None)), Check::UpToDate);
         assert_eq!(
-            assess(&current, answer(Some(43), None)),
-            Check::Available {
-                release: release(43),
-                blocked: None
-            }
+            assess(&current, answer(Some(43))),
+            Check::Available { release: release(43) }
         );
     }
 
     #[test]
-    fn an_active_run_blocks_the_install_with_the_servers_reason() {
-        let check = assess(
-            &published(1),
-            answer(
-                Some(2),
-                Some("A run is active (1 queued, leased, or running)."),
-            ),
-        );
-        let Check::Available { blocked, .. } = check else {
-            panic!("expected an update")
-        };
-        assert_eq!(
-            blocked.as_deref(),
-            Some("A run is active (1 queued, leased, or running).")
-        );
-        let blank = assess(&published(1), answer(Some(2), Some("  ")));
-        assert!(matches!(blank, Check::Available { blocked: None, .. }));
+    fn an_older_control_planes_active_run_refusal_is_ignored() {
+        let json = serde_json::json!({
+            "release": {
+                "tag": "dev-2", "version": "0.1.2", "build": 2, "commit": "c2",
+                "publishedAt": "2026-11-22T10:00:00Z", "url": "https://x", "sha256": "ab",
+                "asset": { "id": 1002, "name": "Autopilot-0.1.2-macos-arm64.zip", "size": 10 }
+            },
+            "activeRuns": 1,
+            "blockedReason": "A run is active (1 queued, leased, or running)."
+        });
+        let answer: DevBuilds = serde_json::from_value(json).unwrap();
+        assert!(matches!(assess(&published(1), answer), Check::Available { .. }));
     }
 
     #[test]
     fn a_local_build_is_never_offered_an_install() {
         let local = BuildInfo::default();
         assert_eq!(
-            assess(&local, answer(Some(9), None)),
+            assess(&local, answer(Some(9))),
             Check::LocalBuild {
                 newest: Some(release(9))
             }
         );
-        assert!(!should_prompt(&assess(&local, answer(Some(9), None)), None));
+        assert!(!should_prompt(&assess(&local, answer(Some(9))), None));
     }
 
     #[test]
     fn the_automatic_check_prompts_once_per_build() {
-        let check = assess(&published(1), answer(Some(5), None));
+        let check = assess(&published(1), answer(Some(5)));
         assert!(should_prompt(&check, None));
         assert!(!should_prompt(&check, Some(5)), "turned down already");
         assert!(should_prompt(&check, Some(4)), "a newer build asks again");
@@ -598,7 +569,7 @@ mod tests {
             summary(&current, &Check::UpToDate),
             "You're up to date. Autopilot 0.1.42 (build 42 · abcdef0) is the newest dev build."
         );
-        let available = assess(&current, answer(Some(43), None));
+        let available = assess(&current, answer(Some(43)));
         assert_eq!(
             summary(&current, &available),
             "Autopilot 0.1.43 (build 43 · 1234567) is available. You have 0.1.42 (build 42 · abcdef0)."
@@ -647,8 +618,6 @@ mod tests {
                 "publishedAt": "2026-11-22T10:00:00Z", "url": "https://x", "sha256": "ab",
                 "asset": { "id": 1007, "name": "Autopilot-0.1.7-macos-arm64.zip", "size": 10 }
             },
-            "activeRuns": 0,
-            "blockedReason": null
         });
         let answer: DevBuilds = serde_json::from_value(json).unwrap();
         let release = answer.release.unwrap();

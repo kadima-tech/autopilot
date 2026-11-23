@@ -1,7 +1,5 @@
 import { Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
-import type { Db } from "../../apps/api/src/db";
-import { activeRunRefusal, countActiveRuns } from "../../apps/api/src/domain/app-update";
 import {
   AUTOPILOT_REPOSITORY,
   createGithubClient,
@@ -43,12 +41,9 @@ export interface DevBuild {
   asset: DevBuildAsset;
 }
 
+/** Runs on workers never stop for an app update, so nothing here holds an install back. */
 export interface DevBuildAnswer {
   release: DevBuild | null;
-  /** Active runs now; the app does not install while there are any. */
-  activeRuns: number;
-  /** The stack updater's refusal while runs are active, or null. */
-  blockedReason: string | null;
 }
 
 export interface AppReleaseDeps {
@@ -122,18 +117,13 @@ async function config(deps: AppReleaseDeps) {
   return parseGithubConfig({ repository, token, apiBaseUrl: deps.apiBaseUrl }, {});
 }
 
-export async function latestDevBuild(db: Db, deps: AppReleaseDeps): Promise<DevBuildAnswer> {
+export async function latestDevBuild(deps: AppReleaseDeps): Promise<DevBuildAnswer> {
   const github = await config(deps);
   const client = createGithubClient(github, deps.fetch);
   // Newest first; a page of 30 always reaches past the dev builds the
   // workflow keeps.
   const releases = await client.request<unknown[]>(`/repos/${github.owner}/${github.repo}/releases?per_page=30`);
-  const activeRuns = await countActiveRuns(db);
-  return {
-    release: newestDevBuild(Array.isArray(releases) ? releases : []),
-    activeRuns,
-    blockedReason: activeRunRefusal(activeRuns),
-  };
+  return { release: newestDevBuild(Array.isArray(releases) ? releases : []) };
 }
 
 function failure(err: unknown, repository: string): string {
@@ -142,12 +132,12 @@ function failure(err: unknown, repository: string): string {
     : redactGithubSecrets(err instanceof Error ? err.message : String(err));
 }
 
-export function registerAppReleaseRoutes(app: FastifyInstance, db: Db, deps: AppReleaseDeps) {
+export function registerAppReleaseRoutes(app: FastifyInstance, deps: AppReleaseDeps) {
   const repository = deps.repository ?? AUTOPILOT_REPOSITORY;
 
   app.get("/api/app-releases/dev", async (_req, reply) => {
     try {
-      return await latestDevBuild(db, deps);
+      return await latestDevBuild(deps);
     } catch (err) {
       return reply.code(502).send({ ok: false, error: failure(err, repository) });
     }
