@@ -51,7 +51,7 @@ import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/c
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { activeRunRefusal, countActiveRuns, type AppUpdater } from "./app-update";
-import { isAccessApprovalAction } from "@autopilot/contracts";
+import { isAccessApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
 import {
   authorizeWrite,
   completeWrite,
@@ -4121,7 +4121,7 @@ export class CommandService {
         configuration = {};
       }
     } else {
-      configuration = keepPlaybookRecords(project.configuration, configuration);
+      configuration = keepProjectWorkflow(project.configuration, keepPlaybookRecords(project.configuration, configuration));
     }
 
     try {

@@ -648,6 +648,67 @@
       "project.import": "projects"
     }
   },
+  "DEFAULT_PROJECT_WORKFLOW": {
+    "version": 1,
+    "name": "Default",
+    "description": "Planning leads the project and hands work to Engineering, Design and Canvas.",
+    "nodes": [
+      {
+        "id": "planning",
+        "title": "Planning",
+        "plugin": "autopilot.planning",
+        "view": "autopilot.planning/view",
+        "order": 0,
+        "lead": true
+      },
+      {
+        "id": "engineering",
+        "title": "Engineering",
+        "plugin": "autopilot.engineering",
+        "view": "autopilot.engineering/view",
+        "order": 1,
+        "lead": false
+      },
+      {
+        "id": "design",
+        "title": "Design",
+        "plugin": "autopilot.design",
+        "view": "autopilot.design/view",
+        "order": 2,
+        "lead": false
+      },
+      {
+        "id": "canvas",
+        "title": "Canvas",
+        "plugin": "autopilot.canvas",
+        "view": "autopilot.canvas/view",
+        "order": 3,
+        "lead": false
+      }
+    ],
+    "links": [
+      {
+        "from": "planning",
+        "to": "engineering",
+        "label": "Engineering tickets"
+      },
+      {
+        "from": "planning",
+        "to": "design",
+        "label": "Design tickets"
+      },
+      {
+        "from": "planning",
+        "to": "canvas",
+        "label": "Product directions"
+      },
+      {
+        "from": "design",
+        "to": "engineering",
+        "label": "Approved designs"
+      }
+    ]
+  },
   "DEFAULT_TOOL_APPROVAL_RULES": [
     "bash:ls",
     "bash:pwd",
@@ -1978,6 +2039,9 @@
       false
     ]
   ],
+  "PROJECT_WORKFLOW_KEY": "workflow",
+  "PROJECT_WORKFLOW_MAX_LINKS": 128,
+  "PROJECT_WORKFLOW_MAX_NODES": 32,
   "PROMPT_PARTS": {
     "rules.worktree": "## Autopilot run rules\n\nThese rules are part of the platform contract. They are already decided; do not spend time rediscovering or questioning them. They also apply to any subagent you start.\n\n**Workspace.** The current directory is your isolated git worktree and the only place you may write files. Do not touch other worktrees, the shared bare repository, the user's home, global or system configuration, or anything requiring sudo. Do not write credentials, tokens, or other secrets into the worktree.\n\n**The local repository belongs to the platform.** You may inspect with read-only commands (status, diff, log, show, blame, ls-remote), but do not change the index, refs, history, or .git in any way: no add, commit, amend, push, pull, fetch, merge, rebase, reset, restore, stash, checkout, switch, branch, tag, or clean. Leave every change in the working tree — commit nothing; the platform commits exactly what you leave when the run ends, pushes it, and opens the pull request itself.\n\n**GitHub is yours to use.** When the project is on GitHub, the run is signed in to it: use `gh` (and `gh api`) for whatever the task needs — read pull requests, reviews, issues, CI runs and logs, releases and other repositories; comment, review, label, edit issues, re-run CI. Autopilot intercepts only a short list: what the platform does and records itself (opening, merging or checking out a pull request, pushing) is refused with the platform's way to do it, and what is destructive or changes settings, secrets, permissions or the account (force or delete pushes, any delete, repository create/edit/archive, secrets and variables, `gh auth`) waits for the user's approval. Do not try to get around an interception. The same sign-in installs private packages from GitHub Packages (`npm.pkg.github.com`), read only: npm and pnpm already send it from the environment. If the repository's `.npmrc` reads that registry's token from a variable of its own (such as `${NPM_TOKEN}`), set that variable to `$AUTOPILOT_GITHUB_TOKEN` on the install command only. A 401 or 403 from that registry means the project's GitHub connection lacks the `read:packages` scope: say in your summary that GitHub must be reconnected in the app, and do not ask for a token.\n\n**How to work.** Nobody is watching this run, so never wait for user input or approval: make the safest reasonable decision and state any assumption. That limits who can answer you, not what you may run. Start whatever you need to see your work running, including servers, a local stack with throwaway data, and the app itself: run it in the background or with a time limit, never as a foreground process that waits on a person, and stop what you started before you finish. A new worktree has nothing installed, so install the project's dependencies the way the repository documents before the first build or test. A check that fails because something is not set up (a missing module, package or toolchain) is yours to set up and run again; report work as unverified only after that, naming the error that remained.You may read and edit files, run formatters, linters, builds and tests, run the code, and install project-local dependencies needed for the task (never global installs). Keep changes scoped to the task, do not weaken or delete tests just to make them pass, and leave the worktree intact rather than reverting your own edits.\n\n**Missing tools.** If a runtime, compiler or CLI the task needs is not installed (for example no Rust toolchain), do not give up or ship untested code: install it yourself into `$AUTOPILOT_TOOLCHAIN_HOME`, a per-project directory outside the worktree that is already on PATH (`bin` and `cargo/bin`). For example rustup: `CARGO_HOME=$AUTOPILOT_TOOLCHAIN_HOME/cargo RUSTUP_HOME=$AUTOPILOT_TOOLCHAIN_HOME/rustup` with the official `rustup-init` and `--no-modify-path`; for other tools use a version manager or a prebuilt release unpacked there. Never use sudo, change shell profiles, or install system-wide, and never put installed toolchains inside the worktree. Say in your summary what you installed.\n\n**Network and environment.** Network access depends on the harness sandbox. If a command needs network or credentials that are not available, stop and report it instead of retrying or guessing.\n\nWhen you finish, give a short summary of what changed, what you verified, and anything still blocked. If the task needs no code change, say so instead of inventing one.",
     "rules.conflict-fix": "## Merge-conflict exception\n\nThis run was started to resolve a merge conflict. For this turn only, the platform-owned-git rule has one narrow exception:\n\n- You may fetch the base branch into this worktree: `git fetch origin <base>`.\n- You may start the merge without committing: `git merge --no-ff --no-commit origin/<base>`.\n- You may inspect status/diff/log and stage resolved files with `git add`.\n- Do not commit, push, rebase, reset, or rewrite history. The platform creates the merge commit when the run ends, so it must still see `MERGE_HEAD`.\n- Never touch another worktree, the primary checkout, or another branch.\n\nResolve every conflict and stage the result. If a conflict is genuinely unresolvable, run `git merge --abort`, leave the tree clean, and report the conflicting paths and what each side changed.",

@@ -1,0 +1,142 @@
+//! What the server's integration tests share: a fresh embedded database and
+//! the server started over it, the way `pnpm dev` starts it.
+//!
+//! Needs the checkout's `node_modules` (`pnpm install`) because the server
+//! starts the TypeScript API; without them `Database::open` answers `None`
+//! with a notice, so `cargo test` works in a Rust-only checkout.
+
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+pub const TOKEN: &str = "parity-test-operator-token-0123456789";
+
+pub fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+}
+
+pub struct Server {
+    child: Child,
+    pub base: String,
+    pub http: reqwest::Client,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        // SAFETY: plain signal delivery to the child we started.
+        unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if let Ok(Some(_)) = self.child.try_wait() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = self.child.kill();
+    }
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+pub async fn start(data_dir: &Path, database_url: &str) -> Server {
+    let port = free_port();
+    let child = Command::new(env!("CARGO_BIN_EXE_autopilot-server"))
+        .current_dir(repo_root())
+        .env("DATA_DIR", data_dir)
+        .env("PORT", port.to_string())
+        .env("DATABASE_URL", database_url)
+        .env("AUTOPILOT_PARITY", "1")
+        .env("AUTOPILOT_API_TOKEN", TOKEN)
+        .env("AUTOPILOT_WORKER_TOKEN", TOKEN)
+        .env("AUTOPILOT_REPO_ROOT", repo_root())
+        // Nothing here should reach a tracker or a forge.
+        .env("AUTOPILOT_TRACKER_SYNC_MS", "0")
+        .env_remove("AUTOPILOT_API_TOKEN_FILE")
+        .env_remove("AUTOPILOT_LEGACY_API_URL")
+        .stdin(Stdio::null())
+        .spawn()
+        .expect("starting autopilot-server");
+    let server = Server { child, base: format!("http://127.0.0.1:{port}"), http: reqwest::Client::new() };
+    let deadline = Instant::now() + Duration::from_secs(240);
+    loop {
+        if let Ok(response) = server.http.get(format!("{}/api/health", server.base)).send().await {
+            if response.status().is_success() {
+                return server;
+            }
+        }
+        assert!(Instant::now() < deadline, "autopilot-server did not become healthy");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Side {
+    Rust,
+    TypeScript,
+}
+
+impl Server {
+    pub async fn call(&self, side: Side, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
+        let mut request = self
+            .http
+            .request(method.parse().unwrap(), format!("{}{path}", self.base))
+            .bearer_auth(TOKEN);
+        if side == Side::TypeScript {
+            request = request.header("x-autopilot-legacy", "1");
+        }
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = request.send().await.expect("request");
+        let status = response.status().as_u16();
+        let text = response.text().await.unwrap();
+        (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
+    }
+}
+
+
+/// A fresh embedded Postgres in a temporary directory, with the data
+/// directory the server is given beside it.
+pub struct Database {
+    dir: tempfile::TempDir,
+    engine: pglite::PGlite,
+    pub url: String,
+}
+
+impl Database {
+    /// `None` (with a notice) when the TypeScript API cannot start here.
+    pub async fn open() -> Option<Database> {
+        if !repo_root().join("node_modules/tsx/dist/cli.mjs").is_file() {
+            eprintln!("skipped: run `pnpm install` so the TypeScript API can start");
+            return None;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        autopilot_server::pglite_runtime::repair();
+        let engine = pglite::PGlite::open_multi_process(dir.path().join("pg"), pglite::MultiProcessOptions {
+            extra_connections: 30,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let url = engine.unix_uri().await.unwrap();
+        Some(Database { dir, engine, url })
+    }
+
+    pub fn data_dir(&self) -> PathBuf {
+        self.dir.path().join("data")
+    }
+
+    pub async fn pool(&self) -> sqlx::PgPool {
+        sqlx::PgPool::connect(&self.url).await.unwrap()
+    }
+
+    pub async fn close(self) {
+        self.engine.close().await.unwrap();
+    }
+}

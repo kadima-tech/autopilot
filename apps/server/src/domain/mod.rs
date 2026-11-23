@@ -6,6 +6,7 @@ pub mod app_settings;
 pub mod ids;
 pub mod mcp_access;
 pub mod model_selection;
+pub mod project_workflow;
 pub mod routing;
 pub mod runtime_capabilities;
 pub mod tools;
