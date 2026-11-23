@@ -83,6 +83,9 @@ pub struct ProjectTask {
     /// The engineering agent's discovery result and the decision on it.
     #[serde(deserialize_with = "de::opt")]
     pub discovery: Option<TaskDiscovery>,
+    /// A repeat report's investigation: why the earlier fixes didn't hold.
+    #[serde(deserialize_with = "de::opt")]
+    pub investigation: Option<TaskInvestigation>,
     /// An imported ticket the viewer has ignored (display state only).
     #[serde(deserialize_with = "de::flag")]
     pub ignored: bool,
@@ -230,6 +233,31 @@ pub struct TaskDiscovery {
     #[serde(deserialize_with = "de::string")]
     pub label: String,
     /// The run waits on the user and nothing may be implemented.
+    #[serde(deserialize_with = "de::flag")]
+    pub open: bool,
+}
+
+/// The investigation that runs first on a repeat report: why the earlier
+/// fixes didn't hold, written on the ticket before any code. The server owns
+/// the wording of its state (`label`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskInvestigation {
+    /// `investigating`, `recorded` or `blocked`.
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+    /// The earlier attempts it answers for ("#573 Capture fails").
+    #[serde(deserialize_with = "de::vec")]
+    pub earlier: Vec<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub why_earlier_fixes_did_not_hold: String,
+    #[serde(deserialize_with = "de::vec")]
+    pub evidence: Vec<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub missing_access: Option<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub label: String,
+    /// Nothing may be implemented yet.
     #[serde(deserialize_with = "de::flag")]
     pub open: bool,
 }

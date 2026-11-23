@@ -18,6 +18,7 @@ use std::collections::{BTreeSet, HashSet};
 
 pub mod board;
 pub mod discovery;
+pub mod investigation;
 pub mod task_detail;
 pub mod task_worker;
 

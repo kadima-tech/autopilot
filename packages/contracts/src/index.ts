@@ -27,6 +27,7 @@ export * from "./access-grants";
 export * from "./investigate";
 import { VisualEvidence } from "./visual-evidence";
 import { DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
+import type { ProjectTaskInvestigation } from "./repeat-report";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
 import type { AccountState } from "./accounts";
 import { AttachmentRef, Id, ImageOutput, MAX_ATTACHMENTS, type AttachmentData } from "./attachments";
@@ -2581,6 +2582,8 @@ export interface ProjectTaskView {
    * including every non-engineering ticket.
    */
   discovery: ProjectTaskDiscovery | null;
+  /** A repeat report's investigation: why the earlier fixes didn't hold. Null on any other ticket. */
+  investigation: ProjectTaskInvestigation | null;
   /**
    * Display state: an imported ticket the viewer has ignored.
    *

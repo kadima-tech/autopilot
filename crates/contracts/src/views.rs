@@ -378,6 +378,21 @@ pub struct ProjectTaskDiscovery {
     pub open: bool,
 }
 
+/// A repeat report's investigation on a ticket (`repeat-report.ts`): why the
+/// earlier fixes didn't hold, written before any code.
+#[view]
+pub struct ProjectTaskInvestigation {
+    pub status: String,
+    pub earlier: Vec<String>,
+    pub why_earlier_fixes_did_not_hold: String,
+    pub evidence: Vec<String>,
+    pub missing_access: Option<String>,
+    pub workstream_id: Option<String>,
+    pub updated_at: String,
+    pub label: String,
+    pub open: bool,
+}
+
 /// The design loop state shown on a design ticket.
 #[view]
 pub struct ProjectTaskDesignView {
@@ -562,6 +577,8 @@ pub struct ProjectTaskCard {
     pub design_skip: Option<ProjectTaskDesignSkip>,
     /// Discovery result and decision; null before any discovery and on non-engineering tickets.
     pub discovery: Option<ProjectTaskDiscovery>,
+    /// A repeat report's investigation; null on any other ticket.
+    pub investigation: Option<ProjectTaskInvestigation>,
     /// Display state: an imported ticket the viewer has ignored.
     pub ignored: bool,
     pub design: Option<ProjectTaskDesignView>,

@@ -42,6 +42,7 @@ import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, 
 import { effectiveConfiguration } from "../../app-settings";
 import { playbookPrompt, playbookRecordPrompt, playbookRecords, projectPlaybook } from "../../project-playbook";
 import { prepareDiscoveryRun } from "../../discovery";
+import { prepareInvestigationRun } from "../../repeat-report";
 import { projectRepos, repoSwitchOffered, repoSwitchPrompt } from "../../repo-switch";
 import { investigatePrompt } from "../../investigate";
 import {
@@ -1022,10 +1023,18 @@ export class WorkstreamTurnSource implements TurnSource {
     if (granted.has("playbook.record")) task.objective += playbookRecordPrompt(playbook);
     if (granted.has("repo.switch")) task.objective += repoSwitchPrompt(projectRepoList, project?.repo_id);
     if (granted.has("investigate")) task.objective += investigatePrompt();
+    // A second report of the same failure starts with an investigation run,
+    // which needs the investigate tool; the run after it is briefed with the
+    // note. Without the tool the ticket runs as any other.
+    const investigation = granted.has("investigate")
+      ? await prepareInvestigationRun(this.db, run.ws_project_task_id ?? null, String(wsId))
+      : { kind: "none" as const, prompt: "" };
+    task.objective += investigation.prompt;
     // An engineering ticket starts with discovery: the agent inspects before it
     // implements and records the result on the ticket. A tool the library
     // revoked is not offered, and the ticket then gets no discovery step.
-    if (granted.has("discovery.record")) {
+    // The investigation run has none: it changes nothing.
+    if (granted.has("discovery.record") && investigation.kind !== "investigate") {
       const discovery = await prepareDiscoveryRun(this.db, run.ws_project_task_id ?? null, String(wsId));
       task.objective += discovery.prompt;
       if (discovery.supersededWorkstreamId) {
