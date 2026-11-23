@@ -1,5 +1,5 @@
 //! The project page's Agents tab (`McpAccessPanel.tsx`): external MCP
-//! clients, the four scopes each has on this project, token creation and
+//! clients, the scopes each has on this project, token creation and
 //! rotation (the secret shown once, kept only in memory), revocation, and
 //! the recent call log, through the web's `/api/mcp/*` requests.
 
@@ -206,9 +206,9 @@ impl AgentsPanel {
             || self.busy.as_deref() == Some(&format!("grant:{}", client.id));
         let id = |name: &str| SharedString::from(format!("mcp-{name}-{}", client.id));
 
-        let toggles = mcp::SCOPES.iter().map(|(scope, label)| {
-            let (owned, current, target) = (client.clone(), scopes.clone(), *scope);
-            Checkbox::new(id(scope), *label)
+        let toggles = mcp::scopes().map(|(scope, label)| {
+            let (owned, current, target) = (client.clone(), scopes.clone(), scope);
+            Checkbox::new(id(scope), label)
                 .checked(scopes.iter().any(|s| s == scope))
                 .disabled(row_busy)
                 .on_toggle(cx.listener(move |this, checked: &bool, _, cx| {
@@ -392,7 +392,7 @@ impl Render for AgentsPanel {
             Some(mcp::granted_count(&self.clients, &self.project_id)),
             vec![hint_text("Scoped to this project · revocable").into_any_element()],
         )
-        .child(prose("External agents authenticate with a bearer token and only see the projects and scopes you grant. They read the same project and ticket state as the PM, file notes under their own name, and propose work through the project's existing autonomy — nothing here gives raw database access or a new start path."))
+        .child(prose("External agents authenticate with a bearer token and only see the projects and scopes you grant. They read the same project and ticket state as the PM, file notes under their own name, and propose work through the project's existing autonomy. \"Create new projects\" lets a client add projects of its own, without starting any work in them — nothing here gives raw database access or a new start path."))
         .children(self.status.banners())
         .children(self.minted.clone().map(|minted| self.minted_box(&minted, cx)))
         .child(

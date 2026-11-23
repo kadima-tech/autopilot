@@ -159,7 +159,7 @@ async function runMethod(
       serverInfo: { name: "autopilot", version: "0.1.0" },
       instructions:
         "Autopilot exposes project-scoped tools to authenticated clients. " +
-        "Reading projects and tickets, creating notes and proposing eligible work are separate permissions. " +
+        "Reading projects and tickets, creating notes, proposing eligible work and creating projects are separate permissions. " +
         "Work proposals obey the project's existing autonomy: Delegate may start through the normal gate; " +
         "Review and Board leave a human approval. This server is not a database and not the GitHub integration.",
     };

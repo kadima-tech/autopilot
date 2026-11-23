@@ -222,7 +222,7 @@ async function main() {
   if (gitBackend) registerGitRoutes(app, gitBackend);
   // External agents authenticate with a per-client token and act only through
   // the same project/ticket, note and delegation paths exposed to the PM.
-  registerMcpRoutes(app, db, new McpService(db, store, planning));
+  registerMcpRoutes(app, db, new McpService(db, store, planning, commands));
   registerToolRoutes(app, db);
   const plugins = new PluginRuntime(db, { dataDir: DATA_DIR, store, app, onReload: () => hub.pushWorkerPlugins() });
   hub.setWorkerPlugins(() => plugins.workerPackages());

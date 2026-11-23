@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
+  parseCommand,
   MAX_PROJECT_NOTE_BODY,
   MAX_PROJECT_NOTE_TITLE,
   type McpScope,
@@ -9,12 +10,14 @@ import {
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { newId } from "./ids";
-import { McpRefusal, recordMcpCall, requireMcpScope, authenticateMcpToken } from "./mcp-access";
+import { McpRefusal, recordMcpCall, requireMcpScope, authenticateMcpToken, scopesOf, setMcpGrant } from "./mcp-access";
+import { isLocalPath } from "./project-vault";
 import { getProjectNoteView, listProjectNoteViews, projectNoteTitle } from "./project-notes";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import { loadProjectView } from "./views";
 import type { EventStore } from "./store";
 import type { PlanningService } from "./planning";
+import type { CommandService } from "./commands";
 
 type Row = Record<string, any>;
 
@@ -76,6 +79,18 @@ const proposeWorkInput = z.object({
   risk: z.enum(["low", "medium", "high", "critical"]).default("low"),
   reason: z.string().trim().min(1).max(2000).default("External MCP client requested this work."),
   requestKey: z.string().trim().min(1).max(200),
+});
+
+const createProjectInput = z.object({
+  name: z.string().trim().min(1, "A project name is required").max(120),
+  description: z.string().trim().max(2000).default(""),
+  repository: z
+    .object({
+      remoteUrl: z.string().trim().min(1, "A repository remote URL is required").max(500),
+      defaultBranch: z.string().trim().min(1).max(200).optional(),
+      name: z.string().trim().min(1).max(120).optional(),
+    })
+    .optional(),
 });
 
 export interface McpToolDefinition {
@@ -246,6 +261,34 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     requiredScopes: ["work:propose"],
   },
+  {
+    name: "create_project",
+    title: "Create a project",
+    description:
+      "Create a new project with a name and optional description, optionally attaching one repository by its remote URL. Requires the project:create scope on any project this client is granted (\"Create new projects\" in a project's Agents tab). The project is created exactly as one made in the app, with no approval step, and this client is granted the same scopes on it as on the grant that allowed the call. It never starts a worker, changes settings or harnesses, or edits other projects. A project name already in use is refused. Returns the new project's id and name.",
+    inputSchema: {
+      type: OBJECT,
+      properties: {
+        name: { type: "string", description: "Project name (1-120 characters); must not already be in use." },
+        description: { type: "string", description: "Optional description." },
+        repository: {
+          type: OBJECT,
+          description: "Optional repository to attach. Omit it to create a project without one.",
+          properties: {
+            remoteUrl: { type: "string", description: "Git remote URL, for example https://github.com/acme/web.git." },
+            defaultBranch: { type: "string", description: "Default branch; defaults to main." },
+            name: { type: "string", description: "Repository name; defaults to the name in the remote URL." },
+          },
+          required: ["remoteUrl"],
+          additionalProperties: false,
+        },
+      },
+      required: ["name"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    requiredScopes: ["project:create"],
+  },
 ];
 
 function ticketSummary(task: ProjectTaskSummary) {
@@ -315,6 +358,7 @@ export class McpService {
     private db: Db,
     private store: Pick<EventStore, "bus">,
     private planning: PlanningService,
+    private commands: Pick<CommandService, "execute">,
   ) {}
 
   async authenticate(token: string) {
@@ -341,6 +385,7 @@ export class McpService {
     try {
       projectId = await this.projectForCall(name, input);
       const result = await this.dispatch(client, name, input);
+      if (name === "create_project") projectId = String((result as Row).projectId);
       await recordMcpCall(this.db, {
         client,
         projectId,
@@ -371,7 +416,7 @@ export class McpService {
   }
 
   private async projectForCall(name: string, input: unknown): Promise<string | null> {
-    if (name === "list_projects") return null;
+    if (name === "list_projects" || name === "create_project") return null;
     if (name === "read_ticket" || name === "propose_work") {
       const taskId = typeof (input as Row)?.taskId === "string" ? String((input as Row).taskId) : "";
       if (!taskId) return null;
@@ -399,6 +444,9 @@ export class McpService {
     if (name === "create_note") {
       return { projectId: value.projectId ?? null, noteId: value.note?.id ?? null, existed: value.existed === true };
     }
+    if (name === "create_project") {
+      return { projectId: value.projectId ?? null, name: value.name ?? null, repositories: value.repositoryCount ?? 0 };
+    }
     if (name === "propose_work") {
       return {
         taskId: value.taskId ?? null,
@@ -418,6 +466,7 @@ export class McpService {
     if (name === "read_note") return this.readNote(client, parseArgs(readNoteInput, input, name));
     if (name === "create_note") return this.createNote(client, parseArgs(createNoteInput, input, name));
     if (name === "propose_work") return this.proposeWork(client, parseArgs(proposeWorkInput, input, name));
+    if (name === "create_project") return this.createProject(client, parseArgs(createProjectInput, input, name));
     parseArgs(listProjectsInput, input, name);
     throw new McpRefusal("Unknown tool.");
   }
@@ -622,6 +671,58 @@ export class McpService {
       status: result.status,
       outcome: result.outcome ?? null,
       message: result.message,
+    };
+  }
+
+  /**
+   * Create a project through the same command the app uses, so it appears
+   * like one made by hand. `project:create` reaches beyond the project it is
+   * granted on: any live grant carrying it allows the call, and its scopes
+   * become the client's grant on the new project.
+   */
+  private async createProject(client: Row, input: z.infer<typeof createProjectInput>) {
+    const clientId = String(client.id);
+    const allowing = await this.db.one<Row>(
+      `select g.scopes
+         from mcp_grants g join projects p on p.id = g.project_id
+        where g.client_id = $1 and g.revoked_at is null and g.scopes ? 'project:create'
+        order by g.created_at asc, g.id asc
+        limit 1`,
+      [clientId],
+    );
+    if (!allowing) {
+      throw new McpRefusal(
+        "This MCP client does not have the project:create permission. Turn on \"Create new projects\" for it in a project's Agents tab.",
+      );
+    }
+    const remoteUrl = input.repository?.remoteUrl;
+    if (remoteUrl && isLocalPath(remoteUrl)) {
+      throw new McpRefusal(
+        "Attach a repository by its remote URL; a path on a computer cannot be attached through MCP.",
+      );
+    }
+    const command = parseCommand({
+      type: "project.create",
+      payload: {
+        name: input.name,
+        description: input.description,
+        ...(input.repository ? { repository: input.repository } : {}),
+      },
+    });
+    const created = await this.commands.execute(command, `mcp:${clientId}`);
+    if (!created.ok) throw new McpRefusal(redactMcpText(created.error ?? "The project could not be created."));
+    const projectId = String(created.result?.projectId ?? "");
+    const project = await this.db.one<Row>(`select id, name from projects where id = $1`, [projectId]);
+    if (!project) throw new Error("The project was created but could not be read back.");
+    const grant = await setMcpGrant(this.db, clientId, projectId, scopesOf(allowing.scopes), `mcp:${clientId}`);
+    const repositoryCount = Array.isArray(created.result?.repositories) ? created.result.repositories.length : 0;
+    return {
+      ok: true,
+      projectId,
+      name: String(project.name),
+      repositoryCount,
+      scopes: grant.scopes,
+      message: `Created project ${String(project.name)} (${projectId}).`,
     };
   }
 }
