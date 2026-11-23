@@ -44,7 +44,7 @@ impl ChatWidget for Action {
             let event = entry.event_type.as_deref().unwrap_or("");
             let outcome = ctx
                 .links
-                .task_labels(&outcome_title(event, &data.data["payload"]));
+                .reference_labels(&outcome_title(event, &data.data["payload"]));
             let failed = event == "action.result"
                 && data.data["payload"].get("ok") != Some(&Value::Bool(true));
             return tone_line(if failed { Tone::Red } else { Tone::Faint })

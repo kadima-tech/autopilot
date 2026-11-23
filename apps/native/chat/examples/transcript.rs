@@ -35,7 +35,7 @@ use autopilot_shared::harness::{
 };
 use autopilot_shared::planning::{AUTONOMY, AUTONOMY_HINT};
 use autopilot_shared::present::now_seconds;
-use autopilot_shared::task_refs::TaskDirectory;
+use autopilot_shared::refs::{RefDirectory, Reference};
 use autopilot_ui::harness;
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::theme::{color, text as type_scale, theme, UI_FONT};
@@ -68,7 +68,13 @@ fn main() {\n\
     println!(\"the code stays in the answer\");\n\
 }\n\
 ```\n\n\
-Next I'll write the regression test.";
+Next I'll write the regression test.\n\n\
+### References\n\n\
+- Ticket `ptask_e6b7833df3`, delegated as **ws_40d8bfa532**\n\
+- Its latest run: `run_00000000b2`\n\
+- The proposal paction_0a1b2c3d4e came from note `pnote_3580a4c83a`\n\
+- An archived one that is gone: `ws_ffffffffff`\n\
+- To read it yourself: `autopilot task show ptask_e6b7833df3`";
 
 struct Fixed {
     view: ChatViewModel,
@@ -502,7 +508,7 @@ fn main() {
                     });
                 }
                 let source = fixed(cx);
-                let mut tasks = TaskDirectory::default();
+                let mut tasks = RefDirectory::default();
                 tasks.set(&[ProjectTask {
                     id: "ptask_e6b7833df3".into(),
                     title: "Chat history is readable and every reference works".into(),
@@ -510,9 +516,45 @@ fn main() {
                     project_id: "p1".into(),
                     ..Default::default()
                 }]);
+                let tasks = Rc::new(RefCell::new(tasks));
                 let links = LinkHandler::new(|url: &str, cx: &mut App| cx.open_url(url))
-                    .with_tasks(Rc::new(RefCell::new(tasks)), |_, _| {})
+                    .with_tasks(tasks.clone(), |_, _| {})
+                    .with_references(|| {}, |_, _| {})
                     .with_report(|_, _| {});
+                // What `GET /api/references` answers for the ids the agent wrote.
+                let reference = |id: &str, kind: &str, title: &str| Reference {
+                    id: id.into(),
+                    kind: kind.into(),
+                    project_id: "p1".into(),
+                    title: title.into(),
+                    status: "running".into(),
+                    ..Default::default()
+                };
+                let asked: Vec<String> = [
+                    "ws_40d8bfa532",
+                    "run_00000000b2",
+                    "paction_0a1b2c3d4e",
+                    "pnote_3580a4c83a",
+                    "ws_ffffffffff",
+                ]
+                .map(str::to_owned)
+                .to_vec();
+                tasks.borrow_mut().answer(
+                    &asked,
+                    vec![
+                        reference("ws_40d8bfa532", "workstream", "Ids in chat show as names"),
+                        Reference {
+                            workstream_id: Some("ws_40d8bfa532".into()),
+                            number: Some(2),
+                            ..reference("run_00000000b2", "run", "Ids in chat show as names")
+                        },
+                        Reference {
+                            action: Some(json!({ "kind": "create_task", "title": "Resolve agent ids" })),
+                            ..reference("paction_0a1b2c3d4e", "action", "")
+                        },
+                        reference("pnote_3580a4c83a", "note", "Agent ids still show raw"),
+                    ],
+                );
                 let chat = chat_view(source, Rc::new(widgets::builtins()), links, cx);
                 if select {
                     let start = USER_TEXT.find("ongoing").unwrap_or(0);

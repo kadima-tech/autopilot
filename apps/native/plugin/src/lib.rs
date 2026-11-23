@@ -54,6 +54,7 @@ pub mod intents {
     pub const DESIGN_TASK_OPEN: &str = "design.task.open";
     /// Show a task on its project's board: `{ "id" }`.
     pub const TASK_OPEN: &str = "task.open";
+    /// Show the project's notes, optionally opening one: `{ "id"? }`.
     pub const NOTES_OPEN: &str = "notes.open";
     /// Show the PM, optionally on one conversation: `{ "conversation"? }`.
     pub const PM_OPEN: &str = "pm.open";
