@@ -330,6 +330,26 @@ test("a user drop starts one worker and records the trigger and actor", async (t
   assert.equal(task?.sync_state?.lastStart?.state, "started");
 });
 
+test("a drop from a board that has not seen the latest In Progress cards still starts its worker", async (t) => {
+  const f = await startFixture(t);
+  // Since the client last read the board, another project's card and one of
+  // this project's entered In Progress. The client's order lists neither.
+  await f.db.rows(`insert into projects (id, name, slug) values ('proj_2','Other','other')`);
+  await f.db.rows(
+    `insert into project_tasks (id, project_id, title, objective, status, sort_order) values
+       ('ptask_other','proj_2','Elsewhere','Started in another window.','in_progress',0),
+       ('ptask_mine','proj_1','Mine','Started by a teammate.','in_progress',1)`,
+  );
+
+  const result = await drop(f.commands);
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.result?.started, true);
+  assert.deepEqual(result.result?.taskIds, ["ptask_other", "ptask_mine", "ptask_1"]);
+  const workstreams = await f.db.rows<Record<string, any>>(`select project_task_id from workstreams`);
+  assert.deepEqual(workstreams.map((ws) => ws.project_task_id), ["ptask_1"]);
+});
+
 test("a second drop and a concurrent double drop cannot start a second worker", async (t) => {
   const f = await startFixture(t);
 

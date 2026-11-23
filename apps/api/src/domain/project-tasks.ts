@@ -691,6 +691,31 @@ export function findProjectTaskRow(db: Db, projectId: string, idOrIdentifier: st
   );
 }
 
+/**
+ * A column's order after a move: the order the client sent, kept for the
+ * cards it knew about, with the column as it is now merged in. A submitted
+ * card that has left the column is dropped; a card that entered it since the
+ * client's read keeps its place right after the card it followed, so a stale
+ * board never refuses a move and never drags another card across columns.
+ */
+export function mergeColumnOrder(current: string[], submitted: string[], movingId: string): string[] {
+  const column = new Set([...current, movingId]);
+  const merged = submitted.filter((id, index) => column.has(id) && submitted.indexOf(id) === index);
+  if (!merged.includes(movingId)) merged.push(movingId);
+  let anchor = -1;
+  for (const id of current) {
+    if (id === movingId) continue;
+    const at = merged.indexOf(id);
+    if (at >= 0) {
+      anchor = at;
+      continue;
+    }
+    anchor += 1;
+    merged.splice(anchor, 0, id);
+  }
+  return merged;
+}
+
 export async function listProjectTaskViews(db: Db, projectIds: string[] = []): Promise<ProjectTaskSummary[]> {
   await ensureLegacyDesignReviewsMigrated(db);
   const scoped = projectIds.length > 0;

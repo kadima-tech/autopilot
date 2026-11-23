@@ -404,6 +404,60 @@ test("claiming a ticket assigns it to the connected user and records the assigne
   assert.equal(after?.assignee_name, "Autopilot");
 });
 
+test("a card dragged to In Progress and claimed is pushed to Linear, not pulled back by a later edit", async (t) => {
+  const db = await openMemoryDb();
+  t.after(() => db.close());
+  await seedIntegration(db);
+  const { remote, fetchImpl } = fakeLinear({ issues: [issueNode()] });
+  await syncLinearIntegration(db, "int_1", { fetchImpl });
+  const task = await db.one<Record<string, any>>(`select * from project_tasks where external_id = 'issue_1'`);
+  assert.ok(task);
+
+  // The board drop: the card moves, then the start path claims the ticket.
+  await db.rows(`update project_tasks set status = 'in_progress', updated_at = now() where id = $1`, [task.id]);
+  assert.equal((await claimLinearTask(db, String(task.id), { fetchImpl })).ok, true);
+  // Someone edits the ticket in Linear before the next sync.
+  remote.issues[0]!.description = "Edited in Linear.";
+  remote.issues[0]!.updatedAt = "2026-01-04T10:00:00.000Z";
+
+  await syncLinearIntegration(db, "int_1", { fetchImpl });
+
+  assert.equal((await projectTask(db, String(task.id)))?.status, "in_progress", "the move sticks");
+  assert.equal(remote.issues[0]!.state?.id, "state_started", "and reaches Linear");
+});
+
+test("a card moved while a sync is talking to Linear keeps its move", async (t) => {
+  const db = await openMemoryDb();
+  t.after(() => db.close());
+  await seedIntegration(db);
+  const linear = fakeLinear({
+    issues: [issueNode(), issueNode({ id: "issue_2", identifier: "ENG-2", number: 2, title: "Second" })],
+  });
+  await syncLinearIntegration(db, "int_1", { fetchImpl: linear.fetchImpl });
+  const [first, second] = await db.rows<Record<string, any>>(
+    `select * from project_tasks where external_source = 'linear' order by external_number`,
+  );
+  assert.ok(first && second);
+
+  // The next pass pushes ENG-1 (renamed here) and pulls ENG-2 (renamed in
+  // Linear). While ENG-1's push is in flight the user drags ENG-2's card.
+  await db.rows(`update project_tasks set title = 'Renamed here', updated_at = now() where id = $1`, [first.id]);
+  linear.remote.issues[1]!.title = "Renamed in Linear";
+  linear.remote.issues[1]!.updatedAt = "2026-01-04T10:00:00.000Z";
+  const fetchImpl: FetchLike = async (url, init) => {
+    if ((init?.body ?? "").includes("IssueUpdate") && (init?.body ?? "").includes("issue_1")) {
+      await db.rows(`update project_tasks set status = 'in_review', updated_at = now() where id = $1`, [second.id]);
+    }
+    return linear.fetchImpl(url, init);
+  };
+  await syncLinearIntegration(db, "int_1", { fetchImpl });
+  assert.equal((await projectTask(db, String(second.id)))?.status, "in_review", "the pull did not overwrite the drag");
+
+  await syncLinearIntegration(db, "int_1", { fetchImpl: linear.fetchImpl });
+  assert.equal((await projectTask(db, String(second.id)))?.status, "in_review", "nor did the next pass");
+  assert.equal(linear.remote.issues[1]!.state?.id, "state_review");
+});
+
 test("local cards without a ticket are exported when the connection allows it", async (t) => {
   const db = await openMemoryDb();
   t.after(() => db.close());

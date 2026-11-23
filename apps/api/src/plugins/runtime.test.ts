@@ -214,6 +214,16 @@ test("an installed plugin's tracker imports and refreshes cards; the plugin only
   assert.deepEqual(after[0], { title: "Fix checkout totals", status: "in_progress", external_id: "T-1", external_url: null });
   assert.equal(after.length, 2, "a ticket the tracker stopped listing keeps its card");
 
+  // A card the user moves on the board stays put while the tracker still
+  // reports the old status, and follows the tracker once it moves there.
+  await db.rows(`update project_tasks set status = 'in_review' where external_id = 'T-1'`);
+  await syncProjectIntegrations(db, "proj_1");
+  await syncProjectIntegrations(db, "proj_1");
+  assert.equal((await cards())[0]?.status, "in_review", "a sync does not snap a moved card back");
+  await connect({ tickets: [{ id: "T-1", title: "Fix checkout totals", status: "done" }] });
+  await syncProjectIntegrations(db, "proj_1");
+  assert.equal((await cards())[0]?.status, "done");
+
   await connect({ fail: true });
   const failed = await syncProjectIntegrations(db, "proj_1");
   assert.match(failed.errors[0] ?? "", /tracker is down/);

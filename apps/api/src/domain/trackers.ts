@@ -111,3 +111,28 @@ export function trackerLabels(): TrackerLabels {
 export function trackerForTask(task: Row): TrackerDriver | undefined {
   return trackerDriver(task.external_source) ?? (task.external_source ? undefined : trackers().find((driver) => driver.governsLocalCards));
 }
+
+/** The local values of a card that a tracker sync compares with its snapshot. */
+export interface TrackerLocalRow {
+  title: string;
+  objective: string;
+  status: string;
+  assignee_id: string | null;
+}
+
+/**
+ * The condition a tracker's pull adds to its `update ... where id = $1`, so
+ * it only writes over the local values it read. A sync reads the board once
+ * and then talks to the tracker for seconds; a card the user moved meanwhile
+ * must not be overwritten with the remote state it was compared against. A
+ * skipped pull is decided again on the next pass, from the fresh row. Its
+ * placeholders start at `$${first}`; append `params` to the update's own.
+ */
+export function unchangedLocalGuard(task: TrackerLocalRow, first: number): { sql: string; params: unknown[] } {
+  const at = (offset: number) => `$${first + offset}`;
+  return {
+    sql: `and title is not distinct from ${at(0)} and objective is not distinct from ${at(1)}
+          and status = ${at(2)} and assignee_id is not distinct from ${at(3)}`,
+    params: [task.title, task.objective, task.status, task.assignee_id ?? null],
+  };
+}
