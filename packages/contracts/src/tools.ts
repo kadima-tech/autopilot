@@ -47,6 +47,7 @@ export const CORE_TOOL_HANDLERS = [
   "memory.propose",
   "discovery.record",
   "playbook.record",
+  "repo.switch",
 ] as const;
 
 /** Environment variables a tool definition may reference as `env:NAME`. */

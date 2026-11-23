@@ -50,6 +50,7 @@ pub const CORE_TOOL_HANDLERS: &[&str] = &[
     "memory.propose",
     "discovery.record",
     "playbook.record",
+    "repo.switch",
 ];
 
 /// Environment variables a tool definition may reference as `env:NAME`.

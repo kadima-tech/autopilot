@@ -541,7 +541,8 @@
     "planning.memory",
     "memory.propose",
     "discovery.record",
-    "playbook.record"
+    "playbook.record",
+    "repo.switch"
   ],
   "CREDENTIAL_AAD": "autopilot.harness-credential.v1",
   "CREDENTIAL_AEAD_ALGORITHM": "xchacha20poly1305-ietf",

@@ -1447,6 +1447,16 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(toolResultStatus(result)).send(result);
   });
 
+  /** `autopilot repo switch`: an engineering run moves its ticket to another repository of the project. */
+  app.post("/api/agent/tools/repo-switch", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.switchRepoTool({
+      token: runToken(req.headers as Record<string, unknown>, body),
+      input: body,
+    });
+    return reply.code(toolResultStatus(result)).send(result);
+  });
+
   /** `autopilot playbook set`: an engineering run records how to run, test or screenshot its project. */
   app.post("/api/agent/tools/playbook", async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;

@@ -258,6 +258,17 @@ const BUILTIN_TOOLS: BuildinTool[] = [
       param("note", "string", "Caveats, such as what a capture does not show."),
     ],
     roles: ["engineering"],
+  },  {
+    key: "repo.switch",
+    name: "Switch repository",
+    description:
+      "Move the ticket to another repository of the same project when this run's checkout is the wrong one. The run stops, its workstream is closed without a pull request, and the ticket starts again in the chosen repository.",
+    permission: "workstream:repository",
+    parameters: [
+      param("repo", "string", "The project repository to move to, by name or id.", true),
+      param("reason", "string", "Why this checkout is the wrong one."),
+    ],
+    roles: ["engineering"],
   },
 ];
 
@@ -268,7 +279,7 @@ const BUILTIN_TOOLS: BuildinTool[] = [
  * at all. A revoked grant keeps its row, so an upgrade never resurrects it; a
  * grant that was never seeded has no row, so an upgrade can add it.
  */
-const SEED_VERSION = 7;
+const SEED_VERSION = 8;
 const SEED_KEY = "toolCatalogSeedVersion";
 
 function asRecord(value: unknown): Record<string, unknown> {
