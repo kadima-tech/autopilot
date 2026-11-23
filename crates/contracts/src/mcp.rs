@@ -16,6 +16,9 @@ pub enum McpScope {
     NoteRead,
     #[contract(rename = "work:propose")]
     WorkPropose,
+    /// Reaches beyond the project it is granted on, so never a default.
+    #[contract(rename = "project:create")]
+    ProjectCreate,
 }
 
 pub const MCP_SCOPES: &[&str] = McpScope::WIRE;
@@ -28,11 +31,15 @@ impl McpScope {
             McpScope::NoteCreate => "Create project notes",
             McpScope::NoteRead => "Read project notes",
             McpScope::WorkPropose => "Propose or start eligible work",
+            McpScope::ProjectCreate => "Create new projects",
         }
     }
 }
 
-pub const MCP_DEFAULT_SCOPES: &[McpScope] = McpScope::ALL;
+/// Every scope but `project:create`, which a person turns on for one client
+/// on purpose.
+pub const MCP_DEFAULT_SCOPES: &[McpScope] =
+    &[McpScope::ProjectRead, McpScope::TicketRead, McpScope::NoteCreate, McpScope::NoteRead, McpScope::WorkPropose];
 
 #[contract]
 pub struct McpClientCreateInput {
