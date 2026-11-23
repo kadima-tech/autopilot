@@ -1101,6 +1101,8 @@ pub const PLANNING_TRANSCRIPT_TYPES: &[&str] = &[
     "memory.corrected",
     "breakout.opened",
     "breakout.returned",
+    "approval.requested",
+    "approval.resolved",
     PM_REPORT_EVENT,
 ];
 
@@ -1240,6 +1242,7 @@ impl ChatProjection for PlanningProjection {
             }
             "agent.progress" | "tool.call" => intent_activity_entries(row),
             "panel.focus" => vec![widget_entry(row, ChatRole::Agent, WidgetKind::PlanningFocus, json!({ "focus": p }), None)],
+            "approval.requested" | "approval.resolved" => vec![approval_entry(row)],
             "config.requested" => {
                 let id = s(p.get("request").and_then(|request| request.get("id")));
                 // One card per request, kept where it was asked for while later updates fold into it.
