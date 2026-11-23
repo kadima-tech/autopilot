@@ -7,7 +7,7 @@
 
 use crate::chat::{ChatEntry, WidgetKind};
 use crate::de::text_at;
-use crate::planning::{array, draft_parts, revision_line};
+use crate::planning::{array, draft_parts, revision_line, REFINEMENT_CLOSED};
 use serde_json::Value;
 
 /// One draft ticket of a note.
@@ -128,7 +128,7 @@ impl RefinementSession {
     /// "4 notes · 2 pending drafts".
     pub fn subtitle(&self) -> String {
         if self.completed {
-            return "Session ended · read-only".to_owned();
+            return REFINEMENT_CLOSED.to_owned();
         }
         let notes = self.notes.len();
         let pending = self.pending_count();

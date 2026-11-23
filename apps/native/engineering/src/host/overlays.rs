@@ -121,7 +121,7 @@ impl AppWindow {
 
     /// New task, starting on the project tab's project. A created task's
     /// workstream is selected, as the web's sidebar New task does.
-    pub(super) fn open_new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlays.new_task.is_some() {
             return;
         }

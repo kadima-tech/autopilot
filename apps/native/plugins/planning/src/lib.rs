@@ -7,6 +7,7 @@
 //! autonomy policy use the routes the web's `PlanningWorkspace` uses.
 
 mod board;
+mod breakouts;
 mod conversations;
 mod header;
 mod memory;
@@ -32,7 +33,8 @@ use autopilot_shared::design::ProjectTask;
 use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::memory::{MemoryDetail, MemorySearchResponse, WorkerMemoryContext};
 use autopilot_shared::planning::{
-    open_decisions, NoteFilter, PlanningConversation, PlanningDetail, PlanningOverview,
+    open_decisions, BreakoutFilter, NoteFilter, PlanningConversation, PlanningDetail,
+    PlanningOverview,
     PlanningTab, ProjectNote, ProjectNoteBody, AUTONOMY, AUTONOMY_HINT,
 };
 use autopilot_shared::stream::StreamMessage;
@@ -141,6 +143,11 @@ pub struct PlanningScreen {
     write_error: Option<String>,
     breakout_title: Entity<TextInput>,
     breakout_problem: Entity<TextInput>,
+    /// New breakout is open as a dialog.
+    breakout_dialog: bool,
+    /// The Breakouts tab's search and status chip.
+    breakout_search: Entity<TextInput>,
+    breakout_filter: BreakoutFilter,
     board: board::BoardState,
     /// The note shown beside the open refinement session's conversation.
     refined_note: usize,
@@ -184,6 +191,9 @@ impl PlanningScreen {
             })
             .detach();
         }
+        let breakout_search =
+            cx.new(|cx| TextInput::new("Search breakouts…", cx));
+        cx.observe(&breakout_search, |_, _, cx| cx.notify()).detach();
         let note_editor = cx.new(|cx| {
             TextInput::new("Title", cx)
                 .multiline(10_000)
@@ -265,6 +275,9 @@ impl PlanningScreen {
             write_error: None,
             breakout_title,
             breakout_problem,
+            breakout_dialog: false,
+            breakout_search,
+            breakout_filter: BreakoutFilter::default(),
             board,
             refined_note: 0,
         }
@@ -708,12 +721,17 @@ impl PlanningScreen {
             PlanningTab::Board => Some(self.render_board(cx)),
             PlanningTab::Plan => Some(self.render_plan(cx)),
         };
-        let error = self.write_error.clone().or_else(|| {
-            self.error
-                .clone()
-                .filter(|_| self.overview.is_some())
-                .map(|error| format!("Could not refresh the planning overview: {error}"))
-        });
+        // New breakout shows its own refusal inside the dialog.
+        let error = self
+            .write_error
+            .clone()
+            .filter(|_| !self.breakout_dialog)
+            .or_else(|| {
+                self.error
+                    .clone()
+                    .filter(|_| self.overview.is_some())
+                    .map(|error| format!("Could not refresh the planning overview: {error}"))
+            });
         div()
             .flex_1()
             .min_w_0()
@@ -734,6 +752,7 @@ impl PlanningScreen {
                     None => el.child(chat),
                 },
             )
+            .children(self.render_breakout_dialog(cx))
             .into_any_element()
     }
 }

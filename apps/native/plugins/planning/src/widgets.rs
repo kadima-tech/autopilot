@@ -8,8 +8,8 @@ use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::de::text_at;
 use autopilot_shared::planning::{
     action_kind, action_title, apply_label, discovery_action_line, discovery_action_packages,
-    draft_parts, outcome_title, pending_proposals, revision_line, PlanningTarget, APPLY, DISMISS,
-    OPEN,
+    draft_parts, outcome_title, pending_proposals, refinement_pill, revision_line, BreakoutState,
+    PlanningTarget, APPLY, DISMISS, OPEN,
 };
 use autopilot_shared::present::Tone;
 use autopilot_ui::markdown;
@@ -187,10 +187,10 @@ impl ChatWidget for Refinement {
             return row()
                 .py(px(2.))
                 .child(title("Refinement session"))
-                .child(Pill::new(
-                    if completed { "done" } else { "running" },
-                    if completed { "Ended" } else { "In refinement" },
-                ))
+                .child({
+                    let (tint, label) = refinement_pill(completed);
+                    Pill::new(tint, label)
+                })
                 .child(hint(format!(
                     "{} note{} · {} pending draft{} · shown beside the conversation",
                     notes.len(),
@@ -316,14 +316,10 @@ impl ChatWidget for Refinement {
             .child(
                 row()
                     .child(title("Refinement session"))
-                    .child(Pill::new(
-                        if completed { "done" } else { "running" },
-                        if completed {
-                            "Completed"
-                        } else {
-                            "In refinement"
-                        },
-                    ))
+                    .child({
+                        let (tint, label) = refinement_pill(completed);
+                        Pill::new(tint, label)
+                    })
                     .child(div().flex_1())
                     .child(hint(format!(
                         "{} {}",
@@ -370,9 +366,14 @@ impl ChatWidget for Breakout {
             value if value.is_empty() => text_at(payload, key),
             value => value,
         };
-        let returned = match text_at(linked, "status") {
-            status if status.is_empty() => entry.event_type.as_deref() == Some("breakout.returned"),
-            status => status == "returned",
+        let state = match text_at(linked, "status") {
+            status
+                if status.is_empty()
+                    && entry.event_type.as_deref() == Some("breakout.returned") =>
+            {
+                BreakoutState::Returned
+            }
+            status => BreakoutState::parse(&status),
         };
         let conversation = pick("conversationId");
         let open = (!conversation.is_empty()).then(|| {
@@ -390,7 +391,7 @@ impl ChatWidget for Breakout {
         breakout_card(
             &pick("title"),
             &pick("problem"),
-            returned,
+            state,
             &pick("summary"),
             &pick("parentConversationTitle"),
             open,
@@ -404,7 +405,7 @@ impl ChatWidget for Breakout {
 pub fn breakout_card(
     title_: &str,
     problem: &str,
-    returned: bool,
+    state: BreakoutState,
     summary: &str,
     parent: &str,
     open: Option<AnyElement>,
@@ -419,17 +420,17 @@ pub fn breakout_card(
                     title_
                 }
                 .to_owned()))
-                .child(Pill::new(
-                    if returned { "done" } else { "running" },
-                    if returned { "Returned to PM" } else { "Open" },
-                ))
+                .child({
+                    let (tint, label) = state.pill();
+                    Pill::new(tint, label)
+                })
                 .child(div().flex_1())
                 .children(open),
         )
         .when(!problem.is_empty(), |el| {
             el.child(cards::dim(problem.to_owned()))
         })
-        .child(if returned {
+        .child(if state == BreakoutState::Returned {
             div()
                 .flex()
                 .flex_col()
@@ -440,9 +441,7 @@ pub fn breakout_card(
                 })
                 .child(hint("Nothing was created or started by returning."))
         } else {
-            hint(
-                "Focused conversation still open. Findings have not returned to this PM thread yet.",
-            )
+            hint(state.note())
         })
         .child(hint(format!(
             "Linked from {}",

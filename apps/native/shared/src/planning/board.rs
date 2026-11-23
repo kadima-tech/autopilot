@@ -4,7 +4,7 @@
 //! button posts as `projectTask.reorder`.
 
 use crate::design::{stage_label, BoardColumn, ProjectTask, TaskAssignee, BOARD_COLUMNS};
-use crate::present::{count_noun, matches_needle, search_needle};
+use crate::present::{contains_needle, count_noun, search_needle};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 
@@ -173,9 +173,6 @@ fn hidden_as_ignored(task: &ProjectTask, filters: &BoardFilters) -> bool {
 }
 
 fn matches_query(task: &ProjectTask, project_name: &str, needle: &str) -> bool {
-    if needle.is_empty() {
-        return true;
-    }
     let mut fields = vec![
         task.title.as_str(),
         task.kind.as_str(),
@@ -183,7 +180,7 @@ fn matches_query(task: &ProjectTask, project_name: &str, needle: &str) -> bool {
         task.design_for_task_title.as_deref().unwrap_or(""),
     ];
     fields.extend(task.workstreams.iter().map(|ws| ws.title.as_str()));
-    matches_needle(&fields, needle)
+    contains_needle(&fields, needle)
 }
 
 fn in_scope(task: &ProjectTask, scope: BoardScope, viewer: Option<&BoardViewer>) -> bool {

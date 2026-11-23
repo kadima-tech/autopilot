@@ -67,20 +67,30 @@ export class SupervisorAgent implements TurnSource {
     const spec = withFallbackOrder(HARNESS_SPECS.planning, await loadHarnessFallbackOrder(this.db));
     const policy = projectHarnessPolicy(await effectiveConfiguration(this.db, {}));
     const accounts = await configuredAccounts(this.db);
-    const resolve = (usable: HarnessAccounts) => resolveHarness(spec, policy, {}, harnessAvailability(runtimes, usable));
+    // The harness and model chosen in the composer (the engine fills in the one kept for this chat).
+    const request = { adapter: input.adapter, model: input.model };
+    const resolve = (usable: HarnessAccounts) => resolveHarness(spec, policy, request, harnessAvailability(runtimes, usable));
     // A harness whose every account was refused is passed over while another harness can take the turn.
     let resolved = resolve(withoutRejected(accounts, await rejectedAccounts(this.db)));
     if ("error" in resolved) resolved = resolve(accounts);
+    // An explicit choice runs as chosen or the send is refused; it is never routed elsewhere.
+    if ("error" in resolved && input.adapter) throw new ChatError(resolved.error, 400);
     // Still offer sourced reporting without an online agent. Never pretend the
     // fallback is an AI response, and never send a role to a worker that predates it.
     if ("error" in resolved) return null;
+    const { adapter, model } = resolved;
+    const profileId = input.profileId ?? null;
+    if (profileId) {
+      if (input.adapter !== adapter) throw new ChatError("Choose the harness for this account before sending.", 400);
+      const access = await checkHarnessAccess(HARNESS_SPECS.planning, policy, { adapter, profileId }, id => profilePayload(this.db, id), accounts);
+      if ("error" in access) throw new ChatError(access.error, 400);
+    }
     const turnId = newId("sturn");
     const projectIds = overview.projects.map(p=>p.id);
-    const { adapter, model } = resolved;
     const events = await this.db.tx(async db => {
-      const inserted = await db.one(`insert into chat_turns(id,surface,chat_id,request_key,adapter,model,data)
-        values($1,'supervisor',$2,$3,$4,$5,$6::jsonb) on conflict do nothing returning id`,
-        [turnId,ref.id,input.requestKey,adapter,model??"",JSON.stringify({projectIds,...(input.voice?{voice:input.voice}:{}),...turnData})]);
+      const inserted = await db.one(`insert into chat_turns(id,surface,chat_id,request_key,adapter,model,profile_id,data)
+        values($1,'supervisor',$2,$3,$4,$5,$6,$7::jsonb) on conflict do nothing returning id`,
+        [turnId,ref.id,input.requestKey,adapter,model??"",profileId,JSON.stringify({projectIds,...(input.voice?{voice:input.voice}:{}),...turnData})]);
       if (!inserted) throw new ChatError(supervisorBusyMessage(voice),409);
       return [await this.store.appendChat(ref,turnId,"user.message",{text:input.text,projectIds,...(input.voice?{origin:input.voice.origin}:{})},{db}),
         // Sent before the agent starts, so the app can say why this message is taking the slow path.
@@ -104,7 +114,9 @@ export class SupervisorAgent implements TurnSource {
       const policy = projectHarnessPolicy(projectConfiguration);
       const accounts = await configuredAccounts(this.db);
       const account = await checkHarnessAccess(HARNESS_SPECS.planning, policy,
-        { adapter: turn.adapter, profileId: usableAccount(projectHarnessAccount(policy, turn.adapter), accounts.get(turn.adapter) ?? [], await rejectedAccounts(this.db)) },
+        // An account chosen in the composer is used as chosen; otherwise the app's account for the harness.
+        { adapter: turn.adapter, profileId: turn.profile_id ? String(turn.profile_id)
+          : usableAccount(projectHarnessAccount(policy, turn.adapter), accounts.get(turn.adapter) ?? [], await rejectedAccounts(this.db)) },
         id => profilePayload(this.db, id), accounts);
       if ("error" in account) { await this.finish(turn.id,"failed","",account.error); continue; }
       const { profile, profileId } = account;

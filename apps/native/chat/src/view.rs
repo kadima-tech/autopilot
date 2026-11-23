@@ -3,6 +3,7 @@
 
 use crate::clock::{ActivityClock, Clock, ElapsedDisplay};
 use crate::composer::{Composer, ComposerFocus, ComposerImages, PolicyControl, STOP_KEY};
+use crate::drafts;
 use crate::keymap::{has_content, Phase, Rules};
 use crate::pending::{Editing, PendingTray};
 use crate::registry::{ChatActions, WidgetCx, WidgetRegistry};
@@ -11,7 +12,7 @@ use crate::timeline::{self, StatusClock, StatusFace};
 use crate::write::{decide_key, Outcome, WriteState};
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{
-    running_calls, ChatEntry, ConfigurationRequestView, ConfigurationScope, PendingAction,
+    running_calls, ChatEntry, ChatRef, ConfigurationRequestView, ConfigurationScope, PendingAction,
     PendingMessage, RoleLabels, StatusFacts,
 };
 use autopilot_shared::images::AttachmentRef;
@@ -57,6 +58,9 @@ pub struct ChatView<S: ChatSource> {
     selection: TranscriptSelection,
     transcript_focus: FocusHandle,
     input: Entity<TextInput>,
+    /// The conversation whose unsent text the composer keeps in
+    /// [`crate::drafts`], so it survives a screen switch.
+    draft_key: Option<ChatRef>,
     write: WriteState,
     expanded: HashSet<String>,
     /// The question the composer is answering, from a pinned item.
@@ -109,11 +113,17 @@ impl<S: ChatSource> ChatView<S> {
         links: LinkHandler,
         cx: &mut Context<Self>,
     ) -> Self {
+        let draft_key = source.read(cx).draft_key();
+        let draft = draft_key.as_ref().and_then(|key| drafts::get(key, cx));
         let input = cx.new(|cx| {
-            TextInput::new("", cx)
+            let mut input = TextInput::new("", cx)
                 .multiline(COMPOSER_ROWS)
                 .bare()
-                .tab_index(0)
+                .tab_index(0);
+            if let Some(draft) = draft {
+                input.set_text(draft, cx);
+            }
+            input
         });
         let composer_focus = ComposerFocus::new(cx);
         let transcript_focus = cx.focus_handle();
@@ -150,7 +160,11 @@ impl<S: ChatSource> ChatView<S> {
             InputEvent::Submit { now } => this.submit(*now, cx),
         })
         .detach();
-        cx.observe(&input, |this, _, cx| {
+        cx.observe(&input, |this, input, cx| {
+            if let Some(key) = &this.draft_key {
+                let text = input.read(cx).text().to_owned();
+                drafts::set(key, &text, cx);
+            }
             if this.write.error().is_some() {
                 this.write.clear_error();
             }
@@ -169,6 +183,7 @@ impl<S: ChatSource> ChatView<S> {
             selection,
             transcript_focus,
             input,
+            draft_key,
             write: WriteState::default(),
             expanded: HashSet::new(),
             answering: None,
@@ -255,6 +270,11 @@ impl<S: ChatSource> ChatView<S> {
     /// Start the draft with `text` (a reference to a design option) and
     /// focus the composer, as the web's "Reference" does.
     pub fn set_draft(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        // Kept at once, not when the edit is observed, so a host that swaps
+        // this chat out in the same update still finds the draft.
+        if let Some(key) = &self.draft_key {
+            drafts::set(key, &text, cx);
+        }
         self.input.update(cx, |input, cx| input.set_text(text, cx));
         self.focus_composer(window, cx);
         cx.notify();
@@ -629,7 +649,7 @@ impl<S: ChatSource> ChatView<S> {
         } else {
             Vec::new()
         };
-        self.send_with(text, images, has_content, now, Self::sent, cx);
+        self.send_with(text, images, has_content, now, true, cx);
     }
 
     /// Send `text` as the user's message from a widget (an answer form),
@@ -637,7 +657,7 @@ impl<S: ChatSource> ChatView<S> {
     /// stays as it is.
     pub fn send_text(&mut self, text: String, cx: &mut Context<Self>) {
         let has_content = !text.trim().is_empty();
-        self.send_with(text, Vec::new(), has_content, false, |_, _| {}, cx);
+        self.send_with(text, Vec::new(), has_content, false, false, cx);
     }
 
     fn send_with(
@@ -646,7 +666,8 @@ impl<S: ChatSource> ChatView<S> {
         images: Vec<Attachment>,
         has_content: bool,
         now: bool,
-        on_ok: fn(&mut Self, &mut Context<Self>),
+        // The composer's own text: sending it clears the draft.
+        draft: bool,
         cx: &mut Context<Self>,
     ) {
         let rules = self.rules(cx);
@@ -666,9 +687,27 @@ impl<S: ChatSource> ChatView<S> {
         let Some(mode) = rules.submit(now) else {
             return;
         };
+        // Forget the kept draft once it is delivered, even when this view is
+        // gone by then (the user switched screens while it was sending).
+        let kept = self
+            .draft_key
+            .clone()
+            .filter(|_| draft)
+            .map(|key| (key, text.clone()));
         let task = self
             .source
             .update(cx, |source, cx| source.send(text, images, mode, cx));
+        let task = match kept {
+            Some((key, text)) => cx.spawn(async move |_, cx| {
+                let outcome = task.await;
+                if outcome.is_ok() {
+                    let _ = cx.update(|cx| drafts::sent(&key, &text, cx));
+                }
+                outcome
+            }),
+            None => task,
+        };
+        let on_ok: fn(&mut Self, &mut Context<Self>) = if draft { Self::sent } else { |_, _| {} };
         self.run(mode.key().to_owned(), task, on_ok, cx);
     }
 
@@ -1196,4 +1235,123 @@ pub fn chat_view<S: ChatSource>(
     cx: &mut App,
 ) -> Entity<ChatView<S>> {
     cx.new(|cx| ChatView::new(source, registry, links, cx))
+}
+
+#[cfg(test)]
+mod draft_tests {
+    use super::*;
+    use crate::keymap::SendMode;
+    use crate::source::ChatViewModel;
+    use crate::widgets;
+    use autopilot_shared::chat::{workstream_composer, ChatSurface, ComposerSpec};
+    use gpui::TestAppContext;
+
+    struct Conversation {
+        key: ChatRef,
+        view: ChatViewModel,
+        composer: ComposerSpec,
+    }
+
+    impl ChatSource for Conversation {
+        fn view(&self) -> &ChatViewModel {
+            &self.view
+        }
+        fn composer(&self) -> &ComposerSpec {
+            &self.composer
+        }
+        fn draft_key(&self) -> Option<ChatRef> {
+            Some(self.key.clone())
+        }
+        fn send(
+            &mut self,
+            _: String,
+            _: Vec<Attachment>,
+            _: SendMode,
+            _: &mut Context<Self>,
+        ) -> Task<Outcome> {
+            Task::ready(Ok(None))
+        }
+        fn decide(&mut self, _: &str, _: &str, _: &mut Context<Self>) -> Task<Outcome> {
+            Task::ready(Ok(None))
+        }
+        fn load_older(&mut self, _: &mut Context<Self>) {}
+    }
+
+    /// A chat as a host builds one when it shows `id`'s conversation.
+    fn open(id: &str, cx: &mut TestAppContext) -> Entity<ChatView<Conversation>> {
+        cx.update(|cx| {
+            let source = cx.new(|_| Conversation {
+                key: ChatRef {
+                    surface: ChatSurface::Workstream,
+                    id: id.to_owned(),
+                },
+                view: ChatViewModel::default(),
+                composer: workstream_composer(),
+            });
+            chat_view(
+                source,
+                Rc::new(widgets::builtins()),
+                LinkHandler::new(|_, _| {}),
+                cx,
+            )
+        })
+    }
+
+    fn text(chat: &Entity<ChatView<Conversation>>, cx: &mut TestAppContext) -> String {
+        cx.read(|cx| chat.read(cx).input.read(cx).text().to_owned())
+    }
+
+    fn type_text(chat: &Entity<ChatView<Conversation>>, text: &str, cx: &mut TestAppContext) {
+        let input = cx.read(|cx| chat.read(cx).input.clone());
+        cx.update(|cx| input.update(cx, |input, cx| input.set_text(text.to_owned(), cx)));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn unsent_text_returns_with_its_conversation(cx: &mut TestAppContext) {
+        let first = open("ws_1", cx);
+        type_text(&first, "half a thought", cx);
+        drop(first);
+        cx.run_until_parked();
+
+        let other = open("ws_2", cx);
+        assert_eq!(text(&other, cx), "", "another conversation starts empty");
+        let again = open("ws_1", cx);
+        assert_eq!(text(&again, cx), "half a thought");
+    }
+
+    /// A Reference puts text in the composer and the host may swap the chat
+    /// out in the same update, before any observer runs.
+    #[gpui::test]
+    fn a_draft_set_by_the_host_is_kept_within_the_same_update(cx: &mut TestAppContext) {
+        let chat = open("ws_1", cx);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.set_draft("Option B, please".to_owned(), window, cx)
+            });
+            drop(chat);
+        });
+        assert_eq!(text(&open("ws_1", window), window), "Option B, please");
+    }
+
+    #[gpui::test]
+    fn a_sent_message_is_not_kept_as_a_draft(cx: &mut TestAppContext) {
+        let chat = open("ws_1", cx);
+        type_text(&chat, "ship it", cx);
+        cx.update(|cx| chat.update(cx, |chat, cx| chat.submit(false, cx)));
+        cx.run_until_parked();
+        assert_eq!(text(&chat, cx), "");
+        assert_eq!(text(&open("ws_1", cx), cx), "");
+    }
+
+    #[gpui::test]
+    fn a_send_that_lands_after_the_screen_changed_clears_the_draft(cx: &mut TestAppContext) {
+        let chat = open("ws_1", cx);
+        type_text(&chat, "ship it", cx);
+        cx.update(|cx| chat.update(cx, |chat, cx| chat.submit(false, cx)));
+        drop(chat);
+        cx.run_until_parked();
+        assert_eq!(text(&open("ws_1", cx), cx), "");
+    }
 }

@@ -230,10 +230,11 @@ const planningComposer: ChatSpec["composer"] = {
 export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
   supervisor: {
     surface: "supervisor",
-    harness: { allowOpenShell: false, allowPerTurnOverride: false, inheritFromPreviousTurn: false },
+    // The Head of Product runs on any harness and model the app allows; the user picks it in the composer.
+    harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
     tools: [], prompt: ["role.supervisor"], widgets: ["pm.report"],
     composer: {
-      attachments: false, queueWhileRunning: false, interrupt: false, stop: true, harnessPicker: false,
+      attachments: false, queueWhileRunning: false, interrupt: false, stop: true, harnessPicker: true,
       placeholder: placeholder("Ask for a portfolio report, or choose a PM destination", "Routing…", "Portfolio unavailable"),
     },
     workspace: "scratch", session: "none", activity: "intent-only",

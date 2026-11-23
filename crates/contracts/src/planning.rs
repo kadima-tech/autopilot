@@ -402,9 +402,12 @@ pub struct PlanningConversation {
     pub kind: Option<PlanningConversationKind>,
 }
 
+/// `Closed`: every refinement session the breakout works is complete; a
+/// reply reopens them.
 #[contract]
 pub enum PlanningBreakoutStatus {
     Open,
+    Closed,
     Returned,
 }
 

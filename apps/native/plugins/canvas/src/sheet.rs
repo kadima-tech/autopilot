@@ -149,24 +149,29 @@ pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
         let on_pick = on_element.clone().map(|on_element| -> artboard::OnPick {
             Rc::new(move |id, window, cx| on_element(Pick::Node(id), window, cx))
         });
-        return div()
+        let board = Art {
+            root: &design.root,
+            laid: art.laid,
+            tokens: art.tokens,
+            scale: fit,
+            wire: repr == Representation::Wireframe,
+            images: art.images,
+            selected: art.selected.filter(|_| mode == Mode::Edit),
+            on_pick,
+        };
+        let backdrop = board.backdrop();
+        let sheet = div()
             .w(px(width))
             .h(px(height))
             .flex()
             .items_center()
             .justify_center()
-            .overflow_hidden()
-            .bg(color(look.paper))
-            .child(artboard::render(Art {
-                root: &design.root,
-                laid: art.laid,
-                tokens: art.tokens,
-                scale: fit,
-                wire: repr == Representation::Wireframe,
-                images: art.images,
-                selected: art.selected.filter(|_| mode == Mode::Edit),
-                on_pick,
-            }));
+            .overflow_hidden();
+        let sheet = match backdrop {
+            Some(fill) => sheet.bg(fill),
+            None => sheet.bg(color(look.paper)),
+        };
+        return sheet.child(artboard::render(board));
     }
 
     // An HTML screen is the page itself: no canvas card, head, heading or
