@@ -4528,6 +4528,7 @@ export * from "./tools";
 export * from "./supervisor";
 export * from "./voice";
 export * from "./workspace";
+export * from "./project-workflow";
 
 /** How many agents a computer runs at once when nothing says otherwise. */
 export const DEFAULT_AGENTS_PER_COMPUTER = 4;

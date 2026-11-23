@@ -17,16 +17,16 @@ const DEFAULTS_JSON: &str = include_str!("../../../packages/contracts/src/worksp
 
 const ID_PATTERN: &str = "^[a-z0-9]+(?:[.-][a-z0-9]+)*$";
 
-fn plugin_id() -> Schema {
+pub(crate) fn plugin_id() -> Schema {
     Schema::string().trim().regex(ID_PATTERN, "", Some("A plugin id is lowercase words joined by dots or dashes")).max(80usize)
 }
 
-fn local_id() -> Schema {
+pub(crate) fn local_id() -> Schema {
     Schema::string().trim().regex(ID_PATTERN, "", Some("An id is lowercase words joined by dots or dashes")).max(80usize)
 }
 
 /// `<plugin id>/<contribution id>`.
-fn contribution_ref_schema() -> Schema {
+pub(crate) fn contribution_ref_schema() -> Schema {
     Schema::string().trim().regex(r"^[a-z0-9.-]+\/[a-z0-9.-]+$", "", Some("A contribution is named <plugin>/<id>")).max(161usize)
 }
 

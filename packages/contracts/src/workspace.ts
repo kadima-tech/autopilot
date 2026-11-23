@@ -9,24 +9,8 @@
  */
 
 import { z } from "zod";
+import { ContributionRef, LocalId, PluginId } from "./plugin-ids";
 import defaults from "./workspace.defaults.json";
-
-const PluginId = z
-  .string()
-  .trim()
-  .regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/, "A plugin id is lowercase words joined by dots or dashes")
-  .max(80);
-const LocalId = z
-  .string()
-  .trim()
-  .regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/, "An id is lowercase words joined by dots or dashes")
-  .max(80);
-/** `<plugin id>/<contribution id>`. */
-const ContributionRef = z
-  .string()
-  .trim()
-  .regex(/^[a-z0-9.-]+\/[a-z0-9.-]+$/, "A contribution is named <plugin>/<id>")
-  .max(161);
 
 /**
  * The manifest format this build writes and fully understands. A manifest
