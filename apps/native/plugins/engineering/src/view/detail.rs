@@ -13,6 +13,7 @@ use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, UsageTotals, W
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::memory::WorkerMemoryContext;
 use autopilot_shared::usage::{workstream_usage, workstream_usage_line, workstream_usage_measured};
+use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::verify;
 use autopilot_shared::task_snapshot::{
     ContextAbsent, RunContextSnapshot, SnapshotAttachment, Target, TaskSnapshot, WorkstreamTaskSnapshot,
@@ -720,11 +721,11 @@ impl EngineeringScreen {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(
+                    .child(autopilot_ui::Resizable::new(
+                        panels::ENGINEERING_FILES,
+                        Edge::Right,
                         div()
-                            .flex_none()
-                            .w(px(260.))
-                            .h_full()
+                            .size_full()
                             .flex()
                             .flex_col()
                             .border_r_1()
@@ -739,7 +740,7 @@ impl EngineeringScreen {
                                     .child(format!("{} FILES", files.len())),
                             )
                             .child(file_list),
-                    )
+                    ))
                     .child(div().flex_1().min_w_0().flex().flex_col().child(diff_pane)),
             )
             .into_any_element()

@@ -15,8 +15,9 @@ use autopilot_shared::refinement::{
     RefinementSession,
 };
 use autopilot_ui::theme::{color, theme};
-use autopilot_ui::{Button, Tag};
-use gpui::{div, prelude::*, px, relative, AnyElement, ClickEvent, Context, SharedString, Window};
+use autopilot_shared::panel_sizes::{panels, Edge};
+use autopilot_ui::{Button, Resizable, Tag};
+use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString, Window};
 
 impl PlanningScreen {
     /// The refinement session the open breakout holds, when it is one.
@@ -111,17 +112,20 @@ impl PlanningScreen {
                             .child(chat),
                     )
                     .child(
-                        div()
-                            .id("refinement-aside")
-                            .flex_none()
-                            .w(relative(0.32))
-                            .min_w(px(300.))
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .bg(color(base.panel))
-                            .border_l_1()
-                            .border_color(color(base.line))
-                            .child(aside),
+                        Resizable::new(
+                            panels::PLANNING_REFINEMENT,
+                            Edge::Left,
+                            div()
+                                .id("refinement-aside")
+                                .size_full()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .bg(color(base.panel))
+                                .border_l_1()
+                                .border_color(color(base.line))
+                                .child(aside),
+                        )
+                        .default_fraction(0.32),
                     ),
             )
             .into_any_element()

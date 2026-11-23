@@ -38,13 +38,15 @@ use autopilot_shared::view_state::EngineeringState;
 use autopilot_shared::window_capture::CaptureFlags;
 use autopilot_ui::harness;
 use autopilot_ui::list::{SelectNext, SelectPrevious};
+use autopilot_ui::resizable;
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::theme::{color, theme, UI_FONT};
 use data::Inbound;
 use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::StreamExt;
 use gpui::{
-    actions, div, prelude::*, px, Context, Entity, FocusHandle, KeyBinding, Subscription, Window,
+    actions, div, prelude::*, px, Context, Entity, FocusHandle, KeyBinding, Subscription, Task,
+    Window,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -52,6 +54,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use switcher::{ProjectSwitcher, SwitcherEvent};
+
+/// How long a resized panel waits before the state file is written, so a
+/// drag writes once rather than on every move.
+const PANEL_SAVE_DELAY: Duration = Duration::from_millis(400);
 
 /// The key context of the whole window.
 pub const KEY_CONTEXT: &str = "Engineering";
@@ -160,6 +166,8 @@ pub struct AppWindow {
     usage: Entity<UsagePanel>,
     /// Voice mode: the microphone, the wake phrase and the voice agent.
     voice: Entity<VoiceService>,
+    /// The state file write after a panel was resized, once the drag settles.
+    panel_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -315,6 +323,18 @@ impl AppWindow {
             .map(ProjectScope::Project)
             .unwrap_or_default();
         let workspace = cx.new(|_| Workspace::new(scope, config));
+        // Panel widths are kept per project: they follow the project tab.
+        resizable::init(saved.panel_sizes.clone(), saved.project_id.clone(), cx);
+        let panel_scope = cx.observe(&workspace, |_, workspace, cx| {
+            let project = workspace.read(cx).scope.project_id().map(str::to_owned);
+            resizable::set_project(project.as_deref(), cx);
+        });
+        let panel_saves = cx.observe_global::<resizable::PanelLayout>(|this: &mut Self, cx| {
+            this.panel_save = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PANEL_SAVE_DELAY).await;
+                let _ = this.update(cx, |this, cx| this.save_state(cx));
+            }));
+        });
         let wanted = options.screen.clone().or(saved.screen.clone());
         let mut view = Self {
             links: task_links::link_handler(tasks.clone(), inbound.clone()),
@@ -349,7 +369,10 @@ impl AppWindow {
             updates,
             usage,
             voice,
+            panel_save: None,
             _subscriptions: vec![
+                panel_scope,
+                panel_saves,
                 updates_redraw,
                 voice_events,
                 voice_redraw,

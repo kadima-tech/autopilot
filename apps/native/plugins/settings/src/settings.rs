@@ -15,6 +15,7 @@
 
 use autopilot_kit::OtherTabs;
 use autopilot_shared::layout::WorkspaceConfig;
+use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_kit::screen::{self, header, section_head, ScreenEvent};
 use autopilot_shared::api::{command_outcome, AccountView, ApiClient, ApiError, ApiResult, Harness, Runtime};
@@ -3410,9 +3411,8 @@ impl SettingsScreen {
                 .child(div().flex_1().child(label))
                 .when(count > 0, |el| el.child(Tag::new(count.to_string())))
         };
-        div()
-            .w(px(190.))
-            .flex_none()
+        let nav = div()
+            .size_full()
             .flex()
             .flex_col()
             .gap(px(2.))
@@ -3434,8 +3434,8 @@ impl SettingsScreen {
                         cx.notify();
                     }))
                     .into_any_element()
-            }))
-            .into_any_element()
+            }));
+        autopilot_ui::Resizable::new(panels::SETTINGS_NAV, Edge::Right, nav).into_any_element()
     }
 
     fn attention_panel(&self, items: &[(SettingsSection, String)], cx: &mut Context<Self>) -> AnyElement {

@@ -3,11 +3,12 @@
 //! docks the same conversation's composer under the canvas, so the composer
 //! stays at the bottom whichever tab is open.
 
-use super::inspector::{heading, muted, section, WIDTH};
+use super::inspector::{heading, muted, section};
 use super::model::{DISCOVER, DISCOVER_HINT};
 use super::{CanvasScreen, Overlay};
 use autopilot_ui::theme::{color, theme};
-use autopilot_ui::{Banner, Button};
+use autopilot_shared::panel_sizes::{panels, Edge};
+use autopilot_ui::{Banner, Button, Resizable};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Div};
 
 impl CanvasScreen {
@@ -69,9 +70,7 @@ impl CanvasScreen {
             });
         let side = div()
             .id("canvas-agent-side")
-            .w(px(WIDTH))
-            .flex_none()
-            .h_full()
+            .size_full()
             .overflow_y_scroll()
             .border_l_1()
             .border_color(color(base.line))
@@ -83,7 +82,7 @@ impl CanvasScreen {
             .min_h_0()
             .flex()
             .child(chat)
-            .child(side)
+            .child(Resizable::new(panels::CANVAS_AGENT, Edge::Left, side))
             .into_any_element()
     }
 

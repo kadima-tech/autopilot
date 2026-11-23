@@ -40,6 +40,8 @@
 //!   settings make to it.
 //! - [`surface`]: view ids, routes, the window's state file and the
 //!   `--control` line protocol.
+//! - [`panel_sizes`]: every resizable sidebar and panel, its bounds, and the
+//!   widths the user chose per project.
 //! - [`view_state`]: what each built-in view saves in the state file.
 //! - [`task_refs`]: `ptask_…` ids in agent text and the titles they render as.
 //! - [`voice`]: voice mode: the wake phrase, listening, thinking and speaking
@@ -77,6 +79,7 @@ pub mod layout_edit;
 pub mod local_plugins;
 pub use autopilot_platform::machine;
 pub mod markdown;
+pub mod panel_sizes;
 pub mod memory;
 pub mod planning;
 pub mod pm_report;

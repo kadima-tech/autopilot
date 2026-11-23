@@ -185,6 +185,9 @@ pub struct ViewState {
     pub workspace: Option<crate::layout::WorkspaceConfig>,
     /// Voice mode: whether it is on and how it is set up.
     pub voice: crate::voice::VoiceSettings,
+    /// The sidebar and panel widths the user chose, per project.
+    #[serde(skip_serializing_if = "crate::panel_sizes::PanelSizes::is_empty")]
+    pub panel_sizes: crate::panel_sizes::PanelSizes,
 }
 
 impl ViewState {
@@ -294,6 +297,15 @@ mod tests {
             .collect(),
             workspace: Some(crate::layout::WorkspaceConfig::default()),
             voice: crate::voice::VoiceSettings::default(),
+            panel_sizes: {
+                let mut sizes = crate::panel_sizes::PanelSizes::default();
+                sizes.set(
+                    Some("proj_1"),
+                    &crate::panel_sizes::panels::ENGINEERING_SIDEBAR,
+                    400.,
+                );
+                sizes
+            },
         };
         state.save(&path).expect("save");
         assert_eq!(ViewState::load(&path), state);

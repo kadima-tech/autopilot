@@ -16,7 +16,8 @@ use autopilot_shared::design::{
 use autopilot_ui::images::{self, Picture};
 use autopilot_ui::theme::{color, text, theme, translucent, MONO_FONT};
 use autopilot_ui::web_preview::{self, cover, web_preview};
-use autopilot_ui::{Button, Keycap, Panel, Surface, Tag};
+use autopilot_shared::panel_sizes::{panels, Edge};
+use autopilot_ui::{Button, Keycap, Panel, Resizable, Surface, Tag};
 use gpui::{
     anchored, deferred, div, img, point, prelude::*, px, relative, AnyElement, ClickEvent, Context,
     Div, KeyBinding, SharedString, Window,
@@ -574,10 +575,9 @@ impl DesignScreen {
             })
             .child(self.close_button("viewer-close", cx));
         let annotations = (!proposal.annotations.is_empty()).then(|| {
-            div()
+            let list = div()
                 .id("viewer-annotations")
-                .w(px(300.))
-                .flex_none()
+                .size_full()
                 .overflow_y_scroll()
                 .border_l_1()
                 .border_color(color(base.line))
@@ -598,7 +598,8 @@ impl DesignScreen {
                         .gap(px(2.))
                         .child(title(format!("{} · {}", annotation.id, annotation.target)))
                         .child(cards::dim(annotation.note.clone()))
-                }))
+                }));
+            Resizable::new(panels::DESIGN_ANNOTATIONS, Edge::Left, list)
         });
         let foot = row()
             .flex_none()

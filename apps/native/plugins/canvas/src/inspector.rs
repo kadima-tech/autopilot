@@ -8,11 +8,10 @@ use super::model::{InspectorTab, Layer, COMBINE_HINT, SELECT_HINT};
 use super::CanvasScreen;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Button, EmptyNote, Segmented, Select, Tabs};
+use autopilot_shared::panel_sizes::{panels, Edge};
+use autopilot_ui::{Button, EmptyNote, Resizable, Segmented, Select, Tabs};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Div, Entity, FontWeight, Window};
 
-/// The inspector's width, as the design has it.
-pub const WIDTH: f32 = 258.;
 
 pub(super) fn section() -> Div {
     let base = theme().base;
@@ -69,10 +68,8 @@ impl CanvasScreen {
             InspectorTab::Inspect => self.render_inspect(window, cx),
             InspectorTab::Patterns => self.render_patterns(cx),
         };
-        div()
-            .w(px(WIDTH))
-            .flex_none()
-            .h_full()
+        let panel = div()
+            .size_full()
             .flex()
             .flex_col()
             .border_l_1()
@@ -86,8 +83,8 @@ impl CanvasScreen {
                     .border_color(color(base.line))
                     .child(tabs),
             )
-            .child(body)
-            .into_any_element()
+            .child(body);
+        Resizable::new(panels::CANVAS_INSPECTOR, Edge::Left, panel).into_any_element()
     }
 
     fn render_inspect(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

@@ -8,7 +8,8 @@ use autopilot_kit::screen::{section_head, tab_body, ScreenEvent};
 use autopilot_shared::planning::{active_work, history_entry, PlanningTab};
 use autopilot_shared::present::{now_seconds, relative_time, status_label};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{markdown, Button, Count, EmptyNote, Panel, Pill};
+use autopilot_shared::panel_sizes::{panels, Edge};
+use autopilot_ui::{markdown, Button, Count, EmptyNote, Panel, Pill, Resizable};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
 
 pub(super) fn note(text_: impl Into<SharedString>) -> AnyElement {
@@ -197,10 +198,8 @@ impl PlanningScreen {
                     .into_any_element()
             })
             .collect();
-        Panel::new()
-            .w(px(300.))
-            .flex_none()
-            .h_full()
+        let panel = Panel::new()
+            .size_full()
             .border_l_1()
             .child(
                 div()
@@ -238,7 +237,7 @@ impl PlanningScreen {
                         ))
                     })
                     .children(rows),
-            )
-            .into_any_element()
+            );
+        Resizable::new(panels::PLANNING_CONTEXT, Edge::Left, panel).into_any_element()
     }
 }

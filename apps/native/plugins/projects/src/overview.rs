@@ -3,7 +3,8 @@
 //! onto another of its stage reorders them ([`super::reorder`]).
 
 use super::ProjectsScreen;
-use autopilot_kit::screen::LIST_WIDTH;
+use autopilot_shared::panel_sizes::panels;
+use autopilot_ui::resizable;
 use autopilot_shared::api::Project;
 use autopilot_shared::present::now_seconds;
 use autopilot_shared::projects::{
@@ -36,7 +37,10 @@ impl ProjectsScreen {
         let summary = Portfolio::of(&self.projects);
         let query = self.query.read(cx).text().to_owned();
         let filtered = filter_portfolio(&self.projects, &query, self.stage);
-        let columns = card_columns(f32::from(window.viewport_size().width) - LIST_WIDTH);
+        let columns = card_columns(
+            f32::from(window.viewport_size().width)
+                - resizable::width(&panels::PROJECTS_LIST, cx),
+        );
         if !cx.has_active_drag() {
             self.dragging = None;
         }
