@@ -3440,11 +3440,14 @@ export class CommandService {
     // Model or harness can be the thing that failed, so both are overridable.
     // An imported Conductor workstream has no run yet; its session is the next
     // best source for what to continue with.
-    const adapter = payload.adapter ?? lastRun?.adapter ?? imported?.adapter ?? undefined;
-    const requestedModel = payload.model ?? lastRun?.model ?? imported?.model ?? undefined;
-    // A model names a provider (`opencode/…`, `scripted/…`); carrying one across a
-    // harness change would silently ask the new harness for something it cannot run.
-    const model = requestedModel && adapter && !requestedModel.startsWith(`${adapter}/`) ? undefined : requestedModel;
+    const previous = lastRun ?? imported;
+    const adapter = payload.adapter ?? previous?.adapter ?? undefined;
+    // A model chosen in the continue dialog belongs to the harness it was
+    // chosen for, and is sent as the native id (`gpt-6.1-sol`), so it always
+    // wins; createTask still validates it against the live list. The previous
+    // run's model only carries over when the harness does: another harness
+    // cannot run it.
+    const model = payload.model ?? (adapter === previous?.adapter ? previous?.model : undefined) ?? undefined;
 
     const title = `Continue: ${String(ws.title).slice(0, 50)}`;
     const created = await this.createTask(
