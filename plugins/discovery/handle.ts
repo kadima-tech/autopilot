@@ -10,12 +10,13 @@
  * The handler does not start a worker and does not create the child tickets.
  */
 
+import { projectHarnessPolicy, nodeAgentRef, projectWorkflow, type NodeTurnResult } from "@autopilot/contracts";
 import { recordedReproduction, type DiscoveryStatus, type ProjectTaskDiscovery } from "@autopilot/contracts/discovery";
-import { nodeAgentRef, projectWorkflow } from "@autopilot/contracts";
+import type { NodeTurnRequest } from "@autopilot/plugin-api";
 import type { Db } from "../../apps/api/src/db";
 import { deliverWorkflowEvent, workflowContainers, type WorkflowPublishResult } from "../../apps/api/src/domain/workflow-dispatch";
-import { DISCOVERY_AGENT, assessDiscovery, type DiscoveryOutcome, type DiscoveryVerdict } from "./assess";
-import { observeInput, observePackage } from "./observe";
+import { DISCOVERY_AGENT, DISCOVERY_INSTRUCTIONS, assessDiscovery, type DiscoveryOutcome, type DiscoverySnapshot, type DiscoveryVerdict } from "./assess";
+import { observeInput, observePackage, type ObserveInput } from "./observe";
 
 export interface DiscoveryJudgement {
   verdict: DiscoveryVerdict;
@@ -24,6 +25,12 @@ export interface DiscoveryJudgement {
   /** Set when this invocation was an echo of an event discovery itself emitted. */
   passthrough?: boolean;
   delivery: WorkflowPublishResult;
+}
+
+export type DiscoveryReceipt = DiscoveryJudgement | { pending: true; headline: string };
+
+export interface DiscoveryTurns {
+  enqueue(request: NodeTurnRequest): Promise<{ id: string }>;
 }
 
 const STATUS: Record<DiscoveryVerdict, DiscoveryStatus> = {
@@ -84,49 +91,70 @@ function judgement(outcome: DiscoveryOutcome, repoId: string | null, delivery: W
   return { verdict: outcome.verdict, headline: outcome.headline, repoId, delivery };
 }
 
-/**
- * Judge the package `ticket.ready` names and emit the next event.
- * An event this container already emitted is not judged again.
- */
-export async function handleTicketReady(db: Db, projectId: string, payload: Record<string, unknown>): Promise<DiscoveryJudgement> {
-  if (payload.fromDiscovery === true) {
-    return {
-      verdict: "ready",
-      headline: "Discovery already judged this package.",
-      repoId: typeof payload.repoId === "string" ? payload.repoId : null,
-      passthrough: true,
-      delivery: { legacy: false, deliveries: [], results: [] },
-    };
+const PENDING = "Discovery is inspecting this package. Engineering starts when it finishes.";
+
+function asObject(value: unknown): Record<string, unknown> | null {
+  if (typeof value === "string") {
+    try {
+      return asObject(JSON.parse(value));
+    } catch {
+      return null;
+    }
   }
-  const taskId = typeof payload.taskId === "string" ? payload.taskId.trim() : "";
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function ticketLine(objective: string, label: string): string | null {
+  const match = new RegExp(`^${label}: (\\S+)`, "m").exec(objective);
+  return match?.[1] ?? null;
+}
+
+async function harnessFor(db: Db, projectId: string): Promise<{ adapter: string; model?: string; profileId: string | null } | null> {
+  const row = await db.one<{ configuration: unknown }>(`select configuration from projects where id = $1`, [projectId]);
+  const configuration = typeof row?.configuration === "string" ? JSON.parse(row.configuration) : row?.configuration;
+  const planning = configuration && typeof configuration === "object" ? (configuration as { planning?: { workerAdapter?: string; workerModel?: string } }).planning : undefined;
+  const policy = projectHarnessPolicy(configuration);
+  const adapter = planning?.workerAdapter?.trim() || policy.defaultHarness;
+  if (!adapter) return null;
+  const model = planning?.workerModel?.trim() || policy.harnessModels[adapter];
+  return { adapter, model, profileId: policy.harnessAccounts[adapter] ?? null };
+}
+
+function objectiveFor(taskId: string, observed: DiscoverySnapshot, payload: Record<string, unknown>): string {
+  const repos = observed.repositories.map((repo) => `- ${repo.name} (${repo.id})`).join("\n");
+  return [
+    `Ticket: ${taskId}`,
+    `Actor: ${typeof payload.actorId === "string" ? payload.actorId : "discovery"}`,
+    `Trigger: ${typeof payload.trigger === "string" ? payload.trigger : "workflow"}`,
+    `Title: ${observed.package.title}`,
+    "",
+    observed.package.objective,
+    "",
+    "Repositories in this project. Read every one, not only the one the ticket names:",
+    repos || "(none)",
+    "",
+    "Write discovery.json only. Include summary, inspected, couldNotInspect, risks, questions, touches, proposal or null, gaps, signals (ci, contracts, read per repository), and reproduction or null. Do not choose the verdict and do not implement.",
+  ].join("\n");
+}
+
+async function emitOutcome(
+  db: Db,
+  projectId: string,
+  taskId: string,
+  outcome: DiscoveryOutcome,
+  bug: boolean,
+  payload: Record<string, unknown>,
+): Promise<DiscoveryJudgement> {
   const nodeId = await sourceNodeId(db, projectId);
+  await save(db, taskId, outcome, bug);
   const emit = (type: "ticket.ready" | "work.state_changed", body: Record<string, unknown>) =>
     deliverWorkflowEvent(db, { projectId, type, sourceNodeId: nodeId, payload: { ...body, taskId, fromDiscovery: true } });
-
-  if (!taskId) {
-    const delivery = await emit("work.state_changed", { verdict: "needs_human", headline: "ticket.ready did not name a package." });
-    return { verdict: "needs_human", headline: "ticket.ready did not name a package.", repoId: null, delivery };
-  }
-
-  const observed = await observePackage(db, projectId, taskId, observeInput(payload));
-  if (typeof observed === "string") {
-    const delivery = await emit("work.state_changed", { verdict: "needs_human", headline: observed });
-    return { verdict: "needs_human", headline: observed, repoId: null, delivery };
-  }
-  const assessed = assessDiscovery(observed);
-  if (!assessed.ok) {
-    const delivery = await emit("work.state_changed", { verdict: "needs_human", headline: assessed.error });
-    return { verdict: "needs_human", headline: assessed.error, repoId: null, delivery };
-  }
-  const outcome = assessed.outcome;
-  await save(db, taskId, outcome, observed.package.bug);
   if (outcome.verdict === "ready" && outcome.brief) {
     const delivery = await emit("ticket.ready", {
       verdict: "ready",
       repoId: outcome.brief.repoId,
       actorId: payload.actorId ?? null,
       trigger: payload.trigger ?? null,
-      objective: payload.objective ?? null,
       brief: outcome.brief,
     });
     return judgement(outcome, outcome.brief.repoId, delivery);
@@ -141,4 +169,126 @@ export async function handleTicketReady(db: Db, projectId: string, payload: Reco
     withheldSplit: outcome.withheldSplit,
   });
   return judgement(outcome, null, delivery);
+}
+
+/**
+ * Queue a discovery turn for `ticket.ready`. The verdict is recorded when the
+ * worker's JSON comes back. An event this container already emitted is ignored.
+ */
+export async function handleTicketReady(
+  db: Db,
+  projectId: string,
+  payload: Record<string, unknown>,
+  turns?: DiscoveryTurns,
+): Promise<DiscoveryReceipt> {
+  if (payload.fromDiscovery === true) {
+    return {
+      verdict: "ready",
+      headline: "Discovery already judged this package.",
+      repoId: typeof payload.repoId === "string" ? payload.repoId : null,
+      passthrough: true,
+      delivery: { deliveries: [], results: [] },
+    };
+  }
+  const taskId = typeof payload.taskId === "string" ? payload.taskId.trim() : "";
+  const nodeId = await sourceNodeId(db, projectId);
+  const emit = (body: Record<string, unknown>) =>
+    deliverWorkflowEvent(db, {
+      projectId,
+      type: "work.state_changed",
+      sourceNodeId: nodeId,
+      payload: { ...body, taskId, fromDiscovery: true },
+    });
+  if (!taskId) {
+    const headline = "ticket.ready did not name a package.";
+    const delivery = await emit({ verdict: "needs_human", headline });
+    return { verdict: "needs_human", headline, repoId: null, delivery };
+  }
+  if (!turns) {
+    const headline = "Discovery cannot start an agent turn on this host.";
+    const delivery = await emit({ verdict: "needs_human", headline });
+    return { verdict: "needs_human", headline, repoId: null, delivery };
+  }
+  const harness = await harnessFor(db, projectId);
+  if (!harness) {
+    const headline = "This project has no worker harness, so discovery cannot inspect the package.";
+    const delivery = await emit({ verdict: "needs_human", headline });
+    return { verdict: "needs_human", headline, repoId: null, delivery };
+  }
+  const observed = await observePackage(db, projectId, taskId, observeInput(payload));
+  if (typeof observed === "string") {
+    const delivery = await emit({ verdict: "needs_human", headline: observed });
+    return { verdict: "needs_human", headline: observed, repoId: null, delivery };
+  }
+  const objective = objectiveFor(taskId, observed, payload);
+  await turns.enqueue({
+    agent: DISCOVERY_AGENT,
+    projectId,
+    adapter: harness.adapter,
+    ...(harness.model ? { model: harness.model } : {}),
+    profileId: harness.profileId,
+    title: `Discovery: ${observed.package.title}`.slice(0, 200),
+    objective,
+    instructions: [DISCOVERY_INSTRUCTIONS],
+  });
+  return { pending: true, headline: PENDING };
+}
+
+/**
+ * The worker finished. Its JSON is the inspection; the verdict is computed
+ * from that plus the repositories, design and work already in flight.
+ */
+export async function onDiscoveryResult(db: Db, result: NodeTurnResult): Promise<DiscoveryJudgement | null> {
+  const turn = await db.one<{ project_id: string; objective: string }>(`select project_id, objective from node_turns where id = $1`, [result.turnId]);
+  if (!turn) return null;
+  const projectId = String(turn.project_id);
+  const taskId = ticketLine(String(turn.objective), "Ticket");
+  const payload = {
+    actorId: ticketLine(String(turn.objective), "Actor"),
+    trigger: ticketLine(String(turn.objective), "Trigger"),
+  };
+  if (!taskId) return null;
+  if (result.status !== "completed") {
+    const headline = result.error?.trim() || "Discovery did not finish inspecting this package.";
+    return emitOutcome(db, projectId, taskId, needsHuman(headline), false, payload);
+  }
+  const found = asObject(result.output) ?? {};
+  const input: ObserveInput = {
+    ...(typeof found.repoId === "string" ? { repoId: found.repoId } : {}),
+    ...(Array.isArray(found.touches) ? { touches: found.touches as ObserveInput["touches"] } : {}),
+    ...(found.proposal && typeof found.proposal === "object" ? { proposal: found.proposal as ObserveInput["proposal"] } : {}),
+    ...(Array.isArray(found.questions) ? { questions: found.questions.filter((item): item is string => typeof item === "string") } : {}),
+    ...(Array.isArray(found.gaps) ? { gaps: found.gaps as ObserveInput["gaps"] } : {}),
+    ...(Array.isArray(found.dependencies) ? { dependencies: found.dependencies as ObserveInput["dependencies"] } : {}),
+    ...(Array.isArray(found.signals) ? { signals: found.signals as ObserveInput["signals"] } : {}),
+    ...(found.reproduction && typeof found.reproduction === "object" ? { reproduction: found.reproduction as ObserveInput["reproduction"] } : {}),
+  };
+  const observed = await observePackage(db, projectId, taskId, input);
+  if (typeof observed === "string") return emitOutcome(db, projectId, taskId, needsHuman(observed), false, payload);
+  const snapshot: DiscoverySnapshot = {
+    ...observed,
+    summary: typeof found.summary === "string" ? found.summary : observed.summary,
+    inspected: Array.isArray(found.inspected) ? found.inspected.filter((item): item is string => typeof item === "string") : observed.inspected,
+    couldNotInspect: Array.isArray(found.couldNotInspect)
+      ? found.couldNotInspect.filter((item): item is string => typeof item === "string")
+      : observed.couldNotInspect,
+    risks: Array.isArray(found.risks) ? found.risks.filter((item): item is string => typeof item === "string") : observed.risks,
+  };
+  const assessed = assessDiscovery(snapshot);
+  if (!assessed.ok) return emitOutcome(db, projectId, taskId, needsHuman(assessed.error), observed.package.bug, payload);
+  return emitOutcome(db, projectId, taskId, assessed.outcome, observed.package.bug, payload);
+}
+
+function needsHuman(headline: string): DiscoveryOutcome {
+  const reason = { code: "turn_failed", summary: headline, unblock: null, effect: "needs_human" as const };
+  return {
+    verdict: "needs_human",
+    headline,
+    reasons: [reason],
+    brief: null,
+    children: null,
+    blockers: [],
+    questions: [headline],
+    withheldSplit: null,
+  };
 }

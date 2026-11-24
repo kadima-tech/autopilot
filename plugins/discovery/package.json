@@ -8,6 +8,7 @@
     "test": "node --import tsx --import ../../apps/api/src/plugins/test-setup.ts --test --test-concurrency=2 *.test.ts"
   },
   "dependencies": {
-    "@autopilot/contracts": "workspace:*"
+    "@autopilot/contracts": "workspace:*",
+    "@autopilot/plugin-api": "workspace:*"
   }
 }

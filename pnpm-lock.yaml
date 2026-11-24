@@ -103,6 +103,9 @@ importers:
       '@autopilot/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
 
   plugins/github:
     dependencies:

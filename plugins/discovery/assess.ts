@@ -632,14 +632,13 @@ function criticalFindings(snapshot: DiscoverySnapshot, scope: DiscoveryRepo[]): 
   const found: DiscoveryFinding[] = [];
   for (const repo of snapshot.repositories) {
     const inScope = scoped.has(repo.id);
+    // CI on main, read or not, does not hold the next workstream. It is
+    // assumed fixed by the time the work starts, including on a repository
+    // this package does not touch.
     if (repo.ci === "red") {
-      found.push(
-        inScope
-          ? finding("ci_red", `CI on the default branch of ${repo.name} is red.`, "blocked", `Restore a green default branch of ${repo.name}, then run discovery again.`)
-          : finding("ci_red_elsewhere", `CI on the default branch of ${repo.name} is red. This package does not target it.`, "note"),
-      );
-    } else if (repo.ci === "unknown" && inScope) {
-      found.push(finding("ci_unknown", `CI on the default branch of ${repo.name} was not read.`, "blocked", `Read the default-branch checks for ${repo.name} and record green, red, pending, or none.`));
+      found.push(finding("ci_red", `CI on the default branch of ${repo.name} is red.`, "note"));
+    } else if (repo.ci === "unknown") {
+      found.push(finding("ci_unknown", `CI on the default branch of ${repo.name} could not be read.`, "note"));
     } else if (repo.ci === "pending" && inScope) {
       found.push(finding("ci_pending", `CI on the default branch of ${repo.name} has not finished.`, "note"));
     }

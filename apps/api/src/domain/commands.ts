@@ -176,6 +176,9 @@ import {
   reopenDiscovery,
 } from "./discovery";
 import { deliverWorkflowEvent, discoveryGate, workflowEntryNodeId } from "./workflow-dispatch";
+import "./discovery-lead";
+import { containerForSurface } from "@autopilot/contracts";
+import { registerWorkflowHandler } from "./workflow-hooks";
 import {
   INVESTIGATION_START_NOTE,
   investigationDue,
@@ -480,6 +483,27 @@ function verifyStateOf(result: { ok: boolean; detail: string; checkout?: ExecChe
   }
 }
 
+let activeCommands: CommandService | null = null;
+
+/** A discovery turn that finished ready starts engineering once, on the live command service. */
+function registerEngineeringStart(): void {
+  const agent = containerForSurface("workstream")?.id ?? "autopilot.engineering/agent";
+  registerWorkflowHandler({
+    agent,
+    capability: "engineering",
+    event: "ticket.ready",
+    handle: async (ctx) => {
+      if (ctx.payload.fromDiscovery !== true || !activeCommands) return null;
+      const taskId = typeof ctx.payload.taskId === "string" ? ctx.payload.taskId : "";
+      if (!taskId) return null;
+      const repoId = typeof ctx.payload.repoId === "string" ? ctx.payload.repoId : undefined;
+      const actorId = typeof ctx.payload.actorId === "string" ? ctx.payload.actorId : "discovery";
+      const trigger = typeof ctx.payload.trigger === "string" ? ctx.payload.trigger : "discovery";
+      return activeCommands.startProjectTask(taskId, actorId, trigger, { fromWorkflow: true, ...(repoId ? { repoId } : {}) });
+    },
+  });
+}
+
 export class CommandService {
   /** Runs stopped on purpose to deliver a steering message. */
   private interrupted = new Set<string>();
@@ -587,6 +611,8 @@ export class CommandService {
       const hub = this.hub as (RuntimeSink & Partial<InvestigateHub>) | null;
       return hub && typeof hub.investigateExec === "function" ? (hub as unknown as InvestigateHub) : null;
     });
+    activeCommands = this;
+    registerEngineeringStart();
   }
 
   /** Investigation targets, rules and watches (`autopilot investigate`, Settings › Access). */

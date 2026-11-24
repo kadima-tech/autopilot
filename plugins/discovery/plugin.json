@@ -15,7 +15,11 @@
       "capability": "discovery",
       "subscribes": ["ticket.ready"],
       "emits": ["ticket.ready", "work.state_changed"],
-      "view": "autopilot.planning/view"
+      "view": "autopilot.planning/view",
+      "prompt": ["role.discovery"],
+      "workspace": "scratch",
+      "activity": "intent-only",
+      "output": { "kind": "json-file", "file": "discovery.json", "maxBytes": 65536 }
     }
   ]
 }

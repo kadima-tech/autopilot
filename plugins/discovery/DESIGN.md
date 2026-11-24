@@ -20,25 +20,24 @@ so the engineering run's prompt is empty: `prepareDiscoveryRun` already
 skips a settled record. The engineer still re-runs a bug reproduction at the
 pull request (`proveReproduction`). That proof stays with engineering.
 
-Projects that have not saved a workflow, and saved workflows that do not
-link `ticket.ready` to discovery, keep the in-run prompt. The node is
-opt-in. The preset is not changed.
+The default workflow, and any saved workflow that does not link
+`ticket.ready` to discovery, keeps the in-run prompt. The node is opt-in.
+The preset is not changed.
 
 Design (`runDesignStage`) stays the design node's work. Discovery only
-notices a missing or unfinished design and blocks. The planning
-conversation stays the lead. It does not run this judgement. A split is
-still a proposal: the node does not create the child tickets. A person
-accepts it with the existing decision, which now also sees each package's
-repository.
+notices a missing or unfinished design and blocks. On `split`, the Project
+Lead creates the child tickets from `work.state_changed` and does not start
+them. `needs_human` stays its own status.
 
 ## Events
 
 The container subscribes to `ticket.ready` and emits `ticket.ready` and
 `work.state_changed`.
 
-A feature start on a saved workflow delivers `ticket.ready` from the
-workflow entry. When a discovery capability receives it, the handler
-reads every repository in the project and judges a snapshot (`assess.ts`):
+A feature start delivers `ticket.ready` from the entry. When a discovery
+capability receives it, the handler queues a node turn (`host.turns`,
+prompt `role.discovery`, output `discovery.json`). The start waits. When
+the worker finishes, `onDiscoveryResult` judges the JSON (`assess.ts`):
 
 | Outcome | Record on the ticket | Event emitted, from this node |
 |---|---|---|
@@ -52,15 +51,13 @@ from discovery to the lead delivers the split, the block and the question.
 A target that does not subscribe does not receive it.
 
 The worker starts only when that `ticket.ready` is delivered on to a node
-whose capability is `engineering`. No such link, no worker. Unset projects
-do not take this path.
+whose capability is `engineering`. The engineering container starts it
+when the payload is `fromDiscovery`. No such link, no worker.
 
-`ci` and `contracts` are not guessed. The `ticket.ready` payload may carry
-`signals` per repository (`green`, `red`, `pending`, `none`, `unknown`).
-`none` means no check was supplied and does not block. `unknown` means a
-check exists and was not read, and blocks the repositories this package
-would touch. Red CI or broken contracts on a repository it does not touch
-are named on the brief and do not block it.
+CI on a default branch, red or unreadable, is named on the brief and does
+not block. It is assumed fixed by the time the work starts, including on a
+repository this package does not touch. Broken contracts on a repository
+the package would touch still block.
 
 ## Outcome
 

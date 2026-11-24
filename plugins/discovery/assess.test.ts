@@ -78,22 +78,22 @@ test("an unread repository blocks even when the named target was read", () => {
   assert.match(judged.blockers.find((item) => item.code === "repo_unreadable")?.unblock ?? "", /Grant read access to web/);
 });
 
-test("red CI on the target blocks, and red CI elsewhere stays on the brief", () => {
-  const blocked = outcome(snap({ repositories: [repo({ ci: "red" })] }));
-  assert.equal(blocked.verdict, "blocked");
-  assert.equal(blocked.blockers[0]?.code, "ci_red");
+test("red or unreadable CI is mentioned and does not block, on the target or elsewhere", () => {
+  const red = outcome(snap({ repositories: [repo({ ci: "red" })] }));
+  assert.equal(red.verdict, "ready");
+  assert.ok(red.brief?.risks.some((risk) => /api/.test(risk) && /red/.test(risk)));
+  assert.equal(red.blockers.length, 0);
 
-  const elsewhere = outcome(
-    snap({
-      repositories: [repo(), repo({ id: "repo_web", name: "web", ci: "red" })],
-    }),
-  );
+  const unread = outcome(snap({ repositories: [repo({ ci: "unknown" })] }));
+  assert.equal(unread.verdict, "ready");
+  assert.ok(unread.brief?.risks.some((risk) => /could not be read/.test(risk)));
+
+  const elsewhere = outcome(snap({ repositories: [repo(), repo({ id: "repo_web", name: "web", ci: "red" })] }));
   assert.equal(elsewhere.verdict, "ready");
   assert.ok(elsewhere.brief?.risks.some((risk) => /web/.test(risk) && /red/.test(risk)));
 });
 
-test("unknown CI on the target blocks, and none does not", () => {
-  assert.equal(outcome(snap({ repositories: [repo({ ci: "unknown" })] })).verdict, "blocked");
+test("a repository with no CI check is ready", () => {
   assert.equal(outcome(snap({ repositories: [repo({ ci: "none", contracts: "none" })] })).verdict, "ready");
 });
 
@@ -287,7 +287,7 @@ test("the same ticket and overlapping paths block; another worker in the reposit
   assert.deepEqual(shared.brief?.related, ["Docs"]);
 });
 
-test("a question does not hide a red default branch, and the split is kept", () => {
+test("an unread repository still blocks, and red CI stays a note beside the withheld split", () => {
   const judged = outcome(
     snap({
       package: { ...snap().package, repoId: null },
@@ -300,9 +300,10 @@ test("a question does not hide a red default branch, and the split is kept", () 
     }),
   );
   assert.equal(judged.verdict, "blocked");
+  assert.equal(judged.blockers.some((item) => item.code === "ci_red"), false);
+  assert.equal(judged.reasons.some((item) => item.code === "ci_red" && item.effect === "note"), true);
   assert.ok(judged.questions.includes("Which queue library?"));
   assert.equal(judged.withheldSplit?.length, 2);
-  assert.equal(judged.brief, null);
 });
 
 test("a design ticket is not judged as engineering work", () => {
