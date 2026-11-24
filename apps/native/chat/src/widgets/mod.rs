@@ -17,7 +17,9 @@ mod tool;
 pub use activity::Activity;
 pub use agent_stream::{GitCommit, RunProgress, TestResult};
 pub use tool::ToolCallRow;
-pub use approval::{approval_command, Approval, ALWAYS_ALLOW, APPROVE, AUTO_APPROVE, DENY};
+pub use approval::{
+    approval_command, Approval, ALWAYS_ALLOW, APPROVE, AUTO_APPROVE, DENY, INVESTIGATION_ACTIONS, INVESTIGATION_CARD,
+};
 pub use card::AttentionCard;
 pub use config::ConfigurationRequest;
 pub use diff::DiffSummary;

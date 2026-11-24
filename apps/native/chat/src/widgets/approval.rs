@@ -27,6 +27,9 @@ pub const DENY: &str = "deny";
 pub const ALWAYS_ALLOW: &str = "always";
 /// Approve and switch the project to auto-approve every tool call.
 pub const AUTO_APPROVE: &str = "auto";
+/// Test selectors for an investigation card and its row of decisions.
+pub const INVESTIGATION_CARD: &str = "investigation-card";
+pub const INVESTIGATION_ACTIONS: &str = "investigation-actions";
 
 /// The command a decision on an approval card sends. Every chat that shows
 /// approval cards (a workstream's, a design review's) decides them with it;
@@ -155,10 +158,11 @@ impl Approval {
                         .child(reach_select),
                 )
             })
-            .child(actions);
+            .child(actions.debug_selector(|| INVESTIGATION_ACTIONS.to_owned()));
         // The request's amber edge on the left, as the design's panel has it.
         div()
             .id(SharedString::from(format!("investigate-{approval}")))
+            .debug_selector(|| INVESTIGATION_CARD.to_owned())
             .flex_1()
             .min_w_0()
             .flex()
