@@ -879,7 +879,7 @@ impl CanvasScreen {
             let (w, h) = self.view_size();
             self.viewport = self.viewport.centred_on(
                 frame.x + model::FRAME_W / 2.,
-                frame.y + model::FRAME_H / 2.,
+                frame.y + frame.height() / 2.,
                 w,
                 h,
             );
