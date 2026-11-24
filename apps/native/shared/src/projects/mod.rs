@@ -21,6 +21,7 @@ pub mod tools;
 pub mod vault;
 pub mod vault_scan;
 pub mod workflow;
+pub mod workflow_editor;
 
 use crate::api::{Project, Repository, Workstream};
 use crate::design::ProjectTask;

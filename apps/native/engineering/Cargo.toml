@@ -24,6 +24,7 @@ autopilot-plugin-github = { path = "../plugins/github" }
 autopilot-plugin-linear = { path = "../plugins/linear" }
 autopilot-plugin-planning = { path = "../plugins/planning" }
 autopilot-plugin-projects = { path = "../plugins/projects" }
+autopilot-plugin-workflow = { path = "../plugins/workflow" }
 autopilot-plugin-settings = { path = "../plugins/settings" }
 autopilot-plugin-workspace = { path = "../plugins/workspace" }
 autopilot-shared = { path = "../shared" }

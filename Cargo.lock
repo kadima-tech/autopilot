@@ -556,6 +556,7 @@ dependencies = [
  "autopilot-plugin-planning",
  "autopilot-plugin-projects",
  "autopilot-plugin-settings",
+ "autopilot-plugin-workflow",
  "autopilot-plugin-workspace",
  "autopilot-shared",
  "autopilot-ui",
@@ -703,6 +704,18 @@ dependencies = [
  "gpui",
  "serde_json",
  "zeroize",
+]
+
+[[package]]
+name = "autopilot-plugin-workflow"
+version = "0.1.0"
+dependencies = [
+ "autopilot-kit",
+ "autopilot-plugin",
+ "autopilot-shared",
+ "autopilot-ui",
+ "gpui",
+ "serde_json",
 ]
 
 [[package]]
