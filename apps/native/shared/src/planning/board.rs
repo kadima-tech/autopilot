@@ -4,7 +4,7 @@
 //! button posts as `projectTask.reorder`.
 
 use crate::design::{stage_label, BoardColumn, ProjectTask, TaskAssignee, BOARD_COLUMNS};
-use crate::present::{contains_needle, count_noun, search_needle};
+use crate::present::{contains_needle, count_noun, parse_iso_seconds, search_needle};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 
@@ -53,6 +53,94 @@ impl<'de> Deserialize<'de> for BoardScope {
             _ => BoardScope::All,
         })
     }
+}
+
+/// How far back "Recently touched" looks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub enum TouchedWindow {
+    #[serde(rename = "24h")]
+    Day,
+    #[serde(rename = "3d")]
+    ThreeDays,
+    #[default]
+    #[serde(rename = "7d")]
+    Week,
+    #[serde(rename = "30d")]
+    Month,
+}
+
+impl TouchedWindow {
+    pub const ALL: [TouchedWindow; 4] = [
+        TouchedWindow::Day,
+        TouchedWindow::ThreeDays,
+        TouchedWindow::Week,
+        TouchedWindow::Month,
+    ];
+
+    /// The segmented control's label.
+    pub fn label(self) -> &'static str {
+        match self {
+            TouchedWindow::Day => "24h",
+            TouchedWindow::ThreeDays => "3d",
+            TouchedWindow::Week => "7d",
+            TouchedWindow::Month => "30d",
+        }
+    }
+
+    /// "in the last …" wording.
+    pub fn span(self) -> &'static str {
+        match self {
+            TouchedWindow::Day => "24 hours",
+            TouchedWindow::ThreeDays => "3 days",
+            TouchedWindow::Week => "7 days",
+            TouchedWindow::Month => "30 days",
+        }
+    }
+
+    pub fn seconds(self) -> i64 {
+        const DAY: i64 = 86_400;
+        match self {
+            TouchedWindow::Day => DAY,
+            TouchedWindow::ThreeDays => 3 * DAY,
+            TouchedWindow::Week => 7 * DAY,
+            TouchedWindow::Month => 30 * DAY,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|window| *window == self)
+            .unwrap_or(0)
+    }
+}
+
+impl<'de> Deserialize<'de> for TouchedWindow {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match Value::deserialize(deserializer)?.as_str() {
+            Some("24h") => TouchedWindow::Day,
+            Some("3d") => TouchedWindow::ThreeDays,
+            Some("30d") => TouchedWindow::Month,
+            _ => TouchedWindow::Week,
+        })
+    }
+}
+
+/// When the ticket was last touched, in Unix seconds: created, edited,
+/// moved, its discovery or design gate changed (the ticket's `updatedAt`), or
+/// a run or review event on one of its workstreams (theirs).
+pub fn last_touched(task: &ProjectTask) -> Option<i64> {
+    [&task.created_at, &task.updated_at]
+        .into_iter()
+        .chain(task.workstreams.iter().map(|ws| &ws.updated_at))
+        .filter_map(|at| parse_iso_seconds(at))
+        .max()
+}
+
+/// Touched at or after the window's start, so a ticket touched just inside
+/// it counts.
+pub fn touched_within(task: &ProjectTask, window: TouchedWindow, now: i64) -> bool {
+    last_touched(task).is_some_and(|at| at >= now - window.seconds())
 }
 
 /// Who "me" is for My work. There is no sign-in, so this is a local
@@ -106,6 +194,17 @@ pub struct BoardFilters {
     pub scope: BoardScope,
     #[serde(deserialize_with = "viewer")]
     pub viewer: Option<BoardViewer>,
+    /// Only tickets touched within `touched_window`.
+    pub recently_touched: bool,
+    /// Kept while the filter is off, so turning it back on restores it.
+    pub touched_window: TouchedWindow,
+}
+
+impl BoardFilters {
+    /// The window in effect, when the recently-touched filter is on.
+    pub fn touched(&self) -> Option<TouchedWindow> {
+        self.recently_touched.then_some(self.touched_window)
+    }
 }
 
 /// `assigneeInitials`: two letters of a single name, else first and last
@@ -196,13 +295,20 @@ fn visible(task: &ProjectTask, filters: &BoardFilters) -> bool {
         && !hidden_as_ignored(task, filters)
 }
 
+fn recent_enough(task: &ProjectTask, filters: &BoardFilters, now: i64) -> bool {
+    filters
+        .touched()
+        .is_none_or(|window| touched_within(task, window, now))
+}
+
 /// `filterProjectTasks` for one project: text, design-blocked and ignored
-/// filters, then the scope.
+/// filters, recently touched as of `now` (Unix seconds), then the scope.
 pub fn filter_tasks<'a>(
     tasks: &'a [ProjectTask],
     project_id: &str,
     project_name: &str,
     filters: &BoardFilters,
+    now: i64,
 ) -> Vec<&'a ProjectTask> {
     let needle = search_needle(&filters.query);
     tasks
@@ -210,6 +316,7 @@ pub fn filter_tasks<'a>(
         .filter(|task| task.project_id == project_id)
         .filter(|task| visible(task, filters))
         .filter(|task| matches_query(task, project_name, &needle))
+        .filter(|task| recent_enough(task, filters, now))
         .filter(|task| in_scope(task, filters.scope, filters.viewer.as_ref()))
         .collect()
 }
@@ -237,16 +344,23 @@ pub struct BoardView<'a> {
     pub hidden_blocked: usize,
     pub hidden_ignored: usize,
     pub hidden_by_scope: usize,
+    /// The recently-touched window in effect.
+    pub touched: Option<TouchedWindow>,
+    /// Shown but for the recently-touched filter.
+    pub hidden_by_touched: usize,
     pub scope_counts: [usize; 3],
 }
 
 /// One pass over the tasks: a big board re-renders on every frame it scrolls,
 /// so the counts are tallied together rather than by re-filtering per count.
+/// The recently-touched filter applies before everything else counted, so
+/// the scope counts are of what the window shows; `now` is Unix seconds.
 pub fn board_view<'a>(
     tasks: &'a [ProjectTask],
     project_id: &str,
     project_name: &str,
     filters: &BoardFilters,
+    now: i64,
 ) -> BoardView<'a> {
     let needle = search_needle(&filters.query);
     let viewer = filters.viewer.as_ref();
@@ -254,13 +368,19 @@ pub fn board_view<'a>(
     let mut base_in = [0usize; BOARD_COLUMNS.len()];
     let mut revealed_in = [0usize; BOARD_COLUMNS.len()];
     let (mut shown, mut base, mut revealed, mut blocked, mut ignored) = (0, 0, 0, 0, 0);
+    let mut hidden_by_touched = 0;
     let mut scope_counts = [0usize; 3];
     for task in tasks {
         if task.project_id != project_id || !matches_query(task, project_name, &needle) {
             continue;
         }
-        let column = BOARD_COLUMNS.iter().position(|c| c.status == task.status);
         let in_view = visible(task, filters);
+        if !recent_enough(task, filters, now) {
+            hidden_by_touched +=
+                usize::from(in_view && in_scope(task, filters.scope, viewer));
+            continue;
+        }
+        let column = BOARD_COLUMNS.iter().position(|c| c.status == task.status);
         base += 1;
         if let Some(column) = column {
             base_in[column] += 1;
@@ -311,6 +431,8 @@ pub fn board_view<'a>(
         },
         hidden_ignored: if filters.show_ignored { 0 } else { ignored },
         hidden_by_scope: base - revealed,
+        touched: filters.touched(),
+        hidden_by_touched,
         scope_counts,
     }
 }
@@ -333,7 +455,23 @@ impl BoardView<'_> {
                 format!(" · {} ignored shown", self.ignored)
             });
         }
+        if let Some(window) = self.touched {
+            line.push_str(&format!(" · touched in the last {}", window.span()));
+        }
         line
+    }
+
+    /// The tooltip and note beside the recently-touched control.
+    pub fn touched_note(&self) -> String {
+        match self.touched {
+            None => "Show only tickets created or worked on recently".to_owned(),
+            Some(window) if self.hidden_by_touched > 0 => format!(
+                "{} not touched in the last {} hidden",
+                self.hidden_by_touched,
+                window.span()
+            ),
+            Some(window) => format!("Every ticket here was touched in the last {}", window.span()),
+        }
     }
 
     /// The scope bar's note after the buttons.
@@ -350,15 +488,19 @@ impl BoardView<'_> {
     /// The `board-empty-hint` sentence when nothing matches.
     pub fn empty_message(&self, filters: &BoardFilters) -> String {
         let scope = filters.scope;
-        let mut text = match (scope, &filters.viewer) {
-            (BoardScope::Mine, Some(viewer)) => {
+        let mut text = match (scope, &filters.viewer, self.touched) {
+            (BoardScope::Mine, Some(viewer), _) => {
                 format!("No tickets are assigned to {} in this view.", viewer.name)
             }
-            (BoardScope::Mine, None) => {
+            (BoardScope::Mine, None, _) => {
                 "No one is set as you yet, so the board cannot tell which tickets are yours."
                     .to_owned()
             }
-            (BoardScope::Ready, _) => "Nothing is ready to pick up in this view.".to_owned(),
+            (BoardScope::Ready, _, _) => "Nothing is ready to pick up in this view.".to_owned(),
+            (BoardScope::All, _, Some(window)) => format!(
+                "No tickets were created or worked on in the last {}.",
+                window.span()
+            ),
             _ => "No planning tasks match this view. Create one to describe what you intend to do — it does not start an agent.".to_owned(),
         };
         if scope != BoardScope::All && self.hidden_by_scope > 0 {
@@ -367,6 +509,15 @@ impl BoardView<'_> {
                 " {n} ticket{} hidden by {}.",
                 if n == 1 { " is" } else { "s are" },
                 scope.label()
+            ));
+        }
+        if let Some(window) = self.touched.filter(|_| self.hidden_by_touched > 0) {
+            let n = self.hidden_by_touched;
+            text.push_str(&format!(
+                " {n} ticket{} hidden because {} not touched in the last {}.",
+                if n == 1 { " is" } else { "s are" },
+                if n == 1 { "it was" } else { "they were" },
+                window.span()
             ));
         }
         if self.hidden_blocked > 0 {
@@ -397,6 +548,10 @@ pub fn column_empty(filters: &BoardFilters, column: &BoardColumn) -> String {
         (BoardScope::Ready, _) if !matches!(column.status, "cancelled" | "done") => {
             "Nothing ready to pick up here".to_owned()
         }
+        (BoardScope::All, _) if filters.recently_touched => format!(
+            "Nothing touched in the last {}",
+            filters.touched_window.span()
+        ),
         _ => column.empty.to_owned(),
     }
 }
@@ -861,7 +1016,7 @@ mod tests {
         let tasks = vec![blocked, ignored, mine, running, elsewhere, ready, done];
 
         let mut filters = BoardFilters::default();
-        let view = board_view(&tasks, "p", "Shop", &filters);
+        let view = board_view(&tasks, "p", "Shop", &filters, 0);
         assert_eq!(view.shown, 4);
         assert_eq!((view.blocked, view.hidden_blocked), (1, 1));
         assert_eq!((view.ignored, view.hidden_ignored), (1, 1));
@@ -874,16 +1029,16 @@ mod tests {
 
         filters.query = "PAYMENTS".into();
         assert_eq!(
-            ids(&filter_tasks(&tasks, "p", "Shop", &filters)),
+            ids(&filter_tasks(&tasks, "p", "Shop", &filters, 0)),
             ["running"]
         );
         filters.query = "shop".into();
-        assert_eq!(filter_tasks(&tasks, "p", "Shop", &filters).len(), 4);
+        assert_eq!(filter_tasks(&tasks, "p", "Shop", &filters, 0).len(), 4);
         filters.query.clear();
 
         filters.show_design_blocked = true;
         filters.show_ignored = true;
-        let view = board_view(&tasks, "p", "Shop", &filters);
+        let view = board_view(&tasks, "p", "Shop", &filters, 0);
         assert_eq!(view.shown, 6);
         assert_eq!(
             view.summary(),
@@ -891,9 +1046,9 @@ mod tests {
         );
 
         filters.scope = BoardScope::Ready;
-        let view = board_view(&tasks, "p", "Shop", &filters);
+        let view = board_view(&tasks, "p", "Shop", &filters, 0);
         assert_eq!(
-            ids(&filter_tasks(&tasks, "p", "Shop", &filters)),
+            ids(&filter_tasks(&tasks, "p", "Shop", &filters, 0)),
             ["ignored", "ready"]
         );
         assert_eq!(view.hidden_by_scope, 4);
@@ -912,25 +1067,120 @@ mod tests {
         );
 
         filters.scope = BoardScope::Mine;
-        assert!(filter_tasks(&tasks, "p", "Shop", &filters).is_empty());
+        assert!(filter_tasks(&tasks, "p", "Shop", &filters, 0).is_empty());
         assert_eq!(
             column_empty(&filters, &BOARD_COLUMNS[0]),
             "Set who you are to fill this view"
         );
         filters.viewer = BoardViewer::new("ada", "", "");
-        let view = board_view(&tasks, "p", "Shop", &filters);
+        let view = board_view(&tasks, "p", "Shop", &filters, 0);
         assert_eq!(ids(&view.columns[1].tasks), ["mine"]);
         assert_eq!(
             column_empty(&filters, &BOARD_COLUMNS[0]),
             "Nothing assigned to ada here"
         );
         filters.query = "nothing matches".into();
-        let view = board_view(&tasks, "p", "Shop", &filters);
+        let view = board_view(&tasks, "p", "Shop", &filters, 0);
         assert_eq!(view.shown, 0);
         assert_eq!(
             view.empty_message(&filters),
             "No tickets are assigned to ada in this view."
         );
+    }
+
+    #[test]
+    fn last_touched_is_the_newest_of_creation_edits_and_workstream_activity() {
+        let mut t = task("a", "backlog", 1.);
+        t.created_at = "2026-03-01T00:00:00.000Z".into();
+        t.updated_at = "2026-03-02T00:00:00.000Z".into();
+        assert_eq!(last_touched(&t), parse_iso_seconds("2026-03-02T00:00:00Z"));
+        t.workstreams = vec![TaskWorkstream {
+            updated_at: "2026-03-05T12:00:00.000Z".into(),
+            ..Default::default()
+        }];
+        assert_eq!(last_touched(&t), parse_iso_seconds("2026-03-05T12:00:00Z"));
+        assert_eq!(last_touched(&task("b", "backlog", 1.)), None);
+    }
+
+    #[test]
+    fn recently_touched_hides_untouched_tickets_across_every_column() {
+        let now = parse_iso_seconds("2026-03-10T12:00:00Z").unwrap();
+        let at = |seconds_ago: i64| crate::bug_report::iso_from_millis((now - seconds_ago) * 1000);
+        let window = TouchedWindow::Day;
+        let mut edge = task("edge", "backlog", 1.);
+        edge.created_at = at(30 * 86_400);
+        edge.updated_at = at(window.seconds());
+        let mut stale = task("stale", "backlog", 2.);
+        stale.created_at = at(30 * 86_400);
+        stale.updated_at = at(window.seconds() + 1);
+        let mut worked = task("worked", "in_review", 1.);
+        worked.created_at = at(30 * 86_400);
+        worked.updated_at = at(30 * 86_400);
+        worked.workstreams = vec![TaskWorkstream {
+            updated_at: at(60),
+            ..Default::default()
+        }];
+        let mut fresh = task("fresh", "done", 1.);
+        fresh.created_at = at(3600);
+        let mut old_done = task("old", "done", 2.);
+        old_done.created_at = at(10 * 86_400);
+        let tasks = vec![edge, stale, worked, fresh, old_done];
+
+        let mut filters = BoardFilters::default();
+        assert_eq!(board_view(&tasks, "p", "Shop", &filters, now).shown, 5);
+
+        filters.recently_touched = true;
+        filters.touched_window = window;
+        let view = board_view(&tasks, "p", "Shop", &filters, now);
+        assert_eq!(view.shown, 3);
+        assert_eq!(view.hidden_by_touched, 2);
+        assert_eq!(ids(&view.columns[0].tasks), ["edge"]);
+        assert_eq!(ids(&view.columns[3].tasks), ["worked"]);
+        assert_eq!(ids(&view.columns[4].tasks), ["fresh"]);
+        assert_eq!(view.scope_counts[0], 3);
+        assert_eq!(
+            ids(&filter_tasks(&tasks, "p", "Shop", &filters, now)),
+            ["edge", "worked", "fresh"]
+        );
+        assert_eq!(view.touched_note(), "2 not touched in the last 24 hours hidden");
+        assert!(view.summary().ends_with(" · touched in the last 24 hours"));
+
+        filters.touched_window = TouchedWindow::Month;
+        let view = board_view(&tasks, "p", "Shop", &filters, now);
+        assert_eq!((view.shown, view.hidden_by_touched), (5, 0));
+
+        filters.touched_window = TouchedWindow::Day;
+        let later = now + 7 * 86_400;
+        let view = board_view(&tasks, "p", "Shop", &filters, later);
+        assert_eq!(view.shown, 0);
+        assert_eq!(
+            view.empty_message(&filters),
+            "No tickets were created or worked on in the last 24 hours. 5 tickets are hidden because they were not touched in the last 24 hours."
+        );
+        assert_eq!(
+            column_empty(&filters, &BOARD_COLUMNS[0]),
+            "Nothing touched in the last 24 hours"
+        );
+
+        filters.recently_touched = false;
+        assert_eq!(board_view(&tasks, "p", "Shop", &filters, later).shown, 5);
+    }
+
+    #[test]
+    fn the_touched_window_is_saved_and_a_bad_one_falls_back() {
+        let saved = BoardFilters {
+            recently_touched: true,
+            touched_window: TouchedWindow::ThreeDays,
+            ..Default::default()
+        };
+        let text = serde_json::to_value(&saved).unwrap();
+        assert_eq!(text["touchedWindow"], "3d");
+        assert_eq!(text["recentlyTouched"], true);
+        assert_eq!(serde_json::from_value::<BoardFilters>(text).unwrap(), saved);
+        let bad: BoardFilters =
+            serde_json::from_value(json!({ "touchedWindow": "forever" })).unwrap();
+        assert_eq!(bad.touched_window, TouchedWindow::Week);
+        assert_eq!(bad.touched(), None);
     }
 
     #[test]

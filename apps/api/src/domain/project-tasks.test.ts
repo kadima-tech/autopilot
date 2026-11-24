@@ -223,6 +223,31 @@ test("a cross-column drag persists the complete destination column", async (t) =
   assert.equal(rows.find((row) => row.id === "b")?.status, "planned");
 });
 
+test("a drag marks only the moved card as touched, not its new neighbours", async (t) => {
+  const fixture = await boardFixture();
+  t.after(fixture.close);
+  const old = "2026-01-01T00:00:00.000Z";
+  await fixture.db.rows(`update project_tasks set updated_at = $1`, [old]);
+
+  const result = await fixture.commands.execute(
+    parseCommand({
+      type: "projectTask.reorder",
+      payload: { taskId: "a", status: "in_review", taskIds: ["a", "c", "d"] },
+    }),
+  );
+
+  assert.equal(result.ok, true);
+  const rows = await fixture.db.rows<{ id: string; updated_at: string | Date }>(
+    `select id, updated_at from project_tasks where project_id = 'p1'`,
+  );
+  const touched = (id: string) =>
+    new Date(rows.find((row) => row.id === id)!.updated_at).toISOString() !== old;
+  assert.equal(touched("a"), true);
+  assert.equal(touched("c"), false);
+  assert.equal(touched("d"), false);
+  assert.equal(touched("b"), false);
+});
+
 test("a column order merges the cards the client did not know about", () => {
   // d entered the column after the client read it: it keeps its place after c.
   assert.deepEqual(mergeColumnOrder(["c", "d"], ["c", "a"], "a"), ["c", "d", "a"]);

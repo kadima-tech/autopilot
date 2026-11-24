@@ -301,6 +301,10 @@ pub struct TaskWorkstream {
     pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub status: String,
+    /// Bumped by every run and review event, so it is the ticket's agent and
+    /// review activity.
+    #[serde(deserialize_with = "de::string")]
+    pub updated_at: String,
     /// Screenshots the last completed run attached.
     #[serde(deserialize_with = "visual_evidence::de_image_outputs")]
     pub result_images: Vec<AttachmentRef>,
