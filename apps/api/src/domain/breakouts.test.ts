@@ -94,6 +94,7 @@ test("a breakout agent gets a focused lease and narrower tools", async (t) => {
   assert.match(lease.task.title, /Breakout: Onboarding research/);
   assert.match(lease.task.objective, /Find out why new users abandon onboarding/);
   assert.match(lease.task.objective, /Pricing|Onboarding research/);
+  assert.match(lease.task.message ?? "", /Start with the available evidence/, "the user's message is in the prompt as well as the brief file");
   const token = lease.tools!.token;
 
   const context = await f.service.tool(token, { tool: "context" });
@@ -348,6 +349,8 @@ test("the canvas agent has its own conversation and surface, and each turn resum
   assert.equal(second.workspace.path, first.workspace.path, "the same directory, so the session resumes");
   assert.match(second.task.objective, /Now propose two directions/);
   assert.doesNotMatch(second.task.objective, /settings screen/, "a resumed session already holds the earlier turns");
+  assert.match(second.task.message ?? "", /Now propose two directions/, "the message reaches the prompt, not only the context file");
+  assert.doesNotMatch(second.task.message ?? "", /settings screen|Rendered it/);
   const detail = await f.service.detail(canvas.id);
   assert.equal(detail.conversation.kind, "canvas");
 });

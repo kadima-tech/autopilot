@@ -25,7 +25,7 @@ use autopilot_contracts::planning::{wrap_planning_context, PLANNING_CONTEXT_MAX_
 use autopilot_contracts::prompt_parts::{compose_prompt, ComposedPrompt, PluginToolUsage, PromptContext, PromptTask, PromptTools, PromptWorkspace};
 use autopilot_contracts::views::ReportedRunUsage;
 use autopilot_contracts::worker::Lease;
-use autopilot_contracts::worker_protocol::{chat_for_lease, lease_message_header, LeaseChat, LeaseGit, LeaseGitForge, LeaseMessageKind, LeaseToolUrls, WorkspaceTransport};
+use autopilot_contracts::worker_protocol::{chat_for_lease, lease_message_header, LeaseChat, LeaseContextFile, LeaseGit, LeaseGitForge, LeaseMessageKind, LeaseToolUrls, WorkspaceTransport};
 use autopilot_worker_kit::run::HarnessExit;
 use autopilot_worker_kit::usage_events::{merge_reported_usage, no_usage, reportable_usage};
 use autopilot_worker_kit::{AdapterContext, AdapterResult, RunCredential, RunSink, Task, TaskAttachment};
@@ -587,7 +587,7 @@ async fn turn(
         // long lines are wrapped here too.
         let path = worktree.join(&context.file);
         write_private(&path, &wrap_planning_context(&task.objective, PLANNING_CONTEXT_MAX_LINE_LENGTH)).await?;
-        task.objective = context.objective.replace("{path}", &path.display().to_string());
+        task.objective = context_file_objective(context, &path, lease.task.message.as_deref());
     }
 
     let worktree_text = worktree.display().to_string();
@@ -669,6 +669,17 @@ fn unpushed_work_note(count: usize, branch: &str) -> String {
     )
 }
 
+/// What the harness is told when the objective went to a context file: read
+/// the file, then the turn's new messages inline. Without them a resumed
+/// session gets the same words as its last turn and answers that nothing is new.
+fn context_file_objective(context: &LeaseContextFile, path: &Path, message: Option<&str>) -> String {
+    let read = context.objective.replace("{path}", &path.display().to_string());
+    match message.map(str::trim).filter(|message| !message.is_empty()) {
+        Some(message) => format!("{read}\n\n{message}"),
+        None => read,
+    }
+}
+
 async fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
     tokio::fs::write(path, contents).await?;
     #[cfg(unix)]
@@ -728,6 +739,24 @@ mod tests {
         ] {
             assert_eq!(turn_failure_message(&anyhow!(step.to_owned()), "claude", Some(&credential)), step);
         }
+    }
+
+    #[test]
+    fn a_context_file_turn_still_hands_the_harness_its_new_messages() {
+        use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions};
+        let chat = lease_chat(ChatSurface::Breakout, &LeaseChatOptions::default());
+        let context = chat.context_file.as_ref().expect("a breakout reads its brief from a file");
+        let path = Path::new("/scratch/breakout/pconv_1/session/project-context.txt");
+        let said = "New in this conversation since your last turn:\n[{\"type\":\"user.message\",\"text\":\"Review bots: amend the existing ticket\"}]";
+
+        let told = context_file_objective(context, path, Some(said));
+        assert!(told.starts_with(&format!("Read {} for the breakout problem", path.display())), "{told}");
+        assert!(told.ends_with(said), "the agent is given what the user said, not only told to read a file: {told}");
+        // Two turns with different messages are no longer the same prompt.
+        assert_ne!(told, context_file_objective(context, path, Some("[{\"type\":\"user.message\",\"text\":\"Roadmapping\"}]")));
+        // An older control plane sends no message: the prompt is the file instruction alone.
+        assert_eq!(context_file_objective(context, path, None), context.objective.replace("{path}", &path.display().to_string()));
+        assert_eq!(context_file_objective(context, path, Some("  \n")), context_file_objective(context, path, None));
     }
 
     /// A harness that commits one file per name it is given, and records the objective it was handed.

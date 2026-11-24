@@ -778,6 +778,12 @@ test('the next PM turn resumes the harness session with only what is new',async 
  assert.doesNotMatch(objective,/Help me plan/,'the session already holds the earlier message');
  assert.doesNotMatch(objective,new RegExp(`Reply from ${f.lease.runId}`),'nor the previous reply');
  assert.doesNotMatch(objective,/"needsDecision"/,'the brief is not re-sent');
+ // The worker writes the objective to a file and tells the harness to read
+ // it; the same words every turn let a resumed Claude conclude nothing was
+ // new (#627), so the user's message also travels inline.
+ assert.match(next.task.message??'',/Now split the first task/,'what the user said reaches the prompt itself');
+ assert.doesNotMatch(next.task.message??'',/Help me plan|Reply from/,'only what is new');
+ assert.match(f.lease.task.message??'',/Help me plan/,'a fresh session gets the latest message inline too, not only at the end of a long brief');
  const state=(await f.db.one<any>(`select data from chat_turns where id=$1`,[next.runId]))!.data.session;
  assert.equal(state.mode,'resumed');assert.equal(state.turn,2);assert.equal(state.resumedFrom,f.lease.runId);
  // A fresh session can recover the full brief through the context tool.
