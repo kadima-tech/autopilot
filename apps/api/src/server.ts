@@ -42,6 +42,7 @@ import { McpService } from "./domain/mcp";
 import { registerMcpRoutes } from "./mcp-routes";
 import { registerToolRoutes } from "./tool-routes";
 import { registerPluginRoutes } from "./plugins/routes";
+import { setCiResponderCommands } from "./domain/ci-responder";
 import { PluginRuntime } from "./plugins/runtime";
 import { assertSafeBind, loadAuthConfig, registerAuth } from "./domain/auth";
 import { ensureInstallId } from "./domain/install-id";
@@ -234,6 +235,7 @@ async function main() {
   // the same project/ticket, note and delegation paths exposed to the PM.
   registerMcpRoutes(app, db, new McpService(db, store, planning, commands));
   registerToolRoutes(app, db);
+  setCiResponderCommands(commands);
   const plugins = new PluginRuntime(db, { dataDir: DATA_DIR, store, runtimes: hub, app, onReload: () => hub.pushWorkerPlugins() });
   hub.setWorkerPlugins(() => plugins.workerPackages());
   commands.attachPlugins(plugins);

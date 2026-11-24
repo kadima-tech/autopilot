@@ -1,0 +1,20 @@
+{
+  "manifestVersion": 1,
+  "id": "autopilot.ci-responder",
+  "name": "CI fix",
+  "version": "1.0.0",
+  "description": "When a project's default branch goes red, start one engineer to fix it. Opt in by adding this node to the project's workflow. It has no screen of its own.",
+  "source": { "kind": "builtin" },
+  "permissions": [],
+  "server": { "entry": "server.ts", "api": 1 },
+  "contributes": [
+    {
+      "id": "fix",
+      "kind": "node",
+      "title": "CI fix",
+      "capability": "ci",
+      "subscribes": ["ci.status_changed"],
+      "emits": ["ticket.ready"]
+    }
+  ]
+}

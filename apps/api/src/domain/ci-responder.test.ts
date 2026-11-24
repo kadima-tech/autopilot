@@ -1,16 +1,24 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
-import type { CommandInput } from "@autopilot/contracts";
+import { PluginManifest, containerFromContribution, type CommandInput } from "@autopilot/contracts";
+import { readFileSync } from "node:fs";
 import type { CommandResult } from "./commands";
 import {
+  CI_AGENT,
+  CI_CAPABILITY,
+  CI_POLL_MS,
   CI_RESPONDER_ACTOR,
+  ciPollIntervalMs,
   CiResponder,
   acceptHook,
   combineSignals,
   decide,
   engineeringDispatch,
   fixBrief,
+  handleTicketReady,
+  setCiResponderCommands,
+  ticketReadyPayload,
   logsFromDetail,
   parseHook,
   signalFromScope,
@@ -422,4 +430,45 @@ test("a failed create does not start an engineer", async () => {
   const opened = await port.open({ projectId: "missing", repoId: "repo_1", title: "Fix", objective: "Red." });
   assert.equal(opened.state, "refused");
   assert.equal(opened.taskId, null);
+});
+
+test("the backup poll defaults to 15 minutes and can be turned down or off", () => {
+  assert.equal(CI_POLL_MS, 15 * 60 * 1000);
+  assert.equal(ciPollIntervalMs({}), CI_POLL_MS);
+  assert.equal(ciPollIntervalMs({ CI_RESPONDER_POLL_MS: "60000" }), 60_000);
+  assert.equal(ciPollIntervalMs({ CI_RESPONDER_POLL_MS: "0" }), 0);
+  assert.equal(ciPollIntervalMs({ CI_RESPONDER_POLL_MS: "nope" }), CI_POLL_MS);
+});
+
+test("the plugin contributes a ci node that subscribes to ci.status_changed and emits ticket.ready", () => {
+  const manifest = PluginManifest.parse(JSON.parse(readFileSync(new URL("../../../../plugins/ci-responder/plugin.json", import.meta.url), "utf8")));
+  const container = containerFromContribution(manifest.id, manifest.contributes[0] as Record<string, unknown>);
+  assert.equal(container?.id, CI_AGENT);
+  assert.equal(container?.capability, CI_CAPABILITY);
+  assert.deepEqual(container?.subscribes, ["ci.status_changed"]);
+  assert.deepEqual(container?.emits, ["ticket.ready"]);
+  assert.equal(container?.view, undefined);
+});
+
+test("ticket.ready from a red default branch starts an engineer immediately", async () => {
+  const commands: CommandInput[] = [];
+  setCiResponderCommands({
+    async execute(input) {
+      commands.push(input);
+      return { ok: true, result: { taskId: "task_1" } };
+    },
+    async startProjectTask() {
+      return { ok: true, result: { taskId: "task_1", workstreamId: "ws_1", startState: "approval", approvalId: "apv_1" } };
+    },
+  });
+  const payload = ticketReadyPayload({ projectId: "proj_1", repoId: "repo_1", title: "Fix main CI", objective: "Red at abc." });
+  assert.equal(payload.start, "immediate");
+  assert.equal("merge" in payload, false);
+  const opened = await handleTicketReady({
+    db: { async rows() { return []; }, async one() { return null; } },
+    payload,
+  });
+  assert.equal(opened?.state, "started");
+  assert.equal(commands.some((command) => command.type === "approval.resolve"), true);
+  assert.equal(await handleTicketReady({ db: { async rows() { return []; }, async one() { return null; } }, payload: { title: "Later" } }), null);
 });

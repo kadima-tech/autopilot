@@ -140,8 +140,14 @@ export class IsolatedPlugin {
     return this.request("tracker.list", { id, projectId, config }, CALL_TIMEOUT_MS);
   }
 
-  deliverWorkflowEvent(agent: string, event: string, projectId: string, payload: Record<string, unknown>): Promise<unknown> {
-    return this.request("workflow.event", { agent, event, projectId, payload }, CALL_TIMEOUT_MS);
+  deliverWorkflowEvent(
+    agent: string,
+    event: string,
+    projectId: string,
+    payload: Record<string, unknown>,
+    delivery?: { to: { id: string } },
+  ): Promise<unknown> {
+    return this.request("workflow.event", { agent, event, projectId, payload, delivery }, CALL_TIMEOUT_MS);
   }
 
   callTool(id: string, input: unknown, context: { projectId: string; role: string; workstreamId: string | null }): Promise<unknown> {

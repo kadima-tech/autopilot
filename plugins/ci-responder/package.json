@@ -1,0 +1,12 @@
+{
+  "name": "@autopilot/plugin-ci-responder",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "typecheck": "tsc -p tsconfig.json --noEmit" },
+  "dependencies": {
+    "@autopilot/contracts": "workspace:*",
+    "@autopilot/plugin-api": "workspace:*",
+    "fastify": "^5.12.8"
+  }
+}

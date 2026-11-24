@@ -149,6 +149,8 @@ pub fn is_public_route(method: &Method, uri: &str) -> bool {
         || (pathname == "/api/broker/mint" && method == Method::POST)
         || pathname == "/api/mcp"
         || pathname.starts_with("/api/git/")
+        // Forge CI hooks sign the body. They do not carry the operator token.
+        || (pathname == "/api/hooks/ci" && method == Method::POST)
 }
 
 fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -364,6 +366,8 @@ mod tests {
         let same = headers(&[("cookie", &cookie), ("origin", "http://127.0.0.1:3001"), ("host", "127.0.0.1:3001")]);
         assert_eq!(authorize(&post, "/api/commands", &same, &c), AuthDecision::Session);
         assert_eq!(authorize(&post, "/api/planning/tools", &headers(&[]), &c), AuthDecision::Public);
+        assert_eq!(authorize(&post, "/api/hooks/ci", &headers(&[]), &c), AuthDecision::Public);
+        assert_eq!(authorize(&get, "/api/hooks/ci", &headers(&[]), &c), AuthDecision::Denied);
         assert_eq!(authorize(&get, "/api/planning/tools", &headers(&[]), &c), AuthDecision::Denied);
     }
 

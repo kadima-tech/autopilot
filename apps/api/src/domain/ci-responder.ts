@@ -18,9 +18,12 @@
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { parseCommand, type CommandInput } from "@autopilot/contracts";
+import { builtinNodeContainers, parseCommand, projectWorkflow, type CommandInput } from "@autopilot/contracts";
+import type { Db } from "../db";
 import type { CommandResult } from "./commands";
-import type { CiCheck, CiRunDetail, CiScope } from "./providers";
+import { parseRepoSlug, providerForRemote, type CiCheck, type CiRunDetail, type CiScope } from "./providers";
+import { deliverWorkflowEvent } from "./workflow-dispatch";
+import { registerWorkflowHandler } from "./workflow-hooks";
 
 export interface FailingRun {
   id: string;
@@ -74,6 +77,8 @@ export interface CiTarget {
   repositoryName: string;
   slug: string | null;
   branch: string;
+  /** The workflow node that subscribed, so the fix leaves that node. */
+  nodeId?: string;
 }
 
 /** What a forge hook says. A success asks for a fresh read; it is not proof the branch is green. */
@@ -102,6 +107,27 @@ const COLLECTION = "watches";
 
 /** The actor recorded on the ticket, the run and the archive. */
 export const CI_RESPONDER_ACTOR = "ci-responder";
+/** The container a project opts into. Installing the plugin does not add the node. */
+export const CI_PLUGIN_ID = "autopilot.ci-responder";
+export const CI_AGENT = `${CI_PLUGIN_ID}/fix`;
+/** `ci-responder` is not a capability name: the contract allows a word, or words joined by dots. */
+export const CI_CAPABILITY = "ci";
+export const ENGINEERING_AGENT =
+  builtinNodeContainers().find((container) => container.capability === "engineering")?.id ?? "autopilot.engineering/agent";
+/**
+ * Backup read of watched default branches. The signed webhook is the trigger;
+ * this only catches a delivery that never arrived. `CI_RESPONDER_POLL_MS`
+ * overrides it; `0` turns the backup off.
+ */
+export const CI_POLL_MS = 15 * 60 * 1000;
+
+export function ciPollIntervalMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.CI_RESPONDER_POLL_MS?.trim();
+  if (!raw) return CI_POLL_MS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return CI_POLL_MS;
+  return Math.floor(parsed);
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -373,7 +399,7 @@ export interface CiPorts {
   read(target: CiTarget): Promise<CiSignal | null>;
   logs(target: CiTarget, runs: FailingRun[]): Promise<FailingRun[]>;
   workstream(workstreamId: string): Promise<WorkstreamSnap | null>;
-  open(work: { projectId: string; repoId: string; title: string; objective: string }): Promise<OpenedWork>;
+  open(work: { projectId: string; repoId: string; title: string; objective: string; nodeId?: string }): Promise<OpenedWork>;
   /** A ticket for a person. It does not start an engineer. */
   record(work: { projectId: string; title: string; objective: string }): Promise<{ taskId: string | null }>;
   close(work: { taskId: string; workstreamId: string | null; taskStatus: "done" | "cancelled"; reason: string }): Promise<void>;
@@ -409,6 +435,11 @@ export class CiResponder {
         this.ports.log(`${target.repositoryName}: ${errorMessage(err)}`);
       }
     }
+  }
+
+  /** One repository's reading. A webhook or a workflow delivery calls this for the node that subscribed. */
+  receive(target: CiTarget, webhook: CiSignal | null): Promise<void> {
+    return this.handle(target, webhook);
   }
 
   async onHook(notice: HookNotice): Promise<void> {
@@ -465,7 +496,13 @@ export class CiResponder {
         this.ports.log(`${target.repositoryName}: ${target.branch} is still red; a person needs to take it`);
         return { attempts: watch.attempts, flight: watch.flight, escalationTaskId: recorded.taskId ?? watch.escalationTaskId };
       }
-      const opened = await this.ports.open({ projectId: target.projectId, repoId: target.repositoryId, title: brief.title, objective: brief.objective });
+      const opened = await this.ports.open({
+        projectId: target.projectId,
+        repoId: target.repositoryId,
+        title: brief.title,
+        objective: brief.objective,
+        nodeId: target.nodeId,
+      });
       if (opened.state === "refused" || !opened.taskId) {
         if (opened.taskId) {
           await this.ports.close({
@@ -607,4 +644,182 @@ export function engineeringDispatch(db: DispatchDb, commands: DispatchCommands):
       return { status: String(row.status ?? ""), archived: row.archived === true };
     },
   };
+}
+
+let attached: DispatchCommands | null = null;
+
+/** The control plane hands over the command service before plugins start. */
+export function setCiResponderCommands(commands: DispatchCommands | null): void {
+  attached = commands;
+}
+
+/** Close, record and read a workstream. Null until {@link setCiResponderCommands}. */
+export function ciDispatch(db: Db): ReturnType<typeof engineeringDispatch> | null {
+  return attached ? engineeringDispatch(db as DispatchDb, attached) : null;
+}
+
+/** What `ticket.ready` carries when a red default branch asks an engineer to start now. */
+export function ticketReadyPayload(work: { projectId: string; repoId: string; title: string; objective: string }): Record<string, unknown> {
+  return { start: "immediate", projectId: work.projectId, repositoryId: work.repoId, title: work.title, objective: work.objective };
+}
+
+function isOpened(result: unknown): result is OpenedWork {
+  return !!result && typeof result === "object" && "state" in result && "taskId" in result;
+}
+
+/**
+ * Ask the project's workflow to start an engineer. The engineering container
+ * receives `ticket.ready` only when a link from this node carries it. The
+ * handler starts the run; this function does not call the command itself.
+ */
+export async function engineerThroughWorkflow(
+  db: Db,
+  projectId: string,
+  sourceNodeId: string | null,
+  work: { projectId: string; repoId: string; title: string; objective: string },
+): Promise<OpenedWork> {
+  const delivered = await deliverWorkflowEvent(db, {
+    projectId,
+    type: "ticket.ready",
+    ...(sourceNodeId ? { sourceNodeId } : {}),
+    payload: ticketReadyPayload(work),
+  });
+  const opened = delivered.results.find(isOpened);
+  if (opened) return opened;
+  const message =
+    delivered.deliveries.length === 0
+      ? "No link carries ticket.ready from the CI fix node to an engineer."
+      : "No engineer accepted the ticket.";
+  return { taskId: null, workstreamId: null, state: "refused", message };
+}
+
+/**
+ * The engineering container's handler for `ticket.ready`. Only an immediate
+ * start (a red default branch) skips autonomy. Any other payload is left
+ * alone so a later planning hand-off can use the same event.
+ */
+export async function handleTicketReady(ctx: { db: DispatchDb; payload: Record<string, unknown> }): Promise<OpenedWork | null> {
+  if (ctx.payload.start !== "immediate") return null;
+  if (!attached) return { taskId: null, workstreamId: null, state: "refused", message: "Engineering dispatch is not available." };
+  const projectId = typeof ctx.payload.projectId === "string" ? ctx.payload.projectId : "";
+  const repoId = typeof ctx.payload.repositoryId === "string" ? ctx.payload.repositoryId : "";
+  const title = typeof ctx.payload.title === "string" ? ctx.payload.title : "";
+  const objective = typeof ctx.payload.objective === "string" ? ctx.payload.objective : "";
+  if (!projectId || !repoId || !title) {
+    return { taskId: null, workstreamId: null, state: "refused", message: "The ticket is missing its repository or title." };
+  }
+  return engineeringDispatch(ctx.db, attached).open({ projectId, repoId, title, objective });
+}
+
+let engineeringHandlerReady = false;
+
+/** Register the engineering container's immediate-start handler once. */
+export function ensureEngineeringHandler(): void {
+  if (engineeringHandlerReady) return;
+  engineeringHandlerReady = true;
+  registerWorkflowHandler({
+    agent: ENGINEERING_AGENT,
+    capability: "engineering",
+    event: "ticket.ready",
+    handle: (ctx) => handleTicketReady(ctx),
+  });
+}
+
+type RepoRow = Record<string, unknown>;
+
+/** Repositories whose saved workflow lists this container. An unset project is not watched. */
+export async function watchedRepositories(db: Db): Promise<CiTarget[]> {
+  const projects = await db.rows<RepoRow>(`select id, name, configuration from projects`);
+  const targets: CiTarget[] = [];
+  for (const project of projects) {
+    const view = projectWorkflow(project.configuration);
+    if (view.source !== "saved") continue;
+    const node = view.workflow.nodes.find((entry) => entry.agent === CI_AGENT || entry.plugin === CI_PLUGIN_ID);
+    if (!node) continue;
+    const repos = await db.rows<RepoRow>(
+      `select id, name, remote_url, default_branch from repos where project_id = $1 order by sort_order asc, created_at asc`,
+      [project.id],
+    );
+    for (const repo of repos) {
+      const repositoryId = String(repo.id);
+      const remote = typeof repo.remote_url === "string" ? repo.remote_url : null;
+      targets.push({
+        key: `${String(project.id)}:${repositoryId}`,
+        projectId: String(project.id),
+        repositoryId,
+        repositoryName: String(repo.name || project.name || repositoryId),
+        slug: parseRepoSlug(remote),
+        branch: String(repo.default_branch || "main"),
+        nodeId: node.id,
+      });
+    }
+  }
+  return targets;
+}
+
+async function ciSource(db: Db, repositoryId: string) {
+  const repo = await db.one<RepoRow>(`select remote_url, default_branch, ci_provider, ci_target from repos where id = $1`, [repositoryId]);
+  if (!repo) return null;
+  const remote = typeof repo.remote_url === "string" ? repo.remote_url : null;
+  const provider = await providerForRemote(remote, typeof repo.ci_provider === "string" ? repo.ci_provider : null);
+  const ci = provider.ci;
+  if (!ci) return null;
+  const slug = parseRepoSlug(remote);
+  const assigned = typeof repo.ci_target === "string" ? repo.ci_target.trim() : "";
+  const target = assigned || ci.defaultTarget?.(slug ?? "") || slug;
+  if (!target) return null;
+  return { ci, target, branch: String(repo.default_branch || "main") };
+}
+
+/** The default branch head, or null when CI cannot be read. Provider errors are not returned. */
+export async function readDefaultBranch(db: Db, repositoryId: string): Promise<CiSignal | null> {
+  const source = await ciSource(db, repositoryId);
+  if (!source) return null;
+  try {
+    return signalFromScope(await source.ci.head(source.target, source.branch));
+  } catch {
+    return null;
+  }
+}
+
+export async function attachFailingLogs(db: Db, repositoryId: string, runs: FailingRun[]): Promise<FailingRun[]> {
+  const source = await ciSource(db, repositoryId);
+  if (!source) return runs;
+  const enriched: FailingRun[] = [];
+  for (const run of runs.slice(0, 3)) {
+    if (run.log) {
+      enriched.push({ ...run, log: redactSecrets(run.log) });
+      continue;
+    }
+    try {
+      enriched.push({ ...run, log: logsFromDetail(await source.ci.run(source.target, run.id)) });
+    } catch {
+      enriched.push(run);
+    }
+  }
+  return [...enriched, ...runs.slice(3)];
+}
+
+export function ciStatusPayload(target: CiTarget, signal: CiSignal): Record<string, unknown> {
+  return {
+    repositoryId: target.repositoryId,
+    repositoryName: target.repositoryName,
+    slug: target.slug,
+    branch: target.branch,
+    sha: signal.sha,
+    status: signal.status,
+    runs: signal.runs,
+  };
+}
+
+export function signalFromStatusPayload(payload: Record<string, unknown>): CiSignal | null {
+  const status = payload.status;
+  if (status !== "failed" && status !== "passed" && status !== "running" && status !== "pending") return null;
+  const runs = Array.isArray(payload.runs) ? (payload.runs as FailingRun[]) : [];
+  return { status, sha: typeof payload.sha === "string" ? payload.sha : "", runs };
+}
+
+/** Publish `ci.status_changed` for one watched repository. Delivery follows the project's links. */
+export function publishCiStatus(db: Db, target: CiTarget, signal: CiSignal): Promise<unknown> {
+  return deliverWorkflowEvent(db, { projectId: target.projectId, type: "ci.status_changed", payload: ciStatusPayload(target, signal) });
 }

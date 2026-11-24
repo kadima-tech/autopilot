@@ -116,7 +116,7 @@ async function handle(method, params) {
   if (method === "workflow.event") {
     const handler = workflow.find((entry) => entry.agent === params.agent && entry.event === params.event);
     if (!handler) throw new Error(`This plugin has no handler for ${params.event} on ${params.agent}`);
-    return (await handler.handle({ projectId: params.projectId, payload: params.payload ?? {}, log })) ?? null;
+    return (await handler.handle({ projectId: params.projectId, payload: params.payload ?? {}, delivery: params.delivery, log })) ?? null;
   }
   if (method === "tool") {
     const tool = tools.get(params.id);
