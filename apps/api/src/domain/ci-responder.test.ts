@@ -1,0 +1,373 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import test from "node:test";
+import type { CommandInput } from "@autopilot/contracts";
+import type { CommandResult } from "./commands";
+import {
+  CI_RESPONDER_ACTOR,
+  CiResponder,
+  acceptHook,
+  combineSignals,
+  decide,
+  engineeringDispatch,
+  fixBrief,
+  logsFromDetail,
+  parseHook,
+  signalFromScope,
+  verifyHookSignature,
+  type CiSignal,
+  type CiTarget,
+  type FailingRun,
+  type OpenedWork,
+  type WorkstreamSnap,
+} from "./ci-responder";
+
+const SECRET = "test-hook-secret";
+
+function run(id: string, log: string | null = null): FailingRun {
+  return { id, name: "CI", conclusion: "failure", url: `https://ci.example/runs/${id}`, log };
+}
+
+function failed(sha: string, id = "1"): CiSignal {
+  return { status: "failed", sha, runs: [run(id)] };
+}
+
+function memory() {
+  const rows = new Map<string, unknown>();
+  return {
+    async get(collection: string, key: string) {
+      return rows.get(`${collection}:${key}`) ?? null;
+    },
+    async put(collection: string, key: string, value: unknown) {
+      rows.set(`${collection}:${key}`, value);
+    },
+  };
+}
+
+function target(): CiTarget {
+  return {
+    key: "proj_1:repo_1",
+    projectId: "proj_1",
+    repositoryId: "repo_1",
+    repositoryName: "app",
+    slug: "acme/app",
+    branch: "main",
+  };
+}
+
+function harness(initial: CiSignal | null) {
+  const opened: Array<{ title: string; objective: string }> = [];
+  const closed: Array<{ taskId: string; taskStatus: string }> = [];
+  const recorded: Array<{ title: string }> = [];
+  const logs: string[] = [];
+  let read = initial;
+  let workstream: WorkstreamSnap | null = null;
+  let openResult: OpenedWork = { taskId: "task_1", workstreamId: "ws_1", state: "started", message: "started" };
+  const responder = new CiResponder({
+    targets: async () => [target()],
+    read: async () => read,
+    logs: async (_target, runs) => runs,
+    workstream: async () => workstream,
+    open: async (work) => {
+      opened.push(work);
+      return openResult;
+    },
+    record: async (work) => {
+      recorded.push(work);
+      return { taskId: "task_needs_you" };
+    },
+    close: async (work) => {
+      closed.push(work);
+    },
+    storage: memory(),
+    log: (message) => logs.push(message),
+  });
+  return {
+    responder,
+    opened,
+    closed,
+    recorded,
+    logs,
+    setRead(signal: CiSignal | null) {
+      read = signal;
+    },
+    setWorkstream(next: WorkstreamSnap | null) {
+      workstream = next;
+    },
+    setOpen(next: OpenedWork) {
+      openResult = next;
+    },
+  };
+}
+
+test("a red default branch starts one fix and a second failing run does not", async () => {
+  const fix = harness(failed("abc123def456", "10"));
+  await fix.responder.tick();
+  fix.setRead(failed("abc123def456", "11"));
+  await fix.responder.tick();
+  assert.equal(fix.opened.length, 1);
+  assert.match(fix.opened[0]!.objective, /abc123def456/);
+  assert.match(fix.opened[0]!.objective, /pull request against the default branch/);
+  assert.equal(fix.closed.length, 0);
+});
+
+test("a hook for another failing run on the same main does not start a second engineer", async () => {
+  const fix = harness(null);
+  const notice = { kind: "failure" as const, slug: "acme/app", branch: "main", sha: "abc123def456", run: run("10") };
+  await fix.responder.onHook(notice);
+  await fix.responder.onHook({ ...notice, run: run("11") });
+  assert.equal(fix.opened.length, 1);
+});
+
+test("a green default branch closes the in-flight fix and a later breakage can start again", async () => {
+  const fix = harness(failed("abc123def456"));
+  await fix.responder.tick();
+  fix.setWorkstream({ status: "running", archived: false });
+  fix.setRead({ status: "passed", sha: "abc123def456", runs: [] });
+  await fix.responder.tick();
+  assert.equal(fix.closed.length, 1);
+  assert.equal(fix.closed[0]!.taskStatus, "done");
+  fix.setRead(failed("fff999aaa111", "30"));
+  await fix.responder.tick();
+  assert.equal(fix.opened.length, 2);
+});
+
+test("a fix that finishes while main is still red is escalated instead of restarted", async () => {
+  const fix = harness(failed("abc123def456"));
+  await fix.responder.tick();
+  fix.setWorkstream({ status: "failed", archived: false });
+  fix.setRead(failed("abc123def456", "12"));
+  await fix.responder.tick();
+  assert.equal(fix.opened.length, 1);
+  assert.equal(fix.recorded.length, 1);
+  assert.match(fix.recorded[0]!.title, /Needs you/);
+  await fix.responder.tick();
+  assert.equal(fix.recorded.length, 1);
+});
+
+test("a fix that is ready for review stays the one in flight", async () => {
+  const fix = harness(failed("abc123def456"));
+  await fix.responder.tick();
+  fix.setWorkstream({ status: "ready_for_review", archived: false });
+  fix.setRead(failed("abc123def456", "12"));
+  await fix.responder.tick();
+  assert.equal(fix.opened.length, 1);
+  assert.equal(fix.recorded.length, 0);
+});
+
+test("a red reading with no commit does not start an engineer", async () => {
+  const fix = harness({ status: "failed", sha: "  ", runs: [] });
+  await fix.responder.tick();
+  assert.equal(fix.opened.length, 0);
+  assert.ok(fix.logs.some((line) => line.includes("no commit")));
+});
+
+test("a refused start is cancelled and retried on the next reading", async () => {
+  const fix = harness(failed("abc123def456"));
+  fix.setOpen({ taskId: "task_stuck", workstreamId: null, state: "refused", message: "Every agent slot is in use." });
+  await fix.responder.tick();
+  assert.equal(fix.closed.length, 1);
+  assert.equal(fix.closed[0]!.taskStatus, "cancelled");
+  fix.setOpen({ taskId: "task_1", workstreamId: "ws_1", state: "started", message: "started" });
+  await fix.responder.tick();
+  assert.equal(fix.opened.length, 2);
+});
+
+test("a feature-branch failure is not a default-branch fix", async () => {
+  const fix = harness(null);
+  await fix.responder.onHook({ kind: "failure", slug: "acme/app", branch: "feature", sha: "abc123def456", run: run("9") });
+  assert.equal(fix.opened.length, 0);
+});
+
+test("decisions", () => {
+  const watch = { attempts: 0, flight: null, escalationTaskId: null };
+  assert.equal(decide(failed("abc"), watch).action, "dispatch");
+  assert.equal(decide({ status: "passed", sha: "abc", runs: [] }, watch).action, "ignore");
+  assert.equal(decide({ status: "failed", sha: "", runs: [] }, watch).action, "report");
+  const open = {
+    attempts: 1,
+    flight: { taskId: "t", workstreamId: "w", sha: "abc", phase: "open" as const },
+    escalationTaskId: null,
+  };
+  assert.equal(decide(failed("def", "2"), open).action, "dedupe");
+  assert.equal(decide({ status: "passed", sha: "abc", runs: [] }, open).action, "close");
+  const ended = { ...open, flight: { ...open.flight, phase: "ended" as const } };
+  assert.equal(decide(failed("abc"), ended).action, "escalate");
+  assert.equal(combineSignals(failed("old"), { status: "passed", sha: "new", runs: [] })?.status, "passed");
+  assert.equal(combineSignals(failed("same"), { status: "running", sha: "same", runs: [] })?.status, "failed");
+});
+
+test("webhook bodies become default-branch notices and a signature is required", async () => {
+  const payload = {
+    action: "completed",
+    workflow_run: {
+      id: 582,
+      name: "CI",
+      head_branch: "main",
+      head_sha: "abc123def456",
+      conclusion: "failure",
+      html_url: "https://github.com/acme/app/actions/runs/582",
+    },
+    repository: { full_name: "acme/app", default_branch: "main" },
+  };
+  const body = Buffer.from(JSON.stringify(payload));
+  const signature = `sha256=${createHmac("sha256", SECRET).update(body).digest("hex")}`;
+  assert.equal(verifyHookSignature(body, { "x-hub-signature-256": signature }, SECRET), true);
+  assert.equal(verifyHookSignature(body, { "x-hub-signature-256": signature }, "other-secret"), false);
+  assert.equal(verifyHookSignature(body, { "x-gitlab-token": SECRET }, SECRET), true);
+
+  const notices: string[] = [];
+  const accepted = await acceptHook({
+    secret: SECRET,
+    headers: { "x-github-event": "workflow_run", "x-hub-signature-256": signature },
+    body,
+    onNotice: async (notice) => {
+      notices.push(notice.kind);
+    },
+  });
+  assert.equal(accepted.status, 204);
+  assert.deepEqual(notices, ["failure"]);
+  assert.equal((await acceptHook({ secret: null, headers: {}, body, onNotice: async () => undefined })).status, 503);
+  assert.equal(
+    (await acceptHook({ secret: SECRET, headers: { "x-hub-signature-256": "sha256=nope" }, body, onNotice: async () => undefined })).status,
+    401,
+  );
+
+  const parsed = parseHook("workflow_run", payload);
+  assert.equal(parsed.kind, "failure");
+  if (parsed.kind === "failure") assert.equal(parsed.run.url, "https://github.com/acme/app/actions/runs/582");
+  assert.equal(
+    parseHook("check_suite", {
+      action: "completed",
+      check_suite: { id: 9, head_branch: "feature", head_sha: "abc", conclusion: "failure" },
+      repository: { full_name: "acme/app", default_branch: "main" },
+    }).kind,
+    "ignore",
+  );
+  assert.equal(
+    parseHook("Pipeline Hook", {
+      object_attributes: { id: 3, ref: "main", sha: "abc123", status: "success" },
+      project: { path_with_namespace: "acme/app", default_branch: "main" },
+    }).kind,
+    "recheck",
+  );
+  assert.equal(parseHook("ping", {}).kind, "ignore");
+});
+
+test("the brief keeps the failure and drops credentials", () => {
+  const brief = fixBrief({
+    repository: "app",
+    branch: "main",
+    sha: "abc123def456",
+    runs: [run("10", "TOKEN=ghp_abcdefghijklmnopqrstuvwxyz123456\nexpected 1")],
+  });
+  assert.equal(brief.objective.includes("ghp_"), false);
+  assert.match(brief.objective, /\[redacted\]/);
+  assert.match(brief.objective, /expected 1/);
+  assert.equal(
+    logsFromDetail({
+      run: {
+        id: "10",
+        name: "CI",
+        number: 1,
+        sha: "abc",
+        status: "failed",
+        conclusion: "failure",
+        startedAt: null,
+        durationSeconds: null,
+        url: null,
+        trigger: "branch",
+      },
+      jobs: [
+        {
+          id: "j",
+          name: "test",
+          status: "failed",
+          conclusion: "failure",
+          startedAt: null,
+          completedAt: null,
+          url: null,
+          steps: [],
+          log: "glpat-secretvalue123456",
+          logState: "ok",
+        },
+      ],
+    })?.includes("glpat-"),
+    false,
+  );
+});
+
+test("a head rollup becomes the signal the responder decides on", () => {
+  assert.equal(
+    signalFromScope({
+      branch: "main",
+      sha: "abc",
+      status: "failed",
+      checks: [
+        { name: "CI", status: "failed", startedAt: null, durationSeconds: null, runId: "10", url: "https://ci.example/10" },
+        { name: "lint", status: "passed", startedAt: null, durationSeconds: null, runId: "11", url: null },
+      ],
+    })
+      ?.runs.map((item) => item.id)
+      .join(),
+    "10",
+  );
+  assert.equal(signalFromScope({ branch: "main", sha: "abc", status: "skipped", checks: [] }), null);
+});
+
+test("dispatch creates a ticket and starts it, and close stops the run", async () => {
+  const commands: CommandInput[] = [];
+  const actors: string[] = [];
+  const sql: string[] = [];
+  const port = engineeringDispatch(
+    {
+      async rows(query: string) {
+        sql.push(query);
+        return query.includes("from runs") ? [{ id: "run_1" }] : [];
+      },
+      async one(): Promise<Record<string, unknown> | null> {
+        return { status: "running", archived: false };
+      },
+    },
+    {
+      async execute(input, actorId) {
+        commands.push(input);
+        if (actorId) actors.push(actorId);
+        return { ok: true, result: { taskId: "task_1" } };
+      },
+      async startProjectTask() {
+        return { ok: true, result: { taskId: "task_1", workstreamId: "ws_1", startState: "approval", startMessage: "Approval requested." } };
+      },
+    },
+  );
+  const opened = await port.open({ projectId: "proj_1", repoId: "repo_1", title: "Fix main CI", objective: "The branch is red." });
+  assert.equal(opened.state, "approval");
+  assert.equal(opened.workstreamId, "ws_1");
+  assert.equal(commands[0]?.type, "projectTask.create");
+
+  commands.length = 0;
+  await port.close({ taskId: "task_1", workstreamId: "ws_1", taskStatus: "done", reason: "The default branch main is green again." });
+  assert.ok(sql.some((query) => query.includes("update approvals")));
+  assert.deepEqual(
+    commands.map((command) => command.type),
+    ["run.cancel", "workstream.archive", "projectTask.update"],
+  );
+  assert.ok(actors.every((actor) => actor === CI_RESPONDER_ACTOR));
+});
+
+test("a failed create does not start an engineer", async () => {
+  const port = engineeringDispatch(
+    { rows: async () => [], one: async () => null },
+    {
+      async execute(): Promise<CommandResult> {
+        return { ok: false, error: "Unknown project" };
+      },
+      async startProjectTask() {
+        throw new Error("should not start");
+      },
+    },
+  );
+  const opened = await port.open({ projectId: "missing", repoId: "repo_1", title: "Fix", objective: "Red." });
+  assert.equal(opened.state, "refused");
+  assert.equal(opened.taskId, null);
+});
