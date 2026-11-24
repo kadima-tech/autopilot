@@ -23,6 +23,8 @@ impl AppWindow {
             if self.app(cx).project(id).is_some() {
                 self.open.open(id.clone());
             }
+            // Its sub-views follow its workflow, read afresh on every visit.
+            self.load_workflow(id, cx);
         }
         self.workspace.update(cx, |app, cx| {
             app.scope = scope;
@@ -105,12 +107,18 @@ impl AppWindow {
             .scope
             .project_id()
             .map(|id| SharedString::from(id.to_owned()));
-        let views: Vec<(SharedString, String)> = app
-            .config
-            .resolved
-            .main_views()
-            .map(|view| (app.config.view_title(view).into(), view.id.clone()))
+        // A project tab lists its workflow's sub-views; All Projects lists the
+        // portfolio and All Work.
+        let (entries, selected_view) = self.nav_toggle(cx);
+        let views: Vec<(SharedString, String)> = entries
+            .into_iter()
+            .map(|view| (view.title.into(), view.entry.id))
             .collect();
+        let width = f32::from(window.viewport_size().width);
+        let capacity = crate::shell::top_bar::tab_capacity(
+            width,
+            crate::shell::top_bar::controls_width(views.iter().map(|(label, _)| label.as_ref())),
+        );
         let this = cx.entity().downgrade();
         let close = cx.entity().downgrade();
         let switcher = self.switcher.clone();
@@ -119,12 +127,12 @@ impl AppWindow {
             tabs,
             selected,
             views,
-            self.active.clone(),
-            crate::shell::top_bar::tab_capacity(f32::from(window.viewport_size().width)),
+            selected_view,
+            capacity,
             TopBarActions {
-                on_project: Rc::new(move |id, _, cx| {
+                on_project: Rc::new(move |id, window, cx| {
                     let scope = id.map(ProjectScope::Project).unwrap_or(ProjectScope::All);
-                    let _ = this.update(cx, |this, cx| this.set_scope(scope, cx));
+                    let _ = this.update(cx, |this, cx| this.select_scope(scope, window, cx));
                 }),
                 on_close: Rc::new(move |id, _, cx| {
                     let _ = close.update(cx, |this, cx| this.request_close(id, cx));
@@ -179,6 +187,8 @@ impl AppWindow {
                 app.scope = ProjectScope::All;
                 cx.notify();
             });
+            // Its sub-view is no place to stay: All Projects opens on the portfolio.
+            let _ = self.inbound.unbounded_send(super::data::Inbound::ScopeStart);
         }
         self.sync_shell(cx);
         self.save_state(cx);
@@ -219,7 +229,7 @@ impl AppWindow {
                     .text_size(text::small())
                     .text_color(color(theme().base.faint))
                     .child(
-                        "Closing only removes the tab. The project and its work stay reachable from Open project, All Work and the overflow menu.",
+                        "Closing only removes the tab. The project and its work stay reachable from Open project, All Projects and the overflow menu.",
                     ),
             )
             .footer(keep)

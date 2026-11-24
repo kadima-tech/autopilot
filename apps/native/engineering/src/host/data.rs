@@ -39,6 +39,10 @@ pub(super) enum Inbound {
     ReportCall(Box<FailingCall>),
     /// The workspace configuration the control plane served.
     Config(Box<WorkspaceConfig>),
+    /// A project's workflow, read.
+    Workflow(String, Box<autopilot_shared::projects::workflow::ProjectWorkflow>),
+    /// Show where the selected tab opens (after its project tab closed).
+    ScopeStart,
 }
 
 impl AppWindow {
@@ -217,6 +221,7 @@ impl AppWindow {
             project_id: app.scope.project_id().map(str::to_owned),
             open_projects: self.open.ids().to_vec(),
             screen: Some(ViewId::new(&self.active)),
+            project_views: self.project_views.clone(),
             views,
             workspace: Some(app.config.clone()),
             voice: self.voice.read(cx).settings().clone(),
@@ -259,6 +264,9 @@ impl AppWindow {
                         StreamMessage::Other(kind) if kind == "projects" => {
                             self.load_snapshot(cx);
                             self.load_tasks(cx);
+                            if let Some(project) = self.app(cx).scope.project_id().map(str::to_owned) {
+                                self.load_workflow(&project, cx);
+                            }
                         }
                         StreamMessage::Other(kind) if kind == "board" => self.load_tasks(cx),
                         StreamMessage::Other(kind) if kind == "runtime" => self.load_machines(cx),
@@ -310,6 +318,8 @@ impl AppWindow {
             Inbound::OpenReference(reference) => self.open_reference(&reference, window, cx),
             Inbound::ReportCall(call) => self.report_bug(Some(*call), window, cx),
             Inbound::Config(config) => self.set_config(*config, window, cx),
+            Inbound::Workflow(project, workflow) => self.apply_workflow(project, *workflow, window, cx),
+            Inbound::ScopeStart => self.show_scope_start(window, cx),
         }
         cx.notify();
         true
