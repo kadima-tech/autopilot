@@ -38,6 +38,8 @@
 //!   installed plugins and the layout of their contributions.
 //! - [`layout_edit`]: what a layout can place and the changes the Layout
 //!   settings make to it.
+//! - [`navigation`]: the All Projects view and each project's sub-views,
+//!   built from its stored workflow.
 //! - [`surface`]: view ids, routes, the window's state file and the
 //!   `--control` line protocol.
 //! - [`panel_sizes`]: every resizable sidebar and panel, its bounds, and the
@@ -79,6 +81,7 @@ pub mod images;
 pub mod jev_key;
 pub mod layout;
 pub mod layout_edit;
+pub mod navigation;
 pub mod local_plugins;
 pub use autopilot_platform::machine;
 pub mod markdown;

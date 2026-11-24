@@ -10,6 +10,7 @@ mod capture;
 mod chrome;
 mod data;
 mod missing;
+mod navigation;
 mod overlays;
 mod report;
 pub mod switcher;
@@ -30,6 +31,7 @@ use crate::voice::VoiceService;
 use autopilot_plugin::{intents, Intent, Registry, View, Workspace};
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::attention;
+use autopilot_shared::navigation::{ProjectWorkflows, RememberedViews};
 use autopilot_shared::present::{CloseGuard, OpenProjects, ProjectScope};
 use autopilot_shared::stream::LiveStream;
 use autopilot_shared::surface::{Route, ViewId, ViewState, TEST_INPUT_ENV};
@@ -141,6 +143,10 @@ pub struct AppWindow {
     pending_start: Option<Option<String>>,
     /// The projects whose tabs are open, in the user's explicit order.
     open: OpenProjects,
+    /// Each project's workflow as last read: its tab's sub-views.
+    workflows: ProjectWorkflows,
+    /// The sub-view each project tab showed last.
+    project_views: RememberedViews,
     /// A tab close waiting on the running-work guard.
     pending_close: Option<PendingClose>,
     catalog: Entity<autopilot_ui::HarnessCatalog>,
@@ -301,7 +307,7 @@ impl AppWindow {
             window,
             |this, _, event: &SwitcherEvent, window, cx| {
                 let SwitcherEvent::Open(id) = event;
-                this.set_scope(ProjectScope::Project(id.clone()), cx);
+                this.select_scope(ProjectScope::Project(id.clone()), window, cx);
                 window.focus(&this.focus);
             },
         );
@@ -353,7 +359,9 @@ impl AppWindow {
             views: HashMap::new(),
             active: String::new(),
             pending_start: None,
+            project_views: saved.project_views.clone(),
             open,
+            workflows: ProjectWorkflows::default(),
             pending_close: None,
             catalog,
             cursor: 0,
@@ -393,6 +401,9 @@ impl AppWindow {
         view.show_start_view(wanted.as_deref(), window, cx);
         view.pending_start = Some(wanted);
         view.load_snapshot(cx);
+        for project in view.open.ids().to_vec() {
+            view.load_workflow(&project, cx);
+        }
         view.load_workspace(cx);
         view.load_tasks(cx);
         view.load_providers(cx);

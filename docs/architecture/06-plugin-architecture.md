@@ -404,8 +404,11 @@ share: the API client, snapshot and stream, project tabs, top and status bars,
 overlays and the state file. It looks a view up in the registry by the
 contribution the layout names, forwards every stream message to the views it
 has created, saves each view's state under its view id, and routes intents.
-The views toggle, the View menu and the view shortcuts are built from the
-layout and rebuilt when it changes.
+The View menu and the view shortcuts are built from the layout and rebuilt
+when it changes. The views toggle lists the selected tab's views: a project's
+sub-views come from its stored workflow, whose nodes name contributions, and
+All Projects offers the views the layout routes `project.close` and
+`workstream.open` to (see `03-native-surfaces.md`).
 
 The layout last served is cached in the state file, so a window opens on the
 user's setup before the control plane answers, and the built-in defaults stand

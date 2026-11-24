@@ -364,7 +364,7 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
 
 - **Shell**, mirroring the former workbench (`shell/top_bar.rs`, `shell/sidebar.rs`,
   `shell/status_bar.rs`; their data and actions in `view/chrome.rs`):
-  - Top bar: All Work plus the projects the user explicitly opened, in the
+  - Top bar: All Projects plus the projects the user explicitly opened, in the
     persisted open order. The strip is not the catalog: a project appears
     only after it is opened from the switcher (or another explicit project
     navigation), each tab has a close control, and the close only edits
@@ -374,9 +374,23 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     project switcher beside the tabs lists every catalog project and marks
     the open ones; with no open projects the strip shows a direct open
     action. The selected project still filters the sidebar through
-    `project_filter` / `ProjectScope`; the views
-    toggle (Engineering · Design · Planning · Projects), which marks the
-    screen on show. Every view switches inside this window (⌘1
+    `project_filter` / `ProjectScope`. Navigation is flipped
+    (`autopilot_shared::navigation`, `host/navigation.rs`): the views toggle
+    lists the selected tab's views and marks the one on show. On a project
+    tab they are the Project view's sub-views, read from that project's
+    stored workflow (`GET /api/projects/:id/workflow`) in the workflow's
+    order: Planning (the Project Lead, never missing) plus whatever else the
+    workflow has, by default Engineering, Design and Canvas. Until the
+    workflow is read, or when the read fails, the project has the default.
+    A node whose plugin is switched off is left out, except the lead. A node's
+    view is the layout's view for its contribution when there is one, else
+    one keyed by the contribution (Canvas, off the default layout), shared by
+    every project. Each project tab reopens on the sub-view it showed last
+    (`projectViews` in the state file), Planning at first. On All Projects
+    the toggle offers the portfolio and All Work (the views the layout
+    routes `project.close` and `workstream.open` to). A view an intent
+    shows that the tab does not list is added at the end of the toggle
+    while it is on show. Every view switches inside this window (⌘1
     Engineering, ⌘2 Planning, ⌘3 Projects, and the View menu). A
     `--screen` argument or a control `show {route}` opens that screen, and
     the state file remembers the screen,

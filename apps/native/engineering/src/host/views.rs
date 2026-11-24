@@ -132,9 +132,7 @@ impl AppWindow {
             .views
             .iter()
             .filter(|(id, open)| {
-                config
-                    .resolved
-                    .view(id)
+                self.nav_entry(id, cx)
                     .is_none_or(|view| view.contribution != open.contribution)
             })
             .map(|(id, _)| id.clone())
@@ -178,6 +176,24 @@ impl AppWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A project tab opens on `wanted` when it is one of the project's
+        // sub-views, else where that project was left (Planning at first).
+        if self.app(cx).scope.project_id().is_some() {
+            let listed = wanted.and_then(|id| {
+                autopilot_shared::navigation::find(&self.nav_views(cx), id).map(|view| view.id().to_owned())
+            });
+            match listed {
+                Some(id) => {
+                    self.active.clear();
+                    self.show_view(&id, window, cx);
+                }
+                None => {
+                    self.active.clear();
+                    self.show_scope_start(window, cx);
+                }
+            }
+            return;
+        }
         let start = self
             .config(cx)
             .resolved
@@ -234,7 +250,7 @@ impl AppWindow {
     /// Show a view by its layout id. A view the layout places in Preferences
     /// opens that window instead and leaves the main window where it is.
     pub(super) fn show_view(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(entry) = self.config(cx).resolved.view(id).cloned() else {
+        let Some(entry) = self.nav_entry(id, cx) else {
             return;
         };
         if self
@@ -249,9 +265,11 @@ impl AppWindow {
         self.ensure_view(&entry, window, cx);
         self.pending_start = None;
         if self.active == entry.id {
+            self.remember_view(cx);
             return;
         }
         self.active = entry.id;
+        self.remember_view(cx);
         self.note = None;
         self.sync_shell(cx);
         self.save_state(cx);
