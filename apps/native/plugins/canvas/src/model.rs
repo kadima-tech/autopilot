@@ -8,6 +8,7 @@
 
 use autopilot_shared::de;
 use autopilot_shared::viewport::{Rect, ZoomRange};
+use crate::design::Size;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -126,7 +127,31 @@ impl Frame {
     }
 
     pub fn rect(&self) -> Rect {
-        Rect::new(self.x, self.y, self.x + FRAME_W, self.y + FRAME_H)
+        Rect::new(self.x, self.y, self.x + FRAME_W, self.y + self.height())
+    }
+
+    /// How tall the frame is on the canvas, from the design's own size.
+    pub fn height(&self) -> f64 {
+        let fixed = |size: Size| match size {
+            Size::Fixed(n) => Some(n),
+            _ => None,
+        };
+        let page = self.design.as_ref().and_then(|design| {
+            Some((fixed(design.root.width)?, fixed(design.root.height)?))
+        });
+        self.height_for(page)
+    }
+
+    /// The frame's height for a page of `page` (width, height) points: the
+    /// frame is always [`FRAME_W`] wide and stretches so a long page shows in
+    /// full, never shorter than the standard frame.
+    pub fn height_for(&self, page: Option<(f64, f64)>) -> f64 {
+        match page {
+            Some((w, h)) if self.kind == "design" && w > 0. => {
+                (TAG_H + h * FRAME_W / w).max(FRAME_H)
+            }
+            _ => FRAME_H,
+        }
     }
 
     /// What the field `layer` currently says.
@@ -438,14 +463,15 @@ impl Connector {
 pub fn connector(from: &Frame, to: &Frame, restart: bool) -> Connector {
     let (fx, fy, tx, ty) = (from.x, from.y, to.x, to.y);
     let centre = FRAME_W / 2.;
+    let (from_h, to_h) = (from.height(), to.height());
     // A frame straight above or below: a straight line between the facing
     // edges, dashed when it returns to the entry.
-    let vertical = (ty - fy).abs() > FRAME_H && (tx - fx).abs() < 60.;
+    let vertical = (ty - fy).abs() > if ty > fy { from_h } else { to_h } && (tx - fx).abs() < 60.;
     if vertical {
         let (start, end) = if ty > fy {
-            ((fx + centre, fy + FRAME_H), (tx + centre, ty + 4.))
+            ((fx + centre, fy + from_h), (tx + centre, ty + 4.))
         } else {
-            ((fx + centre, fy), (tx + centre, ty + FRAME_H))
+            ((fx + centre, fy), (tx + centre, ty + to_h))
         };
         return Connector {
             start,
@@ -455,8 +481,8 @@ pub fn connector(from: &Frame, to: &Frame, restart: bool) -> Connector {
         };
     }
     if restart {
-        let start = (fx + centre, fy + FRAME_H);
-        let end = (tx + centre, ty + FRAME_H);
+        let start = (fx + centre, fy + from_h);
+        let end = (tx + centre, ty + to_h);
         let floor = start.1.max(end.1) + 19.;
         return Connector {
             start,
@@ -469,8 +495,8 @@ pub fn connector(from: &Frame, to: &Frame, restart: bool) -> Connector {
             label_at: ((start.0 + end.0) / 2., floor - 4.),
         };
     }
-    let action_y = FRAME_H - 23.;
-    let target_y = TAG_H + (FRAME_H - TAG_H) / 2.;
+    let action_y = FRAME_H.min(from_h) - 23.;
+    let target_y = TAG_H + (FRAME_H.min(to_h) - TAG_H) / 2.;
     let backwards = tx < fx - 100.;
     let start = if backwards {
         (fx, fy + action_y)
@@ -846,6 +872,19 @@ mod tests {
             json!({ "ops": [{ "op": "frame.remove", "frame": "f" }], "title": "Removed" })
         );
         assert_eq!(combine(&["a".into()], "Mix")["frames"], json!(["a"]));
+    }
+
+    #[test]
+    fn a_long_page_stretches_its_frame_to_show_all_of_it() {
+        let page = |w: f64, h: f64| {
+            let mut frame = Frame::default();
+            frame.kind = "design".into();
+            frame.height_for(Some((w, h)))
+        };
+        assert_eq!(page(1280., 960.), FRAME_H);
+        assert_eq!(page(1320., 600.), FRAME_H);
+        assert_eq!(page(1280., 5120.), TAG_H + 5120. * FRAME_W / 1280.);
+        assert_eq!(Frame::default().height(), FRAME_H);
     }
 
     #[test]

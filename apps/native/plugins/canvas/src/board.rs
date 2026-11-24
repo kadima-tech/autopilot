@@ -165,7 +165,9 @@ impl CanvasScreen {
         // The sheet fits the screen into the frame, so a screen point is
         // `fit` times a design point at this zoom.
         let zoom = self.viewport.zoom;
-        let fit = ((FRAME_W * zoom) / laid.w.max(1.)).min(((FRAME_H - TAG_H) * zoom) / laid.h.max(1.));
+        let page = Some((laid.w, laid.h));
+        let fit = ((FRAME_W * zoom) / laid.w.max(1.))
+            .min(((frame.height_for(page) - TAG_H) * zoom) / laid.h.max(1.));
         let delta = ((f(to.x) - from.0) / fit, (f(to.y) - from.1) / fit);
         let ops = match design::layout::plan_move(&design.root, &laid, node, delta) {
             Some(design::layout::Moved::Offset { x, y }) => {
@@ -650,9 +652,10 @@ impl CanvasScreen {
                 })
             };
             let width = FRAME_W as f32 * zoom;
-            let height = (FRAME_H - TAG_H) as f32 * zoom;
-            let still = sheet::still(frame, window, cx);
             let laid = self.laid_out(frame, window);
+            let page = laid.as_ref().map(|laid| (laid.w, laid.h));
+            let height = (frame.height_for(page) - TAG_H) as f32 * zoom;
+            let still = sheet::still(frame, window, cx);
             let sheet = sheet::render(
                 SheetSpec {
                     frame,
