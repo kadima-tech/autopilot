@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_PROJECT_WORKFLOW, ProjectWorkflowSchema } from "./project-workflow";
+import { composePrompt, REVIEW_RULES } from "./prompt-parts";
+import { leaseChat } from "./worker-protocol";
 import {
   builtinNodeContainers,
   chatSpecFromContainer,
@@ -9,6 +11,7 @@ import {
   leaseTemplate,
   linkTrigger,
   routeWorkflowEvent,
+  setNodeContainers,
   workflowEntry,
   WORKFLOW_EVENT_TYPES,
 } from "./workflow-events";
@@ -114,4 +117,30 @@ test("a container that does not subscribe does not receive the event", () => {
     links: [{ from: "planning", to: "canvas", trigger: "design.requested" }],
   };
   assert.deepEqual(routeWorkflowEvent(workflow, { type: "design.requested", sourceNodeId: "planning" }), []);
+});
+
+test("a registered plugin container is leased from its contribution", () => {
+  assert.throws(() => leaseChat("example.plugin/agent"), /No node container/);
+  const container = containerFromContribution("example.plugin", {
+    id: "agent",
+    kind: "node",
+    title: "Example",
+    capability: "example",
+    prompt: ["role.review"],
+    workspace: "scratch",
+    leaseSession: true,
+    output: { kind: "json-file", file: "verdict.json", maxBytes: 65536 },
+  });
+  assert.ok(container);
+  setNodeContainers([container]);
+  try {
+    const chat = leaseChat("example.plugin/agent");
+    assert.equal(chat.surface, "example.plugin/agent");
+    assert.deepEqual(chat.promptParts, ["role.review"]);
+    assert.equal(chat.session, "harness-resume");
+    assert.equal(chat.output?.file, "verdict.json");
+    assert.equal(composePrompt(chat.promptParts).system, REVIEW_RULES);
+  } finally {
+    setNodeContainers([]);
+  }
 });

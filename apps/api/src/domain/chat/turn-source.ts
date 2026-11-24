@@ -54,7 +54,8 @@ export interface ClaimOptions {
 
 export interface EndedTurn {
   runtimeId: string;
-  ref: ChatRef;
+  /** Null for a node turn, which has no chat screen of its own. */
+  ref: ChatRef | null;
 }
 
 /**
@@ -66,7 +67,7 @@ export interface EndedTurn {
  */
 export interface TurnSource {
   /** The source's name, also its fairness slot. */
-  readonly surface: "workstream" | "planning" | "design" | "supervisor";
+  readonly surface: "workstream" | "planning" | "design" | "supervisor" | "node";
   /** Surfaces whose lease messages this source handles. */
   readonly handles: readonly ChatSurface[];
   /** Plugin node container ids this source also handles. */

@@ -28,6 +28,7 @@ import { claimRuntimeIdentity } from "./runtime-identity";
 import { credentialProbesForRuntime, vaultEnvelopeForRuntime } from "./harness-credentials";
 import { brokerUsageProfiles, mintUsageToken } from "./credential-broker";
 import { safeUsage } from "./harness-instances";
+import { NodeTurnSource } from "./chat/node-turns";
 import { DesignTurnSource } from "./chat/sources/design";
 import { PlanningTurnSource } from "./chat/sources/planning";
 import { WORKSTREAM_LEASE_TTL_MS, WorkstreamTurnSource } from "./chat/sources/workstream";
@@ -220,6 +221,7 @@ export class WorkerHub {
   private workspaceProbe: { path: string; id: string } | null = null;
   private gitTransport = false;
   private readonly workstream: WorkstreamTurnSource;
+  private readonly nodes: NodeTurnSource;
   private readonly sources: TurnSource[];
   /** Where the next fair claim starts; see claimFairly. */
   private cursor = 0;
@@ -256,8 +258,10 @@ export class WorkerHub {
     supervisor?: SupervisorAgent,
   ) {
     this.workstream = new WorkstreamTurnSource(db, store, commands, repos, apiBaseUrl, memory);
+    this.nodes = new NodeTurnSource(db);
     this.sources = [
       this.workstream,
+      this.nodes,
       ...(planning ? [new PlanningTurnSource(db, planning)] : []),
       ...(design ? [new DesignTurnSource(db, design)] : []),
       ...(supervisor ? [supervisor] : []),
@@ -293,6 +297,11 @@ export class WorkerHub {
    * git endpoint is served, so a runtime that cannot see the data directory
    * may still take leases over git.
    */
+  /** Where a node turn's scratch workspace is created. */
+  configureNodeWorkspace(dataDir: string) {
+    this.nodes.setDataDir(dataDir);
+  }
+
   configureAccess(auth: AuthConfig, workspaceProbe: { path: string; id: string } | null, options: { gitTransport?: boolean } = {}) {
     this.auth = auth;
     this.workspaceProbe = workspaceProbe;
@@ -1247,7 +1256,7 @@ export class WorkerHub {
         for (const turn of ended) {
           const entry = this.sockets.get(turn.runtimeId);
           if (entry) entry.active = Math.max(0, entry.active - 1);
-          this.chatChanged(turn.ref);
+          if (turn.ref) this.chatChanged(turn.ref);
           this.dispatchPending = true;
         }
       }

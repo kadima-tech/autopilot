@@ -35,6 +35,7 @@ import type { MemoryService } from "../../memory";
 import type { EventStore } from "../../store";
 import { configuredAccounts } from "../../accounts";
 import { checkHarnessAccess, queuedWithoutAccount, OPENSHELL_UNAVAILABLE, openShellAvailable } from "../harness-resolver";
+import { resumeSessionId as resumeHarnessSession } from "../harness-session";
 import { HARNESS_SPECS } from "../specs";
 import { captureRunTaskSnapshot } from "../../run-task-snapshot";
 import { captureRunContextSnapshot } from "../../run-context-snapshot";
@@ -262,8 +263,8 @@ export class WorkstreamTurnSource implements TurnSource {
       // Persisted here, not derived: it is harness state, and the next run
       // on this workstream needs it before it starts.
       await this.db.rows(
-        `insert into sessions (id, run_id, harness_session_id, resumable) values ($1,$2,$3,$4)`,
-        [newId("sess"), msg.runId, String(session.sessionId ?? ""), session.resumable !== false],
+        `insert into sessions (id, run_id, workstream_id, harness_session_id, resumable) values ($1,$2,$3,$4,$5)`,
+        [newId("sess"), msg.runId, lease.workstreamId, String(session.sessionId ?? ""), session.resumable !== false],
       );
     }
   }
@@ -917,17 +918,7 @@ export class WorkstreamTurnSource implements TurnSource {
     // start, because the agent would reason about a conversation that is not
     // this work. A harness keeps its sessions on the computer that ran them,
     // so only one this runtime recorded can be resumed here.
-    const resumable = await this.db.one<Row>(
-      `select s.harness_session_id as session_id
-         from sessions s
-         join runs r on r.id = s.run_id
-        where r.workstream_id = $1 and r.adapter = $2 and s.resumable = true
-          and exists (select 1 from leases l where l.run_id = r.id and l.runtime_id = $3)
-        order by s.created_at desc
-        limit 1`,
-      [wsId, run.adapter, runtimeId],
-    );
-    const resumeSessionId: string | null = resumable?.session_id ?? null;
+    const resumeSessionId = await resumeHarnessSession(this.db, String(wsId), String(run.adapter), runtimeId);
 
     const profile = run.profile_id ? await profilePayload(this.db, run.profile_id) : null;
 

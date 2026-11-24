@@ -23,7 +23,7 @@ import { saveCredential, saveVault } from "../harness-credentials";
 function fakeSource(surface: TurnSource["surface"], queue: string[], fail = false): TurnSource {
   return {
     surface,
-    handles: [surface],
+    handles: surface === "node" ? [] : [surface],
     activeCount: 0,
     activeForRuntime: () => 0,
     async claimNext() {

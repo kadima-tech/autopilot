@@ -16,6 +16,7 @@ const trackers = new Map();
 const harnesses = new Map();
 const agents = [];
 const workflow = [];
+const turns = [];
 let plugin = { id: "", version: "" };
 
 function request(method, params) {
@@ -82,6 +83,17 @@ const host = {
       workflow.push(handler);
     },
   },
+  turns: {
+    enqueue(input) {
+      return request("turns.enqueue", input);
+    },
+    handle(handler) {
+      if (!handler || typeof handler.agent !== "string" || typeof handler.onResult !== "function") {
+        throw new Error("A node turn handler needs an agent and an onResult function");
+      }
+      turns.push(handler);
+    },
+  },
   log,
 };
 
@@ -93,6 +105,7 @@ async function handle(method, params) {
     harnesses.clear();
     agents.length = 0;
     workflow.length = 0;
+    turns.length = 0;
     const module = await import(pathToFileURL(params.entry).href);
     const definition = module.default;
     if (!definition || typeof definition.setup !== "function") {
@@ -105,6 +118,7 @@ async function handle(method, params) {
       harnesses: [...harnesses.values()],
       agents: [...agents],
       workflow: workflow.map(({ agent, capability, event }) => ({ agent, capability, event })),
+      turns: turns.map(({ agent }) => ({ agent })),
     };
   }
   if (method === "tracker.list") {
@@ -117,6 +131,11 @@ async function handle(method, params) {
     const handler = workflow.find((entry) => entry.agent === params.agent && entry.event === params.event);
     if (!handler) throw new Error(`This plugin has no handler for ${params.event} on ${params.agent}`);
     return (await handler.handle({ projectId: params.projectId, payload: params.payload ?? {}, delivery: params.delivery, log })) ?? null;
+  }
+  if (method === "turns.result") {
+    const handler = turns.find((entry) => entry.agent === params.agent);
+    if (!handler) throw new Error(`This plugin has no turn handler for ${params.agent}`);
+    return (await handler.onResult(params.result)) ?? null;
   }
   if (method === "tool") {
     const tool = tools.get(params.id);

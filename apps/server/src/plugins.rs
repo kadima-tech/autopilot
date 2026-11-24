@@ -87,7 +87,24 @@ pub fn harnesses_in_effect(installed: &[autopilot_contracts::workspace::Installe
 pub async fn refresh_harness_registry(db: &PgPool) -> Result<()> {
     let installed = list_plugins(db).await?;
     set_harness_definitions(harnesses_in_effect(&installed));
+    autopilot_contracts::workflow_events::set_node_containers(node_contributions(&installed));
     Ok(())
+}
+
+/// Node contributions of the plugins in effect, as `(plugin id, contribution)`.
+fn node_contributions(installed: &[autopilot_contracts::workspace::InstalledPlugin]) -> Vec<(String, serde_json::Value)> {
+    let mut contributions = Vec::new();
+    for plugin in active_plugins(installed) {
+        for contribution in &plugin.manifest.contributes {
+            if contribution.kind != "node" {
+                continue;
+            }
+            if let Ok(value) = serde_json::to_value(contribution) {
+                contributions.push((plugin.manifest.id.clone(), value));
+            }
+        }
+    }
+    contributions
 }
 
 /// The keys of the tools the plugins in effect register.

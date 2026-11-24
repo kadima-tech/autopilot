@@ -13,6 +13,10 @@ import {
   type PluginSource,
   ToolRole,
   type WorkerPluginPackage,
+  containerFromContribution,
+  setNodeContainers,
+  type NodeContainer,
+  type NodeTurnResult,
 } from "@autopilot/contracts";
 import {
   PERMISSION_AGENTS_EXTEND,
@@ -36,6 +40,7 @@ import {
   type PluginToolEntry,
 } from "../domain/tools";
 import { listPlugins } from "../domain/workspace";
+import { enqueueNodeTurn, setNodeTurnHandlers, type NodeTurnHandler } from "../domain/chat/node-turns";
 import { setPluginWorkflowHandlers, type WorkflowHandler } from "../domain/workflow-hooks";
 import { builtinServerPlugins } from "./builtins";
 import { IsolatedPlugin, type ToolDescriptor } from "./isolated";
@@ -64,11 +69,12 @@ interface Provided {
   harnesses: HarnessDefinition[];
   agents: AgentExtensionEntry[];
   workflow: WorkflowHandler[];
+  turns: NodeTurnHandler[];
   /** The plugin's worker half, when it is installed and provides a harness. */
   worker?: WorkerPluginPackage;
 }
 
-const nothing = (): Provided => ({ tools: [], trackers: [], forges: [], harnesses: [], agents: [], workflow: [] });
+const nothing = (): Provided => ({ tools: [], trackers: [], forges: [], harnesses: [], agents: [], workflow: [], turns: [] });
 
 /** One plugin's addition to an agent, checked: a known role and bounded, non-empty instructions. */
 function agentExtension(pluginId: string, raw: unknown): AgentExtensionEntry {
@@ -204,6 +210,7 @@ export class PluginRuntime {
     const harnesses: HarnessDefinition[] = [];
     const agents: AgentExtensionEntry[] = [];
     const workflow: WorkflowHandler[] = [];
+    const turns: NodeTurnHandler[] = [];
     const status = new Map<string, PluginServerStatus>();
     const packages: WorkerPluginPackage[] = [];
     const provides = new Map<string, PluginProvides>();
@@ -233,6 +240,7 @@ export class PluginRuntime {
         harnesses.push(...provided.harnesses);
         agents.push(...provided.agents);
         workflow.push(...provided.workflow);
+        turns.push(...provided.turns);
         if (provided.worker) packages.push(provided.worker);
         status.set(manifest.id, { state: "running" });
       } catch (error) {
@@ -257,6 +265,8 @@ export class PluginRuntime {
     setHarnessDefinitions(harnesses);
     setAgentExtensions(agents);
     setPluginWorkflowHandlers(workflow);
+    setNodeTurnHandlers(turns);
+    setNodeContainers(containersFrom(installed, active));
     this.tools = tools;
     this.status = status;
     this.packages = packages;
@@ -306,6 +316,7 @@ export class PluginRuntime {
     const registered: PluginTool[] = [];
     const provided = nothing();
     const workflow: WorkflowHandler[] = [];
+    const turns: NodeTurnHandler[] = [];
     const host: TrustedHost = {
       plugin: { id: manifest.id, version: manifest.version },
       storage,
@@ -326,11 +337,25 @@ export class PluginRuntime {
           });
         },
       },
+      turns: {
+        enqueue: (request) => {
+          if (!request.agent.startsWith(`${manifest.id}/`)) {
+            return Promise.reject(new Error("A plugin can only queue a turn for its own node."));
+          }
+          return enqueueNodeTurn(this.db, request);
+        },
+        handle: (binding) => {
+          if (typeof binding.onResult !== "function" || !binding.agent.startsWith(`${manifest.id}/`)) return;
+          const call = binding.onResult;
+          turns.push({ agent: binding.agent, onResult: (result) => call(result) });
+        },
+      },
       core: this.core(),
       log,
     };
     await plugin.setup(host);
     provided.workflow = workflow;
+    provided.turns = turns;
     provided.tools = registered.map((tool) => ({
       entry: this.entryFor(manifest, tool),
       call: (input, caller) => tool.handler(input, { ...caller, storage, log }),
@@ -386,11 +411,16 @@ export class PluginRuntime {
         entry: manifest.server.entry,
         storage: pluginStorage(this.db, manifest.id),
         log: (message) => this.log(manifest.id, message),
+        enqueueTurn: async (input) => {
+          const agent = String(input.agent ?? "");
+          if (!agent.startsWith(`${manifest.id}/`)) throw new Error("A plugin can only queue a turn for its own node.");
+          return enqueueNodeTurn(this.db, input as unknown as Parameters<typeof enqueueNodeTurn>[1]);
+        },
       });
       this.isolated.set(manifest.id, plugin);
     }
     const running = plugin;
-    const { tools, trackers, harnesses: described, agents: extended, workflow: subscribed } = await running.setup();
+    const { tools, trackers, harnesses: described, agents: extended, workflow: subscribed, turns: bound } = await running.setup();
     if (extended.length && !manifest.permissions.includes(PERMISSION_AGENTS_EXTEND)) {
       throw new Error(`It adds to an agent's instructions but its manifest does not ask for the "${PERMISSION_AGENTS_EXTEND}" permission`);
     }
@@ -430,7 +460,11 @@ export class PluginRuntime {
         return running.deliverWorkflowEvent(binding.agent, binding.event, ctx.projectId, ctx.payload, ctx.delivery);
       },
     }));
-    return { ...nothing(), tools: live, trackers: drivers, harnesses, agents, workflow, worker };
+    const turns = (bound ?? []).map((binding) => ({
+      agent: binding.agent,
+      onResult: (result: NodeTurnResult) => running.deliverTurnResult(binding.agent, result),
+    }));
+    return { ...nothing(), tools: live, trackers: drivers, harnesses, agents, workflow, turns, worker };
   }
 
   /** Call a plugin's tool. The caller has already been checked against the lease's grants. */
@@ -451,6 +485,19 @@ export class PluginRuntime {
  * server (apps/server), which reads it instead of running the plugins itself.
  * Only what it serves so far is recorded: the plugin tool keys.
  */
+/** Node containers the active plugins contribute, so a lease can address them. */
+function containersFrom(installed: readonly InstalledPlugin[], active: ReadonlySet<string>): NodeContainer[] {
+  const containers: NodeContainer[] = [];
+  for (const plugin of installed) {
+    if (!active.has(plugin.manifest.id)) continue;
+    for (const contribution of plugin.manifest.contributes) {
+      const container = containerFromContribution(plugin.manifest.id, contribution as unknown as Record<string, unknown>);
+      if (container) containers.push(container);
+    }
+  }
+  return containers;
+}
+
 async function recordPluginsInEffect(db: Db, provides: { tools: string[] }): Promise<void> {
   await db.rows(
     `insert into plugin_runtime (id, provides, updated_at) values ('current', $1::jsonb, now())

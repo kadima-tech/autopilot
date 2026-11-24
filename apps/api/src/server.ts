@@ -122,6 +122,7 @@ async function main() {
   const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning, design, memory, supervisor.agent);
   const gitBackend = await GitHttpBackend.create(DATA_DIR, (token, repoId) => hub.authorizeGit(token, repoId));
   if (!gitBackend) console.warn("[api] git http-backend not found; runtimes that cannot see this data directory get no leases");
+  hub.configureNodeWorkspace(DATA_DIR);
   hub.configureAccess(auth, await ensureInstallId(DATA_DIR), { gitTransport: gitBackend !== null });
   commands.attachHub(hub);
   const chat = createChatEngine({ db, store, commands, planning, design, runtime: hub, supervisor });

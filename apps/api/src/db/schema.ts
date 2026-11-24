@@ -744,12 +744,44 @@ create table if not exists schema_markers (
   applied_at  timestamptz not null default now()
 );
 
+-- A plugin node's agent turn. It is not a workstream run: the engineering
+-- queue stays the only writer of runs, and a node opts in by enqueueing here.
+create table if not exists node_turns (
+  id               text primary key,
+  project_id       text not null references projects(id) on delete cascade,
+  agent            text not null,
+  workstream_id    text references workstreams(id) on delete set null,
+  status           text not null default 'queued',
+  adapter          text not null,
+  model            text not null default '',
+  profile_id       text,
+  runtime_id       text,
+  lease_id         text,
+  epoch            integer not null default 0,
+  lease_expires_at timestamptz,
+  title            text not null,
+  objective        text not null default '',
+  instructions     jsonb not null default '[]'::jsonb,
+  output           jsonb,
+  summary          text,
+  error            text,
+  waiting          text,
+  created_at       timestamptz not null default now(),
+  started_at       timestamptz,
+  finished_at      timestamptz,
+  check (status in ('queued','leased','running','completed','failed','cancelled'))
+);
+create index if not exists node_turns_queue_idx on node_turns (status, created_at);
+
 create table if not exists sessions (
   id                  text primary key,
-  run_id              text not null references runs(id) on delete cascade,
+  run_id              text references runs(id) on delete cascade,
+  node_turn_id        text references node_turns(id) on delete cascade,
+  workstream_id       text,
   harness_session_id  text,
   resumable           boolean not null default false,
-  created_at          timestamptz not null default now()
+  created_at          timestamptz not null default now(),
+  check (run_id is not null or node_turn_id is not null)
 );
 
 create table if not exists events (
@@ -2411,6 +2443,38 @@ export const MIGRATIONS: string[] = [
   // approval belongs to the design review instead of a workstream.
   `alter table approvals alter column workstream_id drop not null`,
   `alter table approvals add column if not exists review_id text references design_reviews(id) on delete cascade`,
+  // A plugin node queues its own agent turn, outside the workstream run tables.
+  `create table if not exists node_turns (
+     id               text primary key,
+     project_id       text not null references projects(id) on delete cascade,
+     agent            text not null,
+     workstream_id    text references workstreams(id) on delete set null,
+     status           text not null default 'queued',
+     adapter          text not null,
+     model            text not null default '',
+     profile_id       text,
+     runtime_id       text,
+     lease_id         text,
+     epoch            integer not null default 0,
+     lease_expires_at timestamptz,
+     title            text not null,
+     objective        text not null default '',
+     instructions     jsonb not null default '[]'::jsonb,
+     output           jsonb,
+     summary          text,
+     error            text,
+     waiting          text,
+     created_at       timestamptz not null default now(),
+     started_at       timestamptz,
+     finished_at      timestamptz,
+     check (status in ('queued','leased','running','completed','failed','cancelled'))
+   )`,
+  `create index if not exists node_turns_queue_idx on node_turns (status, created_at)`,
+  // A harness session belongs to a workstream, whether an engineering run or a
+  // node turn recorded it. run_id stays for the runs that already have one.
+  `alter table sessions add column if not exists node_turn_id text`,
+  `alter table sessions add column if not exists workstream_id text`,
+  `alter table sessions alter column run_id drop not null`,
 ];
 
 /**
