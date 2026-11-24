@@ -2,6 +2,15 @@
 
 ## Maintenance Log
 
+### 2026-11-24 — The Rust server announces its writes to open clients; memory corrections and rebuilds moved
+
+- **Stream bridge:** the Rust server sends `NOTIFY autopilot_stream` inside the transaction of each write that changes what a client shows; the TypeScript API, which still serves `/api/stream`, listens (`apps/api/src/domain/stream-bridge.ts`) and publishes each message on its bus, in delivery order. Chat rows travel as a pointer to their `seq`, hints as they are; the protocol is `stream.ts`/`stream.rs` in the contracts. How it works and how a ported write uses it: `docs/server.md`.
+- **Fixed:** `PUT /api/projects/:id/workflow` (Rust only) changed a project without telling open clients; it now publishes `{ kind: "projects" }`.
+- **Moved:** memory corrections and index rebuilds. A correction's chat event and planning hint go through the bridge. The parity test compares the corrected memories, the chat events written, and holds `/api/stream` open to see them arrive.
+- **Contracts:** the memory content filter (`memory-content.ts`) moved from the API into the contracts, with a Rust port held to it by generated vectors (`fixtures/memory-content.json`, every rule on each side of it). It is a security boundary used by three write paths in two languages, so it exists once and is tested once. The search-vector SQL is a shared constant.
+- **Not copied on purpose:** the TypeScript rebuild answer counts pending memories after scheduling the rebuild, so its `pending` depends on a race; the Rust answer reads the state before the rebuild starts.
+- **Verified:** server, contracts and worker tests and clippy; the TypeScript API and contracts suites; `pnpm typecheck`. Dropping the projects hint and changing the correction's event payload each made the parity test fail; breaking the AWS-key pattern made the memory-content vectors fail.
+
 ### 2026-11-23 — Remote workers follow main by themselves
 
 A fix in the worker (the empty-repository fix, the canvas read-only checkout)
@@ -270,6 +279,7 @@ event. Look there first when a run looks stuck.
 - **How:** follow "Moving a route" in `docs/server.md`: port the handler and its domain module, add its requests to `apps/server/tests/parity.rs`, mark the TypeScript handler as the reference, and keep logic other TypeScript code still calls where it is. Break one message on purpose to see the parity test fail before trusting it. A write that the TypeScript side broadcasts on its event bus waits until `/api/stream` moves.
 - **Watch:** a TypeScript change to a ported route fails the parity test until the Rust side matches. The fix is to port the change, not to drop the case from the test.
 - **Check the error handler:** a route that sends `err.message` for a thrown `ZodError` answers with zod's whole issue list as JSON. Change it to the first issue's message on both sides before porting, as was done for MCP (#458) and memory; the Rust side gets that message from `ContractError::message()`.
+- **Check what it announces:** a TypeScript write that emits on `store.bus` must publish the same message from Rust (`stream::publish`, or `store::append_chat` for a chat row), and the parity test's stream check should see it arrive.
 - **Check number columns:** `float4` values (such as `ts_rank_cd`) must be read as text, because Node parses Postgres' text form and a widened float differs.
 
 ### Porting a contracts change to Rust

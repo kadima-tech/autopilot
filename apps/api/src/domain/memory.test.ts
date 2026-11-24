@@ -1,9 +1,9 @@
+import { MemoryContentError } from "@autopilot/contracts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { openMemoryDb, seedAccounts } from "../db/testing";
 import { EventStore } from "./store";
 import { MemoryService } from "./memory";
-import { MemoryContentError } from "./memory-content";
 import { PlanningService } from "./planning";
 import { CommandService } from "./commands";
 
@@ -440,6 +440,6 @@ test("recall selects the claims a natural message is about, and nothing otherwis
 });
 
 test("tags keep their words and hyphens", async () => {
-  const { normalizeTags } = await import("./memory-content");
+  const { normalizeTags } = await import("@autopilot/contracts");
   assert.deepEqual(normalizeTags({ tags: ["notes-api", " Release Day ", "#ops!", "notes-api"] }), ["notes-api", "release-day", "ops"]);
 });

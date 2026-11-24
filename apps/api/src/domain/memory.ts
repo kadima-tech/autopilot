@@ -19,6 +19,10 @@ import {
   type MemoryStatus,
   type MemoryVersion,
   type WorkerMemoryContext,
+  MemoryContentError,
+  MEMORY_SEARCH_VECTOR_SQL,
+  sanitizeMemoryStatement,
+  type SanitizedMemory,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
@@ -26,12 +30,6 @@ import type { EventStore } from "./store";
 import { newId } from "./ids";
 import { planningChatRef } from "./planning";
 import { checkToolAccess, leaseHasPinnedTools } from "./tools";
-import {
-  MemoryContentError,
-  MEMORY_SEARCH_VECTOR_SQL,
-  sanitizeMemoryStatement,
-  type SanitizedMemory,
-} from "./memory-content";
 
 type Row = Record<string, any>;
 

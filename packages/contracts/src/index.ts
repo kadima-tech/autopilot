@@ -4596,6 +4596,8 @@ export * from "./planning";
 export * from "./configuration";
 
 export * from "./memory";
+export * from "./memory-content";
+export * from "./stream";
 
 export * from "./design-review";
 

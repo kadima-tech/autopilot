@@ -17,6 +17,7 @@ import { renderConformance } from "./conformance";
 import { renderPrompts } from "./prompts";
 import { renderInvestigateVectors } from "./investigate-vectors";
 import { renderPresentationVectors } from "./presentation-vectors";
+import { renderMemoryContentVectors } from "./memory-content-vectors";
 
 const FIXTURES = path.resolve(import.meta.dirname, "../src/fixtures");
 
@@ -60,6 +61,8 @@ export function generatedFixtures(): Array<{ file: string; contents: string }> {
     { file: path.join(FIXTURES, "investigate.json"), contents: renderInvestigateVectors() },
     // Workstream presentation: state, group, active, needs action, stopped banner.
     { file: path.join(FIXTURES, "presentation.json"), contents: renderPresentationVectors() },
+    // The memory write-path boundary: what it keeps and what it refuses, and why.
+    { file: path.join(FIXTURES, "memory-content.json"), contents: renderMemoryContentVectors() },
   ];
 }
 

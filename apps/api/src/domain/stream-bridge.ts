@@ -1,0 +1,91 @@
+import pg from "pg";
+import { STREAM_NOTIFY_CHANNEL, readBridgedMessage } from "@autopilot/contracts";
+import type { EventStore, StreamMessage } from "./store";
+
+/**
+ * Publish what another process announced through Postgres.
+ *
+ * The Rust server (apps/server) writes to the same database and sends
+ * `NOTIFY autopilot_stream` in the transaction that made the change; this
+ * API still serves `/api/stream`, so it listens and publishes each message on
+ * its bus like its own. See `packages/contracts/src/stream.ts`.
+ */
+export async function publishBridged(store: EventStore, payload: string): Promise<boolean> {
+  const message = readBridgedMessage(payload);
+  if (!message) return false;
+  if (message.kind === "chat-row") return store.publishStoredChat(message.seq);
+  store.bus.emit("message", message as StreamMessage);
+  return true;
+}
+
+/**
+ * Hold a connection that listens on the channel, reconnecting with backoff.
+ * Messages sent while it reconnects are missed live: a stored chat row is
+ * still in the database, so a client sees it when it next reads the chat.
+ */
+export function listenForBridgedMessages(
+  url: string,
+  store: EventStore,
+  log: (message: string) => void = (message) => console.warn(message),
+): { stop(): void } {
+  let stopped = false;
+  let client: pg.Client | null = null;
+  let retry: NodeJS.Timeout | null = null;
+  let delay = 500;
+  // Published one at a time, in the order Postgres delivered them: a chat row
+  // is read back before it is published, and a hint sent after it in the same
+  // transaction must not overtake it.
+  let queue: Promise<unknown> = Promise.resolve();
+
+  const reconnect = (why: string) => {
+    if (stopped || retry) return;
+    log(`[api] stream bridge: ${why}; reconnecting in ${delay}ms`);
+    const current = client;
+    client = null;
+    void current?.end().catch(() => undefined);
+    retry = setTimeout(() => {
+      retry = null;
+      void connect();
+    }, delay);
+    retry.unref?.();
+    delay = Math.min(delay * 2, 30_000);
+  };
+
+  const connect = async () => {
+    const next = new pg.Client({ connectionString: url });
+    next.on("notification", (notification) => {
+      const payload = notification.payload;
+      if (notification.channel !== STREAM_NOTIFY_CHANNEL || !payload) return;
+      queue = queue
+        .then(() => publishBridged(store, payload))
+        .catch((error) =>
+          log(`[api] stream bridge: could not publish a message: ${error instanceof Error ? error.message : String(error)}`),
+        );
+    });
+    next.on("error", (error) => reconnect(error.message));
+    next.on("end", () => reconnect("the connection closed"));
+    try {
+      await next.connect();
+      await next.query(`listen ${STREAM_NOTIFY_CHANNEL}`);
+      if (stopped) {
+        await next.end();
+        return;
+      }
+      client = next;
+      delay = 500;
+    } catch (error) {
+      await next.end().catch(() => undefined);
+      reconnect(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  void connect();
+  return {
+    stop() {
+      stopped = true;
+      if (retry) clearTimeout(retry);
+      void client?.end().catch(() => undefined);
+      client = null;
+    },
+  };
+}

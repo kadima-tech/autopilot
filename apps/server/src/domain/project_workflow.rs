@@ -29,6 +29,7 @@ pub async fn save_project_workflow(
     workflow: ProjectWorkflow,
 ) -> anyhow::Result<Option<ProjectWorkflowView>> {
     let document = serde_json::to_value(&workflow)?;
+    let mut tx = db.begin().await?;
     let saved: Option<String> = sqlx::query_scalar(
         "update projects
             set configuration = jsonb_set(
@@ -41,7 +42,12 @@ pub async fn save_project_workflow(
     .bind(project_id)
     .bind(PROJECT_WORKFLOW_KEY)
     .bind(&document)
-    .fetch_optional(db)
+    .fetch_optional(&mut *tx)
     .await?;
+    // Open clients re-read projects, as after any other project change.
+    if saved.is_some() {
+        crate::stream::publish_hint(&mut tx, autopilot_contracts::stream::StreamHintKind::Projects).await?;
+    }
+    tx.commit().await?;
     Ok(saved.map(|_| ProjectWorkflowView { workflow, source: ProjectWorkflowSource::Saved }))
 }

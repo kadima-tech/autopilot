@@ -24,6 +24,7 @@ import { rebuildAllWorkstreams } from "./domain/projector";
 import { reconcileEndedRuns } from "./domain/run-reconcile";
 import { baselineRunStatuses, baselineWorkstreamState } from "./domain/state-baseline";
 import { EventStore } from "./domain/store";
+import { listenForBridgedMessages } from "./domain/stream-bridge";
 import { TerminalManager } from "./domain/terminals";
 import { StepRunManager } from "./domain/step-runs";
 import { registerVerifyRoutes } from "./verify-routes";
@@ -96,6 +97,11 @@ async function main() {
   stage("open database");
   const db = await openDb();
   const store = new EventStore(db);
+  // The Rust server (apps/server) announces its writes through Postgres; this
+  // API serves /api/stream, so it publishes them. Only over a Postgres URL:
+  // the embedded WebAssembly database has no other writer.
+  const databaseUrl = process.env.DATABASE_URL?.trim();
+  const bridge = databaseUrl ? listenForBridgedMessages(databaseUrl, store) : null;
   const repos = new RepoManager(DATA_DIR);
   const updates = await AppUpdater.create(DATA_DIR);
   const commands = new CommandService(db, store, repos, updates);
@@ -302,6 +308,7 @@ async function main() {
     hub.stop();
     plugins.stop();
     pmReports.stop();
+    bridge?.stop();
     try {
       await Promise.race([app.close(),new Promise((resolve) => setTimeout(resolve, 3000))]);
     } catch (err) {

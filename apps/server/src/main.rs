@@ -37,7 +37,12 @@ async fn run() -> Result<()> {
         }
     };
 
-    let state = AppState { config: config.clone(), db: database.pool.clone(), legacy: legacy.clone() };
+    let state = AppState {
+        config: config.clone(),
+        db: database.pool.clone(),
+        legacy: legacy.clone(),
+        memory_rebuilds: Default::default(),
+    };
     let address = format!("{}:{}", config.host, config.port);
     let listener = match tokio::net::TcpListener::bind(&address).await {
         Ok(listener) => listener,

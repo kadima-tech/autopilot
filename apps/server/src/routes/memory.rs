@@ -1,8 +1,7 @@
 //! Project memory: search, detail, index state, the candidate inbox, a run's
-//! memory context, and sharing. Port of the matching handlers in
-//! `apps/api/src/memory-routes.ts`. Corrections (`PATCH`), index rebuilds and
-//! the agent tool endpoints are still the TypeScript API's; this server
-//! forwards them.
+//! memory context, sharing, corrections and index rebuilds. Port of the
+//! matching handlers in `apps/api/src/memory-routes.ts`. The agent tool
+//! endpoints are still the TypeScript API's; this server forwards them.
 
 use std::collections::HashMap;
 
@@ -12,7 +11,7 @@ use axum::routing::{get, post};
 use axum::Router;
 use serde_json::{json, Map, Value};
 
-use autopilot_contracts::memory::{MemoryQuery, MemoryShareInput};
+use autopilot_contracts::memory::{MemoryCorrection, MemoryQuery, MemoryShareInput};
 
 use crate::domain::memory;
 use crate::http::{ok, ApiError, ApiResult, JsonBody};
@@ -94,6 +93,21 @@ async fn share(
     Ok(ok(&json!({ "ok": true, "memory": detail })))
 }
 
+async fn correct(
+    State(state): State<AppState>,
+    Path((project_id, id)): Path<(String, String)>,
+    JsonBody(body): JsonBody,
+) -> ApiResult {
+    let input: MemoryCorrection = parse(&body)?;
+    let detail = memory::correct(&state.db, &project_id, &id, &input).await.map_err(failure)?;
+    Ok(ok(&json!({ "ok": true, "memory": detail })))
+}
+
+async fn rebuild_index(State(state): State<AppState>, Path(project_id): Path<String>) -> ApiResult {
+    let index = memory::start_rebuild(&state.db, &state.memory_rebuilds, &project_id).await.map_err(failure)?;
+    Ok(ok(&json!({ "ok": true, "index": index })))
+}
+
 async fn workstream_context(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let context = memory::worker_context_for_workstream(&state.db, &id).await.map_err(|err| failure(err.into()))?;
     Ok(ok(&json!({ "ok": true, "context": context })))
@@ -105,7 +119,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/projects/{project_id}/memories/status", get(status))
         .route("/api/projects/{project_id}/memories/worker-contexts", get(worker_contexts))
         .route("/api/projects/{project_id}/memories/candidates", get(candidates))
-        .route("/api/projects/{project_id}/memories/{id}", get(detail))
+        .route("/api/projects/{project_id}/memories/rebuild-index", post(rebuild_index))
+        .route("/api/projects/{project_id}/memories/{id}", get(detail).patch(correct))
         .route("/api/projects/{project_id}/memories/{id}/share", post(share))
         .route("/api/workstreams/{id}/memory-context", get(workstream_context))
 }
