@@ -19,7 +19,7 @@ pub struct Entry {
     pub prose: bool,
 }
 
-pub const ENTRIES: [Entry; 8] = [
+pub const ENTRIES: [Entry; 9] = [
     Entry {
         field: "setup",
         label: "Install dependencies",
