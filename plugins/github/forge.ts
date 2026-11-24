@@ -13,6 +13,7 @@ import {
   type MergeChangeRequestResult,
   type ProviderStatus,
   type RepoProvider,
+  type RepoRef,
   type RepositoryCatalog,
 } from "../../apps/api/src/domain/providers/types";
 import type { Db } from "../../apps/api/src/db";
@@ -377,6 +378,26 @@ class GitHubProvider implements RepoProvider {
       { id: pull.id },
     );
     return this.getChangeRequest(input.repo, input.number);
+  }
+
+  async commentOnChangeRequest(input: { repo: RepoRef; number: number; body: string }): Promise<void> {
+    const slug = parseRepoSlug(input.repo.remoteUrl) ?? input.repo.slug;
+    const identity = await this.identity();
+    if (!identity) throw new Error("GitHub is not authenticated");
+    const res = await fetch(`${API}/repos/${slug}/issues/${input.number}/comments`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${identity.token}`,
+        accept: "application/vnd.github+json",
+        "content-type": "application/json",
+        "user-agent": "autopilot",
+      },
+      body: JSON.stringify({ body: input.body }),
+    });
+    if (!res.ok) {
+      const payload = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new Error(`GitHub refused to comment on pull request #${input.number}: ${payload.message ?? `HTTP ${res.status}`}`);
+    }
   }
 
   async mergeChangeRequest(input: MergeChangeRequestInput): Promise<MergeChangeRequestResult> {

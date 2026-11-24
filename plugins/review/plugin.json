@@ -14,7 +14,7 @@
       "title": "Review",
       "capability": "review",
       "subscribes": ["pr.opened", "pr.updated", "ci.status_changed"],
-      "emits": ["work.state_changed"]
+      "emits": ["work.state_changed", "ticket.ready"]
     }
   ]
 }

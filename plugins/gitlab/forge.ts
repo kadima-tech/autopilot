@@ -182,6 +182,26 @@ class GitLabProvider implements RepoProvider {
     return this.getChangeRequest(input.repo, input.number);
   }
 
+  async commentOnChangeRequest(input: { repo: { remoteUrl: string | null; slug: string }; number: number; body: string }): Promise<void> {
+    const slug = parseRepoSlug(input.repo.remoteUrl) ?? input.repo.slug;
+    const token = await this.token();
+    if (!token) throw new Error("GitLab is not authenticated");
+    const res = await fetch(
+      `${this.baseUrl}/api/v4/projects/${encodeURIComponent(slug)}/merge_requests/${input.number}/notes`,
+      {
+        method: "POST",
+        headers: { "private-token": token, "content-type": "application/json" },
+        body: JSON.stringify({ body: input.body }),
+      },
+    );
+    if (!res.ok) {
+      const payload = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      throw new Error(
+        `GitLab refused to comment on merge request !${input.number}: ${payload.message ?? payload.error ?? `HTTP ${res.status}`}`,
+      );
+    }
+  }
+
   async mergeChangeRequest(input: MergeChangeRequestInput): Promise<MergeChangeRequestResult> {
     const slug = parseRepoSlug(input.repo.remoteUrl) ?? input.repo.slug;
     const token = await this.token();

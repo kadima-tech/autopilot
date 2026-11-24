@@ -58,11 +58,11 @@ test("red CI parks the package for the CI node, including a high-risk one", () =
   assert.equal(high.merge, false);
 });
 
-test("a verified approval merges low and medium risk when CI is not blocking", () => {
+test("a verified approval merges low and medium risk only when CI is green", () => {
   for (const paths of [["README.md"], ["src/app.ts"]]) {
     const result = step({
       kind: "verdict",
-      package: { id: "pr_1", paths },
+      package: { id: "pr_1", paths, ci: "green" },
       verdict: { outcome: "approve", summary: "Looks right.", verified: true },
     });
     assert.equal(result.state, "merged");
@@ -188,7 +188,7 @@ test("a person's approval is recorded and does not merge", () => {
 test("a new push is classified again and does not keep an earlier merge", () => {
   const merged = step({
     kind: "verdict",
-    package: { id: "pr_1", paths: ["README.md"] },
+    package: { id: "pr_1", paths: ["README.md"], ci: "green" },
     verdict: { outcome: "approve", summary: "Fine.", verified: true },
   });
   assert.equal(merged.state, "merged");
@@ -201,7 +201,7 @@ test("a new push is classified again and does not keep an earlier merge", () => 
 test("a signal after a merge does not merge again", () => {
   const merged = step({
     kind: "verdict",
-    package: { id: "pr_1", paths: ["README.md"] },
+    package: { id: "pr_1", paths: ["README.md"], ci: "green" },
     verdict: { outcome: "approve", summary: "Fine.", verified: true },
   });
   const later = step(

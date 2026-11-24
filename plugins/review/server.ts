@@ -1,6 +1,10 @@
 import { projectWorkflow } from "@autopilot/contracts";
+import { parseRepoSlug } from "../../apps/api/src/domain/providers/types";
+import { providerForRemote } from "../../apps/api/src/domain/providers/index";
 import { deliverWorkflowEvent } from "../../apps/api/src/domain/workflow-dispatch";
 import { defineTrustedPlugin } from "../../apps/api/src/plugins/trusted";
+import type { ChangeForge, ChangeRef } from "./act";
+import { scriptedReviewRunner } from "./agent";
 import { REVIEW_AGENT, REVIEW_CAPABILITY, REVIEW_SUBSCRIBES, reviewWorkflowEvent } from "./events";
 
 /**
@@ -25,6 +29,8 @@ export default defineTrustedPlugin({
             storage,
             ...(sourceNodeId ? { sourceNodeId } : {}),
             log: ctx.log,
+            forge: projectForge(db),
+            agent: scriptedReviewRunner(),
             emit: (published) =>
               deliverWorkflowEvent(db, {
                 projectId: ctx.projectId,
@@ -38,6 +44,61 @@ export default defineTrustedPlugin({
     }
   },
 });
+
+function projectForge(db: Parameters<typeof deliverWorkflowEvent>[0]): ChangeForge {
+  return {
+    async read({ projectId, payload }) {
+      const number = numberOf(payload.number ?? payload.pullRequest);
+      const remoteUrl = text(payload.remoteUrl) ?? (await projectRemote(db, projectId));
+      if (!remoteUrl || number == null) throw new Error("The review needs the pull request number and repository.");
+      const provider = await providerForRemote(remoteUrl);
+      const base = text(payload.base) ?? "main";
+      const head = text(payload.head) ?? "";
+      const diff = provider.changeRequestDiff
+        ? await provider.changeRequestDiff(remoteUrl, number)
+        : await provider.compare(remoteUrl, base, head);
+      const change: ChangeRef = {
+        slug: parseRepoSlug(remoteUrl) ?? remoteUrl,
+        remoteUrl,
+        number,
+        sha: text(payload.sha),
+      };
+      return { diff: diff.patch, change };
+    },
+    async comment(change, body) {
+      const provider = await providerForRemote(change.remoteUrl);
+      if (!provider.commentOnChangeRequest) throw new Error(`${provider.label} cannot comment on a change request.`);
+      await provider.commentOnChangeRequest({ repo: { slug: change.slug, remoteUrl: change.remoteUrl }, number: change.number, body });
+    },
+    async merge(change) {
+      const provider = await providerForRemote(change.remoteUrl);
+      const merged = await provider.mergeChangeRequest({
+        repo: { slug: change.slug, remoteUrl: change.remoteUrl },
+        number: change.number,
+        sha: change.sha,
+      });
+      if (!merged.merged) throw new Error(merged.message || `${provider.label} did not merge the change request.`);
+      return { sha: merged.sha, message: merged.message };
+    },
+  };
+}
+
+async function projectRemote(db: Parameters<typeof deliverWorkflowEvent>[0], projectId: string): Promise<string | null> {
+  const row = await db.one<{ remote_url: string | null }>(
+    `select remote_url from repos where project_id = $1 order by sort_order, id limit 1`,
+    [projectId],
+  );
+  return row?.remote_url ?? null;
+}
+
+function text(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function numberOf(value: unknown): number | null {
+  const number = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  return Number.isInteger(number) && number > 0 ? number : null;
+}
 
 async function reviewNodeId(db: Parameters<typeof deliverWorkflowEvent>[0], projectId: string): Promise<string | undefined> {
   const row = await db.one<{ configuration: unknown }>(`select configuration from projects where id = $1`, [projectId]);

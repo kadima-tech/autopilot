@@ -1,13 +1,12 @@
 import type { PluginStorage } from "@autopilot/plugin-api";
 import { ReviewDecisionRecordSchema, ReviewVerdictSchema, type ReviewDecisionRecord, type ReviewPackageCi, type ReviewSignal } from "./model";
+import { settleReview, type ChangeForge } from "./act";
+import type { ReviewTurnRunner } from "./agent";
+import { REVIEW_AGENT, REVIEW_CAPABILITY, REVIEW_EMITS, REVIEW_SUBSCRIBES } from "./ids";
 import { parseReviewPolicy, type ReviewPolicy } from "./policy";
 import { routeReview } from "./route";
 
-/** The container a project opts into. Installing the plugin does not add it. */
-export const REVIEW_AGENT = "autopilot.review/agent";
-export const REVIEW_CAPABILITY = "review";
-export const REVIEW_SUBSCRIBES = ["pr.opened", "pr.updated", "ci.status_changed"] as const;
-export const REVIEW_EMITS = ["work.state_changed"] as const;
+export { REVIEW_AGENT, REVIEW_CAPABILITY, REVIEW_EMITS, REVIEW_SUBSCRIBES };
 
 const POLICY = "policies";
 const LOG = "log";
@@ -52,27 +51,43 @@ export async function reviewWorkflowEvent(input: {
   now?: string;
   log?: (message: string) => void;
   emit: (event: ReviewEmission) => Promise<unknown>;
+  /** When set, an agent_review runs a turn and a merge decision is performed. */
+  forge?: ChangeForge;
+  agent?: ReviewTurnRunner;
 }): Promise<ReviewDecisionRecord | { ok: false; error: string }> {
   const signal = signalFromWorkflowEvent(input.event, input.payload);
   if ("error" in signal) return { ok: false, error: signal.error };
   const policy = await readPolicy(input.storage, input.projectId);
   const key = `${input.projectId}:${signal.package.id}`;
   const log = await readLog(input.storage, key);
-  const record = routeReview({
+  const now = input.now ?? new Date().toISOString();
+  let record = routeReview({
     projectId: input.projectId,
     policy,
     signal,
     prior: log.at(-1) ?? null,
-    now: input.now ?? new Date().toISOString(),
+    now,
     id: `${signal.package.id}:${log.length + 1}`,
   });
+  const extra: ReviewEmission[] = [];
+  if (input.forge && input.agent && (record.state === "agent_review" || record.merge)) {
+    const settled = await settleReview({
+      record,
+      projectId: input.projectId,
+      payload: input.payload,
+      policy,
+      now,
+      forge: input.forge,
+      agent: input.agent,
+    });
+    record = settled.record;
+    extra.push(...settled.extra);
+  }
   const stored = ReviewDecisionRecordSchema.parse({ ...record, event: input.event });
   await input.storage.put(LOG, key, [...log, stored].slice(-LOG_LIMIT));
-  await input.emit({
-    type: "work.state_changed",
-    ...(input.sourceNodeId ? { sourceNodeId: input.sourceNodeId } : {}),
-    payload: { ...stored },
-  });
+  const source = input.sourceNodeId ? { sourceNodeId: input.sourceNodeId } : {};
+  await input.emit({ type: "work.state_changed", ...source, payload: { ...stored } });
+  for (const published of extra) await input.emit({ ...published, ...source });
   input.log?.(`${stored.packageId} ${stored.risk} -> ${stored.state}${stored.merge ? " (merged)" : ""}`);
   return stored;
 }

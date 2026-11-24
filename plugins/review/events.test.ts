@@ -97,7 +97,7 @@ test("a verified approval of a low-risk change merges, and a later push is class
   const storage = memory();
   const first = await run(
     "pr.updated",
-    { id: "pr_1", paths: ["README.md"], verdict: { outcome: "approve", summary: "Ran the app.", verified: true } },
+    { id: "pr_1", paths: ["README.md"], ci: "green", verdict: { outcome: "approve", summary: "Ran the app.", verified: true } },
     storage,
   );
   assert.equal("state" in first.result && first.result.state, "merged");

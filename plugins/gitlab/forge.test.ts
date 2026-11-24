@@ -128,6 +128,22 @@ test("a GitLab comparison that timed out or left a diff out is marked partial", 
   await assert.rejects(gitlab.compare("https://gitlab.com/acme/app.git", "main", "ws/missing"), /GitLab could not compare main with ws\/missing: 404 Not Found/);
 });
 
+test("GitLab comments on a merge request without closing it", async (t) => {
+  const sent: SentRequest[] = [];
+  fakeGitLab(t, { body: { id: 1 } }, sent);
+
+  await gitlab.commentOnChangeRequest({
+    repo: { slug: "acme/app", remoteUrl: "git@gitlab.com:acme/app.git" },
+    number: 7,
+    body: "Please remove the FIXME.",
+  });
+
+  assert.deepEqual(
+    sent.map(({ url, method, body }) => [method, url, body]),
+    [["POST", "https://gitlab.com/api/v4/projects/acme%2Fapp/merge_requests/7/notes", { body: "Please remove the FIXME." }]],
+  );
+});
+
 test("GitLab closes a superseded merge request with a note saying why", async (t) => {
   const sent: SentRequest[] = [];
   fakeGitLab(t, { body: { iid: 7, web_url: "https://gitlab.com/acme/app/-/merge_requests/7", state: "closed" } }, sent);

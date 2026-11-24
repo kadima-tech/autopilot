@@ -27,8 +27,8 @@ export interface RouteInput {
  * before anything merges. Green, or no CI report at all, lets the risk rules
  * run. High risk and a switched-off project go to `human_review` and never
  * merge. Low and medium risk go to the review agent. The agent merges only
- * when its verdict is an approval, it recorded that the app was run, the
- * project allows auto-merge, and CI is not red or still running. A person's
+ * when its verdict is an approval, it recorded that the app was run, CI is
+ * green, and the project allows auto-merge. A person's
  * decision is recorded and does not merge: merging is the agent's action.
  * A new `package_ready` starts again, so an earlier approval does not cover
  * a new push.
@@ -168,11 +168,11 @@ function approve(input: { policy: ReviewPolicy; ci: "red" | "green" | "pending" 
       verified: false,
     };
   }
-  if (input.ci === "pending") {
+  if (input.ci !== "green") {
     return {
       state: "approved",
       action: "approve",
-      summary: `${input.lead} Approved. It is not merged while CI is still running.`,
+      summary: `${input.lead} Approved. It is not merged until CI is green.`,
       merge: false,
       verdict,
       verified: true,

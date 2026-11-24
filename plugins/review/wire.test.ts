@@ -73,9 +73,11 @@ test("a saved project receives pr.opened on the review node, and an unset projec
   });
   assert.equal(opened.deliveries.length, 1);
   assert.equal(opened.deliveries[0]?.agent, REVIEW_AGENT);
-  const decision = opened.results[0] as { state?: string; merge?: boolean };
-  assert.equal(decision.state, "agent_review");
+  const decision = opened.results[0] as { state?: string; merge?: boolean; summary?: string };
+  // No pull request number is on the event, so the forge read fails closed to a person.
+  assert.equal(decision.state, "human_review");
   assert.equal(decision.merge, false);
+  assert.match(decision.summary ?? "", /person/);
 
   const ignored = await deliverWorkflowEvent(db, {
     projectId: "proj_review",
