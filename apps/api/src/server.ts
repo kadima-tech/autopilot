@@ -12,6 +12,7 @@ import { AppUpdater } from "./domain/app-update";
 import { ChangeRequestSync } from "./domain/change-sync";
 import { CiWatch, ciObserver } from "./domain/ci-observation";
 import { RepositoryCi } from "./domain/repository-ci";
+import { MACHINE_HEADER, recordUserMachine } from "./domain/user-computer";
 import { CommandService } from "./domain/commands";
 import { syncConductorWorkspaces } from "./domain/conductor";
 import { syncAllIntegrations } from "./domain/integration-sync";
@@ -211,6 +212,11 @@ async function main() {
   // A client always holds an /api/stream connection open; without forcing
   // it closed, close() never resolves and the database is killed mid-write.
   const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024, forceCloseConnections: true });
+  // The user's own actions say which computer they are on; agents and workers never do.
+  app.addHook("onRequest", async (req) => {
+    if (req.method !== "POST" || !req.url.startsWith("/api/") || /^\/api\/(agent|worker|git)\//.test(req.url)) return;
+    await recordUserMachine(db, req.headers[MACHINE_HEADER]).catch(() => undefined);
+  });
   // With auth on, every legitimate browser client is same-origin; reflecting any origin would only widen exposure.
   await app.register(cors, { origin: auth.apiToken ? false : true, exposedHeaders: ["x-idempotency-key"] });
   registerAuth(app, auth);

@@ -8,6 +8,7 @@ import { CONTROL_PLANE_TARGET_NAME, createVaultKey, encryptHarnessCredential } f
 import { READ_ONLY_POSTGRES, readCommand, shellPath, targetCwd, watchLogCommand, type InvestigateHub } from "./investigate";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
+import { recordUserMachine, resetUserMachineCache } from "./user-computer";
 import { openMemoryDb } from "../db/testing";
 
 const LOG = "~/Library/Logs/MyApp";
@@ -397,4 +398,37 @@ test("the first use of one of the user's logins on a computer asks; reads throug
   // Revoking the login asks again on the next command.
   assert.deepEqual(await f.commands.investigations.revokeTarget(login.id, "local-user"), { ok: true });
   assert.equal((await later("run", { target: "MyApp (dev build)", command: read })).decision, "pending");
+});
+
+test("my computer is the one the user's app acts from, not the one the agent runs on", async (t) => {
+  const f = await fixture(t);
+  resetUserMachineCache();
+  t.after(() => resetUserMachineCache());
+  await f.db.rows(`update runtimes set machine_id = case id when 'rt_mac' then 'mach_studio' else 'mach_book' end`);
+  await recordUserMachine(f.db, "mach_book");
+  const tool = await f.startRun();
+
+  const targets = await tool("targets");
+  assert.deepEqual(targets.userComputer, { runtimeId: "rt_book", name: "MacBook Pro" });
+  const book = targets.computers.find((computer: any) => computer.runtimeId === "rt_book");
+  const studio = targets.computers.find((computer: any) => computer.runtimeId === "rt_mac");
+  assert.equal(book.user, true);
+  assert.equal(studio.user, false);
+  assert.equal(studio.current, true, "the run itself is on the Mac Studio");
+
+  // A login request that names no computer goes to the user's computer.
+  const login = await tool("request", { kind: "login", login: "gcloud", scope: "Read the Cloud Run job logs" });
+  const approval = await f.db.one<any>(`select scope from approvals where id = $1`, [login.approvalId]);
+  assert.equal(approval.scope.computer, "MacBook Pro");
+
+  // So does an app target.
+  const app = await tool("request", { name: "MyApp (dev build)", scope: "Read its logs", logs: [`${LOG}/app.log`] });
+  assert.equal((await f.db.one<any>(`select scope from approvals where id = $1`, [app.approvalId])).scope.computer, "MacBook Pro");
+
+  // The user's computer runs no worker: the agent is told, never sent elsewhere.
+  resetUserMachineCache();
+  await recordUserMachine(f.db, "mach_elsewhere");
+  const refused = await f.commands.investigateTool({ token: "token-1", op: "request", body: { kind: "login", login: "aws", scope: "Read S3" } });
+  assert.equal(refused.ok, false);
+  assert.match(refused.error ?? "", /user's computer runs no Autopilot worker/);
 });
