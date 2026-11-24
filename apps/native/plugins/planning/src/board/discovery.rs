@@ -215,12 +215,15 @@ impl PlanningScreen {
                     panel(base.amber)
                         .child(heading(&discovery.label, base.amber))
                         .child(dim(format!(
-                            "The run stopped. It needs {}. Assessment and implementation are paused.",
+                            "The run waits for your answer. It needs {}. Answer its request in the run; implementation is paused until then.",
                             discovery
                                 .missing_access
                                 .clone()
                                 .unwrap_or_else(|| "access it has not named".to_owned())
-                        ))),
+                        )))
+                        .when(!discovery.asked.is_empty(), |panel| {
+                            panel.child(dim(format!("Asked for: {}", discovery.asked.join("; "))))
+                        }),
                 )
                 .child(self.render_evidence(discovery, cx)),
             "split_proposed" => {

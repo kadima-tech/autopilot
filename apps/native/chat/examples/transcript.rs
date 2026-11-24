@@ -20,6 +20,8 @@
 //! command approval and `investigate-target` a proposed target;
 //! `investigate-login` asks for the first use of one of the user's logins
 //! and `investigate-write` for one write to a live system through it.
+//! `discovery-access` pins the access a blocked discovery asks for while its
+//! run waits, and `discovery-answer` shows the composer answering it.
 
 use autopilot_chat::ChatView;
 use autopilot_chat::{
@@ -452,6 +454,34 @@ fn investigation_approval(variant: &str) -> ChatEntry {
     }
 }
 
+/// The access request a blocked discovery opens while its run waits: give the
+/// access and continue, answer in the composer, or decline.
+fn discovery_access() -> ChatEntry {
+    ChatEntry {
+        key: "apv_access".into(),
+        turn_id: Some(TURN.into()),
+        created_at: ago(5),
+        role: ChatRole::System,
+        kind: ChatEntryKind::Widget,
+        widget: Some(ChatWidgetData {
+            kind: WidgetKind::Approval,
+            data: json!({
+                "approvalId": "apv_access",
+                "action": "discovery_access",
+                "title": "The agent needs access to continue",
+                "detail": "The agent needs: Approved investigation access to the affected canvas conversation and harness trace on Sjaak's MacBook Pro\nThe run waits for you: give the access and continue, or answer with what it should know or do instead.\nIt could not inspect: Affected session full request; Live reproduction on the reported MacBook",
+                "scope": {
+                    "projectTaskId": "ptask_1",
+                    "approveLabel": "I've given the access, continue",
+                    "answerLabel": "Answer",
+                    "declineLabel": "Decline"
+                }
+            }),
+        }),
+        ..Default::default()
+    }
+}
+
 /// A one-line approval, pinned beside a taller card.
 fn short_approval() -> ChatEntry {
     ChatEntry {
@@ -478,6 +508,7 @@ fn model(state: &str) -> ChatViewModel {
     }
     let (status, newest) = match state {
         "queued" => ("queued", 12),
+        "discovery-access" | "discovery-answer" => ("running", 12),
         "waiting" | "access" | "github" | "investigate" | "investigate-crowded" | "investigate-target" | "investigate-login" | "investigate-write" => ("pending_approval", 12),
         "completed" => ("completed", 0),
         "failed" => ("failed", 0),
@@ -546,6 +577,8 @@ fn model(state: &str) -> ChatViewModel {
         (vec![write_approval()], ["apv_write".to_owned()].into_iter().collect())
     } else if state == "github" {
         (vec![github_approval()], ["apv_github".to_owned()].into_iter().collect())
+    } else if state.starts_with("discovery") {
+        (vec![discovery_access()], ["apv_access".to_owned()].into_iter().collect())
     } else if state.starts_with("investigate") {
         let entry = investigation_approval(state);
         let id = entry.key.clone();
@@ -683,6 +716,10 @@ fn main() {
                 }
                 if top {
                     chat.update(cx, |chat, cx| chat.scroll_to_top(cx));
+                }
+                if state == "discovery-answer" {
+                    let question = autopilot_shared::chat::approval_answer_question("apv_access");
+                    chat.update(cx, |chat, cx| chat.answer(question, window, cx));
                 }
                 if pm {
                     let policy = PolicyControl {

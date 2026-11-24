@@ -6,12 +6,14 @@
 //! through `ChatSource::decide(approvalId, "approve" | "always" | "auto" | "deny")`;
 //! "always" is offered only on a tool approval that carries a rule, "auto"
 //! (approve every tool call in the project from now on) on any tool approval.
+//! An approval that asks the user something (`scope.answerLabel`, an agent's
+//! access request) also takes an answer written in the composer.
 
 use super::{detail, tone_line, AttentionCard};
 use crate::registry::{ChatWidget, WidgetCx};
 use crate::write::decide_key;
 use autopilot_shared::actions::Command;
-use autopilot_shared::chat::{ChatEntry, ChatWidgetData};
+use autopilot_shared::chat::{approval_answer, approval_answer_question, ChatEntry, ChatWidgetData};
 use autopilot_shared::investigate::{
     behavior_pill, decline_question, dont_ask_again_label, reach_at, reach_key, reach_options, InvestigationApproval,
     InvestigationDecision,
@@ -35,6 +37,9 @@ pub const INVESTIGATION_ACTIONS: &str = "investigation-actions";
 /// approval cards (a workstream's, a design review's) decides them with it;
 /// `None` for a decision that is not an approval's.
 pub fn approval_command(approval_id: &str, decision: &str) -> Option<Command> {
+    if let Some(answer) = approval_answer(decision) {
+        return Some(Command::answer_approval(approval_id, answer));
+    }
     if let Some(investigation) = InvestigationDecision::decode(decision) {
         return Some(Command::resolve_investigation(
             approval_id,
@@ -211,6 +216,18 @@ impl ChatWidget for Approval {
             .detail(detail_text)
             .urgent(data.text("severity") == "urgent")
             .action(Self::button(ctx, &approval, APPROVE, labels.approve).primary());
+        let card = match data.approval_answer_label() {
+            Some(label) => {
+                let answer = ctx.actions.answer.clone();
+                let question = approval_answer_question(&approval);
+                card.action(
+                    Button::new(SharedString::from(format!("{approval}:answer")), label)
+                        .disabled(ctx.write.busy())
+                        .on_click(move |_: &ClickEvent, window, cx| answer(&question, window, cx)),
+                )
+            }
+            None => card,
+        };
         let card = match data.always_allow_label() {
             Some(rule) => card.action(Self::button(
                 ctx,

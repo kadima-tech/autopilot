@@ -659,6 +659,16 @@ impl<S: ChatSource> ChatView<S> {
             self.sent(cx);
             return;
         }
+        // An approval that asks the user something: the composer's text is the
+        // answer the agent reads.
+        if let Some(approval) = self.answering.as_deref().and_then(autopilot_shared::chat::answered_approval).map(str::to_owned) {
+            if text.is_empty() {
+                return;
+            }
+            self.decide(&approval, &autopilot_shared::chat::approval_answer_decision(&text), cx);
+            self.sent(cx);
+            return;
+        }
         let has_content = self.has_content(cx);
         let images = if self.takes_images(cx) {
             self.images.items().to_vec()
@@ -997,6 +1007,9 @@ impl<S: ChatSource> ChatView<S> {
         if let Some(question) = &self.answering {
             if autopilot_shared::investigate::declined_approval(question).is_some() {
                 return autopilot_shared::investigate::DECLINE_PLACEHOLDER.to_owned();
+            }
+            if autopilot_shared::chat::answered_approval(question).is_some() {
+                return autopilot_shared::chat::APPROVAL_ANSWER_PLACEHOLDER.to_owned();
             }
             return format!("Answer: {question}");
         }

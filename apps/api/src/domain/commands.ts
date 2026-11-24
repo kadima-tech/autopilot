@@ -52,7 +52,7 @@ import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/c
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { activeRunRefusal, countActiveRuns, type AppUpdater } from "./app-update";
-import { isAccessApprovalAction, isInvestigateApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
+import { DISCOVERY_ACCESS_ACTION, isAccessApprovalAction, isInvestigateApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
 import {
   authorizeWrite,
   completeWrite,
@@ -162,7 +162,19 @@ import {
   startDesignTicket,
 } from "./design-review";
 import { clearDesignTicket, designWorkStarted, ensureDesignTicket, reenableDesignGate, skipDesignGate } from "./design-tickets";
-import { decideDiscovery, discoveryFromRow, discoveryStartBlock, proveReproduction, recordDiscovery } from "./discovery";
+import {
+  decideDiscovery,
+  discoveryAccessAnswer,
+  discoveryAccessRequest,
+  discoveryAccessWaiting,
+  discoveryFromRow,
+  accessRequestLine,
+  discoveryStartBlock,
+  noteAccessRequest,
+  proveReproduction,
+  recordDiscovery,
+  reopenDiscovery,
+} from "./discovery";
 import {
   INVESTIGATION_START_NOTE,
   investigationDue,
@@ -577,6 +589,20 @@ export class CommandService {
     this.chat = engine;
   }
 
+  /** The user's message to a workstream, through the chat engine when it runs. */
+  private async messageToWorkstream(
+    workstreamId: string,
+    text: string,
+    actorId: string,
+    attachments: unknown[] = [],
+    interrupt = false,
+  ): Promise<CommandResult> {
+    if (this.chat) {
+      return await this.viaChat((engine) => engine.send({ surface: "workstream", id: workstreamId }, { text, attachments, interrupt, actorId }));
+    }
+    return await this.messageWorkstream(workstreamId, text, attachments, actorId, interrupt);
+  }
+
   private async viaChat(fn: (engine: ChatEngine) => Promise<Record<string, unknown>>): Promise<CommandResult> {
     if (!this.chat) return { ok: false, error: "The chat engine is not running" };
     try {
@@ -614,15 +640,11 @@ export class CommandService {
         case "workstream.forkTranscript":
           return await this.forkTranscript(input.payload, actorId);
         case "workstream.message":
-          if (this.chat) {
-            const { workstreamId, text, attachments, interrupt } = input.payload;
-            return await this.viaChat((engine) => engine.send({ surface: "workstream", id: workstreamId }, { text, attachments, interrupt, actorId }));
-          }
-          return await this.messageWorkstream(
+          return await this.messageToWorkstream(
             input.payload.workstreamId,
             input.payload.text,
-            input.payload.attachments,
             actorId,
+            input.payload.attachments,
             input.payload.interrupt === true,
           );
         case "chat.send": {
@@ -1488,6 +1510,7 @@ export class CommandService {
         break;
       case "request":
         result = await inv.request(who, body);
+        if (ws.project_task_id) await noteAccessRequest(this.db, String(ws.project_task_id), who.workstreamId, accessRequestLine(body, result));
         break;
       case "status":
         result = await inv.status(who, String(body.approvalId ?? ""));
@@ -1585,34 +1608,142 @@ export class CommandService {
   /**
    * The engineering agent's discovery record (`autopilot discovery record`).
    *
-   * It lands on the ticket and in the run's conversation. A split or a block
-   * leaves the ticket waiting on the user; the agent is told to stop, and the
-   * pull-request tool refuses while the decision is open.
+   * It lands on the ticket and in the run's conversation. A split leaves the
+   * ticket waiting on the user and the agent is told to stop; the
+   * pull-request tool refuses while the decision is open. A block asks the
+   * user for the access it names: it opens an access request on the run and
+   * answers "pending", and the agent's command waits on
+   * `discoveryAccessStatus` with the run still open.
    */
   async recordDiscoveryTool(input: { token?: string; input?: unknown }): Promise<CommandResult> {
     const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot record discovery");
     if (!access.ok) return access;
-    const { lease, ws } = access;
+    const { lease, run, ws } = access;
     const denied = await this.verifyRunToolAccess(lease, "discovery.record", String(ws.project_id));
     if (denied) return denied;
-    const recorded = await recordDiscovery(this.db, ws.project_task_id ?? null, String(ws.id), input.input);
+    // A run that can request access must have asked before it records a block.
+    const canAsk = !(await this.verifyRunToolAccess(lease, "investigate", String(ws.project_id)));
+    const recorded = await recordDiscovery(this.db, ws.project_task_id ?? null, String(ws.id), input.input, { canAsk });
     if (!recorded.ok) return { ok: false, error: recorded.error };
-    await this.store.append(
-      String(ws.id),
-      [
-        {
-          type: "discovery.recorded",
-          payload: {
-            projectTaskId: String(ws.project_task_id),
-            status: recorded.discovery.status,
-            message: recorded.message,
-          },
+    const projectTaskId = String(ws.project_task_id);
+    const events: EventInput[] = [];
+    let approvalId: string | null = null;
+    if (recorded.discovery.status === "blocked") {
+      approvalId = newId("apv");
+      const request = discoveryAccessRequest(projectTaskId, recorded.discovery);
+      await this.db.rows(
+        `insert into approvals (id, workstream_id, task_id, run_id, action, scope, status)
+         values ($1,$2,$3,$4,$5,$6::jsonb,'pending')`,
+        [approvalId, String(ws.id), run.task_id ?? null, String(run.id), DISCOVERY_ACCESS_ACTION, JSON.stringify(request.scope)],
+      );
+      events.push({
+        type: "approval.requested",
+        payload: {
+          approvalId,
+          runId: String(run.id),
+          action: DISCOVERY_ACCESS_ACTION,
+          title: request.title,
+          detail: request.detail,
+          severity: "normal",
+          scope: request.scope,
         },
-      ],
-      "worker",
-    );
+      });
+    }
+    events.unshift({
+      type: "discovery.recorded",
+      payload: {
+        projectTaskId,
+        status: recorded.discovery.status,
+        message: recorded.message,
+        ...(approvalId ? { approvalId } : {}),
+      },
+    });
+    await this.store.append(String(ws.id), events, "worker");
     this.boardChanged();
+    if (approvalId) {
+      return {
+        ok: true,
+        result: {
+          status: recorded.discovery.status,
+          decision: "pending",
+          approvalId,
+          message: `${recorded.next} ${discoveryAccessWaiting(approvalId)}`,
+        },
+      };
+    }
     return { ok: true, result: { status: recorded.discovery.status, message: recorded.next } };
+  }
+
+  /**
+   * `autopilot discovery wait`: the user's answer to the run's access
+   * request, for the agent's command that holds the run open on it.
+   * `decision` speaks the tool-approval words (pending, allow, deny) and
+   * `message` is what the agent reads.
+   */
+  async discoveryAccessStatus(input: { token?: string; approvalId?: unknown }): Promise<CommandResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished");
+    if (!access.ok) return access;
+    const approval = await this.db.one<Row>(
+      `select status, note from approvals where id = $1 and run_id = $2 and action = $3`,
+      [String(input.approvalId ?? ""), String(access.run.id), DISCOVERY_ACCESS_ACTION],
+    );
+    if (!approval) return { ok: false, error: "Unknown access request" };
+    const approvalId = String(input.approvalId);
+    if (approval.status === "pending") {
+      return { ok: true, result: { decision: "pending" satisfies ToolApprovalDecision, approvalId, message: discoveryAccessWaiting(approvalId) } };
+    }
+    const decided = approval.status === "approved" ? "approved" : "denied";
+    return {
+      ok: true,
+      result: {
+        decision: (decided === "approved" ? "allow" : "deny") satisfies ToolApprovalDecision,
+        approvalId,
+        note: approval.note ?? undefined,
+        message: discoveryAccessAnswer(decided, approval.note),
+      },
+    };
+  }
+
+  /**
+   * The user answered an access request. While its run waits, the answer
+   * goes to the agent: discovery opens again on that run (unless declined).
+   * When the run has ended without it, an answer that gives the access is
+   * sent to the workstream as the user's message, which continues the work.
+   */
+  private async answerDiscoveryAccess(
+    approval: Row,
+    decision: "approved" | "denied",
+    note: string | undefined,
+    actorId: string,
+  ): Promise<CommandResult> {
+    const approvalId = String(approval.id);
+    const workstreamId = String(approval.workstream_id);
+    const answer = note?.trim() || undefined;
+    await this.db.rows(
+      `update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1`,
+      [approvalId, decision, answer ?? null, actorId],
+    );
+    const events: EventInput[] = [{ type: "approval.resolved", payload: { approvalId, decision, ...(answer ? { note: answer } : {}) } }];
+    const run = approval.run_id ? await this.db.one<Row>(`select status from runs where id = $1`, [approval.run_id]) : null;
+    const live = runIsLive(run?.status);
+    const scope = (typeof approval.scope === "string" ? JSON.parse(approval.scope) : approval.scope) ?? {};
+    const projectTaskId = typeof scope.projectTaskId === "string" ? scope.projectTaskId : null;
+    if (live && decision === "approved" && projectTaskId) {
+      const reopened = await reopenDiscovery(this.db, projectTaskId, workstreamId);
+      if (reopened) {
+        events.push({
+          type: "discovery.recorded",
+          payload: { projectTaskId, status: reopened.status, message: "Discovery · You answered the access request. The agent continues." },
+        });
+      }
+    }
+    await this.store.append(workstreamId, events, actorId);
+    this.boardChanged();
+    if (!live && decision === "approved") {
+      const sent = await this.messageToWorkstream(workstreamId, answer ?? "I've given the access you asked for. Continue.", actorId);
+      if (!sent.ok) return sent;
+    }
+    return { ok: true };
   }
 
   /**
@@ -3644,6 +3775,11 @@ export class CommandService {
 
     // A target with its reach, or a command with "don't ask again" at a
     // reach: the investigation module records it. Auto-approve never applies.
+    if (approval.action === DISCOVERY_ACCESS_ACTION) {
+      if (autoApprove || remember) return { ok: false, error: "An access request is answered by the user each time" };
+      return this.answerDiscoveryAccess(approval, decision, note, actorId);
+    }
+
     if (isInvestigateApprovalAction(approval.action)) {
       if (autoApprove) return { ok: false, error: "Investigation approvals always ask; auto-approve does not apply" };
       const decided = await this.investigations.resolveApproval(approval, decision, actorId, { reach, remember });

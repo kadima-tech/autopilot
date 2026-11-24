@@ -377,6 +377,10 @@ pub struct ProjectTaskDiscovery {
     pub summary: String,
     pub recommendation: Option<String>,
     pub missing_access: Option<String>,
+    /// The access the agent asked for while discovering, each with how it ended.
+    pub asked: Vec<String>,
+    /// Why no access request can give what is missing, when it asked for nothing.
+    pub unrequestable: Option<String>,
     pub packages: Vec<DiscoveryPackage>,
     pub decision: Option<ProjectTaskDiscoveryDecision>,
     pub workstream_id: Option<String>,

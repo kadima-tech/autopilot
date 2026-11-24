@@ -11,7 +11,7 @@ import { project } from "./projector";
 import { setForges, type RepoProvider } from "./providers";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
-import { openMemoryDb } from "../db/testing";
+import { openMemoryDb, seedAccounts } from "../db/testing";
 
 type Row = Record<string, any>;
 
@@ -43,7 +43,25 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, kind = "feat
   const stored = async () => discoveryFromRow((await db.one<Row>(`select * from project_tasks where id = 'ptask_1'`))!);
   const projection = async () => project(await store.forWorkstream("ws_1"));
   const begin = () => prepareDiscoveryRun(db, "ptask_1", "ws_1");
-  return { db, store, commands, record, decide, stored, projection, begin };
+  /** The agent asks for access (`autopilot investigate request`); `decline` has the user say no to it. */
+  const ask = async (decline = true) => {
+    const asked = await commands.investigateTool({
+      token: "run-token",
+      op: "request",
+      body: { kind: "control-plane", scope: "Read the failed runs of this ticket" },
+    });
+    assert.equal(asked.ok, true, asked.error);
+    const approvalId = String((asked.result as Record<string, unknown> | undefined)?.approvalId ?? "");
+    if (decline && approvalId) {
+      const declined = await commands.execute(
+        parseCommand({ type: "approval.resolve", payload: { approvalId, decision: "denied" } } as any),
+        "Sjaak Meulen",
+      );
+      assert.equal(declined.ok, true, declined.error);
+    }
+    return asked;
+  };
+  return { db, store, commands, record, decide, stored, projection, begin, ask };
 }
 
 const inspected = ["Webhook dispatcher", "Retry tests", "Queue configuration"];
@@ -127,7 +145,7 @@ test("proceed or split on a picture the agent could not verify is refused", asyn
   assert.equal((await f.stored())?.recommendation, null);
 });
 
-test("missing access stops the run in a needs-you state and records no recommendation", async (t) => {
+test("missing access asks the user in a needs-you state and records no recommendation", async (t) => {
   const f = await fixture(t);
   await f.begin();
 
@@ -135,6 +153,7 @@ test("missing access stops the run in a needs-you state and records no recommend
   assert.equal(noAccess.ok, false);
   assert.match(noAccess.error ?? "", /missing access/);
 
+  await f.ask();
   const blocked = await f.record({
     recommendation: "blocked",
     inspected: ["Webhook dispatcher"],
@@ -151,7 +170,7 @@ test("missing access stops the run in a needs-you state and records no recommend
   assert.match(discovery?.missingAccess ?? "", /staging queue/i);
   const attention = (await f.projection()).attentions;
   assert.equal(attention.length, 1);
-  assert.match(attention[0]!.title, /Missing access/);
+  assert.match(attention[0]!.title, /needs access/);
   assert.equal((await f.projection()).status, "needs_action");
 
   // A human cannot decide a block: the access is the answer.
@@ -314,9 +333,136 @@ test("a bug ticket is told to reproduce first, and cannot recommend anything wit
   assert.equal((await f.stored())?.status, "discovering", "nothing was recorded by a refusal");
 });
 
+test("an agent that asks for access holds the run until the user answers, then continues with the answer", async (t) => {
+  const f = await fixture(t);
+  await f.begin();
+  await f.ask();
+
+  const asked = await f.record({
+    recommendation: "blocked",
+    inspected: ["Webhook dispatcher"],
+    couldNotInspect: ["Staging queue configuration"],
+    missingAccess: "Read access to the staging queue configuration",
+  });
+  assert.equal(asked.ok, true, asked.error);
+  const result = asked.result as Record<string, any>;
+  // The agent is told to wait, not to stop.
+  assert.equal(result.decision, "pending");
+  assert.match(String(result.approvalId), /^apv_/);
+  assert.doesNotMatch(String(result.message), /Stop now/);
+
+  // The user sees one thing to act on: the access request itself, which they can grant or answer.
+  const attention = (await f.projection()).attentions;
+  assert.equal(attention.length, 1);
+  assert.equal(attention[0]!.approvalId, result.approvalId);
+  assert.equal(attention[0]!.action, "approve");
+  assert.match(attention[0]!.detail, /staging queue configuration/);
+
+  // While nobody has answered, the agent keeps waiting.
+  const waiting = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: result.approvalId });
+  assert.equal((waiting.result as any).decision, "pending");
+
+  // The user answers on the card; the run is still open, so the answer goes to the agent.
+  const answered = await f.commands.execute(
+    parseCommand({
+      type: "approval.resolve",
+      payload: { approvalId: result.approvalId, decision: "approved", note: "The MacBook is online again; target MyApp is approved." },
+    } as any),
+    "Sjaak Meulen",
+  );
+  assert.equal(answered.ok, true, answered.error);
+  const status = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: result.approvalId });
+  assert.equal((status.result as any).decision, "allow");
+  assert.match(String((status.result as any).message), /The MacBook is online again/);
+  assert.match(String((status.result as any).message), /record discovery again/);
+
+  // Discovery is open again on the same run, so the agent can inspect and record its result.
+  assert.equal((await f.stored())?.status, "discovering");
+  assert.equal((await f.projection()).attentions.length, 0);
+  const proceed = await f.record({ recommendation: "proceed", inspected: [...inspected, "Staging queue configuration"] });
+  assert.equal(proceed.ok, true, proceed.error);
+});
+
+test("an access request declined by the user stops the run, and one answered after the run ended starts it again", async (t) => {
+  const f = await fixture(t);
+  await f.begin();
+  const blocked = { recommendation: "blocked", couldNotInspect: ["Staging queue"], missingAccess: "Read access to the staging queue" };
+
+  await f.ask();
+  const first = (await f.record(blocked)).result as Record<string, any>;
+  await f.commands.execute(
+    parseCommand({ type: "approval.resolve", payload: { approvalId: first.approvalId, decision: "denied", note: "Not this week" } } as any),
+    "Sjaak Meulen",
+  );
+  const declined = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: first.approvalId });
+  assert.equal((declined.result as any).decision, "deny");
+  assert.match(String((declined.result as any).message), /Not this week/);
+  assert.match(String((declined.result as any).message), /Stop now/);
+  assert.equal((await f.stored())?.status, "blocked");
+
+  // A later run asks again, then ends before the user answers: the answer still reaches the work.
+  await seedAccounts(f.db);
+  await f.begin();
+  await f.ask();
+  const second = (await f.record(blocked)).result as Record<string, any>;
+  await f.db.rows(`update runs set status = 'completed', finished_at = now() where id = 'run_1'`);
+  await f.store.append("ws_1", [{ type: "run.completed", payload: { runId: "run_1", summary: "Waiting on access", images: [] } }], "worker");
+  assert.equal((await f.projection()).attentions.some((item) => item.approvalId === second.approvalId), true, "still answerable");
+  const late = await f.commands.execute(
+    parseCommand({ type: "approval.resolve", payload: { approvalId: second.approvalId, decision: "approved", note: "Access granted" } } as any),
+    "Sjaak Meulen",
+  );
+  assert.equal(late.ok, true, late.error);
+  const message = (await f.store.forWorkstream("ws_1")).filter((event) => event.type === "user.message").at(-1);
+  assert.match(String((message?.payload as any)?.text), /Access granted/);
+  const queued = await f.db.one<Row>(`select count(*)::int as n from runs where workstream_id = 'ws_1' and status = 'queued'`);
+  assert.equal(queued?.n, 1, "the answer starts the work again");
+});
+
+test("an agent that never asked for access cannot record a block, and is told how to ask", async (t) => {
+  const f = await bugFixture(t);
+  await f.begin();
+  const block = {
+    recommendation: "blocked",
+    inspected: ["Canvas instructions"],
+    couldNotInspect: ["The affected session's harness trace on Sjaak's MacBook Pro"],
+    missingAccess: "Approved investigation access to the canvas conversation; the runtime rt_local is offline and no target is approved",
+  };
+
+  // "No target is approved" and "the computer is offline" are not missing access until the agent asked.
+  const assumed = await f.record(block);
+  assert.equal(assumed.ok, false);
+  assert.match(assumed.error ?? "", /You have not asked for this access/);
+  assert.match(assumed.error ?? "", /autopilot investigate request/);
+  assert.match(assumed.error ?? "", /also when the computer is offline/);
+  assert.equal((await f.stored())?.status, "discovering", "nothing is recorded");
+  assert.equal((await f.projection()).attentions.length, 0, "the user is not asked for access the agent never requested");
+
+  // Once it asked (and the user declined), the block stands and says what was asked for.
+  await f.ask();
+  const blocked = await f.record(block);
+  assert.equal(blocked.ok, true, blocked.error);
+  const discovery = await f.stored();
+  assert.deepEqual(discovery?.asked, ["Autopilot control plane · asked the user"]);
+  const message = String(((await f.store.forWorkstream("ws_1")).find((e) => e.type === "discovery.recorded")?.payload as any).message);
+  assert.match(message, /Asked for: Autopilot control plane/);
+
+  // Access no request can give: the agent says why instead.
+  const other = await bugFixture(t);
+  await other.begin();
+  const unrequestable = await other.record({
+    ...block,
+    missingAccess: "Read access to the vendor's private status page",
+    unrequestable: "It is a third-party web page behind the vendor's own login; no investigate target or grant reaches it",
+  });
+  assert.equal(unrequestable.ok, true, unrequestable.error);
+  assert.match((await other.stored())?.unrequestable ?? "", /third-party/);
+});
+
 test("a bug that cannot be reproduced becomes a needs-you item asking for the access", async (t) => {
   const f = await bugFixture(t);
   await f.begin();
+  await f.ask();
 
   const blocked = await f.record({
     recommendation: "blocked",

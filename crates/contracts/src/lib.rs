@@ -32,6 +32,7 @@ pub mod computers;
 pub mod configuration;
 pub mod credential_broker;
 pub mod design_review;
+pub mod discovery;
 pub mod domain;
 pub mod environments;
 pub mod events;

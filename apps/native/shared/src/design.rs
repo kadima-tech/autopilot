@@ -226,6 +226,9 @@ pub struct TaskDiscovery {
     pub summary: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub missing_access: Option<String>,
+    /// The access the agent asked for before it said it had none, each with how it ended.
+    #[serde(deserialize_with = "de::vec")]
+    pub asked: Vec<String>,
     #[serde(deserialize_with = "de::vec")]
     pub packages: Vec<DiscoveryPackage>,
     #[serde(deserialize_with = "de::opt")]

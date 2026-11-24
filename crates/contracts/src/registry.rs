@@ -189,6 +189,7 @@ macro_rules! constants {
 use crate::*;
 
 constants! {
+    "DISCOVERY_ACCESS_ACTION" => discovery::DISCOVERY_ACCESS_ACTION,
     "INVESTIGATE_APPROVAL_ACTIONS" => investigate::INVESTIGATE_APPROVAL_ACTIONS,
     "ACTIVE_WORKSTREAM_STATUSES" => workstream_presentation::ACTIVE_WORKSTREAM_STATUSES,
     "SIDEBAR_GROUPS" => workstream_presentation::SidebarGroup::WIRE,
