@@ -70,8 +70,10 @@ impl AppWindow {
         // Paint what the last run left before the network answers; the fresh
         // snapshot below replaces it in place.
         if !self.app(cx).loaded {
-            if let Some(cached) = self.client.cached_snapshot() {
+            if let Some((cached, age)) = self.client.cached_snapshot() {
                 self.apply_snapshot(cached, cx);
+                // Until the fresh snapshot lands, the bar says how old what is on screen is.
+                self.connection = Connection::Cached(autopilot_shared::present::age_in_words(age.as_secs() as i64));
             }
         }
         self.fetch(
@@ -155,7 +157,7 @@ impl AppWindow {
     }
 
     fn apply_snapshot(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
-        if matches!(self.connection, Connection::Offline(_)) {
+        if matches!(self.connection, Connection::Offline(_) | Connection::Cached(_)) {
             self.connection = Connection::Connecting;
         }
         self.cursor = self.cursor.max(snapshot.cursor);
@@ -177,8 +179,7 @@ impl AppWindow {
             app.loaded = true;
             app.runtimes = snapshot.runtimes;
             app.projects = snapshot.projects;
-            app.workstreams = snapshot.workstreams;
-            workstreams::sort_recent(&mut app.workstreams);
+            app.workstreams = workstreams::merge_snapshot(&app.workstreams, snapshot.workstreams);
             app.scope = scope;
             cx.notify();
         });

@@ -418,11 +418,16 @@ export class ChatEngine {
   async view(ref: ChatRef, page: { before?: number; limit?: number } = {}): Promise<ChatView> {
     const handler = this.handler(ref);
     await handler.assertExists(ref);
+    // Read before the page, so the page holds at least this version's events.
+    const version =
+      ref.surface === "workstream"
+        ? Number((await this.db.one<{ version: unknown }>(`select version from workstreams where id = $1`, [ref.id]))?.version ?? 0)
+        : undefined;
     const turn = turnState(await latestTurn(this.db, ref.surface, ref.id));
     const { entries, hasOlder } = await handler.project(ref, { before: page.before, limit: page.limit ?? 200, turn });
     const pending = handler.pendingMessages ? (await this.pending.list(ref)).map(pendingView) : [];
     const harness = choosable(ref) ? await this.harnessChoice(ref) : null;
-    return { ref, spec: CHAT_SPECS[ref.surface], turn, entries, hasOlder, pending, harness };
+    return { ref, spec: CHAT_SPECS[ref.surface], turn, entries, hasOlder, pending, harness, ...(version === undefined ? {} : { version }) };
   }
 
   /** The harness the user chose for this chat, or null for its default routing. */

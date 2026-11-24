@@ -243,6 +243,11 @@ export interface ChatView {
   pending: ChatPendingMessage[];
   /** The explicit harness choice; `null` is the surface's default routing. */
   harness: ChatHarnessChoice | null;
+  /**
+   * A workstream chat: the workstream's `version` read before the page, so the
+   * transcript holds at least that state. Absent on other surfaces.
+   */
+  version?: number;
 }
 
 /* ------------------------------------------------------------------ */

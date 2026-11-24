@@ -365,6 +365,9 @@ pub struct ChatView {
     pub pending: Vec<ChatPendingMessage>,
     /// The explicit harness choice; `None` is the surface's default routing.
     pub harness: Option<ChatHarnessChoice>,
+    /// A workstream chat: the workstream's version read before the page.
+    #[contract(optional)]
+    pub version: Option<i64>,
 }
 
 /* ------------------------------------------------------------------ */

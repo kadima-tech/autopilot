@@ -57,10 +57,9 @@ impl EngineeringScreen {
 
     /// A fresh list from a snapshot. The selection survives it; with none,
     /// the saved or first workstream is selected.
-    fn set_workstreams(&mut self, mut list: Vec<Workstream>, cx: &mut Context<Self>) {
-        workstreams::sort_recent(&mut list);
+    fn set_workstreams(&mut self, list: Vec<Workstream>, cx: &mut Context<Self>) {
         let before = self.selected_status();
-        self.workstreams = list;
+        self.workstreams = workstreams::merge_snapshot(&self.workstreams, list);
         if let Some(ws) = self.selected_workstream().cloned() {
             self.forward_workstream(ws);
         }

@@ -490,6 +490,9 @@ pub struct Workstream {
     pub attentions: Vec<Attention>,
     #[serde(deserialize_with = "de::opt")]
     pub change_request: Option<ChangeRequest>,
+    /// The seq of the last event folded into this view; 0 from an older control plane.
+    #[serde(deserialize_with = "de::number")]
+    pub version: i64,
     /// The branch's CI as the control plane last observed it.
     #[serde(deserialize_with = "de::opt")]
     pub ci: Option<autopilot_contracts::workstream_presentation::CiObservation>,
@@ -1589,9 +1592,9 @@ impl ApiClient {
         self.get_json("/api/snapshot")
     }
 
-    /// The snapshot as last read, for painting before the network answers.
-    pub fn cached_snapshot(&self) -> Option<Snapshot> {
-        self.cached("/api/snapshot").map(|(snapshot, _)| snapshot)
+    /// The snapshot as last read and how old it is, for painting before the network answers.
+    pub fn cached_snapshot(&self) -> Option<(Snapshot, Duration)> {
+        self.cached("/api/snapshot")
     }
 
     /// The installed plugins and the layout every client opens with.

@@ -563,6 +563,9 @@ pub struct ChatView {
     /// for every client; `None` is the surface's default routing.
     #[serde(deserialize_with = "de::opt")]
     pub harness: Option<ChatHarnessChoice>,
+    /// A workstream chat: the workstream version the page holds at least.
+    #[serde(deserialize_with = "de::opt")]
+    pub version: Option<i64>,
 }
 
 /// `ChatHarnessChoice`: an explicit harness, account and model for a chat.

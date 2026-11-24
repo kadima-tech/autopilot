@@ -245,7 +245,12 @@ pub fn age_words(iso: &str, now: i64) -> String {
     let Some(then) = parse_iso_seconds(iso) else {
         return String::new();
     };
-    let minutes = ((now - then).max(0) as f64 / 60.0).round() as i64;
+    age_in_words(now - then)
+}
+
+/// An age of `seconds` in words: "1 minute", "43 minutes", "2 hours", "3 days".
+pub fn age_in_words(seconds: i64) -> String {
+    let minutes = (seconds.max(0) as f64 / 60.0).round() as i64;
     match minutes {
         0..=1 => "1 minute".to_owned(),
         2..=59 => format!("{minutes} minutes"),

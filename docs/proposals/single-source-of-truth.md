@@ -3,8 +3,7 @@
 > **Status:** Phases 0–2 implemented on 2026-11-22, except step 2c, which was
 > dropped (see Phase 2). The rebuild-from-log test landed on 2026-11-23. Not done from Phase 0: flagging GitHub connections
 > made before the `workflow` scope was requested (the refused-push attention
-> names the fix instead). Phases 3 and 5 implemented on 2026-11-24. Phase 4
-> not started.
+> names the fix instead). Phases 3–5 implemented on 2026-11-24.
 >
 > **Trigger:** workstream `ws_bafadf79e2` ("App locks up when volume disappears
 > for a moment"). The agent reported the work as committed and the pull request
@@ -254,6 +253,24 @@ The original plan:
   sidebar cannot disagree about CI.
 
 ### Phase 4 — Versioned client cache (D7)
+
+Done:
+
+- The app reads each workstream's `version`. `workstreams::upsert` ignores
+  an update older than the one held, and `merge_snapshot` keeps a workstream
+  the stream already made newer when a snapshot read before it arrives (the
+  host and the engineering screen both apply snapshots through it). A view
+  without a version (an older control plane) is applied as before.
+- The read cache already kept each entry's fetch time; a startup painted from
+  it now says so in the status bar ("showing what was read 3 minutes ago")
+  until the fresh snapshot lands. The cached body carries each workstream's
+  version, which the merge above compares.
+- A workstream chat view carries `version`, read before its page, so the
+  page holds at least that state. The app refetches a transcript built from
+  an older version than the stream last announced, so the transcript cannot
+  lag the header.
+
+The original plan:
 
 - `upsert` and `apply_snapshot` ignore anything older than the version held.
 - `read-cache.json` stores version and fetch time; a painted-from-cache screen

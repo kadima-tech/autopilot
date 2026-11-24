@@ -288,3 +288,13 @@ test("a chat that keeps its harness refuses a harness choice", async (t) => {
   await assert.rejects(f.engine.selectHarness({ surface: "workstream", id: "ws1" }, { adapter: "claude" }), ChatError);
   assert.equal((await f.engine.view({ surface: "workstream", id: "ws1" })).harness, null);
 });
+
+test("a workstream chat says the workstream version its page holds; other chats do not", async (t) => {
+  const f = await fixture(t);
+  await f.store.append("ws1", [{ type: "workstream.created", payload: { projectId: "p1", title: "Work", goal: "", branch: "b1", baseBranch: "main", repoId: "repo_1" } }]);
+  const stored = Number((await f.db.one<Row>(`select version from workstreams where id = 'ws1'`))?.version);
+  assert.ok(stored > 0);
+  const view = await f.engine.view({ surface: "workstream", id: "ws1" });
+  assert.equal(view.version, stored);
+  assert.equal((await f.engine.view(f.pm)).version, undefined);
+});

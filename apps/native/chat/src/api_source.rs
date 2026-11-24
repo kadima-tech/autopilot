@@ -300,6 +300,9 @@ pub struct ApiChatSource {
     choice_error: Option<String>,
     fetching: bool,
     stale: bool,
+    /// The newest workstream version the stream announced for this chat; a
+    /// page built from an older one is fetched again.
+    seen_version: i64,
     polling: bool,
     _catalog: Option<Subscription>,
 }
@@ -330,6 +333,7 @@ impl ApiChatSource {
             choice_error: None,
             fetching: false,
             stale: false,
+            seen_version: 0,
             polling: false,
             _catalog: harness_picker::catalog(cx).map(|catalog| {
                 cx.observe(&catalog, |this: &mut Self, _, cx| {
@@ -365,6 +369,11 @@ impl ApiChatSource {
 
     /// A stream message; refetches when it concerns this chat.
     pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
+        if let StreamMessage::Workstream(workstream) = message {
+            if workstream.id == self.backend.chat().id {
+                self.seen_version = self.seen_version.max(workstream.version);
+            }
+        }
         if self.backend.changed(message) {
             self.refresh(cx);
         }
@@ -413,6 +422,10 @@ impl ApiChatSource {
         self.view.refreshing = false;
         match result {
             Ok((view, extras)) => {
+                // Built before the workstream's newest state: the header is ahead, so read again.
+                if view.version.is_some_and(|version| version < self.seen_version) {
+                    self.stale = true;
+                }
                 if extras.scope_key != self.extras.scope_key {
                     self.pages = Pages::default();
                 }
