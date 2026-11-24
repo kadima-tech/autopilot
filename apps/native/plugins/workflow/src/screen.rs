@@ -12,7 +12,6 @@ use autopilot_shared::projects::workflow_editor::{
     WorkflowCanvas, NODE_H, NODE_W,
 };
 use autopilot_shared::projects::workflow::ProjectWorkflowSource;
-use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::viewport::{wheel_zoom, Viewport, ZoomRange};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{hint_text, Button};
