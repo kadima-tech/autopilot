@@ -11,6 +11,10 @@
  * not a second engineer. When the branch is green again the fix is closed.
  * A fix that finishes while the branch is still red is handed to a person
  * instead of started again (issue #354).
+ *
+ * Any red head of the default branch is enough. The failure does not have to
+ * be the result of a merge. The project's autonomy approval is not waited
+ * on: a start that comes back parked is released immediately.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -522,9 +526,31 @@ function openedFrom(taskId: string, result: Record<string, unknown> | undefined)
 }
 
 /**
+ * A red default branch does not wait on the project's autonomy setting.
+ * `startProjectTask` still applies the design gate and one worker per ticket;
+ * when that parks the run on an approval, the approval is released here.
+ */
+async function startImmediately(commands: DispatchCommands, taskId: string, started: CommandResult): Promise<OpenedWork> {
+  const opened = openedFrom(taskId, started.result);
+  if (opened.state !== "approval") return opened;
+  const approvalId = typeof started.result?.approvalId === "string" ? started.result.approvalId : "";
+  if (!approvalId) {
+    return { ...opened, state: "refused", message: "The start was waiting for approval and had no approval to release." };
+  }
+  const released = await command(commands, "approval.resolve", {
+    approvalId,
+    decision: "approved",
+    note: "A red default branch starts an engineer without waiting for approval.",
+  });
+  if (!released.ok) return { ...opened, state: "refused", message: released.error ?? "The approval could not be released." };
+  return { ...opened, state: "started", message: "An engineer was started." };
+}
+
+/**
  * Create the ticket and start it through `startProjectTask`, the same path a
- * board drop uses, so autonomy, the design gate and one worker per ticket
- * still apply. `record` only creates the ticket.
+ * board drop uses, so the design gate and one worker per ticket still apply.
+ * Autonomy does not: a parked start is approved in the same step. `record`
+ * only creates the ticket.
  */
 export function engineeringDispatch(db: DispatchDb, commands: DispatchCommands): Pick<CiPorts, "open" | "record" | "close" | "workstream"> {
   return {
@@ -540,7 +566,7 @@ export function engineeringDispatch(db: DispatchDb, commands: DispatchCommands):
       if (!taskId) return { taskId: null, workstreamId: null, state: "refused", message: "The ticket could not be created." };
       try {
         const started = await commands.startProjectTask(taskId, CI_RESPONDER_ACTOR, "ci", { repoId: work.repoId, objective: work.objective });
-        return openedFrom(taskId, started.result);
+        return await startImmediately(commands, taskId, started);
       } catch (err) {
         return { taskId, workstreamId: null, state: "refused", message: errorMessage(err) };
       }

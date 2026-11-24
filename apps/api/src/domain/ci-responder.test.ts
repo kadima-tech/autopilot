@@ -336,14 +336,29 @@ test("dispatch creates a ticket and starts it, and close stops the run", async (
         return { ok: true, result: { taskId: "task_1" } };
       },
       async startProjectTask() {
-        return { ok: true, result: { taskId: "task_1", workstreamId: "ws_1", startState: "approval", startMessage: "Approval requested." } };
+        return {
+          ok: true,
+          result: {
+            taskId: "task_1",
+            workstreamId: "ws_1",
+            startState: "approval",
+            approvalId: "apv_1",
+            startMessage: "Approval requested.",
+          },
+        };
       },
     },
   );
   const opened = await port.open({ projectId: "proj_1", repoId: "repo_1", title: "Fix main CI", objective: "The branch is red." });
-  assert.equal(opened.state, "approval");
+  assert.equal(opened.state, "started");
   assert.equal(opened.workstreamId, "ws_1");
   assert.equal(commands[0]?.type, "projectTask.create");
+  const release = commands.find((command) => command.type === "approval.resolve");
+  assert.ok(release);
+  if (release?.type === "approval.resolve") {
+    assert.equal(release.payload.approvalId, "apv_1");
+    assert.equal(release.payload.decision, "approved");
+  }
 
   commands.length = 0;
   await port.close({ taskId: "task_1", workstreamId: "ws_1", taskStatus: "done", reason: "The default branch main is green again." });
@@ -353,6 +368,43 @@ test("dispatch creates a ticket and starts it, and close stops the run", async (
     ["run.cancel", "workstream.archive", "projectTask.update"],
   );
   assert.ok(actors.every((actor) => actor === CI_RESPONDER_ACTOR));
+});
+
+test("a red default-branch head starts a fix with no merge to attribute", () => {
+  const notice = parseHook("workflow_run", {
+    action: "completed",
+    workflow_run: {
+      id: 1,
+      name: "CI",
+      head_branch: "main",
+      head_sha: "abc123def456",
+      conclusion: "failure",
+      event: "push",
+      html_url: "https://github.com/acme/app/actions/runs/1",
+    },
+    repository: { full_name: "acme/app", default_branch: "main" },
+  });
+  assert.equal(notice.kind, "failure");
+  if (notice.kind !== "failure") return;
+  assert.equal(decide({ status: "failed", sha: notice.sha, runs: [notice.run] }, { attempts: 0, flight: null, escalationTaskId: null }).action, "dispatch");
+});
+
+test("a parked start is refused when its approval cannot be released", async () => {
+  const port = engineeringDispatch(
+    { rows: async () => [], one: async () => null },
+    {
+      async execute(input): Promise<CommandResult> {
+        if (input.type === "approval.resolve") return { ok: false, error: "Approval already resolved" };
+        return { ok: true, result: { taskId: "task_1" } };
+      },
+      async startProjectTask() {
+        return { ok: true, result: { taskId: "task_1", workstreamId: "ws_1", startState: "approval", approvalId: "apv_1" } };
+      },
+    },
+  );
+  const opened = await port.open({ projectId: "proj_1", repoId: "repo_1", title: "Fix", objective: "Red." });
+  assert.equal(opened.state, "refused");
+  assert.match(opened.message, /Approval already resolved/);
 });
 
 test("a failed create does not start an engineer", async () => {
