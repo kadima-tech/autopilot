@@ -322,3 +322,95 @@ test("project.routing.save switches routing off, keeps saved choices, stores/rev
     [],
   );
 });
+
+/** A runtime whose Codex reports Astra as its default and Sol as a cheaper choice. */
+async function seedCodexContinuation(db: Db) {
+  await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
+  await db.rows(
+    `insert into repos (id, project_id, name, mirror_path, default_branch)
+     values ('repo_1','proj_1','web','/tmp/autopilot-test/repo.git','main')`,
+  );
+  await db.rows(
+    `insert into runtimes (id,name,status,token,capabilities,last_seen)
+     values ('rt_1','runtime-1','online','token',$1::jsonb,now())`,
+    [
+      JSON.stringify({
+        adapters: ["codex"],
+        models: ["codex/default"],
+        harnesses: [
+          {
+            id: "codex",
+            adapter: "codex",
+            status: "ready",
+            models: {
+              status: "ok",
+              models: [
+                { id: "gpt-6-astra", label: "GPT-6-Astra", isDefault: true },
+                { id: "gpt-6.1-sol", label: "GPT-6.1-Sol" },
+              ],
+              stale: false,
+              checkedAt: new Date().toISOString(),
+              detail: null,
+            },
+          },
+        ],
+      }),
+    ],
+  );
+  await db.rows(
+    `insert into workstreams (id, project_id, repo_id, title, objective, status, branch, base_branch)
+     values ('ws_source','proj_1','repo_1','Canvas spacing','Fix it.','needs_action','agent/canvas','main')`,
+  );
+  await db.rows(`insert into tasks (id, workstream_id, title) values ('task_source','ws_source','Canvas spacing')`);
+  await db.rows(
+    `insert into runs (id, task_id, workstream_id, status, adapter, model)
+     values ('run_source','task_source','ws_source','failed','codex','codex/gpt-6-astra')`,
+  );
+}
+
+test("continuing in a new workstream runs the Codex model the user selected, not the routed default", async (t) => {
+  const db = await seedAccounts(await openMemoryDb());
+  t.after(() => db.close());
+  await seedCodexContinuation(db);
+  await storeKey(db);
+  let calls = 0;
+  const commands = service(db, {
+    fetchImpl: (async () => {
+      calls += 1;
+      return json({ code: 1, message: "bad key" }, 401);
+    }) as unknown as typeof fetch,
+  });
+
+  // The native "Continue in new workstream" dialog sends the native model id.
+  const result = await commands.execute({
+    type: "workstream.forkTranscript",
+    payload: { workstreamId: "ws_source", archiveSource: false, model: "gpt-6.1-sol" },
+  });
+
+  assert.equal(result.ok, true, result.error);
+  const run = await db.one<any>(`select adapter, model from runs where id=$1`, [String(result.result?.runId)]);
+  const task = await db.one<any>(`select routing from tasks where id=$1`, [String(result.result?.taskId)]);
+  assert.equal(run?.adapter, "codex");
+  assert.equal(run?.model, "codex/gpt-6.1-sol", `ran ${run?.model}: ${task?.routing.reasons.join(" · ")}`);
+  assert.equal(task?.routing.mode, "explicit");
+  assert.equal(calls, 0, "an explicit choice is never sent to Jev");
+});
+
+test("continuing keeps the previous run's model on the same harness and drops it on another", async (t) => {
+  const db = await seedAccounts(await openMemoryDb());
+  t.after(() => db.close());
+  await seedCodexContinuation(db);
+  await db.rows(`update runs set model = 'codex/gpt-6.1-sol' where id = 'run_source'`);
+  const commands = service(db, { env: {} });
+  const fork = async (payload: Record<string, unknown>) => {
+    const result = await commands.execute({
+      type: "workstream.forkTranscript",
+      payload: { workstreamId: "ws_source", archiveSource: false, ...payload },
+    } as any);
+    assert.equal(result.ok, true, result.error);
+    return db.one<any>(`select adapter, model from runs where id=$1`, [String(result.result?.runId)]);
+  };
+
+  assert.deepEqual(await fork({}), { adapter: "codex", model: "codex/gpt-6.1-sol" });
+  assert.deepEqual(await fork({ adapter: "scripted" }), { adapter: "scripted", model: "scripted/deterministic" });
+});
