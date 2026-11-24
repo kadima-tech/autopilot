@@ -3,11 +3,12 @@
 //! Planning's conversations use it, and so does any view that hosts a
 //! breakout of its own (the design canvas's agent).
 
+use autopilot_chat::widgets::approval_command;
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
 use autopilot_shared::api::{run_command, ApiClient, ApiResult};
 use autopilot_shared::chat::DeliveryMode;
 use autopilot_shared::chat::{
-    revoke_payload, save_payload, ChatRef, ChatView as ChatPage, ComposerSpec, ConfigurationScope,
+    approval_ids, open_approvals, revoke_payload, save_payload, ChatRef, ChatView as ChatPage, ComposerSpec, ConfigurationScope,
 };
 use autopilot_shared::planning::{
     message_body_with_mode, open_decisions, PlanningConversation, PlanningTarget,
@@ -62,9 +63,16 @@ impl ChatBackend for PlanningBackend {
     }
 
     fn extras(&self, _: &ApiClient, view: &ChatPage) -> ApiResult<Extras> {
+        // A fetch or command the agent asked to run waits on an approval card
+        // pinned above the composer, as in a design or engineering chat.
+        let approvals = open_approvals(&view.entries, view.turn.as_ref());
         Ok(Extras {
             locked: self.conversation.is_external(),
-            open_decisions: open_decisions(&view.entries),
+            open_decisions: open_decisions(&view.entries)
+                .into_iter()
+                .chain(approval_ids(&approvals))
+                .collect(),
+            pinned: approvals,
             ..Default::default()
         })
     }
@@ -99,6 +107,12 @@ impl ChatBackend for PlanningBackend {
     }
 
     fn decide(&self, client: &ApiClient, target: &str, decision: &str) -> Outcome {
+        // A PM's fetch or a canvas agent's command waits on an approval card, decided like a workstream's.
+        if target.starts_with("apv_") {
+            if let Some(command) = approval_command(target, decision) {
+                return command.run(client).map(|_| None);
+            }
+        }
         let result = match PlanningTarget::parse(target) {
             Some(PlanningTarget::Action {
                 conversation_id,

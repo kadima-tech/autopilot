@@ -236,6 +236,7 @@ import type { EventStore } from "./store";
 import { listProjectViews, loadProjectView, parseImportedSession, projectStageFrom } from "./views";
 import type { EnvironmentService } from "./environments";
 import type { PluginRuntime } from "../plugins/runtime";
+import { PLANNING_SURFACES } from "./planning";
 
 /** An access tool's result: a failure also names the exact step the user owes, when it stopped for them. */
 export interface AccessToolResult extends CommandResult {
@@ -406,24 +407,31 @@ interface ToolApprovalRequester {
   workstreamId: string | null;
   reviewId: string | null;
   taskId: string | null;
-  /** A canvas agent's conversation, which has neither a workstream nor a review. */
+  /** A PM, breakout or canvas agent's conversation, which has neither a workstream nor a review. */
   chat?: ApprovalChat | null;
+}
+
+/** A planning conversation's chat, where its turns' tool approvals are shown and decided. */
+type ApprovalChatSurface = (typeof PLANNING_SURFACES)[number];
+
+function isApprovalChatSurface(surface: unknown): surface is ApprovalChatSurface {
+  return (PLANNING_SURFACES as readonly unknown[]).includes(surface);
 }
 
 /** Where a chat turn's approvals are shown and resolved; kept on the approval's scope. */
 interface ApprovalChat {
-  surface: "canvas";
+  surface: ApprovalChatSurface;
   id: string;
   projectId: string;
 }
 
-/** The canvas chat an approval was asked from, as its scope records it. */
+/** The PM, breakout or canvas chat an approval was asked from, as its scope records it. */
 function approvalChat(scope: unknown): ApprovalChat | null {
   const parsed = typeof scope === "string" ? parseJson(scope) : scope;
   const chat = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>).chat : null;
   if (!chat || typeof chat !== "object") return null;
   const { surface, id, projectId } = chat as Record<string, unknown>;
-  return surface === "canvas" && typeof id === "string" && typeof projectId === "string" ? { surface, id, projectId } : null;
+  return isApprovalChatSurface(surface) && typeof id === "string" && typeof projectId === "string" ? { surface, id, projectId } : null;
 }
 
 /** The note on a tool call that switching auto-approve on released. */
@@ -1231,9 +1239,10 @@ export class CommandService {
 
   /**
    * Who a run token belongs to when a harness asks for a tool approval: an
-   * engineering run on its workstream, or a design turn on its review (the
-   * token is on the turn, like a planning turn's). Both read the same project
-   * policy and the same `approvals` rows; only where the card is shown differs.
+   * engineering run on its workstream, a design turn on its review, or a PM,
+   * breakout or canvas turn on its conversation (the token is on the turn).
+   * All read the same project policy and the same `approvals` rows; only where
+   * the card is shown differs.
    */
   private async toolApprovalRequester(
     rawToken: string | undefined,
@@ -1252,19 +1261,19 @@ export class CommandService {
       ? await this.db.one<Row>(
           `select t.id, t.chat_id, t.surface, t.status, coalesce(r.project_id, c.project_id) as project_id from chat_turns t
              left join design_reviews r on t.surface = 'design' and r.id = t.chat_id
-             left join planning_conversations c on t.surface = 'canvas' and c.id = t.chat_id
-            where t.surface in ('design', 'canvas') and t.token = $1 and coalesce(r.project_id, c.project_id) is not null
+             left join planning_conversations c on t.surface <> 'design' and c.id = t.chat_id
+            where (t.surface = 'design' or t.surface = any($2::text[])) and t.token = $1 and coalesce(r.project_id, c.project_id) is not null
             order by t.created_at desc limit 1`,
-          [token],
+          [token, PLANNING_SURFACES],
         )
       : null;
     if (!turn) return access;
     if (turn.status !== "running") return { ok: false, error: finishedError };
     const projectId = String(turn.project_id);
-    if (turn.surface === "canvas") {
+    if (isApprovalChatSurface(turn.surface)) {
       return {
         ok: true,
-        requester: { runId: String(turn.id), projectId, workstreamId: null, reviewId: null, taskId: null, chat: { surface: "canvas", id: String(turn.chat_id), projectId } },
+        requester: { runId: String(turn.id), projectId, workstreamId: null, reviewId: null, taskId: null, chat: { surface: turn.surface, id: String(turn.chat_id), projectId } },
       };
     }
     return {

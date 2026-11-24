@@ -51,7 +51,7 @@ import { TURN_BRIEF_HINT, countBy, turnBrief } from "./planning-brief";
 import { ACTIVE_WORKSTREAM_SQL } from "./workstream-activity";
 import { WORKSTREAM_CONVERSATION_LIMIT, WORKSTREAM_CONVERSATION_TYPES, WORKSTREAM_NOT_IN_PROJECT, clipMessage, latestWorkstreamReplies, pmWorkstream, workstreamMessages } from "./planning-workstreams";
 import { RESUMED_TURN_HINT, planSession, reportedSession, sessionState, startedSession, unseenEvents, type SessionPlan } from "./planning-session";
-import { checkToolAccess, grantsForSurface, leaseHasPinnedTools, pinLeaseTools, resolveLeaseToolGrants } from "./tools";
+import { TOOL_APPROVAL_PATH, checkToolAccess, grantsForSurface, leaseHasPinnedTools, pinLeaseTools, resolveLeaseToolGrants } from "./tools";
 import { attachmentPayloadsForTurn, attachmentRefs, insertAttachments, prepareAttachments } from "./attachments";
 
 type Row = Record<string, any>;
@@ -374,7 +374,8 @@ function kindForSurface(surface: unknown): PlanningConversationKind {
   return surface === "breakout" || surface === "canvas" ? surface : "pm";
 }
 
-const PLANNING_SURFACES = ["planning", "breakout", "canvas"] as const;
+/** The chat surfaces of a planning conversation: the PM, a breakout and the canvas agent. */
+export const PLANNING_SURFACES = ["planning", "breakout", "canvas"] as const;
 
 /** How many earlier messages a canvas turn that starts a new harness session is given. */
 const CANVAS_TRANSCRIPT_MESSAGES = 40;
@@ -1093,7 +1094,9 @@ export class PlanningService {
         const parent = breakout ? await this.conversation(breakout.parentConversationId) : null;
         await this.event(c,t.id,"turn.status",{status:"running"});
         this.changed(c.project_id,c.id);
-        const tools={openChangeUrl:null,imageUrl:"",planningUrl:`${this.apiUrl}/api/planning/tools`,token};
+        // The approval endpoint is what lets the PM open a link the user shares:
+        // without it headless Claude refuses WebFetch with nobody to ask (#624).
+        const tools={openChangeUrl:null,imageUrl:"",planningUrl:`${this.apiUrl}/api/planning/tools`,approvalUrl:`${this.apiUrl}${TOOL_APPROVAL_PATH}`,token};
         // PM and breakout runs share the planning endpoints but have different
         // grants. The library decides which verbs the role may call, and the
         // surface spec is the allow-list: a tool missing from the spec cannot
@@ -1201,7 +1204,7 @@ export class PlanningService {
     await pinLeaseTools(this.db, String(t.id), resolvedTools);
     const billed=await billChatTurn(this.db,{turnId:String(t.id),leaseId:lease.leaseId,adapter:t.adapter,profileId:lease.profileId,profileSettings:lease.profile?.settings,projectConfiguration:lease.projectConfiguration});
     if(!billed.ok){await this.finish(t.id,"failed","",billed.error);return null;}
-    const tools={openChangeUrl:null,imageUrl:"",approvalUrl:`${this.apiUrl}/api/agent/tools/approval`,token:lease.token};
+    const tools={openChangeUrl:null,imageUrl:"",approvalUrl:`${this.apiUrl}${TOOL_APPROVAL_PATH}`,token:lease.token};
     const checkout = await this.canvasCheckout(c, runtimeId, options).catch(() => null);
     const chat = leaseChat("canvas",{tools,toolGrants:resolvedTools.grants,instructions:resolvedTools.instructions});
     return {type:"lease",purpose:"canvas",chat:checkout?{...chat,workspace:"git-worktree"}:chat,...(checkout?{git:checkout.git}:{}),runId:t.id,workstreamId:c.id,leaseId:lease.leaseId,epoch:lease.epoch,adapter:t.adapter,model:t.model,profile:lease.profile,credential:billed.billing.mode==="subscription"?null:lease.credential,

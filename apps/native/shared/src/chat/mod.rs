@@ -479,7 +479,7 @@ impl ChatEntry {
 /// A tool approval only means something while its harness waits on it, so it
 /// is open only while the turn that asked is `running` (as a workstream's
 /// projection drops it when its run ends). A chat whose server sends no list
-/// of open approvals (design) pins these.
+/// of open approvals (design, and the PM, breakout and canvas chats) pins these.
 pub fn open_approvals(entries: &[ChatEntry], turn: Option<&ChatTurnState>) -> Vec<ChatEntry> {
     let waiting = |entry: &ChatEntry| {
         entry.widget_data().text("action") != "tool"
@@ -500,6 +500,11 @@ pub fn open_approvals(entries: &[ChatEntry], turn: Option<&ChatTurnState>) -> Ve
         })
         .cloned()
         .collect()
+}
+
+/// The ids of approval cards, as the chat's open decisions name them.
+pub fn approval_ids(approvals: &[ChatEntry]) -> HashSet<String> {
+    approvals.iter().map(|entry| entry.widget_data().text("approvalId")).collect()
 }
 
 /// Whether an entry is a PM report that asks the user to decide something.
@@ -639,6 +644,7 @@ mod tests {
             .map(|e| e.key.clone())
             .collect();
         assert_eq!(open, vec!["2".to_owned()]);
+        assert_eq!(approval_ids(&open_approvals(&entries, Some(&running))), HashSet::from(["apv_b".to_owned()]));
         assert!(open_approvals(&entries[2..], Some(&running)).is_empty());
         // The turn that asked has ended: nothing waits on its tool approval any more.
         assert!(open_approvals(&entries, Some(&turn("failed"))).is_empty());

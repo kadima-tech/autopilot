@@ -262,7 +262,7 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
     harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
     tools: ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory"],
     prompt: ["role.pm", "tool.planning.pm"],
-    widgets: ["planning.action", "planning.refinement", "planning.breakout", "planning.focus", "config.request", "pm.report", "run.progress", "tool.call", "error"],
+    widgets: ["planning.action", "planning.refinement", "planning.breakout", "planning.focus", "config.request", "pm.report", "approval", "run.progress", "tool.call", "error"],
     composer: planningComposer,
     workspace: "scratch",
     session: "harness-resume",
@@ -273,7 +273,7 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
     harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
     tools: ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note", "planning.memory"],
     prompt: ["role.breakout", "tool.planning.breakout"],
-    widgets: ["planning.action", "planning.breakout", "planning.focus", "run.progress", "tool.call", "error"],
+    widgets: ["planning.action", "planning.breakout", "planning.focus", "approval", "run.progress", "tool.call", "error"],
     composer: {
       ...planningComposer,
       placeholder: placeholder(

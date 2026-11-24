@@ -369,7 +369,7 @@ with `planning_events_legacy`.
   | | send | stop | decide |
   |---|---|---|---|
   | workstream | `CommandService.messageWorkstream` (follow-up, queue or interrupt) | `run.cancel` on the active run | `approval` → `approval.resolve` |
-  | planning, breakout | `PlanningService.message` | `PlanningService.cancel` + hub cancel | `planning.action` → `applyAction`/`dismiss`; `planning.refinement` → `decideRefinement` |
+  | planning, breakout | `PlanningService.message` | `PlanningService.cancel` + hub cancel | `planning.action` → `applyAction`/`dismiss`; `planning.refinement` → `decideRefinement`; `approval` (a fetch or command the turn asked to run) → `approval.resolve` |
   | design | `CommandService.sendDesignMessageNow` (`sendDesignMessage`) | hub `cancelTurn("design")`: the stage is `cancelled`, the review is not blocked | `design.gate` → `design.gate.decide` (gate from the version's stage, `ids[0]` is the direction); `design.options` (`pick`) → `design.design.pick` |
 
 - **Commands** (`packages/contracts/src/index.ts`): `chat.send { ref, text,

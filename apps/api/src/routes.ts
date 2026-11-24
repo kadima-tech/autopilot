@@ -51,6 +51,7 @@ import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
 import { comparisonDiff, FORGE_ACCESS_PATH, forgeTerminalMessage } from "./domain/forge-workspace";
+import { TOOL_APPROVAL_PATH } from "./domain/tools";
 import { detectProviders, providerForRemote, repositoryOwners, type BranchComparison } from "./domain/providers";
 import { RepositoryCi } from "./domain/repository-ci";
 import { getProjectVault } from "./domain/project-vault";
@@ -1713,7 +1714,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.post("/api/agent/tools/access/write/:id/authorize", accessTool("write-authorize"));
   app.post("/api/agent/tools/access/write/:id/complete", accessTool("write-complete"));
 
-  app.post("/api/agent/tools/approval", async (req, reply) => {
+  app.post(TOOL_APPROVAL_PATH, async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const result = await commands.requestToolApproval({
       token: runToken(req.headers as Record<string, unknown>, body),
@@ -1723,7 +1724,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(toolResultStatus(result)).send(result);
   });
 
-  app.get("/api/agent/tools/approval/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+  app.get(`${TOOL_APPROVAL_PATH}/:id`, async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
     const result = await commands.toolApprovalStatus({
       token: runToken(req.headers as Record<string, unknown>, {}),
       approvalId: req.params.id,

@@ -798,6 +798,9 @@ export function grantsForSurface(resolved: ResolvedToolGrants, surfaceTools: rea
   };
 }
 
+/** The route a harness asks whether it may run a tool call (a shell command, a fetch); every lease that runs a harness carries it. */
+export const TOOL_APPROVAL_PATH = "/api/agent/tools/approval";
+
 /** The route every plugin tool is called through, followed by the tool's key. */
 export const PLUGIN_TOOL_PATH = "/api/agent/tools/call";
 

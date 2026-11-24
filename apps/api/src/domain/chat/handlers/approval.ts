@@ -12,18 +12,18 @@ export function unwrap(result: CommandResult): ChatResult {
 /**
  * Approve or deny an approval card from a chat. The approval must belong to
  * this chat: a workstream's, a design review's (a design run's tool call), or
- * a canvas conversation's (recorded on the approval's scope).
+ * a PM, breakout or canvas conversation's (recorded on the approval's scope).
  */
 export async function decideApproval(
   db: Db,
   commands: CommandService,
   ref: ChatRef,
   input: ChatDecideInput,
-  owner: "workstream_id" | "review_id" | "canvas",
+  owner: "workstream_id" | "review_id" | "conversation",
 ): Promise<ChatResult> {
-  const column = owner === "canvas" ? `scope->'chat'->>'id'` : owner;
+  const column = owner === "conversation" ? `scope->'chat'->>'id'` : owner;
   const approval = await db.one<Record<string, unknown>>(`select ${column} as owner from approvals where id = $1`, [input.targetId]);
-  const where = owner === "review_id" ? "design" : owner === "canvas" ? "conversation" : "workstream";
+  const where = owner === "review_id" ? "design" : owner === "workstream_id" ? "workstream" : "conversation";
   if (!approval || approval.owner !== ref.id) throw new ChatError(`Approval not found in this ${where}`, 404);
   if (input.decision !== "approved" && input.decision !== "denied") throw new ChatError("An approval is approved or denied.");
   return unwrap(
