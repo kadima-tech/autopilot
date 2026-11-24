@@ -30,8 +30,11 @@ export const ProjectWorkflowNodeSchema = z.looseObject({
   title: z.string().trim().min(1).max(80),
   /** The plugin that contributes this node's container. */
   plugin: PluginId,
-  /** The view it opens, as `<plugin>/<contribution>`. */
-  view: ContributionRef,
+  /**
+   * The view it opens, as `<plugin>/<contribution>`. Absent when the container
+   * has no screen of its own. Navigation does not list it.
+   */
+  view: ContributionRef.optional(),
   /**
    * The node container, as `<plugin>/<contribution>`. Absent on a document
    * saved before containers existed; the view still names the built-in one.

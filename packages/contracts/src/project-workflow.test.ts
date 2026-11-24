@@ -17,6 +17,19 @@ function workflow(nodes: ReturnType<typeof node>[]) {
   return { version: 1, name: "Mine", nodes };
 }
 
+test("a node with no view is a step without a screen", () => {
+  const parsed = ProjectWorkflowSchema.parse({
+    version: 1,
+    name: "Mine",
+    nodes: [
+      { id: "planning", title: "Planning", plugin: "autopilot.planning", view: "autopilot.planning/view", agent: "autopilot.planning/pm", order: 0, lead: true },
+      { id: "review", title: "Review", plugin: "autopilot.review", agent: "autopilot.review/agent", order: 4, lead: false },
+    ],
+  });
+  assert.equal(parsed.nodes[1]?.view, undefined);
+  assert.equal(parsed.nodes[1]?.agent, "autopilot.review/agent");
+});
+
 test("the preset is Planning leading Engineering, Design and Canvas, in that order", () => {
   const ordered = [...DEFAULT_PROJECT_WORKFLOW.nodes].sort((a, b) => a.order - b.order);
   assert.deepEqual(

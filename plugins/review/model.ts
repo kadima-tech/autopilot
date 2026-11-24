@@ -125,5 +125,7 @@ export const ReviewDecisionRecordSchema = z.object({
   boardStatus: ReviewBoardStatus,
   verdict: ReviewVerdictOutcome.optional(),
   verified: z.boolean(),
+  /** The workflow event that produced this step, when one did. */
+  event: z.string().trim().min(1).max(80).optional(),
 });
 export type ReviewDecisionRecord = z.infer<typeof ReviewDecisionRecordSchema>;

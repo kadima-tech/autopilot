@@ -32,9 +32,10 @@ pub struct ProjectWorkflowNode {
     /// The plugin that contributes this node's container.
     #[contract(schema = plugin_id())]
     pub plugin: String,
-    /// The view it opens, as `<plugin>/<contribution>`.
+    /// The view it opens, as `<plugin>/<contribution>`. Absent when the
+    /// container has no screen of its own.
     #[contract(schema = contribution_ref_schema())]
-    pub view: String,
+    pub view: Option<String>,
     /// The node container. Absent on a document saved before containers existed.
     #[contract(schema = contribution_ref_schema())]
     pub agent: Option<String>,
@@ -219,8 +220,8 @@ mod tests {
     #[test]
     fn the_preset_is_planning_leading_engineering_design_and_canvas() {
         let workflow = default_project_workflow();
-        assert_eq!(workflow.lead().map(|node| node.view.as_str()), Some("autopilot.planning/view"));
-        let views: Vec<&str> = workflow.ordered_nodes().iter().map(|node| node.view.as_str()).collect();
+        assert_eq!(workflow.lead().and_then(|node| node.view.as_deref()), Some("autopilot.planning/view"));
+        let views: Vec<&str> = workflow.ordered_nodes().iter().filter_map(|node| node.view.as_deref()).collect();
         assert_eq!(
             views,
             ["autopilot.planning/view", "autopilot.engineering/view", "autopilot.design/view", "autopilot.canvas/view"]
