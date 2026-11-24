@@ -80,6 +80,12 @@ import { loadGrantRow, mapGrant } from "./access-grant-store";
 import { runtimeVaultAccess } from "./harness-credentials";
 import { offeredCapabilities } from "./runtime-capabilities";
 import type { Db } from "../db";
+import { userMachine, userRuntime } from "./user-computer";
+
+/** `defaultComputer`'s answer when the user's computer is known but runs no worker. */
+const USER_COMPUTER_HAS_NO_WORKER = "\u0000user-computer-has-no-worker";
+const NO_WORKER_ON_USER_COMPUTER =
+  "The user's computer runs no Autopilot worker, so nothing can run there. Ask the user to start one on it (in the checkout: `AUTOPILOT_REMOTE_URL=<control plane> AUTOPILOT_REMOTE_WORKER=1 pnpm dev`) and approve it, or to name another computer with --computer.";
 import { toIso } from "../db";
 import { newId } from "./ids";
 import { recordAudit, type AuditSubjectKind } from "./settings-audit";
@@ -185,6 +191,8 @@ When the problem shows up on the user's computer or in their running app, look t
     autopilot investigate run --target "<target>" -- <command>
     autopilot investigate watch --target "<target>" --log <path> --label "<what you watch>"
     autopilot investigate output <watchId>   ·   autopilot investigate stop <watchId>
+
+"The user's computer" or "my computer" is the computer the user is working from: \`targets\` marks it \`user: true\` (and names it in \`userComputer\`), and a request that names no \`--computer\` goes there. The computer this run is on (\`current: true\`) is usually a different machine; use it only when the user means that one.
 
 Find out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.
 
@@ -412,9 +420,11 @@ export class Investigations {
       `select * from investigation_targets where project_id = $1 and state <> 'revoked' order by created_at asc`,
       [run.projectId],
     );
+    const user = await userRuntime(this.db);
     return {
       ok: true,
       mode: projectInvestigationMode(configuration),
+      userComputer: user ? { runtimeId: user.id, name: user.name } : null,
       computers: runtimes.map((row) => {
         const capabilities = parseObject(row.capabilities);
         return {
@@ -425,10 +435,24 @@ export class Investigations {
           online: online.has(String(row.id)),
           commit: typeof capabilities.commit === "string" ? capabilities.commit : null,
           current: String(row.id) === run.runtimeId,
+          user: String(row.id) === user?.id,
         };
       }),
       targets: await this.targetViews(rows),
     };
+  }
+
+  /**
+   * The computer a request means when it names none: the one the user is
+   * working from (the app sent its machine with their last action), else the
+   * one this run is on.
+   */
+  private async defaultComputer(run: InvestigateRun): Promise<string> {
+    const user = await userRuntime(this.db);
+    if (user) return user.id;
+    // The user's computer is known but runs no worker: never quietly use another one.
+    if (await userMachine(this.db)) return USER_COMPUTER_HAS_NO_WORKER;
+    return run.runtimeId ?? "";
   }
 
   /** An approved computer, by id or name. */
@@ -436,6 +460,9 @@ export class Investigations {
     const rows = await this.db.rows<Row>(
       `select id, name from runtimes where approval_state = 'approved' and removed_at is null order by name asc`,
     );
+    if (value === USER_COMPUTER_HAS_NO_WORKER) {
+      return { error: NO_WORKER_ON_USER_COMPUTER };
+    }
     const wanted = value.trim().toLowerCase();
     if (!wanted) {
       if (rows.length === 1) return { id: String(rows[0]!.id), name: String(rows[0]!.name ?? rows[0]!.id) };
@@ -457,7 +484,7 @@ export class Investigations {
     if (kindWanted === "login") {
       const login = text(body.login ?? body.target, 40).toLowerCase().replace(/ login$/, "");
       if (!INVESTIGATION_LOGINS.includes(login)) return { ok: false, error: `Name the login with --login: ${INVESTIGATION_LOGINS.join(", ")}.` };
-      const computer = await this.resolveComputer(text(body.computer, 200) || (run.runtimeId ?? ""), run);
+      const computer = await this.resolveComputer(text(body.computer, 200) || (await this.defaultComputer(run)), run);
       if ("error" in computer) return { ok: false, error: computer.error };
       return this.requestLogin(run, login, computer, text(body.scope, 2000));
     }
@@ -465,7 +492,7 @@ export class Investigations {
     if (!name) return { ok: false, error: 'A target needs a name, such as "MyApp (dev build)".' };
     const scope = text(body.scope, 2000);
     if (!scope) return { ok: false, error: "Say what you want to investigate and why (--scope)." };
-    const computer = await this.resolveComputer(text(body.computer, 200), run);
+    const computer = await this.resolveComputer(text(body.computer, 200) || (await this.defaultComputer(run)), run);
     if ("error" in computer) return { ok: false, error: computer.error };
     const kind: InvestigationTargetKind = kindWanted === "computer" ? "computer" : "app";
     const logs = (Array.isArray(body.logs) ? body.logs : typeof body.logs === "string" ? [body.logs] : [])
@@ -564,7 +591,7 @@ export class Investigations {
     }
     const envVar = text(body.envVar ?? body.env, 64) || INVESTIGATION_CREDENTIAL_ENV;
     if (!isInvestigationEnvVar(envVar)) return { ok: false, error: `--env names the variable the credential is put in, in capitals, such as DATABASE_URL (not ${envVar}).` };
-    const computer = await this.resolveComputer(text(body.computer, 200) || (run.runtimeId ?? ""), run);
+    const computer = await this.resolveComputer(text(body.computer, 200) || (await this.defaultComputer(run)), run);
     if ("error" in computer) return { ok: false, error: computer.error };
     const key = investigationNameKey(name);
     const details = { ...parseDetails({}), grantId: grant.id, environment: grant.environment, envVar };
@@ -733,8 +760,10 @@ export class Investigations {
       const { name: projectName } = await this.project(run.projectId);
       return { row: approved[0]!, details: parseDetails(approved[0]!.details), runtimeId: CONTROL_PLANE_RUNTIME, computer: "Control plane", projectName };
     }
-    // A live system runs where the run is, unless the agent names a computer.
-    let runtimeId = kind === "system" && run.runtimeId ? run.runtimeId : String(approved[0]!.runtime_id);
+    // A live system is reached from the user's computer (their logins are there), unless the agent names one.
+    const reachFrom = kind === "system" && !computerWanted ? await this.defaultComputer(run) : "";
+    if (reachFrom === USER_COMPUTER_HAS_NO_WORKER) return { error: NO_WORKER_ON_USER_COMPUTER };
+    let runtimeId = reachFrom || String(approved[0]!.runtime_id);
     if (computerWanted) {
       const computer = await this.resolveComputer(computerWanted, run);
       if ("error" in computer) return { error: computer.error };

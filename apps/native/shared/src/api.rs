@@ -674,6 +674,15 @@ pub struct UsageReport {
     pub updated_at: Option<String>,
 }
 
+/// The header naming the computer a request comes from (its machine id).
+pub const MACHINE_HEADER: &str = "x-autopilot-machine";
+
+/// This computer's machine id, read once.
+fn this_machine() -> Option<&'static str> {
+    static MACHINE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    MACHINE.get_or_init(crate::machine::machine_id).as_deref()
+}
+
 /// A worker machine (`RuntimeView`).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -1359,9 +1368,13 @@ impl ApiClient {
     }
 
     /// A request with the auth header on `agent`, for callers (the stream)
-    /// that need their own timeouts.
+    /// that need their own timeouts. It names this computer, so the control
+    /// plane knows which computer the user is working from.
     pub fn request_on(&self, agent: &ureq::Agent, method: &str, path: &str) -> ureq::Request {
-        let request = agent.request(method, &self.url(path));
+        let mut request = agent.request(method, &self.url(path));
+        if let Some(machine) = this_machine() {
+            request = request.set(MACHINE_HEADER, machine);
+        }
         match self.authorization() {
             Some(value) => request.set("Authorization", &value),
             None => request,

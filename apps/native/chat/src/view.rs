@@ -1236,18 +1236,7 @@ impl<S: ChatSource> Render for ChatView<S> {
             }))
             .child(timeline)
             .children(jump)
-            .when(!pinned.is_empty(), |el| {
-                el.child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .px(px(20.))
-                        .pb(px(8.))
-                        .children(pinned),
-                )
-            })
+            .when(!pinned.is_empty(), |el| el.child(pinned_stack(pinned)))
             .children(tray)
             .child(bottom)
             .children(viewer)
@@ -1258,6 +1247,37 @@ impl<S: ChatSource> Focusable for ChatView<S> {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.input.focus_handle(cx)
     }
+}
+
+/// The share of the chat's height the pinned items take before they scroll,
+/// so the composer and the transcript above stay on screen however many
+/// decisions wait.
+const PINNED_MAX_SHARE: f32 = 0.6;
+/// The pinned stack's element id, and its selector in tests.
+const PINNED_STACK: &str = "chat-pinned";
+
+/// The items pinned above the composer, one under the other. Each takes
+/// the height of its content: a card fills the width of its row (`flex_1`),
+/// never a share of the stack's height, so a one-line card beside a tall
+/// approval leaves the approval's decisions on screen (issue #619). When
+/// they need more room than [`PINNED_MAX_SHARE`] of the chat, they scroll.
+fn pinned_stack(pinned: Vec<AnyElement>) -> impl IntoElement {
+    div()
+        .id(PINNED_STACK)
+        .debug_selector(|| PINNED_STACK.to_owned())
+        .flex_none()
+        .max_h(gpui::relative(PINNED_MAX_SHARE))
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .px(px(20.))
+        .pb(px(8.))
+        .children(
+            pinned
+                .into_iter()
+                .map(|item| div().flex_none().w_full().flex().child(item)),
+        )
 }
 
 /// Builds the chat of a feature in one call.
@@ -1435,6 +1455,112 @@ mod draft_tests {
         assert!(
             width < px(2000.),
             "the transcript took the width of its longest line: {width:?}"
+        );
+    }
+
+    fn approval(id: &str, data: serde_json::Value) -> ChatEntry {
+        ChatEntry {
+            key: id.into(),
+            role: ChatRole::System,
+            kind: autopilot_shared::chat::ChatEntryKind::Widget,
+            widget: Some(autopilot_shared::chat::ChatWidgetData {
+                kind: autopilot_shared::chat::WidgetKind::Approval,
+                data,
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// A window the size of a laptop screen, holding the chat.
+    struct Screen(Entity<ChatView<Conversation>>);
+
+    impl Render for Screen {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().flex().flex_col().child(self.0.clone())
+        }
+    }
+
+    /// Issue #619: an investigation approval pinned beside a one-line card
+    /// got the same height as it, so its decisions were cut off below the
+    /// card and could not be pressed. Every pinned card is as tall as its
+    /// content.
+    #[gpui::test]
+    fn a_pinned_card_keeps_its_decisions_beside_a_shorter_one(cx: &mut TestAppContext) {
+        let chat = open("ws_1", cx);
+        let source = cx.read(|cx| chat.read(cx).source.clone());
+        cx.update(|cx| {
+            source.update(cx, |source, cx| {
+                source.view.pinned = vec![
+                    approval(
+                        "apv_read",
+                        serde_json::json!({
+                            "approvalId": "apv_read",
+                            "action": "investigate_command",
+                            "title": "Approve a read",
+                            "scope": {
+                                "target": "Autopilot Bash activity timers", "computer": "Mac Studio", "project": "Autopilot",
+                                "mode": "ask", "modeLabel": "Ask mode",
+                                "command": "http://localhost:3001/api/projects",
+                                "parts": [{ "text": "http://localhost:3001/api/projects", "decision": "ask", "reason": "Not covered by a rule", "rule": null }],
+                                "prefix": null, "prefixLabel": null,
+                                "reaches": ["computer", "project"], "reach": "computer",
+                                "approveLabel": "Yes", "declineLabel": "No, tell the agent what to do instead", "alwaysAsk": true
+                            }
+                        }),
+                    ),
+                    approval(
+                        "apv_short",
+                        serde_json::json!({ "approvalId": "apv_short", "title": "Discovery blocked · Missing access" }),
+                    ),
+                ];
+                source.view.open_decisions = ["apv_read".to_owned(), "apv_short".to_owned()].into_iter().collect();
+                cx.notify();
+            })
+        });
+        let (_, window) = cx.add_window_view(|_, _| Screen(chat.clone()));
+        window.simulate_resize(gpui::size(px(1728.), px(1084.)));
+        window.run_until_parked();
+        let card = window
+            .debug_bounds(widgets::INVESTIGATION_CARD)
+            .expect("the investigation card is drawn");
+        let actions = window
+            .debug_bounds(widgets::INVESTIGATION_ACTIONS)
+            .expect("its decisions are laid out");
+        assert!(
+            actions.bottom() <= card.bottom(),
+            "the decisions end at {:?}, below the card's edge at {:?}",
+            actions.bottom(),
+            card.bottom()
+        );
+    }
+
+    /// However many decisions wait, the pinned stack scrolls inside its
+    /// share of the chat, and the composer below it stays on screen.
+    #[gpui::test]
+    fn many_pinned_cards_scroll_instead_of_pushing_the_composer_away(cx: &mut TestAppContext) {
+        let chat = open("ws_1", cx);
+        let source = cx.read(|cx| chat.read(cx).source.clone());
+        let ids: Vec<String> = (0..30).map(|i| format!("apv_{i}")).collect();
+        cx.update(|cx| {
+            source.update(cx, |source, cx| {
+                source.view.pinned = ids
+                    .iter()
+                    .map(|id| approval(id, serde_json::json!({ "approvalId": id, "title": format!("Approve {id}") })))
+                    .collect();
+                source.view.open_decisions = ids.iter().cloned().collect();
+                cx.notify();
+            })
+        });
+        let (_, window) = cx.add_window_view(|_, _| Screen(chat.clone()));
+        window.simulate_resize(gpui::size(px(1000.), px(800.)));
+        window.run_until_parked();
+        let stack = window
+            .debug_bounds(PINNED_STACK)
+            .expect("the pinned stack is drawn");
+        assert!(
+            stack.size.height <= px(800. * PINNED_MAX_SHARE),
+            "the pinned stack took {:?} of an 800px window",
+            stack.size.height
         );
     }
 }
