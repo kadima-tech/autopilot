@@ -109,8 +109,10 @@ so that this comes late.
 | MCP settings (`GET /api/mcp`, clients, grants, calls; 8 routes) | Rust, held by the parity test. `POST /api/mcp`, the protocol, is still TypeScript: it writes notes and broadcasts |
 | References (`GET /api/references`) | Rust, held to the TypeScript handler by `tests/references.rs`. The TypeScript handler stays because the Docker image runs the TypeScript API alone; without it every reference in chat read as unavailable there |
 | Project workflow (`GET`/`PUT /api/projects/:id/workflow`) | Rust only, new here (no TypeScript handler); `tests/project_workflow.rs`. Stored at `projects.configuration.workflow`; `project.update` keeps it (`keepProjectWorkflow`) |
-| Memory reads, settings | Next: no event-bus writes |
-| Supervisor, memory writes from runs | With the chat engine |
+| Memory reads and sharing (search, detail, index state, candidates, run contexts; 7 routes) | Rust, held by the parity test |
+| `GET /api/settings` | Rust, held by the parity test. Saving settings is a command, still TypeScript |
+| Memory corrections and index rebuilds | With the event stream: a correction appends a chat event and broadcasts, and both write the search vector, whose SQL stays in one place |
+| Supervisor, run tools (memory candidates and the other agent tool endpoints) | With the chat engine and the lease checks |
 | Workspace and plugins, projects and snapshot views | Needs the forge and tracker registries, so the GitHub, GitLab and Linear plugins move with them |
 | Event store, `/api/stream`, commands, worker hub, chat, planning, design | Last: everything else depends on them |
 

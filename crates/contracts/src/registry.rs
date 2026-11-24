@@ -345,6 +345,8 @@ constants! {
     "MCP_SCOPE_LABELS" => labels(mcp::McpScope::ALL, mcp::McpScope::as_str, |v| v.label().into()),
     "MEMORY_CANDIDATE_PROMPT" => prompt_parts::memory_candidate_prompt(),
     "MEMORY_LIMITS" => memory::memory_limits(),
+    "MEMORY_MAX_QUERY_TERMS" => memory::MEMORY_MAX_QUERY_TERMS,
+    "MEMORY_QUERY_STOP_WORDS" => memory::MEMORY_QUERY_STOP_WORDS,
     "MEMORY_SOURCES" => memory::MEMORY_SOURCES,
     "MEMORY_STATUSES" => memory::MEMORY_STATUSES,
     "MODEL_TARGET" => routing::MODEL_TARGET,

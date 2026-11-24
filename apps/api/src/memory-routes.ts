@@ -7,7 +7,11 @@ import {
 } from "@autopilot/contracts";
 import type { MemoryService } from "./domain/memory";
 
+/** Invalid input reads like every other route's: the first issue's message, not zod's issue list as JSON. */
 function message(err: unknown): string {
+  if (err && typeof err === "object" && (err as { name?: string }).name === "ZodError") {
+    return (err as { issues: Array<{ message?: string }> }).issues[0]?.message ?? "Invalid input";
+  }
   return err instanceof Error ? err.message : String(err);
 }
 
@@ -18,6 +22,13 @@ function statusFor(err: unknown): number {
   return 400;
 }
 
+/**
+ * The reads and `POST …/memories/:id/share` are served by the Rust server
+ * (apps/server/src/routes/memory.rs); these handlers are the reference it is
+ * held to until the TypeScript API goes, and change with it (tests/parity.rs
+ * compares them). Corrections, index rebuilds and the agent tool endpoints
+ * are still served here.
+ */
 export function registerMemoryRoutes(app: FastifyInstance, memory: MemoryService) {
   const respond = async (reply: FastifyReply, fn: () => Promise<unknown>) => {
     try {

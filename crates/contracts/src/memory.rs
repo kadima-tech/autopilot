@@ -23,6 +23,18 @@ pub enum MemorySource {
 
 pub const MEMORY_SOURCES: &[&str] = MemorySource::WIRE;
 
+/// Words that say nothing about which memory is relevant, including chat filler.
+pub const MEMORY_QUERY_STOP_WORDS: &[&str] = &[
+    "the", "and", "for", "with", "that", "this", "from", "into", "when", "where", "what", "which", "who", "why", "how",
+    "our", "your", "you", "are", "was", "were", "has", "have", "had", "not", "but", "its", "their", "them", "then",
+    "than", "all", "any", "can", "could", "should", "would", "will", "about", "over", "under", "also", "just", "like",
+    "want", "need", "please", "let", "lets", "get", "got", "make", "made", "use", "using", "one", "now", "did", "does",
+    "done", "yes", "okay", "thanks", "think", "know", "there", "here", "some", "more", "very", "much", "out", "too",
+];
+
+/// At most this many distinguishing words of a query are searched for.
+pub const MEMORY_MAX_QUERY_TERMS: usize = 24;
+
 #[view]
 pub struct MemorySearchLimits {
     pub max_results: usize,

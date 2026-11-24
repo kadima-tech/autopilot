@@ -97,6 +97,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
 
   app.get("/api/version", async () => updates.snapshot());
 
+  // Served by the Rust server (apps/server/src/routes/settings.rs); kept as the
+  // reference tests/parity.rs holds it to. Saving settings is still served here.
   app.get("/api/settings", async () => appSettingsView(db));
 
   const saveSettings = async (body: unknown, reply: FastifyReply) => {

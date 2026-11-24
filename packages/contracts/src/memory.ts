@@ -15,6 +15,18 @@ export const MEMORY_SOURCES = ["pm_assessment", "user_correction", "share"] as c
 export type MemorySource = (typeof MEMORY_SOURCES)[number];
 
 /** Hard caps for the two places memory may enter a context. */
+/** Words that say nothing about which memory is relevant, including chat filler. */
+export const MEMORY_QUERY_STOP_WORDS = [
+  "the", "and", "for", "with", "that", "this", "from", "into", "when", "where", "what", "which", "who", "why", "how",
+  "our", "your", "you", "are", "was", "were", "has", "have", "had", "not", "but", "its", "their", "them", "then",
+  "than", "all", "any", "can", "could", "should", "would", "will", "about", "over", "under", "also", "just", "like",
+  "want", "need", "please", "let", "lets", "get", "got", "make", "made", "use", "using", "one", "now", "did", "does",
+  "done", "yes", "okay", "thanks", "think", "know", "there", "here", "some", "more", "very", "much", "out", "too",
+] as const;
+
+/** At most this many distinguishing words of a query are searched for. */
+export const MEMORY_MAX_QUERY_TERMS = 24;
+
 export const MEMORY_LIMITS = {
   search: { maxResults: 20, defaultResults: 10 },
   pm: { maxItems: 5, maxTokens: 700, maxChars: 2800, maxItemChars: 480 },

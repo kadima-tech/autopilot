@@ -34,10 +34,19 @@ event. Look there first when a run looks stuck.
 - **Changed:** the worker classifies a refused push (`branch_moved`, `credential`, `workflow_scope`, `rule`, `other`) and reports `pushRefused` in `complete`. A refusal that would repeat is stored on the hold (`workstreams.unpushed_refused`, `refused` on `workstream.unpushed.held`): no run is leased, and the attention offers **Try the push again** (`workstream.unpushed.retry`) and **Discard**. The GitHub OAuth connection now requests `repo workflow`. Every follow-up run starts with how the previous run ended (`apps/api/src/domain/run-brief.ts`), and the pull-request prompt no longer promises a PR. At boot, runs the table records as ended get their missing ending event (`run-reconcile.ts`), so a steering interrupt cut off by a restart no longer leaves a workstream "running".
 - **After deploy:** reconnect GitHub in the app so the connection gets the `workflow` scope (an existing token keeps the scopes it was granted), then press **Try the push again** on any workstream that shows "The forge refused the push". `select id, unpushed_refused from workstreams where unpushed_refused is not null;` lists them.
 
+### 2026-11-21 — Moved memory reads, sharing and the settings read to the Rust server
+
+- **Moved:** memory search, a memory's detail, the index state, the candidate inbox, a project's and a workstream's run memory contexts, sharing a memory, and `GET /api/settings` (with the install-wide Jev view). All are held to the TypeScript handlers by `tests/parity.rs`, against fixtures for an indexed, a superseded, an unindexed and a shared memory, versions, candidates and run contexts.
+- **Stays in TypeScript, on purpose:** corrections append a chat event and broadcast; corrections and index rebuilds both write the search vector, so `MEMORY_SEARCH_VECTOR_SQL` keeps one writer. The agent tool endpoints authenticate a lease. `PATCH` and the rebuild `POST` reach TypeScript through the server's per-method forwarding.
+- **Parity detail:** `ts_rank_cd` returns float4. Node parses Postgres' shortest text form (`0.1`), while sqlx would widen the binary value (`0.10000000149…`), so the server reads the rank as text before scoring.
+- **Behaviour change, both sides:** invalid memory query or share input now answers with the first issue's message instead of zod's issue list as JSON, as the MCP routes did in #458.
+- **Verified:** the parity test, with changing the score weight and dropping the Jev view each making it fail; server tests and clippy; the API suite (869); `pnpm typecheck`.
+
 ### 2026-11-21 — The API image was missing the canvas plugin's dependencies
 
 - **Why:** "Map the current app" answered "Not Found" on the cluster. The API log showed `[plugin autopilot.canvas] routes not served: Cannot find package 'zod'`: the Dockerfile's `deps` stage listed each plugin's `package.json` by hand and `plugins/canvas` had never been added.
 - **Changed:** a `manifests` stage gathers every `packages/*/package.json` and `plugins/*/package.json` before `pnpm install`, and the smoke test fails when the API logs that a built-in plugin's routes are not served or it failed to start.
+
 
 ### 2026-11-20 — Moved the tool library and MCP settings routes to the Rust server
 
@@ -260,6 +269,8 @@ event. Look there first when a run looks stuck.
 - **Trigger:** porting a route group from `apps/api` to `apps/server`, until the TypeScript API is gone (first done for routing on 2026-11-19).
 - **How:** follow "Moving a route" in `docs/server.md`: port the handler and its domain module, add its requests to `apps/server/tests/parity.rs`, mark the TypeScript handler as the reference, and keep logic other TypeScript code still calls where it is. Break one message on purpose to see the parity test fail before trusting it. A write that the TypeScript side broadcasts on its event bus waits until `/api/stream` moves.
 - **Watch:** a TypeScript change to a ported route fails the parity test until the Rust side matches. The fix is to port the change, not to drop the case from the test.
+- **Check the error handler:** a route that sends `err.message` for a thrown `ZodError` answers with zod's whole issue list as JSON. Change it to the first issue's message on both sides before porting, as was done for MCP (#458) and memory; the Rust side gets that message from `ContractError::message()`.
+- **Check number columns:** `float4` values (such as `ts_rank_cd`) must be read as text, because Node parses Postgres' text form and a widened float differs.
 
 ### Porting a contracts change to Rust
 

@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import {
   MEMORY_LIMITS,
+  MEMORY_MAX_QUERY_TERMS,
+  MEMORY_QUERY_STOP_WORDS,
   estimateMemoryTokens,
   memoryCitation,
   renderMemorySelection,
@@ -58,19 +60,11 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-/** Words that say nothing about which claim is relevant, including chat filler. */
-const QUERY_STOP_WORDS = new Set([
-  "the", "and", "for", "with", "that", "this", "from", "into", "when", "where", "what", "which", "who", "why", "how",
-  "our", "your", "you", "are", "was", "were", "has", "have", "had", "not", "but", "its", "their", "them", "then",
-  "than", "all", "any", "can", "could", "should", "would", "will", "about", "over", "under", "also", "just", "like",
-  "want", "need", "please", "let", "lets", "get", "got", "make", "made", "use", "using", "one", "now", "did", "does",
-  "done", "yes", "okay", "thanks", "think", "know", "there", "here", "some", "more", "very", "much", "out", "too",
-]);
+const QUERY_STOP_WORDS: ReadonlySet<string> = new Set(MEMORY_QUERY_STOP_WORDS);
 
-/** The distinguishing words of a query, at most `MAX_QUERY_TERMS`, in order. */
-const MAX_QUERY_TERMS = 24;
+/** The distinguishing words of a query, at most `MEMORY_MAX_QUERY_TERMS`, in order. */
 function queryTerms(query: string): string[] {
-  return [...new Set(query.toLowerCase().split(/[^a-z0-9]+/).filter((term) => term.length > 2 && !QUERY_STOP_WORDS.has(term)))].slice(0, MAX_QUERY_TERMS);
+  return [...new Set(query.toLowerCase().split(/[^a-z0-9]+/).filter((term) => term.length > 2 && !QUERY_STOP_WORDS.has(term)))].slice(0, MEMORY_MAX_QUERY_TERMS);
 }
 
 /**
