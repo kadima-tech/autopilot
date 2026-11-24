@@ -6,9 +6,10 @@
 //!   portfolio and All Work (every project's workstreams), the views the
 //!   layout routes `project.close` and `workstream.open` to.
 //! - A project tab's toggle lists the project's workflow nodes in order, each
-//!   shown by the view its node names. A project that has not saved a workflow,
-//!   or whose workflow is not read yet, uses the default (Planning leading
-//!   Engineering, Design and Canvas). A saved workflow lists only its own nodes.
+//!   shown by the view its node names, then the Workflow editor. A project
+//!   that has not saved a workflow, or whose workflow is not read yet, uses
+//!   the default (Planning leading Engineering, Design and Canvas). A saved
+//!   workflow lists only its own nodes.
 //!
 //! A sub-view is the layout's view for the node's contribution when the
 //! layout has one (so it keeps its id, title override and shortcut), else an
@@ -18,6 +19,7 @@
 
 use crate::layout::{LayoutView, WorkspaceConfig, KIND_NODE};
 use crate::projects::workflow::{default_project_workflow, ProjectWorkflow};
+use crate::projects::workflow_editor;
 use autopilot_contracts::project_workflow::ProjectWorkflowNode;
 use std::collections::{BTreeMap, HashMap};
 
@@ -87,6 +89,14 @@ pub fn project_views(workflow: &ProjectWorkflow, config: &WorkspaceConfig) -> Ve
             title: node.title.clone(),
             node: Some(node.id.clone()),
             lead: lead_id == Some(node.id.as_str()),
+        });
+    }
+    if !views.iter().any(|view| view.id() == workflow_editor::VIEW_ID) {
+        views.push(NavView {
+            entry: workflow_editor::nav_entry(),
+            title: workflow_editor::TITLE.into(),
+            node: None,
+            lead: false,
         });
     }
     views
@@ -229,9 +239,9 @@ mod tests {
         let views = project_views(default_project_workflow(), &config);
         // Planning, Engineering and Design keep their layout ids; Canvas is
         // off the default layout and opens by its contribution.
-        assert_eq!(ids(&views), ["planning", "engineering", "design", "autopilot.canvas/view"]);
+        assert_eq!(ids(&views), ["planning", "engineering", "design", "autopilot.canvas/view", "workflow"]);
         let titles: Vec<&str> = views.iter().map(|view| view.title.as_str()).collect();
-        assert_eq!(titles, ["Planning", "Engineering", "Design", "Canvas"]);
+        assert_eq!(titles, ["Planning", "Engineering", "Design", "Canvas", "Workflow"]);
         assert!(views[0].lead && views.iter().filter(|view| view.lead).count() == 1);
         assert_eq!(views[0].entry.shortcut.as_deref(), Some("cmd-2"), "the layout's entry is kept");
     }
@@ -251,8 +261,8 @@ mod tests {
         let config = WorkspaceConfig::default();
         let lean = workflow(json!([node("engineering", 1, false), node("planning", 0, true)]));
         let design = workflow(json!([node("planning", 0, true), node("design", 1, false), node("canvas", 2, false)]));
-        assert_eq!(ids(&project_views(&lean, &config)), ["planning", "engineering"]);
-        assert_eq!(ids(&project_views(&design, &config)), ["planning", "design", "autopilot.canvas/view"]);
+        assert_eq!(ids(&project_views(&lean, &config)), ["planning", "engineering", "workflow"]);
+        assert_eq!(ids(&project_views(&design, &config)), ["planning", "design", "autopilot.canvas/view", "workflow"]);
     }
 
     #[test]
@@ -262,9 +272,9 @@ mod tests {
             plugin.enabled = false;
         }
         let views = project_views(default_project_workflow(), &config);
-        assert_eq!(ids(&views), ["autopilot.canvas/view"], "a disabled lead is not replaced");
+        assert_eq!(ids(&views), ["autopilot.canvas/view", "workflow"], "a disabled lead is not replaced");
         let other = workflow(json!([node("design", 0, true)]));
-        assert!(project_views(&other, &config).is_empty(), "design is switched off, so its node is hidden");
+        assert_eq!(ids(&project_views(&other, &config)), ["workflow"], "design is switched off, so its node is hidden");
     }
 
     #[test]
@@ -277,7 +287,7 @@ mod tests {
         });
         assert_eq!(
             ids(&project_views(default_project_workflow(), &config)),
-            ["planning", "engineering", "design"]
+            ["planning", "engineering", "design", "workflow"]
         );
     }
 
@@ -290,7 +300,7 @@ mod tests {
             { "id": "eng2", "title": "Again", "plugin": "autopilot.engineering", "view": "autopilot.engineering/view", "order": 2 },
         ]));
         let views = project_views(&doubled, &config);
-        assert_eq!(ids(&views), ["planning", "engineering"]);
+        assert_eq!(ids(&views), ["planning", "engineering", "workflow"]);
         assert_eq!(views[1].title, "Build", "the node's title names the sub-view");
     }
 
@@ -329,10 +339,10 @@ mod tests {
             lead: false,
         };
         let (shown, selected) = toggle(views.clone(), Some(engineering));
-        assert_eq!(ids(&shown), ["planning"]);
+        assert_eq!(ids(&shown), ["planning", "workflow"]);
         assert_eq!(selected, None);
         let (shown, selected) = toggle(views.clone(), Some(views[0].clone()));
-        assert_eq!((ids(&shown), selected), (vec!["planning"], Some(0)));
+        assert_eq!((ids(&shown), selected), (vec!["planning", "workflow"], Some(0)));
         assert_eq!(toggle(views, None).1, None);
         assert_eq!(intent_target(&lean, &config, "task.open").as_deref(), Some("planning"));
         assert_eq!(intent_target(&lean, &config, "workstream.open"), None);

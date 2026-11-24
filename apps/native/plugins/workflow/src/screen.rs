@@ -1,12 +1,18 @@
 //! The workflow canvas: pan, zoom, select, move, connect, and the right-click
-//! menu. The graph comes from a [`CanvasSource`]. The built-in source is a
-//! stub until the workflow model is connected; nothing here is saved on a project.
+//! menu. The graph is the project's stored workflow. A project that has not
+//! saved one is drawn as the default workflow, and each edit saves it.
 
+use autopilot_kit::screen;
 use autopilot_plugin::Workspace;
+use autopilot_shared::api::ApiClient;
+use autopilot_shared::layout::WorkspaceConfig;
+use autopilot_shared::projects::workflow::default_project_workflow;
 use autopilot_shared::projects::workflow_editor::{
-    context_menu, in_port, node_rect, out_port, CanvasNode, CanvasSession, CanvasSource, Hit, MenuEffect, NodeRole,
-    StubCanvas, NODE_H, NODE_W,
+    container_offers, context_menu, in_port, node_rect, out_port, ContainerOffer, CanvasNode, Hit, MenuEffect, NodeRole,
+    WorkflowCanvas, NODE_H, NODE_W,
 };
+use autopilot_shared::projects::workflow::ProjectWorkflowSource;
+use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::viewport::{wheel_zoom, Viewport, ZoomRange};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{hint_text, Button};
@@ -20,7 +26,7 @@ use std::rc::Rc;
 
 const ZOOM: ZoomRange = ZoomRange { min: 0.35, max: 2.0 };
 const DRAG_SLOP: f64 = 4.;
-const PREVIEW_NOTE: &str = "Preview. Not connected to the project workflow yet.";
+const DEFAULT_NOTE: &str = "Showing the default workflow. Edits are saved on this project.";
 
 #[derive(Clone)]
 enum Drag {
@@ -39,9 +45,15 @@ struct OpenMenu {
 }
 
 pub struct WorkflowScreen {
-    source: Box<dyn CanvasSource>,
-    session: CanvasSession,
+    client: Option<ApiClient>,
+    project_id: Option<String>,
     project_name: String,
+    offers: Vec<ContainerOffer>,
+    canvas: WorkflowCanvas,
+    loading: bool,
+    saving: bool,
+    /// Bumped when the project changes or an edit is saved, so a late answer is dropped.
+    generation: u64,
     viewport: Viewport,
     fitted: bool,
     status: String,
@@ -52,16 +64,34 @@ pub struct WorkflowScreen {
 }
 
 impl WorkflowScreen {
-    /// Draw `source`. `menu` opens the Add node list, for a capture of it.
-    pub fn open(source: Box<dyn CanvasSource>, menu: bool, cx: &mut Context<Self>) -> Self {
-        let session = CanvasSession::open(source.as_ref());
+    pub fn open(client: ApiClient, cx: &mut Context<Self>) -> Self {
+        Self::from_canvas(Some(client), WorkflowCanvas::showing(default_project_workflow().clone(), Vec::new()), false, cx)
+    }
+
+    /// The default workflow, for a capture. Nothing is saved.
+    pub fn preview(menu: bool, cx: &mut Context<Self>) -> Self {
+        let offers = container_offers(&WorkspaceConfig::default().plugins);
+        Self::from_canvas(
+            None,
+            WorkflowCanvas::showing(default_project_workflow().clone(), offers),
+            menu,
+            cx,
+        )
+    }
+
+    fn from_canvas(client: Option<ApiClient>, canvas: WorkflowCanvas, menu: bool, cx: &mut Context<Self>) -> Self {
         let mut screen = Self {
-            source,
-            session,
+            client,
+            project_id: None,
             project_name: String::new(),
+            offers: Vec::new(),
+            canvas,
+            loading: false,
+            saving: false,
+            generation: 0,
             viewport: Viewport::default(),
             fitted: false,
-            status: PREVIEW_NOTE.to_owned(),
+            status: DEFAULT_NOTE.to_owned(),
             drag: None,
             menu: None,
             bounds: Rc::default(),
@@ -73,22 +103,108 @@ impl WorkflowScreen {
         screen
     }
 
-    /// The stub drawing, for the capture example.
-    pub fn preview(menu: bool, cx: &mut Context<Self>) -> Self {
-        Self::open(Box::new(StubCanvas::demo()), menu, cx)
-    }
-
-    pub fn set_project_name(&mut self, name: String, cx: &mut Context<Self>) {
-        if self.project_name == name {
+    pub fn set_project(&mut self, id: Option<String>, name: String, offers: Vec<ContainerOffer>, cx: &mut Context<Self>) {
+        let same = self.project_id == id;
+        self.project_name = name;
+        self.offers = offers.clone();
+        if same {
+            self.canvas.set_offers(offers);
+            cx.notify();
             return;
         }
-        self.project_name = name;
-        cx.notify();
+        self.project_id = id;
+        self.fitted = false;
+        self.menu = None;
+        self.drag = None;
+        self.generation += 1;
+        if self.project_id.is_some() {
+            self.load(cx);
+        } else {
+            self.loading = false;
+            self.canvas = WorkflowCanvas::showing(default_project_workflow().clone(), offers);
+            self.status = "Open a project to save edits to this workflow.".into();
+            cx.notify();
+        }
     }
 
-    fn commit(&mut self) {
-        self.source.commit(&self.session.snapshot());
-        self.status = "Kept in this preview. The project workflow is not connected yet.".into();
+    /// A `projects` hint. Skipped while a read or a save is in flight, or while a card is being dragged.
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.loading || self.saving || self.drag.is_some() || self.project_id.is_none() {
+            return;
+        }
+        self.generation += 1;
+        self.load(cx);
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.client.clone() else { return };
+        let Some(id) = self.project_id.clone() else { return };
+        let generation = self.generation;
+        self.loading = true;
+        screen::fetch(
+            &client,
+            cx,
+            move |client| client.project_workflow(&id),
+            move |this, result, _| {
+                if this.generation != generation {
+                    return;
+                }
+                this.loading = false;
+                match result {
+                    Ok(view) => {
+                        let note = match view.source {
+                            ProjectWorkflowSource::Default => DEFAULT_NOTE,
+                            ProjectWorkflowSource::Saved => "Saved workflow.",
+                        };
+                        this.canvas = WorkflowCanvas::from_view(&view, this.offers.clone());
+                        this.status = note.into();
+                    }
+                    Err(error) => {
+                        this.canvas = WorkflowCanvas::showing(default_project_workflow().clone(), this.offers.clone());
+                        this.status = error.to_string();
+                    }
+                }
+            },
+        );
+    }
+
+    fn commit(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        self.generation += 1;
+        let generation = self.generation;
+        let Some(client) = self.client.clone() else {
+            self.status = "Preview of the default workflow.".into();
+            return;
+        };
+        let Some(id) = self.project_id.clone() else {
+            self.status = "Open a project to save this workflow.".into();
+            return;
+        };
+        let workflow = self.canvas.workflow().clone();
+        self.saving = true;
+        self.status = "Saving…".into();
+        screen::fetch(
+            &client,
+            cx,
+            move |client| client.save_project_workflow(&id, &workflow),
+            move |this, result, _| {
+                if this.generation != generation {
+                    return;
+                }
+                this.saving = false;
+                match result {
+                    Ok(view) => {
+                        let selected = this.canvas.selected().map(str::to_owned);
+                        this.canvas = WorkflowCanvas::from_view(&view, this.offers.clone());
+                        this.canvas.select(selected);
+                        this.status = "Saved".into();
+                    }
+                    Err(error) => this.status = error.to_string(),
+                }
+            },
+        );
     }
 
     fn view_size(&self) -> (f64, f64) {
@@ -110,7 +226,7 @@ impl WorkflowScreen {
         if width < 40. || height < 40. {
             return;
         }
-        self.viewport = Viewport::fit(self.session.content_bounds().inflate(32.), width, height, 28., ZOOM);
+        self.viewport = Viewport::fit(self.canvas.content_bounds().inflate(32.), width, height, 28., ZOOM);
         self.fitted = true;
     }
 
@@ -120,24 +236,27 @@ impl WorkflowScreen {
     }
 
     fn pointer_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
         window.focus(&self.focus);
         self.menu = None;
         let Some(local) = self.local(event.position) else {
             return;
         };
         let world = self.viewport.to_world(local.0, local.1);
-        match self.session.hit(world.0, world.1) {
+        match self.canvas.hit(world.0, world.1) {
             Hit::OutPort(index) => {
-                let id = self.session.nodes()[index].id.clone();
-                self.session.select(Some(id.clone()));
+                let id = self.canvas.nodes()[index].id.clone();
+                self.canvas.select(Some(id.clone()));
                 self.drag = Some(Drag::Connect { from: id, x: world.0, y: world.1 });
             }
             Hit::Node(index) => {
                 let (id, x, y) = {
-                    let node = &self.session.nodes()[index];
+                    let node = &self.canvas.nodes()[index];
                     (node.id.clone(), node.x, node.y)
                 };
-                self.session.select(Some(id.clone()));
+                self.canvas.select(Some(id.clone()));
                 self.drag = Some(Drag::Move {
                     id,
                     from_x: local.0,
@@ -148,7 +267,7 @@ impl WorkflowScreen {
                 });
             }
             Hit::Canvas => {
-                self.session.select(None);
+                self.canvas.select(None);
                 self.drag = Some(Drag::Pan { from_x: local.0, from_y: local.1, pan: self.viewport.pan });
             }
         }
@@ -156,15 +275,18 @@ impl WorkflowScreen {
     }
 
     fn pointer_right(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
         cx.stop_propagation();
         window.focus(&self.focus);
         let Some(local) = self.local(event.position) else {
             return;
         };
         let world = self.viewport.to_world(local.0, local.1);
-        let hit = self.session.hit(world.0, world.1);
-        let id = self.session.id_at(hit).map(str::to_owned);
-        self.session.select(id);
+        let hit = self.canvas.hit(world.0, world.1);
+        let id = self.canvas.id_at(hit).map(str::to_owned);
+        self.canvas.select(id);
         self.drag = None;
         self.menu = Some(OpenMenu {
             local_x: local.0,
@@ -196,7 +318,7 @@ impl WorkflowScreen {
                 if let Some(Drag::Move { moved: flag, .. }) = self.drag.as_mut() {
                     *flag = moved;
                 }
-                self.session.move_node(&id, origin_x + dx, origin_y + dy);
+                self.canvas.move_node(&id, origin_x + dx, origin_y + dy);
             }
             Drag::Connect { .. } => {
                 if let Some(Drag::Connect { x, y, .. }) = self.drag.as_mut() {
@@ -215,20 +337,20 @@ impl WorkflowScreen {
         };
         match drag {
             Drag::Move { moved: true, .. } => {
-                self.commit();
+                self.commit(cx);
                 cx.notify();
             }
             Drag::Move { moved: false, id, origin_x, origin_y, .. } => {
-                self.session.move_node(&id, origin_x, origin_y);
+                self.canvas.move_node(&id, origin_x, origin_y);
                 cx.notify();
             }
             Drag::Connect { from, .. } => {
                 let target = local
                     .map(|point| self.viewport.to_world(point.0, point.1))
-                    .and_then(|world| self.session.id_at(self.session.hit(world.0, world.1)).map(str::to_owned));
+                    .and_then(|world| self.canvas.id_at(self.canvas.hit(world.0, world.1)).map(str::to_owned));
                 if let Some(to) = target {
-                    match self.session.connect(&from, &to) {
-                        Ok(()) => self.commit(),
+                    match self.canvas.connect(&from, &to) {
+                        Ok(()) => self.commit(cx),
                         Err(error) => self.status = error.message().into(),
                     }
                 }
@@ -269,6 +391,9 @@ impl WorkflowScreen {
     }
 
     fn choose_action(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
         if id == "add" {
             if let Some(menu) = self.menu.as_mut() {
                 menu.catalog = true;
@@ -277,7 +402,7 @@ impl WorkflowScreen {
             return;
         }
         let at = self.menu.as_ref().map(|menu| (menu.world_x, menu.world_y)).unwrap_or((0., 0.));
-        let effect = self.session.apply_menu(id, at, None);
+        let effect = self.canvas.apply_menu(id, at, None);
         self.menu = None;
         if effect == MenuEffect::Unimplemented {
             self.status = "That action is not yet implemented.".into();
@@ -286,14 +411,17 @@ impl WorkflowScreen {
     }
 
     fn choose_catalog(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
         let at = self.menu.as_ref().map(|menu| (menu.world_x, menu.world_y)).unwrap_or((0., 0.));
-        let Some(entry) = self.session.catalog().get(index).cloned() else {
+        let Some(entry) = self.canvas.catalog().get(index).cloned() else {
             return;
         };
-        match self.session.apply_menu("add", at, Some(&entry)) {
+        match self.canvas.apply_menu("add", at, Some(&entry)) {
             MenuEffect::Added(_) => {
                 self.menu = None;
-                self.commit();
+                self.commit(cx);
             }
             MenuEffect::Refused(error) => {
                 self.menu = None;
@@ -306,8 +434,9 @@ impl WorkflowScreen {
 }
 
 pub fn sync(screen: &mut WorkflowScreen, app: &Workspace, cx: &mut Context<WorkflowScreen>) {
+    let id = app.scope.project_id().map(str::to_owned);
     let name = app.scope_project().map(|project| project.name.clone()).unwrap_or_default();
-    screen.set_project_name(name, cx);
+    screen.set_project(id, name, container_offers(&app.config.plugins), cx);
 }
 
 impl Focusable for WorkflowScreen {
@@ -352,7 +481,7 @@ impl WorkflowScreen {
             .gap(px(2.))
             .child(div().text_size(text::heading()).font_weight(FontWeight::SEMIBOLD).child(title.to_owned()))
             .child(hint_text(
-                "Triggers, the entry and the steps. This drawing is a preview, not the stored workflow.",
+                "The project lead is the entry. Links are labeled with the event that carries work across them.",
             ))
             .into_any_element()
     }
@@ -400,9 +529,9 @@ impl WorkflowScreen {
 
     fn canvas(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
-        let session = self.session.clone();
+        let session = self.canvas.clone();
         let view = self.viewport;
-        let selected = self.session.selected().map(str::to_owned);
+        let selected = self.canvas.selected().map(str::to_owned);
         let bounds_cell = self.bounds.clone();
         let mut edges = edge_lines(&session);
         if let Some(Drag::Connect { from, x, y }) = &self.drag {
@@ -548,7 +677,7 @@ impl WorkflowScreen {
 
     fn catalog_rows(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
-        let listed: Vec<_> = self.session.catalog().to_vec();
+        let listed: Vec<_> = self.canvas.catalog().to_vec();
         if listed.is_empty() {
             return div()
                 .px(px(12.))
@@ -593,7 +722,7 @@ struct DrawnEdge {
     provisional: bool,
 }
 
-fn edge_lines(session: &CanvasSession) -> Vec<DrawnEdge> {
+fn edge_lines(session: &WorkflowCanvas) -> Vec<DrawnEdge> {
     let mut lines = Vec::new();
     for edge in session.edges() {
         let (Some(from), Some(to)) = (session.node(&edge.from), session.node(&edge.to)) else {

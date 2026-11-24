@@ -53,9 +53,13 @@ struct CatalogFile {
 #[serde(rename_all = "camelCase")]
 struct CatalogContainer {
     id: String,
+    plugin: String,
+    title: String,
     surface: Option<String>,
     capability: String,
     subscribes: Vec<String>,
+    #[serde(default)]
+    emits: Vec<String>,
     view: Option<String>,
     prompt: Vec<String>,
     tools: Vec<String>,
@@ -78,6 +82,38 @@ struct ContextFile {
 struct OutputFile {
     file: String,
     max_bytes: usize,
+}
+
+/// A built-in node container, the fields a project needs to place one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuiltinContainer {
+    pub id: String,
+    pub plugin: String,
+    pub title: String,
+    pub view: Option<String>,
+    pub capability: String,
+    pub emits: Vec<String>,
+    pub subscribes: Vec<String>,
+}
+
+/// The containers in `node-containers.json`. Listing one does not add it to a project.
+pub fn builtin_node_containers() -> &'static [BuiltinContainer] {
+    static LIST: OnceLock<Vec<BuiltinContainer>> = OnceLock::new();
+    LIST.get_or_init(|| {
+        catalog()
+            .iter()
+            .map(|container| BuiltinContainer {
+                id: container.id.clone(),
+                plugin: container.plugin.clone(),
+                title: container.title.clone(),
+                view: container.view.clone(),
+                capability: container.capability.clone(),
+                emits: container.emits.clone(),
+                subscribes: container.subscribes.clone(),
+            })
+            .collect()
+    })
+    .as_slice()
 }
 
 fn catalog() -> &'static [CatalogContainer] {
@@ -226,6 +262,11 @@ pub fn lease_fields(surface: &str) -> Option<LeaseFields> {
         activity: activity(&container.activity),
         surface: container.surface.clone().unwrap_or_else(|| container.id.clone()),
     })
+}
+
+/// A dotted event name, such as `design.requested`.
+pub fn is_workflow_event(value: &str) -> bool {
+    event_type(value)
 }
 
 fn event_type(value: &str) -> bool {

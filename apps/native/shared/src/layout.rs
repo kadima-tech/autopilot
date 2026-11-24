@@ -34,6 +34,15 @@ pub struct PluginContribution {
     /// The view a node container opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<String>,
+    /// What a node container provides. A built-in id takes this from the catalog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability: Option<String>,
+    /// Event types a node container emits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub emits: Vec<String>,
+    /// Event types a node container subscribes to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subscribes: Vec<String>,
     /// A command's type column in the palette.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,

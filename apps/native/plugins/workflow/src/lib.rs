@@ -1,7 +1,6 @@
-//! The workflow canvas. It draws whatever a [`CanvasSource`] hands it.
-//! [`StubCanvas`] is that source until the workflow model (plugin-contributed
-//! nodes, and links, triggers and an entry that actually run) is connected.
-//! This crate does not read or write a project's stored workflow.
+//! The workflow canvas. It draws a project's stored workflow and writes each
+//! edit back through `PUT /api/projects/:id/workflow`. A project that has not
+//! saved one is shown the default workflow. The project lead is the entry.
 
 mod plugin;
 mod screen;
