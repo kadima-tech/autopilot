@@ -400,6 +400,13 @@ impl ChatWidgetData {
         }
     }
 
+    /// The label of an approval's "answer" action (`scope.answerLabel`): the
+    /// user replies in the composer and the agent reads it. `None` when the
+    /// approval takes no answer.
+    pub fn approval_answer_label(&self) -> Option<String> {
+        Some(de::text(self.data.get("scope").and_then(|scope| scope.get("answerLabel")))).filter(|label| !label.is_empty())
+    }
+
     /// An approval no auto-approve setting can decide (`scope.alwaysAsk`).
     pub fn always_asks(&self) -> bool {
         matches!(
@@ -473,6 +480,33 @@ impl ChatEntry {
         format!("md-{}", self.key)
     }
 }
+
+/// The composer's "answer" target while the user answers an approval in
+/// their own words (`scope.answerLabel`).
+pub fn approval_answer_question(approval_id: &str) -> String {
+    format!("{ANSWER_QUESTION}{approval_id}")
+}
+
+/// The approval a composer answer goes to, when it is one.
+pub fn answered_approval(question: &str) -> Option<&str> {
+    question.strip_prefix(ANSWER_QUESTION)
+}
+
+/// The decision that answers an approval with the user's words.
+pub fn approval_answer_decision(answer: &str) -> String {
+    format!("{ANSWER_DECISION}{answer}")
+}
+
+/// The user's words, when `decision` answers an approval.
+pub fn approval_answer(decision: &str) -> Option<&str> {
+    decision.strip_prefix(ANSWER_DECISION).map(str::trim).filter(|answer| !answer.is_empty())
+}
+
+/// The composer's placeholder while it answers an approval.
+pub const APPROVAL_ANSWER_PLACEHOLDER: &str = "Answer the agent: what you gave it, or what it should know or do instead";
+
+const ANSWER_QUESTION: &str = "approval-answer:";
+const ANSWER_DECISION: &str = "answer:";
 
 /// The approval cards in a transcript still waiting for a decision: each
 /// `approval.requested` whose `approval.resolved` is not in the transcript.
@@ -714,6 +748,24 @@ mod tests {
                 decline: None
             }
         );
+    }
+
+    #[test]
+    fn an_access_request_takes_an_answer_in_the_users_words() {
+        let data = |value| ChatWidgetData { kind: WidgetKind::Approval, data: value };
+        let access = data(json!({ "action": "discovery_access", "scope": {
+            "approveLabel": "I've given the access, continue", "answerLabel": "Answer", "declineLabel": "Decline"
+        } }));
+        assert_eq!(access.approval_answer_label().as_deref(), Some("Answer"));
+        assert_eq!(access.approval_labels().decline.as_deref(), Some("Decline"));
+        assert_eq!(data(json!({ "action": "execute" })).approval_answer_label(), None);
+
+        let question = approval_answer_question("apv_1");
+        assert_eq!(answered_approval(&question), Some("apv_1"));
+        assert_eq!(answered_approval("Discovery blocked"), None);
+        assert_eq!(approval_answer(&approval_answer_decision(" The MacBook is online ")), Some("The MacBook is online"));
+        assert_eq!(approval_answer(&approval_answer_decision("  ")), None);
+        assert_eq!(approval_answer("approve"), None);
     }
 
     fn report(key: &str, disposition: &str) -> ChatEntry {

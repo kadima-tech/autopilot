@@ -169,7 +169,7 @@ fn blockers(task: &ProjectTask) -> Vec<Blocker> {
         list.push(Blocker {
             title: discovery.label.clone(),
             needed: if discovery.status == "blocked" {
-                "Supply the access named below, then start the ticket again. Nothing is implemented until discovery can inspect."
+                "The run waits for the access named below. Answer its request in the run: give the access, or tell the agent what to do instead. Nothing is implemented until discovery can inspect."
             } else {
                 "Decide how to proceed in the ticket's Now section. Nothing is implemented until you do."
             }
@@ -526,7 +526,7 @@ mod tests {
         });
         let d = task_detail(&t);
         assert!(d.now.contains("No recommendation is recorded"));
-        assert!(d.blockers[0].needed.contains("Supply the access"));
+        assert!(d.blockers[0].needed.contains("Answer its request in the run"));
 
         t.discovery = Some(TaskDiscovery {
             status: "discovering".into(),

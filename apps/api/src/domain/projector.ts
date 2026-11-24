@@ -240,7 +240,10 @@ export function project(events: StoredEvent[]): Projection {
         break;
       case "discovery.recorded": {
         const dedupeKey = `discovery:${p.projectTaskId}`;
-        if (p.status === "blocked" || p.status === "split_proposed") {
+        // A block that asked for its access holds the run on that request: the
+        // request is what the user answers, so it is the only attention.
+        if (p.status === "blocked" && p.approvalId) discoveries.delete(dedupeKey);
+        else if (p.status === "blocked" || p.status === "split_proposed") {
           const blocked = p.status === "blocked";
           discoveries.set(dedupeKey, {
             dedupeKey,

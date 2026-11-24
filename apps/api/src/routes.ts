@@ -1463,6 +1463,16 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(toolResultStatus(result)).send(result);
   });
 
+  /** `autopilot discovery wait`: the user's answer to the run's access request, while the run holds on it. */
+  app.post("/api/agent/tools/discovery/status", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.discoveryAccessStatus({
+      token: runToken(req.headers as Record<string, unknown>, body),
+      approvalId: body.approvalId,
+    });
+    return reply.code(toolResultStatus(result)).send(result);
+  });
+
   /** `autopilot status`: an engineering run reads its own workstream's recorded state. */
   app.post("/api/agent/tools/status", async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;

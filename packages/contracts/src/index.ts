@@ -28,6 +28,7 @@ export * from "./access-grants";
 export * from "./investigate";
 import { VisualEvidence } from "./visual-evidence";
 import { DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
+export { DISCOVERY_ACCESS_ACTION } from "./discovery";
 import type { ProjectTaskInvestigation } from "./repeat-report";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
 import type { AccountState } from "./accounts";
@@ -622,6 +623,8 @@ export const EventPayloads = {
     projectTaskId: Id,
     status: z.string(),
     message: z.string().default(""),
+    /** A block's access request: the approval the run holds on until the user answers it. */
+    approvalId: Id.optional(),
   }),
   /** A human decided an open discovery: split it or accept the risk. */
   "discovery.decided": z.object({

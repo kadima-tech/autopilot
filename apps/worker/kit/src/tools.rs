@@ -12,6 +12,7 @@
 //! autopilot image unavailable … image.add: say why a screenshot could not be captured
 //! autopilot memory propose …    memory.propose: surface a candidate learning
 //! autopilot discovery record …  discovery.record: record what discovery found on an engineering ticket
+//! autopilot discovery wait <id> discovery.record: keep waiting for the user's answer to an access request
 //! autopilot playbook set …      playbook.record: record how to run, test or screenshot the project
 //! autopilot repo switch …       repo.switch: move the ticket to another repository of the project
 //! autopilot status [--json]     workstream.status: read the work's state as the platform recorded it
@@ -218,6 +219,7 @@ const USAGE: &str = "usage:
   autopilot image unavailable --reason \"...\"
   autopilot screenshot <file> [--caption \"...\"]
   autopilot discovery record [--input JSON | --input-file FILE]
+  autopilot discovery wait <approvalId>
   autopilot playbook set <toolchains|run|runFake|runReal|build|test|capture> --command \"...\" [--note \"...\"]
   autopilot repo switch <repository> [--reason \"...\"]
   autopilot status [--json]
@@ -298,8 +300,8 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             ("memory.propose".into(), rest, Verb::Memory)
         }
         ["discovery", rest @ ..] => {
-            if rest.first() != Some(&"record") {
-                return ToolOutcome::usage("discovery supports record");
+            if !matches!(rest.first(), Some(&"record") | Some(&"wait")) {
+                return ToolOutcome::usage("discovery supports record and wait");
             }
             ("discovery.record".into(), rest, Verb::Discovery)
         }
@@ -332,7 +334,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
     let Some(url) = config.grants.get(&grant).filter(|url| !url.is_empty()) else {
         let refusal = match verb {
             Verb::Memory => "memory propose is not available on this run".to_owned(),
-            Verb::Discovery => "discovery record is not available on this run".to_owned(),
+            Verb::Discovery => format!("discovery {} is not available on this run", rest[0]),
             Verb::Playbook => "playbook set is not available on this run".to_owned(),
             Verb::RepoSwitch => "repo switch is not available on this run: this project has no other repository to move to".to_owned(),
             Verb::Planning => format!("planning {} is not available on this run", rest[0]),
@@ -353,7 +355,8 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         Verb::Image => publish_image(&rest, url, &auth).await,
         Verb::ImageUnavailable => image_unavailable(&rest, url, &auth).await,
         Verb::Memory => memory_propose(&rest[1..], url, &auth).await,
-        Verb::Discovery => discovery_record(&rest[1..], url, &auth).await,
+        Verb::Discovery if rest[0] == "wait" => discovery_wait(&rest[1..], url, &auth, &config).await,
+        Verb::Discovery => discovery_record(&rest[1..], url, &auth, &config).await,
         Verb::Playbook => playbook_set(&rest[1..], url, &auth).await,
         Verb::RepoSwitch => repo_switch(&rest[1..], url, &auth).await,
         Verb::Planning => planning_tool(&rest, url, &auth).await,
@@ -637,15 +640,83 @@ async fn workstream_status(args: &[String], url: &str, auth: &Auth) -> ToolOutco
 }
 
 /// `autopilot discovery record`: what discovery found, written to the ticket.
-async fn discovery_record(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
+/// A block asks the user for the access it names; the command then waits for
+/// their answer, so the run stays open and the agent continues with it.
+async fn discovery_record(args: &[String], url: &str, auth: &Auth, config: &ToolConfig) -> ToolOutcome {
     let input = match json_input(args) {
         Ok(input) => input,
         Err(outcome) => return outcome,
     };
-    match post(url, auth, &input).await {
-        Err(message) => ToolOutcome::fail(message),
-        Ok(data) => ToolOutcome::print(vec![result_text(&data, "message").unwrap_or_else(|| "Discovery recorded.".to_owned())]),
+    let data = match post(url, auth, &input).await {
+        Ok(data) => data,
+        Err(message) => return ToolOutcome::fail(message),
+    };
+    let result = data.get("result").cloned().unwrap_or(Value::Null);
+    let approval = json_text(&result, "approvalId");
+    if json_text(&result, "decision") == "pending" && !approval.is_empty() {
+        return wait_for_access_answer(url, &approval, result, auth, config).await;
     }
+    ToolOutcome::print(vec![result_text(&data, "message").unwrap_or_else(|| "Discovery recorded.".to_owned())])
+}
+
+/// `autopilot discovery wait <approvalId>`: keep waiting for the user's
+/// answer to the run's access request.
+async fn discovery_wait(args: &[String], url: &str, auth: &Auth, config: &ToolConfig) -> ToolOutcome {
+    let [approval] = args else { return ToolOutcome::usage("discovery wait needs the access request's id") };
+    let pending = json!({ "approvalId": approval, "message": "" });
+    wait_for_access_answer(url, approval, pending, auth, config).await
+}
+
+/// How long one `discovery` command holds the run on an access request.
+/// Shorter than the shell-command limit of every harness (Claude Code's
+/// default is two minutes), so the command is never killed mid-wait; the
+/// agent runs `discovery wait` again to keep holding.
+const ACCESS_WAIT_SLICE: Duration = Duration::from_secs(100);
+
+/// Wait one slice for the user's answer and print what the agent does next:
+/// the answer, or how to keep waiting.
+async fn wait_for_access_answer(url: &str, approval: &str, pending: Value, auth: &Auth, config: &ToolConfig) -> ToolOutcome {
+    let slice = config.approval_timeout_ms.filter(|ms| *ms > 0).map(Duration::from_millis).map_or(ACCESS_WAIT_SLICE, |ms| ms.min(ACCESS_WAIT_SLICE));
+    let message = json_text(&pending, "message");
+    eprintln!("autopilot: {}Waiting for the user's answer in Autopilot…", if message.is_empty() { String::new() } else { format!("{message} ") });
+    let status_url = format!("{}/status", url.trim_end_matches('/'));
+    match await_decision(&status_url, approval, auth, tokio::time::Instant::now() + slice).await {
+        Waited::Failed(message) => ToolOutcome::fail(message),
+        Waited::Decided(status) | Waited::Pending(status) => ToolOutcome::print(vec![json_text(&status, "message")]),
+    }
+}
+
+/// How waiting on the user's decision ended. Each carries the last status
+/// the control plane answered.
+enum Waited {
+    Decided(Value),
+    Pending(Value),
+    Failed(String),
+}
+
+const DECISION_POLL: Duration = Duration::from_secs(2);
+
+/// Poll `status_url` with the approval until the user decides it or
+/// `deadline` passes. The status speaks the tool-approval words: `decision`
+/// is pending, allow or deny.
+async fn await_decision(status_url: &str, approval: &str, auth: &Auth, deadline: tokio::time::Instant) -> Waited {
+    loop {
+        let status = match post(status_url, auth, &json!({ "approvalId": approval })).await {
+            Ok(data) => data.get("result").cloned().unwrap_or(Value::Null),
+            Err(message) => return Waited::Failed(message),
+        };
+        if json_text(&status, "decision") != "pending" {
+            return Waited::Decided(status);
+        }
+        if tokio::time::Instant::now() + DECISION_POLL > deadline {
+            return Waited::Pending(status);
+        }
+        tokio::time::sleep(DECISION_POLL).await;
+    }
+}
+
+fn json_text(value: &Value, key: &str) -> String {
+    value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
 /// `autopilot playbook set <entry> --command … [--note …]`: one command of
@@ -888,7 +959,63 @@ mod tests {
         assert_eq!(refused.code, 2);
         assert_eq!(refused.stderr[0], "autopilot: discovery record is not available on this run");
         let other = run_tool_command(vec!["discovery".into(), "split".into()], Some(dir.path()), &mut std::io::empty()).await;
-        assert_eq!(other.stderr[0], "autopilot: discovery supports record");
+        assert_eq!(other.stderr[0], "autopilot: discovery supports record and wait");
+    }
+
+    /// A control plane that answers each request in turn with the next body,
+    /// and returns the request lines (method and path) it saw.
+    fn answering(bodies: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/api/agent/tools/discovery", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            bodies
+                .into_iter()
+                .map(|body| {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut buf = [0u8; 8192];
+                    let read = stream.read(&mut buf).unwrap();
+                    let body = json!({ "ok": true, "result": body }).to_string();
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                    String::from_utf8_lossy(&buf[..read]).lines().next().unwrap_or_default().to_owned()
+                })
+                .collect()
+        });
+        (url, server)
+    }
+
+    #[tokio::test]
+    async fn a_blocked_discovery_waits_for_the_users_answer_and_prints_it() {
+        let (url, server) = answering(vec![
+            json!({ "status": "blocked", "decision": "pending", "approvalId": "apv_1", "message": "Recorded. The user is asked for this access." }),
+            json!({ "decision": "pending", "message": "Nobody has answered yet." }),
+            json!({ "decision": "allow", "message": "The user answered your access request.\n\nThe user said: the MacBook is online" }),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), json!({ "grants": { "discovery.record": url }, "token": "t" }).to_string()).unwrap();
+        let args = ["discovery", "record", "--input", r#"{"recommendation":"blocked","missingAccess":"the MacBook's logs"}"#].map(String::from).to_vec();
+        let outcome = run_tool_command(args, Some(dir.path()), &mut std::io::empty()).await;
+        let requests = server.join().unwrap();
+        assert_eq!(outcome.code, 0, "{:?}", outcome.stderr);
+        assert_eq!(outcome.stdout, vec!["The user answered your access request.\n\nThe user said: the MacBook is online"]);
+        assert_eq!(
+            requests,
+            ["POST /api/agent/tools/discovery HTTP/1.1", "POST /api/agent/tools/discovery/status HTTP/1.1", "POST /api/agent/tools/discovery/status HTTP/1.1"]
+        );
+    }
+
+    #[tokio::test]
+    async fn waiting_ends_within_its_slice_and_says_how_to_keep_waiting() {
+        let (url, server) = answering(vec![json!({ "decision": "pending", "message": "Nobody has answered yet. Run `autopilot discovery wait apv_1`." })]);
+        let dir = tempfile::tempdir().unwrap();
+        let config = json!({ "grants": { "discovery.record": url }, "token": "t", "approvalTimeoutMs": 100 });
+        std::fs::write(dir.path().join(CONFIG_FILE), config.to_string()).unwrap();
+        let outcome = run_tool_command(["discovery", "wait", "apv_1"].map(String::from).to_vec(), Some(dir.path()), &mut std::io::empty()).await;
+        server.join().unwrap();
+        assert_eq!(outcome.code, 0, "{:?}", outcome.stderr);
+        assert_eq!(outcome.stdout, vec!["Nobody has answered yet. Run `autopilot discovery wait apv_1`."]);
+        let missing = run_tool_command(["discovery", "wait"].map(String::from).to_vec(), Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(missing.code, 2);
     }
 
     #[tokio::test]

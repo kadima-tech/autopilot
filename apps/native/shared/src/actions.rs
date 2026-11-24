@@ -355,6 +355,16 @@ impl Command {
         Self::new("approval.resolve", payload, "Could not resolve the approval.")
     }
 
+    /// Answer an approval that asks the user something (an agent's access
+    /// request): approve it with the user's words, which the agent reads.
+    pub fn answer_approval(approval_id: &str, answer: &str) -> Self {
+        Self::new(
+            "approval.resolve",
+            json!({ "approvalId": approval_id, "decision": "approved", "note": answer.trim() }),
+            "Could not send the answer.",
+        )
+    }
+
     /// Approve a tool approval and allow matching calls in this project from now on.
     pub fn always_allow(approval_id: &str) -> Self {
         Self::new(

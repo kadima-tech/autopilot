@@ -33,6 +33,13 @@ export type DiscoveryStatus = (typeof DISCOVERY_STATUSES)[number];
 /** States in which nothing may be implemented: the run waits on the user. */
 export const DISCOVERY_OPEN_STATUSES: readonly DiscoveryStatus[] = ["blocked", "split_proposed"];
 
+/**
+ * The approval a blocked discovery opens: the agent's request for the access
+ * it named. Its run holds until the user answers it, and the answer goes back
+ * to the agent.
+ */
+export const DISCOVERY_ACCESS_ACTION = "discovery_access";
+
 export const DISCOVERY_PACKAGES_MAX = 8;
 export const DISCOVERY_LIST_MAX = 20;
 export const DISCOVERY_ITEM_MAX = 1000;
@@ -258,7 +265,7 @@ export function discoveryMessage(discovery: ProjectTaskDiscovery): string {
   if (discovery.summary) lines.push(discovery.summary);
   if (discovery.status === "blocked") {
     lines.push(`Missing access: ${discovery.missingAccess ?? "not named"}`);
-    lines.push("The run stopped. No recommendation is recorded and nothing is implemented until it can inspect.");
+    lines.push("The run waits for your answer. No recommendation is recorded and nothing is implemented until it can inspect.");
   }
   if (discovery.reproduction) {
     lines.push(`Reproduced with ${reproductionSource(discovery.reproduction)}: ${discovery.reproduction.command}`);

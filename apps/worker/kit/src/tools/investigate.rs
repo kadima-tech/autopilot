@@ -9,11 +9,10 @@ use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
-use super::{post, Auth, ToolOutcome, ToolConfig};
+use super::{await_decision, json_text as text, post, Auth, ToolConfig, ToolOutcome, Waited};
 use crate::process::APPROVAL_WAIT_MS;
 
 const OPS: &[&str] = &["targets", "request", "status", "read", "run", "watch", "output", "stop", "note"];
-const POLL: Duration = Duration::from_secs(2);
 
 /// The operation and its body, from the words after `investigate`.
 pub(super) fn parse(args: &[String]) -> Result<(String, Value), String> {
@@ -129,10 +128,6 @@ fn op_url(base: &str, op: &str) -> String {
     format!("{}/{op}", base.trim_end_matches('/'))
 }
 
-fn text(value: &Value, key: &str) -> String {
-    value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
-}
-
 /// What an answer prints.
 pub(super) fn render(op: &str, result: &Value) -> ToolOutcome {
     match op {
@@ -206,20 +201,13 @@ pub(super) async fn run(args: &[String], base: &str, auth: &Auth, config: &ToolC
             return render(&op, &result);
         }
         eprintln!("autopilot: {} Waiting for the user's decision in Autopilot…", text(&result, "message"));
-        loop {
-            if tokio::time::Instant::now() >= deadline {
-                return ToolOutcome::fail(format!("no decision yet on {approval}; check later with `autopilot investigate status {approval}`"));
+        match await_decision(&op_url(base, "status"), &approval, auth, deadline).await {
+            Waited::Failed(message) => return ToolOutcome::fail(message),
+            Waited::Pending(_) => {
+                return ToolOutcome::fail(format!("no decision yet on {approval}; check later with `autopilot investigate status {approval}`"))
             }
-            tokio::time::sleep(POLL).await;
-            let status = match post(&op_url(base, "status"), auth, &json!({ "approvalId": approval })).await {
-                Ok(data) => data.get("result").cloned().unwrap_or(Value::Null),
-                Err(message) => return ToolOutcome::fail(message),
-            };
-            match text(&status, "decision").as_str() {
-                "pending" => continue,
-                "deny" => return ToolOutcome::fail(text(&status, "message")),
-                _ => break,
-            }
+            Waited::Decided(status) if text(&status, "decision") == "deny" => return ToolOutcome::fail(text(&status, "message")),
+            Waited::Decided(_) => {}
         }
         if op == "request" {
             return ToolOutcome::print(vec!["The user approved the target.".into()]);

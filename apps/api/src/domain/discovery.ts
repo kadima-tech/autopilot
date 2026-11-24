@@ -160,6 +160,8 @@ export function discoveryStartBlock(row: Row): string | null {
 }
 
 export const DISCOVERY_RECORD_COMMAND = "autopilot discovery record";
+/** Keeps an agent waiting on its access request; the record command names the request's id. */
+export const DISCOVERY_WAIT_COMMAND = "autopilot discovery wait";
 
 const DISCOVERY_PROMPT = `## Discovery comes first
 
@@ -173,7 +175,7 @@ This is an engineering ticket, so this run starts with discovery. Do not write o
 Recommendations:
 - \`proceed\`: the ticket can be implemented as specified. Everything you needed was inspected (\`couldNotInspect\` must be empty). Record it, then continue straight into implementation in this run.
 - \`split\`: the ticket should be split into several work packages to de-risk it. Add \`packages\`: at least two objects \`{"title":"<package>","risk":"<the risk this package removes>"}\`. Record it, then stop: end this run with a short summary. Do not implement anything. You never create the packages and never start them; the user decides whether to split as suggested, adjust the split or accept the risk.
-- \`blocked\`: you cannot inspect something you need (a repository, a service, a queue, credentials). Add \`missingAccess\` naming exactly what access is missing and \`couldNotInspect\` listing what you could not see. Record it, then stop. Never guess, never judge on an unverified picture, and never use the user's credentials to get further.
+- \`blocked\`: you cannot inspect something you need (a repository, a service, a queue, credentials). Add \`missingAccess\` naming exactly what access is missing and \`couldNotInspect\` listing what you could not see. Recording it asks the user for that access and waits for their answer with the run still open: do not end your turn. When the command prints the answer, continue with it: inspect what you could not, then record discovery again. If it prints that nobody has answered yet, run the \`${DISCOVERY_WAIT_COMMAND}\` command it names to keep waiting. Stop only when the user declines. Never guess, never judge on an unverified picture, and never use the user's credentials to get further.
 
 Record exactly once. The record is the ticket's discovery result; keep \`inspected\`, \`couldNotInspect\` and \`risks\` short and specific.`;
 
@@ -185,7 +187,7 @@ This ticket is a bug. Before you change anything, observe the failure yourself, 
 
 - \`how\` is \`investigate\` (an \`autopilot investigate run\` on the computer or app where it happens), \`tool\` (a tool call) or \`test\` (a test that fails before the change).
 - A test that mocks the condition in question does not count on its own: reproduce it against the real thing where you can.
-- If you cannot reproduce it, do not guess: record \`blocked\` and name in \`missingAccess\` the access you need to reproduce it. That asks the user for it.
+- If you cannot reproduce it, do not guess: record \`blocked\` and name in \`missingAccess\` the access you need to reproduce it. That asks the user for it and waits for their answer; then reproduce it with what they gave you.
 
 When you hand off, run the same reproduction again and pass its output to the pull request, so it shows the failure gone:
 
@@ -301,7 +303,7 @@ export async function recordDiscovery(
       ? "Recorded. Continue into implementation."
       : status === "split_proposed"
         ? "Recorded. The user decides whether to split. Stop now and do not implement anything."
-        : "Recorded. Stop now: nothing is implemented until the access is supplied.";
+        : "Recorded. The user is asked for this access.";
   return { ok: true, discovery, message: discoveryMessage(discovery), next };
 }
 
@@ -428,4 +430,64 @@ export async function decideDiscovery(
       ? `Split recorded by ${actorId}. Created ${packages.map((pkg) => pkg.title).join(" and ")}. The packages remain unstarted.`
       : `Risk accepted by ${actorId}: ${decision.accepted.join("; ") || "no specific risk named"}. Continuing implementation.`;
   return { ok: true, discovery: next, message, workstreamId: discovery.workstreamId, kind: input.decision };
+}
+
+/* ------------------------------------------------------------------ */
+/* A block asks the user and holds the run                             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The access request a block opens: the approval card the user answers. It
+ * names its own actions, so the app shows "give access", "answer" and
+ * "decline" rather than a generic approve/deny.
+ */
+export function discoveryAccessRequest(projectTaskId: string, discovery: ProjectTaskDiscovery): {
+  title: string;
+  detail: string;
+  scope: Record<string, unknown>;
+} {
+  const missing = discovery.missingAccess ?? "Access it could not name";
+  // The card shows the first lines: what it needs, then that the run waits.
+  const lines = [`The agent needs: ${missing}`, "The run waits for you: give the access and continue, or answer with what it should know or do instead."];
+  if (discovery.couldNotInspect.length) lines.push(`It could not inspect: ${discovery.couldNotInspect.join("; ")}`);
+  return {
+    title: "The agent needs access to continue",
+    detail: lines.join("\n"),
+    scope: {
+      projectTaskId,
+      missingAccess: missing,
+      approveLabel: "I've given the access, continue",
+      answerLabel: "Answer",
+      declineLabel: "Decline",
+    },
+  };
+}
+
+/** What the agent is told while its access request is still open. */
+export function discoveryAccessWaiting(approvalId: string): string {
+  return `Nobody has answered the access request yet. Keep the run open: run \`${DISCOVERY_WAIT_COMMAND} ${approvalId}\` to keep waiting.`;
+}
+
+/** What the agent is told once the user answered its access request. */
+export function discoveryAccessAnswer(decision: "approved" | "denied", note: string | null | undefined): string {
+  const said = note?.trim() ? `\n\nThe user said: ${note.trim()}` : "";
+  if (decision === "denied") {
+    return `The user declined the access request.${said}\n\nStop now: nothing is implemented until the access is supplied.`;
+  }
+  const lead = note?.trim() ? "The user answered your access request." : "The user gave the access you asked for.";
+  return `${lead}${said}\n\nDiscovery is open again on this run: inspect what you could not before, then record discovery again with \`${DISCOVERY_RECORD_COMMAND}\`.`;
+}
+
+/**
+ * The user answered a block while its run waits: discovery opens again on the
+ * same run, so the agent inspects with the access and records once more.
+ * Nothing changes when discovery has moved on since.
+ */
+export async function reopenDiscovery(db: Db, projectTaskId: string, workstreamId: string): Promise<ProjectTaskDiscovery | null> {
+  const task = await db.one<Row>(`select * from project_tasks where id = $1`, [projectTaskId]);
+  const current = task ? discoveryFromRow(task) : null;
+  if (!current || current.status !== "blocked") return null;
+  const reopened = fresh("discovering", workstreamId, current.bug);
+  await save(db, projectTaskId, reopened);
+  return reopened;
 }

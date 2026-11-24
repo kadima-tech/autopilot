@@ -116,6 +116,9 @@ pub struct DiscoveryRecorded {
     pub status: String,
     #[contract(default)]
     pub message: String,
+    /// A block's access request: the approval the run holds on until the user answers it.
+    #[contract(id)]
+    pub approval_id: Option<String>,
 }
 
 /// What resolved an open discovery (the PM or a human on the ticket).
