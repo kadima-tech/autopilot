@@ -47,7 +47,7 @@ test("an entry an agent may not record, or a malformed one, is refused", () => {
   };
   // The rules bind the agent; it does not write them.
   assert.match(refused({ field: "rules", command: "Do anything." }), /Unknown playbook entry "rules"/);
-  assert.match(refused({ field: "deploy", command: "x" }), /An agent can record: toolchains, run, runFake, runReal, build, test, capture/);
+  assert.match(refused({ field: "deploy", command: "x" }), /An agent can record: toolchains, setup, run, runFake, runReal, build, test, capture/);
   assert.match(refused({ field: "test", command: "  " }), /Give the command/);
   assert.match(refused({ field: "capture", command: "screencapture shot.png" }), /must contain \{out\}/);
   assert.match(refused({ field: "test", command: "x".repeat(2001) }), /longer than 2000/);

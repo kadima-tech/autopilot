@@ -20,6 +20,12 @@ pub struct Entry {
 }
 
 pub const ENTRIES: [Entry; 8] = [
+    Entry {
+        field: "setup",
+        label: "Install dependencies",
+        hint: "Run in every fresh checkout before the agent starts, and again when the lockfile changes. Left unset, it is worked out from the lockfile.",
+        prose: false,
+    },
     Entry { field: "run", label: "Run the application", hint: "One command, run without a shell in the checkout.", prose: false },
     Entry { field: "runFake", label: "Run with fake data", hint: "The same, started on seeded data.", prose: false },
     Entry { field: "runReal", label: "Run with real data", hint: "The same, against real data.", prose: false },

@@ -457,6 +457,10 @@ pub struct Lease {
     pub project_files: Option<Vec<LeaseProjectFile>>,
     #[contract(optional)]
     pub git: Option<LeaseGit>,
+    /// The playbook's command that installs dependencies in a fresh checkout;
+    /// without it the worker works one out from the lockfile.
+    #[contract(optional)]
+    pub setup: Option<String>,
     pub workspace: LeaseWorkspace,
 }
 

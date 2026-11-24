@@ -38,7 +38,7 @@ use crate::project_files::restore_project_files;
 use crate::state::Shared;
 use crate::vault::{credential_rejected_message, decrypt_lease_credential, looks_like_credential_rejection, Redactor};
 use crate::workspace::{
-    control_url, lease_forge, local_only_head, materialise_design, prepare_git_worktree, prepare_shared_checkout, push_git_worktree, push_retryable,
+    control_url, expanded_git_env, lease_forge, local_only_head, materialise_design, prepare_git_worktree, prepare_shared_checkout, push_git_worktree, push_retryable,
     rebase_control_url, rebase_tool_grants, rebase_tools, scratch_path, uncommit_turn, GitPushReport, PreparedGitWorktree, PushRefused,
 };
 
@@ -443,6 +443,7 @@ async fn turn(
     let mut tools = lease.tools.clone().flatten();
     let mut grants = chat.tool_grants.clone();
     let mut unpushed = 0;
+    let mut setup = crate::setup::Setup::Nothing;
     // Git access for the harness's own commands, and what it starts from.
     let mut git_env: Vec<(String, String)> = Vec::new();
     let mut git_config: Vec<(String, String)> = Vec::new();
@@ -493,6 +494,7 @@ async fn turn(
             let noting = |message: &str| sink.emit("run.progress", json!({ "message": message }).as_object().cloned().unwrap_or_default());
             let files = lease.project_files.as_deref().unwrap_or_default();
             restore_project_files(&worktree, files, key.as_deref(), &missing, &|secret| sink.redact(secret), &noting).await?;
+            setup = crate::setup::prepare(&worktree, lease.setup.as_deref(), &expanded_git_env(&git_env, &git_config), &noting).await;
         }
         tools = rebase_tools(&config.control_base, tools);
         grants = rebase_tool_grants(&config.control_base, grants);
@@ -576,6 +578,9 @@ async fn turn(
     }
     if unpushed > 0 {
         task.objective = format!("{}\n\n{}", unpushed_work_note(unpushed, &lease.workspace.branch), task.objective);
+    }
+    if let Some(note) = setup.note() {
+        task.objective = format!("{note}\n\n{}", task.objective);
     }
     if let Some(context) = chat.context_file.as_ref() {
         // The file is the last place before a harness sees the snapshot, so

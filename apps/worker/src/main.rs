@@ -25,6 +25,7 @@ mod project_files;
 mod registry;
 mod scripted;
 mod self_update;
+mod setup;
 mod sleep_guard;
 mod state;
 mod vault;

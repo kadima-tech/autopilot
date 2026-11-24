@@ -18,6 +18,12 @@ export const PLAYBOOK_KEY = "playbook";
 export interface ProjectPlaybook {
   /** Toolchains the project needs (compilers, package managers, system tools). */
   toolchains?: string;
+  /**
+   * Installs the project's dependencies in a fresh checkout. The worker runs it
+   * before the agent starts, again only when the lockfile changes; without one
+   * it is worked out from the lockfile.
+   */
+  setup?: string;
   /** How to run the application. */
   run?: string;
   /** How to run it with fake (seeded) data. */
@@ -46,6 +52,7 @@ export interface ProjectPlaybook {
 
 const FIELDS = [
   "toolchains",
+  "setup",
   "run",
   "runFake",
   "runReal",
@@ -80,6 +87,7 @@ export function projectPlaybook(configuration: unknown): ProjectPlaybook {
 
 const LABELS: Array<[keyof ProjectPlaybook, string]> = [
   ["toolchains", "Toolchains"],
+  ["setup", "Install dependencies"],
   ["run", "Run the application"],
   ["runFake", "Run with fake data"],
   ["runReal", "Run with real data"],
@@ -93,7 +101,7 @@ const LABELS: Array<[keyof ProjectPlaybook, string]> = [
 ];
 
 /** The entries an agent may record: commands, never the rules it is itself bound by. */
-export const PLAYBOOK_COMMAND_FIELDS = ["toolchains", "run", "runFake", "runReal", "build", "test", "capture"] as const;
+export const PLAYBOOK_COMMAND_FIELDS = ["toolchains", "setup", "run", "runFake", "runReal", "build", "test", "capture"] as const;
 export type PlaybookCommandField = (typeof PLAYBOOK_COMMAND_FIELDS)[number];
 
 const RECORDED_KEY = "recorded";

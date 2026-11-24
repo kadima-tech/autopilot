@@ -4486,6 +4486,8 @@ export type ControlToWorker =
       projectFiles?: LeaseProjectFile[];
       /** Sent only with `workspace.transport: "git"`. */
       git?: LeaseGit;
+      /** The playbook's command that installs dependencies in a fresh checkout; without it the worker works one out from the lockfile. */
+      setup?: string;
       workspace: {
         /** The control plane's path. A `git` transport worker works in its own data directory instead. */
         path: string;

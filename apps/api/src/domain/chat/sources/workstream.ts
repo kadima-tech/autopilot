@@ -1018,6 +1018,7 @@ export class WorkstreamTurnSource implements TurnSource {
     // The project's own instructions (toolchains, how to run, test and
     // screenshot it, and its rules) reach every engineering run.
     const playbook = projectPlaybook(projectConfiguration);
+    const setupCommand = playbook.setup ?? null;
     task.objective += playbookPrompt(playbook, playbookRecords(projectConfiguration));
     task.objective += await runKickoffBrief(this.db, String(wsId), String(run.id), { statusTool: granted.has("workstream.status") });
     // Recording is offered only to a run that can do it.
@@ -1206,6 +1207,7 @@ export class WorkstreamTurnSource implements TurnSource {
       adapter: run.adapter,
       model: run.model ?? "",
       task,
+      ...(setupCommand ? { setup: setupCommand } : {}),
       tools: agentTools,
       resumeSessionId,
       chat,

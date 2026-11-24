@@ -173,7 +173,7 @@ fn control_plane_parts(config: &GitTransport, mirror: &LeaseGitMirror) -> GitPar
 
 /// Add the git config entries to an environment as `GIT_CONFIG_*`, after the
 /// configuration the process already carries.
-fn expanded_git_env(env: &[(String, String)], config: &[(String, String)]) -> Vec<(String, String)> {
+pub fn expanded_git_env(env: &[(String, String)], config: &[(String, String)]) -> Vec<(String, String)> {
     if config.is_empty() {
         return env.to_vec();
     }
