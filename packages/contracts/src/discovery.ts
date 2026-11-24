@@ -108,6 +108,14 @@ export interface ProjectTaskDiscovery {
   recommendation: "proceed" | "split" | null;
   /** The access that is missing, when blocked. */
   missingAccess: string | null;
+  /**
+   * The access the agent asked for during this discovery (`autopilot
+   * investigate request`), each with how it ended. A block needs one: an
+   * agent asks before it says it has no access.
+   */
+  asked: string[];
+  /** Why no access request can give what is missing, when the agent asked for nothing. */
+  unrequestable: string | null;
   /** The proposed split, with the risk each package removes. */
   packages: DiscoveryPackage[];
   /** The ticket reports a failure, so discovery must reproduce it (or say what access it lacks to). */
@@ -149,6 +157,8 @@ export const DiscoveryRecordSchema = z.object({
   couldNotInspect: list.default([]),
   risks: list.default([]),
   missingAccess: z.string().trim().max(DISCOVERY_ITEM_MAX).optional(),
+  /** For a block without an access request: why no `autopilot investigate request` can give the access. */
+  unrequestable: z.string().trim().max(DISCOVERY_ITEM_MAX).optional(),
   packages: z.array(DiscoveryPackageSchema).max(DISCOVERY_PACKAGES_MAX).default([]),
   reproduction: ReproductionSchema.optional(),
 });
@@ -265,6 +275,8 @@ export function discoveryMessage(discovery: ProjectTaskDiscovery): string {
   if (discovery.summary) lines.push(discovery.summary);
   if (discovery.status === "blocked") {
     lines.push(`Missing access: ${discovery.missingAccess ?? "not named"}`);
+    if (discovery.asked.length) lines.push(`Asked for: ${discovery.asked.join("; ")}`);
+    if (discovery.unrequestable) lines.push(`No access request can give it: ${discovery.unrequestable}`);
     lines.push("The run waits for your answer. No recommendation is recorded and nothing is implemented until it can inspect.");
   }
   if (discovery.reproduction) {

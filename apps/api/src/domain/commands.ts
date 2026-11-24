@@ -168,7 +168,9 @@ import {
   discoveryAccessRequest,
   discoveryAccessWaiting,
   discoveryFromRow,
+  accessRequestLine,
   discoveryStartBlock,
+  noteAccessRequest,
   proveReproduction,
   recordDiscovery,
   reopenDiscovery,
@@ -1508,6 +1510,7 @@ export class CommandService {
         break;
       case "request":
         result = await inv.request(who, body);
+        if (ws.project_task_id) await noteAccessRequest(this.db, String(ws.project_task_id), who.workstreamId, accessRequestLine(body, result));
         break;
       case "status":
         result = await inv.status(who, String(body.approvalId ?? ""));
@@ -1618,7 +1621,9 @@ export class CommandService {
     const { lease, run, ws } = access;
     const denied = await this.verifyRunToolAccess(lease, "discovery.record", String(ws.project_id));
     if (denied) return denied;
-    const recorded = await recordDiscovery(this.db, ws.project_task_id ?? null, String(ws.id), input.input);
+    // A run that can request access must have asked before it records a block.
+    const canAsk = !(await this.verifyRunToolAccess(lease, "investigate", String(ws.project_id)));
+    const recorded = await recordDiscovery(this.db, ws.project_task_id ?? null, String(ws.id), input.input, { canAsk });
     if (!recorded.ok) return { ok: false, error: recorded.error };
     const projectTaskId = String(ws.project_task_id);
     const events: EventInput[] = [];

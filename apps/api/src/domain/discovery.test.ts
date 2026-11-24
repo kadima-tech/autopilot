@@ -43,7 +43,25 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, kind = "feat
   const stored = async () => discoveryFromRow((await db.one<Row>(`select * from project_tasks where id = 'ptask_1'`))!);
   const projection = async () => project(await store.forWorkstream("ws_1"));
   const begin = () => prepareDiscoveryRun(db, "ptask_1", "ws_1");
-  return { db, store, commands, record, decide, stored, projection, begin };
+  /** The agent asks for access (`autopilot investigate request`); `decline` has the user say no to it. */
+  const ask = async (decline = true) => {
+    const asked = await commands.investigateTool({
+      token: "run-token",
+      op: "request",
+      body: { kind: "control-plane", scope: "Read the failed runs of this ticket" },
+    });
+    assert.equal(asked.ok, true, asked.error);
+    const approvalId = String((asked.result as Record<string, unknown> | undefined)?.approvalId ?? "");
+    if (decline && approvalId) {
+      const declined = await commands.execute(
+        parseCommand({ type: "approval.resolve", payload: { approvalId, decision: "denied" } } as any),
+        "Sjaak Meulen",
+      );
+      assert.equal(declined.ok, true, declined.error);
+    }
+    return asked;
+  };
+  return { db, store, commands, record, decide, stored, projection, begin, ask };
 }
 
 const inspected = ["Webhook dispatcher", "Retry tests", "Queue configuration"];
@@ -135,6 +153,7 @@ test("missing access asks the user in a needs-you state and records no recommend
   assert.equal(noAccess.ok, false);
   assert.match(noAccess.error ?? "", /missing access/);
 
+  await f.ask();
   const blocked = await f.record({
     recommendation: "blocked",
     inspected: ["Webhook dispatcher"],
@@ -317,6 +336,7 @@ test("a bug ticket is told to reproduce first, and cannot recommend anything wit
 test("an agent that asks for access holds the run until the user answers, then continues with the answer", async (t) => {
   const f = await fixture(t);
   await f.begin();
+  await f.ask();
 
   const asked = await f.record({
     recommendation: "blocked",
@@ -368,6 +388,7 @@ test("an access request declined by the user stops the run, and one answered aft
   await f.begin();
   const blocked = { recommendation: "blocked", couldNotInspect: ["Staging queue"], missingAccess: "Read access to the staging queue" };
 
+  await f.ask();
   const first = (await f.record(blocked)).result as Record<string, any>;
   await f.commands.execute(
     parseCommand({ type: "approval.resolve", payload: { approvalId: first.approvalId, decision: "denied", note: "Not this week" } } as any),
@@ -382,6 +403,7 @@ test("an access request declined by the user stops the run, and one answered aft
   // A later run asks again, then ends before the user answers: the answer still reaches the work.
   await seedAccounts(f.db);
   await f.begin();
+  await f.ask();
   const second = (await f.record(blocked)).result as Record<string, any>;
   await f.db.rows(`update runs set status = 'completed', finished_at = now() where id = 'run_1'`);
   await f.store.append("ws_1", [{ type: "run.completed", payload: { runId: "run_1", summary: "Waiting on access", images: [] } }], "worker");
@@ -397,9 +419,50 @@ test("an access request declined by the user stops the run, and one answered aft
   assert.equal(queued?.n, 1, "the answer starts the work again");
 });
 
+test("an agent that never asked for access cannot record a block, and is told how to ask", async (t) => {
+  const f = await bugFixture(t);
+  await f.begin();
+  const block = {
+    recommendation: "blocked",
+    inspected: ["Canvas instructions"],
+    couldNotInspect: ["The affected session's harness trace on Sjaak's MacBook Pro"],
+    missingAccess: "Approved investigation access to the canvas conversation; the runtime rt_local is offline and no target is approved",
+  };
+
+  // "No target is approved" and "the computer is offline" are not missing access until the agent asked.
+  const assumed = await f.record(block);
+  assert.equal(assumed.ok, false);
+  assert.match(assumed.error ?? "", /You have not asked for this access/);
+  assert.match(assumed.error ?? "", /autopilot investigate request/);
+  assert.match(assumed.error ?? "", /also when the computer is offline/);
+  assert.equal((await f.stored())?.status, "discovering", "nothing is recorded");
+  assert.equal((await f.projection()).attentions.length, 0, "the user is not asked for access the agent never requested");
+
+  // Once it asked (and the user declined), the block stands and says what was asked for.
+  await f.ask();
+  const blocked = await f.record(block);
+  assert.equal(blocked.ok, true, blocked.error);
+  const discovery = await f.stored();
+  assert.deepEqual(discovery?.asked, ["Autopilot control plane · asked the user"]);
+  const message = String(((await f.store.forWorkstream("ws_1")).find((e) => e.type === "discovery.recorded")?.payload as any).message);
+  assert.match(message, /Asked for: Autopilot control plane/);
+
+  // Access no request can give: the agent says why instead.
+  const other = await bugFixture(t);
+  await other.begin();
+  const unrequestable = await other.record({
+    ...block,
+    missingAccess: "Read access to the vendor's private status page",
+    unrequestable: "It is a third-party web page behind the vendor's own login; no investigate target or grant reaches it",
+  });
+  assert.equal(unrequestable.ok, true, unrequestable.error);
+  assert.match((await other.stored())?.unrequestable ?? "", /third-party/);
+});
+
 test("a bug that cannot be reproduced becomes a needs-you item asking for the access", async (t) => {
   const f = await bugFixture(t);
   await f.begin();
+  await f.ask();
 
   const blocked = await f.record({
     recommendation: "blocked",

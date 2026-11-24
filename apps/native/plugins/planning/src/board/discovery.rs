@@ -220,7 +220,10 @@ impl PlanningScreen {
                                 .missing_access
                                 .clone()
                                 .unwrap_or_else(|| "access it has not named".to_owned())
-                        ))),
+                        )))
+                        .when(!discovery.asked.is_empty(), |panel| {
+                            panel.child(dim(format!("Asked for: {}", discovery.asked.join("; "))))
+                        }),
                 )
                 .child(self.render_evidence(discovery, cx)),
             "split_proposed" => {
