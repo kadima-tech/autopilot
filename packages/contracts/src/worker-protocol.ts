@@ -2,6 +2,7 @@ import type { ChatSurface, ToolGrantId } from "./chat";
 import type { PromptPartId } from "./prompt-parts";
 import type { LeaseToolGrant } from "./tools";
 import type { SealedBoxEnvelope } from "./harness-credentials";
+import { containerForSurface, leaseTemplate } from "./workflow-events";
 
 /**
  * Worker protocol versions.
@@ -22,7 +23,11 @@ export type LeasePurpose = "planning" | "breakout" | "design" | "supervisor" | "
 
 /** What a worker needs to run one chat turn, independent of the surface it belongs to. */
 export interface LeaseChat {
-  surface: ChatSurface;
+  /**
+   * A built-in chat surface, or a plugin node container id (`<plugin>/<contribution>`).
+   * Built-in turns keep the surface name the worker protocol already uses.
+   */
+  surface: string;
   /** Prompt parts the run is granted, laid out by `composePrompt`. */
   promptParts: PromptPartId[];
   /**
@@ -157,15 +162,6 @@ export interface LeaseToolUrls {
   memoryUrl?: string | null;
 }
 
-const PLANNING_CONTEXT_OBJECTIVE =
-  "Read {path} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
-const BREAKOUT_CONTEXT_OBJECTIVE =
-  "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel, propose new tickets and work the refinement sessions this breakout holds; plan, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
-const CANVAS_CONTEXT_OBJECTIVE =
-  "Read {path} for the design canvas as it is now, the attached images and the conversation. Respond to the latest user message, working on the canvas with the canvas tools.";
-const DESIGN_CONTEXT_OBJECTIVE =
-  "Read {path} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.";
-
 const TOOL_URL: Record<ToolGrantId, keyof LeaseToolUrls> = {
   "pr.open": "openChangeUrl",
   "image.add": "imageUrl",
@@ -180,63 +176,15 @@ const TOOL_URL: Record<ToolGrantId, keyof LeaseToolUrls> = {
   "memory.propose": "memoryUrl",
 };
 
-const SURFACE_LEASES: Record<ChatSurface, Omit<LeaseChat, "toolGrants" | "promptParts"> & { tools: ToolGrantId[]; promptParts: PromptPartId[] }> = {
-  supervisor: {
-    surface: "supervisor", promptParts: ["role.supervisor"], tools: [],
-    workspace: "scratch", activity: "intent-only",
-    contextFile: { file: "portfolio-context.txt", objective: "Answer the user's question using only the authorized portfolio context and transcript below." },
-  },
-  workstream: {
-    surface: "workstream",
-    promptParts: ["rules.worktree", "design.handoff", "tool.pr", "tool.image"],
-    tools: ["pr.open", "image.add", "memory.propose"],
-    workspace: "git-worktree",
-    activity: "full",
-  },
-  planning: {
-    surface: "planning",
-    promptParts: ["role.pm", "tool.planning.pm"],
-    tools: ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory"],
-    workspace: "scratch",
-    contextFile: { file: "project-context.txt", objective: PLANNING_CONTEXT_OBJECTIVE },
-    activity: "intent-only",
-  },
-  breakout: {
-    surface: "breakout",
-    promptParts: ["role.breakout", "tool.planning.breakout"],
-    tools: ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note", "planning.memory"],
-    workspace: "scratch",
-    contextFile: { file: "project-context.txt", objective: BREAKOUT_CONTEXT_OBJECTIVE },
-    activity: "intent-only",
-  },
-  canvas: {
-    surface: "canvas",
-    promptParts: ["role.canvas"],
-    tools: [],
-    workspace: "scratch",
-    session: "harness-resume",
-    contextFile: { file: "canvas-context.txt", objective: CANVAS_CONTEXT_OBJECTIVE },
-    activity: "intent-only",
-  },
-  design: {
-    surface: "design",
-    promptParts: ["role.design"],
-    tools: [],
-    workspace: "scratch",
-    contextFile: { file: "design-context.txt", objective: DESIGN_CONTEXT_OBJECTIVE },
-    output: { kind: "json-file", file: "design-artifact.json", maxBytes: 3 * 1024 * 1024 },
-    activity: "progress-only",
-  },
-};
-
 /**
- * The `chat` block of a lease for one surface.
+ * The `chat` block of a lease for one surface or plugin node.
  *
- * A tool is granted only when the run has an endpoint for it, so a repository
- * without a review remote gets no `pr.open`.
+ * The container catalog is the only table. A tool is granted only when the
+ * run has an endpoint for it, so a repository without a review remote gets
+ * no `pr.open`. `surface` is a built-in chat surface or a node container id.
  */
 export function leaseChat(
-  surface: ChatSurface,
+  surface: ChatSurface | (string & {}),
   options: {
     conflictFix?: boolean;
     tools?: LeaseToolUrls | null;
@@ -252,7 +200,19 @@ export function leaseChat(
     voice?: boolean;
   } = {},
 ): LeaseChat {
-  const { tools: grantable, promptParts, ...lease } = SURFACE_LEASES[surface];
+  const container = containerForSurface(surface);
+  if (!container) throw new Error(`No node container for "${surface}". A plugin node registers one; it is not a chat surface enum entry.`);
+  const template = leaseTemplate(container);
+  const grantable = template.tools;
+  const promptParts = template.prompt;
+  const lease = {
+    surface: template.surface,
+    workspace: template.workspace,
+    ...(template.contextFile ? { contextFile: template.contextFile } : {}),
+    activity: template.activity,
+    ...(template.output ? { output: template.output } : {}),
+    ...(template.session ? { session: template.session } : {}),
+  };
   const voice = surface === "supervisor" && options.voice === true;
   // A voice turn's context is small and arrives in the objective, saving the model a file read before it can answer.
   const { contextFile, ...inline } = lease;
@@ -316,25 +276,34 @@ export type LeaseMessageKind = "heartbeat" | "event" | "complete";
 const LEGACY_PREFIX: Record<ChatSurface, string> = { workstream: "", planning: "planning.", breakout: "planning.", canvas: "planning.", design: "design.", supervisor: "supervisor." };
 
 /** The `type` (and, for v2, `surface`) a worker puts on a lease message for a control plane speaking `protocol`. */
-export function leaseMessageHeader(kind: LeaseMessageKind, surface: ChatSurface, protocol: number): { type: string; surface?: ChatSurface } {
-  return protocol >= 2 ? { type: kind, surface } : { type: `${LEGACY_PREFIX[surface]}${kind}` };
+export function leaseMessageHeader(kind: LeaseMessageKind, surface: string, protocol: number): { type: string; surface?: string } {
+  if (protocol >= 2 || !(surface in LEGACY_PREFIX)) return { type: kind, surface };
+  return { type: `${LEGACY_PREFIX[surface as ChatSurface]}${kind}` };
+}
+
+const BUILTIN_SURFACES = ["workstream", "planning", "breakout", "design", "supervisor", "canvas"];
+
+function agentWire(value: unknown): { surface: ChatSurface | null; agent: string | null } {
+  const wire = String(value ?? "");
+  if (BUILTIN_SURFACES.includes(wire)) return { surface: wire as ChatSurface, agent: wire };
+  if (/^[a-z0-9.-]+\/[a-z0-9.-]+$/.test(wire)) return { surface: null, agent: wire };
+  return { surface: null, agent: null };
 }
 
 /**
  * Read a lease message in either protocol.
  *
  * A v1 prefix fixes the surface family (`planning.*` covers planning and
- * breakout, which share one turn store); an unprefixed message names its
- * surface, and one without a surface is a v1 workstream message. Returns null
- * for messages that are not about a lease, and `surface: null` for a surface
- * this control plane does not know.
+ * breakout, which share one turn store). A v2 message names its agent: a
+ * built-in surface, or a plugin node container id. `surface` is null when
+ * the name is not one of the six built-ins; `agent` is null when it is not
+ * a container id either.
  */
-export function readLeaseMessage(msg: { type?: unknown; surface?: unknown }): { kind: LeaseMessageKind; surface: ChatSurface | null; protocol: 1 | 2 } | null {
+export function readLeaseMessage(msg: { type?: unknown; surface?: unknown }): { kind: LeaseMessageKind; surface: ChatSurface | null; agent: string | null; protocol: 1 | 2 } | null {
   const match = /^(?:(planning|design|supervisor)\.)?(heartbeat|event|complete)$/.exec(String(msg.type ?? ""));
   if (!match) return null;
   const kind = match[2] as LeaseMessageKind;
-  if (match[1]) return { kind, surface: match[1] as ChatSurface, protocol: 1 };
-  if (msg.surface === undefined) return { kind, surface: "workstream", protocol: 1 };
-  const surface = ["workstream", "planning", "breakout", "design", "supervisor", "canvas"].includes(String(msg.surface)) ? (msg.surface as ChatSurface) : null;
-  return { kind, surface, protocol: 2 };
+  if (match[1]) return { kind, ...agentWire(match[1]), protocol: 1 };
+  if (msg.surface === undefined) return { kind, ...agentWire("workstream"), protocol: 1 };
+  return { kind, ...agentWire(msg.surface), protocol: 2 };
 }

@@ -1,12 +1,9 @@
-//! A project's workflow (`project-workflow.ts`): the plugins (agent types) a
-//! project uses, each with the view it contributes and its order in the
-//! Project view, and the links showing how information flows between them.
-//! Exactly one node is the Project Lead, the project's Planning view.
+//! A project's workflow (`project-workflow.ts`): the nodes it opted into, its
+//! entry point, and the links that carry events between those nodes.
 //!
-//! It is stored with the project at `configuration.workflow`. A project that
-//! never saved one has the default, read from
-//! `packages/contracts/src/project-workflow.defaults.json`, the file the
-//! TypeScript reads too.
+//! It is stored at `configuration.workflow`. A project that never saved one
+//! has an empty workflow. `project-workflow.defaults.json` is a preset, the
+//! file the TypeScript reads too, and is not applied on read.
 
 use std::sync::OnceLock;
 
@@ -23,7 +20,7 @@ pub const PROJECT_WORKFLOW_KEY: &str = "workflow";
 pub const PROJECT_WORKFLOW_MAX_NODES: usize = 32;
 pub const PROJECT_WORKFLOW_MAX_LINKS: usize = 128;
 
-/// One plugin the project uses and the view it contributes to the Project view.
+/// One node the project opted into: a plugin container and the view it opens.
 #[contract]
 pub struct ProjectWorkflowNode {
     /// Unique within the workflow; links name nodes by it.
@@ -31,16 +28,19 @@ pub struct ProjectWorkflowNode {
     pub id: String,
     #[contract(trim, min = 1, max = 80)]
     pub title: String,
-    /// The plugin (agent type) this node is, such as `autopilot.engineering`.
+    /// The plugin that contributes this node's container.
     #[contract(schema = plugin_id())]
     pub plugin: String,
-    /// The view it provides, as `<plugin>/<contribution>`.
+    /// The view it opens, as `<plugin>/<contribution>`.
     #[contract(schema = contribution_ref_schema())]
     pub view: String,
+    /// The node container. Absent on a document saved before containers existed.
+    #[contract(schema = contribution_ref_schema())]
+    pub agent: Option<String>,
     /// Its place among the Project view's sub-views, lowest first.
     #[contract(min = 0, max = 10000)]
     pub order: i64,
-    /// The Project Lead: the project's Planning view. Exactly one node has it.
+    /// At most one node is the Project Lead. The entry point may name it.
     #[contract(default = false)]
     pub lead: bool,
     /// Fields this build does not know, kept as written.
@@ -48,43 +48,69 @@ pub struct ProjectWorkflowNode {
     pub rest: Map<String, Value>,
 }
 
-/// Information flowing from one node to another.
+/// An event flowing from one node the project listed to another.
 #[contract]
 pub struct ProjectWorkflowLink {
     #[contract(schema = local_id())]
     pub from: String,
     #[contract(schema = local_id())]
     pub to: String,
-    /// What flows along it, such as "Design tickets".
+    /// What flows along it, such as "Design tickets". Kept for documents saved before triggers.
     #[contract(trim, min = 1, max = 120)]
     pub label: Option<String>,
+    /// The event type the link carries, such as `design.requested`.
+    #[contract(trim, regex("^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$", "", "A trigger is a dotted event type, such as design.requested"), max = 80)]
+    pub trigger: Option<String>,
     #[contract(rest)]
     pub rest: Map<String, Value>,
 }
 
-/// The one rule a workflow is held to: exactly one Project Lead.
+/// At most one Project Lead. None is allowed.
 pub fn project_workflow_lead_error<'a>(nodes: impl IntoIterator<Item = (&'a str, bool)>) -> Option<String> {
     let leads: Vec<&str> = nodes.into_iter().filter(|(_, lead)| *lead).map(|(id, _)| id).collect();
     match leads.len() {
-        1 => None,
-        0 => Some("A workflow needs exactly one Project Lead; no node is marked as the lead.".into()),
+        0 | 1 => None,
         count => Some(format!(
-            "A workflow needs exactly one Project Lead; {count} nodes are marked as the lead ({}).",
+            "A workflow can mark at most one Project Lead; {count} nodes are marked as the lead ({}).",
             leads.join(", ")
         )),
     }
 }
 
-fn one_lead(value: &Value) -> Vec<Issue> {
+fn check_workflow(value: &Value) -> Vec<Issue> {
     let nodes = value.get("nodes").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-    let nodes = nodes.iter().map(|node| {
+    let mut issues = Vec::new();
+    let ids: Vec<&str> = nodes.iter().map(|node| node.get("id").and_then(Value::as_str).unwrap_or_default()).collect();
+    let flagged = nodes.iter().map(|node| {
         (node.get("id").and_then(Value::as_str).unwrap_or_default(), node.get("lead") == Some(&Value::Bool(true)))
     });
-    project_workflow_lead_error(nodes).map(|message| vec![Issue::custom(vec!["nodes".into()], message)]).unwrap_or_default()
+    if let Some(message) = project_workflow_lead_error(flagged) {
+        issues.push(Issue::custom(vec!["nodes".into()], message));
+    }
+    if let Some(entry) = value.get("entry").and_then(Value::as_str) {
+        if !ids.contains(&entry) {
+            issues.push(Issue::custom(
+                vec!["entry".into()],
+                format!("The entry point \"{entry}\" is not one of this workflow's nodes."),
+            ));
+        }
+    }
+    let links = value.get("links").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    for (index, link) in links.iter().enumerate() {
+        let from = link.get("from").and_then(Value::as_str).unwrap_or_default();
+        let to = link.get("to").and_then(Value::as_str).unwrap_or_default();
+        if !ids.contains(&from) || !ids.contains(&to) {
+            issues.push(Issue::custom(
+                vec!["links".into(), index.into()],
+                format!("The link from \"{from}\" to \"{to}\" names a node this workflow does not have."),
+            ));
+        }
+    }
+    issues
 }
 
-/// A project's workflow, as saved or as the default.
-#[contract(refine = one_lead)]
+/// A project's workflow, as saved. An empty one is a project that has not chosen nodes.
+#[contract(refine = check_workflow)]
 pub struct ProjectWorkflow {
     #[contract(literal = 1)]
     pub version: i64,
@@ -92,6 +118,9 @@ pub struct ProjectWorkflow {
     pub name: String,
     #[contract(trim, max = 400, default)]
     pub description: String,
+    /// The node new work starts at. Absent when the project has not chosen one.
+    #[contract(schema = local_id())]
+    pub entry: Option<String>,
     #[contract(max = 32)]
     pub nodes: Vec<ProjectWorkflowNode>,
     #[contract(max = 128, default)]
@@ -114,7 +143,7 @@ impl ProjectWorkflow {
     }
 }
 
-/// The workflow of a project that never saved one: today's views, Planning leading.
+/// A preset, not a project's workflow. Applying it is a later choice.
 pub fn default_project_workflow() -> &'static ProjectWorkflow {
     static DEFAULT: OnceLock<ProjectWorkflow> = OnceLock::new();
     DEFAULT.get_or_init(|| {
@@ -123,11 +152,26 @@ pub fn default_project_workflow() -> &'static ProjectWorkflow {
     })
 }
 
-/// Whether a project's workflow is one it saved or the default it falls back to.
+/// What a project has before it saves a workflow: no nodes, no links, no entry.
+pub fn unset_project_workflow() -> &'static ProjectWorkflow {
+    static UNSET: OnceLock<ProjectWorkflow> = OnceLock::new();
+    UNSET.get_or_init(|| {
+        crate::parse(&serde_json::json!({
+            "version": 1,
+            "name": "Untitled",
+            "description": "",
+            "nodes": [],
+            "links": []
+        }))
+        .expect("the unset workflow is valid")
+    })
+}
+
+/// Whether a project's workflow is one it saved or one it has not chosen yet.
 #[contract]
 pub enum ProjectWorkflowSource {
     Saved,
-    Default,
+    Unset,
 }
 
 /// `GET /api/projects/:id/workflow`.
@@ -137,8 +181,8 @@ pub struct ProjectWorkflowView {
     pub source: ProjectWorkflowSource,
 }
 
-/// The workflow a project's configuration holds, or the default when it
-/// holds none (or one this build cannot read, which the API never writes).
+/// The workflow a project's configuration holds. Nothing stored, or a document
+/// this build cannot read, is empty: no plugin node is added in its place.
 pub fn project_workflow(configuration: &Value) -> ProjectWorkflowView {
     let configuration = match configuration {
         Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
@@ -146,7 +190,7 @@ pub fn project_workflow(configuration: &Value) -> ProjectWorkflowView {
     };
     match configuration.get(PROJECT_WORKFLOW_KEY).map(crate::parse::<ProjectWorkflow>) {
         Some(Ok(workflow)) => ProjectWorkflowView { workflow, source: ProjectWorkflowSource::Saved },
-        _ => ProjectWorkflowView { workflow: default_project_workflow().clone(), source: ProjectWorkflowSource::Default },
+        _ => ProjectWorkflowView { workflow: unset_project_workflow().clone(), source: ProjectWorkflowSource::Unset },
     }
 }
 
@@ -165,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn the_default_is_planning_leading_engineering_design_and_canvas() {
+    fn the_preset_is_planning_leading_engineering_design_and_canvas() {
         let workflow = default_project_workflow();
         assert_eq!(workflow.lead().map(|node| node.view.as_str()), Some("autopilot.planning/view"));
         let views: Vec<&str> = workflow.ordered_nodes().iter().map(|node| node.view.as_str()).collect();
@@ -176,29 +220,27 @@ mod tests {
     }
 
     #[test]
-    fn exactly_one_lead_is_required() {
-        let none = crate::parse::<ProjectWorkflow>(&workflow(vec![node("planning", 0, false)])).unwrap_err();
-        assert_eq!(none.message(), "A workflow needs exactly one Project Lead; no node is marked as the lead.");
-        assert_eq!(none.issues[0].path, vec![PathSegment::from("nodes")]);
+    fn a_workflow_may_list_any_nodes_and_at_most_one_lead() {
+        assert!(crate::parse::<ProjectWorkflow>(&workflow(vec![node("planning", 0, false)])).is_ok());
+        assert!(crate::parse::<ProjectWorkflow>(&workflow(vec![])).is_ok());
         let two = crate::parse::<ProjectWorkflow>(&workflow(vec![node("planning", 0, true), node("design", 1, true)]))
             .unwrap_err();
-        assert_eq!(two.message(), "A workflow needs exactly one Project Lead; 2 nodes are marked as the lead (planning, design).");
-        let empty = crate::parse::<ProjectWorkflow>(&workflow(vec![])).unwrap_err();
-        assert!(empty.message().contains("no node is marked"));
+        assert_eq!(two.message(), "A workflow can mark at most one Project Lead; 2 nodes are marked as the lead (planning, design).");
+        assert_eq!(two.issues[0].path, vec![PathSegment::from("nodes")]);
         let one = crate::parse::<ProjectWorkflow>(&workflow(vec![node("planning", 0, true), node("design", 1, false)])).unwrap();
         assert_eq!(one.lead().map(|node| node.id.as_str()), Some("planning"));
     }
 
     #[test]
-    fn a_saved_workflow_is_read_and_anything_else_falls_back_to_the_default() {
+    fn a_saved_workflow_is_read_and_anything_else_is_empty() {
         let saved = workflow(vec![node("planning", 0, true), node("engineering", 1, false)]);
         let view = project_workflow(&json!({ "workflow": saved, "planning": {} }));
         assert_eq!(view.source, ProjectWorkflowSource::Saved);
         assert_eq!(view.workflow.nodes.len(), 2);
         for configuration in [json!({}), Value::Null, json!({ "workflow": { "version": 2 } }), json!("not json")] {
             let view = project_workflow(&configuration);
-            assert_eq!(view.source, ProjectWorkflowSource::Default);
-            assert_eq!(&view.workflow, default_project_workflow());
+            assert_eq!(view.source, ProjectWorkflowSource::Unset);
+            assert_eq!(&view.workflow, unset_project_workflow());
         }
         let text = project_workflow(&Value::String(json!({ "workflow": saved }).to_string()));
         assert_eq!(text.source, ProjectWorkflowSource::Saved, "a configuration stored as text is read too");

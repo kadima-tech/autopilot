@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde::Serialize;
 
-use crate::chat::{ChatActivityMode, ChatOutputKind, ChatOutputSpec, ChatSession, ChatSurface, ChatWorkspace, ToolGrantId};
+use crate::chat::{ChatActivityMode, ChatOutputSpec, ChatSession, ChatSurface, ChatWorkspace, ToolGrantId};
 use crate::prompt_parts::PromptPartId;
 use crate::harness_credentials::SealedBoxEnvelope;
 use crate::tools::LeaseToolGrant;
@@ -38,7 +38,8 @@ pub struct LeaseContextFile {
 /// What a worker needs to run one chat turn, whatever surface it belongs to.
 #[view]
 pub struct LeaseChat {
-    pub surface: ChatSurface,
+    /// A built-in chat surface, or a plugin node container id.
+    pub surface: String,
     /// Prompt parts the run is granted, laid out by `compose_prompt`.
     pub prompt_parts: Vec<PromptPartId>,
     /// Tool verbs the run may call and where each posts; anything else is refused.
@@ -175,92 +176,28 @@ impl LeaseToolUrls {
     }
 }
 
-const PLANNING_CONTEXT_OBJECTIVE: &str = "Read {path} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
-const BREAKOUT_CONTEXT_OBJECTIVE: &str = "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel, propose new tickets and work the refinement sessions this breakout holds; plan, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy.";
-const CANVAS_CONTEXT_OBJECTIVE: &str = "Read {path} for the design canvas as it is now, the attached images and the conversation. Respond to the latest user message, working on the canvas with the canvas tools.";
-const DESIGN_CONTEXT_OBJECTIVE: &str =
-    "Read {path} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json.";
-
 struct SurfaceLease {
-    prompt_parts: &'static [PromptPartId],
-    tools: &'static [ToolGrantId],
+    prompt_parts: Vec<PromptPartId>,
+    tools: Vec<ToolGrantId>,
     workspace: ChatWorkspace,
     session: Option<ChatSession>,
-    context_file: Option<(&'static str, &'static str)>,
-    output: Option<(&'static str, usize)>,
+    context_file: Option<(String, String)>,
+    output: Option<crate::chat::ChatOutputSpec>,
     activity: ChatActivityMode,
+    surface: String,
 }
 
-fn surface_lease(surface: ChatSurface) -> SurfaceLease {
-    use PromptPartId as P;
-    use ToolGrantId as T;
-    match surface {
-        ChatSurface::Supervisor => SurfaceLease {
-            prompt_parts: &[P::RoleSupervisor],
-            tools: &[],
-            workspace: ChatWorkspace::Scratch,
-            session: None,
-            context_file: Some((
-                "portfolio-context.txt",
-                "Answer the user's question using only the authorized portfolio context and transcript below.",
-            )),
-            output: None,
-            activity: ChatActivityMode::IntentOnly,
-        },
-        ChatSurface::Workstream => SurfaceLease {
-            prompt_parts: &[P::RulesWorktree, P::DesignHandoff, P::ToolPr, P::ToolImage],
-            tools: &[T::PrOpen, T::ImageAdd, T::MemoryPropose],
-            workspace: ChatWorkspace::GitWorktree,
-            session: None,
-            context_file: None,
-            output: None,
-            activity: ChatActivityMode::Full,
-        },
-        ChatSurface::Planning => SurfaceLease {
-            prompt_parts: &[P::RolePm, P::ToolPlanningPm],
-            tools: &[
-                T::PlanningContext,
-                T::PlanningFocus,
-                T::PlanningAction,
-                T::PlanningPlan,
-                T::PlanningRefine,
-                T::PlanningNote,
-                T::PlanningConfig,
-                T::PlanningMemory,
-            ],
-            workspace: ChatWorkspace::Scratch,
-            session: None,
-            context_file: Some(("project-context.txt", PLANNING_CONTEXT_OBJECTIVE)),
-            output: None,
-            activity: ChatActivityMode::IntentOnly,
-        },
-        ChatSurface::Breakout => SurfaceLease {
-            prompt_parts: &[P::RoleBreakout, P::ToolPlanningBreakout],
-            tools: &[T::PlanningContext, T::PlanningFocus, T::PlanningAction, T::PlanningRefine, T::PlanningNote, T::PlanningMemory],
-            workspace: ChatWorkspace::Scratch,
-            session: None,
-            context_file: Some(("project-context.txt", BREAKOUT_CONTEXT_OBJECTIVE)),
-            output: None,
-            activity: ChatActivityMode::IntentOnly,
-        },
-        ChatSurface::Canvas => SurfaceLease {
-            prompt_parts: &[P::RoleCanvas],
-            tools: &[],
-            workspace: ChatWorkspace::Scratch,
-            session: Some(ChatSession::HarnessResume),
-            context_file: Some(("canvas-context.txt", CANVAS_CONTEXT_OBJECTIVE)),
-            output: None,
-            activity: ChatActivityMode::IntentOnly,
-        },
-        ChatSurface::Design => SurfaceLease {
-            prompt_parts: &[P::RoleDesign],
-            tools: &[],
-            workspace: ChatWorkspace::Scratch,
-            session: None,
-            context_file: Some(("design-context.txt", DESIGN_CONTEXT_OBJECTIVE)),
-            output: Some(("design-artifact.json", 3 * 1024 * 1024)),
-            activity: ChatActivityMode::ProgressOnly,
-        },
+fn surface_lease(surface: &str) -> SurfaceLease {
+    let fields = crate::workflow_events::lease_fields(surface).unwrap_or_else(|| panic!("no node container for {surface}"));
+    SurfaceLease {
+        prompt_parts: fields.prompt,
+        tools: fields.tools,
+        workspace: fields.workspace,
+        session: fields.session,
+        context_file: fields.context_file,
+        output: fields.output,
+        activity: fields.activity,
+        surface: fields.surface,
     }
 }
 
@@ -278,17 +215,22 @@ pub struct LeaseChatOptions<'a> {
     pub voice: bool,
 }
 
-/// The `chat` block of a lease for one surface. A tool is granted only when
-/// the run has an endpoint for it.
+/// The `chat` block of a lease for one built-in surface. A tool is granted only
+/// when the run has an endpoint for it.
 pub fn lease_chat(surface: ChatSurface, options: &LeaseChatOptions) -> LeaseChat {
+    lease_chat_for(surface.as_str(), options)
+}
+
+/// The `chat` block for a built-in surface or a plugin node container id.
+pub fn lease_chat_for(surface: &str, options: &LeaseChatOptions) -> LeaseChat {
     use PromptPartId as P;
     let mut lease = surface_lease(surface);
-    let voice = surface == ChatSurface::Supervisor && options.voice;
+    let voice = surface == "supervisor" && options.voice;
     if voice {
         // A voice turn's context is small and arrives in the objective, saving the model a file read before it can answer.
         lease.context_file = None;
     }
-    let mut parts: Vec<PromptPartId> = if surface == ChatSurface::Workstream && options.conflict_fix {
+    let mut parts: Vec<PromptPartId> = if surface == "workstream" && options.conflict_fix {
         let mut parts = vec![P::RulesWorktree, P::RulesConflictFix];
         parts.extend_from_slice(&lease.prompt_parts[1..]);
         parts
@@ -318,21 +260,21 @@ pub fn lease_chat(surface: ChatSurface, options: &LeaseChatOptions) -> LeaseChat
             P::ToolPlanningPm | P::ToolPlanningBreakout => tool_grants.iter().any(|grant| grant.id.starts_with("planning.")),
             _ => true,
         });
-    } else if surface == ChatSurface::Workstream
+    } else if surface == "workstream"
         && options.tools.is_some_and(|tools| tools.url(ToolGrantId::MemoryPropose).is_some())
         && !parts.contains(&P::ToolMemory)
     {
         parts.push(P::ToolMemory);
     }
     LeaseChat {
-        surface,
+        surface: lease.surface,
         prompt_parts: parts,
         tool_grants,
         instructions: options.instructions.clone().filter(|instructions| !instructions.is_empty()),
         workspace: lease.workspace,
         session: lease.session,
-        context_file: lease.context_file.map(|(file, objective)| LeaseContextFile { file: file.into(), objective: objective.into() }),
-        output: lease.output.map(|(file, max_bytes)| ChatOutputSpec { kind: ChatOutputKind::JsonFile, file: file.into(), max_bytes }),
+        context_file: lease.context_file.map(|(file, objective)| LeaseContextFile { file, objective }),
+        output: lease.output,
         activity: lease.activity,
     }
 }
@@ -380,34 +322,47 @@ pub struct LeaseMessageHeader {
     #[serde(rename = "type")]
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub surface: Option<ChatSurface>,
+    pub surface: Option<String>,
 }
 
-fn legacy_prefix(surface: ChatSurface) -> &'static str {
-    match surface {
-        ChatSurface::Workstream => "",
+fn legacy_prefix(surface: &str) -> Option<&'static str> {
+    Some(match surface {
+        "workstream" => "",
         // A canvas turn shares the planning turn store, so a v1 message about one is a planning message.
-        ChatSurface::Planning | ChatSurface::Breakout | ChatSurface::Canvas => "planning.",
-        ChatSurface::Design => "design.",
-        ChatSurface::Supervisor => "supervisor.",
+        "planning" | "breakout" | "canvas" => "planning.",
+        "design" => "design.",
+        "supervisor" => "supervisor.",
+        _ => return None,
+    })
+}
+
+fn agent_wire(name: &str) -> (Option<ChatSurface>, Option<String>) {
+    if let Some(surface) = ChatSurface::from_wire(name) {
+        return (Some(surface), Some(name.to_string()));
     }
+    if name.contains('/') && name.chars().all(|char| char.is_ascii_lowercase() || char.is_ascii_digit() || char == '.' || char == '-' || char == '/') {
+        return (None, Some(name.to_string()));
+    }
+    (None, None)
 }
 
 /// The header a worker puts on a lease message for a control plane speaking `protocol`.
-pub fn lease_message_header(kind: LeaseMessageKind, surface: ChatSurface, protocol: i64) -> LeaseMessageHeader {
-    if protocol >= 2 {
-        LeaseMessageHeader { kind: kind.as_str().to_string(), surface: Some(surface) }
+pub fn lease_message_header(kind: LeaseMessageKind, surface: &str, protocol: i64) -> LeaseMessageHeader {
+    if protocol >= 2 || legacy_prefix(surface).is_none() {
+        LeaseMessageHeader { kind: kind.as_str().to_string(), surface: Some(surface.to_string()) }
     } else {
-        LeaseMessageHeader { kind: format!("{}{}", legacy_prefix(surface), kind.as_str()), surface: None }
+        LeaseMessageHeader { kind: format!("{}{}", legacy_prefix(surface).unwrap_or(""), kind.as_str()), surface: None }
     }
 }
 
 /// A lease message read in either protocol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeaseMessage {
     pub kind: LeaseMessageKind,
-    /// `None` for a surface this control plane does not know.
+    /// A built-in surface. `None` when the message names a plugin node, or a name this build does not know.
     pub surface: Option<ChatSurface>,
+    /// The built-in surface or the plugin node container id. `None` when the name is neither.
+    pub agent: Option<String>,
     pub protocol: u8,
 }
 
@@ -419,13 +374,18 @@ pub fn read_lease_message(kind: Option<&serde_json::Value>, surface: Option<&ser
     let captures = pattern.captures(&text)?;
     let kind = LeaseMessageKind::from_wire(captures.get(2)?.as_str())?;
     if let Some(prefix) = captures.get(1) {
-        return Some(LeaseMessage { kind, surface: ChatSurface::from_wire(prefix.as_str()), protocol: 1 });
+        let (surface, agent) = agent_wire(prefix.as_str());
+        return Some(LeaseMessage { kind, surface, agent, protocol: 1 });
     }
     match surface {
-        None => Some(LeaseMessage { kind, surface: Some(ChatSurface::Workstream), protocol: 1 }),
+        None => {
+            let (surface, agent) = agent_wire("workstream");
+            Some(LeaseMessage { kind, surface, agent, protocol: 1 })
+        }
         Some(value) => {
             let name = crate::js::to_string(Some(value)).unwrap_or_else(|| "null".to_string());
-            Some(LeaseMessage { kind, surface: ChatSurface::from_wire(&name), protocol: 2 })
+            let (surface, agent) = agent_wire(&name);
+            Some(LeaseMessage { kind, surface, agent, protocol: 2 })
         }
     }
 }
@@ -457,14 +417,19 @@ mod tests {
 
     #[test]
     fn lease_messages_read_both_protocols() {
-        assert_eq!(serde_json::to_value(lease_message_header(LeaseMessageKind::Event, ChatSurface::Breakout, 1)).unwrap(), json!({ "type": "planning.event" }));
+        assert_eq!(serde_json::to_value(lease_message_header(LeaseMessageKind::Event, "breakout", 1)).unwrap(), json!({ "type": "planning.event" }));
         assert_eq!(
-            serde_json::to_value(lease_message_header(LeaseMessageKind::Complete, ChatSurface::Design, 2)).unwrap(),
+            serde_json::to_value(lease_message_header(LeaseMessageKind::Complete, "design", 2)).unwrap(),
             json!({ "type": "complete", "surface": "design" })
         );
         let read = read_lease_message(Some(&json!("design.heartbeat")), None).unwrap();
         assert_eq!((read.kind, read.surface, read.protocol), (LeaseMessageKind::Heartbeat, Some(ChatSurface::Design), 1));
+        assert_eq!(read.agent.as_deref(), Some("design"));
+        let plugin = read_lease_message(Some(&json!("event")), Some(&json!("acme.review/agent"))).unwrap();
+        assert_eq!(plugin.surface, None);
+        assert_eq!(plugin.agent.as_deref(), Some("acme.review/agent"));
         assert_eq!(read_lease_message(Some(&json!("event")), Some(&json!("nope"))).unwrap().surface, None);
+        assert_eq!(read_lease_message(Some(&json!("event")), Some(&json!("nope"))).unwrap().agent, None);
         assert!(read_lease_message(Some(&json!("hello")), None).is_none());
     }
 }

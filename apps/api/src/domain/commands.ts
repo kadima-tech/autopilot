@@ -161,7 +161,7 @@ import {
   startDesignReview,
   startDesignTicket,
 } from "./design-review";
-import { clearDesignTicket, designWorkStarted, ensureDesignTicket, reenableDesignGate, skipDesignGate } from "./design-tickets";
+import { clearDesignTicket, designWorkStarted, ensureDesignTicket, reenableDesignGate, requestDesignTicket, skipDesignGate } from "./design-tickets";
 import {
   decideDiscovery,
   discoveryAccessAnswer,
@@ -5309,8 +5309,9 @@ export class CommandService {
         // failed design creation rolls the feature and note back too, so a
         // retry is clean and can never leave a feature without its design.
         if (designDecision === "required") {
-          const ensured = await ensureDesignTicket(
+          const ensured = await requestDesignTicket(
             tx,
+            projectId,
             {
               featureTaskId: taskId,
               title: `Design: ${title}`,
@@ -5430,8 +5431,9 @@ export class CommandService {
         if (designDecision === "required") {
           // Re-refining an existing feature that lacks a design pass adds the
           // one linked ticket here; an existing design ticket is reused.
-          const ensured = await ensureDesignTicket(
+          const ensured = await requestDesignTicket(
             tx,
+            projectId,
             {
               featureTaskId: taskId,
               title: `Design: ${title}`,
@@ -5508,7 +5510,7 @@ export class CommandService {
     }
 
     if (payload.needsDesign === true) {
-      const ensured = await ensureDesignTicket(this.db, {
+      const ensured = await requestDesignTicket(this.db, payload.projectId, {
         featureTaskId: taskId,
         title: `Design: ${String(payload.title).trim()}`,
         intent: payload.designIntent,
@@ -5626,7 +5628,7 @@ export class CommandService {
       payload.designPackId !== undefined ||
       payload.designContext !== undefined
     ) {
-      const ensured = await ensureDesignTicket(this.db, {
+      const ensured = await requestDesignTicket(this.db, String(task.project_id), {
         featureTaskId: payload.taskId,
         title: payload.title === undefined ? String(task.title) : `Design: ${String(payload.title).trim()}`,
         ...(payload.objective === undefined ? {} : { brief: String(payload.objective) }),

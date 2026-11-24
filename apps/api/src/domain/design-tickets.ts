@@ -1,4 +1,5 @@
 import {
+  builtinNodeContainers,
   DEFAULT_DESIGN_PACK_ID,
   DESIGN_DEFAULT_COUNT,
   DESIGN_MODE_DEFINITIONS,
@@ -13,6 +14,8 @@ import type { Db } from "../db";
 import { pinnedSpecMarker } from "./design-handoff";
 import { findDesignTicketForFeature, projectTaskDesignBlock } from "./project-task-start";
 import { newId } from "./ids";
+import { deliverWorkflowEvent } from "./workflow-dispatch";
+import { registerWorkflowHandler } from "./workflow-hooks";
 
 type Row = Record<string, any>;
 
@@ -672,13 +675,55 @@ export async function skipDesignGate(
   return { ok: true };
 }
 
+const DESIGN_AGENT = builtinNodeContainers().find((container) => container.surface === "design")?.id ?? "autopilot.design/agent";
+
+registerWorkflowHandler({
+  agent: DESIGN_AGENT,
+  capability: "design",
+  event: "design.requested",
+  handle: (ctx) => {
+    const { inTransaction, ...input } = ctx.payload;
+    return ensureDesignTicket(ctx.db, input as unknown as EnsureDesignTicketInput, { inTransaction: inTransaction === true });
+  },
+});
+
+/**
+ * Ask the project's workflow for a design ticket.
+ *
+ * A project that has not saved a workflow keeps today's path. A saved
+ * workflow creates the ticket only when a link delivers `design.requested`
+ * to the design container. Another container with the same capability can
+ * register its own handler; this one does not run for it.
+ */
+export async function requestDesignTicket(
+  db: Db,
+  projectId: string,
+  input: EnsureDesignTicketInput,
+  options: EnsureDesignTicketOptions = {},
+): Promise<EnsureDesignTicketResult> {
+  const delivered = await deliverWorkflowEvent(db, {
+    projectId,
+    type: "design.requested",
+    payload: { ...input, inTransaction: options.inTransaction === true },
+  });
+  if (delivered.legacy) return ensureDesignTicket(db, input, options);
+  const handled = delivered.results.find((result): result is EnsureDesignTicketResult => {
+    return !!result && typeof result === "object" && "ok" in result;
+  });
+  if (handled) return handled;
+  if (delivered.deliveries.length === 0) {
+    return { ok: false, error: "This project's workflow has no link for design.requested, so no node receives it." };
+  }
+  return { ok: true };
+}
+
 /** Turn the design pass back on: the skip is dropped and exactly one design ticket is linked. */
 export async function reenableDesignGate(db: Db, taskId: string): Promise<DesignSkipResult> {
   const task = await db.one<Row>(`select * from project_tasks where id = $1`, [taskId]);
   if (!task) return { ok: false, error: "Unknown planning task" };
   if (task.design_skipped_at == null) return { ok: false, error: "The design pass is not skipped." };
   await db.rows(`update project_tasks set ${CLEAR_DESIGN_SKIP_SQL}, updated_at = now() where id = $1`, [taskId]);
-  const ensured = await ensureDesignTicket(db, { featureTaskId: taskId, title: `Design: ${String(task.title).trim()}` });
+  const ensured = await requestDesignTicket(db, String(task.project_id), { featureTaskId: taskId, title: `Design: ${String(task.title).trim()}` });
   if (!ensured.ok) {
     await db.rows(
       `update project_tasks set design_skipped_at = $2, design_skipped_by = $3, design_skip_reason = $4 where id = $1`,

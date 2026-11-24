@@ -15,6 +15,7 @@ const tools = new Map();
 const trackers = new Map();
 const harnesses = new Map();
 const agents = [];
+const workflow = [];
 let plugin = { id: "", version: "" };
 
 function request(method, params) {
@@ -73,6 +74,14 @@ const host = {
       agents.push({ role: extension.role, instructions: extension.instructions });
     },
   },
+  workflow: {
+    handle(handler) {
+      if (!handler || typeof handler.agent !== "string" || typeof handler.capability !== "string" || typeof handler.event !== "string" || typeof handler.handle !== "function") {
+        throw new Error("A workflow handler needs an agent, a capability, an event and a handle function");
+      }
+      workflow.push(handler);
+    },
+  },
   log,
 };
 
@@ -83,6 +92,7 @@ async function handle(method, params) {
     trackers.clear();
     harnesses.clear();
     agents.length = 0;
+    workflow.length = 0;
     const module = await import(pathToFileURL(params.entry).href);
     const definition = module.default;
     if (!definition || typeof definition.setup !== "function") {
@@ -94,6 +104,7 @@ async function handle(method, params) {
       trackers: [...trackers.values()].map(({ id, label }) => ({ id, label: String(label ?? id) })),
       harnesses: [...harnesses.values()],
       agents: [...agents],
+      workflow: workflow.map(({ agent, capability, event }) => ({ agent, capability, event })),
     };
   }
   if (method === "tracker.list") {
@@ -101,6 +112,11 @@ async function handle(method, params) {
     if (!tracker) throw new Error(`This plugin has no tracker "${params.id}"`);
     const tickets = await tracker.list({ projectId: params.projectId, config: params.config ?? {}, storage, log });
     return Array.isArray(tickets) ? tickets : [];
+  }
+  if (method === "workflow.event") {
+    const handler = workflow.find((entry) => entry.agent === params.agent && entry.event === params.event);
+    if (!handler) throw new Error(`This plugin has no handler for ${params.event} on ${params.agent}`);
+    return (await handler.handle({ projectId: params.projectId, payload: params.payload ?? {}, log })) ?? null;
   }
   if (method === "tool") {
     const tool = tools.get(params.id);

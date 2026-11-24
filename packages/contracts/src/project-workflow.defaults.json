@@ -2,12 +2,14 @@
   "version": 1,
   "name": "Default",
   "description": "Planning leads the project and hands work to Engineering, Design and Canvas.",
+  "entry": "planning",
   "nodes": [
     {
       "id": "planning",
       "title": "Planning",
       "plugin": "autopilot.planning",
       "view": "autopilot.planning/view",
+      "agent": "autopilot.planning/pm",
       "order": 0,
       "lead": true
     },
@@ -16,6 +18,7 @@
       "title": "Engineering",
       "plugin": "autopilot.engineering",
       "view": "autopilot.engineering/view",
+      "agent": "autopilot.engineering/agent",
       "order": 1,
       "lead": false
     },
@@ -24,6 +27,7 @@
       "title": "Design",
       "plugin": "autopilot.design",
       "view": "autopilot.design/view",
+      "agent": "autopilot.design/agent",
       "order": 2,
       "lead": false
     },
@@ -32,14 +36,16 @@
       "title": "Canvas",
       "plugin": "autopilot.canvas",
       "view": "autopilot.canvas/view",
+      "agent": "autopilot.canvas/agent",
       "order": 3,
       "lead": false
     }
   ],
   "links": [
-    { "from": "planning", "to": "engineering", "label": "Engineering tickets" },
-    { "from": "planning", "to": "design", "label": "Design tickets" },
-    { "from": "planning", "to": "canvas", "label": "Product directions" },
-    { "from": "design", "to": "engineering", "label": "Approved designs" }
+    { "from": "planning", "to": "engineering", "label": "Engineering tickets", "trigger": "ticket.ready" },
+    { "from": "planning", "to": "design", "label": "Design tickets", "trigger": "design.requested" },
+    { "from": "planning", "to": "canvas", "label": "Product directions", "trigger": "direction.proposed" },
+    { "from": "design", "to": "engineering", "label": "Approved designs", "trigger": "design.approved" },
+    { "from": "engineering", "to": "planning", "label": "Worker reports", "trigger": "work.reported" }
   ]
 }

@@ -69,6 +69,8 @@ export interface TurnSource {
   readonly surface: "workstream" | "planning" | "design" | "supervisor";
   /** Surfaces whose lease messages this source handles. */
   readonly handles: readonly ChatSurface[];
+  /** Plugin node container ids this source also handles. */
+  readonly agents?: readonly string[];
   /** Lease the oldest queued turn this runtime can run, or null. */
   claimNext(runtimeId: string, adapters: string[], options?: ClaimOptions): Promise<LeaseGrant | null>;
   onHeartbeat(runtimeId: string, msg: LeaseFence): Promise<void>;

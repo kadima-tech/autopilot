@@ -1,7 +1,10 @@
 import {
   PM_REPORT_EVENT,
   PM_REPORTABLE_EVENT_TYPES,
+  builtinNodeContainers,
   pmReportForEvent,
+  routeWorkflowEvent,
+  projectWorkflow,
   type ChatStoredEvent,
   type PmReport,
   type StoredEvent,
@@ -153,6 +156,17 @@ export class PmReporter {
       return none;
     }
     const projectId = String(workstream.project_id);
+    const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [projectId]);
+    const workflow = projectWorkflow(project?.configuration);
+    if (workflow.source === "saved") {
+      const deliveries = routeWorkflowEvent(workflow.workflow, { type: "work.reported" });
+      const planning = builtinNodeContainers().find((container) => container.surface === "planning");
+      const toPlanning = deliveries.some((delivery) => delivery.agent === planning?.id);
+      if (!toPlanning) {
+        await this.advanceCursor(event.seq);
+        return { report, reported: false, conversationId: null };
+      }
+    }
     const written = await this.db.tx(async (db): Promise<{ conversationId: string; stored: ChatStoredEvent | null }> => {
       const existing = await db.one<Row>(
         `select conversation_id from pm_reports where dedupe_key=$1`,

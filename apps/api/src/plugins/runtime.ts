@@ -36,6 +36,7 @@ import {
   type PluginToolEntry,
 } from "../domain/tools";
 import { listPlugins } from "../domain/workspace";
+import { setPluginWorkflowHandlers, type WorkflowHandler } from "../domain/workflow-hooks";
 import { builtinServerPlugins } from "./builtins";
 import { IsolatedPlugin, type ToolDescriptor } from "./isolated";
 import { pluginTrackerDriver } from "./plugin-tracker";
@@ -62,11 +63,12 @@ interface Provided {
   forges: RepoProvider[];
   harnesses: HarnessDefinition[];
   agents: AgentExtensionEntry[];
+  workflow: WorkflowHandler[];
   /** The plugin's worker half, when it is installed and provides a harness. */
   worker?: WorkerPluginPackage;
 }
 
-const nothing = (): Provided => ({ tools: [], trackers: [], forges: [], harnesses: [], agents: [] });
+const nothing = (): Provided => ({ tools: [], trackers: [], forges: [], harnesses: [], agents: [], workflow: [] });
 
 /** One plugin's addition to an agent, checked: a known role and bounded, non-empty instructions. */
 function agentExtension(pluginId: string, raw: unknown): AgentExtensionEntry {
@@ -201,6 +203,7 @@ export class PluginRuntime {
     const forges: RepoProvider[] = [];
     const harnesses: HarnessDefinition[] = [];
     const agents: AgentExtensionEntry[] = [];
+    const workflow: WorkflowHandler[] = [];
     const status = new Map<string, PluginServerStatus>();
     const packages: WorkerPluginPackage[] = [];
     const provides = new Map<string, PluginProvides>();
@@ -229,6 +232,7 @@ export class PluginRuntime {
         forges.push(...provided.forges);
         harnesses.push(...provided.harnesses);
         agents.push(...provided.agents);
+        workflow.push(...provided.workflow);
         if (provided.worker) packages.push(provided.worker);
         status.set(manifest.id, { state: "running" });
       } catch (error) {
@@ -252,6 +256,7 @@ export class PluginRuntime {
     setForges(forges);
     setHarnessDefinitions(harnesses);
     setAgentExtensions(agents);
+    setPluginWorkflowHandlers(workflow);
     this.tools = tools;
     this.status = status;
     this.packages = packages;
@@ -300,6 +305,7 @@ export class PluginRuntime {
     const log = (message: string) => this.log(manifest.id, message);
     const registered: PluginTool[] = [];
     const provided = nothing();
+    const workflow: WorkflowHandler[] = [];
     const host: TrustedHost = {
       plugin: { id: manifest.id, version: manifest.version },
       storage,
@@ -308,10 +314,23 @@ export class PluginRuntime {
       forges: { register: (provider) => void provided.forges.push(provider) },
       harnesses: { define: (definition) => void provided.harnesses.push(definition) },
       agents: { extend: (extension) => void provided.agents.push(agentExtension(manifest.id, extension)) },
+      workflow: {
+        handle: (binding) => {
+          if (typeof binding.handle !== "function") return;
+          const call = binding.handle;
+          workflow.push({
+            agent: binding.agent,
+            capability: binding.capability,
+            event: binding.event,
+            handle: (ctx) => call({ projectId: ctx.projectId, payload: ctx.payload, log }),
+          });
+        },
+      },
       core: this.core(),
       log,
     };
     await plugin.setup(host);
+    provided.workflow = workflow;
     provided.tools = registered.map((tool) => ({
       entry: this.entryFor(manifest, tool),
       call: (input, caller) => tool.handler(input, { ...caller, storage, log }),
@@ -371,7 +390,7 @@ export class PluginRuntime {
       this.isolated.set(manifest.id, plugin);
     }
     const running = plugin;
-    const { tools, trackers, harnesses: described, agents: extended } = await running.setup();
+    const { tools, trackers, harnesses: described, agents: extended, workflow: subscribed } = await running.setup();
     if (extended.length && !manifest.permissions.includes(PERMISSION_AGENTS_EXTEND)) {
       throw new Error(`It adds to an agent's instructions but its manifest does not ask for the "${PERMISSION_AGENTS_EXTEND}" permission`);
     }
@@ -403,7 +422,15 @@ export class PluginRuntime {
         return running.listTickets(tracker.id, projectId, config);
       }),
     );
-    return { ...nothing(), tools: live, trackers: drivers, harnesses, agents, worker };
+    const workflow = subscribed.map((binding) => ({
+      agent: binding.agent,
+      capability: binding.capability,
+      event: binding.event,
+      handle: (ctx: { projectId: string; payload: Record<string, unknown> }) => {
+        return running.deliverWorkflowEvent(binding.agent, binding.event, ctx.projectId, ctx.payload);
+      },
+    }));
+    return { ...nothing(), tools: live, trackers: drivers, harnesses, agents, workflow, worker };
   }
 
   /** Call a plugin's tool. The caller has already been checked against the lease's grants. */

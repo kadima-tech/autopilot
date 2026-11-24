@@ -121,7 +121,26 @@ export interface PluginHost {
    * permission.
    */
   readonly agents?: { extend(extension: AgentExtension): void };
+  /**
+   * Subscribe a node container to a workflow event. Present on hosts that
+   * deliver workflow events; check before using. The platform calls `handle`
+   * when a project's link delivers `event` to `agent`. Another plugin may
+   * register the same capability with a different `agent`; only the container
+   * the project listed is called.
+   */
+  readonly workflow?: { handle(handler: WorkflowEventHandler): void };
   log(message: string): void;
+}
+
+/** A node container's reaction to one event type. */
+export interface WorkflowEventHandler {
+  /** `<plugin>/<contribution>`, the container the project opts into. */
+  agent: string;
+  /** The capability this container provides. Not unique to one plugin. */
+  capability: string;
+  /** An event type, such as `ci.status_changed` or `design.requested`. */
+  event: string;
+  handle?(ctx: { projectId: string; payload: Record<string, unknown>; log(message: string): void }): Promise<unknown>;
 }
 
 /** What a plugin adds to one agent role. */

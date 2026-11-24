@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { DEFAULT_PROJECT_WORKFLOW, UNSET_PROJECT_WORKFLOW } from "./project-workflow";
+import {
+  builtinNodeContainers,
+  chatSpecFromContainer,
+  containerFromContribution,
+  containersInEffect,
+  leaseTemplate,
+  linkTrigger,
+  routeWorkflowEvent,
+  workflowEntry,
+  WORKFLOW_EVENT_TYPES,
+} from "./workflow-events";
+
+const containers = builtinNodeContainers();
+
+test("every built-in chat surface is one container, and its chat tools are its lease tools", () => {
+  const surfaces = ["workstream", "planning", "breakout", "design", "supervisor", "canvas"];
+  for (const surface of surfaces) {
+    const container = containers.find((entry) => entry.surface === surface);
+    assert.ok(container, surface);
+    const spec = chatSpecFromContainer(container);
+    const lease = leaseTemplate(container);
+    assert.deepEqual(spec.tools, container.tools);
+    assert.deepEqual(lease.tools, container.tools);
+    assert.deepEqual(spec.prompt, lease.prompt);
+    assert.equal(spec.surface, surface);
+    assert.equal(lease.surface, surface);
+  }
+  const workstream = containers.find((entry) => entry.surface === "workstream");
+  assert.ok(workstream?.tools.includes("memory.propose"), "the lease grant is the chat spec's tool list");
+  assert.equal(leaseTemplate(containers.find((entry) => entry.surface === "canvas")!).session, "harness-resume");
+  assert.equal(leaseTemplate(workstream!).session, undefined, "the workstream lease still starts fresh");
+});
+
+test("the preset routes today's flows, and only along its links", () => {
+  assert.equal(workflowEntry(DEFAULT_PROJECT_WORKFLOW)?.id, "planning");
+  const to = (type: string, source?: string) =>
+    routeWorkflowEvent(DEFAULT_PROJECT_WORKFLOW, { type, sourceNodeId: source }).map((delivery) => delivery.to.id);
+  assert.deepEqual(to("ticket.ready", "planning"), ["engineering"]);
+  assert.deepEqual(to("design.requested", "planning"), ["design"]);
+  assert.deepEqual(to("direction.proposed", "planning"), ["canvas"]);
+  assert.deepEqual(to("design.approved", "design"), ["engineering"]);
+  assert.deepEqual(to("work.reported", "engineering"), ["planning"]);
+  assert.deepEqual(to("design.requested", "engineering"), [], "a link leaves the node that emits it");
+  assert.deepEqual(to("ci.status_changed"), [], "an event nobody linked goes nowhere");
+  for (const type of WORKFLOW_EVENT_TYPES) {
+    assert.equal(typeof type, "string");
+  }
+});
+
+test("an unset workflow delivers nothing and injects no node", () => {
+  assert.equal(UNSET_PROJECT_WORKFLOW.nodes.length, 0);
+  assert.equal(workflowEntry(UNSET_PROJECT_WORKFLOW), null);
+  assert.deepEqual(routeWorkflowEvent(UNSET_PROJECT_WORKFLOW, { type: "design.requested" }), []);
+});
+
+test("a changed link moves the event, and two plugins can offer one capability", () => {
+  const reviewA = containerFromContribution("acme.review", {
+    id: "agent",
+    kind: "node",
+    title: "Review",
+    capability: "review",
+    subscribes: ["design.approved"],
+    emits: ["work.state_changed"],
+  });
+  const reviewB = containerFromContribution("other.review", {
+    id: "agent",
+    kind: "node",
+    title: "Other review",
+    capability: "review",
+    subscribes: ["design.approved"],
+    emits: [],
+  });
+  assert.equal(reviewA?.capability, "review");
+  assert.equal(reviewB?.capability, "review");
+  assert.notEqual(reviewA?.id, reviewB?.id);
+  const known = containersInEffect([
+    { id: "acme.review", contributes: [{ id: "agent", kind: "node", title: "Review", capability: "review", subscribes: ["design.approved"] }] },
+    { id: "other.review", contributes: [{ id: "agent", kind: "node", title: "Other review", capability: "review", subscribes: ["design.approved"] }] },
+  ]);
+  const workflow = {
+    ...DEFAULT_PROJECT_WORKFLOW,
+    nodes: [
+      ...DEFAULT_PROJECT_WORKFLOW.nodes,
+      { id: "review", title: "Review", plugin: "acme.review", view: "acme.review/view", agent: "acme.review/agent", order: 4, lead: false },
+    ],
+    links: [
+      { from: "design", to: "review", trigger: "design.approved" },
+    ],
+  };
+  const deliveries = routeWorkflowEvent(workflow, { type: "design.approved", sourceNodeId: "design" }, known);
+  assert.deepEqual(deliveries.map((delivery) => delivery.agent), ["acme.review/agent"]);
+  assert.equal(deliveries[0]?.capability, "review");
+  assert.equal(deliveries.some((delivery) => delivery.agent === "other.review/agent"), false);
+  assert.equal(linkTrigger({ label: "Approved designs" }), "design.approved");
+  assert.equal(linkTrigger({ trigger: "ticket.ready", label: "Approved designs" }), "ticket.ready");
+});
+
+test("a container that does not subscribe does not receive the event", () => {
+  const workflow = {
+    ...DEFAULT_PROJECT_WORKFLOW,
+    links: [{ from: "planning", to: "canvas", trigger: "design.requested" }],
+  };
+  assert.deepEqual(routeWorkflowEvent(workflow, { type: "design.requested", sourceNodeId: "planning" }), []);
+});

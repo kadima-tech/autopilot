@@ -5,21 +5,21 @@ import type { Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import type { PlanningService } from "./planning";
 import { WebSocket, WebSocketServer } from "ws";
-import type {
-  CredentialCiphertext,
-  BrokerUsageProfile,
-  ChatRef,
+import {
   ChatSurface,
-  ControlToWorker,
-  DetectedSandbox,
-  HarnessCredentialProbe as ControlToWorkerProbe,
-  HarnessModelCatalog,
-  ReportedRunUsage,
-  SealedBoxEnvelope as ControlToWorkerVaultKey,
-  ExecCheckout,
-  WorkerToControl,
-  WorkspaceCheckout,
-  WorkspaceTransport,
+  type CredentialCiphertext,
+  type BrokerUsageProfile,
+  type ChatRef,
+  type ControlToWorker,
+  type DetectedSandbox,
+  type HarnessCredentialProbe as ControlToWorkerProbe,
+  type HarnessModelCatalog,
+  type ReportedRunUsage,
+  type SealedBoxEnvelope as ControlToWorkerVaultKey,
+  type ExecCheckout,
+  type WorkerToControl,
+  type WorkspaceCheckout,
+  type WorkspaceTransport,
 } from "@autopilot/contracts";
 import { WORKER_PROTOCOL_VERSION, agentsPerComputer, readLeaseMessage, type WorkerPluginPackage } from "@autopilot/contracts";
 import type { Db } from "../db";
@@ -264,8 +264,8 @@ export class WorkerHub {
     ];
   }
 
-  private sourceFor(surface: ChatSurface): TurnSource | undefined {
-    return this.sources.find((source) => source.handles.includes(surface));
+  private sourceFor(agent: string): TurnSource | undefined {
+    return this.sources.find((source) => source.handles.includes(agent as ChatSurface) || source.agents?.includes(agent));
   }
 
   /** End every turn the previous process left running, on every surface. */
@@ -967,11 +967,11 @@ export class WorkerHub {
   private async onLeaseMessage(
     ws: WebSocket,
     runtimeId: string,
-    { kind, surface }: NonNullable<ReturnType<typeof readLeaseMessage>>,
+    { kind, agent }: NonNullable<ReturnType<typeof readLeaseMessage>>,
     msg: LeaseWireMessage,
   ) {
-    const source = surface ? this.sourceFor(surface) : undefined;
-    if (!surface || !source) {
+    const source = agent ? this.sourceFor(agent) : undefined;
+    if (!agent || !source) {
       this.send(ws, { type: "error", message: `unknown chat surface ${String(msg.surface)} for run ${msg.runId}` });
       return;
     }
@@ -1326,7 +1326,8 @@ export class WorkerHub {
         // endpoints at the address it connected to.
         const lease = transport === "git" ? { ...claim.lease, workspace: { ...claim.lease.workspace, transport } } : claim.lease;
         this.send(slot.entry.ws, lease);
-        if (claim.lease.chat) this.chatChanged({ surface: claim.lease.chat.surface, id: claim.lease.workstreamId });
+        const leasedSurface = claim.lease.chat ? ChatSurface.safeParse(claim.lease.chat.surface) : null;
+        if (leasedSurface?.success) this.chatChanged({ surface: leasedSurface.data, id: claim.lease.workstreamId });
         granted = true;
         progress = true;
       }

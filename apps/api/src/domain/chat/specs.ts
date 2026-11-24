@@ -1,4 +1,4 @@
-import { harnessFallbackOrder, type ChatSpec, type ChatSurface, type ProjectHarnessPolicy } from "@autopilot/contracts";
+import { builtinNodeContainers, chatSpecFromContainer, harnessFallbackOrder, type ChatSpec, type ChatSurface, type ProjectHarnessPolicy } from "@autopilot/contracts";
 import type { HarnessAvailability, HarnessCandidate, HarnessSource } from "./harness-resolver";
 
 /**
@@ -210,118 +210,9 @@ export const HARNESS_SPECS: Record<HarnessSurface, HarnessPolicySpec> = {
   },
 };
 
-const placeholder = (idle: string, running: string, locked: string) => ({ idle, running, locked });
-
-/** A message sent during a PM turn queues for the next turn; Cmd/Ctrl+Enter steers the running one. */
-const planningComposer: ChatSpec["composer"] = {
-  attachments: true,
-  queueWhileRunning: true,
-  interrupt: true,
-  stop: true,
-  harnessPicker: true,
-  placeholder: placeholder(
-    "Message the project manager",
-    "Queued for when the PM finishes — Cmd/Ctrl+Enter steers it now",
-    "This conversation records external proposals",
-  ),
-};
-
-/** What each chat surface is: its harness policy, tools, prompt, widgets and composer. */
-export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
-  supervisor: {
-    surface: "supervisor",
-    // The Head of Product runs on any harness and model the app allows; the user picks it in the composer.
-    harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
-    tools: [], prompt: ["role.supervisor"], widgets: ["pm.report"],
-    composer: {
-      attachments: false, queueWhileRunning: false, interrupt: false, stop: true, harnessPicker: true,
-      placeholder: placeholder("Ask for a portfolio report, or choose a PM destination", "Routing…", "Portfolio unavailable"),
-    },
-    workspace: "scratch", session: "none", activity: "intent-only",
-  },
-  workstream: {
-    surface: "workstream",
-    harness: { allowOpenShell: true, allowPerTurnOverride: false, inheritFromPreviousTurn: true },
-    tools: ["pr.open", "image.add"],
-    prompt: ["rules.worktree", "design.handoff", "tool.pr", "tool.image"],
-    widgets: ["approval", "run.status", "run.progress", "tool.call", "diff", "file.changed", "git.commit", "test.result", "image", "change", "error"],
-    composer: {
-      attachments: true,
-      queueWhileRunning: true,
-      interrupt: true,
-      stop: true,
-      harnessPicker: false,
-      placeholder: placeholder("Message the agent", "Queued for when this turn ends — Cmd/Ctrl+Enter sends now", "This workstream is archived"),
-    },
-    workspace: "git-worktree",
-    session: "harness-resume",
-    activity: "full",
-  },
-  planning: {
-    surface: "planning",
-    harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
-    tools: ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory"],
-    prompt: ["role.pm", "tool.planning.pm"],
-    widgets: ["planning.action", "planning.refinement", "planning.breakout", "planning.focus", "config.request", "pm.report", "approval", "run.progress", "tool.call", "error"],
-    composer: planningComposer,
-    workspace: "scratch",
-    session: "harness-resume",
-    activity: "intent-only",
-  },
-  breakout: {
-    surface: "breakout",
-    harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
-    tools: ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note", "planning.memory"],
-    prompt: ["role.breakout", "tool.planning.breakout"],
-    widgets: ["planning.action", "planning.breakout", "planning.focus", "approval", "run.progress", "tool.call", "error"],
-    composer: {
-      ...planningComposer,
-      placeholder: placeholder(
-        "Message the breakout",
-        "Queued for when the breakout finishes — Cmd/Ctrl+Enter steers it now",
-        "This breakout has returned",
-      ),
-    },
-    workspace: "scratch",
-    session: "harness-resume",
-    activity: "intent-only",
-  },
-  canvas: {
-    surface: "canvas",
-    harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
-    // Its tools are the canvas role's grants (the canvas plugin's), not core verbs.
-    tools: [],
-    prompt: ["role.canvas"],
-    widgets: ["approval", "run.progress", "tool.call", "image", "error"],
-    composer: {
-      ...planningComposer,
-      placeholder: placeholder(
-        "Ask the design agent",
-        "Queued for when the design agent finishes — Cmd/Ctrl+Enter steers it now",
-        "The design agent is unavailable",
-      ),
-    },
-    workspace: "scratch",
-    session: "harness-resume",
-    activity: "intent-only",
-  },
-  design: {
-    surface: "design",
-    harness: { allowOpenShell: false, allowPerTurnOverride: true, qualify: "design-mode", inheritFromPreviousTurn: false },
-    tools: [],
-    prompt: ["role.design"],
-    widgets: ["design.brief", "design.stage", "design.question", "design.gate", "design.options", "approval", "run.progress", "error"],
-    composer: {
-      attachments: true,
-      queueWhileRunning: false,
-      interrupt: false,
-      stop: true,
-      harnessPicker: true,
-      placeholder: placeholder("Reply to the design agent", "The design agent is working…", "This design is handed off"),
-    },
-    workspace: "scratch",
-    session: "none",
-    output: { kind: "json-file", file: "design-artifact.json", maxBytes: 3 * 1024 * 1024 },
-    activity: "progress-only",
-  },
-};
+/** What each chat surface is, taken from its node container. One catalog, not a second table. */
+export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = Object.fromEntries(
+  builtinNodeContainers()
+    .filter((container) => container.surface)
+    .map((container) => [container.surface, chatSpecFromContainer(container)]),
+) as Record<ChatSurface, ChatSpec>;

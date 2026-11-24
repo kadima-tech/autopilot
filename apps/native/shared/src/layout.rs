@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 const DEFAULTS: &str = include_str!("../../../../packages/contracts/src/workspace.defaults.json");
 
 pub const KIND_VIEW: &str = "view";
+pub const KIND_NODE: &str = "node";
 pub const KIND_TAB: &str = "tab";
 pub const KIND_COMMAND: &str = "command";
 pub const KIND_WIDGETS: &str = "widgets";
@@ -30,6 +31,9 @@ pub struct PluginContribution {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slot: Option<String>,
     pub handles: Vec<String>,
+    /// The view a node container opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
     /// A command's type column in the palette.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,

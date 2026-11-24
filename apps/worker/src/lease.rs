@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
-use autopilot_contracts::chat::{ChatSession, ChatSurface, ChatWorkspace};
+use autopilot_contracts::chat::{ChatSession, ChatWorkspace};
 use autopilot_contracts::domain::PushRefusalKind;
 use autopilot_contracts::events::cap_event_payload;
 use autopilot_contracts::git_access::{open_forge_git_access, ForgeGitAccess};
@@ -45,7 +45,7 @@ use crate::workspace::{
 /// Where one run's events, usage and logs go; every path is redacted.
 struct LeaseSink {
     shared: Arc<Shared>,
-    surface: ChatSurface,
+    surface: String,
     run_id: String,
     lease_id: String,
     epoch: i64,
@@ -71,7 +71,7 @@ impl LeaseSink {
 
     /// A lease message for the protocol the control plane speaks right now.
     fn message(&self, kind: LeaseMessageKind, fields: Value) -> Value {
-        let header = lease_message_header(kind, self.surface, self.shared.protocol());
+        let header = lease_message_header(kind, &self.surface, self.shared.protocol());
         let mut message = match serde_json::to_value(header) {
             Ok(Value::Object(map)) => map,
             _ => Map::new(),
@@ -314,7 +314,7 @@ async fn run_lease_with(
     let chat = chat_for_lease(lease.chat.as_ref(), lease.purpose, lease.conflict_fix.unwrap_or(false), tool_urls(&lease).as_ref());
     let sink = Arc::new(LeaseSink {
         shared: shared.clone(),
-        surface: chat.surface,
+        surface: chat.surface.clone(),
         run_id: lease.run_id.clone(),
         lease_id: lease.lease_id.clone(),
         epoch: lease.epoch,
@@ -451,7 +451,7 @@ async fn turn(
     if transport == WorkspaceTransport::Git {
         let config = &shared.git;
         if chat.workspace == ChatWorkspace::Scratch {
-            worktree = scratch_path(config, chat.surface.as_str(), &lease.workstream_id, scratch_turn(chat, &lease.run_id));
+            worktree = scratch_path(config, &chat.surface, &lease.workstream_id, scratch_turn(chat, &lease.run_id));
         } else {
             let git = lease.git.as_ref().ok_or_else(|| anyhow!("control plane did not provide a git workspace"))?;
             let forge = lease_forge(git);
@@ -693,6 +693,7 @@ async fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use autopilot_contracts::chat::ChatSurface;
 
     #[test]
     fn a_resumed_chat_keeps_one_scratch_directory() {

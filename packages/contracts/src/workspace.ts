@@ -25,7 +25,7 @@ export const MANIFEST_VERSION = 1;
  * that does not know them, so a plugin written for a later Autopilot still
  * installs here with the parts this build supports.
  */
-export const CONTRIBUTION_KINDS = ["view", "tab", "panel", "widgets", "command", "status", "settings"] as const;
+export const CONTRIBUTION_KINDS = ["view", "node", "tab", "panel", "widgets", "command", "status", "settings"] as const;
 export type KnownContributionKind = (typeof CONTRIBUTION_KINDS)[number];
 
 const Kind = z
@@ -47,8 +47,10 @@ export const PluginContribution = z.looseObject({
   title: z.string().trim().min(1).max(80),
   /** The slot a tab, panel or widget set fills, as `<plugin>/<slot>`. */
   slot: ContributionRef.optional(),
-  /** The intents a view can receive, such as `workstream.open`. */
+  /** The intents a view or node can receive, such as `workstream.open`. */
   handles: z.array(LocalId).max(64).default([]),
+  /** The view a node container opens, as `<plugin>/<contribution>`. */
+  view: ContributionRef.optional(),
   /** A command's type column in the palette, such as "View". */
   group: z.string().trim().min(1).max(40).optional(),
 });

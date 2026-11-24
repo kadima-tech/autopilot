@@ -39,7 +39,7 @@ pub const MANIFEST_VERSION: i64 = 1;
 
 /// The contribution kinds this build knows what to do with; others are kept
 /// and served untouched.
-pub const CONTRIBUTION_KINDS: &[&str] = &["view", "tab", "panel", "widgets", "command", "status", "settings"];
+pub const CONTRIBUTION_KINDS: &[&str] = &["view", "node", "tab", "panel", "widgets", "command", "status", "settings"];
 
 /// One thing a plugin adds: a view, a tab in a slot, a command, …
 #[contract]
@@ -53,9 +53,12 @@ pub struct PluginContribution {
     /// The slot a tab, panel or widget set fills, as `<plugin>/<slot>`.
     #[contract(schema = contribution_ref_schema())]
     pub slot: Option<String>,
-    /// The intents a view can receive, such as `workstream.open`.
+    /// The intents a view or node can receive, such as `workstream.open`.
     #[contract(max = 64, items(trim, regex("^[a-z0-9]+(?:[.-][a-z0-9]+)*$", "", "An id is lowercase words joined by dots or dashes"), max = 80), default)]
     pub handles: Vec<String>,
+    /// The view a node container opens, as `<plugin>/<contribution>`.
+    #[contract(schema = contribution_ref_schema())]
+    pub view: Option<String>,
     /// A command's type column in the palette, such as "View".
     #[contract(trim, min = 1, max = 40)]
     pub group: Option<String>,

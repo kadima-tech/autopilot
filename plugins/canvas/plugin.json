@@ -18,6 +18,13 @@
       "kind": "view",
       "title": "Canvas",
       "handles": ["canvas.open"]
+    },
+    {
+      "id": "agent",
+      "kind": "node",
+      "title": "Canvas",
+      "view": "autopilot.canvas/view",
+      "handles": ["canvas.open"]
     }
   ]
 }

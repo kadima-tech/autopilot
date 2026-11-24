@@ -52,6 +52,7 @@ pub mod pm_reports;
 pub mod pr_skill;
 pub mod project_vault;
 pub mod project_workflow;
+pub mod workflow_events;
 pub mod prompt_parts;
 pub mod routing;
 pub mod runtime_identity;
