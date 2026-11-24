@@ -690,10 +690,10 @@ registerWorkflowHandler({
 /**
  * Ask the project's workflow for a design ticket.
  *
- * A project that has not saved a workflow keeps today's path. A saved
- * workflow creates the ticket only when a link delivers `design.requested`
- * to the design container. Another container with the same capability can
- * register its own handler; this one does not run for it.
+ * The default workflow sends it to Design. A saved workflow creates the
+ * ticket when a link, or the entry when nothing is linked, delivers
+ * `design.requested` to the design container. Another container with the
+ * same capability can register its own handler; this one does not run for it.
  */
 export async function requestDesignTicket(
   db: Db,
@@ -706,7 +706,6 @@ export async function requestDesignTicket(
     type: "design.requested",
     payload: { ...input, inTransaction: options.inTransaction === true },
   });
-  if (delivered.legacy) return ensureDesignTicket(db, input, options);
   const handled = delivered.results.find((result): result is EnsureDesignTicketResult => {
     return !!result && typeof result === "object" && "ok" in result;
   });

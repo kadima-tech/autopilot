@@ -5,11 +5,13 @@
  * way it joins the project; installing a plugin does not add it.
  *
  * The document is stored with the project (`configuration.workflow`). A
- * project that never saved one has an empty workflow (`source: "unset"`).
- * `project-workflow.defaults.json` is a preset a later picker can apply; it
- * is not written in for them. Unknown fields are kept, so an editor can add
- * positions and notes without a new version. `crates/contracts` reads the
- * same preset file.
+ * project that never saved one reads `project-workflow.defaults.json`, the
+ * same file `crates/contracts` reads; saving a workflow replaces that
+ * fallback and nothing is added to it afterwards. Unknown fields are kept,
+ * so an editor can add positions and notes without a new version.
+ *
+ * The entry point and the Project Lead are one node. `entry` names it. A
+ * document saved before `entry` existed marks that node with `lead`.
  */
 
 import { z } from "zod";
@@ -37,7 +39,10 @@ export const ProjectWorkflowNodeSchema = z.looseObject({
   agent: ContributionRef.optional(),
   /** Its place among the Project view's sub-views, lowest first. */
   order: z.number().int().min(0).max(10_000),
-  /** At most one node is the Project Lead. The entry point may name it. */
+  /**
+   * The Project Lead, which is the entry point. At most one node has it.
+   * A document that sets `entry` instead is read the same way.
+   */
   lead: z.boolean().default(false),
 });
 export type ProjectWorkflowNode = z.infer<typeof ProjectWorkflowNodeSchema>;
@@ -58,7 +63,7 @@ export const ProjectWorkflowLinkSchema = z.looseObject({
 });
 export type ProjectWorkflowLink = z.infer<typeof ProjectWorkflowLinkSchema>;
 
-/** At most one Project Lead. A workflow with none is allowed: the entry point is optional. */
+/** At most one Project Lead. The entry point is that same node. */
 export function projectWorkflowLeadError(nodes: readonly { id: string; lead: boolean }[]): string | null {
   const leads = nodes.filter((node) => node.lead);
   if (leads.length <= 1) return null;
@@ -67,12 +72,36 @@ export function projectWorkflowLeadError(nodes: readonly { id: string; lead: boo
     .join(", ")}).`;
 }
 
+/**
+ * The entry and the Project Lead are one node. `entry` names it; a document
+ * that only sets `lead` names it that way. Returns the error, or null.
+ */
+export function projectWorkflowEntryError(workflow: {
+  entry?: string;
+  nodes: readonly { id: string; lead: boolean }[];
+}): string | null {
+  const leads = workflow.nodes.filter((node) => node.lead);
+  if (leads.length > 1) return null;
+  if (
+    workflow.entry &&
+    leads.length === 1 &&
+    leads[0]!.id !== workflow.entry &&
+    workflow.nodes.some((node) => node.id === workflow.entry)
+  ) {
+    return `The entry point and the Project Lead must be the same node ("${workflow.entry}" is the entry and "${leads[0]!.id}" is marked as the lead).`;
+  }
+  if (workflow.nodes.length > 0 && !workflow.entry && leads.length === 0) {
+    return "A workflow with nodes needs an entry point, the Project Lead.";
+  }
+  return null;
+}
+
 export const ProjectWorkflowSchema = z
   .looseObject({
     version: z.literal(1),
     name: z.string().trim().min(1).max(80),
     description: z.string().trim().max(400).default(""),
-    /** The node new work starts at. Absent when the project has not chosen one. */
+    /** The Project Lead: the node new work starts at. A `lead` flag names the same node. */
     entry: LocalId.optional(),
     nodes: z.array(ProjectWorkflowNodeSchema).max(PROJECT_WORKFLOW_MAX_NODES),
     links: z.array(ProjectWorkflowLinkSchema).max(PROJECT_WORKFLOW_MAX_LINKS).default([]),
@@ -80,6 +109,8 @@ export const ProjectWorkflowSchema = z
   .superRefine((workflow, ctx) => {
     const message = projectWorkflowLeadError(workflow.nodes);
     if (message) ctx.addIssue({ code: "custom", path: ["nodes"], message });
+    const entryMessage = projectWorkflowEntryError(workflow);
+    if (entryMessage) ctx.addIssue({ code: "custom", path: ["entry"], message: entryMessage });
     const ids = new Set(workflow.nodes.map((node) => node.id));
     if (workflow.entry && !ids.has(workflow.entry)) {
       ctx.addIssue({
@@ -100,23 +131,11 @@ export const ProjectWorkflowSchema = z
   });
 export type ProjectWorkflow = z.infer<typeof ProjectWorkflowSchema>;
 
-/**
- * A preset, not a project's workflow. Applying it is a later choice; reading
- * a project that never saved one does not.
- */
+/** The workflow a project reads until it saves its own. */
 export const DEFAULT_PROJECT_WORKFLOW: ProjectWorkflow = ProjectWorkflowSchema.parse(defaults);
 
-/** What a project has before it saves a workflow: no nodes, no links, no entry. */
-export const UNSET_PROJECT_WORKFLOW: ProjectWorkflow = ProjectWorkflowSchema.parse({
-  version: 1,
-  name: "Untitled",
-  description: "",
-  nodes: [],
-  links: [],
-});
-
-/** Whether a project's workflow is one it saved or one it has not chosen yet. */
-export type ProjectWorkflowSource = "saved" | "unset";
+/** Whether a project's workflow is one it saved or the default it falls back to. */
+export type ProjectWorkflowSource = "saved" | "default";
 
 /** `GET /api/projects/:id/workflow`. */
 export interface ProjectWorkflowView {
@@ -138,15 +157,15 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 /**
  * The workflow a project's configuration holds. Nothing stored, or a document
- * this build cannot read, is an empty workflow (`unset`): no plugin node is
- * added in its place.
+ * this build cannot read, is the default. A saved workflow is used as stored:
+ * nodes are not added to it.
  */
 export function projectWorkflow(configuration: unknown): ProjectWorkflowView {
   const stored = asRecord(configuration)[PROJECT_WORKFLOW_KEY];
   const parsed = stored === undefined ? null : ProjectWorkflowSchema.safeParse(stored);
   return parsed?.success
     ? { workflow: parsed.data, source: "saved" }
-    : { workflow: UNSET_PROJECT_WORKFLOW, source: "unset" };
+    : { workflow: DEFAULT_PROJECT_WORKFLOW, source: "default" };
 }
 
 /**

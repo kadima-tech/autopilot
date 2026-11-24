@@ -254,7 +254,6 @@ constants! {
     "SERVER_PLUGIN_API_VERSION" => workspace::SERVER_PLUGIN_API_VERSION,
     "VIEW_PLACEMENTS" => workspace::VIEW_PLACEMENTS,
     "WORKER_PLUGIN_API_VERSION" => workspace::WORKER_PLUGIN_API_VERSION,
-    "UNSET_PROJECT_WORKFLOW" => project_workflow::unset_project_workflow(),
     "WORKFLOW_EVENT_TYPES" => workflow_events::WORKFLOW_EVENT_TYPES,
     "AEAD_NONCE_BYTES" => harness_credentials::AEAD_NONCE_BYTES,
     "AUTOMATIC_ROUTING" => routing::automatic_routing(),

@@ -158,14 +158,11 @@ export class PmReporter {
     const projectId = String(workstream.project_id);
     const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [projectId]);
     const workflow = projectWorkflow(project?.configuration);
-    if (workflow.source === "saved") {
-      const deliveries = routeWorkflowEvent(workflow.workflow, { type: "work.reported" });
-      const planning = builtinNodeContainers().find((container) => container.surface === "planning");
-      const toPlanning = deliveries.some((delivery) => delivery.agent === planning?.id);
-      if (!toPlanning) {
-        await this.advanceCursor(event.seq);
-        return { report, reported: false, conversationId: null };
-      }
+    const deliveries = routeWorkflowEvent(workflow.workflow, { type: "work.reported" });
+    const planning = builtinNodeContainers().find((container) => container.surface === "planning");
+    if (!deliveries.some((delivery) => delivery.agent === planning?.id)) {
+      await this.advanceCursor(event.seq);
+      return { report, reported: false, conversationId: null };
     }
     const written = await this.db.tx(async (db): Promise<{ conversationId: string; stored: ChatStoredEvent | null }> => {
       const existing = await db.one<Row>(

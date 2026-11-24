@@ -94,7 +94,7 @@
       "harness": { "allowOpenShell": true, "allowPerTurnOverride": false, "inheritFromPreviousTurn": true },
       "workspace": "git-worktree",
       "session": "harness-resume",
-      "leaseSession": false,
+      "leaseSession": true,
       "activity": "full"
     },
     {

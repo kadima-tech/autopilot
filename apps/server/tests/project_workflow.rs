@@ -31,16 +31,21 @@ async fn a_project_reads_and_saves_its_own_workflow() {
         .unwrap();
     let (a, b) = ("/api/projects/proj_wf_a/workflow", "/api/projects/proj_wf_b/workflow");
 
-    // Never saved: no nodes are injected. The historical four-node document is a preset, not this row.
+    // Never saved: the default, Planning leading Engineering, Design, Canvas.
     let (status, answer) = server.call(Side::Rust, "GET", a, None).await;
     assert_eq!(status, 200, "{answer}");
-    assert_eq!(answer["source"], "unset");
-    assert_eq!(answer["workflow"]["nodes"], json!([]));
-    assert_eq!(answer["workflow"]["links"], json!([]));
+    assert_eq!(answer["source"], "default");
+    assert_eq!(
+        views(&answer),
+        ["autopilot.planning/view", "autopilot.engineering/view", "autopilot.design/view", "autopilot.canvas/view"]
+    );
+    assert_eq!(answer["workflow"]["entry"], "planning");
+    assert_eq!(answer["workflow"]["nodes"][0]["lead"], true);
 
-    // A project may save nodes without a lead. Two leads are still refused.
+    // Nodes without an entry are refused. Two leads are still refused.
     let (status, answer) = server.call(Side::Rust, "PUT", a, Some(&workflow("x", vec![node("planning", 0, false)]))).await;
-    assert_eq!(status, 200, "{answer}");
+    assert_eq!(status, 400, "{answer}");
+    assert_eq!(answer["error"], "A workflow with nodes needs an entry point, the Project Lead.");
     let two = workflow("x", vec![node("planning", 0, true), node("design", 1, true)]);
     let (status, answer) = server.call(Side::Rust, "PUT", a, Some(&two)).await;
     assert_eq!(status, 400);

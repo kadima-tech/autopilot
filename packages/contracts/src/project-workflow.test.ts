@@ -4,10 +4,10 @@ import {
   DEFAULT_PROJECT_WORKFLOW,
   PROJECT_WORKFLOW_KEY,
   ProjectWorkflowSchema,
-  UNSET_PROJECT_WORKFLOW,
   keepProjectWorkflow,
   projectWorkflow,
 } from "./project-workflow";
+import { workflowEntry } from "./workflow-events";
 
 function node(id: string, order: number, lead: boolean) {
   return { id, title: id, plugin: `autopilot.${id}`, view: `autopilot.${id}/view`, order, lead };
@@ -30,10 +30,26 @@ test("the preset is Planning leading Engineering, Design and Canvas, in that ord
   );
 });
 
-test("a workflow may list any nodes, and at most one Project Lead", () => {
+test("the entry point and the Project Lead are one node", () => {
   const none = ProjectWorkflowSchema.safeParse(workflow([node("planning", 0, false)]));
-  assert.equal(none.success, true, "a lead is opt-in");
+  assert.equal(none.success, false);
+  assert.equal(none.error?.issues[0]?.message, "A workflow with nodes needs an entry point, the Project Lead.");
   assert.equal(ProjectWorkflowSchema.safeParse(workflow([])).success, true, "a project can save no nodes");
+  const byLead = ProjectWorkflowSchema.parse(workflow([node("planning", 0, true)]));
+  assert.equal(workflowEntry(byLead)?.id, "planning", "a lead flag is the entry");
+  const byEntry = ProjectWorkflowSchema.parse({ ...workflow([node("design", 0, false)]), entry: "design" });
+  assert.equal(workflowEntry(byEntry)?.id, "design");
+  const split = ProjectWorkflowSchema.safeParse({ ...workflow([node("planning", 0, true)]), entry: "planning" });
+  assert.equal(split.success, true);
+  const disagree = ProjectWorkflowSchema.safeParse({
+    ...workflow([node("planning", 0, true), node("design", 1, false)]),
+    entry: "design",
+  });
+  assert.equal(disagree.success, false);
+  assert.equal(
+    disagree.error?.issues[0]?.message,
+    'The entry point and the Project Lead must be the same node ("design" is the entry and "planning" is marked as the lead).',
+  );
   const two = ProjectWorkflowSchema.safeParse(workflow([node("planning", 0, true), node("design", 1, true)]));
   assert.equal(two.success, false);
   assert.equal(
@@ -56,17 +72,15 @@ test("a workflow may list any nodes, and at most one Project Lead", () => {
   );
 });
 
-test("a saved workflow is read; none, or one this build cannot read, is empty", () => {
+test("a saved workflow is read; none, or one this build cannot read, is the default", () => {
   const saved = workflow([node("planning", 0, true), node("engineering", 1, false)]);
   const view = projectWorkflow({ [PROJECT_WORKFLOW_KEY]: saved, planning: {} });
   assert.equal(view.source, "saved");
   assert.equal(view.workflow.nodes.length, 2);
   assert.equal(projectWorkflow(JSON.stringify({ workflow: saved })).source, "saved");
   for (const configuration of [{}, null, { workflow: { version: 2 } }, "not json"]) {
-    assert.deepEqual(projectWorkflow(configuration), { workflow: UNSET_PROJECT_WORKFLOW, source: "unset" });
+    assert.deepEqual(projectWorkflow(configuration), { workflow: DEFAULT_PROJECT_WORKFLOW, source: "default" });
   }
-  assert.equal(UNSET_PROJECT_WORKFLOW.nodes.length, 0);
-  assert.notEqual(DEFAULT_PROJECT_WORKFLOW, UNSET_PROJECT_WORKFLOW);
 });
 
 test("unknown fields are kept for a later editor", () => {

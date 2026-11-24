@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_PROJECT_WORKFLOW, UNSET_PROJECT_WORKFLOW } from "./project-workflow";
+import { DEFAULT_PROJECT_WORKFLOW, ProjectWorkflowSchema } from "./project-workflow";
 import {
   builtinNodeContainers,
   chatSpecFromContainer,
@@ -31,7 +31,8 @@ test("every built-in chat surface is one container, and its chat tools are its l
   const workstream = containers.find((entry) => entry.surface === "workstream");
   assert.ok(workstream?.tools.includes("memory.propose"), "the lease grant is the chat spec's tool list");
   assert.equal(leaseTemplate(containers.find((entry) => entry.surface === "canvas")!).session, "harness-resume");
-  assert.equal(leaseTemplate(workstream!).session, undefined, "the workstream lease still starts fresh");
+  assert.equal(leaseTemplate(workstream!).session, "harness-resume");
+  assert.equal(chatSpecFromContainer(workstream!).session, "harness-resume");
 });
 
 test("the preset routes today's flows, and only along its links", () => {
@@ -43,17 +44,26 @@ test("the preset routes today's flows, and only along its links", () => {
   assert.deepEqual(to("direction.proposed", "planning"), ["canvas"]);
   assert.deepEqual(to("design.approved", "design"), ["engineering"]);
   assert.deepEqual(to("work.reported", "engineering"), ["planning"]);
-  assert.deepEqual(to("design.requested", "engineering"), [], "a link leaves the node that emits it");
-  assert.deepEqual(to("ci.status_changed"), [], "an event nobody linked goes nowhere");
+  assert.deepEqual(to("design.requested", "engineering"), ["planning"], "no link from that node, so the entry receives it");
+  assert.deepEqual(to("ci.status_changed"), ["planning"], "an event with no link goes to the entry");
   for (const type of WORKFLOW_EVENT_TYPES) {
     assert.equal(typeof type, "string");
   }
 });
 
-test("an unset workflow delivers nothing and injects no node", () => {
-  assert.equal(UNSET_PROJECT_WORKFLOW.nodes.length, 0);
-  assert.equal(workflowEntry(UNSET_PROJECT_WORKFLOW), null);
-  assert.deepEqual(routeWorkflowEvent(UNSET_PROJECT_WORKFLOW, { type: "design.requested" }), []);
+test("an event with no link is delivered to the entry, and a saved workflow is not given extra nodes", () => {
+  const saved = ProjectWorkflowSchema.parse({
+    version: 1,
+    name: "Lean",
+    nodes: [{ id: "engineering", title: "Engineering", plugin: "autopilot.engineering", view: "autopilot.engineering/view", order: 0, lead: true }],
+    links: [],
+  });
+  assert.equal(workflowEntry(saved)?.id, "engineering");
+  assert.deepEqual(
+    routeWorkflowEvent(saved, { type: "work.reported" }).map((delivery) => delivery.to.id),
+    ["engineering"],
+  );
+  assert.equal(saved.nodes.length, 1);
 });
 
 test("a changed link moves the event, and two plugins can offer one capability", () => {

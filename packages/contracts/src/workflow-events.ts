@@ -237,8 +237,8 @@ export function linkTrigger(link: Pick<ProjectWorkflowLink, "trigger" | "label">
 }
 
 /**
- * The node's id the project marked as its entry, else its Project Lead.
- * Neither is invented: a workflow with no entry and no lead has none.
+ * The Project Lead. `entry` names it; a document saved with only `lead`
+ * names the same node.
  */
 export function workflowEntry(workflow: ProjectWorkflow): ProjectWorkflowNode | null {
   if (workflow.entry) return workflow.nodes.find((node) => node.id === workflow.entry) ?? null;
@@ -267,9 +267,9 @@ export interface WorkflowDelivery {
  * A link matches when its trigger is the event type and, when the event names
  * the node that emitted it, the link leaves that node. An event with no source
  * matches every link of that trigger (it came from outside the graph). The
- * target must be a node the project listed. A known container receives the
- * event only when it subscribes to that type. No link, no delivery: a node
- * the project did not connect is not implied.
+ * target must be a node the project listed. A known container on a link
+ * receives the event only when it subscribes to that type. When no link
+ * matches, the event is delivered to the entry node, the Project Lead.
  */
 export function routeWorkflowEvent(
   workflow: ProjectWorkflow,
@@ -278,9 +278,11 @@ export function routeWorkflowEvent(
 ): WorkflowDelivery[] {
   if (!WORKFLOW_EVENT_TYPE.test(event.type)) return [];
   const deliveries: WorkflowDelivery[] = [];
+  let matched = false;
   for (const link of workflow.links) {
     if (linkTrigger(link) !== event.type) continue;
     if (event.sourceNodeId && link.from !== event.sourceNodeId) continue;
+    matched = true;
     const to = workflow.nodes.find((node) => node.id === link.to);
     if (!to) continue;
     const agent = nodeAgentRef(to, containers);
@@ -294,5 +296,10 @@ export function routeWorkflowEvent(
       capability: container?.capability ?? null,
     });
   }
-  return deliveries;
+  if (matched) return deliveries;
+  const entry = workflowEntry(workflow);
+  if (!entry) return [];
+  const agent = nodeAgentRef(entry, containers);
+  const container = agent ? containerById(agent, containers) : undefined;
+  return [{ trigger: event.type, from: null, to: entry, agent, capability: container?.capability ?? null }];
 }

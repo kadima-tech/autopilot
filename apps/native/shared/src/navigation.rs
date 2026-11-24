@@ -6,8 +6,9 @@
 //!   portfolio and All Work (every project's workstreams), the views the
 //!   layout routes `project.close` and `workstream.open` to.
 //! - A project tab's toggle lists the project's workflow nodes in order, each
-//!   shown by the view its node names. A project that has not saved a workflow
-//!   has no nodes: nothing is injected, including the lead.
+//!   shown by the view its node names. A project that has not saved a workflow,
+//!   or whose workflow is not read yet, uses the default (Planning leading
+//!   Engineering, Design and Canvas). A saved workflow lists only its own nodes.
 //!
 //! A sub-view is the layout's view for the node's contribution when the
 //! layout has one (so it keeps its id, title override and shortcut), else an
@@ -16,7 +17,7 @@
 //! default) still opens.
 
 use crate::layout::{LayoutView, WorkspaceConfig, KIND_NODE};
-use crate::projects::workflow::{unset_project_workflow, ProjectWorkflow};
+use crate::projects::workflow::{default_project_workflow, ProjectWorkflow};
 use autopilot_contracts::project_workflow::ProjectWorkflowNode;
 use std::collections::{BTreeMap, HashMap};
 
@@ -68,6 +69,7 @@ fn disabled(config: &WorkspaceConfig, plugin: &str) -> bool {
 /// nothing is added in its place.
 pub fn project_views(workflow: &ProjectWorkflow, config: &WorkspaceConfig) -> Vec<NavView> {
     let mut views: Vec<NavView> = Vec::new();
+    let lead_id = workflow.entry.as_deref().or_else(|| workflow.lead().map(|node| node.id.as_str()));
     for node in workflow.ordered_nodes() {
         if disabled(config, &node.plugin) {
             continue;
@@ -80,7 +82,7 @@ pub fn project_views(workflow: &ProjectWorkflow, config: &WorkspaceConfig) -> Ve
             entry,
             title: node.title.clone(),
             node: Some(node.id.clone()),
-            lead: node.lead,
+            lead: lead_id == Some(node.id.as_str()),
         });
     }
     views
@@ -173,7 +175,7 @@ pub struct ProjectWorkflows {
 
 impl ProjectWorkflows {
     pub fn get(&self, project: &str) -> &ProjectWorkflow {
-        self.read.get(project).unwrap_or_else(|| unset_project_workflow())
+        self.read.get(project).unwrap_or_else(|| default_project_workflow())
     }
 
     pub fn is_read(&self, project: &str) -> bool {
@@ -190,7 +192,7 @@ impl ProjectWorkflows {
     /// Every workflow known, the default included: what a view id may be
     /// resolved against.
     pub fn all(&self) -> impl Iterator<Item = &ProjectWorkflow> {
-        std::iter::once(unset_project_workflow()).chain(self.read.values())
+        std::iter::once(default_project_workflow()).chain(self.read.values())
     }
 }
 
@@ -324,9 +326,9 @@ mod tests {
     #[test]
     fn workflows_fall_back_to_the_default_until_read() {
         let mut workflows = ProjectWorkflows::default();
-        assert_eq!(workflows.get("p1"), unset_project_workflow());
+        assert_eq!(workflows.get("p1"), default_project_workflow());
         assert!(!workflows.is_read("p1"));
-        assert!(workflows.set("p1", default_project_workflow().clone()), "reading the preset is a change from empty");
+        assert!(!workflows.set("p1", default_project_workflow().clone()), "the default read back changes nothing");
         assert!(workflows.is_read("p1"));
         let lean = workflow(json!([node("planning", 0, true)]));
         assert!(workflows.set("p1", lean.clone()));

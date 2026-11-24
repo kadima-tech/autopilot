@@ -2,8 +2,9 @@
 //! entry point, and the links that carry events between those nodes.
 //!
 //! It is stored at `configuration.workflow`. A project that never saved one
-//! has an empty workflow. `project-workflow.defaults.json` is a preset, the
-//! file the TypeScript reads too, and is not applied on read.
+//! reads `project-workflow.defaults.json`, the file the TypeScript reads too.
+//! The entry point and the Project Lead are one node: `entry` names it, and
+//! a document that only sets `lead` names the same node.
 
 use std::sync::OnceLock;
 
@@ -40,7 +41,7 @@ pub struct ProjectWorkflowNode {
     /// Its place among the Project view's sub-views, lowest first.
     #[contract(min = 0, max = 10000)]
     pub order: i64,
-    /// At most one node is the Project Lead. The entry point may name it.
+    /// The Project Lead, which is the entry point. At most one node has it.
     #[contract(default = false)]
     pub lead: bool,
     /// Fields this build does not know, kept as written.
@@ -65,7 +66,7 @@ pub struct ProjectWorkflowLink {
     pub rest: Map<String, Value>,
 }
 
-/// At most one Project Lead. None is allowed.
+/// At most one Project Lead. The entry point is that same node.
 pub fn project_workflow_lead_error<'a>(nodes: impl IntoIterator<Item = (&'a str, bool)>) -> Option<String> {
     let leads: Vec<&str> = nodes.into_iter().filter(|(_, lead)| *lead).map(|(id, _)| id).collect();
     match leads.len() {
@@ -87,7 +88,29 @@ fn check_workflow(value: &Value) -> Vec<Issue> {
     if let Some(message) = project_workflow_lead_error(flagged) {
         issues.push(Issue::custom(vec!["nodes".into()], message));
     }
-    if let Some(entry) = value.get("entry").and_then(Value::as_str) {
+    let leads: Vec<&str> = nodes
+        .iter()
+        .filter(|node| node.get("lead") == Some(&Value::Bool(true)))
+        .filter_map(|node| node.get("id").and_then(Value::as_str))
+        .collect();
+    let entry = value.get("entry").and_then(Value::as_str);
+    if leads.len() <= 1 {
+        if let (Some(entry), [lead]) = (entry, leads.as_slice()) {
+            if ids.contains(&entry) && entry != *lead {
+                issues.push(Issue::custom(
+                    vec!["entry".into()],
+                    format!("The entry point and the Project Lead must be the same node (\"{entry}\" is the entry and \"{lead}\" is marked as the lead)."),
+                ));
+            }
+        }
+        if !ids.is_empty() && entry.is_none() && leads.is_empty() {
+            issues.push(Issue::custom(
+                vec!["entry".into()],
+                "A workflow with nodes needs an entry point, the Project Lead.".to_string(),
+            ));
+        }
+    }
+    if let Some(entry) = entry {
         if !ids.contains(&entry) {
             issues.push(Issue::custom(
                 vec!["entry".into()],
@@ -118,7 +141,7 @@ pub struct ProjectWorkflow {
     pub name: String,
     #[contract(trim, max = 400, default)]
     pub description: String,
-    /// The node new work starts at. Absent when the project has not chosen one.
+    /// The Project Lead: the node new work starts at. A `lead` flag names the same node.
     #[contract(schema = local_id())]
     pub entry: Option<String>,
     #[contract(max = 32)]
@@ -130,7 +153,7 @@ pub struct ProjectWorkflow {
 }
 
 impl ProjectWorkflow {
-    /// The Project Lead node. A parsed workflow always has exactly one.
+    /// The node marked `lead`. The entry point is this node when `entry` is absent.
     pub fn lead(&self) -> Option<&ProjectWorkflowNode> {
         self.nodes.iter().find(|node| node.lead)
     }
@@ -143,7 +166,7 @@ impl ProjectWorkflow {
     }
 }
 
-/// A preset, not a project's workflow. Applying it is a later choice.
+/// The workflow a project reads until it saves its own.
 pub fn default_project_workflow() -> &'static ProjectWorkflow {
     static DEFAULT: OnceLock<ProjectWorkflow> = OnceLock::new();
     DEFAULT.get_or_init(|| {
@@ -152,26 +175,11 @@ pub fn default_project_workflow() -> &'static ProjectWorkflow {
     })
 }
 
-/// What a project has before it saves a workflow: no nodes, no links, no entry.
-pub fn unset_project_workflow() -> &'static ProjectWorkflow {
-    static UNSET: OnceLock<ProjectWorkflow> = OnceLock::new();
-    UNSET.get_or_init(|| {
-        crate::parse(&serde_json::json!({
-            "version": 1,
-            "name": "Untitled",
-            "description": "",
-            "nodes": [],
-            "links": []
-        }))
-        .expect("the unset workflow is valid")
-    })
-}
-
-/// Whether a project's workflow is one it saved or one it has not chosen yet.
+/// Whether a project's workflow is one it saved or the default it falls back to.
 #[contract]
 pub enum ProjectWorkflowSource {
     Saved,
-    Unset,
+    Default,
 }
 
 /// `GET /api/projects/:id/workflow`.
@@ -182,7 +190,7 @@ pub struct ProjectWorkflowView {
 }
 
 /// The workflow a project's configuration holds. Nothing stored, or a document
-/// this build cannot read, is empty: no plugin node is added in its place.
+/// this build cannot read, is the default. A saved workflow is used as stored.
 pub fn project_workflow(configuration: &Value) -> ProjectWorkflowView {
     let configuration = match configuration {
         Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
@@ -190,7 +198,7 @@ pub fn project_workflow(configuration: &Value) -> ProjectWorkflowView {
     };
     match configuration.get(PROJECT_WORKFLOW_KEY).map(crate::parse::<ProjectWorkflow>) {
         Some(Ok(workflow)) => ProjectWorkflowView { workflow, source: ProjectWorkflowSource::Saved },
-        _ => ProjectWorkflowView { workflow: unset_project_workflow().clone(), source: ProjectWorkflowSource::Unset },
+        _ => ProjectWorkflowView { workflow: default_project_workflow().clone(), source: ProjectWorkflowSource::Default },
     }
 }
 
@@ -220,9 +228,12 @@ mod tests {
     }
 
     #[test]
-    fn a_workflow_may_list_any_nodes_and_at_most_one_lead() {
-        assert!(crate::parse::<ProjectWorkflow>(&workflow(vec![node("planning", 0, false)])).is_ok());
+    fn the_entry_and_the_project_lead_are_one_node() {
+        let none = crate::parse::<ProjectWorkflow>(&workflow(vec![node("planning", 0, false)])).unwrap_err();
+        assert_eq!(none.message(), "A workflow with nodes needs an entry point, the Project Lead.");
         assert!(crate::parse::<ProjectWorkflow>(&workflow(vec![])).is_ok());
+        let by_lead = crate::parse::<ProjectWorkflow>(&workflow(vec![node("planning", 0, true)])).unwrap();
+        assert_eq!(by_lead.lead().map(|node| node.id.as_str()), Some("planning"));
         let two = crate::parse::<ProjectWorkflow>(&workflow(vec![node("planning", 0, true), node("design", 1, true)]))
             .unwrap_err();
         assert_eq!(two.message(), "A workflow can mark at most one Project Lead; 2 nodes are marked as the lead (planning, design).");
@@ -232,15 +243,15 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_workflow_is_read_and_anything_else_is_empty() {
+    fn a_saved_workflow_is_read_and_anything_else_is_the_default() {
         let saved = workflow(vec![node("planning", 0, true), node("engineering", 1, false)]);
         let view = project_workflow(&json!({ "workflow": saved, "planning": {} }));
         assert_eq!(view.source, ProjectWorkflowSource::Saved);
         assert_eq!(view.workflow.nodes.len(), 2);
         for configuration in [json!({}), Value::Null, json!({ "workflow": { "version": 2 } }), json!("not json")] {
             let view = project_workflow(&configuration);
-            assert_eq!(view.source, ProjectWorkflowSource::Unset);
-            assert_eq!(&view.workflow, unset_project_workflow());
+            assert_eq!(view.source, ProjectWorkflowSource::Default);
+            assert_eq!(&view.workflow, default_project_workflow());
         }
         let text = project_workflow(&Value::String(json!({ "workflow": saved }).to_string()));
         assert_eq!(text.source, ProjectWorkflowSource::Saved, "a configuration stored as text is read too");

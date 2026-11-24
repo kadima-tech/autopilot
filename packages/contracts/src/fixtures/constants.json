@@ -2815,13 +2815,6 @@
     "role",
     "project"
   ],
-  "UNSET_PROJECT_WORKFLOW": {
-    "version": 1,
-    "name": "Untitled",
-    "description": "",
-    "nodes": [],
-    "links": []
-  },
   "VAULT_KEY_BYTES": 32,
   "VIEW_PLACEMENTS": [
     "main",

@@ -1,9 +1,9 @@
 /*
  * Deliver one workflow event along the project's links.
  *
- * A project that has not saved a workflow is `legacy`: the caller keeps the
- * behaviour from before links were interpreted. A saved workflow delivers
- * only where its links go. No link, no delivery, and no node is assumed.
+ * A project that has not saved a workflow uses the default, so today's
+ * routes keep running. A saved workflow is used as stored. An event with
+ * no matching link is delivered to the entry node, the Project Lead.
  */
 
 import { projectWorkflow, routeWorkflowEvent, type WorkflowDelivery } from "@autopilot/contracts";
@@ -18,8 +18,6 @@ export interface WorkflowPublish {
 }
 
 export interface WorkflowPublishResult {
-  /** The project has not saved a workflow, so the historical path still applies. */
-  legacy: boolean;
   deliveries: WorkflowDelivery[];
   results: unknown[];
 }
@@ -27,7 +25,6 @@ export interface WorkflowPublishResult {
 export async function deliverWorkflowEvent(db: Db, event: WorkflowPublish): Promise<WorkflowPublishResult> {
   const row = await db.one<{ configuration: unknown }>(`select configuration from projects where id = $1`, [event.projectId]);
   const view = projectWorkflow(row?.configuration);
-  if (view.source === "unset") return { legacy: true, deliveries: [], results: [] };
   const deliveries = routeWorkflowEvent(view.workflow, { type: event.type, sourceNodeId: event.sourceNodeId });
   const results: unknown[] = [];
   for (const delivery of deliveries) {
@@ -37,5 +34,5 @@ export async function deliverWorkflowEvent(db: Db, event: WorkflowPublish): Prom
       results.push(await handler.handle(ctx));
     }
   }
-  return { legacy: false, deliveries, results };
+  return { deliveries, results };
 }

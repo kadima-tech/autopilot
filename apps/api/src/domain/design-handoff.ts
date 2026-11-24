@@ -403,17 +403,16 @@ async function writeSnapshot(file: string, contents: string): Promise<void> {
 }
 
 /**
- * A saved workflow attaches a pinned spec to an engineering run only when a
- * link delivers `design.approved` to a node whose capability is engineering.
- * An unset workflow keeps today's handoff. The check names a capability, not
- * a plugin, so another engineering container can be the target.
+ * A pinned spec reaches an engineering run when a link, or the entry when
+ * nothing is linked, delivers `design.approved` to a node whose capability
+ * is engineering. The default workflow does. The check names a capability,
+ * not a plugin, so another engineering container can be the target.
  */
 async function assertApprovedDesignReachesEngineering(db: Db, projectTaskId: string): Promise<void> {
   const task = await db.one<Row>(`select project_id from project_tasks where id = $1`, [projectTaskId]);
   if (!task) return;
   const project = await db.one<Row>(`select configuration from projects where id = $1`, [String(task.project_id)]);
   const view = projectWorkflow(project?.configuration);
-  if (view.source === "unset") return;
   const source = view.workflow.nodes.find((node) => nodeContainer(node)?.capability === "design");
   const deliveries = routeWorkflowEvent(view.workflow, { type: "design.approved", sourceNodeId: source?.id });
   if (deliveries.some((delivery) => delivery.capability === "engineering")) return;

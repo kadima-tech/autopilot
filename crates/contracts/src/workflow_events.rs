@@ -159,6 +159,7 @@ pub fn route_workflow_event<'a>(workflow: &'a ProjectWorkflow, event: &str, sour
         return Vec::new();
     }
     let mut deliveries = Vec::new();
+    let mut matched = false;
     for link in &workflow.links {
         if link_trigger(link.trigger.as_deref(), link.label.as_deref()).as_deref() != Some(event) {
             continue;
@@ -166,6 +167,7 @@ pub fn route_workflow_event<'a>(workflow: &'a ProjectWorkflow, event: &str, sour
         if source_node_id.is_some_and(|source| source != link.from) {
             continue;
         }
+        matched = true;
         let Some(to) = workflow.nodes.iter().find(|node| node.id == link.to) else { continue };
         let agent = node_agent(to).map(str::to_string);
         let container = agent.as_deref().and_then(|id| catalog().iter().find(|container| container.id == id));
@@ -178,7 +180,15 @@ pub fn route_workflow_event<'a>(workflow: &'a ProjectWorkflow, event: &str, sour
             agent,
         });
     }
-    deliveries
+    if matched {
+        return deliveries;
+    }
+    let Some(entry) = workflow.entry.as_deref().and_then(|id| workflow.nodes.iter().find(|node| node.id == id)).or_else(|| workflow.nodes.iter().find(|node| node.lead)) else {
+        return deliveries;
+    };
+    let agent = node_agent(entry).map(str::to_string);
+    let container = agent.as_deref().and_then(|id| catalog().iter().find(|container| container.id == id));
+    vec![WorkflowDelivery { to_id: entry.id.as_str(), capability: container.map(|container| container.capability.clone()), agent }]
 }
 
 #[cfg(test)]
@@ -192,7 +202,10 @@ mod tests {
         let to = |event, source| route_workflow_event(workflow, event, source).into_iter().map(|delivery| delivery.to_id.to_string()).collect::<Vec<_>>();
         assert_eq!(to("ticket.ready", Some("planning")), vec!["engineering"]);
         assert_eq!(to("design.approved", Some("design")), vec!["engineering"]);
-        assert_eq!(to("design.requested", Some("engineering")), Vec::<String>::new());
-        assert!(lease_fields("workstream").unwrap().tools.iter().any(|tool| tool.as_str() == "memory.propose"));
+        assert_eq!(to("design.requested", Some("engineering")), vec!["planning"]);
+        assert_eq!(to("ci.status_changed", None), vec!["planning"]);
+        let workstream = lease_fields("workstream").unwrap();
+        assert!(workstream.tools.iter().any(|tool| tool.as_str() == "memory.propose"));
+        assert_eq!(workstream.session, Some(crate::chat::ChatSession::HarnessResume));
     }
 }

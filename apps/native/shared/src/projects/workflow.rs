@@ -1,10 +1,10 @@
-//! A project's workflow as the app reads and saves it: only the nodes the
-//! project opted into. A project that never saved one has none.
+//! A project's workflow as the app reads and saves it. A project that never
+//! saved one reads the default. A saved workflow lists only its own nodes.
 //! The document is `autopilot_contracts::project_workflow`.
 
 use crate::api::{encode, ApiClient, ApiError, ApiResult};
 pub use autopilot_contracts::project_workflow::{
-    default_project_workflow, unset_project_workflow, ProjectWorkflow, ProjectWorkflowNode, ProjectWorkflowSource, ProjectWorkflowView,
+    default_project_workflow, ProjectWorkflow, ProjectWorkflowNode, ProjectWorkflowSource, ProjectWorkflowView,
 };
 use serde_json::json;
 
@@ -13,7 +13,7 @@ fn path(project_id: &str) -> String {
 }
 
 impl ApiClient {
-    /// `GET /api/projects/:id/workflow`: the saved workflow, or an empty one.
+    /// `GET /api/projects/:id/workflow`: the saved workflow, or the default.
     pub fn project_workflow(&self, project_id: &str) -> ApiResult<ProjectWorkflowView> {
         self.get_json(&path(project_id))
     }
