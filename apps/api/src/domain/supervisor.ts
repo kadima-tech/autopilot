@@ -101,7 +101,8 @@ export class SupervisorService implements ChatHandler {
       });
       result.push({ id: project.id, name: project.name, stage: project.stage,
         conversationId: conversation?.id ?? null, conditions, reports,
-        activeWork: work.filter(w => w.presentation.active).length,
+        // Work executing or about to, not everything still in play: voice says it as "running".
+        activeWork: work.filter(w => w.presentation.state === "working" || w.presentation.state === "queued").length,
         sourceAt: newestAt, coverage });
     }
     return { readAt: new Date().toISOString(), limits: SUPERVISOR_LIMITS, projects: result,
