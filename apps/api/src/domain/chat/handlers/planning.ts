@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ChatRef, ChatTurnState } from "@autopilot/contracts";
 import type { Db } from "../../../db";
-import { planningChatRef, type PlanningService } from "../../planning";
+import { PLANNING_SURFACES, planningChatRef, type PlanningService } from "../../planning";
 import type { CommandService } from "../../commands";
 import { ChatError, type ChatDecideInput, type ChatHandler, type ChatResult, type ChatSendInput } from "../engine";
 import { decideApproval } from "./approval";
@@ -14,7 +14,7 @@ export interface PlanningStopSink {
 
 /** PM, breakout and canvas agent chats, through PlanningService. */
 export class PlanningChatHandler implements ChatHandler {
-  readonly surfaces = ["planning", "breakout", "canvas"] as const;
+  readonly surfaces = PLANNING_SURFACES;
   readonly busyMessage = "The PM is still responding. Wait or stop this turn before sending another message.";
   /** Messages sent during a PM turn queue or steer through the engine. */
   readonly pendingMessages = true;
@@ -48,8 +48,8 @@ export class PlanningChatHandler implements ChatHandler {
   }
 
   async decide(ref: ChatRef, input: ChatDecideInput): Promise<ChatResult> {
-    // A canvas agent's command waits on the same approval card as an engineering run's.
-    if (input.widget === "approval" && ref.surface === "canvas" && this.commands) return decideApproval(this.db, this.commands, ref, input, "canvas");
+    // A PM's fetch or a canvas agent's command waits on the same approval card as an engineering run's.
+    if (input.widget === "approval" && this.commands) return decideApproval(this.db, this.commands, ref, input, "conversation");
     const apply = input.decision === "apply" || input.decision === "approve";
     if (!apply && input.decision !== "dismiss" && input.decision !== "reject") throw new ChatError("A PM decision is apply or dismiss.");
     if (input.widget === "planning.action") {

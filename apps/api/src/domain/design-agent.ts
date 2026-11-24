@@ -17,6 +17,7 @@ import type { EventStore } from "./store";
 import { attachmentPayloads, attachmentPayloadsForTurn, attachmentRefsBeforeTurn } from "./attachments";
 import { playbookPrompt, projectPlaybook } from "./project-playbook";
 import { deliverDesignGrounding, normalizeDesignGrounding } from "./design-grounding";
+import { TOOL_APPROVAL_PATH } from "./tools";
 
 const DESIGN = ["design"] as const;
 /** Cap on earlier-turn images re-sent with a design turn, newest kept. */
@@ -158,7 +159,7 @@ export class DesignAgentService {
           // (a script that builds the artifact) asks the reviewer, or passes
           // under the project's auto-approve and rules, as in engineering.
           ...(this.apiUrl
-            ? { tools: { openChangeUrl: null, imageUrl: "", approvalUrl: `${this.apiUrl}/api/agent/tools/approval`, token } }
+            ? { tools: { openChangeUrl: null, imageUrl: "", approvalUrl: `${this.apiUrl}${TOOL_APPROVAL_PATH}`, token } }
             : {}),
           task: { title: `Design: ${job.stage}`, objective: `${object(job.request).objective}\n${grounded.note}${earlierNote}${playbookPrompt(projectPlaybook(projectConfiguration))}`, risk: "low", attachments },
           workspace: { path: path.resolve(this.dataDir, "design", job.review_id, job.id), branch: "", baseBranch: "", baseRef: "", repoPath: "" },

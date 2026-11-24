@@ -27,7 +27,7 @@ use autopilot_chat::{
 use autopilot_shared::api::Project;
 use autopilot_shared::api::{run_command, ApiClient, ApiResult};
 use autopilot_chat::widgets::approval_command;
-use autopilot_shared::chat::{open_approvals, ChatRef, ChatSurface, ChatView as ChatPage, ComposerSpec};
+use autopilot_shared::chat::{approval_ids, open_approvals, ChatRef, ChatSurface, ChatView as ChatPage, ComposerSpec};
 use autopilot_shared::design::questions::answer_entry;
 use autopilot_shared::design::{
     design_composer, design_groups, design_tasks, empty_note, message_payload, next_step,
@@ -111,7 +111,7 @@ impl ChatBackend for DesignBackend {
         let questions = review.open_questions().map(|job| answer_entry(&job.id));
         // A design run's tool call waits on the same approval card as an engineering run's.
         let approvals = open_approvals(&page.entries, page.turn.as_ref());
-        let approval_ids: HashSet<String> = approvals.iter().map(|entry| entry.widget_data().text("approvalId")).collect();
+        let approval_ids = approval_ids(&approvals);
         let extras = Extras {
             scope_key: None,
             locked: review.handed_off(),

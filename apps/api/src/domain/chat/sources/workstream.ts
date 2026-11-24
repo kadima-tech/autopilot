@@ -28,7 +28,7 @@ import {
 } from "../../forge-workspace";
 import { providerForRemote, remoteHost, sealedForgeAccess } from "../../providers";
 import { runKickoffBrief } from "../../workstream-brief";
-import { pinLeaseTools, resolveLeaseToolGrants } from "../../tools";
+import { TOOL_APPROVAL_PATH, pinLeaseTools, resolveLeaseToolGrants } from "../../tools";
 import { sameToken, type GitGrant } from "../../git-http";
 import { baseRefFor, type RepoManager } from "../../repo-manager";
 import type { MemoryService } from "../../memory";
@@ -876,7 +876,7 @@ export class WorkstreamTurnSource implements TurnSource {
       openChangeUrl,
       imageUrl: `${this.apiBaseUrl}/api/agent/tools/attach-image`,
       memoryUrl: `${this.apiBaseUrl}/api/agent/tools/memory-candidate`,
-      approvalUrl: `${this.apiBaseUrl}/api/agent/tools/approval`,
+      approvalUrl: `${this.apiBaseUrl}${TOOL_APPROVAL_PATH}`,
       token: toolToken,
     };
     // A project with another repository lets the agent move there when this

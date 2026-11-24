@@ -7,6 +7,7 @@ import { EventStore } from "./store";
 import { CommandService } from "./commands";
 import { connectComputers } from "./agent-slots.fixture";
 import { MemoryService } from "./memory";
+import { PlanningChatHandler } from "./chat/handlers/planning";
 
 async function fixture() {
   const db = await seedAccounts(await openMemoryDb());
@@ -820,4 +821,40 @@ test('a session is not resumed on another harness, and a failed resume restarts 
  await f.service.handle('rt',{type:'planning.event',runId:resumed.runId,leaseId:resumed.leaseId,epoch:resumed.epoch,event:{type:'session.started',payload:{sessionId:'sess-3',resumable:true,resumed:false}}});
  const state=(await f.db.one<any>(`select data from chat_turns where id=$1`,[resumed.runId]))!.data.session;
  assert.equal(state.mode,'fresh');assert.equal(state.turn,1);assert.equal(state.harnessSessionId,'sess-3');
+});
+
+test('a PM reads a page the user links: its fetch goes through the project tool approvals and the card is in the PM chat',async t=>{
+ // Issue #624: the PM lease carried no approval endpoint, so headless Claude
+ // refused WebFetch with nobody to ask and the PM could not open the link.
+ const f=await fixture();t.after(f.close);
+ assert.equal(f.lease.tools?.approvalUrl,'http://localhost/api/agent/tools/approval');
+ const url='https://claude.com/resources/articles/introducing-claude-ship';
+ const fetchPage=()=>f.commands.requestToolApproval({token:f.token,tool:'WebFetch',input:{url,prompt:'What is Claude Ship?'}});
+ const asked=await fetchPage();
+ assert.equal(asked.ok,true,asked.error);
+ const {decision,approvalId}=asked.result as {decision:string;approvalId:string};
+ assert.equal(decision,'pending');
+ const row=await f.db.one<any>(`select workstream_id,review_id,run_id,scope from approvals where id=$1`,[approvalId]);
+ assert.equal(row?.workstream_id,null);assert.equal(row?.review_id,null);assert.equal(row?.run_id,f.lease.runId);
+ assert.deepEqual(row?.scope.chat,{surface:'planning',id:f.conversation.id,projectId:'p1'});
+
+ // The card is in the PM conversation and decided there.
+ const handler=new PlanningChatHandler(f.db,f.service,()=>null,f.commands);
+ const ref={surface:'planning' as const,id:f.conversation.id};
+ const card=(await handler.project(ref,{limit:50,turn:null})).entries.find(entry=>entry.widget?.type==='approval');
+ assert.equal((card?.widget?.data as any)?.approvalId,approvalId);
+ await handler.decide(ref,{widget:'approval',targetId:approvalId,decision:'approved'} as any);
+ assert.deepEqual((await f.commands.toolApprovalStatus({token:f.token,approvalId})).result,{decision:'allow',note:undefined});
+ assert.deepEqual((await fetchPage()).result,{decision:'allow'},'approved once, the rule holds for the rest of the turn');
+
+ // A project that auto-approves lets the next turn fetch at once.
+ await f.service.cancel(f.conversation.id);
+ await f.db.rows(`update projects set configuration=$1::jsonb where id='p1'`,[JSON.stringify({autoApproveTools:true})]);
+ await f.service.message(f.conversation.id,{text:url,requestId:'link'});
+ const next=(await f.service.lease('rt',['codex']))!;
+ assert.deepEqual((await f.commands.requestToolApproval({token:next.tools!.token,tool:'WebFetch',input:{url}})).result,{decision:'allow'});
+
+ // A finished PM turn cannot ask any more.
+ await f.service.cancel(f.conversation.id);
+ assert.equal((await f.commands.requestToolApproval({token:next.tools!.token,tool:'WebFetch',input:{url}})).ok,false);
 });

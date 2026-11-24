@@ -788,14 +788,16 @@ prompt are not offered. Resolving an approval is the only thing that moves a
 routed to.
 
 Inside a run, Claude's `acceptEdits` would deny every shell command outside its
-own allowlist, including tests and typecheck. Workstream runs therefore get a
-`PreToolUse` hook (`autopilot approval hook`, passed with `--settings`) that asks
+own allowlist, including tests and typecheck, and every fetch of a web page.
+Workstream runs, design and canvas agents and the PM and its breakouts therefore
+get a `PreToolUse` hook (`autopilot approval hook`, passed with `--settings`) that asks
 the control plane (`POST /api/agent/tools/approval`) before `Bash`, `WebFetch`,
 `WebSearch` and MCP calls. Calls covered by an approval rule run at once: the
 built-in rules (`DEFAULT_TOOL_APPROVAL_RULES` in
 `packages/contracts/src/tool-approval.ts`) cover tests, typecheck, lint, build and
 read-only commands, and every segment of a compound command must be covered.
-Anything else becomes a `tool` approval in **Needs Action**; the hook waits up to
+Anything else becomes a `tool` approval in **Needs Action** (a PM, breakout or
+canvas turn's card is in its own conversation); the hook waits up to
 25 minutes for Approve, Deny or **Always allow**, which stores the rule for the
 project in `tool_approval_rules`. Command substitution and file redirects always
 ask. An approval left open when its run ends is dropped. With OpenShell enabled
