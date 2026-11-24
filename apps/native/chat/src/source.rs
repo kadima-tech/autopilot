@@ -10,7 +10,7 @@ use crate::keymap::SendMode;
 use crate::write::Outcome;
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{
-    ChatEntry, ChatSpec, ChatTurnState, ComposerSpec, ConfigurationScope, PendingAction,
+    ChatEntry, ChatRef, ChatSpec, ChatTurnState, ComposerSpec, ConfigurationScope, PendingAction,
     PendingMessage, TurnStatus,
 };
 use autopilot_shared::harness::{InstanceChoice, PickerView};
@@ -94,6 +94,12 @@ pub trait ChatSource: Sized + 'static {
     }
 
     fn composer(&self) -> &ComposerSpec;
+
+    /// The conversation this chat is, so its unsent composer text is kept
+    /// across screen switches. `None` keeps no draft (a fixture).
+    fn draft_key(&self) -> Option<ChatRef> {
+        None
+    }
 
     /// The harness picker, where the composer shows one. A surface that keeps
     /// its harness still returns the effective one, fixed, so the composer

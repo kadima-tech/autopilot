@@ -8,6 +8,8 @@ pub mod jev_routing;
 pub mod mcp_access;
 pub mod memory;
 pub mod model_selection;
+pub mod project_workflow;
+pub mod references;
 pub mod routing;
 pub mod runtime_capabilities;
 pub mod tools;

@@ -1,7 +1,15 @@
 import {
   DISCOVERY_OPEN_STATUSES,
   DiscoveryRecordSchema,
+  REPRODUCTION_HOWS,
   discoveryMessage,
+  recordedReproduction,
+  reproductionAfterProblem,
+  reproductionHandoff,
+  reproductionProblem,
+  ticketIsBug,
+  type ProjectTaskReproduction,
+  type ReproductionHow,
   type DiscoveryDecisionKind,
   type DiscoveryPackage,
   type DiscoveryRecordInput,
@@ -19,14 +27,40 @@ type Row = Record<string, any>;
  *
  * The record lives on the ticket (`project_tasks.discovery`), so the board, the
  * ticket page and the run conversation read one state. The agent writes it
- * with `autopilot discovery record`; only a human decides an open one. Nothing
- * here starts, splits or implements anything: the callers do, after the
- * checks below.
+ * with `autopilot discovery record`; the PM (or the ticket's own decision form)
+ * resolves an open one, never the engineering agent. Nothing here starts,
+ * splits or implements anything: the callers do, after the checks below.
  */
 
 /** Only engineering (feature) tickets are discovered; design tickets run in Design. */
 export function discoveryApplies(task: Row | null | undefined): boolean {
   return task != null && String(task.kind ?? "feature") !== "design";
+}
+
+function asJson(value: unknown): any {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the ticket reports a failure (a bug label from its tracker, or a report filed from the app). */
+export function taskIsBug(task: Row): boolean {
+  return ticketIsBug({ labels: asJson(task.external_metadata)?.labels, objective: task.objective });
+}
+
+function asReproduction(value: any): ProjectTaskReproduction | null {
+  if (!value || typeof value !== "object" || !REPRODUCTION_HOWS.includes(value.how)) return null;
+  return {
+    how: value.how as ReproductionHow,
+    target: value.target ? String(value.target) : null,
+    command: String(value.command ?? ""),
+    before: String(value.before ?? ""),
+    after: value.after == null ? null : String(value.after),
+    provedAt: value.provedAt ? String(value.provedAt) : null,
+  };
 }
 
 const asList = (value: unknown): string[] => (Array.isArray(value) ? value.map((item) => String(item)) : []);
@@ -51,14 +85,7 @@ function asDecision(value: any): ProjectTaskDiscoveryDecision | null {
 /** The stored record, or null when the ticket has none (or it does not apply). */
 export function discoveryFromRow(row: Row): ProjectTaskDiscovery | null {
   if (!discoveryApplies(row)) return null;
-  let raw = row.discovery;
-  if (typeof raw === "string") {
-    try {
-      raw = JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  }
+  const raw = asJson(row.discovery);
   if (!raw || typeof raw !== "object") return null;
   const status = (DISCOVERY_STATE_LABELS as Record<string, string>)[raw.status] ? (raw.status as DiscoveryStatus) : null;
   if (!status) return null;
@@ -71,6 +98,8 @@ export function discoveryFromRow(row: Row): ProjectTaskDiscovery | null {
     recommendation: raw.recommendation === "proceed" || raw.recommendation === "split" ? raw.recommendation : null,
     missingAccess: raw.missingAccess ? String(raw.missingAccess) : null,
     packages: asPackages(raw.packages),
+    bug: raw.bug === true,
+    reproduction: asReproduction(raw.reproduction),
     decision: asDecision(raw.decision),
     workstreamId: raw.workstreamId ? String(raw.workstreamId) : null,
     updatedAt: String(raw.updatedAt ?? ""),
@@ -91,7 +120,7 @@ async function save(db: Db, taskId: string, discovery: ProjectTaskDiscovery): Pr
   ]);
 }
 
-function fresh(status: DiscoveryStatus, workstreamId: string | null): ProjectTaskDiscovery {
+function fresh(status: DiscoveryStatus, workstreamId: string | null, bug: boolean): ProjectTaskDiscovery {
   return {
     status,
     inspected: [],
@@ -101,6 +130,8 @@ function fresh(status: DiscoveryStatus, workstreamId: string | null): ProjectTas
     recommendation: null,
     missingAccess: null,
     packages: [],
+    bug,
+    reproduction: null,
     decision: null,
     workstreamId,
     updatedAt: new Date().toISOString(),
@@ -146,6 +177,27 @@ Recommendations:
 
 Record exactly once. The record is the ticket's discovery result; keep \`inspected\`, \`couldNotInspect\` and \`risks\` short and specific.`;
 
+const REPRODUCTION_PROMPT = `## Reproduce it first
+
+This ticket is a bug. Before you change anything, observe the failure yourself, the way the user saw it, and record how in discovery as \`reproduction\`:
+
+    "reproduction":{"how":"investigate","target":"<target>","command":"<what you ran>","observed":"<the output that shows the failure>"}
+
+- \`how\` is \`investigate\` (an \`autopilot investigate run\` on the computer or app where it happens), \`tool\` (a tool call) or \`test\` (a test that fails before the change).
+- A test that mocks the condition in question does not count on its own: reproduce it against the real thing where you can.
+- If you cannot reproduce it, do not guess: record \`blocked\` and name in \`missingAccess\` the access you need to reproduce it. That asks the user for it.
+
+When you hand off, run the same reproduction again and pass its output to the pull request, so it shows the failure gone:
+
+    autopilot pr open --title "<title>" --body "<what changed>" --reproduced "<the reproduction's output now>"
+
+The pull request then carries the reproduction's before and after output. It is refused without it, or when the output is unchanged.`;
+
+/** What a run on a ticket is told about discovery; a bug also gets the reproduction rule. */
+export function discoveryPrompt(bug: boolean): string {
+  return bug ? `${DISCOVERY_PROMPT}\n\n${REPRODUCTION_PROMPT}` : DISCOVERY_PROMPT;
+}
+
 function acceptedPrompt(discovery: ProjectTaskDiscovery): string {
   const accepted = discovery.decision?.accepted ?? [];
   return `## Discovery is done
@@ -181,9 +233,10 @@ export async function prepareDiscoveryRun(
   if (current && !["discovering", "blocked"].includes(current.status)) return none;
   // First run, a retry, or a re-run after access was supplied: discover again.
   // A block raised by an earlier run is superseded by this one.
-  await save(db, projectTaskId, fresh("discovering", workstreamId));
+  const bug = taskIsBug(task!);
+  await save(db, projectTaskId, fresh("discovering", workstreamId, bug));
   return {
-    prompt: `\n\n${DISCOVERY_PROMPT}`,
+    prompt: `\n\n${discoveryPrompt(bug)}`,
     supersededWorkstreamId:
       current?.status === "blocked" && current.workstreamId && current.workstreamId !== workstreamId ? current.workstreamId : null,
   };
@@ -224,13 +277,14 @@ export async function recordDiscovery(
     return { ok: false, error: `Invalid discovery record: ${issue?.path.join(".") || "input"} ${issue?.message ?? ""}`.trim() };
   }
   const input: DiscoveryRecordInput = parsed.data;
-  const problem = discoveryRecordProblem(input);
+  const bug = current.bug || taskIsBug(task);
+  const problem = discoveryRecordProblem(input) ?? reproductionProblem(input, bug);
   if (problem) return { ok: false, error: problem };
 
   const status: DiscoveryStatus =
     input.recommendation === "blocked" ? "blocked" : input.recommendation === "split" ? "split_proposed" : "proceed";
   const discovery: ProjectTaskDiscovery = {
-    ...fresh(status, workstreamId),
+    ...fresh(status, workstreamId, bug),
     inspected: input.inspected,
     couldNotInspect: input.couldNotInspect,
     risks: input.risks,
@@ -239,6 +293,7 @@ export async function recordDiscovery(
     recommendation: input.recommendation === "blocked" ? null : input.recommendation,
     missingAccess: input.recommendation === "blocked" ? input.missingAccess ?? null : null,
     packages: input.recommendation === "split" ? input.packages : [],
+    reproduction: input.reproduction ? recordedReproduction(input.reproduction) : null,
   };
   await save(db, String(task.id), discovery);
   const next =
@@ -266,9 +321,56 @@ export function discoveryRecordProblem(input: DiscoveryRecordInput): string | nu
   return null;
 }
 
+export type ReproductionProofResult = { ok: true; section: string | null } | { ok: false; error: string };
+
+/**
+ * The hand-off's proof: when discovery reproduced the failure, the pull
+ * request must carry the same reproduction passing. Keeps the after output on
+ * the ticket and returns the Reproduction section for the description; a
+ * ticket without a recorded reproduction needs nothing (section null).
+ */
+export async function proveReproduction(
+  db: Db,
+  projectTaskId: string | null | undefined,
+  after: string | null | undefined,
+): Promise<ReproductionProofResult> {
+  const task = projectTaskId ? await db.one<Row>(`select * from project_tasks where id = $1`, [projectTaskId]) : null;
+  const discovery = task ? discoveryFromRow(task) : null;
+  const reproduction = discovery?.reproduction;
+  if (!discovery || !reproduction) return { ok: true, section: null };
+  const problem = reproductionAfterProblem(reproduction, after);
+  if (problem) return { ok: false, error: problem };
+  const output = String(after).trim();
+  const proved = { ...reproduction, after: output, provedAt: new Date().toISOString() };
+  await save(db, String(task!.id), { ...discovery, reproduction: proved });
+  return { ok: true, section: reproductionHandoff(proved, output) };
+}
+
 export type DiscoveryDecisionResult =
   | { ok: true; discovery: ProjectTaskDiscovery; message: string; workstreamId: string | null; kind: DiscoveryDecisionKind }
   | { ok: false; error: string };
+
+/**
+ * Why an open discovery cannot be decided, or null when it can.
+ *
+ * Only a split waiting on the user is a decision; a block is answered by
+ * supplying the access, and a settled discovery is already recorded.
+ */
+export function discoveryDecisionBlock(discovery: ProjectTaskDiscovery | null): string | null {
+  if (!discovery) return "This ticket has no discovery to decide.";
+  if (discovery.status === "blocked") {
+    return "Discovery is blocked on missing access, so there is nothing to decide yet. Supply the access and start the ticket again.";
+  }
+  if (discovery.status !== "split_proposed") {
+    return `There is no split decision open on this ticket (${discovery.label}).`;
+  }
+  return null;
+}
+
+/** Why the packages of a split decision are not usable, or null when they are. */
+export function discoverySplitProblem(packages: DiscoveryPackage[]): string | null {
+  return packages.length < 2 ? "A split needs at least two work packages." : null;
+}
 
 /**
  * A human decides an open split recommendation.
@@ -287,23 +389,17 @@ export async function decideDiscovery(
   const task = await db.one<Row>(`select * from project_tasks where id = $1`, [input.taskId]);
   if (!task) return { ok: false, error: "Unknown planning task" };
   const current = discoveryFromRow(task);
-  if (!current) return { ok: false, error: "This ticket has no discovery to decide." };
-  if (current.status !== "split_proposed") {
-    return {
-      ok: false,
-      error:
-        current.status === "blocked"
-          ? "Discovery is blocked on missing access, so there is nothing to decide yet. Supply the access and start the ticket again."
-          : `There is no split decision open on this ticket (${current.label}).`,
-    };
-  }
+  const blocked = discoveryDecisionBlock(current);
+  if (blocked) return { ok: false, error: blocked };
+  const discovery = current!;
   const decidedAt = new Date().toISOString();
   let decision: ProjectTaskDiscoveryDecision;
   let status: DiscoveryStatus;
-  let packages = current.packages;
+  let packages = discovery.packages;
   if (input.decision === "split") {
-    packages = input.packages.length ? input.packages : current.packages;
-    if (packages.length < 2) return { ok: false, error: "A split needs at least two work packages." };
+    packages = input.packages.length ? input.packages : discovery.packages;
+    const problem = discoverySplitProblem(packages);
+    if (problem) return { ok: false, error: problem };
     const createdTaskIds: string[] = [];
     for (const pkg of packages) {
       const id = await createPackage(task, pkg);
@@ -313,12 +409,12 @@ export async function decideDiscovery(
     decision = { kind: "split", decidedBy: actorId, decidedAt, accepted: [], packages, createdTaskIds };
     status = "split_recorded";
   } else {
-    const accepted = [...new Set([...current.risks, ...current.packages.map((pkg) => pkg.risk)])];
+    const accepted = [...new Set([...discovery.risks, ...discovery.packages.map((pkg) => pkg.risk)])];
     decision = { kind: "accept_risk", decidedBy: actorId, decidedAt, accepted, packages: [], createdTaskIds: [] };
     status = "risk_accepted";
   }
-  const discovery: ProjectTaskDiscovery = {
-    ...current,
+  const next: ProjectTaskDiscovery = {
+    ...discovery,
     status,
     packages,
     decision,
@@ -326,10 +422,10 @@ export async function decideDiscovery(
     label: DISCOVERY_STATE_LABELS[status],
     open: DISCOVERY_OPEN_STATUSES.includes(status),
   };
-  await save(db, String(task.id), discovery);
+  await save(db, String(task.id), next);
   const message =
     input.decision === "split"
       ? `Split recorded by ${actorId}. Created ${packages.map((pkg) => pkg.title).join(" and ")}. The packages remain unstarted.`
       : `Risk accepted by ${actorId}: ${decision.accepted.join("; ") || "no specific risk named"}. Continuing implementation.`;
-  return { ok: true, discovery, message, workstreamId: current.workstreamId, kind: input.decision };
+  return { ok: true, discovery: next, message, workstreamId: discovery.workstreamId, kind: input.decision };
 }

@@ -37,7 +37,8 @@ pub struct HarnessSegment {
     /// The visual meters: percentages as bars, balances as money left.
     pub meters: Vec<AllowanceMeter>,
     pub allowance_tone: Tone,
-    pub stale: bool,
+    /// The age of a reading that could not be refreshed (`read 12m ago`).
+    pub stale: Option<String>,
 }
 
 impl HarnessSegment {
@@ -60,9 +61,7 @@ impl HarnessSegment {
 
     fn tooltip(&self) -> String {
         let mut parts = vec![self.text(), self.allowance.clone()];
-        if self.stale {
-            parts.push("stale".to_owned());
-        }
+        parts.extend(self.stale.clone());
         if !self.detail.trim().is_empty() {
             parts.push(self.detail.clone());
         }
@@ -101,6 +100,8 @@ impl VoiceSegment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Connection {
     Connecting,
+    /// Painted from what the last session read, this old, while the control plane answers.
+    Cached(String),
     Live,
     Reconnecting(String),
     /// The control plane has not answered yet.
@@ -112,6 +113,7 @@ impl Connection {
         match self {
             Connection::Live => (DotTone::Live, "live"),
             Connection::Connecting => (DotTone::Idle, "connecting"),
+            Connection::Cached(_) => (DotTone::Idle, "cached"),
             Connection::Reconnecting(_) => (DotTone::Warning, "reconnecting"),
             Connection::Offline(_) => (DotTone::Error, "offline"),
         }
@@ -124,8 +126,12 @@ impl Connection {
 
     /// Live is the default, so its word is redundant beside the dot; a
     /// connecting, reconnecting or offline state still says so in words.
-    fn word(&self) -> Option<&'static str> {
-        (!matches!(self, Connection::Live)).then(|| self.label())
+    fn word(&self) -> Option<String> {
+        match self {
+            Connection::Live => None,
+            Connection::Cached(age) => Some(format!("showing what was read {age} ago")),
+            other => Some(other.label().to_owned()),
+        }
     }
 
     fn problem(&self) -> Option<&str> {
@@ -274,12 +280,12 @@ impl RenderOnce for StatusBar {
                 })
                 .child(div().flex_none().text_color(color(base.faint)).child("·"))
                 .child(allowance_el)
-                .when(stale, |el| {
+                .when_some(stale, |el, stale| {
                     el.child(
                         div()
                             .flex_none()
                             .text_color(color(base.amber))
-                            .child("stale"),
+                            .child(stale),
                     )
                 });
             div()
@@ -408,7 +414,7 @@ mod tests {
             compact: "no usage reported".to_owned(),
             meters: Vec::new(),
             allowance_tone: Tone::Green,
-            stale: false,
+            stale: None,
         }
     }
 
@@ -439,9 +445,9 @@ mod tests {
     #[test]
     fn a_stale_reading_is_marked_in_the_line_and_the_tooltip() {
         let mut segment = segment();
-        segment.stale = true;
+        segment.stale = Some("read 12m ago".into());
         segment.allowance_tone = Tone::Amber;
-        assert!(segment.tooltip().contains("stale"));
+        assert!(segment.tooltip().contains("read 12m ago"));
     }
 
     #[test]
@@ -512,7 +518,8 @@ mod tests {
     fn connection_states_have_words_and_tones() {
         assert_eq!(Connection::Live.label(), "live");
         assert_eq!(Connection::Live.word(), None, "the live word is redundant");
-        assert_eq!(Connection::Connecting.word(), Some("connecting"));
+        assert_eq!(Connection::Connecting.word().as_deref(), Some("connecting"));
+        assert_eq!(Connection::Cached("3 minutes".into()).word().as_deref(), Some("showing what was read 3 minutes ago"));
         assert_eq!(Connection::Connecting.label(), "connecting");
         assert_eq!(
             Connection::Reconnecting("stream lost".into()).label(),

@@ -456,7 +456,7 @@ pub async fn emit_head_numstat(ctx: &AdapterContext) -> anyhow::Result<usize> {
 /// The platform owns the commit in every adapter — that is what keeps a PR a
 /// single clean branch whether or not the harness also manages worktrees.
 pub async fn finalize_run(ctx: &AdapterContext, last_text: &str, tool_calls: usize, fallback_summary: &str) -> anyhow::Result<AdapterResult> {
-    if ctx.is_scratch() {
+    if ctx.is_scratch() || ctx.read_only_checkout {
         let summary = if last_text.is_empty() { fallback_summary.to_owned() } else { last_text.to_owned() };
         return Ok(AdapterResult { summary, reply: Some(last_text.to_owned()) });
     }

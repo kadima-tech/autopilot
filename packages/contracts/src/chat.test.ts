@@ -125,6 +125,20 @@ test("discovery's own account reaches the run conversation as one system text", 
   ]);
 });
 
+test("a push shows in the conversation; state the header shows does not", () => {
+  const row = (seq: number, type: string, payload: Record<string, unknown>) =>
+    ({ seq, workstreamId: "ws_1", runId: null, type, payload, actorId: "system", createdAt: "2026-11-22T10:00:00.000Z" }) as StoredEvent;
+  const entries = chatEntriesFromWorkstreamEvents([
+    row(1, "git.pushed", { sha: "0123456789abcdef" }),
+    row(2, "change.observed", { status: { state: "open" } }),
+    row(3, "workstream.workspace.chosen", { mode: "forge" }),
+    row(4, "workstream.workspace.prepared", { branchBaseSha: null }),
+    row(5, "workstream.workspace.failed", { error: "x" }),
+    row(6, "workstream.state.baselined", { headSha: null, prStatus: null, unpushed: null, branchBaseSha: null, repoReady: true, workspaceMode: null }),
+  ]);
+  assert.deepEqual(entries.map((entry) => [entry.role, entry.text]), [["system", "Pushed 0123456 to the forge"]]);
+});
+
 test("projection is pure: same input, same output, input untouched", () => {
   const before = JSON.stringify(fixture.events);
   const shuffled = [...fixture.events].reverse();
@@ -515,6 +529,18 @@ test("a design review with a stored stream places the record entries among the a
     chatEntriesFromDesignEvents(review, rows, { latestPage: false }).map((entry) => entry.key),
     ["activity:exec_1:1", "event-3"],
   );
+});
+
+test("a design run's tool approval is the shared approval card", () => {
+  const rows = [
+    { seq: 1, type: "approval.requested", payload: { approvalId: "apv_1", action: "tool", title: "Run python3" }, createdAt: at(4), turnId: "exec_3" },
+    { seq: 2, type: "approval.resolved", payload: { approvalId: "apv_1", decision: "approved" }, createdAt: at(4), turnId: "exec_3" },
+  ];
+  const approvals = chatEntriesFromDesignEvents(review, rows).filter((entry) => entry.widget?.type === "approval");
+  assert.deepEqual(approvals.map((entry) => [entry.key, (entry.widget?.data as { approvalId?: string }).approvalId]), [
+    ["event-1", "apv_1"],
+    ["event-2", "apv_1"],
+  ]);
 });
 
 test("a configuration request shows masked presence and folds later writes", () => {

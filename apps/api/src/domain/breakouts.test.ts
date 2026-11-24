@@ -4,7 +4,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { SCHEMA, MIGRATIONS } from "../db/schema";
 import type { Db } from "../db";
 import { seedAccounts } from "../db/testing";
-import { PlanningService } from "./planning";
+import { PlanningService, conversationToolRole } from "./planning";
 import { EventStore } from "./store";
 import { CommandService } from "./commands";
 
@@ -227,4 +227,135 @@ test("a return cannot reference another project's note or another conversation's
     /from this breakout/,
   );
   assert.equal((await f.service.detail(breakout.conversationId)).breakout?.status, "open");
+});
+
+/** A breakout whose first turn is running and has proposed one new ticket. */
+async function proposingBreakout(f: Awaited<ReturnType<typeof fixture>>, key: string) {
+  const breakout = await f.service.openBreakout(f.pm.id, { title: `Refine ${key}`, problem: "Refine the notes one ticket at a time." });
+  await f.service.message(breakout.conversationId, { text: "Start with the first note", requestId: `${key}-start` });
+  const lease = (await f.service.lease("rt", ["codex"]))!;
+  const proposal = await f.service.tool(lease.tools!.token, action(`${key}-ticket`, {
+    kind: "create_task",
+    title: `Ticket ${key}`,
+    objective: "Deliver the first note's outcome.",
+    status: "backlog",
+    designDecision: "not_required",
+    designReason: "No new screen.",
+  }));
+  const fence = { runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch };
+  const complete = (status: "completed" | "failed" | "cancelled" = "completed", which = fence) =>
+    f.service.handle("rt", { type: "planning.complete", ...which, status, summary: "Tell me when this draft is ready to approve." });
+  return { breakout, lease, fence, complete, actionId: (proposal.result as any).actionId as string };
+}
+
+const turnsOf = (f: Awaited<ReturnType<typeof fixture>>, conversationId: string) =>
+  f.db.rows<any>(`select id,status,adapter,model,profile_id,data from chat_turns where conversation_id=$1 order by created_at, id`, [conversationId]);
+
+test("approving a breakout proposal after its turn ended continues the breakout once, on the same harness", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const b = await proposingBreakout(f, "after");
+  await b.complete();
+  assert.equal((await turnsOf(f, b.breakout.conversationId)).length, 1, "the agent waits for the decision");
+
+  await f.service.applyAction(b.actionId);
+  const turns = await turnsOf(f, b.breakout.conversationId);
+  assert.equal(turns.length, 2, "the approval starts a turn");
+  assert.equal(turns[1].status, "queued");
+  assert.equal(turns[1].adapter, turns[0].adapter);
+  assert.equal(turns[1].model, turns[0].model);
+  assert.equal(turns[1].profile_id, turns[0].profile_id);
+  const detail = await f.service.detail(b.breakout.conversationId);
+  assert.equal(detail.events.filter((event) => event.type === "user.message").length, 1, "no message is put in the user's mouth");
+
+  const next = (await f.service.lease("rt", ["codex"]))!;
+  assert.equal(next.runId, turns[1].id);
+  assert.match(next.task.objective, /approved your proposal/);
+  assert.match(next.task.objective, /action\.result/);
+  await f.service.handle("rt", { type: "planning.complete", runId: next.runId, leaseId: next.leaseId, epoch: next.epoch, status: "completed", summary: "Next note." });
+  assert.equal((await turnsOf(f, b.breakout.conversationId)).length, 2, "a continuation that saw the approval does not start another");
+
+  // Approving again is a no-op for an applied ticket and starts nothing new.
+  await f.service.applyAction(b.actionId);
+  assert.equal((await turnsOf(f, b.breakout.conversationId)).length, 2);
+});
+
+test("an approval while the breakout turn runs continues once that turn completes", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const b = await proposingBreakout(f, "during");
+  await f.service.applyAction(b.actionId);
+  assert.equal((await turnsOf(f, b.breakout.conversationId)).length, 1, "the running turn keeps the chat");
+  await b.complete();
+  const turns = await turnsOf(f, b.breakout.conversationId);
+  assert.equal(turns.length, 2, "the approval the running turn never saw starts the next turn");
+  assert.equal(turns[1].data.continuation, "approval");
+  assert.equal(turns[1].status, "queued");
+});
+
+test("a returned breakout, a stopped turn or a dismissal does not continue on its own", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+
+  const returned = await proposingBreakout(f, "returned");
+  await returned.complete();
+  await f.service.returnBreakout(returned.breakout.id, { summary: "Done here.", noteIds: [], actionIds: [returned.actionId] });
+  await f.service.applyAction(returned.actionId);
+  assert.equal((await turnsOf(f, returned.breakout.conversationId)).length, 1, "a returned breakout stays returned");
+
+  const stopped = await proposingBreakout(f, "stopped");
+  await f.service.applyAction(stopped.actionId);
+  await stopped.complete("cancelled");
+  assert.equal((await turnsOf(f, stopped.breakout.conversationId)).length, 1, "a stopped turn holds, as queued messages do");
+
+  const dismissed = await proposingBreakout(f, "dismissed");
+  await dismissed.complete();
+  await f.service.dismiss(dismissed.actionId);
+  assert.equal((await turnsOf(f, dismissed.breakout.conversationId)).length, 1, "only an approval continues");
+});
+
+test("the canvas agent has its own conversation and surface, and each turn resumes its harness session", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const canvas = await f.service.openCanvas("p1", "Design canvas");
+  assert.equal(canvas.kind, "canvas");
+  assert.equal((await f.service.openCanvas("p1", "Design canvas")).id, canvas.id, "one per project");
+  assert.ok(!(await f.service.list("p1")).some((conversation) => conversation.id === canvas.id), "Planning does not list it");
+  assert.deepEqual(await f.service.listBreakouts("p1"), [], "it is not a PM breakout");
+
+  await f.service.message(canvas.id, { text: "Show me the settings screen", requestId: "c1" });
+  const first = (await f.service.lease("rt", ["codex"]))!;
+  assert.equal(first.purpose, "canvas");
+  assert.equal(first.chat?.surface, "canvas");
+  assert.deepEqual(first.chat?.promptParts, ["role.canvas"]);
+  assert.equal(first.chat?.session, "harness-resume");
+  assert.ok(!first.chat?.toolGrants.some((grant) => grant.id.startsWith("planning.")), "no planning tools");
+  assert.equal(first.resumeSessionId, null);
+  assert.match(first.task.objective, /Show me the settings screen/);
+  assert.match(first.workspace.path, /canvas/);
+  // Its plugin tools (the canvas plugin's capture and apply) are granted to the
+  // canvas role only; a call checked as "pm" is refused as revoked.
+  const caller = await f.service.turnToolCaller(first.tools?.token ?? "");
+  assert.equal(caller?.role, "canvas", "the canvas agent's tool calls are checked under the canvas role");
+  assert.equal(caller?.leaseId, first.runId);
+  const fence = { runId: first.runId, leaseId: first.leaseId, epoch: first.epoch };
+  await f.service.handle("rt", { type: "planning.event", ...fence, event: { type: "session.started", payload: { sessionId: "sess-1", resumable: true } } });
+  await f.service.handle("rt", { type: "planning.complete", ...fence, status: "completed", summary: "Rendered it." });
+
+  await f.service.message(canvas.id, { text: "Now propose two directions", requestId: "c2" });
+  const second = (await f.service.lease("rt", ["codex"]))!;
+  assert.equal(second.resumeSessionId, "sess-1");
+  assert.equal(second.workspace.path, first.workspace.path, "the same directory, so the session resumes");
+  assert.match(second.task.objective, /Now propose two directions/);
+  assert.doesNotMatch(second.task.objective, /settings screen/, "a resumed session already holds the earlier turns");
+  const detail = await f.service.detail(canvas.id);
+  assert.equal(detail.conversation.kind, "canvas");
+});
+
+test("each conversation kind's tool calls are checked under its own role", () => {
+  assert.equal(conversationToolRole("canvas"), "canvas");
+  assert.equal(conversationToolRole("breakout"), "breakout");
+  assert.equal(conversationToolRole("pm"), "pm");
+  assert.equal(conversationToolRole("mcp"), "pm", "MCP conversations are the planning surface");
+  assert.equal(conversationToolRole(undefined), "pm");
 });

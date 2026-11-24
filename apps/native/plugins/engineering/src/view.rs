@@ -22,7 +22,6 @@ use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::{Host, ViewContext, Workspace};
 use autopilot_shared::api::{ApiClient, Workstream};
-use autopilot_shared::ci::CiSummary;
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::layout::contribution_ref;
 use autopilot_shared::present;
@@ -130,10 +129,6 @@ pub struct EngineeringScreen {
     /// The CI tab: the selected work's branch runs and their logs.
     ci: Entity<CiPanel>,
     _ci: Subscription,
-    /// Each listed workstream's CI in one word, for its row and the header.
-    ci_summaries: BTreeMap<String, CiSummary>,
-    /// A summary read is in flight; another waits for it.
-    ci_reading: bool,
     /// The run, build and test steps beside Activity, shown while the work
     /// waits in review or the merge queue (`verify::shows_steps`).
     inspector: Entity<VerifyInspector>,
@@ -159,9 +154,6 @@ impl EngineeringScreen {
         let ci_events = cx.subscribe(&ci, move |this, _, event: &CiEvent, cx| {
             match event {
                 CiEvent::OpenConnections => this.open_connections(&host),
-                CiEvent::Read(summary) => {
-                    this.ci_summaries.insert(summary.workstream_id.clone(), summary.clone());
-                }
             }
             cx.notify();
         });
@@ -171,8 +163,6 @@ impl EngineeringScreen {
             verify,
             ci,
             _ci: ci_events,
-            ci_summaries: BTreeMap::new(),
-            ci_reading: false,
             inspector,
             client: context.client,
             links: context.links,
@@ -209,7 +199,6 @@ impl EngineeringScreen {
         if screen.app.loaded {
             screen.restore_selection(cx);
         }
-        screen.poll_ci_summaries(cx);
         screen
     }
 

@@ -203,6 +203,20 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     roles: ["pm"],
   },
   {
+    key: "planning.memory",
+    name: "Search or write project memory",
+    description:
+      "Search the project's durable memory (local keyword index, no model tokens), or, from the PM thread only, assess a session and write the durable claims it settled.",
+    permission: "memory:write",
+    parameters: [
+      param("operation", "string", "search, or assess (PM only).", true),
+      param("query", "string", "Words to search for."),
+      param("summary", "string", "For assess: what this session settled."),
+      param("learnings", "array", "For assess: one tight, durable claim per learning."),
+    ],
+    roles: ["pm", "breakout"],
+  },
+  {
     key: "memory.propose",
     name: "Propose project learning",
     description:
@@ -244,6 +258,42 @@ const BUILTIN_TOOLS: BuildinTool[] = [
       param("note", "string", "Caveats, such as what a capture does not show."),
     ],
     roles: ["engineering"],
+  },  {
+    key: "repo.switch",
+    name: "Switch repository",
+    description:
+      "Move the ticket to another repository of the same project when this run's checkout is the wrong one. The run stops, its workstream is closed without a pull request, and the ticket starts again in the chosen repository.",
+    permission: "workstream:repository",
+    parameters: [
+      param("repo", "string", "The project repository to move to, by name or id.", true),
+      param("reason", "string", "Why this checkout is the wrong one."),
+    ],
+    roles: ["engineering"],
+  },
+  {
+    key: "investigate",
+    name: "Investigate a computer or an app on it",
+    description:
+      "Look where the user's problem happens: list the computers and approved targets, propose a target (a computer, or an app on it with its logs, data folder, process and port) for the user to approve once, then read files and logs, run commands and watch a log while the user reproduces the issue. Runs through the worker on that computer, outside any checkout, under the user's permission rules: reads inside the target never ask, other commands ask unless a rule allows them, and deny rules always win.",
+    permission: "computer:investigate",
+    parameters: [
+      param("operation", "string", "targets, request, status, read, run, watch, output or stop.", true),
+      param("target", "string", "The target's name or id."),
+      param("computer", "string", "The computer's runtime id or name."),
+      param("command", "string", "For run or watch: the shell command."),
+      param("path", "string", "For read or watch: the file, folder or local URL."),
+      param("scope", "string", "For request: what you want to investigate and why."),
+    ],
+    roles: ["engineering"],
+  },
+  {
+    key: "workstream.status",
+    name: "Read this work's state",
+    description:
+      "Read the workstream's state as the platform recorded it: whether its commits are on the forge or only on one computer, the pull request and whether it can merge, CI, how the previous run ended and what waits on the user. The same state the app shows.",
+    permission: "workstream:read",
+    parameters: [],
+    roles: ["engineering"],
   },
 ];
 
@@ -254,7 +304,7 @@ const BUILTIN_TOOLS: BuildinTool[] = [
  * at all. A revoked grant keeps its row, so an upgrade never resurrects it; a
  * grant that was never seeded has no row, so an upgrade can add it.
  */
-const SEED_VERSION = 6;
+const SEED_VERSION = 10;
 const SEED_KEY = "toolCatalogSeedVersion";
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -775,6 +825,17 @@ export async function registerPluginTools(db: Db, tools: PluginToolEntry[]): Pro
     if (existing) {
       if (String(existing.handler ?? "") !== tool.key) {
         await db.rows(`update tool_definitions set handler = $2 where id = $1`, [existing.id, tool.key]);
+      }
+      // A role the plugin asks for that has never had a grant row (a role new
+      // since the tool was added) is granted; a revoked grant keeps its row,
+      // so it stays revoked.
+      for (const role of tool.roles) {
+        await db.rows(
+          `insert into tool_grants (id, tool_id, version, scope_kind, scope_id, granted_by)
+           select $1,$2,1,'role',$3,$4
+            where not exists (select 1 from tool_grants where tool_id = $2 and scope_kind = 'role' and scope_id = $3)`,
+          [newId("toolg"), existing.id, role, `plugin:${tool.pluginId}`],
+        );
       }
       continue;
     }

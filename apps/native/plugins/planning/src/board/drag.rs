@@ -6,8 +6,8 @@ use crate::PlanningScreen;
 use autopilot_kit::screen;
 use autopilot_shared::api::command_outcome;
 use autopilot_shared::planning::board::{
-    apply_move, card_drop, move_error, move_outcome, reorder_payload, DropPosition, TaskMove,
-    MOVE_REFUSED,
+    apply_move, card_drop, move_error, move_outcome, move_starting, reorder_payload, DropPosition,
+    TaskMove, MOVE_REFUSED,
 };
 use autopilot_ui::theme::{color, text, theme};
 use gpui::{div, prelude::*, px, Context, FontWeight, Window};
@@ -63,7 +63,12 @@ impl PlanningScreen {
         let Some((next, ordered)) = apply_move(&current, &mv) else {
             return;
         };
-        let design = self.task(&mv.task_id).is_some_and(|t| t.kind == "design");
+        let Some((from, design)) = self
+            .task(&mv.task_id)
+            .map(|t| (t.status.clone(), t.kind == "design"))
+        else {
+            return;
+        };
         let id = self.board.next_move_id();
         self.board.moves.push(PendingMove {
             id,
@@ -72,7 +77,8 @@ impl PlanningScreen {
         });
         self.tasks.value = Some(next);
         self.board.error = None;
-        self.board.notice = None;
+        // A start can take a tracker claim or two; say so until it answers.
+        self.board.notice = move_starting(&from, &mv, design);
         let payload = reorder_payload(&mv, &ordered);
         cx.notify();
         screen::fetch(

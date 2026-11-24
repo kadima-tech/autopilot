@@ -8,10 +8,12 @@ use autopilot_kit::screen;
 use autopilot_kit::screen::section_head;
 use autopilot_chat::{ApiChatSource, ChatView};
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
-use autopilot_shared::branch::{BranchState, ButtonTone};
-use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, Workstream};
+use autopilot_shared::branch::{branch_state, BranchMarks, BranchState, ButtonTone};
+use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, UsageTotals, Workstream};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::memory::WorkerMemoryContext;
+use autopilot_shared::usage::{workstream_usage, workstream_usage_line, workstream_usage_measured};
+use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::verify;
 use autopilot_shared::task_snapshot::{
     ContextAbsent, RunContextSnapshot, SnapshotAttachment, Target, TaskSnapshot, WorkstreamTaskSnapshot,
@@ -21,7 +23,8 @@ use autopilot_ui::images::{self, thumbnail};
 use autopilot_ui::markdown;
 use autopilot_shared::present::{diff_file_entries, keep_diff_file, parse_patch, ParsedDiff};
 use autopilot_ui::prelude::*;
-use autopilot_ui::theme::{color, theme};
+use autopilot_ui::theme::{color, text, theme};
+use autopilot_shared::investigate::{WatchView, WATCHING};
 use autopilot_ui::{
     code_block, diff_row, mono, Banner, Button, ButtonVariant, EmptyNote, ImageViewer, Pill,
     SelectableList, Tag, Tabs,
@@ -54,6 +57,14 @@ pub(super) enum TaskState {
     Failed(String),
 }
 
+/// The workstream's recorded usage over all its runs.
+pub(super) enum UsageState {
+    Idle,
+    Loading,
+    Loaded(Option<UsageTotals>),
+    Failed(String),
+}
+
 pub(super) struct Detail {
     pub(super) workstream_id: String,
     pub(super) chat: Entity<ChatView<ApiChatSource>>,
@@ -66,6 +77,8 @@ pub(super) struct Detail {
     /// The file the reader chose. Kept across a refresh by path.
     pub(super) diff_file: Option<String>,
     pub(super) task: TaskState,
+    /// Recorded usage over every run of this workstream.
+    pub(super) usage: UsageState,
     /// The immutable memory snapshot this workstream's latest run started
     /// with. Loaded on demand; `None` means no snapshot (or not loaded yet).
     pub(super) memory: Option<WorkerMemoryContext>,
@@ -78,6 +91,8 @@ pub(super) struct Detail {
     pub(super) busy: Option<String>,
     pub(super) action_error: Option<String>,
     pub(super) action_note: Option<String>,
+    /// What the agent is watching on a computer now, for the watching bar.
+    pub(super) watches: Vec<WatchView>,
 }
 
 impl Detail {
@@ -95,6 +110,7 @@ impl Detail {
             diff_stale: false,
             diff_file: None,
             task: TaskState::Idle,
+            usage: UsageState::Idle,
             memory: None,
             memory_loading: false,
             memory_error: None,
@@ -103,6 +119,7 @@ impl Detail {
             busy: None,
             action_error: None,
             action_note: None,
+            watches: Vec::new(),
         }
     }
 
@@ -250,14 +267,9 @@ impl EngineeringScreen {
         self.branch_state(ws).action(actions::primary_action(&context))
     }
 
-    /// Where the branch stands: the detail's own change read when it has one, and the CI summary.
+    /// Where the branch stands, as the control plane presents it: the same state the sidebar row shows.
     pub(super) fn branch_state(&self, ws: &Workstream) -> BranchState {
-        let change = self
-            .detail
-            .as_ref()
-            .filter(|d| d.workstream_id == ws.id)
-            .and_then(|d| d.change.as_ref());
-        BranchState::of(ws, change, self.ci_summaries.get(&ws.id))
+        branch_state(ws)
     }
 
     pub(super) fn load_diff(&mut self, cx: &mut Context<Self>) {
@@ -391,8 +403,12 @@ impl EngineeringScreen {
                             .flex()
                             .items_center()
                             .gap(px(8.))
+                            // The title shrinks and wraps rather than running
+                            // underneath the actions beside it.
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .text_size(px(16.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(ws.title.clone()),
@@ -401,6 +417,7 @@ impl EngineeringScreen {
                     )
                     .child(self.render_head_actions(ws, cx)),
             )
+            .child(render_usage_line(self.detail.as_ref()))
             .children(self.render_action_status())
             .children(self.render_stopped_banner(ws, cx))
             .child(self.render_view_strip(cx))
@@ -451,7 +468,7 @@ impl EngineeringScreen {
         let state = self.branch_state(ws);
         let primary = action.map(|action| {
             let pending = busy.as_deref() == Some("primary");
-            let variant = match state.tone(action.kind) {
+            let variant = match state.button_tone(action.kind) {
                 ButtonTone::Plain => ButtonVariant::Plain,
                 ButtonTone::Primary => ButtonVariant::Primary,
                 ButtonTone::Success => ButtonVariant::Success,
@@ -707,11 +724,11 @@ impl EngineeringScreen {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(
+                    .child(autopilot_ui::Resizable::new(
+                        panels::ENGINEERING_FILES,
+                        Edge::Right,
                         div()
-                            .flex_none()
-                            .w(px(260.))
-                            .h_full()
+                            .size_full()
                             .flex()
                             .flex_col()
                             .border_r_1()
@@ -726,7 +743,7 @@ impl EngineeringScreen {
                                     .child(format!("{} FILES", files.len())),
                             )
                             .child(file_list),
-                    )
+                    ))
                     .child(div().flex_1().min_w_0().flex().flex_col().child(diff_pane)),
             )
             .into_any_element()
@@ -855,12 +872,36 @@ impl EngineeringScreen {
                 body = body.child(self.render_context_withheld(context));
                 body
             }
+            Err(ContextAbsent::DesignMissing) => body
+                .child(section_head(
+                    "Pinned design",
+                    Some("The design this run needed was not supplied"),
+                ))
+                .child(Banner::error(
+                    snapshot.design_missing.clone().unwrap_or_default(),
+                ))
+                .child(Banner::neutral(ContextAbsent::DesignMissing.message()))
+                .child(self.render_ticket(snapshot, true, ticket, &project_id, cx)),
             Err(absent) => {
                 let banner = match absent {
                     ContextAbsent::Missing => Banner::warning(absent.message()),
-                    ContextAbsent::NoRun | ContextAbsent::Pending => Banner::neutral(absent.message()),
+                    _ => Banner::neutral(absent.message()),
                 };
-                body.child(banner).child(self.render_ticket(snapshot, true, ticket, &project_id, cx))
+                // Billing is decided when the run is created, before its
+                // context is captured: every run states how it pays.
+                let billing = (absent != ContextAbsent::NoRun)
+                    .then_some(ws.latest_run.as_ref())
+                    .flatten()
+                    .map(|run| {
+                        billing_fact(
+                            run.billing
+                                .as_ref()
+                                .map(|b| (b.label.as_str(), b.mode.as_str(), b.source.as_str())),
+                        )
+                    });
+                body.child(banner)
+                    .children(billing)
+                    .child(self.render_ticket(snapshot, true, ticket, &project_id, cx))
             }
         };
 
@@ -1205,19 +1246,22 @@ impl EngineeringScreen {
                 .map(|link| link.id.clone())
                 .or_else(|| ticket.is_design().then(|| ticket.task_id.clone()))
         });
+        // The title is often a sentence: it wraps on its own line so the
+        // version stays readable at the 900px minimum width.
         out = out
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(design.title.clone()),
+            )
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(design.title.clone()),
-                    )
                     .child(Tag::new(format!("v{}", design.version)))
                     .child(Tag::new(design.format.clone()))
                     .child(Tag::new(design.mode.clone())),
@@ -1550,19 +1594,12 @@ impl EngineeringScreen {
             hint("Presence, scope and revocation only. No credential value is ever stored or shown.")
                 .into_any_element(),
         ];
-        if let Some(billing) = &credentials.billing {
-            out.push(fact(
-                "Billing",
-                div()
-                    .child(format!("{} · {} ({})", billing.label, billing.mode, billing.source))
-                    .into_any_element(),
-            ));
-        } else {
-            out.push(fact(
-                "Billing",
-                div().child("No billing mode was recorded.").into_any_element(),
-            ));
-        }
+        out.push(billing_fact(
+            credentials
+                .billing
+                .as_ref()
+                .map(|b| (b.label.as_str(), b.mode.as_str(), b.source.as_str())),
+        ));
         out.push(match &credentials.harness {
             Some(harness) if harness.present => fact(
                 "Harness credential",
@@ -1891,6 +1928,35 @@ impl EngineeringScreen {
         ))
     }
 
+    /// Read every recorded run's usage for this workstream. The popover no
+    /// longer carries the project breakdown, so this is where that data lives.
+    pub(super) fn load_usage(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selected.clone() else {
+            return;
+        };
+        let Some(detail) = self.detail.as_mut().filter(|d| d.workstream_id == id) else {
+            return;
+        };
+        if matches!(detail.usage, UsageState::Loading) {
+            return;
+        }
+        detail.usage = UsageState::Loading;
+        cx.notify();
+        self.fetch(
+            cx,
+            |client| client.usage(None, None, "all"),
+            move |this, result, _| {
+                let Some(detail) = this.detail.as_mut().filter(|d| d.workstream_id == id) else {
+                    return;
+                };
+                detail.usage = match result {
+                    Ok(report) => UsageState::Loaded(workstream_usage(&report, &id)),
+                    Err(error) => UsageState::Failed(error.to_string()),
+                };
+            },
+        );
+    }
+
     pub(super) fn load_memory_context(&mut self, cx: &mut Context<Self>) {
         let Some(workstream_id) = self.selected.clone() else {
             return;
@@ -1918,6 +1984,71 @@ impl EngineeringScreen {
                 }
             },
         );
+    }
+
+    /// The watches running on this workstream, for the watching bar.
+    pub(super) fn load_watches(&mut self, cx: &mut Context<Self>) {
+        let Some(workstream_id) = self.selected.clone() else {
+            return;
+        };
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.active_watches(&workstream_id),
+            move |this, result, _| {
+                if let (Some(detail), Ok(watches)) = (this.detail.as_mut(), result) {
+                    detail.watches = watches;
+                }
+            },
+        );
+    }
+
+    fn stop_watch(&mut self, id: String, cx: &mut Context<Self>) {
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.stop_watch(&id),
+            move |this, result, cx| {
+                if let (Err(error), Some(detail)) = (result, this.detail.as_mut()) {
+                    detail.action_error = Some(format!("Could not stop watching: {}", error.message()));
+                }
+                this.load_watches(cx);
+            },
+        );
+    }
+
+    /// "The agent is watching · <stream> · <computer>" with Stop, under the
+    /// run's head while a watch runs (design annotation a2).
+    fn render_watching(&self, detail: &Detail, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let watch = detail.watches.first()?.clone();
+        let base = theme().base;
+        let id = watch.id.clone();
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(9.))
+                .px(px(20.))
+                .py(px(8.))
+                .bg(color(base.panel))
+                .border_b_1()
+                .border_color(color(base.line))
+                .text_size(text::control())
+                .child(div().text_color(color(base.green)).child("●"))
+                .child(
+                    div()
+                        .flex()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(WATCHING))
+                        .child(div().text_color(color(base.dim)).child(watch.bar_detail())),
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new(SharedString::from(format!("watch-stop-{id}")), "Stop")
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.stop_watch(id.clone(), cx))),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The immutable starting-context note for this workstream's latest run.
@@ -2060,13 +2191,56 @@ impl EngineeringScreen {
             .flex()
             .flex_col()
             .child(self.render_detail_head(&ws, cx))
+            .children(self.render_watching(detail, cx))
             .child(body)
             .into_any_element()
     }
 
 }
 
+/// The workstream's own usage over all its runs, or the honest reason there
+/// are none. It lives here now that the status bar popover lists only harness
+/// accounts.
+fn render_usage_line(detail: Option<&Detail>) -> AnyElement {
+    let base = theme().base;
+    let (line, tone) = match detail.map(|detail| &detail.usage) {
+        Some(UsageState::Loaded(totals)) => (
+            workstream_usage_line(totals.as_ref()),
+            if workstream_usage_measured(totals.as_ref()) {
+                base.dim
+            } else {
+                base.amber
+            },
+        ),
+        Some(UsageState::Failed(error)) => (
+            format!("Usage unavailable — {error}"),
+            base.amber,
+        ),
+        Some(UsageState::Idle | UsageState::Loading) | None => {
+            ("Loading recorded usage…".to_owned(), base.faint)
+        }
+    };
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.))
+        .text_size(px(12.))
+        .child(div().text_color(color(base.faint)).child("Usage"))
+        .child(div().min_w_0().text_color(color(tone)).child(line))
+        .into_any_element()
+}
+
 /// One label/value fact row in the shipped detail layout.
+/// How a run pays: its label, mode and where the decision came from.
+fn billing_fact(billing: Option<(&str, &str, &str)>) -> AnyElement {
+    let value = match billing {
+        Some((label, mode, source)) => format!("{label} · {mode} ({source})"),
+        None => "No billing mode was recorded.".to_owned(),
+    };
+    fact("Billing", div().child(value).into_any_element())
+}
+
 fn fact(label: impl Into<SharedString>, value: impl IntoElement) -> AnyElement {
     let base = theme().base;
     div()

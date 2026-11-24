@@ -6,7 +6,9 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
+use crate::commands::DiscoveryPackageInput;
 use crate::domain::{InitialTaskStatus, ProjectNoteStatus, ProjectTaskStatus, Risk};
+use crate::events::DiscoveryDecisionKind;
 use crate::schema::{Issue, PathSegment};
 use crate::views::ProjectNoteTicketLink;
 use crate::{contract, view};
@@ -33,6 +35,8 @@ pub struct PlanningSettings {
     pub model: Option<String>,
     #[contract(max = 6000)]
     pub instructions: Option<String>,
+    /// No longer enforced: a project may use every agent slot its computers
+    /// offer ("Agents at once"). Kept so saved settings still parse.
     #[contract(min = 1, max = 8, default = 2)]
     pub max_workers: i64,
     #[contract(default = true)]
@@ -241,6 +245,61 @@ pub struct CreateRepositoryAction {
     pub description: Option<String>,
 }
 
+/// The workstream a PM workstream control names: archive, unarchive, stop,
+/// retry or fix conflicts, each the same command as the workstream header's
+/// control. `workstream_title` is filled by the control plane when it is
+/// proposed, so the approval card names it.
+#[contract]
+pub struct WorkstreamTargetAction {
+    #[contract(id)]
+    pub workstream_id: String,
+    #[contract(max = 300)]
+    pub workstream_title: Option<String>,
+}
+
+/// Continue in a new workstream seeded with this one's transcript; the source
+/// is archived. Omitted harness, model or account keeps the last run's.
+#[contract]
+pub struct ForkWorkstreamAction {
+    #[contract(id)]
+    pub workstream_id: String,
+    #[contract(max = 300)]
+    pub workstream_title: Option<String>,
+    #[contract(trim, min = 1, max = 80)]
+    pub adapter: Option<String>,
+    #[contract(trim, min = 1, max = 160)]
+    pub model: Option<String>,
+    #[contract(trim, min = 1, max = 120)]
+    pub profile_id: Option<String>,
+}
+
+/// Reply in one of the project's workstreams, delivered like a typed message.
+/// It never resolves a tool approval.
+#[contract]
+pub struct MessageWorkstreamAction {
+    #[contract(id)]
+    pub workstream_id: String,
+    #[contract(max = 300)]
+    pub workstream_title: Option<String>,
+    #[contract(trim, min = 1, max = 30000)]
+    pub text: String,
+}
+
+/// Resolve an open discovery: split the ticket (as suggested or adjusted) or
+/// accept the risk and continue. `task_title` is filled by the control plane
+/// when it is proposed, so the approval card names the ticket.
+#[contract]
+pub struct DecideDiscoveryAction {
+    #[contract(id)]
+    pub task_id: String,
+    pub decision: DiscoveryDecisionKind,
+    /// For a split: the packages to create. Empty means the suggested ones.
+    #[contract(max = 8, default)]
+    pub packages: Vec<DiscoveryPackageInput>,
+    #[contract(max = 300)]
+    pub task_title: Option<String>,
+}
+
 /// An action the PM proposes; nothing is applied until it is approved.
 #[contract(tag = "kind", refine = validate_design_decision)]
 pub enum PlanningActionInput {
@@ -254,6 +313,22 @@ pub enum PlanningActionInput {
     AddRepository(AddRepositoryAction),
     #[contract(rename = "create_repository")]
     CreateRepository(CreateRepositoryAction),
+    #[contract(rename = "archive_workstream")]
+    ArchiveWorkstream(WorkstreamTargetAction),
+    #[contract(rename = "unarchive_workstream")]
+    UnarchiveWorkstream(WorkstreamTargetAction),
+    #[contract(rename = "stop_workstream")]
+    StopWorkstream(WorkstreamTargetAction),
+    #[contract(rename = "retry_workstream")]
+    RetryWorkstream(WorkstreamTargetAction),
+    #[contract(rename = "fork_workstream")]
+    ForkWorkstream(ForkWorkstreamAction),
+    #[contract(rename = "fix_workstream_conflicts")]
+    FixWorkstreamConflicts(WorkstreamTargetAction),
+    #[contract(rename = "message_workstream")]
+    MessageWorkstream(MessageWorkstreamAction),
+    #[contract(rename = "decide_discovery")]
+    DecideDiscovery(DecideDiscoveryAction),
     #[contract(rename = "refine_note")]
     RefineNote(RefineNoteAction),
 }
@@ -313,6 +388,8 @@ pub enum PlanningConversationKind {
     Pm,
     Mcp,
     Breakout,
+    /// The design canvas's own agent: a project conversation outside the PM's threads.
+    Canvas,
 }
 
 #[view]
@@ -325,9 +402,12 @@ pub struct PlanningConversation {
     pub kind: Option<PlanningConversationKind>,
 }
 
+/// `Closed`: every refinement session the breakout works is complete; a
+/// reply reopens them.
 #[contract]
 pub enum PlanningBreakoutStatus {
     Open,
+    Closed,
     Returned,
 }
 

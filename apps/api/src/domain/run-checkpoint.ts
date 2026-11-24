@@ -17,7 +17,10 @@ export interface RunCheckpoint {
   branch: string | null;
   worktreePath: string | null;
   baseSha: string | null;
+  /** The newest commit known to be on the forge or mirror: the lease's starting head, or what the run pushed. */
   headSha: string | null;
+  /** A commit the run made that may exist only on the computer that ran it. */
+  localHeadSha: string | null;
   stepsDone: number;
   stepsTotal: number;
   safeEventSeq: number | null;
@@ -40,6 +43,7 @@ function toCheckpoint(row: Row | null | undefined): RunCheckpoint | null {
     worktreePath: row.worktree_path == null ? null : String(row.worktree_path),
     baseSha: row.base_sha == null ? null : String(row.base_sha),
     headSha: row.head_sha == null ? null : String(row.head_sha),
+    localHeadSha: row.local_head_sha == null ? null : String(row.local_head_sha),
     stepsDone: Number(row.steps_done ?? 0),
     stepsTotal: Number(row.steps_total ?? 0),
     safeEventSeq: row.safe_event_seq == null ? null : Number(row.safe_event_seq),
@@ -57,9 +61,19 @@ export async function readRunCheckpoint(db: Db, runId: string): Promise<RunCheck
   return toCheckpoint(await db.one<Row>(`select * from run_checkpoints where run_id = $1`, [runId]));
 }
 
-/** A short human-readable description of the furthest durable point of a run. */
-export function safePointOf(checkpoint: RunCheckpoint | null): string {
+/**
+ * A short human-readable description of the furthest durable point of a run.
+ * A commit the run made counts only where it was made: elsewhere the point is
+ * the newest commit known to have left that computer.
+ */
+export function safePointOf(checkpoint: RunCheckpoint | null, onSameComputer = false): string {
   if (!checkpoint) return "the run's start";
+  const local = checkpoint.localHeadSha && checkpoint.localHeadSha !== checkpoint.headSha ? checkpoint.localHeadSha : null;
+  if (local && onSameComputer) return `commit ${local.slice(0, 12)}`;
+  if (local) {
+    const from = checkpoint.headSha ? `commit ${checkpoint.headSha.slice(0, 12)}` : "the run's start";
+    return `${from}; its commits up to ${local.slice(0, 12)} may exist only on the computer that ran it`;
+  }
   if (checkpoint.headSha) return `commit ${checkpoint.headSha.slice(0, 12)}`;
   if (checkpoint.stepsDone > 0) {
     return checkpoint.stepsTotal > 0
@@ -147,15 +161,16 @@ export async function observeCheckpointEvent(
   const total = Number(payload.total);
   const hasStep = event.type === "run.progress" && Number.isFinite(step) && step > 0;
   const commit = event.type === "git.commit" && typeof payload.sha === "string" ? payload.sha : null;
+  const pushed = event.type === "git.pushed" && typeof payload.sha === "string" ? payload.sha : null;
   const session = event.type === "session.started" && typeof payload.sessionId === "string" ? payload.sessionId : null;
   await db.rows(
     `update run_checkpoints set
        steps_done = greatest(steps_done, $2),
        steps_total = greatest(steps_total, $3),
-       head_sha = coalesce($4, head_sha),
-       safe_point = coalesce($5, safe_point),
-       resume_session_id = coalesce($6, resume_session_id),
-       safe_event_seq = greatest(coalesce(safe_event_seq, 0), $7),
+       local_head_sha = coalesce($4, local_head_sha),
+       head_sha = coalesce($7, head_sha),
+       resume_session_id = coalesce($5, resume_session_id),
+       safe_event_seq = greatest(coalesce(safe_event_seq, 0), $6),
        updated_at = now()
      where run_id = $1`,
     [
@@ -163,9 +178,9 @@ export async function observeCheckpointEvent(
       hasStep ? Math.trunc(step) : 0,
       Number.isFinite(total) && total > 0 ? Math.trunc(total) : 0,
       commit,
-      commit ? `commit ${commit.slice(0, 12)}` : null,
       session,
       Number.isFinite(seq) ? Math.trunc(seq!) : 0,
+      pushed,
     ],
   );
 }

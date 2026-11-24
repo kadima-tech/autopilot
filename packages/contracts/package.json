@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./discovery": "./src/discovery.ts",
+    "./repeat-report": "./src/repeat-report.ts",
     "./command-payload": "./src/command-payload.ts",
     "./prompt-parts": "./src/prompt-parts.ts",
     "./chat": "./src/chat.ts",

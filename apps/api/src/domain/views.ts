@@ -7,8 +7,11 @@ import {
   effectiveProjectConfiguration,
   emptyHarnessModelCatalog,
   harnessDefinition,
+  workstreamPresentation,
+  type CiObservation,
 } from "@autopilot/contracts";
 import { loadHarnessDefaults } from "./app-settings";
+import { ACTIVE_WORKSTREAM_SQL } from "./workstream-activity";
 import {
   annotateCredentialReadiness,
   annotateProfileCredentialStatus,
@@ -293,6 +296,12 @@ export function parseImportedSession(value: unknown): ConductorSessionSummary | 
 
 function mapWorkstreamView(row: Row, attentions: Row[]): WorkstreamView {
   const stats = parseJson(row.stats);
+  const changeRequest = parseStoredChange(row.pr_status);
+  const ci = parseCiObservation(row.ci_status);
+  const latestRun = mapLatestRun(row);
+  const prUrl: string | null = row.pr_url ?? null;
+  const prNumber = row.pr_number == null ? null : Number(row.pr_number);
+  const archived = Boolean(row.archived);
   return {
     id: row.id,
     projectId: row.project_id,
@@ -310,12 +319,14 @@ function mapWorkstreamView(row: Row, attentions: Row[]): WorkstreamView {
     importedSession: parseImportedSession(row.imported_session),
     createdAt: toIso(row.created_at) ?? new Date().toISOString(),
     updatedAt: toIso(row.updated_at) ?? new Date().toISOString(),
-    prUrl: row.pr_url ?? null,
-    prNumber: row.pr_number == null ? null : Number(row.pr_number),
+    version: Number(row.version ?? 0),
+    prUrl,
+    prNumber,
     prProvider: row.pr_provider ?? null,
-    changeRequest: parseStoredChange(row.pr_status),
-    archived: Boolean(row.archived),
-    latestRun: mapLatestRun(row),
+    changeRequest,
+    ci,
+    archived,
+    latestRun,
     runCount: Number(row.run_count ?? 0),
     attentions: attentions.map(mapAttention),
     stats: {
@@ -328,7 +339,26 @@ function mapWorkstreamView(row: Row, attentions: Row[]): WorkstreamView {
       stepsDone: Number(stats.stepsDone ?? 0),
       stepsTotal: Number(stats.stepsTotal ?? 0),
     },
+    presentation: workstreamPresentation({
+      status: String(row.status),
+      archived,
+      branch: String(row.branch ?? ""),
+      prNumber,
+      prUrl,
+      changeRequest,
+      ci,
+      attentionCount: attentions.length,
+      latestRunStatus: latestRun?.status ?? null,
+    }),
   };
+}
+
+/** The stored `ci_status`, or null when nothing was observed or it does not parse. */
+function parseCiObservation(value: unknown): CiObservation | null {
+  const record = parseJson(value);
+  if (typeof record.state !== "string") return null;
+  const text = (field: unknown) => (typeof field === "string" ? field : null);
+  return { state: record.state, status: text(record.status), conclusion: text(record.conclusion), verifiedAt: text(record.verifiedAt) };
 }
 
 /** One query for every attention row the given workstreams own. */
@@ -398,7 +428,6 @@ export async function listWorkstreamsForProjectTasks(
   return rows.map((row) => mapWorkstreamView(row, attentions.get(row.id) ?? []));
 }
 
-const ACTIVE_WORKSTREAM_STATUSES = `'queued','running','needs_action','ready_for_review','ready_to_merge'`;
 
 /**
  * The project read model.
@@ -424,7 +453,7 @@ export async function listProjectViews(db: Db, projectIds: string[] = []): Promi
             (select r.provider from repos r where r.project_id = p.id order by r.created_at asc limit 1) as provider,
             (select count(*)::int from workstreams w
               where w.project_id = p.id and w.archived = false
-                and w.status in ('queued','running','needs_action','ready_for_review','ready_to_merge')) as active_workstreams
+                and w.status in (${ACTIVE_WORKSTREAM_SQL})) as active_workstreams
        from projects p
       order by p.sort_order asc, p.created_at asc`,
     [],
@@ -440,7 +469,7 @@ export async function listProjectViews(db: Db, projectIds: string[] = []): Promi
                 where w.repo_id = r.id and w.archived = false) as workstream_count,
               (select count(*)::int from workstreams w
                 where w.repo_id = r.id and w.archived = false
-                  and w.status in (${ACTIVE_WORKSTREAM_STATUSES})) as repo_active_workstreams
+                  and w.status in (${ACTIVE_WORKSTREAM_SQL})) as repo_active_workstreams
          from repos r
         ${scoped ? `where r.project_id in (${placeholders})` : ""}
         order by r.project_id asc, r.sort_order asc, r.created_at asc`,

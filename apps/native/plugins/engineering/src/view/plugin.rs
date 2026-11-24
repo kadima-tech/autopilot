@@ -83,18 +83,6 @@ impl View for EngineeringView {
         })
     }
 
-    /// Every run states how it pays before it spends: the same label the run
-    /// row stores, so a subscription run is never silent.
-    fn tags(&self, cx: &App) -> Vec<String> {
-        self.0
-            .read(cx)
-            .selected_workstream()
-            .and_then(|ws| ws.latest_run.as_ref())
-            .map(|run| run.billing_label())
-            .into_iter()
-            .collect()
-    }
-
     fn shown(&self, cx: &App) -> Option<Shown> {
         Some(Shown::engineering(
             self.0.read(cx).selected_workstream().cloned(),

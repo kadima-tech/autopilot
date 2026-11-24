@@ -170,13 +170,16 @@ pub enum ControlEvent {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ViewState {
-    /// The selected project tab; `None` is All Work.
+    /// The selected project tab; `None` is All Projects.
     pub project_id: Option<String>,
     /// The projects whose tabs are open, in tab order. Empty means no project
     /// tabs, not "every project"; the tab bar is explicit membership.
     pub open_projects: Vec<String>,
     /// The view the window showed last; `None` is the layout's default.
     pub screen: Option<ViewId>,
+    /// The sub-view each project tab showed last, by project id.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub project_views: crate::navigation::RememberedViews,
     /// Each view's own state, by view id.
     pub views: std::collections::BTreeMap<String, serde_json::Value>,
     /// The workspace configuration last served, so the window opens on the
@@ -185,6 +188,9 @@ pub struct ViewState {
     pub workspace: Option<crate::layout::WorkspaceConfig>,
     /// Voice mode: whether it is on and how it is set up.
     pub voice: crate::voice::VoiceSettings,
+    /// The sidebar and panel widths the user chose, per project.
+    #[serde(skip_serializing_if = "crate::panel_sizes::PanelSizes::is_empty")]
+    pub panel_sizes: crate::panel_sizes::PanelSizes,
 }
 
 impl ViewState {
@@ -286,6 +292,7 @@ mod tests {
             project_id: Some("proj_1".into()),
             open_projects: vec!["proj_2".into(), "proj_1".into()],
             screen: Some(ViewId::new(ViewId::PLANNING)),
+            project_views: [("proj_1".to_owned(), "design".to_owned())].into_iter().collect(),
             views: [(
                 "planning".to_owned(),
                 serde_json::json!({ "tab": "board", "contextHidden": true }),
@@ -294,6 +301,15 @@ mod tests {
             .collect(),
             workspace: Some(crate::layout::WorkspaceConfig::default()),
             voice: crate::voice::VoiceSettings::default(),
+            panel_sizes: {
+                let mut sizes = crate::panel_sizes::PanelSizes::default();
+                sizes.set(
+                    Some("proj_1"),
+                    &crate::panel_sizes::panels::ENGINEERING_SIDEBAR,
+                    400.,
+                );
+                sizes
+            },
         };
         state.save(&path).expect("save");
         assert_eq!(ViewState::load(&path), state);

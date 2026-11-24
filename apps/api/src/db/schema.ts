@@ -132,6 +132,48 @@ create table if not exists access_grants (
   updated_at      timestamptz not null default now()
 );
 create index if not exists access_grants_project_idx on access_grants (project_id, environment_key);
+-- What an agent may investigate where the user's problem happens: a computer
+-- (a runtime) or an app on one (its logs, data folder, process and port).
+-- Approved once with a reach: the computer it was asked for, or every
+-- computer the project uses. Reads inside it are retained for later runs.
+create table if not exists investigation_targets (
+  id               text primary key,
+  project_id       text not null,
+  name             text not null,
+  name_key         text not null,
+  kind             text not null default 'app',
+  runtime_id       text not null,
+  scope            text not null default '',
+  details          jsonb not null default '{}'::jsonb,
+  reach            text not null default 'computer',
+  state            text not null default 'awaiting_approval',
+  approval_id      text,
+  requested_by_run text,
+  approved_by      text,
+  approved_at      timestamptz,
+  last_used_at     timestamptz,
+  last_used_for    text,
+  revoked_at       timestamptz,
+  created_at       timestamptz not null default now()
+);
+create index if not exists investigation_targets_project_idx on investigation_targets (project_id, name_key);
+-- Claude Code-style permission rules for investigation commands. A null
+-- project applies to every project, a null runtime to every computer the
+-- project uses. origin_runtime_id is the computer a rule was written for, so
+-- its reach can be narrowed again after widening.
+create table if not exists investigation_rules (
+  id                text primary key,
+  level             text not null,
+  behavior          text not null,
+  pattern           text not null,
+  project_id        text,
+  runtime_id        text,
+  origin_runtime_id text,
+  source            text,
+  created_by        text,
+  created_at        timestamptz not null default now()
+);
+create index if not exists investigation_rules_project_idx on investigation_rules (project_id);
 -- Where a repository is checked out on someone's computer. The path is that
 -- computer's; the control plane records it and never opens it.
 create table if not exists repo_local_sources (
@@ -313,6 +355,9 @@ create table if not exists project_tasks (
   -- what it could not, the risks, its recommendation, and the human decision on
   -- a split. One JSON record so the board, the ticket and the run read one state.
   discovery         jsonb,
+  -- A repeat report's investigation: why the earlier fixes didn't hold, as the
+  -- investigation run wrote it before any code (repeat-report.ts).
+  investigation     jsonb,
   -- A design ticket points at the feature/implementation ticket it serves.
   design_for_task_id text references project_tasks(id) on delete set null,
   design_intent     text,
@@ -1001,6 +1046,8 @@ create table if not exists planning_conversations (
 create index if not exists planning_conversations_project on planning_conversations(project_id, updated_at);
 create unique index if not exists planning_conversations_external_idx
   on planning_conversations(project_id) where kind = 'mcp';
+create unique index if not exists planning_conversations_canvas_idx
+  on planning_conversations(project_id) where kind = 'canvas';
 create table if not exists planning_actions (
  id text primary key, conversation_id text not null references planning_conversations(id) on delete cascade,
  -- A chat_turns id. No foreign key, so a downgraded build that writes
@@ -1430,8 +1477,8 @@ create table if not exists chat_turns (
   started_at       timestamptz,
   finished_at      timestamptz,
   unique (surface, chat_id, request_key),
-  check (surface in ('planning','breakout','design','supervisor')),
-  check ((surface = 'supervisor' and conversation_id is null and review_id is null) or (surface = 'design' and review_id = chat_id) or (surface in ('planning','breakout') and conversation_id = chat_id))
+  check (surface in ('planning','breakout','canvas','design','supervisor')),
+  check ((surface = 'supervisor' and conversation_id is null and review_id is null) or (surface = 'design' and review_id = chat_id) or (surface in ('planning','breakout','canvas') and conversation_id = chat_id))
 );
 create unique index if not exists chat_turns_one_active_idx on chat_turns (surface, chat_id) where status in ('queued','running');
 create index if not exists chat_turns_queue_idx on chat_turns (status, created_at);
@@ -1448,6 +1495,20 @@ create table if not exists chat_requests (
   result       jsonb,
   created_at   timestamptz not null default now(),
   primary key (surface, chat_id, request_key)
+);
+
+-- The harness/account/model a user explicitly chose for one chat
+-- (chat.harness.select). Kept until they choose again, and applied to every
+-- turn sent without one, so every client shows and runs the same choice.
+-- No row: the surface's default routing.
+create table if not exists chat_harness_choices (
+  surface      text not null,
+  chat_id      text not null,
+  adapter      text not null,
+  profile_id   text,
+  model        text,
+  updated_at   timestamptz not null default now(),
+  primary key (surface, chat_id)
 );
 
 -- Messages a chat accepted while a turn was running, waiting to be delivered
@@ -1493,6 +1554,9 @@ export const MIGRATIONS: string[] = [
   // What the run was given and could reach when it was leased (`RunContextSnapshot`).
   // Null for a run that predates capture; never backfilled from live state.
   `alter table runs add column if not exists context_snapshot jsonb`,
+  // A named failure state the clients can act on (`design_missing`), beside
+  // the human message in `error`. Null for every other failure.
+  `alter table runs add column if not exists error_code text`,
   // Distinguish a conflict-resolution turn from ordinary work. Old rows are
   // ordinary work, which is the safe default.
   `alter table runs add column if not exists mode text not null default 'work'`,
@@ -1588,6 +1652,14 @@ export const MIGRATIONS: string[] = [
   // did not reach the remote, and their head. Its runs go only to that runtime.
   `alter table workstreams add column if not exists unpushed_runtime_id text`,
   `alter table workstreams add column if not exists unpushed_sha text`,
+  // Set when the forge refused those commits in a way pushing again would repeat.
+  `alter table workstreams add column if not exists unpushed_refused text`,
+  // The seq of the last event the projection folded in.
+  `alter table workstreams add column if not exists version bigint not null default 0`,
+  // A commit a run made that may not have left its computer; head_sha is what is known to have.
+  `alter table run_checkpoints add column if not exists local_head_sha text`,
+  // The branch's CI as last observed (`ci.observed`).
+  `alter table workstreams add column if not exists ci_status jsonb`,
   // A workstream can execute one planning task. The FK is nullable because
   // imported/standalone workstreams were never planned on the board.
   `alter table workstreams add column if not exists project_task_id text references project_tasks(id) on delete set null`,
@@ -1738,6 +1810,7 @@ export const MIGRATIONS: string[] = [
   `alter table project_tasks add column if not exists design_skipped_by text`,
   `alter table project_tasks add column if not exists design_skip_reason text`,
   `alter table project_tasks add column if not exists discovery jsonb`,
+  `alter table project_tasks add column if not exists investigation jsonb`,
   `alter table project_tasks add column if not exists design_for_task_id text references project_tasks(id) on delete set null`,
   `alter table project_tasks add column if not exists design_intent text`,
   `alter table project_tasks add column if not exists design_mode text`,
@@ -1933,6 +2006,8 @@ export const MIGRATIONS: string[] = [
   `alter table planning_conversations add column if not exists kind text not null default 'pm'`,
   `create unique index if not exists planning_conversations_external_idx
      on planning_conversations(project_id) where kind = 'mcp'`,
+  `create unique index if not exists planning_conversations_canvas_idx
+     on planning_conversations(project_id) where kind = 'canvas'`,
   `alter table planning_actions add column if not exists actor_kind text`,
   `alter table planning_actions add column if not exists actor_id text`,
   `alter table planning_actions add column if not exists actor_name text`,
@@ -2224,11 +2299,12 @@ export const MIGRATIONS: string[] = [
   // authenticated operator's portfolio, rather than an invented project.
   `alter table chat_turns drop constraint if exists chat_turns_surface_check`,
   `alter table chat_turns drop constraint if exists chat_turns_check`,
-  `alter table chat_turns add constraint chat_turns_surface_check check (surface in ('planning','breakout','design','supervisor'))`,
+  // The design canvas's agent is a planning-store conversation of its own surface.
+  `alter table chat_turns add constraint chat_turns_surface_check check (surface in ('planning','breakout','canvas','design','supervisor'))`,
   `alter table chat_turns add constraint chat_turns_check check (
      (surface='supervisor' and conversation_id is null and review_id is null) or
      (surface='design' and review_id=chat_id) or
-     (surface in ('planning','breakout') and conversation_id=chat_id))`,
+     (surface in ('planning','breakout','canvas') and conversation_id=chat_id))`,
   // Every turn of every chat, for readers that do not care which surface
   // stored it. Workstream turns are runs; their lease is fenced in memory.
   `alter table chat_turns add column if not exists waiting text`,
@@ -2274,6 +2350,10 @@ export const MIGRATIONS: string[] = [
   // chain has used. The chain is capped, so a limit that never clears stops.
   `alter table runs add column if not exists paused_until timestamptz`,
   `alter table runs add column if not exists continues integer not null default 0`,
+  // The agent found its checkout is the wrong repository of the project and
+  // asked to move (`autopilot repo switch`): the repository it chose and why.
+  // Applied when the run ends, so the wrong checkout is never pushed.
+  `alter table runs add column if not exists repo_switch jsonb`,
   // A mint capability is bound to the lease that carried it; the token is a
   // random secret, never the refresh token or an access token.
   `alter table leases add column if not exists broker_token text`,
@@ -2327,6 +2407,10 @@ export const MIGRATIONS: string[] = [
      provides    jsonb not null,
      updated_at  timestamptz not null default now()
    )`,
+  // A design run asks for tool approvals like an engineering run; its
+  // approval belongs to the design review instead of a workstream.
+  `alter table approvals alter column workstream_id drop not null`,
+  `alter table approvals add column if not exists review_id text references design_reviews(id) on delete cascade`,
 ];
 
 /**

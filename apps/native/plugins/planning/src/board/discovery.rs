@@ -64,7 +64,7 @@ impl DiscoveryForm {
     }
 }
 
-fn panel(tone: u32) -> gpui::Div {
+pub(super) fn panel(tone: u32) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -76,21 +76,21 @@ fn panel(tone: u32) -> gpui::Div {
         .border_color(color(tone))
 }
 
-fn heading(label: &str, tone: u32) -> gpui::Div {
+pub(super) fn heading(label: &str, tone: u32) -> gpui::Div {
     div()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color(tone))
         .child(label.to_owned())
 }
 
-fn subheading(label: &str) -> gpui::Div {
+pub(super) fn subheading(label: &str) -> gpui::Div {
     div()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color(theme().base.text))
         .child(label.to_owned())
 }
 
-fn dim(text_: String) -> gpui::Div {
+pub(super) fn dim(text_: String) -> gpui::Div {
     div().text_color(color(theme().base.dim)).child(text_)
 }
 

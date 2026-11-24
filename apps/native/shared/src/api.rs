@@ -107,6 +107,21 @@ impl Project {
             .iter()
             .find(|integration| integration.provider == provider)
     }
+
+    /// The configuration whose harness settings are in effect: resolved
+    /// against the global defaults when the API sent them. Every reader of a
+    /// project's harness policy uses this, never the stored overrides alone,
+    /// or a harness disabled in the defaults would still be offered.
+    pub fn harness_configuration(&self) -> &Map<String, Value> {
+        self.effective_configuration
+            .as_ref()
+            .unwrap_or(&self.configuration)
+    }
+
+    /// The harness policy in effect for this project.
+    pub fn harness_policy(&self) -> crate::harness::HarnessPolicy {
+        crate::harness::HarnessPolicy::read(self.harness_configuration())
+    }
 }
 
 /// `ProjectView.routing`: the switch and the credential state, never the key.
@@ -374,6 +389,9 @@ pub struct ChangeRequest {
     pub mergeable: Option<bool>,
     #[serde(deserialize_with = "de::string")]
     pub mergeable_state: String,
+    /// The commit the change request points at, as last synced from the forge.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub head_sha: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -472,6 +490,15 @@ pub struct Workstream {
     pub attentions: Vec<Attention>,
     #[serde(deserialize_with = "de::opt")]
     pub change_request: Option<ChangeRequest>,
+    /// The seq of the last event folded into this view; 0 from an older control plane.
+    #[serde(deserialize_with = "de::number")]
+    pub version: i64,
+    /// The branch's CI as the control plane last observed it.
+    #[serde(deserialize_with = "de::opt")]
+    pub ci: Option<autopilot_contracts::workstream_presentation::CiObservation>,
+    /// How to show it, as the control plane decided; see [`crate::branch::presentation`].
+    #[serde(deserialize_with = "de::opt")]
+    pub presentation: Option<autopilot_contracts::workstream_presentation::WorkstreamPresentation>,
     #[serde(deserialize_with = "de::opt_string")]
     pub pr_provider: Option<String>,
     /// `None` when the server did not send the field (older control planes),
@@ -647,6 +674,15 @@ pub struct UsageReport {
     pub updated_at: Option<String>,
 }
 
+/// The header naming the computer a request comes from (its machine id).
+pub const MACHINE_HEADER: &str = "x-autopilot-machine";
+
+/// This computer's machine id, read once.
+fn this_machine() -> Option<&'static str> {
+    static MACHINE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    MACHINE.get_or_init(crate::machine::machine_id).as_deref()
+}
+
 /// A worker machine (`RuntimeView`).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -661,6 +697,10 @@ pub struct Runtime {
     pub os: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub arch: Option<String>,
+    /// The machine id the worker reports (`autopilot_platform::machine`), so
+    /// the app can tell which runtime is on its own computer.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub machine_id: Option<String>,
     /// `online` or `offline`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
@@ -1328,9 +1368,13 @@ impl ApiClient {
     }
 
     /// A request with the auth header on `agent`, for callers (the stream)
-    /// that need their own timeouts.
+    /// that need their own timeouts. It names this computer, so the control
+    /// plane knows which computer the user is working from.
     pub fn request_on(&self, agent: &ureq::Agent, method: &str, path: &str) -> ureq::Request {
-        let request = agent.request(method, &self.url(path));
+        let mut request = agent.request(method, &self.url(path));
+        if let Some(machine) = this_machine() {
+            request = request.set(MACHINE_HEADER, machine);
+        }
         match self.authorization() {
             Some(value) => request.set("Authorization", &value),
             None => request,
@@ -1532,6 +1576,27 @@ impl ApiClient {
         }
     }
 
+    /// Stream `GET path` into `sink` (an app build), with `timeout` for the
+    /// whole transfer instead of the client's short one. Returns the bytes
+    /// written; a refusal is classified as every other request's is.
+    pub fn download(
+        &self,
+        path: &str,
+        timeout: Duration,
+        sink: &mut impl std::io::Write,
+    ) -> ApiResult<u64> {
+        if self.cache_only {
+            return Err(ApiError::NotCached);
+        }
+        let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+        let response = self
+            .request_on(&agent, "GET", path)
+            .call()
+            .map_err(|error| self.classify(error))?;
+        std::io::copy(&mut response.into_reader(), sink)
+            .map_err(|error| ApiError::Unreachable(format!("the download broke off: {error}")))
+    }
+
     pub fn health(&self) -> ApiResult<()> {
         self.get_json::<Value>("/api/health").map(|_| ())
     }
@@ -1540,9 +1605,9 @@ impl ApiClient {
         self.get_json("/api/snapshot")
     }
 
-    /// The snapshot as last read, for painting before the network answers.
-    pub fn cached_snapshot(&self) -> Option<Snapshot> {
-        self.cached("/api/snapshot").map(|(snapshot, _)| snapshot)
+    /// The snapshot as last read and how old it is, for painting before the network answers.
+    pub fn cached_snapshot(&self) -> Option<(Snapshot, Duration)> {
+        self.cached("/api/snapshot")
     }
 
     /// The installed plugins and the layout every client opens with.
@@ -1625,12 +1690,6 @@ impl ApiClient {
             encode(workstream_id),
             encode(run_id)
         ))
-    }
-
-    /// Each listed workstream's branch CI in one word.
-    pub fn ci_summaries(&self, workstream_ids: &[String]) -> ApiResult<crate::ci::CiSummaries> {
-        let ids: Vec<String> = workstream_ids.iter().map(|id| encode(id)).collect();
-        self.read_fresh(&format!("/api/ci/summary?workstreams={}", ids.join(",")))
     }
 
     /// The default branch's CI of each repository a project owns.
@@ -2000,6 +2059,11 @@ impl ApiClient {
         )
     }
 
+    /// `GET /api/workstreams/:id/verify-status`: what a running `workstream.verify` is doing.
+    pub fn verify_status(&self, workstream_id: &str) -> ApiResult<crate::verify::VerifyProgress> {
+        self.get_fresh(&crate::verify::status_path(&encode(workstream_id)))
+    }
+
     /// `GET /api/workstreams/:id/verify-steps`: the run, build and test steps
     /// of a finished task, read fresh each time.
     pub fn verify_steps(&self, workstream_id: &str) -> ApiResult<crate::verify::StepsReply> {
@@ -2338,7 +2402,7 @@ pub fn idempotency_key() -> String {
 }
 
 /// Percent-encode a path segment. Ids are opaque strings from the API.
-pub(crate) fn encode(segment: &str) -> String {
+pub fn encode(segment: &str) -> String {
     let mut out = String::with_capacity(segment.len());
     for byte in segment.bytes() {
         match byte {

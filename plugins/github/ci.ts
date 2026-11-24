@@ -2,7 +2,9 @@ import {
   BRANCH_RUNS,
   CiError,
   ciFailureForStatus,
+  COMMIT_RUNS_PAGE,
   logStateForStatus,
+  readAllPages,
   rollupStatus,
   RUN_LOG_JOBS,
   runSeconds,
@@ -151,12 +153,22 @@ export function githubCi(token: () => Promise<string | null>): CiSource {
       const checks = (body.check_runs ?? []).map((run) => githubCheck(run));
       return { branch: defaultBranch, sha: head.sha, status: rollupStatus(checks), checks };
     },
-    // A pull request's runs are on its head branch, so one read covers the branch and its change request.
+    // A pull request's runs are on its head branch, so one read covers the branch's history and its change request's.
     async runs(target, branch) {
       const body = await json<{ workflow_runs?: WorkflowRun[] }>(
         `/repos/${target}/actions/runs?branch=${encodeURIComponent(branch)}&per_page=${BRANCH_RUNS}`,
       );
       return (body.workflow_runs ?? []).map((run) => githubRun(run));
+    },
+    // Filtered by commit, not branch: a run is found whichever branch or event filed it.
+    async commitRuns(target, sha) {
+      const runs = await readAllPages(async (page) => {
+        const body = await json<{ total_count?: number; workflow_runs?: WorkflowRun[] }>(
+          `/repos/${target}/actions/runs?head_sha=${encodeURIComponent(sha)}&per_page=${COMMIT_RUNS_PAGE}&page=${page}`,
+        );
+        return { items: body.workflow_runs ?? [], total: body.total_count ?? null };
+      });
+      return runs.map((run) => githubRun(run));
     },
     async run(target, runId) {
       const id = encodeURIComponent(runId);

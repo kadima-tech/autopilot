@@ -9,7 +9,7 @@
     "dev:api:typescript": "pnpm --filter @autopilot/api dev",
     "dev:worker": "cargo run -p autopilot-worker",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @autopilot/contracts test && pnpm --filter @autopilot/api test && pnpm --filter @autopilot/plugin-linear test && pnpm --filter @autopilot/plugin-github test && pnpm --filter @autopilot/plugin-gitlab test",
+    "test": "pnpm --filter @autopilot/contracts test && pnpm --filter @autopilot/api test && pnpm --filter @autopilot/plugin-linear test && pnpm --filter @autopilot/plugin-github test && pnpm --filter @autopilot/plugin-gitlab test && pnpm --filter @autopilot/plugin-canvas test",
     "native": "node scripts/native.mjs",
     "native:plugins": "node scripts/plugins.mjs",
     "native:build": "cargo build -p autopilot-engineering",
@@ -22,6 +22,7 @@
     "server:clippy": "cargo clippy -p autopilot-server --all-targets -- -D warnings",
     "worker:test": "cargo test -p 'autopilot-worker*' -p autopilot-platform",
     "worker:clippy": "cargo clippy -p 'autopilot-worker*' -p autopilot-platform --all-targets -- -D warnings",
+    "worker:check-windows": "node scripts/worker-windows-check.mjs",
     "reset": "node scripts/reset.mjs",
     "harnesses": "cargo run -q -p autopilot-worker -- harnesses",
     "design:self-review": "pnpm --filter @autopilot/api design:self-review"

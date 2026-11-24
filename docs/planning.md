@@ -11,11 +11,34 @@ Board tab.
 
 PM conversations, turns, events and proposals have their own tables. They do not
 create code branches or PRs. A turn uses an online, allowed native harness and the
-project's assigned harness account. It runs in a per-turn scratch directory with
-a separately scoped capability file. Project context and recent conversation
-history are rehydrated on each turn; the full snapshot is delivered in a scratch
-file whose lines stay below harness readers' 2,000-character cap, so a long plan
-or message is not cut off with a truncation marker. The runtime's normal capacity limit
+project's assigned harness account. It runs in one scratch directory per
+conversation with a per-turn capability token.
+
+A PM or breakout conversation resumes its harness session
+(`apps/api/src/domain/planning-session.ts`). Each turn records the session the
+harness reported on its turn row (`chat_turns.data.session`). The next turn on
+the same computer, harness and account resumes that session. It receives only
+what is new since the last turn: the new messages, results of earlier proposals,
+worker reports and the memory selected for the message. Every ten turns, or once
+a session has been sent about 240,000 characters, the next turn compacts: it
+starts a fresh session from the project brief and the recent conversation. It
+also starts fresh after a change of harness, account or computer. A harness that
+cannot find the session starts a new one; the resumed input tells the agent to
+read `autopilot planning context --input '{"turn":"full"}'`, which returns the
+brief and the recent conversation, when its context lacks the earlier turns.
+
+A fresh session starts from a project brief
+(`apps/api/src/domain/planning-brief.ts`) selected by relevance rather than age:
+the plan and instructions; what needs a decision (pending proposals, workstreams
+that are blocked, failed or asking something, with their latest reply, and
+memory candidates); open tickets and active workstreams as a compact index; notes
+still to shape; ready harnesses with their default model and only the account
+problems or near-limit usage windows; and recent worker reports. Settled history
+(closed tickets, finished workstreams, processed notes) is only counted, and the
+brief names `autopilot planning context`, which still returns the complete live
+project. The brief is delivered in a scratch file whose lines stay below harness
+readers' 2,000-character cap, so a long plan or message is not cut off with a
+truncation marker. The runtime's normal capacity limit
 also counts PM turns. The app waits for active PM turns before updating itself.
 
 PM tool tokens are valid only for a running, unexpired lease. Completion, stop,

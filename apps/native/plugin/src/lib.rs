@@ -54,6 +54,7 @@ pub mod intents {
     pub const DESIGN_TASK_OPEN: &str = "design.task.open";
     /// Show a task on its project's board: `{ "id" }`.
     pub const TASK_OPEN: &str = "task.open";
+    /// Show the project's notes, optionally opening one: `{ "id"? }`.
     pub const NOTES_OPEN: &str = "notes.open";
     /// Show the PM, optionally on one conversation: `{ "conversation"? }`.
     pub const PM_OPEN: &str = "pm.open";
@@ -328,11 +329,6 @@ pub trait View {
     /// The harness the view's current run used, for the status bar.
     fn active_harness(&self, _cx: &App) -> Option<ActiveHarness> {
         None
-    }
-
-    /// Short labels for the top bar, such as how the current run is billed.
-    fn tags(&self, _cx: &App) -> Vec<String> {
-        Vec::new()
     }
 
     /// What the view has on show, for a bug report.

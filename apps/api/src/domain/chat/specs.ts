@@ -230,10 +230,11 @@ const planningComposer: ChatSpec["composer"] = {
 export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
   supervisor: {
     surface: "supervisor",
-    harness: { allowOpenShell: false, allowPerTurnOverride: false, inheritFromPreviousTurn: false },
+    // The Head of Product runs on any harness and model the app allows; the user picks it in the composer.
+    harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
     tools: [], prompt: ["role.supervisor"], widgets: ["pm.report"],
     composer: {
-      attachments: false, queueWhileRunning: false, interrupt: false, stop: true, harnessPicker: false,
+      attachments: false, queueWhileRunning: false, interrupt: false, stop: true, harnessPicker: true,
       placeholder: placeholder("Ask for a portfolio report, or choose a PM destination", "Routing…", "Portfolio unavailable"),
     },
     workspace: "scratch", session: "none", activity: "intent-only",
@@ -259,18 +260,18 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
   planning: {
     surface: "planning",
     harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
-    tools: ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config"],
+    tools: ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory"],
     prompt: ["role.pm", "tool.planning.pm"],
     widgets: ["planning.action", "planning.refinement", "planning.breakout", "planning.focus", "config.request", "pm.report", "run.progress", "tool.call", "error"],
     composer: planningComposer,
     workspace: "scratch",
-    session: "transcript-replay",
+    session: "harness-resume",
     activity: "intent-only",
   },
   breakout: {
     surface: "breakout",
     harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
-    tools: ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note"],
+    tools: ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note", "planning.memory"],
     prompt: ["role.breakout", "tool.planning.breakout"],
     widgets: ["planning.action", "planning.breakout", "planning.focus", "run.progress", "tool.call", "error"],
     composer: {
@@ -282,7 +283,26 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
       ),
     },
     workspace: "scratch",
-    session: "transcript-replay",
+    session: "harness-resume",
+    activity: "intent-only",
+  },
+  canvas: {
+    surface: "canvas",
+    harness: { allowOpenShell: false, allowPerTurnOverride: true, inheritFromPreviousTurn: false },
+    // Its tools are the canvas role's grants (the canvas plugin's), not core verbs.
+    tools: [],
+    prompt: ["role.canvas"],
+    widgets: ["approval", "run.progress", "tool.call", "image", "error"],
+    composer: {
+      ...planningComposer,
+      placeholder: placeholder(
+        "Ask the design agent",
+        "Queued for when the design agent finishes — Cmd/Ctrl+Enter steers it now",
+        "The design agent is unavailable",
+      ),
+    },
+    workspace: "scratch",
+    session: "harness-resume",
     activity: "intent-only",
   },
   design: {
@@ -290,7 +310,7 @@ export const CHAT_SPECS: Record<ChatSurface, ChatSpec> = {
     harness: { allowOpenShell: false, allowPerTurnOverride: true, qualify: "design-mode", inheritFromPreviousTurn: false },
     tools: [],
     prompt: ["role.design"],
-    widgets: ["design.brief", "design.stage", "design.question", "design.gate", "design.options", "run.progress", "error"],
+    widgets: ["design.brief", "design.stage", "design.question", "design.gate", "design.options", "approval", "run.progress", "error"],
     composer: {
       attachments: true,
       queueWhileRunning: false,

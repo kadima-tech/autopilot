@@ -11,6 +11,7 @@
 
 pub mod activity;
 pub mod config;
+pub mod drafts;
 pub mod labels;
 pub mod pending;
 pub mod status;
@@ -20,6 +21,7 @@ pub mod workstream;
 use crate::de;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::fmt;
 
 pub use config::{
@@ -29,6 +31,7 @@ pub use config::{
 pub use pending::{held_line, Delivery, DeliveryMode, PendingAction, PendingMessage};
 pub use autopilot_contracts::chat::latest_thinking_line;
 pub use activity::{activity_failed, group_title, running_calls};
+pub use drafts::Drafts;
 pub use labels::RoleLabels;
 pub use status::{
     transcript_shows_error, turn_status, StatusFacts, StatusKind, StatusLine, TurnPhase, TurnStatus,
@@ -45,11 +48,12 @@ pub enum ChatSurface {
     Breakout,
     Design,
     Supervisor,
+    Canvas,
     #[serde(other)]
     Unknown,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChatRef {
     pub surface: ChatSurface,
@@ -411,6 +415,12 @@ impl ChatWidgetData {
     pub fn is_tool_approval(&self) -> bool {
         self.text("action") == "tool"
     }
+
+    /// Whether the card offers "Auto-approve all": a tool approval that
+    /// auto-approve could decide, so not an approval-gated GitHub operation.
+    pub fn offers_auto_approve(&self) -> bool {
+        self.is_tool_approval() && !self.always_asks()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -462,6 +472,34 @@ impl ChatEntry {
     pub fn markdown_id(&self) -> String {
         format!("md-{}", self.key)
     }
+}
+
+/// The approval cards in a transcript still waiting for a decision: each
+/// `approval.requested` whose `approval.resolved` is not in the transcript.
+/// A tool approval only means something while its harness waits on it, so it
+/// is open only while the turn that asked is `running` (as a workstream's
+/// projection drops it when its run ends). A chat whose server sends no list
+/// of open approvals (design) pins these.
+pub fn open_approvals(entries: &[ChatEntry], turn: Option<&ChatTurnState>) -> Vec<ChatEntry> {
+    let waiting = |entry: &ChatEntry| {
+        entry.widget_data().text("action") != "tool"
+            || turn.is_some_and(|turn| turn.status == "running" && entry.turn_id.as_deref() == Some(turn.id.as_str()))
+    };
+    let id = |entry: &ChatEntry| entry.widget_data().text("approvalId");
+    let is = |entry: &ChatEntry, kind: &str| {
+        entry.event_type.as_deref() == Some(kind)
+            && entry.widget.as_ref().is_some_and(|w| w.kind == WidgetKind::Approval)
+    };
+    let resolved: HashSet<String> = entries.iter().filter(|e| is(e, "approval.resolved")).map(id).collect();
+    entries
+        .iter()
+        .filter(|entry| is(entry, "approval.requested"))
+        .filter(|entry| {
+            let id = id(entry);
+            !id.is_empty() && !resolved.contains(&id) && waiting(entry)
+        })
+        .cloned()
+        .collect()
 }
 
 /// Whether an entry is a PM report that asks the user to decide something.
@@ -521,6 +559,25 @@ pub struct ChatView {
     /// Messages accepted but not yet delivered, in delivery order.
     #[serde(deserialize_with = "de::vec")]
     pub pending: Vec<PendingMessage>,
+    /// The harness the user chose for this chat, kept by the control plane
+    /// for every client; `None` is the surface's default routing.
+    #[serde(deserialize_with = "de::opt")]
+    pub harness: Option<ChatHarnessChoice>,
+    /// A workstream chat: the workstream version the page holds at least.
+    #[serde(deserialize_with = "de::opt")]
+    pub version: Option<i64>,
+}
+
+/// `ChatHarnessChoice`: an explicit harness, account and model for a chat.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChatHarnessChoice {
+    #[serde(deserialize_with = "de::string")]
+    pub adapter: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub profile_id: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub model: Option<String>,
 }
 
 /// Add referenced context without discarding an unfinished user message.
@@ -552,6 +609,40 @@ mod tests {
             data: json!({ "a": 1 }),
         });
         assert_eq!(entry.widget_data().text("a"), "1");
+    }
+
+    #[test]
+    fn an_approval_stays_open_until_its_decision_is_in_the_transcript() {
+        let approval = |key: &str, event: &str, id: &str| ChatEntry {
+            key: key.into(),
+            event_type: Some(event.into()),
+            turn_id: Some("t1".into()),
+            widget: Some(ChatWidgetData {
+                kind: WidgetKind::Approval,
+                data: json!({ "approvalId": id, "action": "tool" }),
+            }),
+            ..Default::default()
+        };
+        let turn = |status: &str| ChatTurnState {
+            id: "t1".into(),
+            status: status.into(),
+            ..Default::default()
+        };
+        let entries = vec![
+            approval("1", "approval.requested", "apv_a"),
+            approval("2", "approval.requested", "apv_b"),
+            approval("3", "approval.resolved", "apv_a"),
+        ];
+        let running = turn("running");
+        let open: Vec<String> = open_approvals(&entries, Some(&running))
+            .iter()
+            .map(|e| e.key.clone())
+            .collect();
+        assert_eq!(open, vec!["2".to_owned()]);
+        assert!(open_approvals(&entries[2..], Some(&running)).is_empty());
+        // The turn that asked has ended: nothing waits on its tool approval any more.
+        assert!(open_approvals(&entries, Some(&turn("failed"))).is_empty());
+        assert!(open_approvals(&entries, None).is_empty());
     }
 
     #[test]
@@ -606,6 +697,13 @@ mod tests {
             }
         );
         assert!(write.always_asks());
+
+        let tool = data(json!({ "action": "tool", "scope": { "rule": "bash:docker ps" } }));
+        assert!(tool.offers_auto_approve());
+        let gated = data(json!({ "action": "tool", "scope": { "rule": null, "alwaysAsk": true } }));
+        assert!(!gated.offers_auto_approve(), "an always-ask GitHub operation is the user's call");
+        assert_eq!(gated.always_allow_label(), None);
+        assert!(!write.offers_auto_approve());
 
         let followup =
             data(json!({ "scope": { "approveLabel": "Verify setup", "declineLabel": null } }));
@@ -697,6 +795,51 @@ mod tests {
                 })
                 .collect::<Vec<_>>(),
             ["event-1", "event-2", "event-3"]
+        );
+    }
+
+    #[test]
+    fn different_card_kinds_keep_their_arrival_order() {
+        let widget = |key: &str, role: ChatRole, kind: WidgetKind| ChatEntry {
+            key: key.into(),
+            role,
+            kind: ChatEntryKind::Widget,
+            widget: Some(ChatWidgetData {
+                kind,
+                data: Value::Null,
+            }),
+            ..Default::default()
+        };
+        let entries = [
+            ChatEntry {
+                key: "prompt".into(),
+                role: ChatRole::User,
+                kind: ChatEntryKind::Text,
+                text: Some("Plan this".into()),
+                ..Default::default()
+            },
+            widget("tool", ChatRole::Agent, WidgetKind::ToolCall),
+            widget("approval", ChatRole::System, WidgetKind::Approval),
+            widget("report", ChatRole::System, WidgetKind::PmReport),
+            widget("change", ChatRole::System, WidgetKind::Change),
+            ChatEntry {
+                key: "answer".into(),
+                role: ChatRole::Agent,
+                kind: ChatEntryKind::Text,
+                text: Some("Done".into()),
+                ..Default::default()
+            },
+        ];
+        let keys: Vec<_> = transcript_items(&entries)
+            .iter()
+            .map(|item| match item {
+                TranscriptItem::Entry(entry) => entry.key.as_str(),
+                TranscriptItem::Decisions(_) => "stack",
+            })
+            .collect();
+        assert_eq!(
+            keys,
+            ["prompt", "tool", "approval", "report", "change", "answer"]
         );
     }
 

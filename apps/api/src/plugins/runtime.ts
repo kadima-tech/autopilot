@@ -23,6 +23,7 @@ import {
 } from "@autopilot/plugin-api";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../db";
+import type { CaptureRuntimes } from "../domain/design-grounding";
 import { setForges, type RepoProvider } from "../domain/providers";
 import type { EventStore } from "../domain/store";
 import { setTrackers, type TrackerDriver } from "../domain/trackers";
@@ -40,7 +41,7 @@ import { IsolatedPlugin, type ToolDescriptor } from "./isolated";
 import { pluginTrackerDriver } from "./plugin-tracker";
 import { fetchPlugin, pluginDir, readPluginFiles } from "./source";
 import { clearPluginStorage, pluginStorage } from "./storage";
-import type { TrustedHost, TrustedPlugin } from "./trusted";
+import type { TrustedCore, TrustedHost, TrustedPlugin } from "./trusted";
 
 /** Who is calling a plugin's tool, as the tool route resolved it from the lease. */
 export interface ToolCaller {
@@ -128,6 +129,8 @@ export class PluginRuntime {
       log?(message: string): void;
       /** The event store, handed to built-in plugins. Absent in tests that need none. */
       store?: EventStore;
+      /** The connected computers, handed to built-in plugins that run a playbook command on one. */
+      runtimes?: CaptureRuntimes;
       /** The HTTP server built-in plugins add routes to. Without one their routes are not served. */
       app?: FastifyInstance;
       /** Called after each reload, once what the plugins provide is in effect. */
@@ -190,6 +193,7 @@ export class PluginRuntime {
   }
 
   private async reloadNow(): Promise<void> {
+    await this.registerBuiltinRoutes();
     const installed = await listPlugins(this.db);
     const active = new Set(activePlugins(installed).map((plugin) => plugin.manifest.id));
     const tools = new Map<string, LiveTool>();
@@ -268,15 +272,30 @@ export class PluginRuntime {
     };
   }
 
-  private async setupBuiltin(manifest: PluginManifest): Promise<Provided> {
+  /** A built-in plugin's entry module; null when it has no server half. */
+  private async builtinModule(manifest: PluginManifest): Promise<TrustedPlugin | null> {
     const builtin = builtinServerPlugins().find((entry) => entry.manifest.id === manifest.id);
-    if (!builtin || !manifest.server) return nothing();
+    if (!builtin || !manifest.server) return null;
     const module = (await import(pathToFileURL(path.join(builtin.dir, manifest.server.entry)).href)) as {
       default?: TrustedPlugin;
     };
     if (typeof module.default?.setup !== "function") {
       throw new Error("Its entry module does not default-export a plugin");
     }
+    return module.default;
+  }
+
+  private core(): TrustedCore {
+    return {
+      db: this.db,
+      store: this.options.store as EventStore,
+      ...(this.options.runtimes ? { runtimes: this.options.runtimes } : {}),
+    };
+  }
+
+  private async setupBuiltin(manifest: PluginManifest): Promise<Provided> {
+    const plugin = await this.builtinModule(manifest);
+    if (!plugin) return nothing();
     const storage = pluginStorage(this.db, manifest.id);
     const log = (message: string) => this.log(manifest.id, message);
     const registered: PluginTool[] = [];
@@ -289,14 +308,10 @@ export class PluginRuntime {
       forges: { register: (provider) => void provided.forges.push(provider) },
       harnesses: { define: (definition) => void provided.harnesses.push(definition) },
       agents: { extend: (extension) => void provided.agents.push(agentExtension(manifest.id, extension)) },
-      core: {
-        db: this.db,
-        store: this.options.store as EventStore,
-        routes: (register) => this.routes(manifest.id, register),
-      },
+      core: this.core(),
       log,
     };
-    await module.default.setup(host);
+    await plugin.setup(host);
     provided.tools = registered.map((tool) => ({
       entry: this.entryFor(manifest, tool),
       call: (input, caller) => tool.handler(input, { ...caller, storage, log }),
@@ -305,21 +320,38 @@ export class PluginRuntime {
   }
 
   /**
-   * Add a built-in plugin's routes, once. Fastify cannot remove a route, so
-   * they stay registered and answer 404 while the plugin is not in effect.
+   * Add every built-in plugin's routes, once, whether the plugin is in effect
+   * or not. Fastify can neither add a route once the server listens nor
+   * remove one, so they are all registered by the first reload (which runs
+   * before the server listens) and answer 404 while their plugin is not in
+   * effect. Registering them only when a plugin first started would leave a
+   * plugin turned on later, or one that failed at start, without routes.
    */
-  private routes(pluginId: string, register: (app: FastifyInstance) => void): void {
+  private async registerBuiltinRoutes(): Promise<void> {
     const app = this.options.app;
-    if (!app || this.routed.has(pluginId)) return;
-    this.routed.add(pluginId);
-    void app.register(async (scope) => {
-      scope.addHook("onRequest", async (_request, reply) => {
-        if (!this.inEffect.has(pluginId)) {
-          return reply.code(404).send({ ok: false, error: "The plugin that serves this is turned off." });
-        }
+    if (!app) return;
+    for (const { manifest } of builtinServerPlugins()) {
+      if (this.routed.has(manifest.id)) continue;
+      this.routed.add(manifest.id);
+      let plugin: TrustedPlugin | null;
+      try {
+        plugin = await this.builtinModule(manifest);
+      } catch (error) {
+        this.log(manifest.id, `routes not served: ${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
+      const routes = plugin?.routes?.bind(plugin);
+      if (!routes) continue;
+      const pluginId = manifest.id;
+      void app.register(async (scope) => {
+        scope.addHook("onRequest", async (_request, reply) => {
+          if (!this.inEffect.has(pluginId)) {
+            return reply.code(404).send({ ok: false, error: "The plugin that serves this is turned off." });
+          }
+        });
+        routes(scope, this.core());
       });
-      register(scope);
-    });
+    }
   }
 
   private async setupIsolated(manifest: PluginManifest): Promise<Provided> {

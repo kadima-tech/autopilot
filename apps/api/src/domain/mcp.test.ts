@@ -23,16 +23,35 @@ async function fixture() {
   // command implementation's repository/worktree work is covered by its own
   // tests. The assertion that matters is which command reached it and under
   // which actor.
+  // What the fleet's capacity check answers; null while a slot is free.
+  const capacity = { refusal: null as string | null };
   const commands = {
     execute: async (command: CommandInput, actor: string) => {
       executed.push({ command, actor });
+      if (command.type === "project.create") {
+        // Stands in for CommandService.createProject: the row the app lists.
+        const slug = command.payload.name.toLowerCase();
+        if (await db.one(`select id from projects where slug = $1`, [slug])) {
+          return { ok: false, error: `A project named "${command.payload.name}" already exists` };
+        }
+        const projectId = `proj_${slug}`;
+        await db.rows(`insert into projects(id,name,slug,description) values($1,$2,$3,$4)`, [
+          projectId,
+          command.payload.name,
+          slug,
+          command.payload.description,
+        ]);
+        const repositories = command.payload.repository ? ["repo1"] : [];
+        return { ok: true, result: { projectId, repositories } };
+      }
       return { ok: true, result: { workstreamId: "ws1", taskId: "task1", runId: "run1" } };
     },
+    capacityRefusal: async () => capacity.refusal,
   } as unknown as CommandService;
   const planning = new PlanningService(db, store, commands, "/tmp/autopilot-mcp-tests", "http://localhost");
   await planning.saveSettings("p1", { autonomy: "review", maxWorkers: 2 });
   const created = await createMcpClient(db, { name: "Claude Code", projectId: "p1" });
-  const mcp = new McpService(db, store, planning);
+  const mcp = new McpService(db, store, planning, commands);
   return {
     db,
     store,
@@ -41,6 +60,7 @@ async function fixture() {
     token: created.token,
     client: created.client,
     executed,
+    capacity,
     close: () => db.close(),
   };
 }
@@ -112,7 +132,17 @@ test("MCP authenticates, discovers scoped tools and never echoes the token", asy
   }>;
   assert.deepEqual(
     tools.map((entry) => entry.name),
-    ["list_projects", "read_project", "list_tickets", "read_ticket", "list_notes", "read_note", "create_note", "propose_work"],
+    [
+      "list_projects",
+      "read_project",
+      "list_tickets",
+      "read_ticket",
+      "list_notes",
+      "read_note",
+      "create_note",
+      "propose_work",
+      "create_project",
+    ],
   );
   assert.deepEqual(
     tools.find((entry) => entry.name === "create_note")?._meta.autopilot.requiredScopes,
@@ -488,7 +518,7 @@ test("MCP audit and call log never contain the bearer token", async (t) => {
   assert.doesNotMatch(JSON.stringify(clients), new RegExp(f.token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 });
 
-test("MCP resolves a worker-limit refusal instead of leaving an actionable proposal", async (t) => {
+test("MCP resolves a full-fleet refusal instead of leaving an actionable proposal", async (t) => {
   const f = await fixture();
   t.after(f.close);
   await f.db.rows(
@@ -496,8 +526,9 @@ test("MCP resolves a worker-limit refusal instead of leaving an actionable propo
       where client_id = $1 and project_id = 'p1'`,
     [f.client.id],
   );
-  await f.planning.saveSettings("p1", { autonomy: "delegate", maxWorkers: 1 });
-  // Capacity is already consumed by unrelated work in the same project.
+  await f.planning.saveSettings("p1", { autonomy: "delegate", maxWorkers: 8 });
+  // Every agent slot is already consumed by unrelated work.
+  f.capacity.refusal = "Every agent slot is in use: Studio runs 1 of 1 agents at once.";
   await f.db.rows(
     `insert into workstreams(id,project_id,title,branch,status)
      values('ws-other','p1','Other work','agent/other','running')`,
@@ -511,15 +542,15 @@ test("MCP resolves a worker-limit refusal instead of leaving an actionable propo
   const refused = await tool(f.mcp, f.token, "propose_work", {
     taskId: "task1",
     requestKey: "over-limit",
-    reason: "This must hit the existing worker limit.",
+    reason: "This must hit the agent capacity limit.",
   });
   assert.equal(refused.isError, true);
-  assert.match(refused.content[0]!.text, /worker limit/i);
+  assert.match(refused.content[0]!.text, /Studio runs 1 of 1 agents at once/);
   const action = await f.db.one<any>(
     `select status, result from planning_actions order by created_at desc limit 1`,
   );
   assert.equal(action?.status, "failed");
-  assert.match(String(action?.result?.error ?? ""), /worker limit/i);
+  assert.match(String(action?.result?.error ?? ""), /Studio runs 1 of 1 agents at once/);
   const newWork = await f.db.one<any>(
     `select count(*)::int as n from runs where workstream_id <> 'ws-other'`,
   );
@@ -535,4 +566,108 @@ test("MCP access denies are typed refusals rather than crashes", async (t) => {
   assert.equal(f.executed.length, 0);
   const refusal = new McpRefusal("A readable refusal");
   assert.equal(refusal.name, "McpRefusal");
+});
+
+test("MCP create_project is refused without the project:create permission", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const before = await f.db.rows(`select id from projects`);
+
+  const tools = ((await rpc(f.mcp, f.token, { jsonrpc: "2.0", id: 1, method: "tools/list" })).body as any).result
+    .tools as Array<{ name: string; _meta: any }>;
+  assert.deepEqual(
+    tools.find((entry) => entry.name === "create_project")?._meta.autopilot.requiredScopes,
+    ["project:create"],
+  );
+
+  // A client created with the default scopes does not have it.
+  assert.equal(f.client.grants[0]!.scopes.includes("project:create"), false);
+  const refused = await tool(f.mcp, f.token, "create_project", { name: "Grok Ideas" });
+  assert.equal(refused.isError, true);
+  assert.match(refused.content[0]!.text, /project:create permission/);
+  assert.match(refused.content[0]!.text, /Create new projects/);
+  assert.equal(f.executed.length, 0);
+  assert.equal((await f.db.rows(`select id from projects`)).length, before.length);
+
+  const calls = await f.db.rows<any>(`select * from mcp_calls where tool = 'create_project'`);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].outcome, "refused");
+});
+
+test("MCP create_project creates a project through the app's command, without starting work", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  await f.db.rows(
+    `update mcp_grants set scopes = '["project:read","note:create","project:create"]'::jsonb where client_id = $1`,
+    [f.client.id],
+  );
+
+  const created = await tool(f.mcp, f.token, "create_project", {
+    name: "  Grok Ideas ",
+    description: "Things Grok wants built",
+  });
+  assert.equal(created.isError, false, created.content[0]?.text);
+  assert.equal(created.structuredContent.projectId, "proj_grok ideas");
+  assert.equal(created.structuredContent.name, "Grok Ideas");
+  assert.equal(created.structuredContent.repositoryCount, 0);
+
+  // The one command that ran is the app's own project.create; nothing started.
+  assert.deepEqual(
+    f.executed.map((entry) => [entry.command.type, entry.actor]),
+    [["project.create", `mcp:${f.client.id}`]],
+  );
+  const payload = f.executed[0]!.command.payload as any;
+  assert.equal(payload.name, "Grok Ideas");
+  assert.equal(payload.description, "Things Grok wants built");
+  assert.equal(payload.repository, undefined);
+  assert.deepEqual(payload.repositories, []);
+  assert.equal((await f.db.rows(`select id from workstreams`)).length, 0);
+
+  // The client may use its new project like the one that allowed the call.
+  const listed = await tool(f.mcp, f.token, "list_projects", {});
+  assert.ok(listed.structuredContent.projects.some((p: any) => p.id === "proj_grok ideas"));
+  const grant = await f.db.one<any>(`select scopes from mcp_grants where client_id = $1 and project_id = $2`, [
+    f.client.id,
+    "proj_grok ideas",
+  ]);
+  assert.deepEqual(grant.scopes, ["project:read", "note:create", "project:create"]);
+
+  const calls = await f.db.rows<any>(`select * from mcp_calls where tool = 'create_project'`);
+  assert.equal(calls[0].outcome, "ok");
+  assert.equal(calls[0].project_id, "proj_grok ideas");
+
+  // A name already in use is refused with the command's reason.
+  const duplicate = await tool(f.mcp, f.token, "create_project", { name: "Grok Ideas" });
+  assert.equal(duplicate.isError, true);
+  assert.match(duplicate.content[0]!.text, /already exists/);
+});
+
+test("MCP create_project attaches an optional repository by remote URL only", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  await f.db.rows(
+    `update mcp_grants set scopes = '["project:read","project:create"]'::jsonb where client_id = $1`,
+    [f.client.id],
+  );
+
+  const withRepo = await tool(f.mcp, f.token, "create_project", {
+    name: "Storefront",
+    repository: { remoteUrl: "https://github.com/acme/storefront.git", defaultBranch: "develop" },
+  });
+  assert.equal(withRepo.isError, false, withRepo.content[0]?.text);
+  assert.equal(withRepo.structuredContent.repositoryCount, 1);
+  assert.deepEqual((f.executed[0]!.command.payload as any).repository, {
+    remoteUrl: "https://github.com/acme/storefront.git",
+    defaultBranch: "develop",
+  });
+
+  for (const remoteUrl of ["/Users/me/code/app", "file:///srv/app", "~/app"]) {
+    const local = await tool(f.mcp, f.token, "create_project", { name: "Local", repository: { remoteUrl } });
+    assert.equal(local.isError, true);
+    assert.match(local.content[0]!.text, /remote URL/);
+  }
+  const blank = await tool(f.mcp, f.token, "create_project", { name: "  " });
+  assert.equal(blank.isError, true);
+  assert.match(blank.content[0]!.text, /project name is required/);
+  assert.equal(f.executed.length, 1);
 });

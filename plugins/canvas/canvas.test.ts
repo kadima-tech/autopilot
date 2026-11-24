@@ -1,0 +1,449 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { PluginStorage } from "@autopilot/plugin-api";
+import { AGENT_INSTRUCTIONS, canvasTools, readable, type ScreenRenderer } from "./agent";
+import { agentAppliesDirectly, applyOps, CanvasError, CanvasOp, describeOps, emptyCanvas, nextSlot, roomStamp } from "./canvas";
+import { CanvasStore, StaleChangeError } from "./store";
+import { AGENT_INSTRUCTIONS_MAX } from "../../apps/api/src/domain/tools";
+import Fastify from "fastify";
+import { openMemoryDb } from "../../apps/api/src/db/testing";
+import { registerCanvasRoutes } from "./routes";
+
+function memoryStorage(): PluginStorage {
+  const data = new Map<string, unknown>();
+  const key = (collection: string, id: string) => `${collection}/${id}`;
+  return {
+    async get(collection, id) {
+      return structuredClone(data.get(key(collection, id)) ?? null);
+    },
+    async put(collection, id, value) {
+      data.set(key(collection, id), structuredClone(value));
+    },
+    async delete(collection, id) {
+      data.delete(key(collection, id));
+    },
+    async list(collection) {
+      return [...data].filter(([k]) => k.startsWith(`${collection}/`)).map(([k, value]) => ({ key: k.slice(collection.length + 1), value }));
+    },
+  };
+}
+
+/** Storage that refuses what the host refuses: a value over 256 KB. */
+function limitedStorage(): PluginStorage & { keys(): string[] } {
+  const inner = memoryStorage();
+  const keys = new Set<string>();
+  return {
+    ...inner,
+    async put(collection, id, value) {
+      if (Buffer.byteLength(JSON.stringify(value ?? null)) > 256 * 1024) throw new Error("A stored value can be at most 256 KB");
+      keys.add(`${collection}/${id}`);
+      await inner.put(collection, id, value);
+    },
+    async delete(collection, id) {
+      keys.delete(`${collection}/${id}`);
+      await inner.delete(collection, id);
+    },
+    keys: () => [...keys],
+  };
+}
+
+/** A screen of `rows` list items, about 100 bytes each. */
+function bigScreen(rows: number) {
+  const row = (i: number) => ({ type: "text" as const, text: `Row ${i} · a workstream title — queued`, color: "#e8eaee" });
+  const lists = Math.ceil(rows / 400);
+  return { type: "box" as const, children: Array.from({ length: lists }, (_, list) => ({ type: "box" as const, role: "list" as const, children: Array.from({ length: Math.min(400, rows - list * 400) }, (_, i) => row(list * 400 + i)) })) };
+}
+
+const app: CanvasOp[] = [
+  { op: "room.add", id: "app", title: "Application", role: "app" },
+  { op: "frame.add", id: "home", room: "app", name: "Home", heading: "Welcome", action: "Sign in", next: "signin" },
+  { op: "frame.add", id: "signin", room: "app", name: "Sign in", action: "Continue" },
+];
+
+test("frames link forward within a batch and are placed in a row when no position is given", () => {
+  const doc = applyOps(emptyCanvas("p1"), app, "user");
+  assert.deepEqual(doc.rooms.map((room) => [room.id, room.role, room.current]), [["app", "app", true]]);
+  const [home, signin] = doc.frames;
+  assert.equal(home!.next, "signin");
+  assert.equal(signin!.y, home!.y);
+  assert.ok(signin!.x > home!.x);
+  assert.equal(home!.kind, "screen");
+});
+
+test("a batch naming something missing is refused whole", () => {
+  const doc = applyOps(emptyCanvas("p1"), app, "user");
+  assert.throws(
+    () => applyOps(doc, [{ op: "frame.update", frame: "home", heading: "Hi" }, { op: "frame.remove", frame: "nope" }], "user"),
+    (err) => err instanceof CanvasError && /no frame "nope"/.test(err.message),
+  );
+  assert.throws(() => applyOps(doc, [{ op: "frame.update", frame: "home", next: "ghost" }], "user"), /not on the canvas/);
+  assert.equal(doc.frames[0]!.heading, "Welcome", "the original is untouched");
+});
+
+test("directions for one feature are lettered, the first is current, and one can be made current", () => {
+  let doc = applyOps(emptyCanvas("p1"), [
+    { op: "room.add", id: "a", title: "Quick invite", feature: "Team onboarding" },
+    { op: "room.add", id: "b", title: "Roles first", feature: "Team onboarding" },
+  ], "agent");
+  assert.deepEqual(doc.rooms.map((room) => roomStamp(doc.rooms, room)), ["A", "B"]);
+  assert.deepEqual(doc.rooms.map((room) => room.current), [true, false]);
+  doc = applyOps(doc, [{ op: "room.current", room: "b" }], "user");
+  assert.deepEqual(doc.rooms.map((room) => room.current), [false, true]);
+});
+
+test("combining copies frames into a new direction and keeps only the links between the copies", () => {
+  let doc = applyOps(emptyCanvas("p1"), [
+    ...app,
+    { op: "room.add", id: "b", title: "Roles first", feature: "Onboarding" },
+    { op: "frame.add", id: "roles", room: "b", name: "Set access", next: "done" },
+    { op: "frame.add", id: "done", room: "b", name: "Ready" },
+  ], "user");
+  doc = applyOps(doc, [{ op: "rooms.combine", id: "mix", title: "Best of both", frames: ["home", "signin", "roles"] }], "user");
+  const copies = doc.frames.filter((frame) => frame.room === "mix");
+  assert.equal(copies.length, 3);
+  const home = copies.find((frame) => frame.name === "Home")!;
+  const signin = copies.find((frame) => frame.name === "Sign in")!;
+  assert.equal(home.next, signin.id, "the link between copied frames follows the copy");
+  assert.equal(copies.find((frame) => frame.name === "Set access")!.next, null, "a link to a frame left behind is dropped");
+  assert.equal(doc.rooms.find((room) => room.id === "mix")!.feature, "Best of both");
+});
+
+test("merging a direction adds its frames to the app room and makes it current", () => {
+  let doc = applyOps(emptyCanvas("p1"), [
+    ...app,
+    { op: "room.add", id: "a", title: "Quick invite", feature: "Invites" },
+    { op: "room.add", id: "b", title: "Roles first", feature: "Invites" },
+    { op: "frame.add", id: "invite", room: "b", name: "Invite", next: "sent" },
+    { op: "frame.add", id: "sent", room: "b", name: "Sent" },
+  ], "user");
+  doc = applyOps(doc, [{ op: "room.merge", room: "b" }], "user");
+  const added = doc.frames.filter((frame) => frame.room === "app" && frame.name !== "Home" && frame.name !== "Sign in");
+  assert.deepEqual(added.map((frame) => frame.name), ["Invite", "Sent"]);
+  assert.equal(added[0]!.next, added[1]!.id);
+  const b = doc.rooms.find((room) => room.id === "b")!;
+  assert.equal(b.merged, true);
+  assert.equal(b.current, true);
+  const appTop = Math.max(...doc.frames.filter((frame) => frame.room === "app").map((frame) => frame.y));
+  const bTop = Math.min(...doc.frames.filter((frame) => frame.room === "b").map((frame) => frame.y));
+  assert.ok(bTop > appTop, "rooms below the app move down to make space");
+});
+
+test("removing a frame or a room unlinks what pointed at it", () => {
+  let doc = applyOps(emptyCanvas("p1"), app, "user");
+  doc = applyOps(doc, [{ op: "frame.remove", frame: "signin" }], "user");
+  assert.equal(doc.frames[0]!.next, null);
+  doc = applyOps(doc, [{ op: "room.remove", room: "app" }], "user");
+  assert.deepEqual([doc.rooms.length, doc.frames.length], [0, 0]);
+});
+
+test("the agent applies directly only inside its own open proposals", () => {
+  const base = applyOps(emptyCanvas("p1"), app, "user");
+  const shotgun: CanvasOp[] = [
+    { op: "room.add", id: "a", title: "Quick invite", feature: "Invites" },
+    { op: "frame.add", id: "a1", room: "a", name: "Invite", next: "a2" },
+    { op: "frame.add", id: "a2", room: "a", name: "Sent" },
+  ];
+  assert.equal(agentAppliesDirectly(base, shotgun), true);
+  assert.equal(agentAppliesDirectly(base, [{ op: "frame.update", frame: "home", heading: "Hi" }]), false, "the app room needs review");
+  assert.equal(agentAppliesDirectly(base, [{ op: "room.add", title: "No id" }]), false);
+  const proposed = applyOps(base, [...shotgun, { op: "room.add", id: "b", title: "Roles first", feature: "Invites" }], "agent");
+  // `a` is current (first direction), so it is the user's to change now; `b` is still the agent's.
+  assert.equal(agentAppliesDirectly(proposed, [{ op: "frame.update", frame: "a1", heading: "x" }]), false);
+  assert.equal(agentAppliesDirectly(proposed, [{ op: "frame.add", id: "b1", room: "b", name: "Roles" }]), true);
+  assert.equal(agentAppliesDirectly(proposed, [{ op: "frame.add", id: "b1", room: "b", name: "Roles", next: "home" }]), false, "linking into the app needs review");
+});
+
+test("the frame after the last one wraps to a new row", () => {
+  const frames = Array.from({ length: 4 }, (_, i) => ({ ...applyOps(emptyCanvas("p"), app, "user").frames[0]!, id: `f${i}`, x: 60 + i * 255, y: 120 }));
+  const slot = nextSlot(frames, "app");
+  assert.deepEqual(slot, { x: 60, y: 383 });
+});
+
+test("a change is described in a line", () => {
+  const doc = applyOps(emptyCanvas("p1"), app, "user");
+  assert.equal(describeOps(doc, [{ op: "frame.update", frame: "home", heading: "x" }]), "Edited Home");
+});
+
+test("the store keeps versions, restores as a new version and announces each change", async () => {
+  const changed: string[] = [];
+  const store = new CanvasStore(memoryStorage(), (id) => changed.push(id), () => "2026-11-21T10:00:00.000Z");
+  await store.apply("p1", app, "user", "Mapped the app");
+  await store.apply("p1", [{ op: "frame.update", frame: "home", heading: "Hello" }], "user");
+  assert.deepEqual((await store.history("p1")).map((version) => [version.revision, version.title]), [
+    [0, "Empty canvas"],
+    [1, "Mapped the app"],
+    [2, "Edited Home"],
+  ]);
+  const restored = await store.restore("p1", 1);
+  assert.equal(restored.revision, 3);
+  assert.equal(restored.frames.find((frame) => frame.id === "home")!.heading, "Welcome");
+  assert.equal(changed.length, 3);
+  await assert.rejects(store.restore("p1", 99), /no longer kept/);
+});
+
+test("an agent change outside its proposals waits, goes stale after an edit, and applies after a refresh", async () => {
+  const store = new CanvasStore(memoryStorage());
+  await store.apply("p1", app, "user");
+  const outcome = await store.apply("p1", [{ op: "frame.update", frame: "home", heading: "Agent heading" }], "agent", "Sharper heading");
+  assert.equal(outcome.state, "pending");
+  const waiting = await store.read("p1");
+  assert.equal(waiting.frames[0]!.heading, "Welcome", "nothing changed yet");
+  assert.equal((await store.preview(waiting))!.frames[0]!.heading, "Agent heading");
+
+  await store.apply("p1", [{ op: "frame.update", frame: "signin", note: "Check copy" }], "user");
+  await assert.rejects(store.decide("p1", "accept"), (err) => err instanceof StaleChangeError);
+  await store.decide("p1", "refresh");
+  const accepted = await store.decide("p1", "accept");
+  assert.equal(accepted.frames[0]!.heading, "Agent heading");
+  assert.equal(accepted.pending, null);
+  const last = (await store.history("p1")).at(-1)!;
+  assert.deepEqual([last.author, last.title], ["agent", "Sharper heading · accepted"]);
+  await assert.rejects(store.decide("p1", "dismiss"), /no agent change/);
+});
+
+test("a user's draft collects direct edits, previews them, and is committed or discarded as one change", async () => {
+  const store = new CanvasStore(memoryStorage());
+  await store.apply("p1", app, "user");
+  const before = (await store.read("p1")).revision;
+  const first = await store.apply("p1", [{ op: "frame.update", frame: "home", heading: "Draft heading" }], "user", "Edited heading", true);
+  assert.equal(first.state, "pending");
+  await store.apply("p1", [{ op: "frame.update", frame: "signin", note: "Draft note" }], "user", "Added note", true);
+  const waiting = await store.read("p1");
+  assert.equal(waiting.revision, before, "a draft is not a version");
+  assert.deepEqual([waiting.pending!.author, waiting.pending!.ops.length, waiting.pending!.summary], ["user", 2, "Edited heading; Added note"]);
+  assert.equal((await store.preview(waiting))!.frames[0]!.heading, "Draft heading");
+  await assert.rejects(store.apply("p1", [{ op: "frame.update", frame: "home", note: "x" }], "agent"), /draft is waiting/);
+
+  const committed = await store.decide("p1", "accept");
+  assert.equal(committed.frames[0]!.heading, "Draft heading");
+  assert.deepEqual([(await store.history("p1")).at(-1)!.author, (await store.history("p1")).at(-1)!.title], ["user", "Edited heading; Added note · committed"]);
+
+  await store.apply("p1", [{ op: "frame.update", frame: "home", heading: "Thrown away" }], "user", undefined, true);
+  assert.equal((await store.decide("p1", "dismiss")).pending, null);
+  assert.equal((await store.read("p1")).frames[0]!.heading, "Draft heading");
+});
+
+test("an agent batch that would not apply is refused rather than kept", async () => {
+  const store = new CanvasStore(memoryStorage());
+  await assert.rejects(store.apply("p1", [{ op: "frame.update", frame: "ghost", heading: "x" }], "agent"), /no frame "ghost"/);
+  assert.equal((await store.read("p1")).pending, null);
+});
+
+test("the tools read and change the same document, answering with a state the agent can act on", async () => {
+  const store = new CanvasStore(memoryStorage());
+  const [read, apply] = canvasTools(() => store, noRenderer);
+  const context = { projectId: "p1", role: "canvas", workstreamId: null, storage: memoryStorage(), log() {} };
+  assert.deepEqual(await apply!.handler({ title: "Directions", ops: [{ op: "room.add", id: "a", title: "A", feature: "F" }, { op: "frame.add", id: "a1", room: "a", name: "One", html: "<p>x</p>".repeat(400) }] }, context), { state: "applied", revision: 1 });
+  const shown = (await read!.handler({}, context)) as ReturnType<typeof readable>;
+  assert.equal(shown.frames[0]!.kind, "html");
+  assert.match(shown.frames[0]!.html, /characters; send the whole page/);
+  const pending = (await apply!.handler({ ops: [{ op: "room.current", room: "a" }] }, context)) as { state: string };
+  assert.equal(pending.state, "pending");
+  assert.match(String(((await apply!.handler({ ops: [{ op: "nope" }] }, context)) as { error: string }).error), /not valid/);
+  assert.match(String(((await apply!.handler({ ops: [{ op: "frame.remove", frame: "zz" }] }, context)) as { error: string }).error), /no frame/);
+});
+
+const noRenderer: ScreenRenderer = async () => {
+  throw new Error("No screenshot command");
+};
+const toolContext = { projectId: "p1", role: "canvas", workstreamId: null, storage: memoryStorage(), log() {} };
+
+test("the canvas tools and instructions belong to the canvas agent alone", () => {
+  assert.equal(AGENT_INSTRUCTIONS.role, "canvas");
+  for (const tool of canvasTools(() => new CanvasStore(memoryStorage()), noRenderer)) assert.deepEqual(tool.roles, ["canvas"], tool.id);
+});
+
+test("waiting agent changes on the same revision accumulate, so several rendered screens are applied together", async () => {
+  const store = new CanvasStore(memoryStorage());
+  await store.apply("p1", app, "user");
+  await store.apply("p1", [{ op: "frame.update", frame: "home", heading: "One" }], "agent", "First");
+  await store.apply("p1", [{ op: "frame.update", frame: "signin", heading: "Two" }], "agent", "Second");
+  const waiting = await store.read("p1");
+  assert.equal(waiting.pending!.ops.length, 2);
+  assert.equal(waiting.pending!.summary, "First; Second");
+  const accepted = await store.decide("p1", "accept");
+  assert.deepEqual(accepted.frames.map((frame) => frame.heading), ["One", "Two"]);
+});
+
+test("capture renders a screen as a reference file for the agent and never changes the canvas", async () => {
+  const store = new CanvasStore(memoryStorage());
+  await store.apply("p1", app, "user");
+  const before = await store.read("p1");
+  const png = Buffer.from("89504e470d0a1a0a", "hex");
+  const asked: string[] = [];
+  const capture = canvasTools(() => store, async (projectId, screen) => {
+    asked.push(`${projectId}:${screen}`);
+    return png;
+  }).find((tool) => tool.id === "capture")!;
+
+  const result = (await capture.handler({ screen: "Engineering · All Work" }, toolContext)) as { screen: string; files: { name: string; mime: string; data: string }[] };
+  assert.deepEqual(asked, ["p1:Engineering · All Work"]);
+  assert.equal(result.screen, "Engineering · All Work");
+  assert.deepEqual(result.files, [{ name: "engineering-all-work.png", mime: "image/png", data: png.toString("base64") }]);
+  const after = await store.read("p1");
+  assert.equal(after.revision, before.revision, "nothing is applied");
+  assert.equal(after.pending, null, "nothing waits for review");
+
+  assert.match(String(((await capture.handler({}, toolContext)) as { error: string }).error), /not valid/);
+  const failing = canvasTools(() => store, noRenderer).find((tool) => tool.id === "capture")!;
+  assert.deepEqual(await failing.handler({ screen: "x" }, toolContext), { error: "No screenshot command" });
+});
+
+test("a render that outlasts the call is collected by calling again with the same screen", async () => {
+  const store = new CanvasStore(memoryStorage());
+  let finish!: (png: Buffer) => void;
+  let renders = 0;
+  const capture = canvasTools(() => store, () => {
+    renders++;
+    return new Promise<Buffer>((resolve) => (finish = resolve));
+  }).find((tool) => tool.id === "capture")!;
+  const waiting = capture.handler({ screen: "home" }, toolContext);
+  const again = capture.handler({ screen: "home" }, toolContext);
+  finish(Buffer.from("png"));
+  assert.deepEqual([(await waiting as { screen: string }).screen, (await again as { screen: string }).screen], ["home", "home"]);
+  await capture.handler({ screen: "home" }, toolContext);
+  assert.equal(renders, 1, "the kept render is reused rather than captured again");
+});
+
+test("the agent rebuilds app screens from elements: screenshots and HTML pages are refused in the app room", () => {
+  const doc = applyOps(emptyCanvas("p1"), app, "user");
+  assert.throws(() => applyOps(doc, [{ op: "frame.add", id: "shot", room: "app", name: "Shot", kind: "image", image: "data:image/png;base64,AA" }], "agent"), /design frame/);
+  assert.throws(() => applyOps(doc, [{ op: "frame.update", frame: "home", kind: "html", html: "<p>" }], "agent"), /design frame/);
+  assert.doesNotThrow(() => applyOps(doc, [{ op: "frame.update", frame: "home", kind: "design", design: { type: "box" } }], "agent"));
+  const proposal = applyOps(doc, [{ op: "room.add", id: "dir", title: "Direction" }], "agent");
+  assert.doesNotThrow(() => applyOps(proposal, [{ op: "frame.add", room: "dir", name: "Mood", kind: "image", image: "https://example.com/a.png" }], "agent"), "proposals may hold images");
+  assert.doesNotThrow(() => applyOps(doc, [{ op: "frame.add", room: "app", name: "Mine", kind: "image", image: "https://example.com/a.png" }], "user"), "the user's own edits are theirs");
+});
+
+test("the instructions rebuild the app from elements and report gaps rather than placing screenshots", () => {
+  assert.match(AGENT_INSTRUCTIONS.instructions, /never put a screenshot or HTML page in it/);
+  assert.match(AGENT_INSTRUCTIONS.instructions, /Gap:/);
+  assert.match(AGENT_INSTRUCTIONS.instructions, /next to the frame it opens/);
+  assert.ok(AGENT_INSTRUCTIONS.instructions.length <= AGENT_INSTRUCTIONS_MAX, `the host refuses instructions over ${AGENT_INSTRUCTIONS_MAX} characters`);
+});
+
+const screen = {
+  type: "box",
+  layout: "column",
+  padding: 24,
+  gap: 16,
+  fill: "background",
+  children: [
+    { id: "title", type: "text", text: "Sign in", textStyle: "title" },
+    { type: "box", role: "button", padding: [12, 20], fill: "primary", radius: 8, children: [{ type: "text", text: "Continue", color: "onPrimary" }] },
+  ],
+};
+
+test("a design frame keeps its screen as elements, each with an id, at the screen size", () => {
+  const doc = applyOps(emptyCanvas("p1"), [...app.slice(0, 1), { op: "frame.add", id: "d", room: "app", name: "Sign in", design: screen as never }], "user");
+  const frame = doc.frames[0]!;
+  assert.equal(frame.kind, "design");
+  assert.equal(frame.design!.width, 1280);
+  assert.equal(frame.design!.height, 960);
+  const button = frame.design!.children![1]!;
+  assert.equal(button.id, "button_1");
+  assert.equal(button.children![0]!.id, "text_1");
+  assert.equal(frame.design!.id, "box_1");
+});
+
+test("elements are added, changed, moved and removed one at a time", () => {
+  let doc = applyOps(emptyCanvas("p1"), [app[0]!, { op: "frame.add", id: "d", room: "app", name: "Sign in", design: screen as never }], "user");
+  doc = applyOps(doc, [
+    { op: "node.add", frame: "d", parent: "box_1", index: 1, node: { type: "box", role: "input", stroke: "border", children: [{ type: "text", text: "Email", color: "muted" }] } },
+    { op: "node.update", frame: "d", node: "title", set: { text: "Welcome back", textStyle: null, fontSize: 32 } },
+    { op: "node.move", frame: "d", node: "button_1", parent: "box_1", index: 0 },
+  ], "user");
+  const root = doc.frames[0]!.design!;
+  assert.deepEqual(root.children!.map((node) => node.id), ["button_1", "title", "input_1"]);
+  const title = root.children![1]!;
+  assert.equal(title.text, "Welcome back");
+  assert.equal(title.fontSize, 32);
+  assert.equal("textStyle" in title, false, "null clears a property");
+  assert.equal(root.children![2]!.children![0]!.id, "text_2", "added ids do not collide");
+  doc = applyOps(doc, [{ op: "node.remove", frame: "d", node: "input_1" }], "user");
+  assert.equal(doc.frames[0]!.design!.children!.length, 2);
+  assert.match(describeOps(doc, [{ op: "node.update", frame: "d", node: "title", set: { text: "x" } }]), /Edited title on Sign in/);
+});
+
+test("element changes that make no sense are refused with a sentence", () => {
+  const doc = applyOps(emptyCanvas("p1"), [app[0]!, { op: "frame.add", id: "d", room: "app", name: "Sign in", design: screen as never }, app[2]!], "user");
+  assert.throws(() => applyOps(doc, [{ op: "node.add", frame: "d", parent: "title", node: { type: "text", text: "x" } }], "user"), /go into a box; "title" is a text/);
+  assert.throws(() => applyOps(doc, [{ op: "node.move", frame: "d", node: "box_1", parent: "button_1" }], "user"), /cannot be moved/);
+  assert.throws(() => applyOps(doc, [{ op: "node.move", frame: "d", node: "button_1", parent: "title" }], "user"), /go into a box/);
+  assert.throws(() => applyOps(doc, [{ op: "node.remove", frame: "d", node: "box_1" }], "user"), /cannot be removed/);
+  assert.throws(() => applyOps(doc, [{ op: "node.update", frame: "d", node: "ghost", set: { text: "x" } }], "user"), /no element "ghost"/);
+  assert.throws(() => applyOps(doc, [{ op: "node.update", frame: "signin", node: "x", set: {} }], "user"), /not a design frame/);
+  assert.throws(() => applyOps(doc, [{ op: "node.add", frame: "d", parent: "box_1", node: { id: "title", type: "text" } }], "user"), /used twice/);
+  assert.throws(() => CanvasOp.parse({ op: "node.update", frame: "d", node: "title", set: { fill: "url(x)" } }), /token name or a hex/);
+  assert.throws(() => CanvasOp.parse({ op: "node.update", frame: "d", node: "title", set: { bogus: 1 } }));
+});
+
+test("an agent edits elements of its own proposals at once and waits on anything else", () => {
+  const doc = applyOps(emptyCanvas("p1"), [
+    app[0]!,
+    { op: "frame.add", id: "d", room: "app", name: "Sign in", design: screen as never },
+    { op: "room.add", id: "a", title: "A", feature: "F" },
+    { op: "room.add", id: "b", title: "B", feature: "F" },
+    { op: "frame.add", id: "b1", room: "b", name: "One", design: screen as never },
+  ], "agent");
+  assert.equal(agentAppliesDirectly(doc, [{ op: "node.update", frame: "b1", node: "title", set: { text: "x" } }]), true);
+  assert.equal(agentAppliesDirectly(doc, [{ op: "node.update", frame: "d", node: "title", set: { text: "x" } }]), false);
+});
+
+test("the read tool tells the agent the design tokens", () => {
+  const shown = readable(emptyCanvas("p1"));
+  assert.equal(shown.tokens.colors.primary.startsWith("#"), true);
+  assert.equal(shown.tokens.grid, 4);
+});
+
+test("a canvas of rebuilt screens larger than one stored value is kept in parts, with every version", async () => {
+  const storage = limitedStorage();
+  const store = new CanvasStore(storage);
+  await store.apply("p1", [{ op: "room.add", id: "app", title: "App", role: "app" }], "user");
+  for (let i = 0; i < 4; i++) {
+    await store.apply("p1", [{ op: "frame.add", id: `s${i}`, room: "app", name: `Screen ${i}`, kind: "design", design: bigScreen(1200) }], "user");
+  }
+  const doc = await store.read("p1");
+  assert.equal(doc.frames.length, 4);
+  assert.ok(JSON.stringify(doc).length > 256 * 1024, "the canvas is larger than one stored value");
+  const history = await store.history("p1");
+  assert.deepEqual(history.map((entry) => Object.keys(entry).sort()), history.map(() => ["at", "author", "revision", "title"]));
+  const second = await store.version("p1", history.at(-2)!.revision);
+  assert.equal(second!.frames.length, 3);
+  await store.apply("p1", [{ op: "frame.remove", frame: "s0" }, { op: "frame.remove", frame: "s1" }, { op: "frame.remove", frame: "s2" }], "user");
+  assert.equal((await store.read("p1")).frames.length, 1);
+  assert.ok(!storage.keys().includes("canvas/p1.part3"), "parts a smaller document no longer needs are removed");
+  const restored = await store.restore("p1", second!.revision);
+  assert.equal(restored.frames.length, 3);
+});
+
+test("history kept as one list of whole versions still reads, and moves to one value per version on the next change", async () => {
+  const storage = memoryStorage();
+  const doc = applyOps(emptyCanvas("p1"), app, "user");
+  await storage.put("canvas", "p1", { ...doc, revision: 1 });
+  await storage.put("history", "p1", [{ revision: 1, title: "Old", author: "user", at: "2026-01-01T00:00:00.000Z", rooms: doc.rooms, frames: doc.frames }]);
+  const store = new CanvasStore(storage);
+  assert.equal((await store.version("p1", 1))!.frames.length, 2);
+  await store.apply("p1", [{ op: "frame.remove", frame: "signin" }], "user");
+  assert.deepEqual((await store.history("p1")).map((entry) => entry.title), ["Old", 'Removed Sign in']);
+  assert.equal((await storage.get("history", "p1") as object[]).some((entry) => "frames" in entry), false);
+  assert.equal((await store.version("p1", 1))!.frames.length, 2);
+});
+
+test("the canvas opens only the project's canvas-kind agent conversation, never the breakout it once ran in", async (t) => {
+  const db = await openMemoryDb();
+  const app = Fastify({ logger: false });
+  const store = new CanvasStore(memoryStorage());
+  registerCanvasRoutes(app, db, () => store);
+  t.after(async () => { await app.close(); await db.close(); });
+  await db.rows(`insert into projects (id, name, slug) values ('p1', 'One', 'one')`);
+  const linked = async () => (await app.inject({ method: "GET", url: "/api/canvas/p1" })).json().links.conversationId;
+
+  // The design agent began as a PM breakout. Opened as the canvas chat, its
+  // history 404s and a harness choice is refused, so it is not offered.
+  await db.rows(`insert into planning_conversations (id, project_id, title, kind) values ('pconv_breakout', 'p1', 'Design canvas', 'breakout')`);
+  assert.equal(await linked(), null, "the client starts the canvas conversation instead");
+
+  await db.rows(`insert into planning_conversations (id, project_id, title, kind) values ('pconv_canvas', 'p1', 'Design canvas', 'canvas')`);
+  assert.equal(await linked(), "pconv_canvas");
+});

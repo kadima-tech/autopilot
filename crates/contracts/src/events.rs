@@ -5,7 +5,7 @@
 use serde_json::{Map, Value};
 
 use crate::attachments::{AttachmentRef, ImageOutput};
-use crate::domain::{Risk, Severity, WorkstreamStatus};
+use crate::domain::{PushRefusalKind, Risk, Severity, WorkspaceMode, WorkstreamStatus};
 use crate::visual_evidence::VisualEvidence;
 use crate::{contract, payloads};
 
@@ -118,14 +118,14 @@ pub struct DiscoveryRecorded {
     pub message: String,
 }
 
-/// What a human decided on an open discovery.
+/// What resolved an open discovery (the PM or a human on the ticket).
 #[contract]
 pub enum DiscoveryDecisionKind {
     Split,
     AcceptRisk,
 }
 
-/// A human decided an open discovery: split it or accept the risk.
+/// An open discovery was resolved: split it or accept the risk.
 #[contract]
 pub struct DiscoveryDecided {
     #[contract(id)]
@@ -451,6 +451,9 @@ pub struct RunInterrupted {
     pub steps_done: i64,
     #[contract(default)]
     pub steps_total: i64,
+    /// The worker still holds the lease and may carry on.
+    #[contract(default)]
+    pub lease_kept: bool,
 }
 
 #[contract]
@@ -524,6 +527,21 @@ pub struct RunCancelled {
     pub reason: String,
 }
 
+/// A steering message stopped the run; the worker's completion records how it ended.
+#[contract]
+pub struct RunStopRequested {
+    #[contract(id)]
+    pub run_id: String,
+}
+
+/// The run's stored status when it began to be derived from the log.
+#[contract]
+pub struct RunStatusBaselined {
+    #[contract(id)]
+    pub run_id: String,
+    pub status: String,
+}
+
 #[contract]
 pub struct WorkstreamIntegrated {
     pub branch: String,
@@ -543,6 +561,12 @@ pub struct WorkstreamUnpushedHeld {
     pub runtime_id: String,
     pub runtime_name: String,
     pub sha: String,
+    pub refused: Option<UnpushedRefused>,
+}
+
+#[contract]
+pub struct UnpushedRefused {
+    pub kind: PushRefusalKind,
 }
 
 #[contract]
@@ -558,6 +582,79 @@ pub struct WorkstreamUnpushedCleared {
     pub runtime_name: String,
     #[contract(default)]
     pub sha: String,
+}
+
+/// The first claim chose where the workstream's checkout lives.
+#[contract]
+pub struct WorkstreamWorkspaceChosen {
+    pub mode: WorkspaceMode,
+}
+
+/// The mirror is ready; a new branch records its fork point.
+#[contract]
+pub struct WorkstreamWorkspacePrepared {
+    #[contract(nullable, default)]
+    pub branch_base_sha: Option<String>,
+}
+
+/// Preparing the mirror failed; the next claim chooses the mode again.
+#[contract]
+pub struct WorkstreamWorkspaceFailed {
+    #[contract(default)]
+    pub error: String,
+}
+
+/// The branch is on the forge at this commit, as the worker pushed it.
+#[contract]
+pub struct GitPushed {
+    #[contract(id)]
+    pub run_id: Option<String>,
+    pub sha: String,
+}
+
+/// The forge's change request as last read.
+#[contract]
+pub struct ChangeObserved {
+    pub status: Map<String, Value>,
+}
+
+/// The branch's CI as last read; appended only when it changed.
+#[contract]
+pub struct CiObserved {
+    pub state: String,
+    #[contract(nullable, default)]
+    pub status: Option<String>,
+    #[contract(nullable, default)]
+    pub conclusion: Option<String>,
+    #[contract(nullable, default)]
+    pub verified_at: Option<String>,
+}
+
+/// Unpushed commits as a baseline records them.
+#[contract]
+pub struct BaselineUnpushed {
+    #[contract(id)]
+    pub runtime_id: String,
+    pub runtime_name: String,
+    pub sha: String,
+    #[contract(nullable)]
+    pub refused: Option<PushRefusalKind>,
+}
+
+/// The stored state when the workstream began to be derived from the log.
+#[contract]
+pub struct WorkstreamStateBaselined {
+    #[contract(nullable)]
+    pub head_sha: Option<String>,
+    #[contract(nullable)]
+    pub pr_status: Option<Map<String, Value>>,
+    #[contract(nullable)]
+    pub unpushed: Option<BaselineUnpushed>,
+    #[contract(nullable)]
+    pub branch_base_sha: Option<String>,
+    pub repo_ready: bool,
+    #[contract(nullable)]
+    pub workspace_mode: Option<WorkspaceMode>,
 }
 
 #[contract]
@@ -603,6 +700,34 @@ pub struct AttentionResolved {
     pub by: Option<String>,
 }
 
+/// The agent started watching a log or command on an investigation target.
+#[contract]
+pub struct InvestigateWatchStarted {
+    #[contract(id)]
+    pub run_id: String,
+    #[contract(id)]
+    pub watch_id: String,
+    #[contract(id)]
+    pub target_id: String,
+    pub target: String,
+    pub computer: String,
+    /// What is watched, as the bar names it.
+    pub stream: String,
+}
+
+#[contract]
+pub struct InvestigateWatchStopped {
+    #[contract(id)]
+    pub run_id: String,
+    #[contract(id)]
+    pub watch_id: String,
+    #[contract(default)]
+    pub stream: String,
+    /// Why it stopped.
+    #[contract(default)]
+    pub reason: String,
+}
+
 payloads! {
     /// One workstream event: `{ type, payload }`.
     EventPayload, schema: event_payload_schema, parse: parse_event_payload, unknown: "Unknown event type: {}",
@@ -638,16 +763,27 @@ payloads! {
         "run.continued" => RunContinued(RunContinued),
         "user.message" => UserMessage(UserMessage),
         "run.cancelled" => RunCancelled(RunCancelled),
+        "run.stop.requested" => RunStopRequested(RunStopRequested),
+        "run.status.baselined" => RunStatusBaselined(RunStatusBaselined),
         "workstream.integrated" => WorkstreamIntegrated(WorkstreamIntegrated),
         "workstream.archived" => WorkstreamArchived(WorkstreamArchiveChange),
         "workstream.unarchived" => WorkstreamUnarchived(WorkstreamArchiveChange),
         "workstream.unpushed.held" => WorkstreamUnpushedHeld(WorkstreamUnpushedHeld),
         "workstream.unpushed.cleared" => WorkstreamUnpushedCleared(WorkstreamUnpushedCleared),
+        "workstream.workspace.chosen" => WorkstreamWorkspaceChosen(WorkstreamWorkspaceChosen),
+        "workstream.workspace.prepared" => WorkstreamWorkspacePrepared(WorkstreamWorkspacePrepared),
+        "workstream.workspace.failed" => WorkstreamWorkspaceFailed(WorkstreamWorkspaceFailed),
+        "git.pushed" => GitPushed(GitPushed),
+        "change.observed" => ChangeObserved(ChangeObserved),
+        "ci.observed" => CiObserved(CiObserved),
+        "workstream.state.baselined" => WorkstreamStateBaselined(WorkstreamStateBaselined),
         "change.requested" => ChangeRequested(ChangeRequested),
         "change.opened" => ChangeOpened(ChangeOpened),
         "change.ready" => ChangeReady(ChangeReady),
         "change.failed" => ChangeFailed(ChangeFailed),
         "attention.resolved" => AttentionResolved(AttentionResolved),
+        "investigate.watch.started" => InvestigateWatchStarted(InvestigateWatchStarted),
+        "investigate.watch.stopped" => InvestigateWatchStopped(InvestigateWatchStopped),
     }
 }
 

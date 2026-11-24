@@ -8,9 +8,9 @@ import {
   clearDesignTicket,
   designWorkStarted,
   ensureDesignTicket,
-  findDesignTicketForFeature,
   migrateLegacyDesignReviews,
 } from "./design-tickets";
+import { findDesignTicketForFeature } from "./project-task-start";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
 import { EventStore } from "./store";
 import { DesignAgentService } from "./design-agent";
@@ -521,7 +521,9 @@ async function finishDesign(agent: DesignAgentService, stage: string, body?: str
   assert.ok(lease);
   assert.equal(lease.purpose, "design");
   assert.equal(lease.workspace?.branch, "");
-  assert.equal(lease.tools, undefined, "design has no engineering or PM mutation tools");
+  // A design run may ask for tool approvals, but holds no engineering or PM mutation tools.
+  assert.deepEqual(lease.chat?.toolGrants, [], "design has no engineering or PM mutation tools");
+  assert.ok(!lease.tools?.openChangeUrl && !lease.tools?.planningUrl && !lease.tools?.imageUrl, "design has no engineering or PM mutation tools");
   const request = { runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch };
   await agent.handle("rt_1", { type: "design.complete", ...request, status: "completed", artifact: runtimeArtifact(stage, body) });
   return { lease, request };

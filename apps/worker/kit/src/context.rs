@@ -65,6 +65,8 @@ pub struct AdapterContext {
     pub run_id: String,
     /// A scratch directory has no repository: harness state lives in it and nothing is committed.
     pub workspace_kind: ChatWorkspace,
+    /// A checkout the agent only reads and runs things in (a canvas turn's): what it leaves is never committed.
+    pub read_only_checkout: bool,
     /// The run's prompt, composed from the lease's prompt parts.
     pub prompt: ComposedPrompt,
     /// Workstream this run belongs to; harness state is scoped to it.

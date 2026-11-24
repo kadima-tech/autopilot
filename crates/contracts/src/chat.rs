@@ -27,6 +27,7 @@ pub enum ChatSurface {
     Breakout,
     Design,
     Supervisor,
+    Canvas,
 }
 
 #[contract]
@@ -56,6 +57,8 @@ pub enum ToolGrantId {
     PlanningNote,
     #[contract(rename = "planning.config")]
     PlanningConfig,
+    #[contract(rename = "planning.memory")]
+    PlanningMemory,
     #[contract(rename = "memory.propose")]
     MemoryPropose,
 }
@@ -342,6 +345,16 @@ pub fn delivery_note(delivery: Option<&ChatDelivery>) -> Option<&'static str> {
     })
 }
 
+/// The harness a user explicitly chose for a chat (`chat.harness.select`):
+/// kept until changed, on every client, and used by turns sent without one.
+#[view]
+pub struct ChatHarnessChoice {
+    pub adapter: String,
+    /// `None` is the project's account for the harness.
+    pub profile_id: Option<String>,
+    pub model: Option<String>,
+}
+
 #[view]
 pub struct ChatView {
     pub r#ref: ChatRef,
@@ -350,6 +363,11 @@ pub struct ChatView {
     pub entries: Vec<ChatEntry>,
     pub has_older: bool,
     pub pending: Vec<ChatPendingMessage>,
+    /// The explicit harness choice; `None` is the surface's default routing.
+    pub harness: Option<ChatHarnessChoice>,
+    /// A workstream chat: the workstream's version read before the page.
+    #[contract(optional)]
+    pub version: Option<i64>,
 }
 
 /* ------------------------------------------------------------------ */
@@ -923,6 +941,8 @@ fn workstream_line(row: &ChatEventRow) -> String {
         "run.leased" => format!("Leased to {} · epoch {}", s(get("runtimeId")), s(get("epoch"))),
         "run.started" => "Run started".to_string(),
         "attention.resolved" => format!("Attention resolved · {}", s(get("dedupeKey"))),
+        "investigate.watch.started" => crate::investigate::investigation_watch_label(&s(get("stream")), &s(get("computer"))),
+        "investigate.watch.stopped" => crate::investigate::investigation_watch_stopped_label(&s(get("stream")), &s(get("reason"))),
         // Discovery's own account of itself: one text, shared with the ticket.
         "discovery.recorded" | "discovery.decided" => {
             let message = s(get("message"));
@@ -931,6 +951,9 @@ fn workstream_line(row: &ChatEventRow) -> String {
         "workstream.integrated" => format!("Merged into {}", s(get("branch"))),
         "workstream.archived" => "Archived · hidden from the lists (branch kept)".to_string(),
         "workstream.unarchived" => "Restored to the lists".to_string(),
+        "workstream.unpushed.held" if get("refused").is_some_and(Value::is_object) => {
+            format!("The forge refused the push; the commits are held on {}", s(get("runtimeName")))
+        }
         "workstream.unpushed.held" => format!("Unpushed commits are held on {}", s(get("runtimeName"))),
         "workstream.unpushed.cleared" => {
             if s(get("reason")) == "discarded" {
@@ -939,6 +962,7 @@ fn workstream_line(row: &ChatEventRow) -> String {
                 "Unpushed commits were pushed".to_string()
             }
         }
+        "git.pushed" => format!("Pushed {} to the forge", crate::js::slice(&s(get("sha")), 0, 7)),
         other => other.to_string(),
     }
 }
@@ -962,6 +986,20 @@ fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEn
     let kind = row.kind.as_str();
     if WORKSTREAM_ACTIVITY_TYPES.contains(&kind) {
         return activity_entries(row);
+    }
+    // State the header already shows, not something that happened in the conversation.
+    if matches!(
+        kind,
+        "change.observed"
+            | "ci.observed"
+            | "workstream.workspace.chosen"
+            | "workstream.workspace.prepared"
+            | "workstream.workspace.failed"
+            | "workstream.state.baselined"
+            | "run.stop.requested"
+            | "run.status.baselined"
+    ) {
+        return Vec::new();
     }
     vec![match kind {
         "user.message" => text_entry(row, ChatRole::User, s(p.get("text")), p.get("attachments")),
@@ -1009,7 +1047,7 @@ fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEn
         "run.paused" => run_status(row, "paused", ("reason", json!(s(p.get("reason"))))),
         "run.continued" => run_status(row, "continued", ("reason", json!(s(p.get("reason"))))),
         "run.cancelled" => run_status(row, "cancelled", ("reason", json!(s(p.get("reason"))))),
-        "approval.requested" | "approval.resolved" => widget_entry(row, ChatRole::System, WidgetKind::Approval, payload_value(row), None),
+        "approval.requested" | "approval.resolved" => approval_entry(row),
         "change.requested" | "change.opened" | "change.ready" | "change.failed" => {
             widget_entry(row, ChatRole::System, WidgetKind::Change, payload_value(row), None)
         }
@@ -1069,6 +1107,8 @@ pub const PLANNING_TRANSCRIPT_TYPES: &[&str] = &[
     "memory.corrected",
     "breakout.opened",
     "breakout.returned",
+    "approval.requested",
+    "approval.resolved",
     PM_REPORT_EVENT,
 ];
 
@@ -1208,6 +1248,7 @@ impl ChatProjection for PlanningProjection {
             }
             "agent.progress" | "tool.call" => intent_activity_entries(row),
             "panel.focus" => vec![widget_entry(row, ChatRole::Agent, WidgetKind::PlanningFocus, json!({ "focus": p }), None)],
+            "approval.requested" | "approval.resolved" => vec![approval_entry(row)],
             "config.requested" => {
                 let id = s(p.get("request").and_then(|request| request.get("id")));
                 // One card per request, kept where it was asked for while later updates fold into it.
@@ -1517,6 +1558,11 @@ fn chat_role(role: DesignConversationRole) -> ChatRole {
     }
 }
 
+/// An approval card or its decision: an engineering run's, or a design run's tool call.
+fn approval_entry(row: &ChatEventRow) -> ChatEntry {
+    widget_entry(row, ChatRole::System, WidgetKind::Approval, payload_value(row), None)
+}
+
 /// The design agent stream folded the same way as other surfaces.
 struct DesignStreamProjection;
 
@@ -1534,6 +1580,7 @@ impl ChatProjection for DesignStreamProjection {
         match row.kind.as_str() {
             "user.message" => vec![text_entry(row, ChatRole::User, s(p.get("text")), p.get("attachments"))],
             "agent.message" => vec![text_entry(row, ChatRole::Agent, s(p.get("text")), None)],
+            "approval.requested" | "approval.resolved" => vec![approval_entry(row)],
             _ => activity_entries(row),
         }
     }
@@ -1674,6 +1721,22 @@ mod tests {
     }
 
     #[test]
+    fn a_push_shows_in_the_conversation_but_header_state_does_not() {
+        let at = "2026-11-22T10:00:00Z";
+        let rows = vec![
+            row(1, "git.pushed", json!({ "sha": "0123456789abcdef" }), at, None),
+            row(2, "change.observed", json!({ "status": { "state": "open" } }), at, None),
+            row(3, "workstream.workspace.chosen", json!({ "mode": "forge" }), at, None),
+            row(4, "workstream.workspace.prepared", json!({ "branchBaseSha": null }), at, None),
+            row(5, "workstream.workspace.failed", json!({ "error": "x" }), at, None),
+            row(6, "workstream.state.baselined", json!({ "repoReady": true }), at, None),
+        ];
+        let entries = chat_entries_from_events(&WorkstreamProjection, &rows, false);
+        let texts: Vec<_> = entries.iter().map(|entry| (entry.role, entry.text.as_deref())).collect();
+        assert_eq!(texts, vec![(ChatRole::System, Some("Pushed 0123456 to the forge"))]);
+    }
+
+    #[test]
     fn workstream_activity_folds_into_one_burst_ended_by_a_message() {
         let rows = vec![
             row(1, "task.created", json!({ "objective": "Fix it", "risk": "low" }), "2026-11-16T10:00:00Z", None),
@@ -1692,6 +1755,18 @@ mod tests {
         assert_eq!(activity.latest, "a.rs +2 −1");
         assert_eq!(activity.duration, "1m 4s");
         assert_eq!(activity.entries.len(), 3);
+    }
+
+    #[test]
+    fn a_design_runs_tool_approval_is_the_shared_approval_card() {
+        let rows = vec![
+            row(1, "approval.requested", json!({ "approvalId": "apv_1", "action": "tool", "title": "Run python3" }), "2026-11-21T10:00:00Z", Some("t1")),
+            row(2, "approval.resolved", json!({ "approvalId": "apv_1", "decision": "approved" }), "2026-11-21T10:00:05Z", Some("t1")),
+        ];
+        let entries = chat_entries_from_events(&DesignStreamProjection, &rows, false);
+        let kinds: Vec<_> = entries.iter().map(|entry| entry.widget.as_ref().map(|w| w.kind)).collect();
+        assert_eq!(kinds, vec![Some(WidgetKind::Approval), Some(WidgetKind::Approval)]);
+        assert_eq!(entries[0].widget.as_ref().unwrap().data["approvalId"], "apv_1");
     }
 
     #[test]

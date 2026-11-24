@@ -236,6 +236,7 @@ pub const VOICE_VIEW_SYNONYMS: &[(&str, &[&str])] = &[
     ("engineering", &["work", "workstreams"]),
     ("planning", &["plan", "pm", "project manager"]),
     ("design", &["designs"]),
+    ("canvas", &["canvases", "flows"]),
     ("projects", &["project list", "portfolio"]),
 ];
 

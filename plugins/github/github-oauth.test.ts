@@ -98,7 +98,7 @@ test("GitHub OAuth settings require a client id and derive the web host from the
   );
   const settings = parseGithubOAuthSettings({ GITHUB_OAUTH_CLIENT_ID: "client_test" });
   assert.equal(settings.clientId, "client_test");
-  assert.equal(settings.scope, "repo");
+  assert.equal(settings.scope, "repo workflow read:packages");
   assert.equal(settings.baseUrl, "https://github.com");
   assert.equal(
     parseGithubOAuthSettings({ GITHUB_OAUTH_CLIENT_ID: "client_test" }, "https://ghe.example/api/v3")
@@ -138,7 +138,7 @@ test("the device flow stores the OAuth token as the shared account without expos
   assert.equal(flow.verificationUri, "https://github.com/login/device");
   assert.equal(flow.intervalSeconds, 5);
   assert.equal(requests[0]!.body.get("client_id"), "client_test");
-  assert.equal(requests[0]!.body.get("scope"), "repo");
+  assert.equal(requests[0]!.body.get("scope"), "repo workflow read:packages");
 
   const pending = await service.poll("proj_1", flow.flowId);
   assert.equal(pending.state, "pending");

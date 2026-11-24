@@ -4,11 +4,12 @@
 
 use crate::marks::state_glyph;
 use autopilot_shared::present::palette::{NEW_TASK, SEARCH_PLACEHOLDER};
+use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::present::{GroupKey, StateMark};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
-    tooltip, Button, Collapsible, CountTone, DotTone, EmptyNote, Panel, SearchField, SelectableList,
-    StatusDot,
+    tooltip, Button, Collapsible, CountTone, DotTone, EmptyNote, Panel, Resizable, SearchField,
+    SelectableList, StatusDot,
 };
 use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
 use std::rc::Rc;
@@ -222,10 +223,8 @@ impl RenderOnce for Sidebar {
             on_search,
             on_new_task,
         } = self;
-        Panel::new()
-            .w(px(320.))
-            .flex_none()
-            .h_full()
+        let panel = Panel::new()
+            .size_full()
             .border_r_1()
             .child(tools(
                 SearchField::new("sidebar-search")
@@ -249,6 +248,7 @@ impl RenderOnce for Sidebar {
                             .enumerate()
                             .map(|(ix, group)| Self::group(group, ix == 0, &on_toggle, &on_select)),
                     ),
-            )
+            );
+        Resizable::new(panels::ENGINEERING_SIDEBAR, Edge::Right, panel)
     }
 }

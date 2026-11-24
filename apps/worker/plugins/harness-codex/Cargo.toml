@@ -12,7 +12,6 @@ autopilot-worker-kit = { path = "../../kit" }
 anyhow = "1"
 async-trait = "0.1"
 futures = "0.3"
-libc = "0.2"
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 tokio-util = "0.7"

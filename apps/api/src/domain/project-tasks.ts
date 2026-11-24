@@ -23,16 +23,19 @@ import type {
 } from "@autopilot/contracts";
 import {
   PROJECT_TASK_STATUSES,
+  effectiveProjectConfiguration,
   parseImageOutputs,
   parseVisualEvidence,
   projectHarnessPolicy,
   projectTaskDelivery,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { loadHarnessDefaults } from "./app-settings";
 import { toIso } from "../db";
 import { normalizeDesignIntent, normalizeDesignMode, ensureLegacyDesignReviewsMigrated } from "./design-tickets";
 import { designSkipFromRow } from "./project-task-start";
 import { discoveryFromRow } from "./discovery";
+import { investigationFromRow } from "./repeat-report";
 import { trackerDriver, trackerLabels } from "./trackers";
 import { getProjectTaskOriginNote } from "./project-notes";
 import { loadProjectIntegrationView } from "./project-integrations";
@@ -534,6 +537,7 @@ function mapTask(
     designBlock: designBlockFor(designMeta, row, designTicket, featureReview),
     designSkip: String(row.kind ?? "feature") === "design" ? null : designSkipFromRow(row),
     discovery: discoveryFromRow(row),
+    investigation: investigationFromRow(row),
     // Display state only. A local ticket can never be ignored, so a stray flag
     // on one is not surfaced and the board keeps it visible.
     ignored: Boolean(row.external_source) && row.ignored_at != null,
@@ -626,10 +630,12 @@ async function loadWorkerContexts(db: Db, projectIds: string[]): Promise<WorkerC
     taskWorkerAvailability(db),
   ]);
   const byProject = new Map<string, { settings: ReturnType<typeof planningSettingsFrom>; policy: ReturnType<typeof projectHarnessPolicy> }>();
+  const defaults = projects.length ? await loadHarnessDefaults(db) : {};
   for (const project of projects) {
     byProject.set(String(project.id), {
       settings: planningSettingsFrom(project.configuration),
-      policy: projectHarnessPolicy(project.configuration),
+      // The policy in effect: a harness disabled in the global defaults is disabled here too.
+      policy: projectHarnessPolicy(effectiveProjectConfiguration(defaults, project.configuration).configuration),
     });
   }
   return { fleet, byProject };
@@ -685,6 +691,31 @@ export function findProjectTaskRow(db: Db, projectId: string, idOrIdentifier: st
       order by (id=$1) desc limit 1`,
     [idOrIdentifier.trim(), projectId],
   );
+}
+
+/**
+ * A column's order after a move: the order the client sent, kept for the
+ * cards it knew about, with the column as it is now merged in. A submitted
+ * card that has left the column is dropped; a card that entered it since the
+ * client's read keeps its place right after the card it followed, so a stale
+ * board never refuses a move and never drags another card across columns.
+ */
+export function mergeColumnOrder(current: string[], submitted: string[], movingId: string): string[] {
+  const column = new Set([...current, movingId]);
+  const merged = submitted.filter((id, index) => column.has(id) && submitted.indexOf(id) === index);
+  if (!merged.includes(movingId)) merged.push(movingId);
+  let anchor = -1;
+  for (const id of current) {
+    if (id === movingId) continue;
+    const at = merged.indexOf(id);
+    if (at >= 0) {
+      anchor = at;
+      continue;
+    }
+    anchor += 1;
+    merged.splice(anchor, 0, id);
+  }
+  return merged;
 }
 
 export async function listProjectTaskViews(db: Db, projectIds: string[] = []): Promise<ProjectTaskSummary[]> {

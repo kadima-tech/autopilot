@@ -98,6 +98,7 @@ migration step.
 | `autopilot-plugin-engineering` | `plugins/engineering/` | yes | The Engineering view (`view.rs`: the `EngineeringScreen` struct, constructor and `Render`; its sidebar in `view/chrome.rs`; the workstream detail, its header actions, the read-only Run context inspector and the Changes and Memory tabs with their writes in `view/detail.rs`; its workstream list, selection and what the stream says about them in `view/data.rs`), its chat backend (`backend.rs`) and the "Continue in a new workstream" dialog (`fork.rs`) |
 | `autopilot-plugin-planning` | `plugins/planning/` | yes | The Planning view: the screen's state, loads and `Render` in `lib.rs`, the chat backend in `backend.rs`, conversation picking, breakouts and autonomy in `conversations.rs`, the header in `header.rs`, the Memory tab in `memory.rs`, the other tabs in `tabs.rs`, and the Board in `board.rs` with `board/{toolbar,column,card,drag}.rs` |
 | `autopilot-plugin-design` | `plugins/design/` | yes | The Design view: the canvas tabs in `canvas.rs`, the live previews, gallery and full-screen viewer in `preview.rs`, and the inline answer form for a turn's questions in `questions.rs` (its wording and reply in `shared/src/design/questions.rs`) |
+| `autopilot-plugin-canvas` | `plugins/canvas/` | yes | The Canvas view: the design canvas the user and the design agent edit with the same operations. The read model, link routing and operation payloads in `model.rs` (tested), the infinite canvas and its input in `board.rs`, frame sheets in `sheet.rs`, the inspector (Inspect, Patterns) in `inspector.rs`, the Agent tab and the composer docked at the bottom of both tabs in `agent.rs`, Full screen, Play, History and Compare in `overlays.rs`. A design frame's element tree (`design/`: the lenient model, tokens and node operations in `mod.rs`, Figma-style auto-layout in `layout.rs`, the interface rules in `rules.rs`, all tested) is drawn natively by `artboard.rs` and edited element by element in `elements.rs` (layers, properties, insert, order, rule issues). The artboard turns a layout into a list of marks once (cached with the layout) and paints each screen as one element at the zoom's scale; a click is found in the layout (`layout::hit`), text too small to read is drawn as bars, and the board builds only the frames, rooms and links on screen. `bench.rs` measures it: `AUTOPILOT_CANVAS_METER=1` prints each zoom's or pan's frame times, `AUTOPILOT_CANVAS_BENCH=1` runs a scripted zoom and pan sweep (`node scripts/canvas-bench.mjs <api> <project>`, after seeding with `scripts/canvas-seed.mjs`), and `AUTOPILOT_CANVAS_ZOOM=<factor>` opens the first Fit zoomed, for captures. Its server half is `plugins/canvas` (`design.ts` is the element schema and `DESIGN_TOKENS`) |
 | `autopilot-plugin-projects` | `plugins/projects/` | yes | The Projects view: the Head of Product in `supervisor/`, the portfolio in `overview.rs`, a project's page (header, area strip, Overview) in `detail.rs` and its grouped Settings in `settings.rs`, laid out by `shared/src/projects/sections.rs`; the shared tools' editor and grant dialogs in `tools/{editor,grant}.rs`. Its Integrations tab shows the panels the tracker plugins contribute |
 | `autopilot-plugin-linear`, `autopilot-plugin-github` | `plugins/linear/`, `plugins/github/` | yes | The client halves of the Linear and GitHub plugins: each tracker's connection panel in a project's Integrations tab |
 | `autopilot-plugin-settings` | `plugins/settings/` | yes | The Settings view, which the layout places in the Preferences window |
@@ -130,8 +131,8 @@ does not style primitives itself. Each built-in screen is a plugin: its
 | `theme` | The `:root` tokens, `.pill.<status>` and `.board-column-dot.<status>` colours. A test parses `theme.tokens.css` and fails on drift |
 | `present` | Status labels and `workstream_tone` (the web's `statusTone`), `harness_tone` (a harness's dot from its install status), `short` (the one rule for a label cut to one line: whitespace collapsed, at most `max` characters ending in "…"), `plural` / `count_noun`, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`), the explicit open-project set (`OpenProjects`, persisted tab order, switcher rows and search), the close guard (`close_guard`, `CloseGuard`) and overflow split (`tab_layout`), the harness login command and runtime status (`login_command`, `runtimes_online`) and `palette`: the command palette's items, filter (trimmed, case-insensitive substring, twelve rows) and active row (`palette_items`, `filter_palette`, `step_active`, a port of `CommandPalette.tsx`) |
 | `markdown` | Agent Markdown as a block/span tree for native layout; a `ptask_…` id in prose is its own span carrying the id (never in code or an existing link) |
-| `task_refs` | Task references: `find` (the id scanner), `TaskDirectory` (the visible tasks by id, rebuilt on every `board` / `projects` event) and `Resolved` (title, `loading task…` or `unavailable task`; the id is never the label) |
-| `usage` | Recorded run usage and harness health: the status bar's compact allowance and the popover's wording, `HarnessHealth` and its `tone`, `ActiveHarness::allowance` (the active instance's plan/windows) and `account_tone` (an account's dot) |
+| `refs` | References in chat text: `find` (the id scanner for `ptask_`, `ws_`, `run_`, `paction_` and `pnote_` ids), `only_references` (a code span that is only ids resolves; a command line stays code), `RefDirectory` (tasks from the board read, rebuilt on every `board` / `projects` event; the other kinds looked up in batches through `GET /api/references` and re-read on those events) and `Resolved` (a name, `loading workstream…` or `unavailable note`; the id is never the label, only the tooltip) |
+| `usage` | Recorded run usage and harness health: the status bar's compact allowance and the popover's wording, the workstream header's all-runs usage line, `HarnessHealth` and its `tone`, `ActiveHarness::allowance` (the active instance's plan/windows) and `account_tone` (an account's dot) |
 | `actions` | Which write action a workstream offers (`workspaceAction`) and the `/api/commands` payloads |
 
 Nothing outside `apps/native` depends on these crates.
@@ -199,7 +200,7 @@ take every colour from `theme`. No colour literal lives outside `theme.rs`.
 | `ring` | `Ring::new(running)`: the status line's 12px ring, round and accent while running, square and dim otherwise |
 | `list` | `SelectableList` (virtualised `uniform_list` with selection chrome, click and ↓/j ↑/k), the `SelectNext` / `SelectPrevious` actions, `bindings(context)` and the pure `step` |
 | `text_input` | `TextInput`, the field entity (IME, selection, clipboard; Enter / ⌘Enter emit `InputEvent::Submit`, never while an IME composition is open). `.multiline(rows)` wraps, grows to `rows`, then scrolls; Shift+Enter inserts a newline and ↑/↓ move between rows. `.min_rows(n)` starts it taller, `.max_len(n)` caps it at n UTF-16 units like `maxLength`. `.secret()` masks the content (one `*` per byte, so offsets stay aligned) and refuses copy and cut |
-| `markdown` | `markdown::render(text, id, &LinkHandler)`; the host decides what a link click does. `LinkHandler::new(open_url).with_tasks(directory, open_task)` resolves task references as they are laid out |
+| `markdown` | `markdown::render(text, id, &LinkHandler)`; the host decides what a link click does. `LinkHandler::new(open_url).with_tasks(directory, open_task).with_references(wake, open)` resolves references as they are laid out; ids it cannot name yet are queued in the directory and `wake` tells the host to look them up |
 | `chip` | `Chip` (stage filters, summary figures, repository chips; dot, figure, count, active, dashed) and `StageBadge` (a project stage in `Theme::stage` colours) |
 | `select` | `Select`: a dropdown whose chosen value is controlled and whose open state lives in the element |
 | `popover` | A floating panel by its trigger: `popover(id, window, on_dismiss, panel)` returns the click-away backdrop and the anchored panel (deferred above the screen), `popover_above` opens upward (`Select::upward`, the composer's harness picker), and `surface(id)` / `surface_above(id)` is the panel's bordered surface that covers web previews. `Select`, the top bar's overflow menu and the project switcher use it |
@@ -363,7 +364,7 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
 
 - **Shell**, mirroring the former workbench (`shell/top_bar.rs`, `shell/sidebar.rs`,
   `shell/status_bar.rs`; their data and actions in `view/chrome.rs`):
-  - Top bar: All Work plus the projects the user explicitly opened, in the
+  - Top bar: All Projects plus the projects the user explicitly opened, in the
     persisted open order. The strip is not the catalog: a project appears
     only after it is opened from the switcher (or another explicit project
     navigation), each tab has a close control, and the close only edits
@@ -373,9 +374,23 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     project switcher beside the tabs lists every catalog project and marks
     the open ones; with no open projects the strip shows a direct open
     action. The selected project still filters the sidebar through
-    `project_filter` / `ProjectScope`; the views
-    toggle (Engineering · Design · Planning · Projects), which marks the
-    screen on show. Every view switches inside this window (⌘1
+    `project_filter` / `ProjectScope`. Navigation is flipped
+    (`autopilot_shared::navigation`, `host/navigation.rs`): the views toggle
+    lists the selected tab's views and marks the one on show. On a project
+    tab they are the Project view's sub-views, read from that project's
+    stored workflow (`GET /api/projects/:id/workflow`) in the workflow's
+    order: Planning (the Project Lead, never missing) plus whatever else the
+    workflow has, by default Engineering, Design and Canvas. Until the
+    workflow is read, or when the read fails, the project has the default.
+    A node whose plugin is switched off is left out, except the lead. A node's
+    view is the layout's view for its contribution when there is one, else
+    one keyed by the contribution (Canvas, off the default layout), shared by
+    every project. Each project tab reopens on the sub-view it showed last
+    (`projectViews` in the state file), Planning at first. On All Projects
+    the toggle offers the portfolio and All Work (the views the layout
+    routes `project.close` and `workstream.open` to). A view an intent
+    shows that the tab does not list is added at the end of the toggle
+    while it is on show. Every view switches inside this window (⌘1
     Engineering, ⌘2 Planning, ⌘3 Projects, and the View menu). A
     `--screen` argument or a control `show {route}` opens that screen, and
     the state file remembers the screen,
@@ -410,9 +425,10 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     pressing it opens the anchored "Harness & usage" popover with one row per
     harness × account/credential instance (named by the account title, not its
     email; shared accounts appear once, an instance that reports nothing says
-    so). Percentage rows pair a labelled bar with the percentage; a
-    credit-metered harness shows how much money is left. The project's
-    recorded usage follows. The window is captured before the dialog opens
+    so; a harness with no account says "No account is connected.", and a
+    stale reading says its age in amber). Percentage rows pair a labelled bar
+    with the percentage; a credit-metered harness shows how much money is left.
+    The window is captured before the dialog opens
     (`harness::capture_png`, scaled down until it fits the API's 8 MB
     limit), the dialog shows the screenshot and the context, and "File bug"
     posts `/api/bug-reports` with the PNG as a data URL. The context is the
@@ -425,8 +441,8 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     sections the user opened or closed are kept in the per-user `--state`
     file with the workstream and tab. Opening and closing tabs is navigation
     only: no project, sync, permission or worker state changes.
-- Detail: title, status, branch, harness/model, diffstat, tests, PR number,
-  objective, attention items, and tabs:
+- Detail: title, status, branch, harness/model, usage recorded over its runs,
+  diffstat, tests, PR number, objective, attention items, and tabs:
   - **Activity**: the workstream's chat (see the chat module above): the
     transcript (first `task.created` as the prompt, runs of tool calls,
     thinking and progress folded into one expandable activity row), pinned
@@ -443,6 +459,11 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     in the tooltip; a task that is gone or not visible reads "unavailable
     task" with no link. `EngineeringView` owns the one `TaskDirectory` every
     chat's `LinkHandler` resolves against, so every surface behaves the same.
+    Message text is selectable: dragging paints the range and ⌘C/⌃C copies
+    it (`autopilot_ui::selection`); selection only listens on text, so wheel
+    scrolling, cards and the composer keep their drag behaviour. Planning
+    focus links, workstream titles and pull-request numbers navigate through
+    the same `LinkHandler` as prose links.
     Times are local (`localtime_r`'s offset at each instant, so
     DST is right), like the web. The header shows the objective flattened
     to one plain line.
@@ -840,6 +861,19 @@ squeezed. The native view lives in the element's state, which GPUI drops
 the first frame the element is not drawn, so switching tab or screen,
 closing an overlay or the window removes it.
 
+- **Stills.** A live view trails its element by a frame and re-lays its page
+  out, in its own web process, whenever its size changes. Where a page is
+  drawn at a size that changes every frame (the Canvas while it zooms),
+  `web_preview::still` is used instead: WebKit lays the page out once, off
+  screen, at a fixed size (the Canvas uses the app's 1280×960 window), and
+  its snapshot is an ordinary GPUI image, painted in the same frame as its
+  frame and scaled by the GPU. Stills are cached by page, render three at a
+  time, and a slot keeps its previous still while a changed page renders.
+  The Canvas's full screen and Play still show the live page.
+  New Canvas screens are not HTML: a design frame is an element tree drawn
+  natively (see `autopilot-plugin-canvas` above), so stills only serve older
+  HTML frames. A still is drawn to fill its frame exactly at every zoom,
+  never capped at its own pixel size.
 - **Overlays.** A native view always draws above GPUI. Overlays mark
   themselves with `web_preview::cover()` (the dialog, a select's menu, the
   design gallery and viewer); a preview painted before the last cover hides
@@ -1120,15 +1154,21 @@ transcribes each clip with the default engine). The last two read the
 models from `AUTOPILOT_VOICE_TEST_DOWNLOAD` when it is set, else from the
 app's own folder.
 
-## Packaging (planned; not built yet)
+## Packaging and updates
 
-The native app would ship as its own bundle. The
-development bundle `scripts/native.mjs` builds (Info.plist, icon, ad-hoc
-signature) is the starting point; a release also needs a real version and a
-Developer ID signature with the hardened runtime, and notarisation.
-Release builds should switch GPUI from `runtime_shaders` to precompiled
-Metal shaders (that needs Xcode's Metal toolchain on the build machine), so
-the first window does not pay for shader compilation. It needs no
-entitlements: it only makes outbound HTTPS to the control plane and reads
-its own window for `capture`. A bundled app also needs a way to find or
-start a stack, which `scripts/native.mjs` does for development today.
+Every main commit is built on the Mac Studio runner and published as a
+`dev-<build>` prerelease. The app checks for newer builds, installs them and
+relaunches ("Check for Updates…" in the Autopilot menu). How it works, the
+first-launch step and the runner setup are in
+[`docs/native-dev-builds.md`](../native-dev-builds.md). `scripts/native-bundle.mjs`
+builds the bundle (Info.plist with version, build number and commit, icon,
+ad-hoc signature) for both `pnpm native` and `scripts/native-release.mjs`.
+
+Still to do for a stable release: a Developer ID signature with the hardened
+runtime, and notarisation. Release builds should also switch GPUI from
+`runtime_shaders` to precompiled Metal shaders (that needs Xcode's Metal
+toolchain on the build machine), so the first window does not pay for shader
+compilation. The app needs no entitlements: it only makes outbound HTTPS to
+the control plane and reads its own window for `capture`. A downloaded
+bundle connects to `http://127.0.0.1:3001` unless `AUTOPILOT_API_URL` or
+`--api` says otherwise; it does not start a stack itself.

@@ -14,6 +14,9 @@ unicode-segmentation = "1"
 # need Xcode's separately-downloaded Metal toolchain.
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 
+[dev-dependencies]
+gpui = { version = "=0.2.2", features = ["runtime_shaders", "test-support"] }
+
 # Versions match what gpui 0.2.2 already links, so these add no new crates.
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = { version = "0.24", features = ["highsierra"] }

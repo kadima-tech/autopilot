@@ -6,6 +6,7 @@ import test from "node:test";
 import { configureAttachmentStore } from "./attachments";
 import { CommandService } from "./commands";
 import { availableVerifyActions, projectPlaybook, verifyCommand } from "./project-playbook";
+import { CheckoutLeases } from "./checkout-provisioning";
 import { EventStore } from "./store";
 import { openMemoryDb } from "../db/testing";
 
@@ -43,6 +44,10 @@ test("workstream.verify runs the playbook command on the runtime and keeps a scr
     pushVault: async () => {},
     releaseWorkspaces: () => undefined,
     wake: () => undefined,
+    checkoutLeases: new CheckoutLeases(),
+    verifyRuntimes: async () => [
+      { runtimeId: "rt_a", name: "Studio", transport: "shared", forgeWorkspace: false, checkoutOnDemand: true, publicKey: null },
+    ],
     execInWorkspace: async (input: { action: string }) => {
       asked.push(input);
       return input.action === "capture"
@@ -57,10 +62,13 @@ test("workstream.verify runs the playbook command on the runtime and keeps a scr
   assert.equal(asked[0].command, "pnpm test");
   assert.equal(asked[0].runtimeId, "rt_a");
   assert.equal(asked[0].workspace, "/data/ws1/home");
+  assert.equal((tests as any).result.state, "existing");
+  assert.equal((tests as any).result.runtimeName, "Studio");
 
   const shot = await commands.execute({ type: "workstream.verify", payload: { workstreamId: "ws1", action: "capture", route: "design" } } as any);
   assert.equal(shot.ok, true, JSON.stringify(shot));
   assert.match(String((shot as any).result.imageUrl), /^\/api\/attachments\//);
+  assert.equal((shot as any).result.runtimeName, "Studio");
   const events = await db.rows<Record<string, any>>(`select type from events where run_id = 'r1' and type = 'agent.image'`);
   assert.equal(events.length, 1);
 

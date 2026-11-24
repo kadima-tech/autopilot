@@ -1,0 +1,316 @@
+//! GitHub access for a worker (`github-access.ts`): allowed by default, with
+//! the intercepted operations of `GITHUB_INTERCEPTS`.
+//!
+//! The table is ordered and the first entry that matches a command decides:
+//! `platform` (refused; the platform does and records it), `approval` (always
+//! asks the user) or `allow` (a carve-out). See `docs/github-access.md`.
+
+use std::sync::OnceLock;
+
+use regex::Regex;
+
+use crate::tool_approval::parse_shell;
+use crate::{constant_table, contract, view};
+
+#[contract]
+pub enum GithubInterceptHandling {
+    Platform,
+    Approval,
+    Allow,
+}
+
+/// One intercepted operation; field meanings as in `GithubIntercept` (TypeScript).
+#[view]
+pub struct GithubIntercept {
+    pub operation: String,
+    pub words: Vec<String>,
+    pub args: Vec<String>,
+    pub methods: Vec<String>,
+    pub path: Option<String>,
+    pub handling: GithubInterceptHandling,
+    pub why: String,
+    pub instead: Option<String>,
+    pub examples: Vec<String>,
+}
+
+/// An intercepted command, as a tool approval carries it (`handling` is never `allow`).
+#[view]
+pub struct GithubInterceptMatch {
+    pub operation: String,
+    pub handling: GithubInterceptHandling,
+    pub why: String,
+    pub instead: Option<String>,
+}
+
+/// The intercepted GitHub operations, in the order they are checked.
+pub fn github_intercepts() -> &'static [GithubIntercept] {
+    constant_table!("GITHUB_INTERCEPTS", Vec<GithubIntercept>)
+}
+
+const WRAPPERS: &[&str] = &["env", "command", "exec", "nohup", "nice", "sudo", "timeout", "xargs", "stdbuf", "time"];
+const SHELLS: &[&str] = &["bash", "sh", "zsh", "dash"];
+const GIT_VALUE_OPTIONS: &[&str] = &["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"];
+const GH_API_VALUE_OPTIONS: &[&str] =
+    &["-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field", "--input", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview"];
+const GH_API_BODY_OPTIONS: &[&str] = &["-f", "--raw-field", "-F", "--field", "--input"];
+const MAX_DEPTH: usize = 4;
+
+struct Patterns {
+    program: Regex,
+    duration: Regex,
+    assignment: Regex,
+    shell_c: Regex,
+    short_flags: Regex,
+    short_flag: Regex,
+    method_attached: Regex,
+    mutation: Regex,
+}
+
+fn patterns() -> &'static Patterns {
+    static PATTERNS: OnceLock<Patterns> = OnceLock::new();
+    PATTERNS.get_or_init(|| Patterns {
+        program: Regex::new(r"^[A-Za-z_./][A-Za-z0-9_./+-]*$").unwrap(),
+        duration: Regex::new(r"^[0-9]+(\.[0-9]+)?[smhd]?$").unwrap(),
+        assignment: Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*=").unwrap(),
+        shell_c: Regex::new(r"^-[A-Za-z]*c[A-Za-z]*$").unwrap(),
+        short_flags: Regex::new(r"^-[A-Za-z]+$").unwrap(),
+        short_flag: Regex::new(r"^-[A-Za-z]$").unwrap(),
+        method_attached: Regex::new(r"^-X[A-Za-z]+$").unwrap(),
+        mutation: Regex::new(r"(?i)\bmutation\b").unwrap(),
+    })
+}
+
+/// The compiled `path` of each entry, by position in the table.
+fn entry_paths() -> &'static [Option<Regex>] {
+    static PATHS: OnceLock<Vec<Option<Regex>>> = OnceLock::new();
+    PATHS.get_or_init(|| github_intercepts().iter().map(|entry| entry.path.as_deref().map(|path| Regex::new(path).expect("an intercept path compiles"))).collect())
+}
+
+fn basename(word: &str) -> &str {
+    word.rsplit('/').next().unwrap_or(word)
+}
+
+/// The commands a segment runs, as the table reads them (`commandsOf`).
+fn commands_of(words: &[String], depth: usize) -> Vec<Vec<String>> {
+    let p = patterns();
+    let mut rest = words;
+    while rest.first().is_some_and(|word| WRAPPERS.contains(&basename(word))) {
+        rest = &rest[1..];
+        while rest.first().is_some_and(|word| word.starts_with('-') || p.assignment.is_match(word) || p.duration.is_match(word) || !p.program.is_match(word)) {
+            rest = &rest[1..];
+        }
+    }
+    let Some(first) = rest.first() else { return Vec::new() };
+    let program = basename(first);
+    if SHELLS.contains(&program) && depth < MAX_DEPTH {
+        let flag = rest.iter().enumerate().skip(1).find(|(_, word)| p.shell_c.is_match(word)).map(|(index, _)| index);
+        return match flag.and_then(|flag| rest.get(flag + 1)) {
+            Some(script) => parse_shell(script).segments.iter().flat_map(|segment| commands_of(segment, depth + 1)).collect(),
+            None => Vec::new(),
+        };
+    }
+    let args = &rest[1..];
+    if program == "git" {
+        let mut i = 0;
+        while i < args.len() && args[i].starts_with('-') {
+            i += if GIT_VALUE_OPTIONS.contains(&args[i].as_str()) { 2 } else { 1 };
+        }
+        let mut out = vec!["git".to_string()];
+        out.extend(args.iter().skip(i).cloned());
+        return vec![out];
+    }
+    if program == "gh" {
+        let mut kept = vec!["gh".to_string()];
+        let mut i = 0;
+        while i < args.len() {
+            let word = &args[i];
+            if word == "-R" || word == "--repo" {
+                i += 1;
+            } else if !word.starts_with("--repo=") && !(word.starts_with("-R") && word.chars().count() > 2) {
+                kept.push(word.clone());
+            }
+            i += 1;
+        }
+        return vec![kept];
+    }
+    let mut out = vec![program.to_string()];
+    out.extend(args.iter().cloned());
+    vec![out]
+}
+
+fn argument_matches(pattern: &str, word: &str) -> bool {
+    if let Some(prefix) = pattern.strip_suffix('*') {
+        return word.starts_with(prefix);
+    }
+    if pattern.starts_with("--") {
+        return word == pattern || word.starts_with(&format!("{pattern}="));
+    }
+    let p = patterns();
+    if p.short_flag.is_match(pattern) {
+        return p.short_flags.is_match(word) && word.contains(&pattern[1..]);
+    }
+    word == pattern
+}
+
+/// The method and endpoint of a `gh api` call; a GraphQL call is `QUERY` or `MUTATION`.
+pub fn gh_api_request(args: &[String]) -> (String, String) {
+    let p = patterns();
+    let mut method: Option<String> = None;
+    let mut path = String::new();
+    let mut body = false;
+    let mut i = 0;
+    while i < args.len() {
+        let word = args[i].as_str();
+        let (name, inline) = match word.find('=') {
+            Some(at) if word.starts_with("--") => (&word[..at], Some(&word[at + 1..])),
+            _ => (word, None),
+        };
+        if name == "-X" || name == "--method" {
+            method = Some(inline.or(args.get(i + 1).map(String::as_str)).unwrap_or("").to_uppercase());
+            if inline.is_none() {
+                i += 1;
+            }
+        } else if p.method_attached.is_match(word) {
+            method = Some(word[2..].to_uppercase());
+        } else if GH_API_VALUE_OPTIONS.contains(&name) {
+            if GH_API_BODY_OPTIONS.contains(&name) {
+                body = true;
+            }
+            if inline.is_none() {
+                i += 1;
+            }
+        } else if !word.starts_with('-') && path.is_empty() {
+            let trimmed = word.trim_start_matches('/');
+            path = trimmed.split('?').next().unwrap_or("").to_string();
+        }
+        i += 1;
+    }
+    if path == "graphql" {
+        let mutation = args.iter().any(|word| p.mutation.is_match(word));
+        return ((if mutation { "MUTATION" } else { "QUERY" }).to_string(), path);
+    }
+    (method.unwrap_or_else(|| (if body { "POST" } else { "GET" }).to_string()), path)
+}
+
+fn entry_matches(index: usize, rule: &GithubIntercept, words: &[String]) -> bool {
+    if words.len() < rule.words.len() {
+        return false;
+    }
+    if !rule.words.iter().enumerate().all(|(i, word)| word == "*" || words[i] == *word) {
+        return false;
+    }
+    let rest = &words[rule.words.len()..];
+    if !rule.args.is_empty() && !rest.iter().any(|word| rule.args.iter().any(|pattern| argument_matches(pattern, word))) {
+        return false;
+    }
+    let path = &entry_paths()[index];
+    if !rule.methods.is_empty() || path.is_some() {
+        let (method, endpoint) = gh_api_request(rest);
+        if !rule.methods.is_empty() && !rule.methods.contains(&method) {
+            return false;
+        }
+        if path.as_ref().is_some_and(|path| !path.is_match(&endpoint)) {
+            return false;
+        }
+    }
+    true
+}
+
+fn intercept_of(words: &[String]) -> Option<GithubInterceptMatch> {
+    let rule = github_intercepts().iter().enumerate().find(|(index, rule)| entry_matches(*index, rule, words)).map(|(_, rule)| rule)?;
+    if rule.handling == GithubInterceptHandling::Allow {
+        return None;
+    }
+    Some(GithubInterceptMatch { operation: rule.operation.clone(), handling: rule.handling, why: rule.why.clone(), instead: rule.instead.clone() })
+}
+
+/// `gh` and `git` invocations hidden inside a substitution: every run of words from one to the next.
+fn substituted_commands(command: &str) -> Vec<Vec<String>> {
+    let tokens: Vec<&str> = command.split(|c: char| c.is_whitespace() || ";&|()`'\"<>".contains(c)).filter(|token| !token.is_empty()).collect();
+    let starts: Vec<usize> = tokens.iter().enumerate().filter(|(_, token)| matches!(basename(token), "gh" | "git")).map(|(index, _)| index).collect();
+    starts
+        .iter()
+        .enumerate()
+        .map(|(n, start)| tokens[*start..*starts.get(n + 1).unwrap_or(&tokens.len())].iter().map(|token| token.to_string()).collect())
+        .collect()
+}
+
+/// Whether a shell command is an intercepted GitHub operation; `platform` wins over `approval`.
+pub fn github_intercept(segments: &[Vec<String>], command: &str, unsafe_: bool) -> Option<GithubInterceptMatch> {
+    let mut commands: Vec<Vec<String>> = segments.iter().flat_map(|segment| commands_of(segment, 0)).collect();
+    if unsafe_ {
+        commands.extend(substituted_commands(command).iter().flat_map(|words| commands_of(words, 0)));
+    }
+    let found: Vec<GithubInterceptMatch> = commands.iter().filter_map(|words| intercept_of(words)).collect();
+    let platform = found.iter().position(|found| found.handling == GithubInterceptHandling::Platform);
+    platform.or(if found.is_empty() { None } else { Some(0) }).map(|index| found[index].clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tool_approval::{default_tool_approval_rules, tool_approval_allowed, tool_approval_subject};
+    use serde_json::json;
+
+    fn bash(command: &str) -> crate::tool_approval::ToolApprovalSubject {
+        tool_approval_subject("Bash", json!({ "command": command }).as_object().unwrap())
+    }
+
+    #[test]
+    fn every_example_in_the_table_is_decided_by_its_own_entry() {
+        let extra: Vec<String> = [default_tool_approval_rules(), &["bash:gh".to_string(), "bash:git push".to_string()]].concat();
+        for entry in github_intercepts() {
+            assert!(!entry.examples.is_empty(), "{}", entry.operation);
+            for example in &entry.examples {
+                let subject = bash(example);
+                let expected = (entry.handling != GithubInterceptHandling::Allow).then(|| entry.operation.clone());
+                assert_eq!(subject.intercept.as_ref().map(|found| found.operation.clone()), expected, "{example}");
+                if expected.is_some() {
+                    assert_eq!(subject.rule, None, "{example}");
+                    assert!(!tool_approval_allowed(&subject, &extra), "{example}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn github_work_outside_the_list_runs_without_a_new_rule() {
+        for command in [
+            "gh pr view 499 --json headRefName,commits",
+            "gh run view 123 --log-failed | tail -50",
+            "gh api repos/kadima-tech/autopilot/issues/505/comments -f body=thanks",
+            "gh api graphql -f query='query { viewer { login } }'",
+            "gh auth status",
+            "git ls-remote origin main",
+        ] {
+            let subject = bash(command);
+            assert_eq!(subject.intercept, None, "{command}");
+            assert!(tool_approval_allowed(&subject, default_tool_approval_rules()), "{command}");
+        }
+    }
+
+    #[test]
+    fn wrappers_shells_and_substitutions_do_not_hide_an_operation() {
+        for command in [
+            "env GH_DEBUG=1 gh repo delete acme/app --yes",
+            "timeout 30 git push --force origin main",
+            "bash -lc 'gh release delete v1 --yes'",
+            "echo $(gh repo delete acme/app --yes)",
+            "git -C ../other push -f",
+            "gh -R acme/app repo edit --visibility public",
+        ] {
+            assert_eq!(bash(command).intercept.map(|found| found.handling), Some(GithubInterceptHandling::Approval), "{command}");
+        }
+        assert_eq!(bash("gh repo delete x --yes && gh pr create --fill").intercept.map(|found| found.handling), Some(GithubInterceptHandling::Platform));
+    }
+
+    #[test]
+    fn gh_api_reads_its_method_and_endpoint() {
+        let words = |list: &[&str]| list.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+        assert_eq!(gh_api_request(&words(&["/repos/a/b/pulls?state=open", "--jq", ".[]"])), ("GET".into(), "repos/a/b/pulls".into()));
+        assert_eq!(gh_api_request(&words(&["repos/a/b/pulls", "-f", "title=x"])), ("POST".into(), "repos/a/b/pulls".into()));
+        assert_eq!(gh_api_request(&words(&["-XPATCH", "repos/a/b"])), ("PATCH".into(), "repos/a/b".into()));
+        assert_eq!(gh_api_request(&words(&["--method=delete", "repos/a/b"])), ("DELETE".into(), "repos/a/b".into()));
+        assert_eq!(gh_api_request(&words(&["graphql", "-f", "query=mutation { x }"])), ("MUTATION".into(), "graphql".into()));
+    }
+}

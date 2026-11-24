@@ -1,12 +1,13 @@
 //! CI where it belongs: a workstream's branch runs and their logs
-//! (`GET /api/workstreams/:id/ci`, `…/ci/runs/:id`), each workstream's CI in
-//! one word for the selector (`GET /api/ci/summary`), and the default
+//! (`GET /api/workstreams/:id/ci`, `…/ci/runs/:id`), each workstream's CI as
+//! the control plane last observed it (the view's `ci`), and the default
 //! branch's CI on the project that owns it (`GET /api/projects/:id/ci`).
 //! These are the read models and the wording and rules that decide what each
 //! surface shows. The server reads each provider through its registry, so
 //! nothing here names a provider. Everything is read-only.
 
 use crate::de;
+pub use autopilot_contracts::workstream_presentation::CiObservation;
 use crate::present::{self, glyph, StateMark, Tone};
 use serde::Deserialize;
 
@@ -28,6 +29,11 @@ pub enum CheckStatus {
 }
 
 impl CheckStatus {
+    /// A status that will not change: the run finished.
+    pub fn is_final(self) -> bool {
+        !matches!(self, Self::Running | Self::Pending)
+    }
+
     pub fn parse(key: &str) -> Self {
         match key {
             "passed" => Self::Passed,
@@ -455,92 +461,20 @@ pub struct BranchCiView {
     #[serde(deserialize_with = "de::string")]
     pub branch: String,
     pub change: Option<i64>,
+    /// The commits whose runs the server looked up by commit (the pushed head,
+    /// the change request's head): every run of these is in `runs`.
+    pub commits: Vec<String>,
     pub runs: Vec<CiRun>,
     #[serde(deserialize_with = "de::opt_string")]
     pub message: Option<String>,
 }
 
 impl BranchCiView {
-    /// What the branch's CI says now: the newest commit's runs, rolled up.
-    pub fn summary(&self, workstream_id: &str) -> CiSummary {
-        let sha = self.runs.first().map(|run| run.sha.as_str());
-        let latest: Vec<&CiRun> = self
-            .runs
-            .iter()
-            .filter(|run| Some(run.sha.as_str()) == sha)
-            .collect();
-        let status = rollup(latest.iter().map(|run| run.status()));
-        let conclusion = latest
-            .iter()
-            .find(|run| Some(run.status()) == status && run.conclusion.is_some())
-            .and_then(|run| run.conclusion.clone());
-        CiSummary {
-            workstream_id: workstream_id.to_owned(),
-            state: self.state.clone(),
-            status: status.map(|status| status_key(status).to_owned()),
-            conclusion,
-            verified_at: self.verified_at.clone(),
-            message: self.message.clone(),
-        }
+    /// Whether this read holds every run of `sha`. One that does not must be
+    /// read from the server, which reads the provider when it lacks it too.
+    pub fn covers(&self, sha: &str) -> bool {
+        self.commits.iter().any(|commit| commit == sha)
     }
-}
-
-fn status_key(status: CheckStatus) -> &'static str {
-    match status {
-        CheckStatus::Passed => "passed",
-        CheckStatus::Failed => "failed",
-        CheckStatus::Running => "running",
-        CheckStatus::Pending => "pending",
-        CheckStatus::Cancelled => "cancelled",
-        CheckStatus::Skipped => "skipped",
-    }
-}
-
-/// The server's `rollupStatus`: any failure fails a set, then running, then
-/// queued; `None` when nothing ran.
-pub fn rollup(statuses: impl IntoIterator<Item = CheckStatus>) -> Option<CheckStatus> {
-    let all: Vec<CheckStatus> = statuses.into_iter().collect();
-    if all.is_empty() {
-        return None;
-    }
-    let has = |status| all.contains(&status);
-    Some(if has(CheckStatus::Failed) {
-        CheckStatus::Failed
-    } else if has(CheckStatus::Running) {
-        CheckStatus::Running
-    } else if has(CheckStatus::Pending) {
-        CheckStatus::Pending
-    } else if has(CheckStatus::Passed) {
-        CheckStatus::Passed
-    } else if has(CheckStatus::Cancelled) {
-        CheckStatus::Cancelled
-    } else {
-        CheckStatus::Skipped
-    })
-}
-
-/// A workstream's CI in one word, for the selector and the header.
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CiSummary {
-    #[serde(deserialize_with = "de::string")]
-    pub workstream_id: String,
-    #[serde(deserialize_with = "de::string")]
-    pub state: String,
-    #[serde(deserialize_with = "de::opt_string")]
-    pub status: Option<String>,
-    #[serde(deserialize_with = "de::opt_string")]
-    pub conclusion: Option<String>,
-    #[serde(deserialize_with = "de::opt_string")]
-    pub verified_at: Option<String>,
-    #[serde(deserialize_with = "de::opt_string")]
-    pub message: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct CiSummaries {
-    pub items: Vec<CiSummary>,
 }
 
 /// Whether a read made at `verified_at` is too old to call current.
@@ -578,17 +512,13 @@ pub fn mark(
     mark
 }
 
-impl CiSummary {
-    pub fn mark(&self, now: i64) -> StateMark {
-        let stale = is_stale(self.verified_at.as_deref(), now)
-            .then(|| present::age_words(self.verified_at.as_deref().unwrap_or_default(), now));
-        mark(
-            &self.state,
-            self.status.as_deref().map(CheckStatus::parse),
-            self.conclusion.as_deref(),
-            stale,
-        )
-    }
+/// A workstream's CI as the control plane last observed it, with the read's age when it is old.
+pub fn observed_mark(ci: Option<&CiObservation>, now: i64) -> StateMark {
+    let Some(ci) = ci else {
+        return StateMark::new(glyph::NONE, "Not read yet", Tone::Faint);
+    };
+    let stale = is_stale(ci.verified_at.as_deref(), now).then(|| present::age_words(ci.verified_at.as_deref().unwrap_or_default(), now));
+    mark(&ci.state, ci.status.as_deref().map(CheckStatus::parse), ci.conclusion.as_deref(), stale)
 }
 
 /// One repository's default-branch CI, on the project that owns it.
@@ -720,6 +650,39 @@ pub fn freshness(verified_at: Option<&str>) -> String {
     }
 }
 
+/// The run details this client already holds, so opening a run asks the
+/// server only for what is missing. A finished run does not change, so it is
+/// kept; a running one is always read again.
+#[derive(Debug, Default)]
+pub struct HeldRuns {
+    held: std::collections::HashMap<String, CiRunDetail>,
+}
+
+impl HeldRuns {
+    pub fn get(&self, run_id: &str) -> Option<&CiRunDetail> {
+        self.held.get(run_id)
+    }
+
+    /// Keep a detail the server answered, when its run finished.
+    pub fn keep(&mut self, detail: &CiRunDetail) {
+        if detail.run.status().is_final() {
+            self.held.insert(detail.run.id.clone(), detail.clone());
+        }
+    }
+
+    /// Runs the server just listed. One running again (a re-run keeps its id)
+    /// drops what was held of it.
+    pub fn observe(&mut self, runs: &[CiRun]) {
+        for run in runs.iter().filter(|run| !run.status().is_final()) {
+            self.held.remove(&run.id);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.held.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -839,20 +802,6 @@ mod tests {
     }
 
     #[test]
-    fn the_summary_rolls_up_the_newest_commit_only() {
-        let view = ok(vec![
-            run("582", "new", "running", None),
-            run("581", "new", "failed", Some("timed_out")),
-            run("580", "old", "passed", None),
-        ]);
-        let summary = view.summary("ws1");
-        assert_eq!(summary.status.as_deref(), Some("failed"));
-        assert_eq!(summary.conclusion.as_deref(), Some("timed_out"));
-        assert_eq!(summary.mark(NOW).label, "Timed out");
-        assert_eq!(ok(vec![]).summary("ws1").mark(NOW).label, "No runs yet");
-    }
-
-    #[test]
     fn every_state_has_its_own_words_and_a_shape_beside_its_colour() {
         let words: Vec<String> = ["unconfigured", "connection_required", "denied", "error"]
             .iter()
@@ -879,13 +828,8 @@ mod tests {
 
     #[test]
     fn an_old_read_says_its_age_and_is_never_live() {
-        let summary = CiSummary {
-            state: "ok".into(),
-            status: Some("passed".into()),
-            verified_at: Some(iso(43 * 60)),
-            ..Default::default()
-        };
-        let mark = summary.mark(NOW);
+        let observed = CiObservation { state: "ok".into(), status: Some("passed".into()), conclusion: None, verified_at: Some(iso(43 * 60)) };
+        let mark = observed_mark(Some(&observed), NOW);
         assert_eq!(mark.label, "Passed · 43 minutes old");
         assert_eq!(mark.tone, Tone::Faint);
         let view = BranchCiView {
@@ -979,5 +923,32 @@ mod tests {
     fn conclusions_read_as_words() {
         assert_eq!(conclusion_label("timed_out"), "Timed out");
         assert_eq!(conclusion_label("action_required"), "Action required");
+    }
+
+    #[test]
+    fn a_read_covers_only_the_commits_it_looked_up() {
+        let view = BranchCiView {
+            commits: vec!["c0ffee1".into()],
+            runs: vec![run("590", "c0ffee1", "running", None), run("580", "aaa", "passed", None)],
+            ..ok(vec![])
+        };
+        assert!(view.covers("c0ffee1"));
+        // A commit seen only in the branch's history may be cut off by its window.
+        assert!(!view.covers("aaa"));
+        assert!(!view.covers("d00d"));
+    }
+
+    #[test]
+    fn finished_runs_are_held_and_a_rerun_drops_them() {
+        let mut held = HeldRuns::default();
+        let detail = |status: &str| CiRunDetail { run: run("581", "aaa", status, None), jobs: vec![] };
+        held.keep(&detail("running"));
+        assert!(held.get("581").is_none(), "a running run is read again");
+        held.keep(&detail("failed"));
+        assert_eq!(held.get("581").map(|d| d.run.status.as_str()), Some("failed"));
+        held.observe(&[run("581", "aaa", "failed", None)]);
+        assert!(held.get("581").is_some());
+        held.observe(&[run("581", "aaa", "running", None)]);
+        assert!(held.get("581").is_none(), "a re-run is read again");
     }
 }

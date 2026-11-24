@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { gitlab, gitlabDraft, stripGitLabDraftPrefix } from "./forge";
+import type { SentRequest } from "../../apps/api/src/plugins/testing";
 
 test("GitLab draft state is read from the explicit flag or the title prefix", () => {
   assert.equal(gitlabDraft({ draft: true }), true);
@@ -19,8 +20,8 @@ test("marking a GitLab merge request ready removes the draft marker from its tit
   assert.equal(stripGitLabDraftPrefix("Add notes"), "Add notes");
 });
 
-/** GitLab answering one comparison; returns the URLs it was asked for. */
-function fakeGitLab(t: { after(fn: () => void): void }, comparison: { status?: number; body: unknown }) {
+/** GitLab answering one comparison; returns the URLs it was asked for, and records each request in `sent`. */
+function fakeGitLab(t: { after(fn: () => void): void }, comparison: { status?: number; body: unknown }, sent: SentRequest[] = []) {
   const saved = { GITLAB_TOKEN: process.env.GITLAB_TOKEN, GITLAB_HOST: process.env.GITLAB_HOST };
   const realFetch = globalThis.fetch;
   t.after(() => {
@@ -33,9 +34,10 @@ function fakeGitLab(t: { after(fn: () => void): void }, comparison: { status?: n
   process.env.GITLAB_TOKEN = "glpat_test";
   delete process.env.GITLAB_HOST;
   const asked: string[] = [];
-  globalThis.fetch = (async (url: string, init?: { headers?: Record<string, string> }) => {
+  globalThis.fetch = (async (url: string, init?: { method?: string; body?: string; headers?: Record<string, string> }) => {
     assert.equal(init?.headers?.["private-token"], "glpat_test");
     asked.push(url);
+    sent.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body) : null });
     return new Response(JSON.stringify(comparison.body), { status: comparison.status ?? 200 });
   }) as typeof fetch;
   return asked;
@@ -124,4 +126,23 @@ test("a GitLab comparison that timed out or left a diff out is marked partial", 
 
   fakeGitLab(t, { status: 404, body: { message: "404 Not Found" } });
   await assert.rejects(gitlab.compare("https://gitlab.com/acme/app.git", "main", "ws/missing"), /GitLab could not compare main with ws\/missing: 404 Not Found/);
+});
+
+test("GitLab closes a superseded merge request with a note saying why", async (t) => {
+  const sent: SentRequest[] = [];
+  fakeGitLab(t, { body: { iid: 7, web_url: "https://gitlab.com/acme/app/-/merge_requests/7", state: "closed" } }, sent);
+
+  const closed = await gitlab.closeChangeRequest({ repo: { slug: "acme/app", remoteUrl: "git@gitlab.com:acme/app.git" }, number: 7, comment: "Superseded." });
+
+  const mr = "https://gitlab.com/api/v4/projects/acme%2Fapp/merge_requests/7";
+  assert.deepEqual(
+    sent.map(({ url, method, body }) => [method, url, body]),
+    [
+      ["POST", `${mr}/notes`, { body: "Superseded." }],
+      ["PUT", mr, { state_event: "close" }],
+      ["GET", mr, null],
+    ],
+  );
+  assert.equal(closed.state, "closed");
+  assert.equal(closed.merged, false);
 });

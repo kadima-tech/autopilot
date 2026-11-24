@@ -1,0 +1,165 @@
+/*
+ * How a workstream is presented, decided once and shipped with every
+ * workstream view: the state its header and sidebar row show, the sidebar
+ * group it belongs to, whether it is active or needs the user, and whether the
+ * "This run stopped." banner shows. Clients render it; API readers (views,
+ * planning, supervisor, voice) use `workstreamActive` / `workstreamNeedsAction`.
+ * `crates/contracts/src/workstream_presentation.rs` is held to the same answers
+ * by `fixtures/presentation.json`.
+ */
+
+import { changeRequestReadiness, type ChangeRequestStatus } from "./index";
+
+export const WORKSTREAM_STATES = [
+  "archived",
+  "no_branch",
+  "queued",
+  "working",
+  "needs_you",
+  "run_failed",
+  "cancelled",
+  "conflict",
+  "ci_failing",
+  "ci_running",
+  "draft",
+  "blocked",
+  "ready_to_merge",
+  "in_review",
+  "merged",
+] as const;
+export type WorkstreamState = (typeof WORKSTREAM_STATES)[number];
+
+export type PresentationTone = "faint" | "normal" | "accent" | "amber" | "red" | "green";
+
+/** Sidebar groups, top to bottom. Attention items also list in `needs_action`, one row each. */
+export const SIDEBAR_GROUPS = ["ready", "needs_action", "running", "backlog", "queued", "recent", "archived"] as const;
+export type SidebarGroup = (typeof SIDEBAR_GROUPS)[number];
+
+export const WORKSTREAM_STATE_LABELS: Record<WorkstreamState, { label: string; tone: PresentationTone }> = {
+  archived: { label: "Archived", tone: "faint" },
+  no_branch: { label: "No branch", tone: "faint" },
+  queued: { label: "Queued", tone: "faint" },
+  working: { label: "Working", tone: "amber" },
+  needs_you: { label: "Needs you", tone: "amber" },
+  run_failed: { label: "Run failed", tone: "red" },
+  cancelled: { label: "Cancelled", tone: "faint" },
+  conflict: { label: "Merge conflicts", tone: "amber" },
+  ci_failing: { label: "CI failing", tone: "red" },
+  ci_running: { label: "CI running", tone: "amber" },
+  draft: { label: "Draft", tone: "normal" },
+  blocked: { label: "Blocked", tone: "amber" },
+  ready_to_merge: { label: "Ready to merge", tone: "green" },
+  in_review: { label: "In review", tone: "accent" },
+  merged: { label: "Merged", tone: "green" },
+};
+
+/** The workstream statuses that are still in play: not finished, not backlog. `in_progress` is the retired name of `running`. */
+export const ACTIVE_WORKSTREAM_STATUSES = ["queued", "running", "in_progress", "needs_action", "ready_for_review", "ready_to_merge"] as const;
+
+/** A CI reading of the branch, as the control plane last observed it. */
+export interface CiObservation {
+  /** `ok` when it was read; anything else says why it was not. */
+  state: string;
+  /** The newest commit's runs rolled up: passed, failed, running, pending, cancelled, skipped. */
+  status: string | null;
+  conclusion: string | null;
+  verifiedAt: string | null;
+}
+
+/** What presentation reads from a workstream view. */
+export interface PresentationInput {
+  status: string;
+  archived: boolean;
+  branch: string;
+  prNumber: number | null;
+  prUrl: string | null;
+  changeRequest?: ChangeRequestStatus | null;
+  ci?: CiObservation | null;
+  attentionCount: number;
+  latestRunStatus: string | null;
+}
+
+export interface WorkstreamPresentation {
+  state: WorkstreamState;
+  label: string;
+  tone: PresentationTone;
+  group: SidebarGroup;
+  active: boolean;
+  needsAction: boolean;
+  /** The "This run stopped." banner: the latest run failed or stalled. */
+  stopped: boolean;
+}
+
+export function workstreamActive(input: Pick<PresentationInput, "status" | "archived">): boolean {
+  return !input.archived && (ACTIVE_WORKSTREAM_STATUSES as readonly string[]).includes(input.status);
+}
+
+export function workstreamNeedsAction(input: Pick<PresentationInput, "status" | "archived" | "attentionCount">): boolean {
+  return !input.archived && (input.status === "needs_action" || input.attentionCount > 0);
+}
+
+function sidebarGroup(input: PresentationInput): SidebarGroup {
+  if (input.archived) return "archived";
+  switch (input.status) {
+    case "ready_for_review":
+    case "ready_to_merge":
+      return "ready";
+    case "running":
+    case "in_progress":
+      return "running";
+    case "backlog":
+      return "backlog";
+    case "queued":
+      return "queued";
+    case "done":
+    case "cancelled":
+    case "failed":
+      return "recent";
+    default:
+      return "needs_action";
+  }
+}
+
+function workstreamState(input: PresentationInput): WorkstreamState {
+  if (input.archived) return "archived";
+  switch (input.status) {
+    case "done":
+      return "merged";
+    case "cancelled":
+      return "cancelled";
+    case "failed":
+      return "run_failed";
+    case "needs_action":
+      return "needs_you";
+    case "running":
+    case "in_progress":
+      return "working";
+  }
+  if (input.branch.trim() === "" || input.status === "backlog") return "no_branch";
+  if (input.status === "queued") return "queued";
+  const ci = input.ci?.state === "ok" ? input.ci.status : null;
+  const readiness = changeRequestReadiness(input.changeRequest);
+  if (readiness === "merged") return "merged";
+  if (readiness === "conflict") return "conflict";
+  if (ci === "failed") return "ci_failing";
+  if (readiness === "draft") return "draft";
+  if (ci === "running" || ci === "pending") return "ci_running";
+  if (readiness === "blocked") return "blocked";
+  if (readiness === "ready") return "ready_to_merge";
+  // A branch merged locally, with no change request, is ready once the run says so.
+  const linked = input.prNumber != null || input.prUrl != null;
+  if (!linked && input.status === "ready_to_merge") return "ready_to_merge";
+  return "in_review";
+}
+
+export function workstreamPresentation(input: PresentationInput): WorkstreamPresentation {
+  const state = workstreamState(input);
+  return {
+    state,
+    ...WORKSTREAM_STATE_LABELS[state],
+    group: sidebarGroup(input),
+    active: workstreamActive(input),
+    needsAction: workstreamNeedsAction(input),
+    stopped: !input.archived && (input.latestRunStatus === "failed" || input.latestRunStatus === "stalled"),
+  };
+}

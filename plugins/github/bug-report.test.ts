@@ -8,6 +8,7 @@ import {
   BUG_REPORT_MARKER,
   bugReportOptionsFromEnv,
   buildBugReportBody,
+  bugReportSymptom,
   type BugReportDeps,
 } from "./bug-report";
 import type { GithubFetchLike } from "./github";
@@ -295,5 +296,122 @@ test("a dry run returns the body and makes no GitHub calls", async () => {
   assert.ok(res.json().body.startsWith(BUG_REPORT_MARKER));
   assert.equal(github.calls.length, 0);
   assert.equal(resolved, false);
+  await app.close();
+});
+
+const FAILING_CALL = {
+  surface: "canvas",
+  surfaceId: "pchat_1",
+  callerKind: "canvas" as const,
+  toolId: "autopilot.canvas.capture",
+  command: "autopilot tool autopilot.canvas.capture '{}'",
+  error: "No checkout of this project is recorded on ws_0123456789 at 2026-11-20T10:00:00.000Z",
+};
+
+test("the body names the computer the user was on and its runtime", () => {
+  const body = buildBugReportBody({
+    description: "x",
+    context: context({
+      computer: {
+        name: "Sjaak's MacBook Pro",
+        machineId: "mach_abc",
+        host: "sjaak-mbp",
+        runtime: { id: "rt_macbook", name: "Sjaak's MacBook Pro", status: "online" },
+      },
+    }),
+  });
+  assert.match(body, /\| \*\*Computer\*\* \| Sjaak's MacBook Pro · runtime `rt_macbook` · online · machine `mach_abc` · host `sjaak-mbp` \|/);
+
+  const noRuntime = buildBugReportBody({
+    description: "x",
+    context: context({ computer: { name: "Laptop", machineId: null, host: null, runtime: null } }),
+  });
+  assert.match(noRuntime, /\| \*\*Computer\*\* \| Laptop · no runtime on this computer \|/);
+  assert.match(buildBugReportBody({ description: "x", context: context() }), /\| \*\*Computer\*\* \| — \|/, "older clients send none");
+});
+
+test("a report from a failing call names surface, caller kind, tool and the full error", () => {
+  const body = buildBugReportBody({ description: "x", context: context({ failingCall: FAILING_CALL }) });
+  assert.match(body, /### Failing call/);
+  assert.match(body, /\| \*\*Surface\*\* \| `canvas` \(`pchat_1`\) \|/);
+  assert.match(body, /\| \*\*Caller\*\* \| Canvas turn \|/);
+  assert.match(body, /\| \*\*Tool\*\* \| `autopilot\.canvas\.capture` \|/);
+  assert.match(body, new RegExp(`\\| \\*\\*Symptom\\*\\* \\| \`${bugReportSymptom(FAILING_CALL)}\` \\|`));
+  assert.ok(body.includes(FAILING_CALL.error), "the error is carried in full");
+});
+
+test("the symptom key ignores ids, times and numbers but not the tool or caller", () => {
+  const key = bugReportSymptom(FAILING_CALL);
+  assert.match(key, /^sym_[0-9a-f]{12}$/);
+  assert.equal(
+    bugReportSymptom({ ...FAILING_CALL, surfaceId: "pchat_2", error: "No checkout of this project is recorded on ws_fedcba9876 at 2026-11-23T08:00:00.000Z" }),
+    key,
+  );
+  assert.notEqual(bugReportSymptom({ ...FAILING_CALL, toolId: "image.add" }), key);
+  assert.notEqual(bugReportSymptom({ ...FAILING_CALL, callerKind: "pm" }), key);
+});
+
+test("a still-fails report links the earlier issues and their pull requests", async () => {
+  const symptom = bugReportSymptom(FAILING_CALL);
+  let query = "";
+  const github = fakeGithub({
+    [`GET /search/issues`]: () => ({ json: { items: [{ number: 583 }, { number: 573 }, { number: 590, pull_request: {} }] } }),
+    [`GET ${REPO}/issues/573`]: () => ({ json: { number: 573, title: "Capture fails", state: "closed", html_url: "https://github.com/kadima-tech/autopilot/issues/573" } }),
+    [`GET ${REPO}/issues/573/timeline`]: () => ({
+      json: [
+        { event: "labeled" },
+        {
+          event: "cross-referenced",
+          source: { type: "issue", issue: { number: 580, title: "Fix capture", state: "closed", html_url: "https://github.com/kadima-tech/autopilot/pull/580", pull_request: { merged_at: "2026-11-21T00:00:00Z" } } },
+        },
+        { event: "cross-referenced", source: { type: "issue", issue: { number: 575, title: "Mention", state: "open", html_url: "x" } } },
+      ],
+    }),
+    [`GET ${REPO}/issues/583`]: () => ({ json: { number: 583, title: "Capture still fails", state: "closed", html_url: "https://github.com/kadima-tech/autopilot/issues/583" } }),
+    [`GET ${REPO}/issues/583/timeline`]: () => ({ json: [] }),
+    [`GET ${REPO}/labels/bug`]: () => ({ json: { name: "bug" } }),
+    [`POST ${REPO}/issues`]: () => ({ status: 201, ...created }),
+  });
+  const wrapped: GithubFetchLike = (input, init) => {
+    if (input.includes("/search/issues")) query = new URL(input).searchParams.get("q") ?? "";
+    return github.fetch(input, init);
+  };
+  const app = await server({ fetch: wrapped, resolveToken: async () => "t" });
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/bug-reports",
+    payload: { title: "Capture still fails", context: context({ failingCall: FAILING_CALL }), earlierIssues: [573] },
+  });
+
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(query, `repo:kadima-tech/autopilot is:issue "${symptom}"`);
+  const earlier = res.json().earlier;
+  assert.deepEqual(
+    earlier.map((e: any) => e.number),
+    [573, 583],
+    "named first, then found, each once; pull requests in the results are skipped",
+  );
+  assert.deepEqual(earlier[0].pullRequests, [
+    { number: 580, url: "https://github.com/kadima-tech/autopilot/pull/580", title: "Fix capture", state: "merged" },
+  ]);
+  const filed = github.calls.find((c) => c.method === "POST" && c.path === `${REPO}/issues`)!.body.body as string;
+  assert.match(filed, /### Earlier attempts/);
+  assert.match(filed, /\[#573\]\(https:\/\/github\.com\/kadima-tech\/autopilot\/issues\/573\) Capture fails \(closed\)/);
+  assert.match(filed, /Pull requests: \[#580\]\(https:\/\/github\.com\/kadima-tech\/autopilot\/pull\/580\) Fix capture \(merged\)/);
+  assert.match(filed, /\[#583\][^\n]*\n  - Pull requests: none linked/);
+  await app.close();
+});
+
+test("an earlier issue that cannot be read is still linked, with a warning", async () => {
+  const github = fakeGithub({
+    [`GET ${REPO}/labels/bug`]: () => ({ json: { name: "bug" } }),
+    [`POST ${REPO}/issues`]: () => ({ status: 201, ...created }),
+  });
+  const app = await server({ fetch: github.fetch, resolveToken: async () => "t" });
+  const res = await app.inject({ method: "POST", url: "/api/bug-reports", payload: { title: "t", context: context(), earlierIssues: [12] } });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.deepEqual(res.json().earlier, [{ number: 12, url: "", title: "", state: "", pullRequests: [] }]);
+  assert.match(res.json().warnings.join("\n"), /Issue #12 could not be read/);
+  assert.equal(github.calls.some((c) => c.path === "/search/issues"), false, "no failing call, no search");
   await app.close();
 });

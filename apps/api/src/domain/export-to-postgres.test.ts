@@ -69,6 +69,10 @@ insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, cip
   ('cred_1', 'hp_1', 'claude', 'claude_code_oauth_token', 'vault_install', '{"v": 1, "alg": "x"}');
 insert into access_grants (id, project_id, environment, environment_key, kind, identity, state, vault_id, ciphertext)
   values ('gnt_1', 'proj_1', 'Org / app / Production', 'org-app-production', 'cloud project', 'agent-app-production', 'ready', 'vault_install', '{"v": 1, "alg": "x"}'::jsonb);
+insert into investigation_targets (id, project_id, name, name_key, kind, runtime_id, scope, details, state)
+  values ('itg_1', 'proj_1', 'MyApp', 'myapp', 'app', 'rt_local', 'Read its logs', '{"logs": ["~/Library/Logs/MyApp/app.log"]}'::jsonb, 'approved');
+insert into investigation_rules (id, level, behavior, pattern, project_id, runtime_id, origin_runtime_id)
+  values ('irl_1', 'user', 'allow', 'Run(appctl restart:*)', 'proj_1', 'rt_local', 'rt_local');
 insert into repo_local_sources (repo_id, machine_id, path) values ('repo_1', 'mach_1', '/Users/me/src/autopilot');
 insert into project_vault_files (id, project_id, repo_id, rel_path, vault_id, ciphertext, size, sha256, mode, source_machine) values
   ('pvf_1', 'proj_1', 'repo_1', '.env', 'vault_install', '{"v": 1, "alg": "x"}', 12, 'aa', 384, 'mach_1');
@@ -127,6 +131,7 @@ insert into chat_turns (id, surface, chat_id, conversation_id, review_id, adapte
   ('bturn_1', 'breakout', 'pconv_2', 'pconv_2', null, 'claude', 'completed', '{}'),
   ('designrun_1', 'design', 'dreview_1', null, 'dreview_1', 'claude', 'completed', '{"stage": "spec"}');
 insert into chat_requests (surface, chat_id, request_key, status, result) values ('planning', 'pconv_1', 'req_1', 'done', '{"turnId": "pturn_1"}');
+insert into chat_harness_choices (surface, chat_id, adapter, profile_id, model) values ('planning', 'pconv_1', 'claude', null, 'opus');
 insert into chat_pending_messages (id, surface, chat_id, request_key, position, text, mode, status) values ('pmsg_1', 'planning', 'pconv_1', 'req_2', 1, 'Also check the docs', 'queue', 'pending');
 insert into memories (id, project_id, title, statement, tags, author_id, assessed_by, source_session_surface, source_session_id) values
   ('mem_1', 'proj_1', 'Retry policy', 'Retry transient failures with backoff.', '["retry"]', 'pm', 'claude', 'pm', 'pturn_1');

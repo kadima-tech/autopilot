@@ -7,11 +7,13 @@ use autopilot_chat::widgets::images::gallery;
 use autopilot_chat::widgets::tone_line;
 use autopilot_chat::{ChatWidget, WidgetCx};
 use autopilot_shared::chat::ChatEntry;
+use autopilot_shared::de::text_at;
 use autopilot_shared::pm_report::pm_report;
 use autopilot_shared::present::Tone;
+use autopilot_ui::markdown;
 use autopilot_ui::theme::{color, theme};
 use autopilot_ui::{Pill, Tag};
-use gpui::{div, prelude::*, AnyElement, App, Window};
+use gpui::{div, prelude::*, AnyElement, App, SharedString, Window};
 
 /// `pm.report`: what a worker's completion, failure, block or decision request
 /// means, and who has to act. A terse report stays one quiet line.
@@ -33,6 +35,7 @@ impl ChatWidget for Report {
         let report = pm_report(&data.data);
         let project_id = data.text("supervisorProjectId");
         let project_name = data.text("supervisorProjectName");
+        let workstream_id = text_at(&data.data["report"], "workstreamId");
         let reply = data.data["supervisorSourceSeq"]
             .as_i64()
             .filter(|seq| *seq > 0 && !project_id.is_empty())
@@ -49,7 +52,18 @@ impl ChatWidget for Report {
                     .child(Pill::new(report.pill_status(), report.pill_label()))
                     .child(div().flex_1())
                     .when(!report.workstream_title.is_empty(), |el| {
-                        el.child(hint(report.workstream_title.clone()))
+                        let title = report.workstream_title.clone();
+                        if !workstream_id.is_empty() && ctx.links.can_open_workstream() {
+                            let links = ctx.links.clone();
+                            let id = workstream_id.clone();
+                            el.child(markdown::link(
+                                SharedString::from(format!("pm-workstream-{}", entry.key)),
+                                title,
+                                move |_, cx| links.open_workstream(&id, cx),
+                            ))
+                        } else {
+                            el.child(hint(title))
+                        }
                     }),
             )
             .when(!project_name.is_empty(), |el| {

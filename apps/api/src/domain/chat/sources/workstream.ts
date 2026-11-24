@@ -1,5 +1,5 @@
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
-import type { AgentToolAccess, ChatRef, EventInput, LeaseGit, LeaseGitForge, LeaseGitForgeWorkspace, LeaseGitMirror } from "@autopilot/contracts";
+import { randomUUID } from "node:crypto";
+import type { AgentToolAccess, ChatRef, EventInput, LeaseGit, LeaseGitForge, LeaseGitForgeWorkspace, LeaseGitMirror, WorkspaceMode } from "@autopilot/contracts";
 import {
   leaseChat,
   parseEvent,
@@ -10,7 +10,7 @@ import {
 import type { Db } from "../../../db";
 import { attachmentMetadata, attachmentPayloads, runInputAttachmentIds } from "../../attachments";
 import type { CommandService } from "../../commands";
-import { buildWorkerKickoffTask } from "../../design-handoff";
+import { buildWorkerKickoffTask, DesignMissingError } from "../../design-handoff";
 import { profilePayload } from "../../harness-profiles";
 import { leaseCredentialFor, runtimeVaultAccess } from "../../harness-credentials";
 import { leaseProjectFiles, localSeedFor } from "../../project-vault";
@@ -22,13 +22,14 @@ import {
   decideWorkspaceClaim,
   fixedWorkspaceMode,
   FORGE_ACCESS_PATH,
+  unpushedRefusedWaitReason,
   unpushedWaitReason,
   workspaceWaitReason,
-  type WorkspaceMode,
 } from "../../forge-workspace";
 import { providerForRemote, remoteHost, sealedForgeAccess } from "../../providers";
+import { runKickoffBrief } from "../../workstream-brief";
 import { pinLeaseTools, resolveLeaseToolGrants } from "../../tools";
-import type { GitGrant } from "../../git-http";
+import { sameToken, type GitGrant } from "../../git-http";
 import { baseRefFor, type RepoManager } from "../../repo-manager";
 import type { MemoryService } from "../../memory";
 import type { EventStore } from "../../store";
@@ -41,6 +42,9 @@ import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, 
 import { effectiveConfiguration } from "../../app-settings";
 import { playbookPrompt, playbookRecordPrompt, playbookRecords, projectPlaybook } from "../../project-playbook";
 import { prepareDiscoveryRun } from "../../discovery";
+import { prepareInvestigationRun } from "../../repeat-report";
+import { projectRepos, repoSwitchOffered, repoSwitchPrompt } from "../../repo-switch";
+import { investigatePrompt } from "../../investigate";
 import {
   MAX_RUN_RECOVERIES,
   markRunResumed,
@@ -70,12 +74,6 @@ interface Lease {
   incarnation?: string;
 }
 
-function sameToken(left: string, right: string): boolean {
-  const a = createHash("sha256").update(left).digest();
-  const b = createHash("sha256").update(right).digest();
-  return timingSafeEqual(a, b);
-}
-
 export const WORKSTREAM_LEASE_TTL_MS = 60000;
 
 /** Why a queued run waits when its repository's vault files cannot be opened by the connected computers. */
@@ -89,13 +87,16 @@ export async function failUnleasedRun(
   run: Row,
   error: string,
   shown = error,
+  code: string | null = null,
 ): Promise<void> {
-  const failed = await db.one<Row>(
-    `update runs set status = 'failed', error = $2, finished_at = now()
-      where id = $1 and status not in ('completed','failed','cancelled') returning id`,
-    [run.id, error],
-  );
-  if (failed) await store.append(run.workstream_id, [{ type: "run.failed", payload: { runId: run.id, error: shown } }], "system");
+  await store.transact(String(run.workstream_id), "system", async (tx, append) => {
+    const failed = await tx.one<Row>(
+      `update runs set error = $2, error_code = $3, finished_at = now()
+        where id = $1 and status not in ('completed','failed','cancelled') returning id`,
+      [run.id, error, code],
+    );
+    if (failed) append([{ type: "run.failed", payload: { runId: run.id, error: shown } }]);
+  });
 }
 
 /**
@@ -126,13 +127,14 @@ export class WorkstreamTurnSource implements TurnSource {
     return this.leases.get(runId)?.runtimeId ?? null;
   }
 
-  private interruptedEvent(checkpoint: RunCheckpoint, reason: string, recoverable: boolean): EventInput {
+  private interruptedEvent(checkpoint: RunCheckpoint, reason: string, recoverable: boolean, leaseKept: boolean): EventInput {
     return {
       type: "run.interrupted",
       payload: {
         runId: checkpoint.runId,
         reason,
         recoverable,
+        leaseKept,
         recoveries: checkpoint.recoveries,
         maxRecoveries: MAX_RUN_RECOVERIES,
         branch: checkpoint.branch ?? "",
@@ -165,17 +167,17 @@ export class WorkstreamTurnSource implements TurnSource {
    * Record one interruption for this run and show it in the run's own log.
    * Returns the checkpoint plus whether automatic recovery is still allowed.
    */
-  private async noteInterruption(run: Row, reason: string): Promise<{ checkpoint: RunCheckpoint; recoverable: boolean }> {
+  private async noteInterruption(run: Row, reason: string, leaseKept = false): Promise<{ checkpoint: RunCheckpoint; recoverable: boolean }> {
     const checkpoint = await recordRunInterruption(this.db, run, reason);
     const recoverable = checkpoint.recoveries < MAX_RUN_RECOVERIES;
-    await this.store.append(String(run.workstream_id), [this.interruptedEvent(checkpoint, reason, recoverable)], "system");
+    await this.store.append(String(run.workstream_id), [this.interruptedEvent(checkpoint, reason, recoverable, leaseKept)], "system");
     return { checkpoint, recoverable };
   }
 
   /** The same run waits for another worker: no new task, branch or worktree. */
   private async requeueRun(run: Row): Promise<void> {
     await this.db.rows(
-      `update runs set status = 'recovering', runtime_id = null, error = null, waiting = null, finished_at = null
+      `update runs set runtime_id = null, error = null, waiting = null, finished_at = null
         where id = $1 and status not in ('completed','failed','cancelled')`,
       [run.id],
     );
@@ -184,13 +186,16 @@ export class WorkstreamTurnSource implements TurnSource {
   /** Recovery is bounded out: park with the named reason and one explicit resume. */
   private async parkRun(run: Row, checkpoint: RunCheckpoint, reason: string): Promise<void> {
     const parked = parkedReason(checkpoint, reason);
-    await this.db.rows(
-      `update runs set status = 'stalled', runtime_id = null, error = $2, waiting = null, finished_at = now()
-        where id = $1 and status not in ('completed','failed','cancelled')`,
-      [run.id, parked],
-    );
-    await parkRunCheckpoint(this.db, String(run.id), parked);
-    await this.store.append(String(run.workstream_id), [{ type: "run.stalled", payload: { runId: String(run.id), reason: parked } }], "system");
+    await this.store.transact(String(run.workstream_id), "system", async (tx, append) => {
+      const parking = await tx.one<Row>(
+        `update runs set runtime_id = null, error = $2, waiting = null, finished_at = now()
+          where id = $1 and status not in ('completed','failed','cancelled') returning id`,
+        [run.id, parked],
+      );
+      if (!parking) return;
+      await parkRunCheckpoint(tx, String(run.id), parked);
+      append([{ type: "run.stalled", payload: { runId: String(run.id), reason: parked } }]);
+    });
   }
 
   /** Make one run's lease unusable, then resume it or park it. */
@@ -212,7 +217,7 @@ export class WorkstreamTurnSource implements TurnSource {
     if (!checkpoint) return;
     await this.store.append(
       String(lease.workstreamId),
-      [this.resumedEvent(checkpoint, lease, `Resumed on the same worker after an interruption; continuing from ${safePointOf(checkpoint)}.`)],
+      [this.resumedEvent(checkpoint, lease, `Resumed on the same worker after an interruption; continuing from ${safePointOf(checkpoint, true)}.`)],
       "system",
     );
   }
@@ -335,6 +340,7 @@ export class WorkstreamTurnSource implements TurnSource {
       changedPaths: msg.changedPaths,
       mergesCleanly: msg.mergesCleanly,
       unpushedHead: msg.unpushedHead,
+      pushRefused: msg.pushRefused,
     });
     this.store.bus.emit("message", { kind: "runtime" });
     return { surface: "workstream", id: lease.workstreamId };
@@ -398,10 +404,16 @@ export class WorkstreamTurnSource implements TurnSource {
   }
 
   async cancel(turnId: string) {
-    const run = await this.db.one<Row>(
-      `update runs set status = 'cancelled', finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
-      [turnId],
-    );
+    const row = await this.db.one<Row>(`select workstream_id from runs where id = $1`, [turnId]);
+    if (!row) return null;
+    const { result: run } = await this.store.transact(String(row.workstream_id), "user", async (tx, append) => {
+      const stopping = await tx.one<Row>(
+        `update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
+        [turnId],
+      );
+      if (stopping) append([{ type: "run.stop.requested", payload: { runId: turnId } }]);
+      return stopping;
+    });
     if (!run) return null;
     return { runtimeId: this.holder(turnId), released: false };
   }
@@ -431,7 +443,7 @@ export class WorkstreamTurnSource implements TurnSource {
         marked += 1;
         continue;
       }
-      await this.noteInterruption(run, reason);
+      await this.noteInterruption(run, reason, true);
       await this.db.rows(`update leases set expires_at = now() + interval '60 seconds' where id = $1`, [run.lease_id]);
       const git = run.lease_git ? this.leaseGit(run.lease_git) : undefined;
       this.leases.set(String(run.id), {
@@ -486,7 +498,7 @@ export class WorkstreamTurnSource implements TurnSource {
     // a tree the other is still writing.
     const candidates = await this.db.rows<Row>(
       `select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
-              w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id,
+              w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id, w.unpushed_refused,
               w.project_task_id as ws_project_task_id, t.title as task_title,
               t.objective as task_objective, t.risk as task_risk, t.routing as task_routing
          from runs r
@@ -527,6 +539,11 @@ export class WorkstreamTurnSource implements TurnSource {
           await this.noteWaiting(run, unpushedWaitReason(String(computer?.name ?? holder), computer?.status === "online"));
           continue;
         }
+        if (holder && run.unpushed_refused) {
+          const computer = await this.db.one<Row>(`select name from runtimes where id = $1`, [holder]);
+          await this.noteWaiting(run, unpushedRefusedWaitReason(String(computer?.name ?? holder), run.unpushed_refused));
+          continue;
+        }
         const profileId = run.profile_id ? String(run.profile_id) : null;
         const resolved = await leaseCredentialFor(this.db, runtimeId, profileId);
         if (!resolved.ok) continue;
@@ -548,10 +565,11 @@ export class WorkstreamTurnSource implements TurnSource {
           await this.noteWaiting(run, options.fleet?.[claim.skip] ? null : workspaceWaitReason(claim.skip));
           continue;
         }
-        await this.db.rows(`update workstreams set workspace_mode = $2 where id = $1 and workspace_mode is null`, [
-          run.workstream_id,
-          claim.mode,
-        ]);
+        const workstreamId = String(run.workstream_id);
+        await this.store.appendIf(workstreamId, [{ type: "workstream.workspace.chosen", payload: { mode: claim.mode } }], "system", async (tx) => {
+          const current = await tx.one<Row>(`select workspace_mode from workstreams where id = $1`, [workstreamId]);
+          return current?.workspace_mode == null;
+        });
         if (claim.mode === "mirror" && run.repo_ready !== true) {
           // Cloning can take minutes: the run stays queued and the hub is woken when the mirror is ready.
           void this.commands.prepareWorkstream?.(String(run.workstream_id));
@@ -562,7 +580,9 @@ export class WorkstreamTurnSource implements TurnSource {
       } catch (err) {
         this.leases.delete(run.id);
         const error = err instanceof Error ? err.message : String(err);
-        await failUnleasedRun(this.db, this.store, run, error, `lease failed: ${error}`);
+        // A design-gated run without its design is a named state, not a lease fault.
+        if (err instanceof DesignMissingError) await failUnleasedRun(this.db, this.store, run, error, error, err.code);
+        else await failUnleasedRun(this.db, this.store, run, error, `lease failed: ${error}`);
       } finally {
         this.inFlight.delete(run.id);
       }
@@ -859,6 +879,11 @@ export class WorkstreamTurnSource implements TurnSource {
       approvalUrl: `${this.apiBaseUrl}/api/agent/tools/approval`,
       token: toolToken,
     };
+    // A project with another repository lets the agent move there when this
+    // checkout turns out to be the wrong one; a conflict-fix run repairs this
+    // branch and never moves.
+    const projectRepoList = project?.project_id ? await projectRepos(this.db, String(project.project_id)) : [];
+    const switchable = run.mode !== "conflict_fix" && !project?.pr_url && repoSwitchOffered(projectRepoList, project?.repo_id);
     // The shared library is the authority on which of these endpoints a run may
     // use. A revoked grant is absent; a granted tool whose endpoint does not
     // apply to this repository (no review remote) stays out of the lease.
@@ -872,6 +897,9 @@ export class WorkstreamTurnSource implements TurnSource {
         "memory.propose": tools.memoryUrl,
         "discovery.record": `${this.apiBaseUrl}/api/agent/tools/discovery`,
         "playbook.record": `${this.apiBaseUrl}/api/agent/tools/playbook`,
+        "repo.switch": switchable ? `${this.apiBaseUrl}/api/agent/tools/repo-switch` : null,
+        investigate: `${this.apiBaseUrl}/api/agent/tools/investigate`,
+        "workstream.status": `${this.apiBaseUrl}/api/agent/tools/status`,
       },
     });
     // The prompt is built from the advertised URLs, so a revoked tool must not
@@ -964,6 +992,13 @@ export class WorkstreamTurnSource implements TurnSource {
       };
     });
 
+    // Captured before the design handoff, so a run stopped for a missing
+    // design still records the ticket it was given.
+    await captureRunTaskSnapshot(this.db, {
+      runId: String(run.id),
+      projectTaskId: run.ws_project_task_id ?? null,
+      attachments: attachmentSnapshot,
+    });
     // A ticket with an approved design carries a reference to the one pinned
     // artifact, materialised in the worktree the harness already reads. A
     // broken reference throws here, before a lease exists, so the run fails
@@ -980,21 +1015,27 @@ export class WorkstreamTurnSource implements TurnSource {
       },
       { includeBody: Boolean(gitLease) },
     );
-    await captureRunTaskSnapshot(this.db, {
-      runId: String(run.id),
-      projectTaskId: run.ws_project_task_id ?? null,
-      attachments: attachmentSnapshot,
-    });
     // The project's own instructions (toolchains, how to run, test and
     // screenshot it, and its rules) reach every engineering run.
     const playbook = projectPlaybook(projectConfiguration);
     task.objective += playbookPrompt(playbook, playbookRecords(projectConfiguration));
+    task.objective += await runKickoffBrief(this.db, String(wsId), String(run.id), { statusTool: granted.has("workstream.status") });
     // Recording is offered only to a run that can do it.
     if (granted.has("playbook.record")) task.objective += playbookRecordPrompt(playbook);
+    if (granted.has("repo.switch")) task.objective += repoSwitchPrompt(projectRepoList, project?.repo_id);
+    if (granted.has("investigate")) task.objective += investigatePrompt();
+    // A second report of the same failure starts with an investigation run,
+    // which needs the investigate tool; the run after it is briefed with the
+    // note. Without the tool the ticket runs as any other.
+    const investigation = granted.has("investigate")
+      ? await prepareInvestigationRun(this.db, run.ws_project_task_id ?? null, String(wsId))
+      : { kind: "none" as const, prompt: "" };
+    task.objective += investigation.prompt;
     // An engineering ticket starts with discovery: the agent inspects before it
     // implements and records the result on the ticket. A tool the library
     // revoked is not offered, and the ticket then gets no discovery step.
-    if (granted.has("discovery.record")) {
+    // The investigation run has none: it changes nothing.
+    if (granted.has("discovery.record") && investigation.kind !== "investigate") {
       const discovery = await prepareDiscoveryRun(this.db, run.ws_project_task_id ?? null, String(wsId));
       task.objective += discovery.prompt;
       if (discovery.supersededWorkstreamId) {
@@ -1106,7 +1147,7 @@ export class WorkstreamTurnSource implements TurnSource {
       },
     });
     await this.db.rows(
-      `update runs set status = 'leased', runtime_id = $2, branch = $3, worktree_path = $4, base_sha = $5,
+      `update runs set runtime_id = $2, branch = $3, worktree_path = $4, base_sha = $5,
               billing_mode = $6, billing_label = $7, billing_source = $8, broker_account_id = $9,
               started_at = coalesce(started_at, now()), finished_at = null, waiting = null, error = null
         where id = $1`,

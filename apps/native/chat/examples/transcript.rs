@@ -9,9 +9,17 @@
 //! `--pm` gives the composer a project manager's bottom row: the harness
 //! picker, the autonomy policy and the tool-approval choice.
 //!
-//! `--state` is one of working, silent, queued, waiting, access, completed,
+//! `--returned-draft` writes a draft into the composer, drops that chat as a
+//! host does when the user opens another screen, and shows a new chat on the
+//! same conversation: the composer starts with the kept draft.
+//!
+//! `--state` is one of working, started, queued, waiting, access, completed,
 //! failed, interrupted, recovering, resumed, unavailable, restoring, empty,
-//! loading, error. `access` pins an environment write approval.
+//! loading, error. `access` pins an environment write approval; `github` an
+//! approval-gated GitHub operation. `investigate` pins an investigation
+//! command approval and `investigate-target` a proposed target;
+//! `investigate-login` asks for the first use of one of the user's logins
+//! and `investigate-write` for one write to a live system through it.
 
 use autopilot_chat::ChatView;
 use autopilot_chat::{
@@ -21,14 +29,16 @@ use autopilot_shared::api::{AccountState, Harness, HarnessModel, HarnessProfile,
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::bug_report::iso_from_millis;
 use autopilot_shared::chat::{
-    turn_status, workstream_composer, ChatActivity, ChatEntry, ChatEntryKind, ChatRole,
+    turn_status, workstream_composer, ChatActivity, ChatEntry, ChatEntryKind, ChatRef, ChatRole,
     ChatTurnState, ChatWidgetData, ComposerSpec, WidgetKind,
 };
+use autopilot_shared::design::ProjectTask;
 use autopilot_shared::harness::{
     HarnessPolicy, HarnessSelection, InstanceChoice, PickerContext, PickerSpec,
 };
 use autopilot_shared::planning::{AUTONOMY, AUTONOMY_HINT};
 use autopilot_shared::present::now_seconds;
+use autopilot_shared::refs::{RefDirectory, Reference};
 use autopilot_ui::harness;
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::theme::{color, text as type_scale, theme, UI_FONT};
@@ -37,10 +47,37 @@ use gpui::{
     Window, WindowBounds, WindowOptions,
 };
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 const TURN: &str = "t1";
 const BURST: &str = "activity:t1:3";
+const USER_TEXT: &str = "Make ongoing work clear.\n\n\
+### Original objective\n\n\
+Deliver [the pull request](https://example.com/pr/436) from the transcript: every reference works \
+and Markdown stays inside its own message. Keep the Quiet-tray in place and do not change the \
+shared chat renderer twice.\n\n\
+### What the agent reported\n\n\
+- The previous run left the branch `agent/gh-436` targeting main.\n\
+- The fenced code in this request belongs to the user, not to the agent below.\n\n\
+```\ncode that belongs to the user\n```\n";
+
+const ANSWER_TEXT: &str = "I'll start with discovery: reading the guide and the chat code.\n\n\
+### Findings\n\n\
+1. The transcript is one row per entry.\n\
+2. Each message owns its background.\n\n\
+```rust\n\
+fn main() {\n\
+    println!(\"the code stays in the answer\");\n\
+}\n\
+```\n\n\
+Next I'll write the regression test.\n\n\
+### References\n\n\
+- Ticket `ptask_e6b7833df3`, delegated as **ws_40d8bfa532**\n\
+- Its latest run: `run_00000000b2`\n\
+- The proposal paction_0a1b2c3d4e came from note `pnote_3580a4c83a`\n\
+- An archived one that is gone: `ws_ffffffffff`\n\
+- To read it yourself: `autopilot task show ptask_e6b7833df3`";
 
 struct Fixed {
     view: ChatViewModel,
@@ -100,6 +137,12 @@ impl ChatSource for Fixed {
     fn composer(&self) -> &ComposerSpec {
         &self.composer
     }
+    fn draft_key(&self) -> Option<ChatRef> {
+        Some(ChatRef {
+            id: "ws_fixture".into(),
+            ..Default::default()
+        })
+    }
     fn harness(&self, _: &App) -> Option<HarnessChoice> {
         let harnesses = self.fleet.as_ref()?;
         let (policy, spec) = (HarnessPolicy::default(), PickerSpec::chat());
@@ -134,6 +177,10 @@ impl ChatSource for Fixed {
     }
     fn load_older(&mut self, _: &mut Context<Self>) {}
 }
+
+/// The unsent text `--returned-draft` leaves in the composer.
+const RETURNED_DRAFT: &str = "Before you merge, also check the narrow layout — \
+I was halfway through writing this when I opened the board.";
 
 /// The app's root styling around the chat.
 struct Root(Entity<ChatView<Fixed>>);
@@ -289,6 +336,138 @@ fn write_approval() -> ChatEntry {
     }
 }
 
+/// An approval-gated GitHub operation: one call, no "Always allow" and no
+/// "Auto-approve all", with the line that says auto-approve does not apply.
+fn github_approval() -> ChatEntry {
+    ChatEntry {
+        key: "apv_github".into(),
+        turn_id: Some(TURN.into()),
+        created_at: ago(5),
+        role: ChatRole::System,
+        kind: ChatEntryKind::Widget,
+        widget: Some(ChatWidgetData {
+            kind: WidgetKind::Approval,
+            data: json!({
+                "approvalId": "apv_github",
+                "action": "tool",
+                "title": "Run `git push --force origin main`",
+                "detail": "Rewrite main after the rebase\n\ngit push --force origin main\n\nThis GitHub operation always asks (A force push rewrites published history, which cannot be undone from the run.) Approve allows this one call; Always allow and auto-approve do not apply.",
+                "scope": {
+                    "tool": "Bash",
+                    "rule": null,
+                    "alwaysAsk": true,
+                    "operation": "git push --force"
+                }
+            }),
+        }),
+        ..Default::default()
+    }
+}
+
+/// An investigation approval beside its command (design G2): `investigate`
+/// pins a command with an allowed and an asking part, `investigate-target`
+/// the target an agent proposes for an app on the user's computer,
+/// `investigate-login` the first use of a login and `investigate-write` a
+/// write through it.
+fn investigation_approval(variant: &str) -> ChatEntry {
+    let (id, data) = if variant == "investigate-login" {
+        (
+            "apv_login",
+            json!({
+                "approvalId": "apv_login",
+                "action": "investigate_target",
+                "title": "Let agents use your gcloud login on Mac Studio",
+                "scope": {
+                    "target": "gcloud login", "kind": "login", "login": "gcloud", "computer": "Mac Studio", "project": "iam-service",
+                    "scope": "Commands that use gcloud",
+                    "reaches": ["computer", "project"], "reach": "computer",
+                    "approveLabel": "Allow this login", "declineLabel": "Decline", "alwaysAsk": true
+                }
+            }),
+        )
+    } else if variant == "investigate-write" {
+        (
+            "apv_live_write",
+            json!({
+                "approvalId": "apv_live_write",
+                "action": "investigate_command",
+                "title": "Approve one write · your gcloud login",
+                "scope": {
+                    "target": "iam-service (dev)", "computer": "Mac Studio", "project": "iam-service", "mode": "bypass", "modeLabel": "Bypass mode",
+                    "command": "gcloud run jobs execute migrate --region europe-west1",
+                    "parts": [
+                        { "text": "gcloud run jobs execute migrate --region europe-west1", "decision": "ask", "reason": "Writes to a live system: always asks", "rule": null, "write": true }
+                    ],
+                    "prefix": null, "prefixLabel": null, "write": true, "logins": ["gcloud"],
+                    "reaches": ["computer", "project"], "reach": "computer",
+                    "approveLabel": "Yes, this one write", "declineLabel": "No, tell the agent what to do instead", "alwaysAsk": true
+                }
+            }),
+        )
+    } else if variant == "investigate-target" {
+        (
+            "apv_target",
+            json!({
+                "approvalId": "apv_target",
+                "action": "investigate_target",
+                "title": "Approve investigation target",
+                "scope": {
+                    "target": "Desktop app (dev build)", "computer": "Mac Studio", "project": "Autopilot",
+                    "scope": "Read the desktop app's logs and data folder while it freezes on project reopen.",
+                    "logs": ["~/Library/Logs/Autopilot/app.log"], "dataDir": "~/Library/Application Support/Autopilot",
+                    "process": "Autopilot", "port": 3001,
+                    "reaches": ["computer", "project"], "approveLabel": "Approve", "declineLabel": "Decline", "alwaysAsk": true
+                }
+            }),
+        )
+    } else {
+        (
+            "apv_command",
+            json!({
+                "approvalId": "apv_command",
+                "action": "investigate_command",
+                "title": "Approve a command",
+                "scope": {
+                    "target": "Desktop app", "computer": "Mac Studio", "project": "Autopilot", "mode": "ask", "modeLabel": "Ask mode",
+                    "command": "tail -n 20 app.log && appctl restart",
+                    "parts": [
+                        { "text": "tail -n 20 app.log", "decision": "allow", "reason": "Read-only command inside the target", "rule": null },
+                        { "text": "appctl restart", "decision": "ask", "reason": "Not covered by a rule", "rule": null }
+                    ],
+                    "prefix": "Run(appctl restart:*)", "prefixLabel": "appctl restart",
+                    "reaches": ["computer", "project"], "reach": "computer",
+                    "approveLabel": "Yes", "declineLabel": "No, tell the agent what to do instead", "alwaysAsk": true
+                }
+            }),
+        )
+    };
+    ChatEntry {
+        key: id.into(),
+        turn_id: Some(TURN.into()),
+        created_at: ago(5),
+        role: ChatRole::System,
+        kind: ChatEntryKind::Widget,
+        widget: Some(ChatWidgetData { kind: WidgetKind::Approval, data }),
+        ..Default::default()
+    }
+}
+
+/// A one-line approval, pinned beside a taller card.
+fn short_approval() -> ChatEntry {
+    ChatEntry {
+        key: "apv_short".into(),
+        turn_id: Some(TURN.into()),
+        created_at: ago(4),
+        role: ChatRole::System,
+        kind: ChatEntryKind::Widget,
+        widget: Some(ChatWidgetData {
+            kind: WidgetKind::Approval,
+            data: json!({ "approvalId": "apv_short", "title": "Discovery blocked · Missing access", "detail": "The agent could not inspect what it needs." }),
+        }),
+        ..Default::default()
+    }
+}
+
 fn model(state: &str) -> ChatViewModel {
     if matches!(state, "empty" | "loading" | "error") {
         return ChatViewModel {
@@ -298,9 +477,8 @@ fn model(state: &str) -> ChatViewModel {
         };
     }
     let (status, newest) = match state {
-        "silent" => ("running", 132),
         "queued" => ("queued", 12),
-        "waiting" | "access" => ("pending_approval", 12),
+        "waiting" | "access" | "github" | "investigate" | "investigate-crowded" | "investigate-target" | "investigate-login" | "investigate-write" => ("pending_approval", 12),
         "completed" => ("completed", 0),
         "failed" => ("failed", 0),
         "interrupted" => ("cancelled", 0),
@@ -326,20 +504,14 @@ fn model(state: &str) -> ChatViewModel {
         ..Default::default()
     };
     let mut entries = vec![
-        text(
-            "u1",
-            ChatRole::User,
-            "Make ongoing work clear, with inspectable commands, read sections and diffs.",
-            newest + 72,
-        ),
-        text(
-            "a1",
-            ChatRole::Agent,
-            "I’ll inspect the existing conversation widgets and keep the Quiet-tray in place.",
-            newest + 60,
-        ),
+        text("u1", ChatRole::User, USER_TEXT, newest + 72),
+        text("a1", ChatRole::Agent, ANSWER_TEXT, newest + 60),
         burst,
     ];
+    // Running, with nothing from the agent yet: only the request.
+    if state == "started" {
+        entries.truncate(1);
+    }
     // The recovery states show the interruption and the resume in the same
     // transcript, which is the evidence the control plane records.
     if matches!(state, "recovering" | "resumed") {
@@ -372,6 +544,19 @@ fn model(state: &str) -> ChatViewModel {
     };
     let (pinned, open_decisions) = if state == "access" {
         (vec![write_approval()], ["apv_write".to_owned()].into_iter().collect())
+    } else if state == "github" {
+        (vec![github_approval()], ["apv_github".to_owned()].into_iter().collect())
+    } else if state.starts_with("investigate") {
+        let entry = investigation_approval(state);
+        let id = entry.key.clone();
+        let mut pinned = vec![entry];
+        let mut open: std::collections::HashSet<String> = [id].into_iter().collect();
+        // Issue #619: a one-line card pinned under the tall approval.
+        if state == "investigate-crowded" {
+            pinned.push(short_approval());
+            open.insert("apv_short".to_owned());
+        }
+        (pinned, open)
     } else {
         Default::default()
     };
@@ -391,15 +576,25 @@ fn main() {
     let mut state = "working".to_owned();
     let mut collapsed = false;
     let mut pm = false;
+    let mut select = false;
+    let mut width = 900.0;
+    let mut height = 1180.0;
+    let mut top = false;
+    let mut returned_draft = false;
     let capture = harness::fixture_flags(|arg, value| match arg {
         "--state" => state = value().unwrap_or_default(),
         "--collapsed" => collapsed = true,
         "--pm" => pm = true,
+        "--select" => select = true,
+        "--width" => width = value().and_then(|v| v.parse().ok()).unwrap_or(width),
+        "--height" => height = value().and_then(|v| v.parse().ok()).unwrap_or(height),
+        "--top" => top = true,
+        "--returned-draft" => returned_draft = true,
         _ => {}
     });
     Application::new().run(move |cx: &mut App| {
         autopilot_ui::init(cx);
-        let bounds = Bounds::centered(None, size(px(900.), px(1180.)), cx);
+        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -411,17 +606,84 @@ fn main() {
         let window = cx.open_window(
             harness::window_options(&capture, options),
             |window, cx| {
-                let source = cx.new(|_| Fixed {
-                    view: model(&state),
-                    composer: workstream_composer(),
-                    fleet: pm.then(fleet),
-                });
-                let chat = chat_view(
-                    source,
-                    Rc::new(widgets::builtins()),
-                    LinkHandler::new(|_, _| {}),
-                    cx,
+                let fixed = |cx: &mut App| {
+                    cx.new(|_| Fixed {
+                        view: model(&state),
+                        composer: workstream_composer(),
+                        fleet: pm.then(fleet),
+                    })
+                };
+                if returned_draft {
+                    let source = fixed(cx);
+                    let earlier = chat_view(
+                        source,
+                        Rc::new(widgets::builtins()),
+                        LinkHandler::new(|_, _| {}),
+                        cx,
+                    );
+                    earlier.update(cx, |chat, cx| {
+                        chat.set_draft(RETURNED_DRAFT.to_owned(), window, cx)
+                    });
+                }
+                let source = fixed(cx);
+                let mut tasks = RefDirectory::default();
+                tasks.set(&[ProjectTask {
+                    id: "ptask_e6b7833df3".into(),
+                    title: "Chat history is readable and every reference works".into(),
+                    status: "in_progress".into(),
+                    project_id: "p1".into(),
+                    ..Default::default()
+                }]);
+                let tasks = Rc::new(RefCell::new(tasks));
+                let links = LinkHandler::new(|url: &str, cx: &mut App| cx.open_url(url))
+                    .with_tasks(tasks.clone(), |_, _| {})
+                    .with_references(|| {}, |_, _| {})
+                    .with_report(|_, _| {});
+                // What `GET /api/references` answers for the ids the agent wrote.
+                let reference = |id: &str, kind: &str, title: &str| Reference {
+                    id: id.into(),
+                    kind: kind.into(),
+                    project_id: "p1".into(),
+                    title: title.into(),
+                    status: "running".into(),
+                    ..Default::default()
+                };
+                let asked: Vec<String> = [
+                    "ws_40d8bfa532",
+                    "run_00000000b2",
+                    "paction_0a1b2c3d4e",
+                    "pnote_3580a4c83a",
+                    "ws_ffffffffff",
+                ]
+                .map(str::to_owned)
+                .to_vec();
+                tasks.borrow_mut().answer(
+                    &asked,
+                    vec![
+                        reference("ws_40d8bfa532", "workstream", "Ids in chat show as names"),
+                        Reference {
+                            workstream_id: Some("ws_40d8bfa532".into()),
+                            number: Some(2),
+                            ..reference("run_00000000b2", "run", "Ids in chat show as names")
+                        },
+                        Reference {
+                            action: Some(json!({ "kind": "create_task", "title": "Resolve agent ids" })),
+                            ..reference("paction_0a1b2c3d4e", "action", "")
+                        },
+                        reference("pnote_3580a4c83a", "note", "Agent ids still show raw"),
+                    ],
                 );
+                let chat = chat_view(source, Rc::new(widgets::builtins()), links, cx);
+                if select {
+                    let start = USER_TEXT.find("ongoing").unwrap_or(0);
+                    let end = USER_TEXT.find(" clear").unwrap_or(USER_TEXT.len());
+                    chat.update(cx, |chat, cx| {
+                        chat.select("u1", USER_TEXT.to_owned(), start..end, cx)
+                    });
+                }
+                if top {
+                    chat.update(cx, |chat, cx| chat.scroll_to_top(cx));
+                }
                 if pm {
                     let policy = PolicyControl {
                         labels: AUTONOMY.iter().map(|(_, label)| (*label).into()).collect(),

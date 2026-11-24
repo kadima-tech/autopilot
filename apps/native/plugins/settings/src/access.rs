@@ -6,8 +6,8 @@
 
 use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_shared::access_inventory::{
-    approve_title, arranged, count_line, revoke_title, AccessEntry, GrantStatus, SortKey, EMPTY,
-    NO_MATCH, REVOKE_EFFECT, WRITES_NOTE,
+    approve_title, arranged, count_line, encrypt_grant_credential, revoke_title, AccessEntry, GrantStatus, SortKey, EMPTY,
+    NO_MATCH, NO_VAULT, REVOKE_EFFECT, STORE_CREDENTIAL_NOTE, WRITES_NOTE,
 };
 use autopilot_shared::actions::Command;
 use autopilot_shared::api::ApiClient;
@@ -40,6 +40,10 @@ pub struct AccessPanel {
     busy: bool,
     dialog_error: Option<String>,
     note: Option<String>,
+    /// Investigation targets and rules, shown below the environment grants.
+    investigations: Entity<crate::investigate::InvestigatePanel>,
+    /// The issued credential pasted into an open grant's detail, before it is encrypted and stored.
+    credential: Entity<TextInput>,
 }
 
 impl EventEmitter<ScreenEvent> for AccessPanel {}
@@ -48,7 +52,14 @@ impl AccessPanel {
     pub fn new(client: ApiClient, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| TextInput::new("Search projects or environments", cx));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        let credential = cx.new(|cx| TextInput::new("Issued credential", cx).secret());
+        let investigations = {
+            let client = client.clone();
+            cx.new(|cx| crate::investigate::InvestigatePanel::new(client, cx))
+        };
         let mut panel = Self {
+            investigations,
+            credential,
             client,
             entries: Vec::new(),
             loading: false,
@@ -68,6 +79,7 @@ impl AccessPanel {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.investigations.update(cx, |panel, cx| panel.refresh(cx));
         self.loading = true;
         screen::fetch(
             &self.client,
@@ -167,6 +179,47 @@ impl AccessPanel {
                         // A request that changed before the decision shows its new state.
                         this.refresh(cx);
                     }
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    /// Encrypt the pasted credential with this app's vault key and store it on the grant.
+    fn store_credential(&mut self, entry: &AccessEntry, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let pasted = self.credential.read(cx).text().to_owned();
+        let sealed = autopilot_shared::vault_store::load_vault(autopilot_shared::vault_store::default_store().as_ref())
+            .and_then(|state| state.ok_or_else(|| NO_VAULT.to_owned()))
+            .and_then(|state| encrypt_grant_credential(&state.vault_key, &pasted));
+        let ciphertext = match sealed {
+            Ok(ciphertext) => ciphertext,
+            Err(message) => {
+                self.error = Some(message);
+                cx.notify();
+                return;
+            }
+        };
+        self.busy = true;
+        self.error = None;
+        let id = entry.id.clone();
+        let label = format!("{} · {}", entry.project_name, entry.environment);
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.store_access_credential(&id, &ciphertext),
+            move |this, result, cx| {
+                this.busy = false;
+                match result {
+                    Ok(()) => {
+                        this.credential.update(cx, |input, cx| input.clear(cx));
+                        this.note = Some(format!("Stored the credential for {label}."));
+                        this.refresh(cx);
+                        cx.emit(ScreenEvent::Refresh);
+                    }
+                    Err(error) => this.error = Some(error.message()),
                 }
             },
         );
@@ -282,6 +335,24 @@ impl AccessPanel {
                     .child(div().text_size(text::small()).child(format!("{} → {}", write.operation, write.target)))
                     .child(hint_text(format!("Approved by {who}{when}"))),
             );
+        }
+        if entry.can_store_credential() {
+            let stored = entry.clone();
+            detail = detail
+                .child(div().text_size(text::small()).text_color(color(base.dim)).font_weight(FontWeight::SEMIBOLD).child(if entry.state == "ready" { "Rotate credential" } else { "Store credential" }))
+                .child(hint_text(STORE_CREDENTIAL_NOTE))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().flex_1().min_w_0().child(self.credential.clone()))
+                        .child(
+                            Button::new(SharedString::from(format!("access-credential-{}", entry.id)), "Store credential")
+                                .disabled(self.busy)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.store_credential(&stored, cx))),
+                        ),
+                );
         }
         let id = entry.id.clone();
         let mut actions = div().flex().gap(px(8.));
@@ -428,6 +499,7 @@ impl Render for AccessPanel {
             .children(self.note.clone().map(Banner::neutral))
             .children(self.error.clone().filter(|_| !self.entries.is_empty()).map(Banner::error))
             .child(body)
+            .child(self.investigations.clone())
             .children(self.confirm.clone().map(|confirm| self.dialog(&confirm, cx)))
     }
 }

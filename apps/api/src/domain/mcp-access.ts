@@ -37,7 +37,8 @@ export function createMcpToken(): string {
   return `${TOKEN_PREFIX}${randomBytes(TOKEN_BYTES).toString("base64url")}`;
 }
 
-function scopesOf(value: unknown): McpScope[] {
+/** A stored scope list, as jsonb or its JSON text, read leniently. */
+export function scopesOf(value: unknown): McpScope[] {
   const raw = typeof value === "string" ? safeJson(value) : value;
   return normalizeMcpScopes(Array.isArray(raw) ? raw.map(String) : []);
 }

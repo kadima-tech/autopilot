@@ -863,6 +863,31 @@ test("a full PM queue does not hold back a workstream run (the old dispatcher se
   assert.ok(seen.includes(run.runId), `the workstream run is one of the first two grants (got ${seen.join(", ")})`);
 });
 
+test("a project runs more workers than its old cap while the computer has slots; a full computer refuses once", async (t) => {
+  const f = await fixture(t);
+  // The project's saved cap of 2 used to refuse the third start.
+  await f.db.rows(`update projects set configuration = $1::jsonb where id = 'proj_1'`, [
+    JSON.stringify({ planning: { autonomy: "delegate", maxWorkers: 2 } }),
+  ]);
+  const commands = new CommandService(f.db, new EventStore(f.db), {} as RepoManager, {} as any);
+  commands.attachHub(f.hub);
+  for (let i = 0; i < 5; i += 1) await queueRun(f.db, `run_cap_${i}`);
+
+  const worker = await f.connect("rt_a", { maxConcurrent: 6 });
+  await until(async () => worker.leases().length === 5);
+  assert.equal(await commands.capacityRefusal(), null, "five of six slots are busy, so a start is admitted");
+
+  await queueRun(f.db, "run_cap_5");
+  // A run queued straight into the table has no `run.queued` event to wake
+  // dispatch; without this the lease waits for the 5s sweep and races `until`.
+  f.hub.wake();
+  await until(async () => worker.leases().length === 6);
+  const refusal = String(await commands.capacityRefusal());
+  assert.match(refusal, /^Every agent slot is in use: rt_a runs 6 of 6 agents at once\./);
+  assert.doesNotMatch(refusal, /project worker limit/i);
+  assert.equal(new Set(worker.leases().map((lease) => lease.runId)).size, 6, "no run was leased twice");
+});
+
 /* ------------------------------------------------------------------ */
 /* Per-device identity and approval                                    */
 /* ------------------------------------------------------------------ */

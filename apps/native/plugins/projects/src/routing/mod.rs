@@ -17,6 +17,7 @@ use autopilot_shared::routing::{
     kind_of, CatalogEntry, DryRunReport, Node, NodeKind, Policy, Sample, SampleTask, Selection,
     ValidationReport,
 };
+use autopilot_shared::viewport::Viewport;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{hint_text, Banner, Button, EmptyNote, Segmented, Select, TextInput};
@@ -54,8 +55,7 @@ pub struct RoutingPanel {
     draft: Option<Policy>,
     mode: EditMode,
     selected_node: Option<String>,
-    zoom: f64,
-    pan: (f64, f64),
+    viewport: Viewport,
     loading: bool,
     error: Option<String>,
     status: WriteStatus,
@@ -112,8 +112,7 @@ impl RoutingPanel {
             draft: None,
             mode: EditMode::Canvas,
             selected_node: None,
-            zoom: 1.0,
-            pan: (0.0, 0.0),
+            viewport: Viewport::default(),
             loading: true,
             error: None,
             status: WriteStatus::default(),

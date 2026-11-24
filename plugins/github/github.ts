@@ -1,4 +1,4 @@
-import type { TrackerDriver } from "../../apps/api/src/domain/trackers";
+import { unchangedLocalGuard, type TrackerDriver } from "../../apps/api/src/domain/trackers";
 import type { ProjectTaskStatus } from "@autopilot/contracts";
 import type { Db } from "../../apps/api/src/db";
 import { deliveryClosingPhrase } from "../../apps/api/src/domain/delivery";
@@ -228,6 +228,9 @@ function labelList(value: unknown): string[] {
 }
 
 /** `acme/web`, or `owner` + `repo` separately. */
+/** Autopilot's own repository: where bug reports are filed and the app's builds are published. */
+export const AUTOPILOT_REPOSITORY = "kadima-tech/autopilot";
+
 export function parseGithubRepository(value: unknown): { owner: string; repo: string } {
   const raw = asRecord(typeof value === "string" ? parseJson(value) : value);
   const repository = text(raw.repository);
@@ -1408,6 +1411,8 @@ async function pullIssueIntoTask(
     status,
     assigneeId: issue.assignee?.id ?? null,
   };
+  // Only over the row the sync compared: a card moved meanwhile keeps its move.
+  const guard = unchangedLocalGuard(task, 17);
   await db.rows(
     `update project_tasks
         set title = $2, objective = $3, status = $4,
@@ -1418,7 +1423,7 @@ async function pullIssueIntoTask(
             external_metadata = coalesce(external_metadata, '{}'::jsonb)
               || $15::jsonb,
             sync_state = $16::jsonb, last_synced_at = now(), updated_at = now()
-      where id = $1`,
+      where id = $1 ${guard.sql}`,
     [
       task.id,
       issue.title,
@@ -1436,6 +1441,7 @@ async function pullIssueIntoTask(
       issue.assignee?.email ?? null,
       JSON.stringify({ provider: "github", issueId: issue.id, syncedAt: new Date().toISOString() }),
       JSON.stringify(nextSnapshot(local, issue, "github")),
+      ...guard.params,
     ],
   );
 }

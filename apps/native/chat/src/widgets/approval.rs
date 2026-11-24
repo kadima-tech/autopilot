@@ -10,10 +10,16 @@
 use super::{detail, tone_line, AttentionCard};
 use crate::registry::{ChatWidget, WidgetCx};
 use crate::write::decide_key;
+use autopilot_shared::actions::Command;
 use autopilot_shared::chat::{ChatEntry, ChatWidgetData};
+use autopilot_shared::investigate::{
+    behavior_pill, decline_question, dont_ask_again_label, reach_at, reach_key, reach_options, InvestigationApproval,
+    InvestigationDecision,
+};
 use autopilot_shared::present::Tone;
-use autopilot_ui::Button;
-use gpui::{prelude::*, AnyElement, App, ClickEvent, SharedString, Window};
+use autopilot_ui::theme::{color, text, theme};
+use autopilot_ui::{code_block, Button, Pill, Select};
+use gpui::{div, prelude::*, px, AnyElement, App, ClickEvent, FontWeight, SharedString, Window};
 
 pub const APPROVE: &str = "approve";
 pub const DENY: &str = "deny";
@@ -21,6 +27,31 @@ pub const DENY: &str = "deny";
 pub const ALWAYS_ALLOW: &str = "always";
 /// Approve and switch the project to auto-approve every tool call.
 pub const AUTO_APPROVE: &str = "auto";
+/// Test selectors for an investigation card and its row of decisions.
+pub const INVESTIGATION_CARD: &str = "investigation-card";
+pub const INVESTIGATION_ACTIONS: &str = "investigation-actions";
+
+/// The command a decision on an approval card sends. Every chat that shows
+/// approval cards (a workstream's, a design review's) decides them with it;
+/// `None` for a decision that is not an approval's.
+pub fn approval_command(approval_id: &str, decision: &str) -> Option<Command> {
+    if let Some(investigation) = InvestigationDecision::decode(decision) {
+        return Some(Command::resolve_investigation(
+            approval_id,
+            investigation.approved,
+            investigation.remember,
+            investigation.reach,
+            investigation.note.as_deref(),
+        ));
+    }
+    match decision {
+        APPROVE => Some(Command::resolve_approval(approval_id, true)),
+        ALWAYS_ALLOW => Some(Command::always_allow(approval_id)),
+        AUTO_APPROVE => Some(Command::auto_approve(approval_id)),
+        DENY => Some(Command::resolve_approval(approval_id, false)),
+        _ => None,
+    }
+}
 
 pub struct Approval;
 
@@ -28,17 +59,121 @@ impl Approval {
     fn button(
         ctx: &WidgetCx,
         approval: &str,
-        decision: &'static str,
+        decision: &str,
         label: impl Into<SharedString>,
     ) -> Button {
         let label = label.into();
-        let key = decide_key(approval, decision);
+        let decision = decision.to_owned();
+        let key = decide_key(approval, &decision);
         let decide = ctx.actions.decide.clone();
         let target = approval.to_owned();
         Button::new(SharedString::from(format!("{key}:{decision}")), label)
             .pending(ctx.write.is_pending(&key))
             .disabled(ctx.write.busy())
-            .on_click(move |_: &ClickEvent, window, cx| decide(&target, decision, window, cx))
+            .on_click(move |_: &ClickEvent, window, cx| decide(&target, &decision, window, cx))
+    }
+
+    /// An investigation approval, beside its command (design G2): where it
+    /// runs, the command, how each part was decided, the reach, and Yes /
+    /// Yes, don't ask again / No, tell the agent what to do instead.
+    fn investigation(ctx: &WidgetCx, approval: &str, card: InvestigationApproval) -> AnyElement {
+        let base = theme().base;
+        let key = reach_key(approval);
+        let project_wide = ctx.is_expanded(&key);
+        let reach = reach_at(usize::from(project_wide));
+        let decision = |approved: bool, remember: bool| InvestigationDecision { approved, remember, reach, note: None }.encode();
+        let toggle = ctx.actions.toggle.clone();
+        let reach_select = Select::new(SharedString::from(format!("{key}:select")))
+            .compact()
+            .options(reach_options())
+            .selected(Some(usize::from(project_wide)))
+            .disabled(ctx.write.busy())
+            .on_select(move |ix: &usize, window, cx| {
+                if (*ix == 1) != project_wide {
+                    toggle(&key, window, cx);
+                }
+            });
+        let mut actions = div().flex().flex_wrap().items_center().gap(px(8.));
+        if card.target_kind {
+            actions = actions
+                .child(Self::button(ctx, approval, &decision(true, false), card.approve_label.clone()).primary())
+                .child(Self::button(ctx, approval, &decision(false, false), "Decline").danger());
+        } else {
+            actions = actions.child(Self::button(ctx, approval, &decision(true, false), card.approve_label.clone()).primary());
+            if let Some(prefix) = &card.prefix_label {
+                actions = actions.child(Self::button(ctx, approval, &decision(true, true), dont_ask_again_label(prefix)));
+            }
+            let answer = ctx.actions.answer.clone();
+            let question = decline_question(approval);
+            actions = actions.child(
+                Button::new(SharedString::from(format!("{approval}:decline")), "No, tell the agent what to do instead")
+                    .disabled(ctx.write.busy())
+                    .on_click(move |_: &ClickEvent, window, cx| answer(&question, window, cx)),
+            );
+        }
+        let tag = if card.target_kind { "Target" } else if card.write { "Write" } else { "Ask" };
+        let body = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .p(px(12.))
+            .text_size(text::control())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(15.)).child(card.title.clone()))
+                    .child(Pill::new("attention", tag)),
+            )
+            .child(div().text_size(text::small()).text_color(color(base.dim)).child(card.where_line.clone()))
+            .child(if card.target_kind {
+                div().child(card.subject.clone())
+            } else {
+                code_block(card.subject.clone()).text_size(text::small())
+            })
+            .children(card.facts.iter().map(|fact| div().text_size(text::small()).text_color(color(base.dim)).child(fact.clone())))
+            .children(card.parts.iter().map(|part| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .py(px(5.))
+                    .border_b_1()
+                    .border_color(color(base.line))
+                    .child(Pill::new(behavior_pill(part.decision), part.decision.label()))
+                    .child(div().child(part.text.clone()))
+                    .child(div().text_size(text::small()).text_color(color(base.dim)).child(format!("· {}", part.reason)))
+            }))
+            .when(card.has_reach, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .pt(px(4.))
+                        .child(div().text_size(text::small()).text_color(color(base.dim)).child("Reach"))
+                        .child(reach_select),
+                )
+            })
+            .child(actions.debug_selector(|| INVESTIGATION_ACTIONS.to_owned()));
+        // The request's amber edge on the left, as the design's panel has it.
+        div()
+            .id(SharedString::from(format!("investigate-{approval}")))
+            .debug_selector(|| INVESTIGATION_CARD.to_owned())
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .rounded(px(6.))
+            .overflow_hidden()
+            .bg(color(base.panel))
+            .border_1()
+            .border_color(color(base.line))
+            .child(div().w(px(2.)).flex_none().bg(color(base.amber)))
+            .child(body)
+            .into_any_element()
     }
 }
 
@@ -62,6 +197,9 @@ impl ChatWidget for Approval {
                 .when(waiting, |el| el.child(detail("waiting for your decision")))
                 .into_any_element();
         }
+        if let Some(card) = InvestigationApproval::from_data(&data) {
+            return Self::investigation(ctx, &approval, card);
+        }
         let labels = data.approval_labels();
         let detail_text = match (data.text("detail"), data.always_asks()) {
             (text, true) if !text.is_empty() => {
@@ -82,7 +220,7 @@ impl ChatWidget for Approval {
             )),
             None => card,
         };
-        let card = if data.is_tool_approval() {
+        let card = if data.offers_auto_approve() {
             card.action(Self::button(
                 ctx,
                 &approval,

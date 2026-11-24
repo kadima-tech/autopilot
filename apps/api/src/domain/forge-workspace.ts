@@ -1,15 +1,6 @@
-import { MAX_REPORTED_CHANGED_PATHS, type WorkspaceDiffStat, type WorkspaceTransport } from "@autopilot/contracts";
+import { MAX_REPORTED_CHANGED_PATHS, type PushRefusalKind, type WorkspaceDiffStat, type WorkspaceMode, type WorkspaceTransport } from "@autopilot/contracts";
 import type { BranchComparison } from "./providers/types";
 
-/**
- * Where a workstream's branch lives.
- *
- * forge: on the repository's forge. The worker fetches it from there and
- *   pushes it back; the control plane keeps the branch name and `head_sha`
- *   and never clones, checks out, packs or diffs the repository.
- * mirror: in the control plane's bare mirror, with a checkout beside it.
- */
-export type WorkspaceMode = "forge" | "mirror";
 
 /** A workstream's mode, or null while no runtime has claimed it. */
 export function fixedWorkspaceMode(ws: { workspace_mode?: unknown; repo_ready?: unknown }): WorkspaceMode | null {
@@ -54,6 +45,48 @@ export const FORGE_ACCESS_PATH = "/api/agent/tools/forge-access";
 export interface UnpushedWork {
   runtimeId: string;
   sha: string;
+  /** Set when the forge refused them in a way pushing again would repeat: no run is leased until the push is retried. */
+  refused: PushRefusalKind | null;
+}
+
+/** A workstream row's unpushed commits, or null when the remote has everything. */
+export function unpushedWorkOf(row: { unpushed_runtime_id?: unknown; unpushed_sha?: unknown; unpushed_refused?: unknown }): UnpushedWork | null {
+  if (!row.unpushed_runtime_id || !row.unpushed_sha) return null;
+  const refused = typeof row.unpushed_refused === "string" && row.unpushed_refused ? (row.unpushed_refused as PushRefusalKind) : null;
+  return { runtimeId: String(row.unpushed_runtime_id), sha: String(row.unpushed_sha), refused };
+}
+
+/** What has to change before a refused push can succeed. */
+export function pushRefusalFix(kind: PushRefusalKind): string {
+  switch (kind) {
+    case "workflow_scope":
+      return "The forge credential may not change GitHub Actions workflows (`.github/workflows/`). Reconnect GitHub with the `workflow` scope, or give the token that permission, then try the push again.";
+    case "credential":
+      return "The forge refused the credential. Reconnect the forge with an account that can push to the repository, then try the push again.";
+    case "rule":
+      return "A protected branch, hook or repository rule on the forge refused the branch. Change the rule, then try the push again.";
+    default:
+      return "Try the push again.";
+  }
+}
+
+/** Why a queued run waits while the forge would refuse its workstream's commits again. */
+export function unpushedRefusedWaitReason(computer: string, kind: PushRefusalKind): string {
+  return `Waiting for the push to be retried: the forge refused this workstream's commits on ${computer}. ${pushRefusalFix(kind)}`;
+}
+
+/** The attention for commits the forge refused. */
+export function unpushedRefusedAttention(computer: string, sha: string, kind: PushRefusalKind): { title: string; detail: string } {
+  return {
+    title: `The forge refused the push from ${computer}`,
+    detail: `${computer} holds commits of this workstream that the forge refused (${sha.slice(0, 7)}). ${pushRefusalFix(kind)} Or discard them: the next run then starts from what the forge has, without that work.`,
+  };
+}
+
+/** What retrying a refused push did, said back to whoever asked for it. */
+export function unpushedRetriedMessage(computer: string, sha: string, started: boolean): string {
+  const next = started ? "A run on it starts now and pushes them when it ends." : "The next run on it pushes them when it ends.";
+  return `Autopilot pushes the commits on ${computer} (${sha.slice(0, 7)}) again. ${next}`;
 }
 
 /**
@@ -79,9 +112,18 @@ export function unpushedWaitReason(computer: string, online: boolean): string {
  */
 export function unpushedAfterRun(
   current: UnpushedWork | null,
-  run: { runtimeId: string | null; status: "completed" | "failed" | "cancelled"; headSha: string | null; unpushedHead: string | null },
+  run: {
+    runtimeId: string | null;
+    status: "completed" | "failed" | "cancelled";
+    headSha: string | null;
+    unpushedHead: string | null;
+    pushRefused?: WorkspaceReport["pushRefused"] | null;
+  },
 ): UnpushedWork | null {
-  if (run.unpushedHead && run.runtimeId) return { runtimeId: run.runtimeId, sha: run.unpushedHead };
+  if (run.unpushedHead && run.runtimeId) {
+    const refused = run.pushRefused && !run.pushRefused.retryable ? run.pushRefused.kind : null;
+    return { runtimeId: run.runtimeId, sha: run.unpushedHead, refused };
+  }
   if (!current || run.runtimeId !== current.runtimeId) return current;
   return run.headSha || run.status === "completed" ? null : current;
 }
@@ -146,6 +188,8 @@ export interface WorkspaceReport {
   mergesCleanly?: boolean | null;
   /** The worker's local head when it holds commits that did not reach the remote. */
   unpushedHead?: string;
+  /** Why the forge refused the push, and whether pushing again unchanged can succeed. */
+  pushRefused?: { kind: PushRefusalKind; retryable: boolean };
 }
 
 /** A forge workspace's report, with nothing about its shape taken on trust. */

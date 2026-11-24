@@ -548,6 +548,7 @@ version = "0.1.0"
 dependencies = [
  "autopilot-kit",
  "autopilot-plugin",
+ "autopilot-plugin-canvas",
  "autopilot-plugin-design",
  "autopilot-plugin-engineering",
  "autopilot-plugin-github",
@@ -596,6 +597,20 @@ name = "autopilot-plugin"
 version = "0.1.0"
 dependencies = [
  "autopilot-chat",
+ "autopilot-shared",
+ "autopilot-ui",
+ "gpui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "autopilot-plugin-canvas"
+version = "0.1.0"
+dependencies = [
+ "autopilot-chat",
+ "autopilot-kit",
+ "autopilot-plugin",
  "autopilot-shared",
  "autopilot-ui",
  "gpui",
@@ -858,7 +873,6 @@ dependencies = [
  "autopilot-contracts",
  "autopilot-worker-kit",
  "futures",
- "libc",
  "serde_json",
  "tokio",
  "tokio-util",

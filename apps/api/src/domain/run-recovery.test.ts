@@ -99,8 +99,8 @@ test("the checkpoint tracks steps and commits, and records interruption then res
   let checkpoint = await readRunCheckpoint(f.db, "run_1");
   assert.equal(checkpoint?.stepsDone, 2);
   assert.equal(checkpoint?.stepsTotal, 5);
-  assert.equal(checkpoint?.headSha, sha);
-  assert.equal(checkpoint?.safePoint, `commit ${sha.slice(0, 12)}`);
+  assert.equal(checkpoint?.headSha, null, "a commit the worker made has not left its computer");
+  assert.equal(checkpoint?.localHeadSha, sha);
   assert.equal(checkpoint?.safeEventSeq, 11);
 
   const interrupted = await recordRunInterruption(
@@ -110,7 +110,14 @@ test("the checkpoint tracks steps and commits, and records interruption then res
   );
   assert.equal(interrupted.interruptions, 1);
   assert.ok(interrupted.lastInterruptedAt);
-  assert.equal(safePointOf(interrupted), `commit ${sha.slice(0, 12)}`);
+  assert.equal(safePointOf(interrupted, true), `commit ${sha.slice(0, 12)}`, "where it was made");
+  assert.equal(
+    safePointOf(interrupted),
+    `the run's start; its commits up to ${sha.slice(0, 12)} may exist only on the computer that ran it`,
+    "anywhere else",
+  );
+  await observeCheckpointEvent(f.db, "run_1", { type: "git.pushed", payload: { sha } });
+  assert.equal(safePointOf(await readRunCheckpoint(f.db, "run_1")), `commit ${sha.slice(0, 12)}`, "once pushed, everywhere");
 
   const firstResume = await markRunResumed(f.db, "run_1");
   assert.ok(firstResume, "the reconnect is recorded once");

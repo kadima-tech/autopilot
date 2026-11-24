@@ -1,10 +1,12 @@
 //! Agent Markdown as a small block tree a native view can lay out: headings,
 //! paragraphs, lists, quotes, fenced code, tables and rules, with bold /
 //! italic / strikethrough / inline code / link spans. Raw HTML is kept as text.
-//! A task id in prose becomes its own span carrying the id; in code or in an
-//! existing link it stays literal.
+//! A reference id (a task, workstream, run, planning action or note) in prose,
+//! bold, lists or tables becomes its own span carrying the id, as does an
+//! inline code span that holds only ids. Fenced code, a code span that merely
+//! contains an id (a command line) and an existing link stay literal.
 
-use crate::task_refs;
+use crate::refs;
 use pulldown_cmark::{
     Alignment as CmarkAlignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
 };
@@ -17,8 +19,8 @@ pub struct Span {
     pub strike: bool,
     pub code: bool,
     pub link: Option<String>,
-    /// A task reference: `text` is the raw id, which the renderer resolves.
-    pub task: Option<String>,
+    /// A reference: `text` is the raw id, which the renderer resolves.
+    pub reference: Option<String>,
 }
 
 impl Span {
@@ -28,7 +30,7 @@ impl Span {
             && self.strike == other.strike
             && self.code == other.code
             && self.link == other.link
-            && self.task == other.task
+            && self.reference == other.reference
     }
 }
 
@@ -172,7 +174,7 @@ impl Builder {
             strike: self.style.strike > 0,
             code,
             link: self.style.links.last().cloned(),
-            task: None,
+            reference: None,
         };
         let (_, spans) = self.inline.get_or_insert_with(|| (None, Vec::new()));
         match spans.last_mut() {
@@ -188,18 +190,27 @@ fn trim_spans(mut spans: Vec<Span>) -> Vec<Span> {
         last.text.truncate(trimmed);
     }
     spans.retain(|span| !span.text.is_empty());
-    split_task_refs(spans)
+    split_references(spans)
 }
 
-/// Give every task id in plain prose a span of its own. Runs on the merged
-/// spans, so an id the parser emitted in pieces is still found whole.
-fn split_task_refs(spans: Vec<Span>) -> Vec<Span> {
+/// Give every reference id a span of its own. Runs on the merged spans, so
+/// an id the parser emitted in pieces is still found whole. A code span that
+/// is only ids (as agents write them: `` `ptask_…` ``) reads as prose, so its
+/// ids resolve like any other; one with anything else in it stays code.
+fn split_references(spans: Vec<Span>) -> Vec<Span> {
     let mut out = Vec::with_capacity(spans.len());
-    for span in spans {
-        let found = if span.code || span.link.is_some() || span.task.is_some() {
+    for mut span in spans {
+        let found = if span.link.is_some() || span.reference.is_some() {
             Vec::new()
+        } else if span.code {
+            if refs::only_references(&span.text) {
+                span.code = false;
+                refs::find(&span.text)
+            } else {
+                Vec::new()
+            }
         } else {
-            task_refs::find(&span.text)
+            refs::find(&span.text)
         };
         if found.is_empty() {
             out.push(span);
@@ -216,7 +227,7 @@ fn split_task_refs(spans: Vec<Span>) -> Vec<Span> {
             let id = span.text[range.clone()].to_owned();
             out.push(Span {
                 text: id.clone(),
-                task: Some(id),
+                reference: Some(id),
                 ..span.clone()
             });
             at = range.end;
@@ -578,8 +589,8 @@ mod tests {
         );
     }
 
-    fn task_ids(spans: &[Span]) -> Vec<&str> {
-        spans.iter().filter_map(|s| s.task.as_deref()).collect()
+    fn reference_ids(spans: &[Span]) -> Vec<&str> {
+        spans.iter().filter_map(|s| s.reference.as_deref()).collect()
     }
 
     #[test]
@@ -589,7 +600,7 @@ mod tests {
             panic!("{blocks:?}")
         };
         assert_eq!(
-            task_ids(spans),
+            reference_ids(spans),
             ["ptask_92e782f4a3", "ptask_ab12cd34ef", "ptask_b0"]
         );
         assert_eq!(
@@ -598,22 +609,53 @@ mod tests {
         );
         assert!(spans
             .iter()
-            .any(|s| s.task.as_deref() == Some("ptask_b0") && s.bold));
+            .any(|s| s.reference.as_deref() == Some("ptask_b0") && s.bold));
         assert!(spans
             .iter()
-            .any(|s| s.task.is_none() && s.text == ", then ("));
+            .any(|s| s.reference.is_none() && s.text == ", then ("));
+    }
+
+    /// How a PM or worker writes ids: in code spans, bold, lists, of every
+    /// kind. Each is a reference, and a code span of only ids is no longer code.
+    #[test]
+    fn agent_written_ids_of_every_kind_become_references() {
+        let blocks = parse(concat!(
+            "Created `ptask_e6b7833df3` and proposed **paction_0a1b2c3d4e**.\n\n",
+            "- Workstream `ws_40d8bfa532`, run `run_1f2e3d4c5b`\n",
+            "- Note pnote_3580a4c83a\n",
+        ));
+        let Block::Paragraph(spans) = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        assert_eq!(reference_ids(spans), ["ptask_e6b7833df3", "paction_0a1b2c3d4e"]);
+        assert!(spans
+            .iter()
+            .filter(|s| s.reference.is_some())
+            .all(|s| !s.code));
+        let Block::List { items, .. } = &blocks[1] else {
+            panic!("{blocks:?}")
+        };
+        let item_ids: Vec<&str> = items
+            .iter()
+            .flat_map(|item| match &item[0] {
+                Block::Paragraph(spans) => reference_ids(spans),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(item_ids, ["ws_40d8bfa532", "run_1f2e3d4c5b", "pnote_3580a4c83a"]);
     }
 
     #[test]
-    fn task_ids_in_code_and_links_stay_literal() {
+    fn commands_fenced_code_and_links_stay_literal() {
         let blocks = parse(
-            "Run `ptask_aa11` or [ptask_bb22](https://x.dev/ptask_cc33).\n\n```\nptask_dd44\n```\n\n| A |\n| --- |\n| ptask_ee55 |",
+            "Run `autopilot task show ptask_aa11` or [ptask_bb22](https://x.dev/ptask_cc33).\n\n```\nptask_dd44\n```\n\n| A |\n| --- |\n| ptask_ee55 |",
         );
         let Block::Paragraph(spans) = &blocks[0] else {
             panic!("{blocks:?}")
         };
-        assert!(task_ids(spans).is_empty());
-        assert_eq!(plain(spans), "Run ptask_aa11 or ptask_bb22.");
+        assert!(reference_ids(spans).is_empty());
+        assert_eq!(plain(spans), "Run autopilot task show ptask_aa11 or ptask_bb22.");
+        assert!(spans.iter().any(|s| s.code));
         assert_eq!(
             spans.iter().find_map(|s| s.link.as_deref()),
             Some("https://x.dev/ptask_cc33")
@@ -628,7 +670,7 @@ mod tests {
         let Block::Table { rows, .. } = &blocks[2] else {
             panic!("{blocks:?}")
         };
-        assert_eq!(task_ids(&rows[0][0]), ["ptask_ee55"]);
+        assert_eq!(reference_ids(&rows[0][0]), ["ptask_ee55"]);
     }
 
     #[test]

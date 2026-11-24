@@ -15,7 +15,7 @@ use crate::project_vault::LeaseProjectFile;
 use crate::runtime_identity::RuntimeApprovalState;
 use crate::views::ReportedRunUsage;
 use crate::worker_protocol::{LeaseChat, LeaseGit, LeaseGitForge, LeasePurpose, WorkspaceDiffStat, WorkspaceTransport};
-use crate::view;
+use crate::{contract, view};
 
 /// A run-scoped capability the worker hands to the harness; the token
 /// authorises exactly one lease.
@@ -66,6 +66,23 @@ pub struct WorkerCapabilities {
     /// Runs forge workspace leases; older workers must not receive one.
     #[contract(optional)]
     pub forge_workspace: Option<bool>,
+    /// Prepares a workstream's checkout on demand for `workspace.exec`
+    /// (`WorkspaceExec::checkout`); an older worker must not be sent one.
+    #[contract(optional)]
+    pub checkout_on_demand: Option<bool>,
+    /// Runs `investigate.exec` and `investigate.stop`; an older worker must not be sent one.
+    #[contract(optional)]
+    pub investigate: Option<bool>,
+    /// Opens an `investigate.exec` request's grant credentials into the
+    /// command's environment; an older worker must not be sent one.
+    #[contract(optional)]
+    pub investigate_live: Option<bool>,
+    /// The commit the worker was built from, when its supervisor knows it.
+    #[contract(optional)]
+    pub commit: Option<String>,
+    /// Why its supervisor cannot update it to the latest main (local changes, another branch, a failed build).
+    #[contract(optional)]
+    pub update_note: Option<String>,
 }
 
 #[view]
@@ -296,6 +313,8 @@ pub enum WorkerToControl {
     ModelsRefreshResult(ModelsRefreshResult),
     #[serde(rename = "workspace.exec.result")]
     WorkspaceExecResult(WorkspaceExecResult),
+    #[serde(rename = "workspace.exec.progress")]
+    WorkspaceExecProgress(WorkspaceExecProgress),
 }
 
 /// The encrypted material an approved runtime receives on connect and when the
@@ -449,7 +468,7 @@ pub struct CancelRequest {
     pub keep_work: Option<bool>,
 }
 
-/// Workstreams that were archived: a `git` transport runtime removes its worktrees for them.
+/// Workstreams that finished (merged or archived): a `git` transport runtime removes its worktrees for them.
 #[view]
 pub struct WorkspacesRelease {
     pub workstream_ids: Vec<String>,
@@ -467,6 +486,54 @@ pub struct WorkspaceExec {
     #[contract(optional)]
     pub route: Option<String>,
     pub detached: bool,
+    /// Prepare the checkout first: this runtime never ran the workstream (or
+    /// its checkout is not the one that ran last). Sent only to a runtime that
+    /// advertised `checkoutOnDemand`.
+    #[contract(optional)]
+    pub checkout: Option<WorkspaceCheckout>,
+}
+
+/// What a runtime needs to prepare a workstream's checkout for one
+/// `workspace.exec`, under a checkout lease: it is valid for `ttl_ms` from
+/// when it arrives and only for this request. `git` is a lease's own git
+/// block: a mirror block carries a read-only token for the control plane's
+/// git endpoint, a forge block the forge credential sealed to this runtime,
+/// with no way to renew it.
+#[view]
+pub struct WorkspaceCheckout {
+    pub lease_id: String,
+    pub ttl_ms: i64,
+    pub base_branch: String,
+    /// The branch tip the control plane recorded. The prepared checkout must
+    /// hold exactly this commit, or nothing runs.
+    pub expected_head: Option<String>,
+    pub git: LeaseGit,
+}
+
+/// Where a `workspace.exec` ran, or why it did not.
+#[contract]
+pub enum ExecCheckout {
+    /// In the checkout this runtime already had.
+    Existing,
+    /// In a checkout prepared for this request, at the recorded tip.
+    Prepared,
+    /// This runtime has no checkout and was not asked to prepare one.
+    NoCheckout,
+    /// The forge credential in the checkout lease was missing, could not be opened, or was refused.
+    CredentialUnavailable,
+    /// The prepared checkout does not hold the recorded branch tip.
+    Stale,
+    /// The workstream's checkout is in use by a run on this runtime.
+    Busy,
+    /// Preparing the checkout failed.
+    Error,
+}
+
+/// A line of progress while a `workspace.exec` prepares its checkout.
+#[view]
+pub struct WorkspaceExecProgress {
+    pub request_id: String,
+    pub detail: String,
 }
 
 /// The PNG a `capture` wrote.
@@ -486,6 +553,47 @@ pub struct WorkspaceExecResult {
     pub output: Option<String>,
     #[contract(optional)]
     pub screenshot: Option<ExecScreenshot>,
+    /// Absent from a worker that predates on-demand checkouts.
+    #[contract(optional)]
+    pub checkout: Option<ExecCheckout>,
+    /// The command's exit status, when it exited; absent from older workers.
+    #[contract(optional)]
+    pub exit_code: Option<i64>,
+}
+
+/// Run one investigation command through the shell on this computer, outside
+/// any checkout; answered by `workspace.exec.result` (with `exit_code`). With
+/// `stream`, each output line is a `workspace.exec.progress` while it runs.
+#[view]
+pub struct InvestigateExec {
+    pub request_id: String,
+    pub command: String,
+    /// The target's folder (`~` is this computer's home); absent means home.
+    #[contract(optional)]
+    pub cwd: Option<String>,
+    pub timeout_ms: i64,
+    pub stream: bool,
+    /// Extra environment for the command.
+    #[contract(optional)]
+    pub env: Option<std::collections::BTreeMap<String, String>>,
+    /// Credentials from #398 grants, as vault ciphertext: the worker opens
+    /// each into its variable and redacts its value from the output. One
+    /// that does not open stops the command before it runs.
+    #[contract(optional)]
+    pub credentials: Option<Vec<InvestigateCredential>>,
+}
+
+/// A grant's credential for one investigation command.
+#[view]
+pub struct InvestigateCredential {
+    pub env_var: String,
+    pub ciphertext: crate::harness_credentials::CredentialCiphertext,
+}
+
+/// Stop a running `investigate.exec`; it answers with its result so far.
+#[view]
+pub struct InvestigateStop {
+    pub request_id: String,
 }
 
 #[view]
@@ -523,7 +631,11 @@ pub enum ControlToWorker {
     #[serde(rename = "workspaces.release")]
     WorkspacesRelease(WorkspacesRelease),
     #[serde(rename = "workspace.exec")]
-    WorkspaceExec(WorkspaceExec),
+    WorkspaceExec(Box<WorkspaceExec>),
+    #[serde(rename = "investigate.exec")]
+    InvestigateExec(InvestigateExec),
+    #[serde(rename = "investigate.stop")]
+    InvestigateStop(InvestigateStop),
     #[serde(rename = "broker.token.result")]
     BrokerTokenResult(BrokerTokenResult),
     #[serde(rename = "error")]

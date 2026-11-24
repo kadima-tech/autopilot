@@ -5,9 +5,11 @@ use super::{field, icon_button, read, set_text};
 use autopilot_kit::cards::{hint, title};
 use crate::PlanningScreen;
 use autopilot_kit::screen::section_head;
-use autopilot_shared::planning::board::{BoardFilters, BoardScope, BoardView, BoardViewer};
+use autopilot_shared::planning::board::{
+    BoardFilters, BoardScope, BoardView, BoardViewer, TouchedWindow,
+};
 use autopilot_ui::theme::{color, text, theme, translucent};
-use autopilot_ui::{tooltip, Button, Chip};
+use autopilot_ui::{tooltip, Button, ChoiceBuilder, Chip, Segmented};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, SharedString};
 
 impl PlanningScreen {
@@ -206,6 +208,7 @@ impl PlanningScreen {
                     .child(view.scope_note(filters.scope)),
             )
             .child(div().flex_1())
+            .child(self.render_touched(view, filters, cx))
             .child(
                 div()
                     .id("board-identity-tip")
@@ -227,6 +230,51 @@ impl PlanningScreen {
                             ),
                     ),
             )
+            .into_any_element()
+    }
+
+    /// "Recently touched": the toggle, then the window it looks back over.
+    /// Picking a window turns the filter on; the toggle clears it.
+    fn render_touched(
+        &self,
+        view: &BoardView,
+        filters: &BoardFilters,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let on = filters.recently_touched;
+        let windows = Segmented::new("board-touched-window")
+            .items(TouchedWindow::ALL.iter().map(|window| window.label()))
+            .when(on, |el| el.selected(filters.touched_window.index()))
+            .on_select(cx.listener(|this, ix: &usize, _, cx| {
+                let window = TouchedWindow::ALL[*ix % TouchedWindow::ALL.len()];
+                this.set_filters(
+                    |f| {
+                        f.recently_touched = true;
+                        f.touched_window = window;
+                    },
+                    cx,
+                )
+            }));
+        div()
+            .id("board-touched-tip")
+            .tooltip(tooltip(view.touched_note()))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .child(
+                Chip::new("Recently touched")
+                    .small()
+                    .active(on)
+                    .when(on, |chip| chip.count(view.shown))
+                    .on_click(
+                        "board-touched",
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.set_filters(|f| f.recently_touched = !f.recently_touched, cx)
+                        }),
+                    ),
+            )
+            .child(windows)
             .into_any_element()
     }
 
@@ -328,6 +376,15 @@ impl PlanningScreen {
                             this.set_filters(|f| f.show_ignored = true, cx)
                         },
                     )),
+                )
+            })
+            .when(filters.recently_touched, |el| {
+                el.child(
+                    Button::new("board-empty-touched", "Clear recently touched").on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.set_filters(|f| f.recently_touched = false, cx)
+                        }),
+                    ),
                 )
             })
             .when(filters.scope != BoardScope::All, |el| {

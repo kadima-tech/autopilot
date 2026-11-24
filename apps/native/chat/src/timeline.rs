@@ -81,7 +81,9 @@ fn status_line(line: &StatusLine) -> gpui::Div {
                     )
                 }),
         )
-        .child(small(div()).pl(px(21.)).child(line.detail.clone()))
+        .when(!line.detail.is_empty(), |el| {
+            el.child(small(div()).pl(px(21.)).child(line.detail.clone()))
+        })
 }
 
 /// A transcript with nothing in it: the status line says whether it is
@@ -142,11 +144,10 @@ pub fn render(
                 .on_click(move |_: &ClickEvent, window, cx| load_older(window, cx)),
         )
     });
-    div()
+    let list = div()
         .id("chat-timeline")
-        .flex_1()
-        .min_h_0()
         .overflow_y_scroll()
+        .overflow_x_hidden()
         .track_scroll(scroll)
         .px(px(20.))
         .py(px(12.))
@@ -189,7 +190,20 @@ pub fn render(
                     .child(error)
                     .into_any_element(),
             )
-        }))
+        }));
+    // The list fills a slot it is positioned in, so it is laid out only at
+    // the slot's final size. A host that sizes the chat from its content (a
+    // `flex_1` column in a row, as the Activity tab and Planning do) would
+    // otherwise measure every entry at a near-zero width first, and GPUI
+    // 0.2.2 reuses that text measure: each row kept the height of its text
+    // wrapped word by word, a blank screen tall below it (issue #548).
+    div()
+        .flex_1()
+        .w_full()
+        .min_h_0()
+        .min_w_0()
+        .relative()
+        .child(list.absolute().inset_0())
         .into_any_element()
 }
 
@@ -253,6 +267,11 @@ fn decision_stack(
 
 fn row(clock: &str, body: AnyElement) -> AnyElement {
     div()
+        // A row is as tall as its entry: the scrolling column never shrinks
+        // it below its content.
+        .flex_none()
+        .w_full()
+        .min_w_0()
         .flex()
         .gap(px(10.))
         .child(
@@ -265,7 +284,12 @@ fn row(clock: &str, body: AnyElement) -> AnyElement {
                 .text_color(color(theme().base.faint))
                 .child(clock.to_owned()),
         )
-        .child(body)
+        // Every widget's body is a shrinking column beside the clock: one
+        // long line (Markdown, a diff, a command) can never widen the row.
+        // It paints inside its own row only: a panel laid out taller than
+        // its row (a user message's gray panel) must not show behind every
+        // later entry. Popovers and tooltips are deferred and not clipped.
+        .child(div().flex_1().min_w_0().overflow_hidden().child(body))
         .into_any_element()
 }
 
@@ -281,5 +305,65 @@ mod tests {
         assert!(at_bottom(point(px(0.), px(-480.)), max));
         assert!(!at_bottom(point(px(0.), px(-300.)), max));
         assert!(at_bottom(point(px(0.), px(0.)), size(px(0.), px(0.))));
+    }
+
+    /// A widget whose panel is laid out taller than its row (the gray panel
+    /// of a user message in issue #530) paints inside that row only, so the
+    /// gray never shows behind the entries after it.
+    #[gpui::test]
+    fn an_entry_paints_inside_its_own_row(cx: &mut gpui::TestAppContext) {
+        use gpui::{canvas, Bounds, Context, Render};
+        use std::cell::RefCell;
+
+        type Probe = Rc<RefCell<Option<Bounds<Pixels>>>>;
+
+        struct Transcript {
+            rows: Probe,
+            painted: Probe,
+        }
+
+        impl Render for Transcript {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let painted = self.painted.clone();
+                // 40px of row holding a 400px panel.
+                let panel = div().h(px(40.)).child(
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            *painted.borrow_mut() =
+                                Some(window.content_mask().bounds.intersect(&bounds));
+                        },
+                    )
+                    .w_full()
+                    .h(px(400.)),
+                );
+                let rows = self.rows.clone();
+                div()
+                    .w(px(600.))
+                    .flex()
+                    .flex_col()
+                    .on_children_prepainted(move |bounds, _, _| {
+                        *rows.borrow_mut() = bounds.first().copied();
+                    })
+                    .child(row("12:00", panel.into_any_element()))
+                    .child(row("12:01", div().h(px(20.)).into_any_element()))
+            }
+        }
+
+        let (rows, painted) = (Probe::default(), Probe::default());
+        let (_, cx) = cx.add_window_view(|_, _| Transcript {
+            rows: rows.clone(),
+            painted: painted.clone(),
+        });
+        cx.run_until_parked();
+        let row = rows.borrow().expect("the first row was laid out");
+        let painted = painted.borrow().expect("the panel was painted");
+        assert_eq!(row.size.height, px(40.));
+        assert!(
+            painted.bottom() <= row.bottom(),
+            "the panel paints past its row: row ends at {:?}, paint ends at {:?}",
+            row.bottom(),
+            painted.bottom()
+        );
     }
 }

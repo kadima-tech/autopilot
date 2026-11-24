@@ -134,10 +134,6 @@ mod macos {
     };
     use gpui::{App, AsyncWindowContext, Bounds, Pixels, Task, Window};
     use image::RgbaImage;
-    use std::time::Duration;
-
-    /// How long a web preview gets to finish loading, and then to answer.
-    const PREVIEW_WAIT: Duration = Duration::from_secs(4);
 
     /// The window's content as it is once it stops changing.
     ///
@@ -209,33 +205,7 @@ mod macos {
         preview: &ShownPreview,
         cx: &mut AsyncWindowContext,
     ) -> Result<RgbaImage, String> {
-        let tick = Duration::from_millis(100);
-        let mut waited = Duration::ZERO;
-        while preview.loading() && waited < PREVIEW_WAIT {
-            cx.background_executor().timer(tick).await;
-            waited += tick;
-        }
-        if preview.loading() {
-            return Err(format!(
-                "its document was still loading after {} s",
-                PREVIEW_WAIT.as_secs()
-            ));
-        }
-        let snapshot = preview.snapshot();
-        let mut waited = Duration::ZERO;
-        let png = loop {
-            if let Some(answer) = snapshot.borrow_mut().take() {
-                break answer?;
-            }
-            if waited >= PREVIEW_WAIT {
-                return Err(format!(
-                    "WebKit did not answer the snapshot within {} s",
-                    PREVIEW_WAIT.as_secs()
-                ));
-            }
-            cx.background_executor().timer(tick).await;
-            waited += tick;
-        };
+        let png = preview.png(cx.background_executor()).await?;
         let shot = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
             .map_err(|error| format!("WebKit's snapshot could not be decoded: {error}"))?
             .into_rgba8();

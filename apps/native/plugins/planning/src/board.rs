@@ -10,6 +10,7 @@ mod column;
 mod detail;
 mod discovery;
 mod drag;
+mod investigation;
 mod new_task;
 mod toolbar;
 
@@ -18,6 +19,7 @@ use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_shared::api::command_outcome;
 use autopilot_shared::design::ProjectTask;
 use autopilot_shared::harness::HarnessSelection;
+use autopilot_shared::present::now_seconds;
 use autopilot_shared::planning::board::{
     board_view, overlay_moves, BoardFilters, DropPosition, TaskMove,
 };
@@ -344,7 +346,7 @@ impl PlanningScreen {
             return self.render_task_detail(&id, cx);
         }
         let filters = self.board.filters.clone();
-        let view = board_view(tasks, &project, &self.project_name(), &filters);
+        let view = board_view(tasks, &project, &self.project_name(), &filters, now_seconds());
         let banners = self
             .board
             .error

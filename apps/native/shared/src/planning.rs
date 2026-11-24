@@ -11,12 +11,14 @@ use crate::chat::{
     ChatEntry, ChatSurface, ComposerPlaceholder, ComposerSpec, DeliveryMode, WidgetKind,
 };
 use crate::de::{self, text_at};
+use crate::present::{contains_needle, search_needle};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 pub mod board;
 pub mod discovery;
+pub mod investigation;
 pub mod task_detail;
 pub mod task_worker;
 
@@ -31,7 +33,7 @@ pub struct PlanningConversation {
     pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub updated_at: String,
-    /// `pm`, `breakout` or `mcp`; absent means `pm`.
+    /// `pm`, `breakout`, `mcp` or `canvas` (the design canvas's agent); absent means `pm`.
     #[serde(deserialize_with = "de::string")]
     pub kind: String,
 }
@@ -48,10 +50,10 @@ impl PlanningConversation {
 
     /// The `/api/chat` surface this conversation is stored under.
     pub fn surface(&self) -> ChatSurface {
-        if self.is_breakout() {
-            ChatSurface::Breakout
-        } else {
-            ChatSurface::Planning
+        match self.kind.as_str() {
+            "breakout" => ChatSurface::Breakout,
+            "canvas" => ChatSurface::Canvas,
+            _ => ChatSurface::Planning,
         }
     }
 
@@ -67,6 +69,7 @@ impl PlanningConversation {
     pub fn composer(&self) -> ComposerSpec {
         match self.kind.as_str() {
             "breakout" => breakout_composer(),
+            "canvas" => canvas_composer(),
             "mcp" => external_composer(),
             _ => planning_composer(),
         }
@@ -88,11 +91,140 @@ pub struct PlanningBreakout {
     pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub problem: String,
-    /// `open` or `returned`.
+    /// `open`, `closed` or `returned`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub summary: Option<String>,
+}
+
+/// What a closed refinement session says: its refinement is complete, and a
+/// reply reopens it.
+pub const REFINEMENT_CLOSED: &str =
+    "Refinement complete, so this session closed. Reply in it to reopen it.";
+
+/// A refinement session's pill: tint and label.
+pub fn refinement_pill(completed: bool) -> (&'static str, &'static str) {
+    if completed {
+        ("done", "Closed")
+    } else {
+        ("running", "In refinement")
+    }
+}
+
+/// Where a breakout stands, as its cards and header show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BreakoutState {
+    Open,
+    /// Its refinement is complete; a reply reopens it.
+    Closed,
+    Returned,
+}
+
+impl BreakoutState {
+    /// An unknown status reads as open, so the conversation stays reachable.
+    pub fn parse(status: &str) -> Self {
+        match status {
+            "closed" => Self::Closed,
+            "returned" => Self::Returned,
+            _ => Self::Open,
+        }
+    }
+
+    /// The pill's tint and label.
+    pub fn pill(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Open => ("running", "Open"),
+            Self::Closed => refinement_pill(true),
+            Self::Returned => ("done", "Returned to PM"),
+        }
+    }
+
+    /// The line under an open or closed breakout (a returned one shows its
+    /// findings instead).
+    pub fn note(self) -> &'static str {
+        match self {
+            Self::Closed => REFINEMENT_CLOSED,
+            _ => {
+                "Focused conversation still open. Findings have not returned to this PM thread yet."
+            }
+        }
+    }
+}
+
+/// Which breakouts the Breakouts tab lists, by where they stand. Open work
+/// shows first, as the Notes tab starts on open notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BreakoutFilter {
+    All,
+    Only(BreakoutState),
+}
+
+impl Default for BreakoutFilter {
+    fn default() -> Self {
+        Self::Only(BreakoutState::Open)
+    }
+}
+
+impl BreakoutFilter {
+    /// The switch's choices, in order.
+    pub const CHIPS: [BreakoutFilter; 4] = [
+        Self::Only(BreakoutState::Open),
+        Self::Only(BreakoutState::Closed),
+        Self::Only(BreakoutState::Returned),
+        Self::All,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Only(BreakoutState::Open) => "Open",
+            Self::Only(BreakoutState::Closed) => "Closed",
+            Self::Only(BreakoutState::Returned) => "Returned",
+        }
+    }
+
+    pub fn admits(self, breakout: &PlanningBreakout) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(state) => BreakoutState::parse(&breakout.status) == state,
+        }
+    }
+}
+
+/// Whether a breakout matches the search: its title, problem, returned
+/// summary or the PM thread it came from.
+pub fn breakout_matches(breakout: &PlanningBreakout, query: &str) -> bool {
+    contains_needle(
+        &[
+            &breakout.title,
+            &breakout.problem,
+            breakout.summary.as_deref().unwrap_or(""),
+            &breakout.parent_conversation_title,
+        ],
+        &query.trim().to_lowercase(),
+    )
+}
+
+/// The breakouts the tab lists for `query` and `filter`, in server order.
+pub fn filter_breakouts<'a>(
+    breakouts: &'a [PlanningBreakout],
+    query: &str,
+    filter: BreakoutFilter,
+) -> Vec<&'a PlanningBreakout> {
+    breakouts
+        .iter()
+        .filter(|b| filter.admits(b) && breakout_matches(b, query))
+        .collect()
+}
+
+/// How many breakouts matching `query` each chip would list.
+pub fn breakout_filter_count(
+    breakouts: &[PlanningBreakout],
+    query: &str,
+    filter: BreakoutFilter,
+) -> usize {
+    filter_breakouts(breakouts, query, filter).len()
 }
 
 /// `GET /api/projects/:id/planning`, the fields the screen lists.
@@ -334,18 +466,7 @@ pub fn history_entry(
         },
     };
     let operation = match input {
-        Some(input) => {
-            let target = match (text_at(input, "title"), text_at(input, "taskId")) {
-                (title, _) if !title.is_empty() => title,
-                (_, task) if !task.is_empty() => tasks
-                    .iter()
-                    .find(|(id, _)| *id == task)
-                    .map(|(_, title)| title.clone())
-                    .unwrap_or(task),
-                _ => "task".to_owned(),
-            };
-            action_label(input, &target)
-        }
+        Some(input) => action_operation(input, tasks),
         None => "Project change".to_owned(),
     };
     let or = |key: &str, fallback: &str| match text_at(payload, key) {
@@ -526,9 +647,193 @@ impl ProjectNote {
         }
     }
 
-    /// Archived and dismissed notes stay out of the web's count and list.
+    /// Archived and dismissed notes stay out of the count and the default list.
     pub fn is_open(&self) -> bool {
         !matches!(self.status.as_str(), "archived" | "dismissed")
+    }
+
+    /// Whether the note can still go into a refinement session.
+    pub fn is_refinable(&self) -> bool {
+        matches!(self.status.as_str(), "raw" | "shaping")
+    }
+
+    /// The status tag a list row shows.
+    pub fn status_label(&self) -> &str {
+        note_status_label(&self.status)
+    }
+
+    /// The search: title, excerpt, status and the tickets it produced.
+    pub fn matches(&self, needle: &str) -> bool {
+        let heading = self.heading();
+        let mut fields = vec![heading.as_str(), self.excerpt.as_str(), self.status_label()];
+        fields.extend(self.produced_tickets.iter().map(|t| t.title.as_str()));
+        contains_needle(&fields, needle)
+    }
+}
+
+/// A note status as the Notes tab words it.
+pub fn note_status_label(status: &str) -> &str {
+    match status {
+        "raw" => "Raw",
+        "shaping" => "Shaping",
+        "promoted" => "Ticketed",
+        "archived" => "Archived",
+        "dismissed" => "Dismissed",
+        other => other,
+    }
+}
+
+/// The Notes tab's status filter. Open notes are the default; archived and
+/// dismissed ones are a click away rather than gone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum NoteFilter {
+    #[default]
+    Open,
+    Archived,
+    Dismissed,
+    All,
+}
+
+impl NoteFilter {
+    pub const ALL: [NoteFilter; 4] = [
+        NoteFilter::Open,
+        NoteFilter::Archived,
+        NoteFilter::Dismissed,
+        NoteFilter::All,
+    ];
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or_default()
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|f| *f == self).unwrap_or(0)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            NoteFilter::Open => "Open",
+            NoteFilter::Archived => "Archived",
+            NoteFilter::Dismissed => "Dismissed",
+            NoteFilter::All => "All",
+        }
+    }
+
+    pub fn admits(self, note: &ProjectNote) -> bool {
+        match self {
+            NoteFilter::Open => note.is_open(),
+            NoteFilter::Archived => note.status == "archived",
+            NoteFilter::Dismissed => note.status == "dismissed",
+            NoteFilter::All => true,
+        }
+    }
+}
+
+/// What the Notes tab's bulk buttons act on. With nothing selected, Refine
+/// takes every note that can still be refined; with a selection, Refine and
+/// Archive take the selected notes that can still be refined or archived
+/// (raw or shaping: an archived, ticketed or dismissed note is past both).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteBulk {
+    pub refine: Vec<String>,
+    /// `None` when there is nothing worth a bulk Refine button.
+    pub refine_label: Option<String>,
+    pub archive: Vec<String>,
+    /// `None` when nothing selected can be archived.
+    pub archive_label: Option<String>,
+    /// How many listed notes are ticked.
+    pub selected: usize,
+}
+
+pub fn note_bulk(notes: &[ProjectNote], selected: &BTreeSet<String>) -> NoteBulk {
+    let ids = |notes: &[&ProjectNote]| -> Vec<String> {
+        notes
+            .iter()
+            .filter(|n| n.is_refinable())
+            .map(|n| n.id.clone())
+            .collect()
+    };
+    if selected.is_empty() {
+        let refine = ids(&notes.iter().collect::<Vec<_>>());
+        let refine_label = (refine.len() > 1).then(|| format!("Refine all {}", refine.len()));
+        return NoteBulk {
+            refine,
+            refine_label,
+            archive: Vec::new(),
+            archive_label: None,
+            selected: 0,
+        };
+    }
+    let chosen: Vec<&ProjectNote> = notes.iter().filter(|n| selected.contains(&n.id)).collect();
+    let refine = ids(&chosen);
+    let refine_label = (!refine.is_empty()).then(|| format!("Refine {} selected", refine.len()));
+    let archive = refine.clone();
+    let archive_label =
+        (!archive.is_empty()).then(|| format!("Archive {} selected", archive.len()));
+    NoteBulk {
+        refine,
+        refine_label,
+        archive,
+        archive_label,
+        selected: chosen.len(),
+    }
+}
+
+/// The editor's one field: the title is its first line, the body the rest.
+pub fn note_editor_text(title: &str, body: &str) -> String {
+    if body.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title}\n{body}")
+    }
+}
+
+/// [`note_editor_text`] read back: the first line is the title (an empty one
+/// is generated from the body when saved), everything after it the body.
+pub fn split_note_text(text: &str) -> (String, String) {
+    match text.split_once('\n') {
+        Some((title, body)) => (title.to_owned(), body.to_owned()),
+        None => (text.to_owned(), String::new()),
+    }
+}
+
+/// What the Notes tab lists for a filter and a search query.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteListing<'a> {
+    pub notes: Vec<&'a ProjectNote>,
+    /// Per filter, in [`NoteFilter::ALL`] order: how many notes match the search.
+    pub counts: [usize; 4],
+    /// Shown instead of rows when `notes` is empty.
+    pub empty: &'static str,
+}
+
+pub fn note_listing<'a>(
+    notes: &'a [ProjectNote],
+    filter: NoteFilter,
+    query: &str,
+) -> NoteListing<'a> {
+    let needle = search_needle(query);
+    let found: Vec<&ProjectNote> = notes.iter().filter(|n| n.matches(&needle)).collect();
+    let counts = NoteFilter::ALL.map(|f| found.iter().filter(|n| f.admits(n)).count());
+    let listed: Vec<&ProjectNote> = found.into_iter().filter(|n| filter.admits(n)).collect();
+    let empty = if notes.is_empty() {
+        "No notes yet. Capture rough ideas here before they become tickets."
+    } else if !needle.is_empty() {
+        "No notes match this search."
+    } else {
+        match filter {
+            NoteFilter::Open => {
+                "No open notes. Archived and dismissed notes are under their filters."
+            }
+            NoteFilter::Archived => "No archived notes.",
+            NoteFilter::Dismissed => "No dismissed notes.",
+            NoteFilter::All => "No notes yet. Capture rough ideas here before they become tickets.",
+        }
+    };
+    NoteListing {
+        notes: listed,
+        counts,
+        empty,
     }
 }
 
@@ -554,6 +859,17 @@ pub fn breakout_composer() -> ComposerSpec {
         placeholder: running_placeholder(
             "Message the breakout agent…",
             "Queued for when the breakout finishes — ⌘↵ steers it now",
+        ),
+        ..planning_composer()
+    }
+}
+
+/// `CHAT_SPECS.canvas.composer`: the planning composer, worded for the design agent.
+pub fn canvas_composer() -> ComposerSpec {
+    ComposerSpec {
+        placeholder: running_placeholder(
+            "Ask the design agent…",
+            "Queued for when the design agent finishes — ⌘↵ steers it now",
         ),
         ..planning_composer()
     }
@@ -781,11 +1097,65 @@ pub fn revision_line(revision: &Value) -> String {
 
 /// A proposal card's title, as the web's `ActionList` picks it.
 pub fn action_title(action: &Value) -> String {
-    let input = &action["action"];
-    match (text_at(input, "title"), text_at(input, "taskId")) {
-        (title, _) if !title.is_empty() => title,
-        (_, task) if !task.is_empty() => task,
-        _ => "Project change".to_owned(),
+    action_target(&action["action"], &[], "Project change")
+}
+
+/// What an action input names: its own title, the workstream title the
+/// control plane recorded on a workstream action, then its task (by title
+/// when `tasks` knows it), else `fallback`.
+pub fn action_target(input: &Value, tasks: &[(String, String)], fallback: &str) -> String {
+    if let Some(subject) = action_subject(input) {
+        return subject;
+    }
+    match text_at(input, "taskId") {
+        task if task.is_empty() => fallback.to_owned(),
+        task => tasks
+            .iter()
+            .find(|(id, _)| *id == task)
+            .map(|(_, title)| title.clone())
+            .unwrap_or(task),
+    }
+}
+
+/// An action's own name, without falling back to a task id: its title, or
+/// the workstream it acts on.
+pub fn action_subject(input: &Value) -> Option<String> {
+    [
+        text_at(input, "title"),
+        text_at(input, "taskTitle"),
+        text_at(input, "workstreamTitle"),
+        text_at(input, "workstreamId"),
+    ]
+    .into_iter()
+    .find(|text| !text.is_empty())
+}
+
+/// One work package a `decide_discovery` proposal would create.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveryActionPackage {
+    pub title: String,
+    pub risk: String,
+}
+
+/// The packages a `decide_discovery` proposal carries, in order. Empty for an
+/// accepted risk.
+pub fn discovery_action_packages(input: &Value) -> Vec<DiscoveryActionPackage> {
+    array(input, "packages")
+        .iter()
+        .map(|package| DiscoveryActionPackage {
+            title: text_at(package, "title"),
+            risk: text_at(package, "risk"),
+        })
+        .collect()
+}
+
+/// What a `decide_discovery` proposal does, in one line under the card title.
+pub fn discovery_action_line(input: &Value) -> String {
+    if text_at(input, "decision") == "split" {
+        "Splits this ticket into the work packages below; they stay unstarted.".to_owned()
+    } else {
+        "Accepts the risks discovery named and continues this ticket through the normal start path."
+            .to_owned()
     }
 }
 
@@ -799,6 +1169,15 @@ pub fn apply_label(action: &Value) -> &'static str {
     let input = &action["action"];
     match text_at(input, "kind").as_str() {
         "delegate" => "Approve worker start",
+        "archive_workstream" => "Archive workstream",
+        "unarchive_workstream" => "Unarchive workstream",
+        "stop_workstream" => "Stop run",
+        "retry_workstream" => "Retry run",
+        "fork_workstream" => "Continue in new workstream",
+        "fix_workstream_conflicts" => "Fix conflicts",
+        "message_workstream" => "Send reply",
+        "decide_discovery" if text_at(input, "decision") == "split" => "Split ticket",
+        "decide_discovery" => "Accept risk & continue",
         "refine_note" if text_at(input, "intent") == "update" => "Update ticket",
         "refine_note" => "Create ticket",
         _ => "Apply change",
@@ -814,6 +1193,17 @@ fn action_label(input: &Value, target: &str) -> String {
         "update_task" if text_at(input, "status") == "cancelled" => format!("Cancel task: {target}"),
         "update_task" => format!("Update task: {target}"),
         "delegate" => format!("Start worker for {target}"),
+        "archive_workstream" => format!("Archive workstream: {target}"),
+        "unarchive_workstream" => format!("Unarchive workstream: {target}"),
+        "stop_workstream" => format!("Stop the run in workstream: {target}"),
+        "retry_workstream" => format!("Retry the run in workstream: {target}"),
+        "fork_workstream" => format!("Continue in a new workstream: {target}"),
+        "fix_workstream_conflicts" => format!("Fix conflicts in workstream: {target}"),
+        "message_workstream" => format!("Reply in workstream: {target}"),
+        "decide_discovery" if text_at(input, "decision") == "split" => {
+            format!("Split ticket: {target}")
+        }
+        "decide_discovery" => format!("Accept discovery risk: {target}"),
         "refine_note" if text_at(input, "intent") == "update" => {
             format!("Update ticket from note: {target}")
         }
@@ -829,17 +1219,16 @@ fn action_label(input: &Value, target: &str) -> String {
     }
 }
 
+/// What an action input does, naming its target ("Create task: Ship login").
+/// `tasks` names the task when the input carries only its id.
+pub fn action_operation(input: &Value, tasks: &[(String, String)]) -> String {
+    action_label(input, &action_target(input, tasks, "task"))
+}
+
 /// `planningHistoryEntry` for the event types the projection keeps.
 pub fn outcome_title(event_type: &str, payload: &Value) -> String {
     let operation = match payload.get("action") {
-        Some(input) if input.is_object() => {
-            let target = match (text_at(input, "title"), text_at(input, "taskId")) {
-                (title, _) if !title.is_empty() => title,
-                (_, task) if !task.is_empty() => task,
-                _ => "task".to_owned(),
-            };
-            action_label(input, &target)
-        }
+        Some(input) if input.is_object() => action_operation(input, &[]),
         _ => "Project change".to_owned(),
     };
     match event_type {
@@ -1039,15 +1428,54 @@ impl ApiClient {
         body: &str,
         revision: i64,
     ) -> ApiResult<()> {
-        crate::api::command_outcome(
-            self.command(
-                "projectNote.update",
-                note_update_payload(project_id, note_id, title, body, revision),
-            ),
+        self.note_command(
+            "projectNote.update",
+            note_update_payload(project_id, note_id, title, body, revision),
             "the note could not be saved",
         )
         .map(|_| ())
-        .map_err(|message| ApiError::Status { status: 200, message })
+    }
+
+    /// Create a note (`projectNote.create`); answers the new note's id.
+    pub fn create_project_note(
+        &self,
+        project_id: &str,
+        title: &str,
+        body: &str,
+    ) -> ApiResult<String> {
+        let result = self.note_command(
+            "projectNote.create",
+            json!({ "projectId": project_id, "title": title, "body": body }),
+            "the note could not be created",
+        )?;
+        Ok(result
+            .as_ref()
+            .map(|value| text_at(value, "noteId").to_owned())
+            .unwrap_or_default())
+    }
+
+    /// Archive notes (`projectNote.archive`, one per note), stopping at the
+    /// first refusal. An archived note stays listed under Archived and can
+    /// be restored.
+    pub fn archive_project_notes(&self, project_id: &str, note_ids: &[String]) -> ApiResult<()> {
+        for note_id in note_ids {
+            self.note_command(
+                "projectNote.archive",
+                json!({ "projectId": project_id, "noteId": note_id }),
+                "the note could not be archived",
+            )?;
+        }
+        Ok(())
+    }
+
+    /// A note command whose refusal is shown as the server worded it.
+    fn note_command(&self, kind: &str, payload: Value, fallback: &str) -> ApiResult<Option<Value>> {
+        crate::api::command_outcome(self.command(kind, payload), fallback).map_err(|message| {
+            ApiError::Status {
+                status: 200,
+                message,
+            }
+        })
     }
 
     pub fn planning(&self, project_id: &str) -> ApiResult<PlanningOverview> {
@@ -1137,6 +1565,63 @@ mod tests {
     use super::*;
     use crate::chat::{ChatEntryKind, ChatWidgetData};
 
+    #[test]
+    fn a_breakout_whose_refinement_completed_reads_as_closed() {
+        assert_eq!(BreakoutState::parse("closed").pill(), ("done", "Closed"));
+        assert!(BreakoutState::parse("closed")
+            .note()
+            .contains("Reply in it to reopen"));
+        assert_eq!(BreakoutState::parse("returned"), BreakoutState::Returned);
+        assert_eq!(BreakoutState::parse("open").pill(), ("running", "Open"));
+        assert_eq!(BreakoutState::parse("someday"), BreakoutState::Open);
+    }
+
+    fn breakout(title: &str, status: &str, parent: &str) -> PlanningBreakout {
+        PlanningBreakout {
+            title: title.into(),
+            status: status.into(),
+            parent_conversation_title: parent.into(),
+            problem: format!("Problem for {title}"),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn breakouts_filter_by_status_and_search_their_text() {
+        let list = [
+            breakout("Refine: Invoice totals", "open", "Project manager"),
+            breakout("Refine: Onboarding", "closed", "Project manager"),
+            breakout("Pricing research", "returned", "Growth thread"),
+        ];
+        let titles = |query: &str, filter| -> Vec<String> {
+            filter_breakouts(&list, query, filter)
+                .into_iter()
+                .map(|b| b.title.clone())
+                .collect()
+        };
+        assert_eq!(titles("", BreakoutFilter::All).len(), 3);
+        assert_eq!(
+            titles("", BreakoutFilter::Only(BreakoutState::Closed)),
+            ["Refine: Onboarding"]
+        );
+        assert_eq!(titles("  REFINE ", BreakoutFilter::All).len(), 2);
+        assert_eq!(titles("growth", BreakoutFilter::All), ["Pricing research"]);
+        assert_eq!(
+            titles("problem for refine: invoice", BreakoutFilter::All),
+            ["Refine: Invoice totals"]
+        );
+        assert!(titles("refine", BreakoutFilter::Only(BreakoutState::Returned)).is_empty());
+        assert_eq!(
+            breakout_filter_count(&list, "refine", BreakoutFilter::Only(BreakoutState::Open)),
+            1
+        );
+        assert_eq!(
+            BreakoutFilter::CHIPS.map(BreakoutFilter::label),
+            ["Open", "Closed", "Returned", "All"]
+        );
+        assert_eq!(BreakoutFilter::default(), BreakoutFilter::Only(BreakoutState::Open));
+    }
+
     fn widget(kind: WidgetKind, data: Value) -> ChatEntry {
         ChatEntry {
             kind: ChatEntryKind::Widget,
@@ -1180,6 +1665,13 @@ mod tests {
             breakout.composer().placeholder.idle,
             "Message the breakout agent…"
         );
+        let canvas = PlanningConversation {
+            kind: "canvas".into(),
+            ..pm.clone()
+        };
+        assert_eq!(canvas.surface(), ChatSurface::Canvas);
+        assert!(canvas.composer().attachments, "the design agent takes images like any chat");
+        assert_eq!(canvas.composer().placeholder.idle, "Ask the design agent…");
         let mcp = PlanningConversation {
             kind: "mcp".into(),
             ..pm
@@ -1314,6 +1806,95 @@ mod tests {
             ),
             "Dismissed · Cancel task: t"
         );
+    }
+
+    #[test]
+    fn workstream_actions_name_the_workstream() {
+        let archive = json!({ "action": { "kind": "archive_workstream", "workstreamId": "ws_1", "workstreamTitle": "Empty discovery" } });
+        assert_eq!(action_title(&archive), "Empty discovery");
+        assert_eq!(apply_label(&archive), "Archive workstream");
+        assert_eq!(action_kind(&archive), "archive workstream");
+        let reply = json!({ "action": { "kind": "message_workstream", "workstreamId": "ws_2", "text": "Yes" } });
+        assert_eq!(action_title(&reply), "ws_2", "an untitled proposal falls back to the id");
+        assert_eq!(apply_label(&reply), "Send reply");
+        assert_eq!(
+            outcome_title("action.result", &json!({ "ok": true, "action": reply["action"] })),
+            "Applied · Reply in workstream: ws_2"
+        );
+        assert_eq!(
+            action_target(&archive["action"], &[], "task"),
+            "Empty discovery"
+        );
+        let task = json!({ "kind": "update_task", "taskId": "t1" });
+        let tasks = [("t1".to_owned(), "First task".to_owned())];
+        assert_eq!(action_target(&task, &tasks, "task"), "First task");
+        assert_eq!(action_target(&json!({}), &tasks, "task"), "task");
+    }
+
+    #[test]
+    fn worker_controls_say_what_they_do_to_the_workstream() {
+        let cases = [
+            ("stop_workstream", "Stop run", "Stop the run in workstream: Export"),
+            ("retry_workstream", "Retry run", "Retry the run in workstream: Export"),
+            ("fork_workstream", "Continue in new workstream", "Continue in a new workstream: Export"),
+            ("fix_workstream_conflicts", "Fix conflicts", "Fix conflicts in workstream: Export"),
+            ("unarchive_workstream", "Unarchive workstream", "Unarchive workstream: Export"),
+        ];
+        for (kind, button, outcome) in cases {
+            let action = json!({ "action": { "kind": kind, "workstreamId": "ws_1", "workstreamTitle": "Export" } });
+            assert_eq!(apply_label(&action), button, "{kind}");
+            assert_eq!(action_title(&action), "Export", "{kind}");
+            assert_eq!(
+                outcome_title("action.result", &json!({ "ok": true, "action": action["action"] })),
+                format!("Applied · {outcome}"),
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn discovery_decisions_name_the_ticket_and_list_their_packages() {
+        let accept = json!({
+            "action": {
+                "kind": "decide_discovery",
+                "taskId": "t1",
+                "taskTitle": "Move webhooks to the queue",
+                "decision": "accept_risk"
+            }
+        });
+        assert_eq!(action_title(&accept), "Move webhooks to the queue");
+        assert_eq!(apply_label(&accept), "Accept risk & continue");
+        assert_eq!(action_kind(&accept), "decide discovery");
+        assert_eq!(
+            outcome_title("action.result", &json!({ "ok": true, "action": accept["action"] })),
+            "Applied · Accept discovery risk: Move webhooks to the queue"
+        );
+        assert!(discovery_action_packages(&accept["action"]).is_empty());
+        assert!(discovery_action_line(&accept["action"]).contains("Accepts the risks"));
+
+        let split = json!({
+            "action": {
+                "kind": "decide_discovery",
+                "taskId": "t1",
+                "taskTitle": "Move webhooks to the queue",
+                "decision": "split",
+                "packages": [
+                    { "title": "Make delivery idempotent", "risk": "Prevents duplicates." },
+                    { "title": "Route through the queue", "risk": "Gives a rollback path." }
+                ]
+            }
+        });
+        assert_eq!(apply_label(&split), "Split ticket");
+        assert_eq!(
+            action_title(&split),
+            "Move webhooks to the queue",
+            "the ticket title the control plane recorded wins over the id"
+        );
+        let packages = discovery_action_packages(&split["action"]);
+        assert_eq!(packages.len(), 2);
+        assert_eq!(packages[1].title, "Route through the queue");
+        assert_eq!(packages[1].risk, "Gives a rollback path.");
+        assert!(discovery_action_line(&split["action"]).contains("stay unstarted"));
     }
 
     #[test]
@@ -1467,6 +2048,129 @@ mod tests {
         }
         .is_open());
         assert_eq!(ProjectNote::default().heading(), "Untitled note");
+    }
+
+    fn listed_note(id: &str, title: &str, excerpt: &str, status: &str) -> ProjectNote {
+        ProjectNote {
+            id: id.into(),
+            title: title.into(),
+            excerpt: excerpt.into(),
+            status: status.into(),
+            ..Default::default()
+        }
+    }
+
+    fn ids(listing: &NoteListing) -> Vec<String> {
+        listing.notes.iter().map(|n| n.id.clone()).collect()
+    }
+
+    #[test]
+    fn archived_and_dismissed_notes_are_hidden_until_their_filter_is_chosen() {
+        let notes = vec![
+            listed_note("n1", "Checkout retry", "Retry failed payments", "raw"),
+            listed_note("n2", "Old onboarding", "Superseded", "archived"),
+            listed_note("n3", "Dark mode", "Not now", "dismissed"),
+            listed_note("n4", "Search", "Shipped as a ticket", "promoted"),
+        ];
+        let open = note_listing(&notes, NoteFilter::default(), "");
+        assert_eq!(ids(&open), ["n1", "n4"]);
+        assert_eq!(open.counts, [2, 1, 1, 4]);
+        assert_eq!(ids(&note_listing(&notes, NoteFilter::Archived, "")), ["n2"]);
+        assert_eq!(
+            ids(&note_listing(&notes, NoteFilter::Dismissed, "")),
+            ["n3"]
+        );
+        assert_eq!(note_listing(&notes, NoteFilter::All, "").notes.len(), 4);
+        assert_eq!(NoteFilter::from_index(9), NoteFilter::Open);
+        for filter in NoteFilter::ALL {
+            assert_eq!(NoteFilter::from_index(filter.index()), filter);
+        }
+    }
+
+    #[test]
+    fn the_note_search_reads_titles_excerpts_and_produced_tickets() {
+        let mut ticketed = listed_note("n2", "Search", "", "archived");
+        ticketed.produced_tickets.push(NoteTicket {
+            title: "Index the payments table".into(),
+            ..Default::default()
+        });
+        let notes = vec![
+            listed_note("n1", "Checkout retry", "Retry failed PAYMENTS", "raw"),
+            ticketed,
+        ];
+        let open = note_listing(&notes, NoteFilter::Open, "  payments ");
+        assert_eq!(ids(&open), ["n1"]);
+        assert_eq!(open.counts, [1, 1, 0, 2]);
+        assert_eq!(
+            ids(&note_listing(&notes, NoteFilter::All, "payments")),
+            ["n1", "n2"]
+        );
+        assert_eq!(ids(&note_listing(&notes, NoteFilter::All, "retry")), ["n1"]);
+        let none = note_listing(&notes, NoteFilter::Open, "nothing like this");
+        assert!(none.notes.is_empty());
+        assert_eq!(none.empty, "No notes match this search.");
+        assert!(note_listing(&[], NoteFilter::Open, "")
+            .empty
+            .starts_with("No notes yet"));
+        assert!(note_listing(&notes[1..], NoteFilter::Open, "")
+            .empty
+            .starts_with("No open notes"));
+    }
+
+    #[test]
+    fn bulk_actions_take_the_selection_or_every_refinable_note() {
+        let notes = vec![
+            listed_note("n1", "A", "", "raw"),
+            listed_note("n2", "B", "", "shaping"),
+            listed_note("n3", "C", "", "archived"),
+        ];
+        let none = note_bulk(&notes, &BTreeSet::new());
+        assert_eq!(none.refine, ["n1", "n2"]);
+        assert_eq!(none.refine_label.as_deref(), Some("Refine all 2"));
+        assert!(none.archive.is_empty() && none.archive_label.is_none());
+        let picked: BTreeSet<String> = ["n1", "n2", "n3", "gone"].map(String::from).into();
+        let some = note_bulk(&notes, &picked);
+        assert_eq!(some.refine, ["n1", "n2"]);
+        assert_eq!(some.refine_label.as_deref(), Some("Refine 2 selected"));
+        assert_eq!(
+            some.archive,
+            ["n1", "n2"],
+            "an archived note is not archived again"
+        );
+        assert_eq!(some.archive_label.as_deref(), Some("Archive 2 selected"));
+        assert_eq!(
+            some.selected, 3,
+            "a selected id that is gone is not counted"
+        );
+        let archived_only: BTreeSet<String> = ["n3".to_owned()].into();
+        let past = note_bulk(&notes, &archived_only);
+        assert_eq!((past.refine_label, past.archive_label), (None, None));
+        assert_eq!(past.selected, 1);
+    }
+
+    #[test]
+    fn the_editor_holds_the_title_as_its_first_line() {
+        assert_eq!(note_editor_text("Title", ""), "Title");
+        assert_eq!(note_editor_text("Title", "Body\nmore"), "Title\nBody\nmore");
+        for (title, body) in [("Title", ""), ("Title", "Body\nmore"), ("", "Body")] {
+            assert_eq!(
+                split_note_text(&note_editor_text(title, body)),
+                (title.into(), body.into())
+            );
+        }
+        assert_eq!(
+            split_note_text("Only a title"),
+            ("Only a title".into(), String::new())
+        );
+    }
+
+    #[test]
+    fn only_raw_and_shaping_notes_can_be_refined() {
+        let note = |status: &str| listed_note("n", "T", "", status);
+        assert!(note("raw").is_refinable() && note("shaping").is_refinable());
+        assert!(!note("promoted").is_refinable() && !note("archived").is_refinable());
+        assert_eq!(note("promoted").status_label(), "Ticketed");
+        assert_eq!(note("dismissed").status_label(), "Dismissed");
     }
 
     #[test]

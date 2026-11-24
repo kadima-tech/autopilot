@@ -54,6 +54,7 @@ pub enum ChatRefSurface {
     Planning,
     Breakout,
     Design,
+    Canvas,
 }
 
 /// A chat reference in a command; mirrors `ChatRef` without the supervisor.
@@ -148,6 +149,16 @@ pub struct ApprovalResolve {
     pub remember: Option<bool>,
     /// Approve this call and switch the project to auto-approve.
     pub auto_approve: Option<bool>,
+    /// An investigation approval's reach: the computer it was asked for, or
+    /// every computer the project uses.
+    pub reach: Option<ApprovalReach>,
+}
+
+/// Where an investigation approval applies.
+#[contract]
+pub enum ApprovalReach {
+    Computer,
+    Project,
 }
 
 #[contract]
@@ -544,7 +555,8 @@ pub struct DiscoveryPackageInput {
     pub risk: String,
 }
 
-/// A human decides an open discovery: split the ticket or accept the risk.
+/// Resolve an open discovery: split the ticket or accept the risk. The PM or
+/// the ticket's decision form sends it; the engineering agent never does.
 #[contract]
 pub struct ProjectTaskDecideDiscovery {
     #[contract(id)]
@@ -976,6 +988,20 @@ pub struct ChatStop {
     pub r#ref: ChatRefInput,
 }
 
+/// Choose the harness, account and model for a chat with a harness picker;
+/// kept until changed and applied to every turn sent without one.
+#[contract]
+pub struct ChatHarnessSelect {
+    pub r#ref: ChatRefInput,
+    /// Null or omitted returns the chat to its default routing.
+    #[contract(trim, min = 1, max = 80, nullish)]
+    pub adapter: Option<String>,
+    #[contract(trim, max = 200, nullish)]
+    pub model: Option<String>,
+    #[contract(trim, min = 1, max = 200, nullish)]
+    pub profile_id: Option<String>,
+}
+
 /// Declare or edit one environment on a project.
 #[contract]
 pub struct EnvironmentDeclare {
@@ -1074,6 +1100,7 @@ payloads! {
         "workstream.archive" => WorkstreamArchive(WorkstreamRef),
         "workstream.unarchive" => WorkstreamUnarchive(WorkstreamRef),
         "workstream.unpushed.discard" => WorkstreamUnpushedDiscard(WorkstreamRef),
+        "workstream.unpushed.retry" => WorkstreamUnpushedRetry(WorkstreamRef),
         "workstream.openChange" => WorkstreamOpenChange(WorkstreamOpenChange),
         "harness.profile.import" => HarnessProfileImport(HarnessProfileImport),
         "harness.profile.delete" => HarnessProfileDelete(ProfileRef),
@@ -1147,6 +1174,7 @@ payloads! {
         "note.capture.ack" => NoteCaptureAck(CaptureRef),
         "chat.send" => ChatSend(ChatSend),
         "chat.stop" => ChatStop(ChatStop),
+        "chat.harness.select" => ChatHarnessSelect(ChatHarnessSelect),
         "environment.declare" => EnvironmentDeclare(EnvironmentDeclare),
         "environment.release" => EnvironmentRelease(EnvironmentRelease),
         "chat.pending.update" => ChatPendingUpdate(ChatPendingUpdate),

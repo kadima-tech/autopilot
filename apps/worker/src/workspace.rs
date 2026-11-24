@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::bail;
 use autopilot_contracts::design_review::DesignHandoffReference;
+use autopilot_contracts::domain::PushRefusalKind;
 use autopilot_contracts::git_access::{forge_git_access_env, git_config_env, ForgeGitAccess};
 
 use crate::forge_access::{ForgeCredential, Renewed};
@@ -105,8 +106,19 @@ fn segment(value: &str) -> String {
     }
 }
 
+/// Surfaces whose turns resume one harness session per conversation.
+const SESSION_SURFACES: [&str; 2] = ["planning", "breakout"];
+
+/// A scratch turn's working directory. PM and breakout turns share one per
+/// conversation, because a harness such as Claude finds the session to resume
+/// by its directory; other scratch turns get their own.
 pub fn scratch_path(config: &GitTransport, surface: &str, chat_id: &str, turn_id: &str) -> PathBuf {
-    config.data_dir.join("scratch").join(segment(surface)).join(segment(chat_id)).join(segment(turn_id))
+    let chat = config.data_dir.join("scratch").join(segment(surface)).join(segment(chat_id));
+    if SESSION_SURFACES.contains(&surface) {
+        chat.join("session")
+    } else {
+        chat.join(segment(turn_id))
+    }
 }
 
 fn repo_cache_path(config: &GitTransport, repo_id: &str) -> PathBuf {
@@ -238,6 +250,54 @@ impl std::fmt::Display for ForgeFailure {
         }
     }
 }
+
+/// Why the forge refused a push, in git's words.
+fn push_refusal(failure: &ForgeFailure) -> PushRefusalKind {
+    const RULES: [&str; 4] = ["protected branch", "pre-receive hook declined", "rule violation", "push declined"];
+    let said = failure.detail.to_lowercase();
+    if said.contains("stale info") {
+        PushRefusalKind::BranchMoved
+    } else if said.contains("create or update workflow") {
+        PushRefusalKind::WorkflowScope
+    } else if RULES.iter().any(|rule| said.contains(rule)) {
+        PushRefusalKind::Rule
+    } else if failure.credential.is_some() {
+        PushRefusalKind::Credential
+    } else {
+        PushRefusalKind::Other
+    }
+}
+
+/// Whether pushing the same commits again, with nothing else changed, can succeed.
+pub fn push_retryable(kind: PushRefusalKind) -> bool {
+    matches!(kind, PushRefusalKind::BranchMoved | PushRefusalKind::Other)
+}
+
+fn push_advice(kind: PushRefusalKind) -> &'static str {
+    match kind {
+        PushRefusalKind::BranchMoved => " The branch moved on the forge while this run worked, so its commits were not pushed over it.",
+        PushRefusalKind::WorkflowScope => {
+            " The forge credential may not change GitHub Actions workflows (`.github/workflows/`): reconnect GitHub with the `workflow` scope, or give the token that permission."
+        }
+        PushRefusalKind::Rule => " A rule on the forge refused the branch: a protected branch, a hook or a repository rule.",
+        PushRefusalKind::Credential | PushRefusalKind::Other => "",
+    }
+}
+
+/// A push the forge refused, and why.
+#[derive(Debug)]
+pub struct PushRefused {
+    pub kind: PushRefusalKind,
+    message: String,
+}
+
+impl std::fmt::Display for PushRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for PushRefused {}
 
 /// A download to report: what it is called, and where its progress goes.
 type Download<'a> = (&'a str, &'a (dyn Fn(&str) + Sync));
@@ -544,6 +604,7 @@ async fn fetch_from_forge(
             forge_git(repo, credential, Some((&label, on_progress)), &args).await.map_err(|err| anyhow::anyhow!("Could not fetch {from} from {url}: {err}"))
         }
     };
+    ensure_base_branch(repo, lease, credential, on_progress).await?;
     fetch(lease.base_branch.clone(), base.clone()).await?;
     let listed = forge(
         format!("look up {} on", lease.branch),
@@ -574,6 +635,47 @@ async fn fetch_from_forge(
         }
     }
     Ok((forge_head.clone(), Some(forge_head)))
+}
+
+/// Make sure the forge has the base branch a run starts from.
+///
+/// A repository with no commits has no base to fetch: the base branch is
+/// created with an empty-tree `Initial commit`, pushed with this run's own
+/// credential, so the run then continues exactly as on any repository and its
+/// work is pushed to its branch as usual. A repository that has commits but
+/// not the configured base fails here, before the harness starts, naming the
+/// next step.
+async fn ensure_base_branch(
+    repo: &Path,
+    lease: &LeaseGitForgeWorkspace,
+    credential: &ForgeCredential,
+    on_progress: &(dyn Fn(&str) + Sync),
+) -> anyhow::Result<()> {
+    let url = &lease.forge.url;
+    let base = &lease.base_branch;
+    let heads = forge_git(repo, credential, None, &["ls-remote", "--heads", url.as_str()].map(str::to_owned))
+        .await
+        .map_err(|err| anyhow::anyhow!("Could not list the branches of {url}: {err}"))?;
+    let names: Vec<&str> = heads.lines().filter_map(|line| line.split_whitespace().nth(1)).collect();
+    let name = crate::git_progress::remote_label(url);
+    if names.contains(&format!("refs/heads/{base}").as_str()) {
+        return Ok(());
+    }
+    if !names.is_empty() {
+        bail!("{name} has no branch {base}, which this project uses as its base, so the run did not start. Create {base} on the forge, or change the project's base branch to one of its branches.");
+    }
+    on_progress(&format!("{name} has no commits yet; creating {base} with an initial commit"));
+    let tree = git(repo, &["hash-object", "-w", "-t", "tree", "/dev/null"]).await?;
+    let identity = ["-c", "user.name=Autopilot", "-c", "user.email=autopilot@localhost"];
+    let mut args = identity.to_vec();
+    args.extend(["commit-tree", &tree, "-m", "Initial commit"]);
+    let commit = git(repo, &args).await?;
+    let target = format!("{commit}:refs/heads/{base}");
+    forge_git(repo, credential, None, &["push", "--quiet", url.as_str(), &target].map(str::to_owned)).await.map_err(|err| {
+        let kind = push_refusal(&err);
+        anyhow::Error::from(PushRefused { kind, message: format!("Could not create {base} in the empty repository {url}: {}.{}", err.to_string().trim_end_matches('.'), push_advice(kind)) })
+    })?;
+    Ok(())
 }
 
 async fn is_ancestor(cwd: &Path, ancestor: &str, descendant: &str) -> bool {
@@ -813,8 +915,16 @@ pub async fn prepare_git_worktree(
     })
 }
 
-/// Remove the worktrees kept for archived workstreams, skipping `busy` ones.
-/// The bare repository cache stays. Returns the workstreams removed.
+/// Where a released workstream's last checked-out commit is kept in the
+/// repository cache, like the control plane's `releasedRef`.
+fn released_ref(workstream_id: &str) -> String {
+    format!("refs/autopilot/released/{}", segment(workstream_id))
+}
+
+/// Remove the worktrees kept for finished (merged or archived) workstreams,
+/// skipping `busy` ones. The bare repository cache stays, holding each
+/// worktree's HEAD under `released_ref` so it can be restored; uncommitted
+/// files are not kept. Returns the workstreams removed.
 pub async fn release_git_worktrees(config: &GitTransport, workstream_ids: &[String], busy: &HashSet<String>) -> Vec<String> {
     let mut released = Vec::new();
     for id in workstream_ids {
@@ -834,6 +944,9 @@ pub async fn release_git_worktrees(config: &GitTransport, workstream_ids: &[Stri
         match repo.as_ref() {
             Some(repo) => {
                 let _guard = repo_lock(repo).await;
+                if let Ok(head) = git(&home, &["rev-parse", "--verify", "HEAD^{commit}"]).await {
+                    let _ = git(repo, &["update-ref", &released_ref(id), &head]).await;
+                }
                 // `worktree remove` and `prune` drop only this worktree's registration.
                 let _ = git(repo, &["worktree", "remove", "--force", &home_str]).await;
                 remove_path(&root).await;
@@ -878,6 +991,8 @@ pub struct GitPushReport {
     pub merges_cleanly: Option<Option<bool>>,
     /// The worktree's head when it holds commits the remote did not take.
     pub unpushed_head: Option<String>,
+    /// Why the forge refused the push, when it did.
+    pub refused: Option<PushRefusalKind>,
 }
 
 /// The worktree's head when it holds commits that are neither on the remote's
@@ -978,14 +1093,9 @@ async fn push_to_forge(
         let lease_flag = format!("--force-with-lease=refs/heads/{}:{}", lease.branch, forge_head.as_deref().unwrap_or_default());
         let target = format!("HEAD:refs/heads/{}", lease.branch);
         if let Err(err) = forge_git(worktree, credential, None, &["push", "--quiet", &lease_flag, url.as_str(), &target].map(str::to_owned)).await {
-            let advice = if err.detail.contains("stale info") {
-                " The branch moved on the forge while this run worked, so its commits were not pushed over it."
-            } else if err.credential.is_none() {
-                " The forge credential needs push rights to the repository."
-            } else {
-                ""
-            };
-            bail!("Could not push {} to {url}: {}.{advice}", lease.branch, err.to_string().trim_end_matches('.'));
+            let kind = push_refusal(&err);
+            let message = format!("Could not push {} to {url}: {}.{}", lease.branch, err.to_string().trim_end_matches('.'), push_advice(kind));
+            return Err(PushRefused { kind, message }.into());
         }
         forge_head = Some(head.to_owned());
     }
@@ -1001,6 +1111,7 @@ async fn push_to_forge(
         ),
         merges_cleanly,
         unpushed_head: None,
+        refused: None,
     })
 }
 
@@ -1117,6 +1228,32 @@ mod tests {
     use crate::forge_access::ForgeAccessRenewal;
 
     #[test]
+    fn pm_turns_share_one_scratch_directory_per_conversation() {
+        let config = GitTransport { data_dir: PathBuf::from("/data"), control_base: "http://127.0.0.1:1".into() };
+        let first = scratch_path(&config, "planning", "pconv_1", "pturn_1");
+        assert_eq!(first, scratch_path(&config, "planning", "pconv_1", "pturn_2"), "a resumed session needs the same directory");
+        assert_eq!(first, PathBuf::from("/data/scratch/planning/pconv_1/session"));
+        assert_ne!(scratch_path(&config, "design", "rev_1", "t1"), scratch_path(&config, "design", "rev_1", "t2"), "other scratch turns stay separate");
+    }
+
+    #[test]
+    fn a_push_refusal_is_read_from_the_forge_s_words() {
+        use PushRefusalKind::*;
+        let refused = |detail: &str, credential: Option<&str>| push_refusal(&ForgeFailure { detail: detail.into(), credential: credential.map(str::to_owned) });
+        assert_eq!(
+            refused("! [remote rejected] HEAD -> ws/x (refusing to allow an OAuth App to create or update workflow `.github/workflows/images.yml` without `workflow` scope) error: failed to push some refs", None),
+            WorkflowScope
+        );
+        assert_eq!(refused("! [remote rejected] main -> main (protected branch hook declined) error: failed to push some refs", None), Rule);
+        assert_eq!(refused("! [remote rejected] ws/x -> ws/x (push declined due to repository rule violations)", None), Rule);
+        assert_eq!(refused("! [rejected] HEAD -> ws/x (stale info) error: failed to push some refs", None), BranchMoved);
+        assert_eq!(refused("fatal: Authentication failed for 'the forge'", Some("refused again")), Credential);
+        assert_eq!(refused("fatal: unable to access 'the forge': Could not resolve host", None), Other);
+        assert!([WorkflowScope, Rule, Credential].into_iter().all(|kind| !push_retryable(kind)));
+        assert!([BranchMoved, Other].into_iter().all(push_retryable));
+    }
+
+    #[test]
     fn the_control_base_comes_from_the_worker_url() {
         assert_eq!(control_base_from_url("ws://127.0.0.1:3001/api/worker"), "http://127.0.0.1:3001");
         assert_eq!(control_base_from_url("wss://host/prefix/api/worker/?x=1"), "https://host/prefix");
@@ -1137,11 +1274,83 @@ mod tests {
     }
 
     fn forge_lease(url: &str, expected: Option<&str>) -> LeaseGit {
+        forge_lease_on(url, "ws/feature", expected)
+    }
+
+    fn forge_lease_on(url: &str, branch: &str, expected: Option<&str>) -> LeaseGit {
         serde_json::from_value(serde_json::json!({
-            "mode": "forge", "repoId": "repo_1", "branch": "ws/feature", "baseBranch": "main",
+            "mode": "forge", "repoId": "repo_1", "branch": branch, "baseBranch": "main",
             "expectedHead": expected, "forge": { "url": url, "access": null }
         }))
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_empty_repository_gets_its_base_branch_and_then_works_like_any_other() {
+        let root = tempfile::tempdir().unwrap();
+        let empty = root.path().join("empty.git");
+        git(root.path(), &["init", "-q", "--bare", "-b", "main", &empty.display().to_string()]).await.unwrap();
+        let url = format!("file://{}", empty.display());
+        let config = GitTransport { data_dir: root.path().join("data"), control_base: "http://127.0.0.1:1".into() };
+        let quiet = |_: &str| {};
+        let quiet = &quiet as &(dyn Fn(&str) + Sync);
+        let lease = forge_lease(&url, None);
+
+        let first = prepare_git_worktree(&config, "ws_1", &lease, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        assert_eq!(git(&empty, &["log", "--format=%s", "main"]).await.unwrap(), "Initial commit");
+        commit(&first.path, "one.txt", "1\n").await;
+        let report = push_git_worktree(&first, &lease, None, &ForgeCredential::leased(None), false).await.unwrap();
+        assert_eq!(report.head_sha, forge_head(&empty).await);
+        assert!(report.head_sha.is_some());
+
+        let second = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, None), "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        assert_eq!(git(&empty, &["rev-list", "--count", "main"]).await.unwrap(), "1", "the second run does not create another initial commit");
+        assert!(second.path.exists());
+    }
+
+    #[tokio::test]
+    async fn releasing_a_finished_workstream_removes_its_worktree_and_keeps_only_its_commit() {
+        let root = tempfile::tempdir().unwrap();
+        let (_forge, url) = forge(root.path()).await;
+        let config = GitTransport { data_dir: root.path().join("data"), control_base: "http://127.0.0.1:1".into() };
+        let quiet = |_: &str| {};
+        let quiet = &quiet as &(dyn Fn(&str) + Sync);
+        let lease = forge_lease(&url, None);
+        let done = prepare_git_worktree(&config, "ws_1", &lease, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        commit(&done.path, "done.txt", "1\n").await;
+        let head = git(&done.path, &["rev-parse", "HEAD"]).await.unwrap();
+        tokio::fs::write(done.path.join("scratch.txt"), "uncommitted\n").await.unwrap();
+        let other = forge_lease_on(&url, "ws/other", None);
+        let running = prepare_git_worktree(&config, "ws_2", &other, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+
+        let ids = vec!["ws_1".to_owned(), "ws_2".to_owned(), "ws_never".to_owned()];
+        let busy = HashSet::from(["ws_2".to_owned()]);
+        assert_eq!(release_git_worktrees(&config, &ids, &busy).await, vec!["ws_1".to_owned()]);
+
+        assert!(!workstream_path(&config, "ws_1").exists(), "the finished worktree is gone");
+        assert!(running.path.exists(), "a workstream with a run in flight keeps its worktree");
+        let registered = git(&done.repo, &["worktree", "list", "--porcelain"]).await.unwrap();
+        assert!(!registered.contains("ws_1"), "{registered}");
+        assert_eq!(git(&done.repo, &["rev-parse", &released_ref("ws_1")]).await.unwrap(), head, "its commit stays restorable");
+
+        // Releasing again is harmless, and a later run checks the branch out again.
+        assert!(release_git_worktrees(&config, &ids, &busy).await.is_empty());
+        let again = prepare_git_worktree(&config, "ws_1", &lease, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        assert!(again.path.exists());
+    }
+
+    #[tokio::test]
+    async fn a_missing_base_branch_fails_before_the_run_naming_the_branch_and_the_next_step() {
+        let root = tempfile::tempdir().unwrap();
+        let (forge, url) = forge(root.path()).await;
+        git(&forge, &["branch", "-m", "main", "trunk"]).await.unwrap();
+        let config = GitTransport { data_dir: root.path().join("data"), control_base: "http://127.0.0.1:1".into() };
+        let quiet = |_: &str| {};
+        let quiet = &quiet as &(dyn Fn(&str) + Sync);
+        let err = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, None), "main", &ForgeCredential::leased(None), quiet, quiet).await.err().unwrap();
+        let text = format!("{err:#}");
+        assert!(text.contains("forge") && text.contains("no branch main") && text.contains("base branch"), "{text}");
+        assert!(!config.data_dir.join("worktrees").exists() || !text.contains("couldn't find remote ref"));
     }
 
     #[tokio::test]

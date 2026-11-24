@@ -2,9 +2,9 @@
 //! at `/api/chat/workstream/:id`, the workstream's open attention items are
 //! pinned beside it, and its writes are `/api/commands`.
 
-use autopilot_chat::widgets::{ALWAYS_ALLOW, APPROVE, AUTO_APPROVE, DENY};
+use autopilot_chat::widgets::approval_command;
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
-use autopilot_kit::widgets::{ATTENTION, DISCARD_UNPUSHED, RETRY};
+use autopilot_kit::widgets::{ATTENTION, DISCARD_UNPUSHED, PUSH_UNPUSHED, RETRY};
 use autopilot_shared::actions::{self, Command};
 use autopilot_shared::api::{ApiClient, ApiResult, Attention, Workstream};
 use autopilot_shared::chat::{
@@ -99,14 +99,12 @@ impl ChatBackend for WorkstreamBackend {
     }
 
     fn decide(&self, client: &ApiClient, target: &str, decision: &str) -> Outcome {
-        let command = match decision {
-            APPROVE => Command::resolve_approval(target, true),
-            ALWAYS_ALLOW => Command::always_allow(target),
-            AUTO_APPROVE => Command::auto_approve(target),
-            DENY => Command::resolve_approval(target, false),
-            RETRY => Command::retry(target),
-            DISCARD_UNPUSHED => Command::discard_unpushed(target),
-            other => return Err(format!("Unknown decision {other}.")),
+        let command = match (approval_command(target, decision), decision) {
+            (Some(command), _) => command,
+            (None, RETRY) => Command::retry(target),
+            (None, DISCARD_UNPUSHED) => Command::discard_unpushed(target),
+            (None, PUSH_UNPUSHED) => Command::retry_unpushed(target),
+            (None, other) => return Err(format!("Unknown decision {other}.")),
         };
         command.run(client).map(|_| None)
     }
@@ -142,7 +140,7 @@ fn extras(ws: &Workstream) -> Extras {
             .chain(
                 ws.attentions
                     .iter()
-                    .filter(|item| item.action == DISCARD_UNPUSHED)
+                    .filter(|item| item.action == DISCARD_UNPUSHED || item.action == PUSH_UNPUSHED)
                     .map(|_| ws.id.clone()),
             )
             .collect(),

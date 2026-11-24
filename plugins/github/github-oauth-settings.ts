@@ -7,7 +7,9 @@
  */
 
 const DEFAULT_OAUTH_BASE_URL = "https://github.com";
-const DEFAULT_OAUTH_SCOPE = "repo";
+// `workflow` lets runs push changes under `.github/workflows/`; GitHub refuses those pushes without it.
+// `read:packages` lets runs install the project's private packages from GitHub Packages (read only).
+const DEFAULT_OAUTH_SCOPE = "repo workflow read:packages";
 
 export interface GithubOAuthSettings {
   clientId: string;

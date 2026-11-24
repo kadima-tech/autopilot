@@ -25,6 +25,9 @@ import {
   unpushedAfterRun,
   unpushedAttentionDetail,
   unpushedDiscardedMessage,
+  unpushedRefusedAttention,
+  unpushedRefusedWaitReason,
+  unpushedRetriedMessage,
   unpushedWaitReason,
   workspaceWaitReason,
   type WorkspaceClaimInput,
@@ -582,7 +585,7 @@ test("only the runtime that holds a workstream's unpushed commits takes its runs
 });
 
 test("unpushed commits are held by the runtime that reported them until it pushes them", () => {
-  const held = { runtimeId: "rt_1", sha: UNPUSHED };
+  const held = { runtimeId: "rt_1", sha: UNPUSHED, refused: null };
   const ended = (fields: Partial<Parameters<typeof unpushedAfterRun>[1]>) =>
     unpushedAfterRun(held, { runtimeId: "rt_1", status: "failed", headSha: null, unpushedHead: null, ...fields });
 
@@ -594,9 +597,9 @@ test("unpushed commits are held by the runtime that reported them until it pushe
   assert.deepEqual(ended({ status: "cancelled" }), held);
   assert.equal(ended({ headSha: HEAD_1 }), null, "the holder pushed");
   assert.equal(ended({ status: "completed" }), null, "the holder finished with nothing left over");
-  assert.deepEqual(ended({ unpushedHead: HEAD_2 }), { runtimeId: "rt_1", sha: HEAD_2 }, "still unpushed, further on");
+  assert.deepEqual(ended({ unpushedHead: HEAD_2 }), { runtimeId: "rt_1", sha: HEAD_2, refused: null }, "still unpushed, further on");
   assert.deepEqual(ended({ runtimeId: "rt_2", status: "completed", headSha: HEAD_1 }), held, "another runtime's push does not carry them");
-  assert.deepEqual(ended({ runtimeId: "rt_2", unpushedHead: HEAD_2 }), { runtimeId: "rt_2", sha: HEAD_2 });
+  assert.deepEqual(ended({ runtimeId: "rt_2", unpushedHead: HEAD_2 }), { runtimeId: "rt_2", sha: HEAD_2, refused: null });
 });
 
 /** A second approved runtime that pushes to forges. */
@@ -661,6 +664,59 @@ test("a workstream whose push failed waits for the computer that holds its commi
   assert.equal((await attentionsOf(f.db, created.workstreamId)).some((item) => item.action === "discard"), false);
   await f.queueRun(created.workstreamId, "run_3");
   assert.equal((await elsewhere())?.runId, "run_3");
+});
+
+test("a refused push is held as refused only when pushing again would repeat the refusal", () => {
+  const run = { runtimeId: "rt_1", status: "failed" as const, headSha: null, unpushedHead: UNPUSHED };
+  assert.deepEqual(unpushedAfterRun(null, { ...run, pushRefused: { kind: "workflow_scope", retryable: false } }), {
+    runtimeId: "rt_1",
+    sha: UNPUSHED,
+    refused: "workflow_scope",
+  });
+  assert.deepEqual(unpushedAfterRun(null, { ...run, pushRefused: { kind: "branch_moved", retryable: true } }), { runtimeId: "rt_1", sha: UNPUSHED, refused: null });
+  assert.deepEqual(unpushedAfterRun(null, run), { runtimeId: "rt_1", sha: UNPUSHED, refused: null });
+});
+
+test("a push the forge refuses for good is not repeated by every run: it waits until the user retries it", async (t) => {
+  const f = await fixture(t);
+  const created = await f.create();
+  const refusal = { kind: "workflow_scope", retryable: false };
+  await f.complete((await f.claim())!, { status: "failed", error: "The work is committed on Studio but was not pushed.", unpushedHead: UNPUSHED, pushRefused: refusal });
+
+  const held = await workstream(f.db, created.workstreamId);
+  assert.deepEqual([held.unpushed_runtime_id, held.unpushed_sha, held.unpushed_refused], ["rt_1", UNPUSHED, "workflow_scope"]);
+  const marked = await f.db.one<Row>(`select payload from events where workstream_id = $1 and type = 'workstream.unpushed.held'`, [created.workstreamId]);
+  assert.deepEqual(marked?.payload, { runtimeId: "rt_1", runtimeName: "Studio", sha: UNPUSHED, refused: { kind: "workflow_scope" } });
+  const offered = (await attentionsOf(f.db, created.workstreamId)).find((item) => item.action === "push");
+  assert.deepEqual(offered, { ...unpushedRefusedAttention("Studio", UNPUSHED, "workflow_scope"), action: "push" });
+  assert.match(offered!.detail, /Reconnect GitHub with the `workflow` scope/);
+
+  // The holder itself does not take the next run: its push would be refused the same way.
+  await f.queueRun(created.workstreamId, "run_2");
+  assert.equal(await f.claim(), null);
+  assert.equal((await runRow(f.db, "run_2")).waiting, unpushedRefusedWaitReason("Studio", "workflow_scope"));
+
+  const retry = () => f.commands.execute(parseCommand({ type: "workstream.unpushed.retry", payload: { workstreamId: created.workstreamId } }));
+  const retried = await retry();
+  assert.equal(retried.ok, true, retried.error);
+  assert.equal((retried.result as { message: string }).message, unpushedRetriedMessage("Studio", UNPUSHED, true));
+  assert.equal((await workstream(f.db, created.workstreamId)).unpushed_refused, null);
+  assert.equal((await runRow(f.db, "run_2")).waiting, null);
+  assert.equal((await attentionsOf(f.db, created.workstreamId)).some((item) => item.action === "push"), false);
+  const second = (await f.claim())!;
+  assert.equal(second.runId, "run_2");
+  assert.match(second.task.objective, /## Where this work stands \(recorded by the platform\)\n- The previous run failed: The work is committed on Studio but was not pushed\./);
+  assert.match(second.task.objective, /exist only on Studio; the forge does not have them\./);
+  const nothing = await retry();
+  assert.deepEqual([nothing.ok, nothing.error], [false, "No push of this workstream is waiting to be retried"]);
+
+  // Refused again with nothing queued: retrying starts the push itself.
+  await f.complete(second, { status: "failed", error: "refused again", unpushedHead: UNPUSHED, pushRefused: refusal });
+  const again = await retry();
+  assert.equal(again.ok, true, again.error);
+  const queued = await f.db.rows<Row>(`select id from runs where workstream_id = $1 and status = 'queued'`, [created.workstreamId]);
+  assert.equal(queued.length, 1, "the failed run was retried");
+  assert.equal((await f.claim())?.runId, queued[0].id);
 });
 
 test("discarding unpushed commits is an explicit command, after which any computer continues", async (t) => {

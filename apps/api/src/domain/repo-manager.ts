@@ -91,6 +91,14 @@ const MIRROR_MEMORY_LIMITS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 /**
+ * Where a finished workstream's last checked-out commit is kept once its
+ * checkout is removed; the worker keeps the same ref in its own repository cache.
+ */
+export function releasedRef(workstreamId: string): string {
+  return `refs/autopilot/released/${workstreamId}`;
+}
+
+/**
  * C7 — worktree-centric workspace model.
  *
  * Every unit of parallel work gets its own git worktree, so agents never share
@@ -123,6 +131,12 @@ export class RepoManager {
 
   runPath(workstreamId: string, runId: string): string {
     return path.join(this.dataDir, "worktrees", workstreamId, "runs", runId);
+  }
+
+  /** The workstreams that have a checkout on disk. */
+  async checkedOutWorkstreams(): Promise<string[]> {
+    const entries = await readdir(path.join(this.dataDir, "worktrees"), { withFileTypes: true }).catch(() => []);
+    return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
   }
 
   /** Serialise mutations per mirror path; git's own lock files are not a scheduler. */
@@ -341,18 +355,21 @@ export class RepoManager {
 
   /**
    * Remove a workstream's checkout (`worktrees/<wsId>`, its home and any run
-   * worktrees) once its results are archived. The branch stays in the mirror,
-   * so a restored workstream's next run checks it out again.
+   * worktrees) once the workstream is finished: merged or archived. The branch
+   * stays in the mirror, so a later run checks it out again.
    *
-   * Uncommitted work in the home is committed onto the branch under `keep`
-   * first, when that is safe (see `keepLeftovers`), so archiving never throws
-   * work away. Returns the kept commit, if any.
+   * Only the home's commit is kept, under `releasedRef`, so the checkout can be
+   * restored even if the branch moves on. Uncommitted files are not kept: the
+   * platform commits every run's work, so they are recoverable from it.
+   * Returns the kept commit, if there was a checkout.
    */
-  async releaseWorkstream(repoPath: string, workstreamId: string, branch: string, keep: string): Promise<string | null> {
+  async releaseWorkstream(repoPath: string, workstreamId: string): Promise<string | null> {
     const home = this.homePath(workstreamId);
     const kept = await this.withLock(repoPath, async () => {
-      const present = await git(["-C", home, "rev-parse", "--git-dir"]).then(() => true, () => false);
-      return present ? this.keepLeftovers(home, branch, keep) : null;
+      const head = await git(["-C", home, "rev-parse", "--verify", "HEAD^{commit}"]).catch(() => "");
+      if (!head) return null;
+      await git(["-C", repoPath, "update-ref", releasedRef(workstreamId), head]).catch(() => "");
+      return head;
     });
     const root = path.dirname(home);
     for (const worktree of await this.worktreeList(repoPath).catch(() => [])) {

@@ -332,6 +332,29 @@ impl Command {
         )
     }
 
+    /// Decide an investigation approval: its reach, whether "don't ask again"
+    /// writes an allow rule, and the user's instructions when they say no.
+    pub fn resolve_investigation(
+        approval_id: &str,
+        approved: bool,
+        remember: bool,
+        reach: autopilot_contracts::investigate::InvestigationReach,
+        note: Option<&str>,
+    ) -> Self {
+        let mut payload = json!({
+            "approvalId": approval_id,
+            "decision": if approved { "approved" } else { "denied" },
+            "reach": reach.as_str(),
+        });
+        if remember {
+            payload["remember"] = json!(true);
+        }
+        if let Some(note) = note.map(str::trim).filter(|note| !note.is_empty()) {
+            payload["note"] = json!(note);
+        }
+        Self::new("approval.resolve", payload, "Could not resolve the approval.")
+    }
+
     /// Approve a tool approval and allow matching calls in this project from now on.
     pub fn always_allow(approval_id: &str) -> Self {
         Self::new(
@@ -385,6 +408,24 @@ impl Command {
         )
     }
 
+    /// Keep `harness` as the chat's harness from its next turn on, for every
+    /// client; no adapter returns it to the default routing.
+    pub fn select_harness(
+        chat: &crate::chat::ChatRef,
+        harness: &crate::harness::RequestFields,
+    ) -> Self {
+        Self::new(
+            "chat.harness.select",
+            json!({
+                "ref": chat,
+                "adapter": harness.adapter,
+                "profileId": harness.profile_id,
+                "model": harness.model,
+            }),
+            "Could not keep the harness choice.",
+        )
+    }
+
     /// Send the command: its result, else the server's refusal, else the fallback.
     pub fn run(self, client: &crate::api::ApiClient) -> Result<Option<Value>, String> {
         crate::api::run_command(client, self.kind, self.payload, &self.fallback_error)
@@ -404,6 +445,14 @@ impl Command {
             "workstream.unpushed.discard",
             json!({ "workstreamId": workstream_id }),
             "Could not discard the unpushed commits.",
+        )
+    }
+
+    pub fn retry_unpushed(workstream_id: &str) -> Self {
+        Self::new(
+            "workstream.unpushed.retry",
+            json!({ "workstreamId": workstream_id }),
+            "Could not retry the push.",
         )
     }
 
@@ -732,6 +781,7 @@ mod tests {
         );
         assert_eq!(Command::archive("ws_1", false).kind, "workstream.unarchive");
         assert_eq!(Command::discard_unpushed("ws_1").kind, "workstream.unpushed.discard");
+        assert_eq!(Command::retry_unpushed("ws_1").kind, "workstream.unpushed.retry");
     }
 
     #[test]

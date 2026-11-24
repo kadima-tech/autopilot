@@ -1,15 +1,17 @@
-import { chatEntriesFromEvents, workstreamProjection, type ChatRef, type ChatTurnState } from "@autopilot/contracts";
+import {
+  chatEntriesFromEvents,
+  WORKSTREAM_ACTIVITY_TYPES,
+  workstreamProjection,
+  type ChatRef,
+  type ChatTurnState,
+} from "@autopilot/contracts";
 import type { Db } from "../../../db";
-import type { CommandResult, CommandService } from "../../commands";
+import type { CommandService } from "../../commands";
 import type { EventStore } from "../../store";
 import { ChatError, type ChatDecideInput, type ChatHandler, type ChatResult, type ChatSendInput } from "../engine";
+import { decideApproval, unwrap } from "./approval";
 
 type Row = Record<string, any>;
-
-function unwrap(result: CommandResult): ChatResult {
-  if (!result.ok) throw new ChatError(result.error ?? "The command failed");
-  return result.result ?? {};
-}
 
 /** Workstream chat: follow-ups, steering interrupts and approvals, all through CommandService. */
 export class WorkstreamChatHandler implements ChatHandler {
@@ -35,19 +37,15 @@ export class WorkstreamChatHandler implements ChatHandler {
 
   async decide(ref: ChatRef, input: ChatDecideInput): Promise<ChatResult> {
     if (input.widget !== "approval") throw new ChatError(`A workstream has no ${input.widget} decisions.`);
-    const approval = await this.db.one<Row>(`select workstream_id from approvals where id = $1`, [input.targetId]);
-    if (!approval || approval.workstream_id !== ref.id) throw new ChatError("Approval not found in this workstream", 404);
-    if (input.decision !== "approved" && input.decision !== "denied") throw new ChatError("An approval is approved or denied.");
-    return unwrap(
-      await this.commands.execute(
-        { type: "approval.resolve", payload: { approvalId: input.targetId, decision: input.decision, note: input.note } },
-        input.actorId ?? "local-user",
-      ),
-    );
+    return decideApproval(this.db, this.commands, ref, input, "workstream_id");
   }
 
   async project(ref: ChatRef, page: { before?: number; limit: number; turn: ChatTurnState | null }) {
-    const stored = await this.store.readChat(ref, { before: page.before, limit: page.limit });
+    const stored = await this.store.readChat(ref, {
+      before: page.before,
+      limit: page.limit,
+      alignActivity: WORKSTREAM_ACTIVITY_TYPES,
+    });
     return {
       entries: chatEntriesFromEvents(workstreamProjection, stored.events, { live: page.turn?.status === "running" }),
       hasOlder: stored.hasMore,

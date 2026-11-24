@@ -119,6 +119,13 @@ The core also folds tool calls and keeps bursts whole:
   `turn.status` row) does not split the burst around it; if it belongs to the
   burst's turn it still ends the burst's duration.
 
+A projected page also never begins inside an activity burst: `readChat` takes
+the surface's activity types and grows a page back to the burst's first row.
+Projecting from the middle would make every page add another collapsible group
+for the same burst as older history is loaded. The native source keeps entries
+that slide out of the newest page, so a refresh only appends; `Load older` is
+the only action that adds entries above them.
+
 #### Tool calls
 
 The `tool.call` event payload is
@@ -367,7 +374,12 @@ with `planning_events_legacy`.
 
 - **Commands** (`packages/contracts/src/index.ts`): `chat.send { ref, text,
   attachments?, interrupt?, adapter?, model?, requestKey }`, `chat.stop
-  { ref }`, `chat.decide { ref, widget, targetId, decision, ids?, note? }`.
+  { ref }`, `chat.decide { ref, widget, targetId, decision, ids?, note? }`,
+  `chat.harness.select { ref, adapter?, profileId?, model? }`. The choice is
+  stored per chat (`chat_harness_choices`), returned as `ChatView.harness` so
+  every client shows it, and applied by `engine.send` to a message that names
+  no harness, strictly: a choice that cannot run refuses the send. No
+  `adapter` returns the chat to its default routing.
 - **Aliases until C8.** `workstream.message` and `design.message.send` call
   the engine once it is attached to `CommandService` (`createChatEngine`);
   `POST /api/planning/conversations/:id/messages` and `/stop` call

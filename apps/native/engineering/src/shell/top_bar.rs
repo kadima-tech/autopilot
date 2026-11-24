@@ -1,8 +1,12 @@
-//! The top bar: the open project tabs, the project switcher, and the views
-//! toggle. The strip is explicit membership — All Work plus the projects the
-//! user opened — rather than the whole catalog. Closing a tab only edits that
-//! membership; the project and its work are untouched.
+//! The top bar: All Projects and the open project tabs, the project
+//! switcher, and the views toggle. The strip is explicit membership — All
+//! Projects plus the projects the user opened — rather than the whole
+//! catalog. Closing a tab only edits that membership; the project and its
+//! work are untouched. The toggle lists the selected tab's views: a
+//! project's sub-views from its workflow (`autopilot_shared::navigation`),
+//! or the portfolio and All Work.
 
+use autopilot_shared::navigation::ALL_PROJECTS;
 use autopilot_shared::present::tab_layout;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
@@ -29,7 +33,7 @@ pub struct OpenTab {
 
 /// What the top bar's controls do. The screen owns the state.
 pub struct TopBarActions {
-    /// `None` is All Work.
+    /// `None` is All Projects.
     pub on_project: OnProject,
     /// Close a project tab. The screen decides whether to guard first.
     pub on_close: OnClose,
@@ -42,9 +46,10 @@ pub struct TopBarActions {
 pub struct TopBar {
     open: Vec<OpenTab>,
     selected: Option<SharedString>,
-    /// The views toggle: each main-window view's label and layout id.
+    /// The views toggle: the selected tab's views, by label and route id.
     views: Vec<(SharedString, String)>,
-    active: String,
+    /// The entry of `views` on show.
+    active: Option<usize>,
     /// Tab slots before the strip overflows.
     capacity: usize,
     actions: TopBarActions,
@@ -57,7 +62,7 @@ impl TopBar {
         open: Vec<OpenTab>,
         selected: Option<SharedString>,
         views: Vec<(SharedString, String)>,
-        active: String,
+        active: Option<usize>,
         capacity: usize,
         actions: TopBarActions,
     ) -> Self {
@@ -86,14 +91,27 @@ impl TopBar {
     }
 }
 
+/// A conservative width for the right-hand controls: the views toggle with
+/// these labels, the Capture button, and the All Projects tab and switcher.
+/// The toggle follows the project's workflow, so its width does too.
+pub fn controls_width<'a>(labels: impl IntoIterator<Item = &'a str>) -> f32 {
+    const CHAR: f32 = 7.5;
+    const ITEM_PADDING: f32 = 22.;
+    const FIXED: f32 = 250.;
+    FIXED
+        + labels
+            .into_iter()
+            .map(|label| label.chars().count() as f32 * CHAR + ITEM_PADDING)
+            .sum::<f32>()
+}
+
 /// How many project tabs fit before the strip switches to its overflow menu.
 /// A deliberately conservative width estimate keeps the last tab and its
 /// close control on screen at the minimum window size.
-pub fn tab_capacity(width: f32) -> usize {
+pub fn tab_capacity(width: f32, controls: f32) -> usize {
     const TRAFFIC_LIGHTS: f32 = 84.;
-    const CONTROLS: f32 = 360.;
     const TAB_WIDTH: f32 = 150.;
-    (((width - TRAFFIC_LIGHTS - CONTROLS).max(TAB_WIDTH)) / TAB_WIDTH)
+    (((width - TRAFFIC_LIGHTS - controls).max(TAB_WIDTH)) / TAB_WIDTH)
         .floor()
         .clamp(1., 8.) as usize
 }
@@ -174,8 +192,8 @@ impl RenderOnce for TopBar {
         };
         strip.push(
             tab_button(
-                "all-work".into(),
-                "All Work".into(),
+                "all-projects".into(),
+                ALL_PROJECTS.into(),
                 self.selected.is_none(),
                 false,
                 all,
@@ -402,24 +420,20 @@ impl RenderOnce for TopBar {
                     .items_center()
                     .gap(px(8.))
                     .pb(px(6.))
-                    .child(
-                        Segmented::new("views")
-                            .items(self.views.iter().map(|(label, _)| label.clone()))
-                            .selected(
-                                self.views
-                                    .iter()
-                                    .position(|(_, id)| *id == self.active)
-                                    .unwrap_or(0),
-                            )
-                            .on_select({
-                                let views = self.views.clone();
-                                move |ix, window, cx| {
-                                    if let Some((_, id)) = views.get(*ix) {
-                                        on_view(id.clone(), window, cx);
-                                    }
-                                }
-                            }),
-                    )
+                    .child({
+                        let toggle = Segmented::new("views")
+                            .items(self.views.iter().map(|(label, _)| label.clone()));
+                        let toggle = match self.active {
+                            Some(ix) => toggle.selected(ix),
+                            None => toggle,
+                        };
+                        let views = self.views.clone();
+                        toggle.on_select(move |ix, window, cx| {
+                            if let Some((_, id)) = views.get(*ix) {
+                                on_view(id.clone(), window, cx);
+                            }
+                        })
+                    })
                     .children(self.trailing),
             )
     }

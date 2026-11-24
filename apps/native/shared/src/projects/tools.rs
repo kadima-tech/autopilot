@@ -8,18 +8,15 @@
 //! availability, never the value.
 
 use crate::api::{encode, ApiClient, ApiError};
+use autopilot_contracts::tools::ToolRole;
 use crate::de;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// Agent surfaces a tool can be granted to, in `TOOL_ROLES` order.
-pub const ROLES: [(&str, &str); 5] = [
-    ("pm", "PM"),
-    ("breakout", "Breakout"),
-    ("engineering", "Engineering worker"),
-    ("design", "Design agent"),
-    ("integration", "Integration"),
-];
+/// Agent surfaces a tool can be granted to, in `TOOL_ROLES` order: wire key and label.
+pub fn roles() -> impl Iterator<Item = (&'static str, &'static str)> {
+    ToolRole::WIRE.iter().filter_map(|key| ToolRole::from_wire(key).map(|role| (*key, role.label())))
+}
 
 pub const SCOPE_ROLE: &str = "role";
 pub const SCOPE_PROJECT: &str = "project";
@@ -202,11 +199,10 @@ pub struct ToolsState {
 }
 
 pub fn role_label(role: &str) -> &str {
-    ROLES
-        .iter()
-        .find(|(key, _)| *key == role)
-        .map(|(_, label)| *label)
-        .unwrap_or(role)
+    match ToolRole::from_wire(role) {
+        Some(known) => known.label(),
+        None => role,
+    }
 }
 
 pub fn scope_label(grant: &ToolGrant, project_id: &str) -> String {

@@ -8,18 +8,16 @@ use crate::present::{relative_time, Tone};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-/// `MCP_SCOPES` with `MCP_SCOPE_LABELS`, in grant order.
-pub const SCOPES: [(&str, &str); 5] = [
-    ("project:read", "Read project state"),
-    ("ticket:read", "Read ticket state"),
-    ("note:create", "Create project notes"),
-    ("note:read", "Read project notes"),
-    ("work:propose", "Propose or start eligible work"),
-];
+use autopilot_contracts::mcp::{McpScope, MCP_DEFAULT_SCOPES};
 
-/// `MCP_DEFAULT_SCOPES`: every scope.
+/// `MCP_SCOPES` with `MCP_SCOPE_LABELS`, in grant order.
+pub fn scopes() -> impl Iterator<Item = (&'static str, &'static str)> {
+    McpScope::ALL.iter().map(|scope| (scope.as_str(), scope.label()))
+}
+
+/// `MCP_DEFAULT_SCOPES`: every scope a new grant starts with.
 pub fn default_scopes() -> Vec<String> {
-    SCOPES.iter().map(|(key, _)| (*key).to_owned()).collect()
+    MCP_DEFAULT_SCOPES.iter().map(|scope| scope.as_str().to_owned()).collect()
 }
 
 /// The web input's `maxLength`.
@@ -89,9 +87,8 @@ pub fn scopes_for(client: &McpClient, project_id: &str) -> Vec<String> {
 /// canonical order.
 pub fn toggle_scope(current: &[String], scope: &str, checked: bool) -> Vec<String> {
     if checked {
-        SCOPES
-            .iter()
-            .map(|(key, _)| *key)
+        scopes()
+            .map(|(key, _)| key)
             .filter(|key| *key == scope || current.iter().any(|c| c == key))
             .map(str::to_owned)
             .collect()
@@ -339,7 +336,8 @@ mod tests {
             toggle_scope(&current, "note:create", false),
             Vec::<String>::new()
         );
-        assert_eq!(default_scopes().len(), SCOPES.len());
+        assert_eq!(default_scopes().len(), scopes().count() - 1);
+        assert!(!default_scopes().iter().any(|scope| scope == "project:create"));
     }
 
     #[test]

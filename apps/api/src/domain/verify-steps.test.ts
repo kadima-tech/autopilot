@@ -8,6 +8,7 @@ import { openMemoryDb } from "../db/testing";
 import { registerVerifyRoutes } from "../verify-routes";
 import { projectPlaybook } from "./project-playbook";
 import { StepRunManager } from "./step-runs";
+import { VerifyActivity } from "./checkout-provisioning";
 import { stepEvidence, verifySteps, workerCommands } from "./verify-steps";
 
 test("a step the worker did not run is unverified, and one it ran shows its real exit", () => {
@@ -52,7 +53,7 @@ test("steps are run on this machine, show live output, stop, and report the real
   t.after(() => stepRuns.closeAll());
   const app = Fastify();
   t.after(() => app.close());
-  registerVerifyRoutes(app, { db, repos: { homePath: (id: string) => path.join(dir, "worktrees", id, "home") } as any, stepRuns });
+  registerVerifyRoutes(app, { db, repos: { homePath: (id: string) => path.join(dir, "worktrees", id, "home") } as any, stepRuns, verifyActivity: new VerifyActivity() });
 
   const listed = (await app.inject({ method: "GET", url: "/api/workstreams/ws1/verify-steps" })).json();
   assert.deepEqual(listed.steps.map((s: any) => s.id), ["run", "test"]);
@@ -92,7 +93,7 @@ test("a missing checkout refuses to run and says so", async (t) => {
   `);
   const app = Fastify();
   t.after(() => app.close());
-  registerVerifyRoutes(app, { db, repos: { homePath: () => "/nonexistent/checkout" } as any, stepRuns: new StepRunManager() });
+  registerVerifyRoutes(app, { db, repos: { homePath: () => "/nonexistent/checkout" } as any, stepRuns: new StepRunManager(), verifyActivity: new VerifyActivity() });
   const run = await app.inject({ method: "POST", url: "/api/workstreams/ws1/verify-steps/test/run" });
   assert.equal(run.statusCode, 400);
   assert.match(run.json().error, /could not be located/);

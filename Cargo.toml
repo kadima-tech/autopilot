@@ -24,6 +24,7 @@ members = [
     "apps/native/plugins/engineering",
     "apps/native/plugins/planning",
     "apps/native/plugins/design",
+    "apps/native/plugins/canvas",
     "apps/native/plugins/projects",
     "apps/native/plugins/settings",
     "apps/native/plugins/workspace",

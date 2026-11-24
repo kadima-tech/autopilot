@@ -283,6 +283,26 @@ pub enum AttentionAction {
     Retry,
     Merge,
     Discard,
+    Push,
+}
+
+/// Where a workstream's branch lives: on its forge, or in the control plane's mirror.
+#[contract]
+pub enum WorkspaceMode {
+    Mirror,
+    Forge,
+}
+
+/// Why a forge refused a push: the branch moved, the credential, a GitHub
+/// Actions workflow change without that scope, a branch rule or hook, or
+/// anything else.
+#[contract]
+pub enum PushRefusalKind {
+    BranchMoved,
+    Credential,
+    WorkflowScope,
+    Rule,
+    Other,
 }
 
 /// How a message sent while a turn is running is delivered: `queue` waits for

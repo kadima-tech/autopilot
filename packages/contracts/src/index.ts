@@ -1,4 +1,5 @@
 import { HARNESS_DEFINITIONS, type HarnessDefinition } from "./harnesses";
+import type { CiObservation, WorkstreamPresentation } from "./workstream-presentation";
 import type { HarnessSettingKey, HarnessSettingSource, HarnessSettings } from "./harness-settings";
 import { z } from "zod";
 
@@ -22,9 +23,12 @@ import {
 } from "./environments";
 export * from "./routing";
 export * from "./tool-approval";
+export * from "./github-access";
 export * from "./access-grants";
+export * from "./investigate";
 import { VisualEvidence } from "./visual-evidence";
 import { DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
+import type { ProjectTaskInvestigation } from "./repeat-report";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
 import type { AccountState } from "./accounts";
 import { AttachmentRef, Id, ImageOutput, MAX_ATTACHMENTS, type AttachmentData } from "./attachments";
@@ -52,6 +56,7 @@ import {
 } from "./project-vault";
 import {
   CredentialCiphertextSchema,
+  type CredentialCiphertext,
   HarnessCredentialKindSchema,
   RecoveryWrapSchema,
   VaultRecipientSchema,
@@ -356,7 +361,22 @@ export const RunStatus = z.enum([
 export type RunStatus = z.infer<typeof RunStatus>;
 
 export const Severity = z.enum(["urgent", "normal", "low"]);
-export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", "merge", "discard"]);
+
+/** Why a forge refused a push: the branch moved, the credential, a GitHub Actions workflow change without that scope, a branch rule or hook, or anything else. */
+/**
+ * Where a workstream's branch lives.
+ *
+ * forge: on the repository's forge. The worker fetches it from there and
+ *   pushes it back; the control plane keeps the branch name and `head_sha`
+ *   and never clones, checks out, packs or diffs the repository.
+ * mirror: in the control plane's bare mirror, with a checkout beside it.
+ */
+export const WorkspaceMode = z.enum(["mirror", "forge"]);
+export type WorkspaceMode = z.infer<typeof WorkspaceMode>;
+
+export const PushRefusalKind = z.enum(["branch_moved", "credential", "workflow_scope", "rule", "other"]);
+export type PushRefusalKind = z.infer<typeof PushRefusalKind>;
+export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", "merge", "discard", "push"]);
 
 /* ------------------------------------------------------------------ */
 /* Attachments                                                         */
@@ -364,7 +384,7 @@ export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", 
 
 /** A browser-supplied image: base64 (optionally a data URL), not yet stored. */
 /** A chat reference in a command; mirrors `ChatRef` in chat.ts, which imports this module. */
-const ChatRefInput = z.object({ surface: z.enum(["workstream", "planning", "breakout", "design"]), id: Id });
+const ChatRefInput = z.object({ surface: z.enum(["workstream", "planning", "breakout", "design", "canvas"]), id: Id });
 
 /** Widgets a person can decide through `chat.decide`. */
 /**
@@ -786,6 +806,8 @@ export const EventPayloads = {
     /** Completed steps and the total the worker advertised, when it advertised them. */
     stepsDone: z.number().int().default(0),
     stepsTotal: z.number().int().default(0),
+    /** The worker still holds the lease and may carry on: the run stays leased until it resumes or the lease lapses. */
+    leaseKept: z.boolean().default(false),
   }),
   /** The same run was leased again after an interruption, on its existing branch and worktree. */
   "run.resumed": z.object({
@@ -828,6 +850,10 @@ export const EventPayloads = {
     attachments: z.array(AttachmentRef).default([]),
   }),
   "run.cancelled": z.object({ runId: Id, reason: z.string().default("") }),
+  /** A steering message stopped the run; the worker's completion records how it ended. */
+  "run.stop.requested": z.object({ runId: Id }),
+  /** The run's stored status when it began to be derived from the log. */
+  "run.status.baselined": z.object({ runId: Id, status: z.string() }),
   "workstream.integrated": z.object({
     branch: z.string(),
     sha: z.string().default(""),
@@ -846,12 +872,45 @@ export const EventPayloads = {
     runtimeId: Id,
     runtimeName: z.string(),
     sha: z.string(),
+    /** Set when the forge refused the push in a way that pushing again would repeat: runs wait until the user retries. */
+    refused: z.object({ kind: PushRefusalKind }).optional(),
   }),
   /** The held commits were pushed, or the user gave them up. */
   "workstream.unpushed.cleared": z.object({
     reason: z.enum(["pushed", "discarded"]),
     runtimeName: z.string().default(""),
     sha: z.string().default(""),
+  }),
+  /** The first claim chose where the workstream's checkout lives. */
+  "workstream.workspace.chosen": z.object({ mode: WorkspaceMode }),
+  /** The control plane's mirror of the repository is ready; a new branch records its fork point. */
+  "workstream.workspace.prepared": z.object({ branchBaseSha: z.string().nullable().default(null) }),
+  /** Preparing the mirror failed; the next claim chooses the mode again. */
+  "workstream.workspace.failed": z.object({ error: z.string().default("") }),
+  /** The workstream's branch is on the forge at this commit, as the worker pushed it. */
+  "git.pushed": z.object({ runId: Id.optional(), sha: z.string() }),
+  /** The forge's change request as last read; appended only when it changed. */
+  "change.observed": z.object({ status: z.record(z.string(), z.unknown()) }),
+  /** The branch's CI as last read; appended only when its state, status or conclusion changed. */
+  "ci.observed": z.object({
+    state: z.string(),
+    status: z.string().nullable().default(null),
+    conclusion: z.string().nullable().default(null),
+    verifiedAt: z.string().nullable().default(null),
+  }),
+  /**
+   * The workstream's stored state when it began to be derived from the log,
+   * so a rebuild reproduces what was written directly before.
+   */
+  "workstream.state.baselined": z.object({
+    headSha: z.string().nullable(),
+    prStatus: z.record(z.string(), z.unknown()).nullable(),
+    unpushed: z
+      .object({ runtimeId: Id, runtimeName: z.string(), sha: z.string(), refused: PushRefusalKind.nullable() })
+      .nullable(),
+    branchBaseSha: z.string().nullable(),
+    repoReady: z.boolean(),
+    workspaceMode: WorkspaceMode.nullable(),
   }),
   "change.requested": z.object({
     runId: Id,
@@ -880,6 +939,27 @@ export const EventPayloads = {
   "attention.resolved": z.object({
     dedupeKey: z.string(),
     by: z.string().optional(),
+  }),
+  /**
+   * The agent started watching a log or command on an investigation target
+   * while the user reproduces the issue. The app shows a "the agent is
+   * watching" bar with Stop until `investigate.watch.stopped`.
+   */
+  "investigate.watch.started": z.object({
+    runId: Id,
+    watchId: Id,
+    targetId: Id,
+    target: z.string(),
+    computer: z.string(),
+    /** What is watched, as the bar names it ("Desktop app log"). */
+    stream: z.string(),
+  }),
+  "investigate.watch.stopped": z.object({
+    runId: Id,
+    watchId: Id,
+    stream: z.string().default(""),
+    /** Why it stopped: the user's Stop, the agent, the time limit or the command ending. */
+    reason: z.string().default(""),
   }),
 } as const;
 
@@ -1136,6 +1216,12 @@ export const CommandPayloads = {
      * later tool call, and every one already waiting, is allowed.
      */
     autoApprove: z.boolean().optional(),
+    /**
+     * An investigation approval's reach: the computer it was asked for, or
+     * every computer the project uses. For a target it is the grant's reach;
+     * with `remember` it is where the "don't ask again" rule applies.
+     */
+    reach: z.enum(["computer", "project"]).optional(),
   }),
   "workstream.integrate": z.object({ workstreamId: Id }),
   /**
@@ -1156,6 +1242,8 @@ export const CommandPayloads = {
   "workstream.unarchive": z.object({ workstreamId: Id }),
   /** Give up the commits one computer holds unpushed, so the next run may start elsewhere from what the remote has. */
   "workstream.unpushed.discard": z.object({ workstreamId: Id }),
+  /** Push commits the forge refused once more, after the cause was fixed (e.g. the credential's scope). */
+  "workstream.unpushed.retry": z.object({ workstreamId: Id }),
   "workstream.openChange": z.object({
     workstreamId: Id,
     provider: z.string().optional(),
@@ -1523,8 +1611,9 @@ export const CommandPayloads = {
   /** Re-enable the design pass of a skipped ticket: the block returns. */
   "projectTask.reenableDesign": z.object({ taskId: Id }),
   /**
-   * A human decides an open discovery: split the ticket (as suggested or
-   * adjusted) or accept the risk and continue. The agent never decides this.
+   * Resolve an open discovery: split the ticket (as suggested or adjusted) or
+   * accept the risk and continue. The PM or the ticket's decision form sends
+   * it; the engineering agent never does.
    */
   "projectTask.decideDiscovery": DiscoveryDecisionSchema,
   /**
@@ -1895,6 +1984,17 @@ export const CommandPayloads = {
   /** Stop the chat's queued or running turn. */
   "chat.stop": z.object({ ref: ChatRefInput }),
   /**
+   * Choose the harness, account and model for a chat that has a harness
+   * picker. It is kept for that chat until changed and applies to every turn
+   * sent without one. No `adapter` returns the chat to its default routing.
+   */
+  "chat.harness.select": z.object({
+    ref: ChatRefInput,
+    adapter: z.string().trim().min(1).max(80).nullable().optional(),
+    model: z.string().trim().max(200).nullable().optional(),
+    profileId: z.string().trim().min(1).max(200).nullable().optional(),
+  }),
+  /**
    * Change a message that is still pending: its text, or whether it queues or
    * steers. Refused once delivery has started.
    */
@@ -1995,7 +2095,7 @@ export interface AttentionItem {
   severity: "urgent" | "normal" | "low";
   title: string;
   detail: string;
-  action: "approve" | "answer" | "inspect" | "retry" | "merge" | "discard";
+  action: z.infer<typeof AttentionAction>;
   approvalId?: string;
   /**
    * The approval's own action (`tool` when a harness asks before a tool call)
@@ -2218,6 +2318,11 @@ export interface WorkstreamView {
   importedSession?: ConductorSessionSummary | null;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Seq of the last event the projection folded in. A newer projection of the
+   * same workstream never has a lower version.
+   */
+  version: number;
   prUrl: string | null;
   prNumber: number | null;
   prProvider: string | null;
@@ -2231,12 +2336,16 @@ export interface WorkstreamView {
    * has been read yet, never "mergeable".
    */
   changeRequest?: ChangeRequestStatus | null;
+  /** The branch's CI as last observed (`ci.observed`); null when nothing was read. */
+  ci?: CiObservation | null;
   /** Hidden from the normal lists, but kept so it can be restored. */
   archived: boolean;
   latestRun: RunView | null;
   runCount: number;
   attentions: AttentionItem[];
   stats: WorkstreamStats;
+  /** How clients show it, decided once (`workstreamPresentation`). */
+  presentation: WorkstreamPresentation;
 }
 
 /**
@@ -2486,6 +2595,8 @@ export interface ProjectTaskView {
    * including every non-engineering ticket.
    */
   discovery: ProjectTaskDiscovery | null;
+  /** A repeat report's investigation: why the earlier fixes didn't hold. Null on any other ticket. */
+  investigation: ProjectTaskInvestigation | null;
   /**
    * Display state: an imported ticket the viewer has ignored.
    *
@@ -2773,6 +2884,11 @@ export interface WorkstreamTaskSnapshot {
   context: RunContextSnapshot | null;
   /** `captured`, `pending` (not leased yet), `missing` (predates capture) or `none`. */
   contextState: RunContextState;
+  /**
+   * Why the run was stopped before it started: the ticket is design-gated and
+   * its design is missing, unpinned or unreadable (`design_missing`). Null otherwise.
+   */
+  designMissing: string | null;
 }
 
 /**
@@ -4006,6 +4122,16 @@ export type WorkerHello = {
     workspaces?: WorkspaceTransport[];
     /** Runs `LeaseGit.mode: "forge"` leases; older workers must not receive one. */
     forgeWorkspace?: boolean;
+    /** Prepares a checkout on demand for `workspace.exec` (`checkout`); older workers must not receive one. */
+    checkoutOnDemand?: boolean;
+    /** Runs `investigate.exec` and `investigate.stop`; older workers must not receive one. */
+    investigate?: boolean;
+    /** Opens `investigate.exec` grant credentials into the command's environment; older workers must not receive one. */
+    investigateLive?: boolean;
+    /** The commit the worker was built from, when its supervisor knows it. */
+    commit?: string;
+    /** Why its supervisor cannot update it to the latest main (local changes, another branch, a failed build). */
+    updateNote?: string;
   };
 };
 
@@ -4042,9 +4168,36 @@ export type WorkerLeaseMessageV2 =
        * this runtime, which keeps them for the workstream's next run.
        */
       unpushedHead?: string;
+      /** Why the forge refused the push, and whether pushing again unchanged can succeed. */
+      pushRefused?: { kind: PushRefusalKind; retryable: boolean };
       /** What the harness reported it consumed; absent when the protocol predates tracking. */
       usage?: ReportedRunUsage;
     };
+
+/**
+ * What a runtime needs to prepare a workstream's checkout for one
+ * `workspace.exec`, under a checkout lease: valid for `ttlMs` from when it
+ * arrives and only for that request. `git` is a lease's own git block: a
+ * mirror block carries a read-only token for the control plane's git
+ * endpoint, a forge block the forge credential sealed to the runtime, with no
+ * way to renew it.
+ */
+export interface WorkspaceCheckout {
+  leaseId: string;
+  ttlMs: number;
+  baseBranch: string;
+  /** The branch tip the control plane recorded; the prepared checkout must hold exactly it. */
+  expectedHead: string | null;
+  git: LeaseGit;
+}
+
+/**
+ * Where a `workspace.exec` ran, or why not: in the checkout the runtime
+ * had, in one prepared for the request, or refused (no checkout, no usable
+ * forge credential, a checkout not at the recorded tip, the checkout in use
+ * by a run, or preparing failed).
+ */
+export type ExecCheckout = "existing" | "prepared" | "no_checkout" | "credential_unavailable" | "stale" | "busy" | "error";
 
 export type WorkerToControl =
   | WorkerLeaseMessageV2
@@ -4098,6 +4251,16 @@ export type WorkerToControl =
       output?: string;
       /** The PNG a `capture` wrote. */
       screenshot?: { name: string; mimeType: string; data: string };
+      /** Where it ran, or why not; absent from a worker that predates on-demand checkouts. */
+      checkout?: ExecCheckout;
+      /** The command's exit status, when it exited; absent from older workers. */
+      exitCode?: number;
+    }
+  | {
+      /** A line of progress while a `workspace.exec` prepares its checkout. */
+      type: "workspace.exec.progress";
+      requestId: string;
+      detail: string;
     }
   | { type: "heartbeat"; runId: string; leaseId: string; epoch: number }
   | {
@@ -4352,10 +4515,12 @@ export type ControlToWorker =
     }
   | {
       /**
-       * These workstreams were archived: remove the worktrees this `git`
-       * transport runtime keeps for them. Sent when a workstream is archived
-       * and, for the ones archived while it was away, when a runtime connects.
-       * The repository cache stays; a later run re-creates the worktree.
+       * These workstreams finished (merged or archived): remove the worktrees
+       * this `git` transport runtime keeps for them, keeping only each one's
+       * HEAD commit under `refs/autopilot/released/<id>`. Sent when a
+       * workstream is merged or archived and, for the ones that finished while
+       * it was away, when a runtime connects. The repository cache stays; a
+       * later run re-creates the worktree.
        */
       type: "workspaces.release";
       workstreamIds: string[];
@@ -4376,6 +4541,38 @@ export type ControlToWorker =
       route?: string;
       /** `run`, `fake` and `real` start the app and return; the others wait for the exit. */
       detached: boolean;
+      /** Prepare the checkout first, under a checkout lease; sent only to a runtime that advertised `checkoutOnDemand`. */
+      checkout?: WorkspaceCheckout;
+    }
+  | {
+      /**
+       * Run one investigation command through the shell on this computer,
+       * outside any checkout, and answer with `workspace.exec.result` (with
+       * `exitCode`). `cwd` is the target's folder (`~` is this computer's
+       * home); absent means the home folder. With `stream`, each output line
+       * is sent as `workspace.exec.progress` while it runs, until it exits,
+       * `timeoutMs` passes or `investigate.stop` arrives. Output is capped
+       * and redacted on the worker.
+       */
+      type: "investigate.exec";
+      requestId: string;
+      command: string;
+      cwd?: string;
+      timeoutMs: number;
+      stream: boolean;
+      /** Extra environment for the command (the project hook reads the command it decides). */
+      env?: Record<string, string>;
+      /**
+       * Credentials from #398 grants, as vault ciphertext: the worker opens
+       * each into its variable and redacts its value; one that does not open
+       * stops the command before it runs. Sent only to `investigateLive` runtimes.
+       */
+      credentials?: Array<{ envVar: string; ciphertext: CredentialCiphertext }>;
+    }
+  | {
+      /** Stop a running `investigate.exec`; it answers with its result so far. */
+      type: "investigate.stop";
+      requestId: string;
     }
   | {
       /** The answer to `broker.token`: a short-lived access token, or why there is none. */
@@ -4398,6 +4595,7 @@ export * from "./memory";
 export * from "./design-review";
 
 export * from "./mcp";
+export * from "./workstream-presentation";
 
 export * from "./bug-report";
 export * from "./credential-broker";
@@ -4415,6 +4613,7 @@ export * from "./tools";
 export * from "./supervisor";
 export * from "./voice";
 export * from "./workspace";
+export * from "./project-workflow";
 
 /** How many agents a computer runs at once when nothing says otherwise. */
 export const DEFAULT_AGENTS_PER_COMPUTER = 4;

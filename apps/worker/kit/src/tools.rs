@@ -13,8 +13,11 @@
 //! autopilot memory propose …    memory.propose: surface a candidate learning
 //! autopilot discovery record …  discovery.record: record what discovery found on an engineering ticket
 //! autopilot playbook set …      playbook.record: record how to run, test or screenshot the project
+//! autopilot repo switch …       repo.switch: move the ticket to another repository of the project
+//! autopilot status [--json]     workstream.status: read the work's state as the platform recorded it
 //! autopilot planning <tool> …   planning.<tool>: PM and breakout project tools
-//! autopilot tool <key> …        a tool a plugin provides
+//! autopilot investigate …       investigate: look at a computer, an app on it or a live system, under the user's permission rules
+//! autopilot tool <key> …        a tool a plugin provides (files it returns are written to .autopilot/tool-files)
 //! autopilot approval hook       Claude Code's PreToolUse hook
 //! ```
 //!
@@ -35,6 +38,8 @@ use crate::context::AdapterContext;
 use crate::env::Env;
 use crate::homes::run_dir;
 use crate::process::APPROVAL_WAIT_MS;
+
+mod investigate;
 
 /// The file beside the wrapper holding the run's grants and token.
 const CONFIG_FILE: &str = "autopilot-tool.json";
@@ -74,24 +79,14 @@ pub const TOOLCHAIN_HOME_ENV: &str = "AUTOPILOT_TOOLCHAIN_HOME";
 /// are not already on PATH are added, after the inherited entries, so nothing
 /// the worker chose is shadowed.
 pub fn toolchain_path(base: &str, home: &Path) -> String {
-    let mut present: Vec<String> = Vec::new();
-    for dir in base.split(':').filter(|dir| !dir.is_empty()) {
-        if !present.iter().any(|known| known == dir) {
-            present.push(dir.to_owned());
-        }
-    }
+    let present: Vec<String> = crate::paths::split_path_list(base).map(str::to_owned).collect();
     let mut candidates: Vec<PathBuf> = Vec::new();
     if !home.as_os_str().is_empty() {
         candidates.extend([home.join(".cargo").join("bin"), home.join(".local").join("bin"), home.join("go").join("bin")]);
     }
     candidates.extend(["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/local/sbin"].map(PathBuf::from));
-    for dir in candidates {
-        let text = dir.display().to_string();
-        if dir.is_dir() && !present.contains(&text) {
-            present.push(text);
-        }
-    }
-    present.join(":")
+    let added = candidates.into_iter().filter(|dir| dir.is_dir()).map(|dir| dir.display().to_string());
+    crate::paths::join_path_list(present.into_iter().chain(added))
 }
 
 /// Where an agent installs a missing runtime or compiler: one directory per
@@ -110,7 +105,7 @@ async fn toolchain_env(ctx: &AdapterContext) -> anyhow::Result<(PathBuf, String)
         tokio::fs::create_dir_all(dir).await?;
     }
     let base = toolchain_path(&std::env::var("PATH").unwrap_or_default(), &crate::paths::home_dir());
-    let path = std::iter::once(base).chain(bins.iter().map(|dir| dir.display().to_string())).collect::<Vec<_>>().join(":");
+    let path = crate::paths::join_path_list(std::iter::once(base).chain(bins.iter().map(|dir| dir.display().to_string())));
     Ok((home, path))
 }
 
@@ -118,11 +113,18 @@ async fn toolchain_env(ctx: &AdapterContext) -> anyhow::Result<(PathBuf, String)
 /// the run's configuration lives.
 const TOOL_DIR_ENV: &str = "AUTOPILOT_TOOL_DIR";
 
+/// The `autopilot` command as a POSIX shell script. Git Bash on Windows runs
+/// a `#!` script by name too; its `pwd -W` gives `C:/…`, a directory the
+/// Windows worker can open, and the worker path is written with `/`.
 fn wrapper(worker: &Path) -> String {
-    format!(
-        "#!/bin/sh\n{TOOL_DIR_ENV}=\"$(cd \"$(dirname \"$0\")\" && pwd)\" exec {} tool \"$@\"\n",
-        shell_quote(&worker.display().to_string())
-    )
+    let (pwd, worker) = if cfg!(windows) { ("pwd -W", worker.display().to_string().replace('\\', "/")) } else { ("pwd", worker.display().to_string()) };
+    format!("#!/bin/sh\n{TOOL_DIR_ENV}=\"$(cd \"$(dirname \"$0\")\" && {pwd})\" exec {} tool \"$@\"\n", shell_quote(&worker))
+}
+
+/// `autopilot.cmd`: the same command for cmd.exe and PowerShell, which do
+/// not run a shell script. `%~dp0` is the script's own directory.
+fn cmd_wrapper(worker: &Path) -> String {
+    format!("@echo off\r\nset \"{TOOL_DIR_ENV}=%~dp0.\"\r\n\"{}\" tool %*\r\nexit /b %ERRORLEVEL%\r\n", worker.display())
 }
 
 /// `autopilot-worker tool <args>`: run the command, print its output and
@@ -168,6 +170,9 @@ pub async fn agent_tool_env(ctx: &AdapterContext) -> anyhow::Result<Env> {
     let command = bin_dir.join("autopilot");
     tokio::fs::write(&command, wrapper(&worker)).await?;
     set_mode(&command, 0o755).await;
+    if cfg!(windows) {
+        tokio::fs::write(bin_dir.join("autopilot.cmd"), cmd_wrapper(&worker)).await?;
+    }
 
     let config = ToolConfig {
         grants: grants.clone(),
@@ -182,7 +187,7 @@ pub async fn agent_tool_env(ctx: &AdapterContext) -> anyhow::Result<Env> {
 
     let grant = |id: &str| grants.get(id).cloned().unwrap_or_default();
     env.extend([
-        ("PATH".to_owned(), format!("{}:{base_path}", bin_dir.display())),
+        ("PATH".to_owned(), crate::paths::join_path_list([bin_dir.display().to_string(), base_path])),
         ("AUTOPILOT_TOOL_URL".to_owned(), grant("pr.open")),
         ("AUTOPILOT_IMAGE_URL".to_owned(), grant("image.add")),
         ("AUTOPILOT_MEMORY_URL".to_owned(), grant("memory.propose")),
@@ -205,16 +210,29 @@ async fn set_mode(path: &Path, mode: u32) {
 /* The command itself                                                  */
 /* ------------------------------------------------------------------ */
 
-const PLANNING_TOOLS: [&str; 7] = ["context", "focus", "action", "plan", "refine", "note", "config"];
+const PLANNING_TOOLS: [&str; 8] = ["context", "focus", "action", "plan", "refine", "note", "config", "memory"];
 
 const USAGE: &str = "usage:
-  autopilot pr open --title \"...\" [--body \"...\"] [--body-file FILE] [--draft]
+  autopilot pr open --title \"...\" [--body \"...\"] [--body-file FILE] [--reproduced \"...\" | --reproduced-file FILE] [--draft]
   autopilot image add <file> [--caption \"...\"]
   autopilot image unavailable --reason \"...\"
   autopilot screenshot <file> [--caption \"...\"]
   autopilot discovery record [--input JSON | --input-file FILE]
   autopilot playbook set <toolchains|run|runFake|runReal|build|test|capture> --command \"...\" [--note \"...\"]
-  autopilot planning context|focus|action|plan|refine|note|config [--input JSON | --input-file FILE]
+  autopilot repo switch <repository> [--reason \"...\"]
+  autopilot status [--json]
+  autopilot planning context|focus|action|plan|refine|note|config|memory [--input JSON | --input-file FILE]
+  autopilot investigate targets
+  autopilot investigate request --target \"<name>\" [--computer <id|name>] --scope \"<what and why>\" [--kind app|computer] [--log PATH]... [--data-dir PATH] [--process NAME] [--port N] [--cwd PATH]
+  autopilot investigate request --kind system --target \"<name>\" --grant <grant id|environment> [--env VAR] --scope \"<what and why>\"
+  autopilot investigate request --kind control-plane --scope \"<why>\"   (then read runtimes|checkouts|tool-errors)
+  autopilot investigate request --kind login --login <gcloud|aws|…> [--computer <c>] --scope \"<why>\"
+  autopilot investigate read --target <name> [--computer <c>] [--lines N] <path|url>
+  autopilot investigate run --target <name> [--computer <c>] -- <command>
+  autopilot investigate watch --target <name> [--computer <c>] [--label \"...\"] [--for SECONDS] (--log PATH | -- <command>)
+  autopilot investigate output <watchId> [--since N]
+  autopilot investigate stop <watchId>
+  autopilot investigate note (--why \"<why the earlier fixes didn't hold>\" [--evidence \"...\"]... | --missing-access \"<access>\")
   autopilot tool <key> [JSON | --input-file FILE]";
 
 /// How the command ended: what to print and the exit code.
@@ -291,12 +309,20 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             }
             ("playbook.record".into(), rest, Verb::Playbook)
         }
+        ["repo", rest @ ..] => {
+            if rest.first() != Some(&"switch") {
+                return ToolOutcome::usage("repo supports switch");
+            }
+            ("repo.switch".into(), rest, Verb::RepoSwitch)
+        }
         ["planning", rest @ ..] => {
             let Some(tool) = rest.first().filter(|tool| PLANNING_TOOLS.contains(tool)) else {
-                return ToolOutcome::usage("planning supports context, focus, action, plan, refine, note and config");
+                return ToolOutcome::usage("planning supports context, focus, action, plan, refine, note, config and memory");
             };
             (format!("planning.{tool}"), rest, Verb::Planning)
         }
+        ["investigate", rest @ ..] => ("investigate".into(), rest, Verb::Investigate),
+        ["status", rest @ ..] => ("workstream.status".into(), rest, Verb::Status),
         ["tool", rest @ ..] => {
             let Some(key) = rest.first() else { return ToolOutcome::usage("tool needs the tool's key") };
             ((*key).to_owned(), rest, Verb::Plugin)
@@ -308,8 +334,11 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             Verb::Memory => "memory propose is not available on this run".to_owned(),
             Verb::Discovery => "discovery record is not available on this run".to_owned(),
             Verb::Playbook => "playbook set is not available on this run".to_owned(),
+            Verb::RepoSwitch => "repo switch is not available on this run: this project has no other repository to move to".to_owned(),
             Verb::Planning => format!("planning {} is not available on this run", rest[0]),
             Verb::Plugin => format!("the tool {} is not available on this run", rest[0]),
+            Verb::Investigate => "investigate is not available on this run".to_owned(),
+            Verb::Status => "status is not available on this run".to_owned(),
             _ => "this command is not available on this run".to_owned(),
         };
         return ToolOutcome::usage(&refusal);
@@ -326,8 +355,11 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         Verb::Memory => memory_propose(&rest[1..], url, &auth).await,
         Verb::Discovery => discovery_record(&rest[1..], url, &auth).await,
         Verb::Playbook => playbook_set(&rest[1..], url, &auth).await,
+        Verb::RepoSwitch => repo_switch(&rest[1..], url, &auth).await,
         Verb::Planning => planning_tool(&rest, url, &auth).await,
         Verb::Plugin => plugin_tool(&rest[1..], url, &auth).await,
+        Verb::Investigate => investigate::run(&rest, url, &auth, &config).await,
+        Verb::Status => workstream_status(&rest, url, &auth).await,
     }
 }
 
@@ -339,8 +371,11 @@ enum Verb {
     Memory,
     Discovery,
     Playbook,
+    RepoSwitch,
     Planning,
     Plugin,
+    Investigate,
+    Status,
 }
 
 /// POST to the control plane; `Err` holds the message to print.
@@ -378,11 +413,13 @@ fn take_value(args: &[String], index: usize, flag: &str) -> Result<String, ToolO
 
 async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut dyn std::io::Read) -> ToolOutcome {
     let (mut title, mut body, mut body_file, mut draft, mut as_json) = (None::<String>, String::new(), None::<String>, false, false);
+    // When discovery reproduced the failure: the same reproduction's output now.
+    let (mut reproduced, mut reproduced_file) = (None::<String>, None::<String>);
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
         match arg {
-            "--title" | "-t" | "--body" | "-b" | "--description" | "-d" | "--body-file" | "-F" => {
+            "--title" | "-t" | "--body" | "-b" | "--description" | "-d" | "--body-file" | "-F" | "--reproduced" | "--reproduced-file" => {
                 let value = match take_value(args, i, arg) {
                     Ok(value) => value,
                     Err(outcome) => return outcome,
@@ -390,6 +427,8 @@ async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut 
                 match arg {
                     "--title" | "-t" => title = Some(value),
                     "--body-file" | "-F" => body_file = Some(value),
+                    "--reproduced" => reproduced = Some(value),
+                    "--reproduced-file" => reproduced_file = Some(value),
                     _ => body = value,
                 }
                 i += 1;
@@ -402,30 +441,45 @@ async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut 
         i += 1;
     }
     if let Some(file) = body_file {
-        let read = if file == "-" {
-            let mut text = String::new();
-            stdin.read_to_string(&mut text).map(|_| text)
-        } else {
-            std::fs::read_to_string(&file)
-        };
-        match read {
+        match read_text_arg(&file, stdin) {
             Ok(text) => body = text,
-            Err(err) => return ToolOutcome::fail(format!("could not read {file}: {err}")),
+            Err(outcome) => return outcome,
+        }
+    }
+    if let Some(file) = reproduced_file {
+        match read_text_arg(&file, stdin) {
+            Ok(text) => reproduced = Some(text),
+            Err(outcome) => return outcome,
         }
     }
     let Some(title) = title.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) else {
         return ToolOutcome::usage("a pull request title is required");
     };
-    match post(url, auth, &json!({ "title": title, "body": body, "draft": draft })).await {
+    let mut payload = json!({ "title": title, "body": body, "draft": draft });
+    if let Some(reproduced) = reproduced {
+        payload["reproduced"] = Value::String(reproduced);
+    }
+    match post(url, auth, &payload).await {
         Err(message) => ToolOutcome::fail(message),
         Ok(data) if as_json => ToolOutcome::print(vec![data.to_string()]),
         Ok(data) => {
             let mut lines = vec![result_text(&data, "message")
-                .unwrap_or_else(|| "Pull request recorded. Autopilot will open it when the run finishes.".to_owned())];
+                .unwrap_or_else(|| "Pull request recorded. Autopilot pushes the branch and opens it when the run finishes.".to_owned())];
             lines.extend(result_text(&data, "url"));
             ToolOutcome::print(lines)
         }
     }
+}
+
+/// A file argument's text; `-` reads stdin.
+fn read_text_arg(file: &str, stdin: &mut dyn std::io::Read) -> Result<String, ToolOutcome> {
+    let read = if file == "-" {
+        let mut text = String::new();
+        stdin.read_to_string(&mut text).map(|_| text)
+    } else {
+        std::fs::read_to_string(file)
+    };
+    read.map_err(|err| ToolOutcome::fail(format!("could not read {file}: {err}")))
 }
 
 fn image_mime(file: &str) -> &'static str {
@@ -561,6 +615,27 @@ async fn memory_propose(args: &[String], url: &str, auth: &Auth) -> ToolOutcome 
     }
 }
 
+/// `autopilot status`: the work's state as the platform recorded it, one line
+/// each, or the whole record with `--json`.
+async fn workstream_status(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
+    let as_json = match args {
+        [] => false,
+        [flag] if flag == "--json" => true,
+        _ => return ToolOutcome::usage("status takes only --json"),
+    };
+    match post(url, auth, &json!({})).await {
+        Err(message) => ToolOutcome::fail(message),
+        Ok(data) => {
+            let result = data.get("result").cloned().unwrap_or(Value::Null);
+            if as_json {
+                return ToolOutcome::print(vec![serde_json::to_string_pretty(&result["state"]).unwrap_or_default()]);
+            }
+            let lines = result["lines"].as_array().map(|lines| lines.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default();
+            ToolOutcome::print(lines)
+        }
+    }
+}
+
 /// `autopilot discovery record`: what discovery found, written to the ticket.
 async fn discovery_record(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
     let input = match json_input(args) {
@@ -606,6 +681,35 @@ fn playbook_entry(args: &[String]) -> Result<Value, ToolOutcome> {
     Ok(json!({ "field": field, "command": command, "note": note }))
 }
 
+/// `autopilot repo switch <repository> [--reason …]`: this checkout is the
+/// wrong repository; the ticket starts again in the named one when the run ends.
+async fn repo_switch(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
+    let payload = match repo_switch_request(args) {
+        Ok(payload) => payload,
+        Err(outcome) => return outcome,
+    };
+    match post(url, auth, &payload).await {
+        Err(message) => ToolOutcome::fail(message),
+        Ok(data) => ToolOutcome::print(vec![result_text(&data, "message").unwrap_or_else(|| "Repository switch recorded. Stop now.".to_owned())]),
+    }
+}
+
+fn repo_switch_request(args: &[String]) -> Result<Value, ToolOutcome> {
+    let Some(repo) = args.first().filter(|repo| !repo.starts_with("--")) else {
+        return Err(ToolOutcome::usage("repo switch needs the repository to move to"));
+    };
+    let mut reason = String::new();
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--reason" => reason = take_value(args, i, "--reason")?,
+            other => return Err(ToolOutcome::usage(&format!("unknown option {other}"))),
+        }
+        i += 2;
+    }
+    Ok(json!({ "repo": repo, "reason": reason }))
+}
+
 async fn planning_tool(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
     let input = match json_input(&args[1..]) {
         Ok(input) => input,
@@ -634,8 +738,52 @@ async fn plugin_tool(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
     };
     match post(url, auth, &json!({ "input": input })).await {
         Err(message) => ToolOutcome::fail(message),
-        Ok(data) => ToolOutcome::print(vec![data.get("result").cloned().unwrap_or(data).to_string()]),
+        Ok(data) => {
+            let mut result = data.get("result").cloned().unwrap_or(data);
+            let dir = std::env::current_dir().unwrap_or_default().join(TOOL_FILE_DIR);
+            if let Err(message) = write_tool_files(&mut result, &dir) {
+                return ToolOutcome::fail(message);
+            }
+            ToolOutcome::print(vec![result.to_string()])
+        }
     }
+}
+
+/// Where the files a plugin tool returns are written, under the agent's
+/// working directory; `.autopilot` is never committed.
+const TOOL_FILE_DIR: &str = ".autopilot/tool-files";
+
+/// A plugin tool returns a file (a rendered screen, say) as
+/// `files: [{name, data}]` with the bytes in base64, because the control
+/// plane may run on another computer. Write each into `dir` and put its
+/// `path` in place of the bytes, so the agent opens the file instead of
+/// reading base64.
+fn write_tool_files(result: &mut Value, dir: &Path) -> Result<(), String> {
+    let Some(files) = result.get_mut("files").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    for file in files.iter_mut() {
+        let Some(data) = file.get("data").and_then(Value::as_str) else {
+            continue;
+        };
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data.trim())
+            .map_err(|_| "the tool returned a file that is not valid base64".to_owned())?;
+        let name = file.get("name").and_then(Value::as_str).unwrap_or_default();
+        let safe: String = name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' })
+            .collect();
+        let safe = safe.trim_start_matches('.');
+        let path = dir.join(if safe.is_empty() { "file" } else { safe });
+        std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&path, bytes))
+            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        let entry = file.as_object_mut().expect("a file with data is an object");
+        entry.remove("data");
+        entry.insert("path".to_owned(), json!(path.display().to_string()));
+    }
+    Ok(())
 }
 
 /// Claude Code's PreToolUse hook: ask Autopilot whether the call may run and
@@ -744,6 +892,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn repo_switch_needs_its_grant_and_names_only_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), r#"{"grants":{"image.add":"http://127.0.0.1:9/x"},"token":"t"}"#).unwrap();
+        let refused = run_tool_command(["repo", "switch", "web"].map(String::from).to_vec(), Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(refused.code, 2);
+        assert!(refused.stderr[0].starts_with("autopilot: repo switch is not available on this run"));
+        let other = run_tool_command(["repo", "list"].map(String::from).to_vec(), Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(other.stderr[0], "autopilot: repo supports switch");
+    }
+
+    #[test]
+    fn a_repo_switch_is_the_repository_and_its_reason() {
+        let args = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            repo_switch_request(&args(&["lan-launcher", "--reason", "ticket targets the launcher"])).unwrap(),
+            json!({ "repo": "lan-launcher", "reason": "ticket targets the launcher" })
+        );
+        assert_eq!(repo_switch_request(&args(&["web"])).unwrap(), json!({ "repo": "web", "reason": "" }));
+        assert!(repo_switch_request(&args(&[])).is_err());
+        assert!(repo_switch_request(&args(&["--reason", "x"])).is_err());
+        assert!(repo_switch_request(&args(&["web", "--force"])).is_err());
+    }
+
+    #[tokio::test]
     async fn the_hook_denies_an_unreadable_request() {
         let outcome = run_tool_command(vec!["approval".into(), "hook".into()], None, &mut "not json".as_bytes()).await;
         assert!(outcome.stdout[0].contains("\"permissionDecision\":\"deny\""));
@@ -772,6 +944,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn status_prints_the_recorded_state_and_needs_its_grant() {
+        use std::io::{Read as _, Write as _};
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), r#"{"grants":{"image.add":"http://127.0.0.1:9/x"},"token":"t"}"#).unwrap();
+        let refused = run_tool_command(vec!["status".into()], Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(refused.code, 2);
+        assert!(refused.stderr[0].starts_with("autopilot: status is not available on this run"));
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/api/agent/tools/status", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            let read = stream.read(&mut buf).unwrap();
+            let body = json!({ "ok": true, "result": { "state": { "presentation": { "state": "ci_failing" } }, "lines": ["State: CI failing.", "No pull request is open yet."] } }).to_string();
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            String::from_utf8_lossy(&buf[..read]).to_string()
+        });
+        std::fs::write(dir.path().join(CONFIG_FILE), json!({ "grants": { "workstream.status": url }, "token": "t" }).to_string()).unwrap();
+        let outcome = run_tool_command(vec!["status".into()], Some(dir.path()), &mut std::io::empty()).await;
+        let request = server.join().unwrap();
+        assert_eq!(outcome.code, 0, "{:?}", outcome.stderr);
+        assert_eq!(outcome.stdout, vec!["State: CI failing.", "No pull request is open yet."]);
+        assert!(request.to_lowercase().contains("authorization: bearer t"), "{request}");
+        let bad = run_tool_command(vec!["status".into(), "--all".into()], Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(bad.code, 2);
+    }
+
+    #[tokio::test]
+    async fn the_pm_memory_tool_reaches_the_planning_endpoint() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/api/planning/tools", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            let read = stream.read(&mut buf).unwrap();
+            let request = String::from_utf8_lossy(&buf[..read]).to_string();
+            let body = json!({ "ok": true, "result": { "memoryIds": ["mem_1"] } }).to_string();
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            request
+        });
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), json!({ "grants": { "planning.memory": url }, "token": "t" }).to_string()).unwrap();
+        let args = ["planning", "memory", "--input", r#"{"operation":"search","query":"release day"}"#].map(String::from).to_vec();
+        let outcome = run_tool_command(args, Some(dir.path()), &mut std::io::empty()).await;
+        let request = server.join().unwrap();
+        assert_eq!(outcome.code, 0, "{:?}", outcome.stderr);
+        assert!(outcome.stdout[0].contains("mem_1"));
+        assert!(request.contains(r#""tool":"memory""#), "{request}");
+        assert!(request.contains(r#""query":"release day""#), "{request}");
+    }
+
+    #[tokio::test]
+    async fn pr_open_sends_the_reproductions_output_after_the_change() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/api/agent/tools/pr", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            let read = stream.read(&mut buf).unwrap();
+            let request = String::from_utf8_lossy(&buf[..read]).to_string();
+            let body = json!({ "ok": true, "result": { "message": "Pull request details recorded." } }).to_string();
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            request
+        });
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), json!({ "grants": { "pr.open": url }, "token": "t" }).to_string()).unwrap();
+        let args = ["pr", "open", "--title", "Fix capture", "--reproduced-file", "-"].map(String::from).to_vec();
+        let outcome = run_tool_command(args, Some(dir.path()), &mut "capture ok: 1 frame".as_bytes()).await;
+        let request = server.join().unwrap();
+        assert_eq!(outcome.code, 0, "{:?}", outcome.stderr);
+        assert!(request.contains(r#""reproduced":"capture ok: 1 frame""#), "{request}");
+    }
+
+    #[tokio::test]
     async fn a_silent_control_plane_times_out_with_advice_not_to_retry_blindly() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/planning", listener.local_addr().unwrap());
@@ -786,11 +1035,22 @@ mod tests {
     }
 
     #[test]
+    fn the_autopilot_command_runs_the_worker_from_a_posix_shell_and_from_cmd() {
+        let worker = Path::new(if cfg!(windows) { r"C:\Program Files\Autopilot\autopilot-worker.exe" } else { "/opt/autopilot/autopilot-worker" });
+        let sh = wrapper(worker);
+        assert!(sh.starts_with("#!/bin/sh\n") && sh.contains(" tool \"$@\""), "{sh}");
+        assert!(!sh.contains('\\'), "Git Bash gets forward slashes: {sh}");
+        let cmd = cmd_wrapper(worker);
+        assert!(cmd.contains("set \"AUTOPILOT_TOOL_DIR=%~dp0.\""), "{cmd}");
+        assert!(cmd.contains(&format!("\"{}\" tool %*", worker.display())), "{cmd}");
+    }
+
+    #[test]
     fn toolchain_dirs_follow_the_inherited_path_once() {
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(home.path().join(".cargo/bin")).unwrap();
-        let result = toolchain_path("/usr/bin:/bin", home.path());
-        let dirs: Vec<&str> = result.split(':').collect();
+        let result = toolchain_path(&crate::paths::join_path_list(["/usr/bin", "/bin"]), home.path());
+        let dirs: Vec<&str> = crate::paths::split_path_list(&result).collect();
         assert_eq!(&dirs[..2], ["/usr/bin", "/bin"]);
         assert!(dirs.contains(&home.path().join(".cargo/bin").to_str().unwrap()));
         assert!(!dirs.contains(&home.path().join("go/bin").to_str().unwrap()));
@@ -860,6 +1120,24 @@ mod tests {
         assert!(outcome.stderr.join("\n").contains("playbook set is not available on this run"), "{:?}", outcome.stderr);
         let outcome = run_tool_command(vec!["playbook".into(), "show".into()], Some(dir.path()), &mut std::io::empty()).await;
         assert!(outcome.stderr.join("\n").contains("playbook supports set"), "{:?}", outcome.stderr);
+    }
+
+    #[test]
+    fn a_plugin_tools_files_are_written_beside_the_agent_and_named_by_path() {
+        let dir = std::env::temp_dir().join(format!("autopilot-tool-files-{}", std::process::id()));
+        let mut result = json!({
+            "screen": "home",
+            "files": [{ "name": "../home screen.png", "mime": "image/png", "data": base64::engine::general_purpose::STANDARD.encode(b"png") }],
+        });
+        write_tool_files(&mut result, &dir).unwrap();
+        let path = dir.join("-home-screen.png");
+        assert_eq!(result["files"][0], json!({ "name": "../home screen.png", "mime": "image/png", "path": path.display().to_string() }));
+        assert_eq!(std::fs::read(&path).unwrap(), b"png");
+        let mut plain = json!({ "state": "applied" });
+        write_tool_files(&mut plain, &dir).unwrap();
+        assert_eq!(plain, json!({ "state": "applied" }));
+        assert!(write_tool_files(&mut json!({ "files": [{ "name": "x", "data": "%%" }] }), &dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

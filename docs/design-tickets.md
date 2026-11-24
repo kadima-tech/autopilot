@@ -108,6 +108,15 @@ rejected before dispatch. Generated-image mode remains unavailable until a
 harness actually supports it. HTML previews run in sandboxed frames with external
 network requests disabled.
 
+Tool calls in a design run go through the same approval flow as an engineering
+run. The design lease carries a run token (on its `chat_turns` row) and the
+approval endpoint, with no tool verbs. A gated call, such as the script that
+builds `design-artifact.json`, is allowed by the project's auto-approve, the
+default rules, the playbook commands or "always allow". Anything else becomes an
+`approvals` row owned by the review (`review_id`, no workstream) and an
+`approval.requested` card pinned in the design conversation. Approve, Always
+allow, Auto-approve all and Deny there use `approval.resolve`, as in a workstream.
+
 Legacy project-level reviews still migrate idempotently to linked design tickets.
 The old review read routes remain compatible. The deterministic compiler remains
 for legacy engine tests and handoff compilation; application stage commands are

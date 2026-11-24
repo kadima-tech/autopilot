@@ -15,6 +15,7 @@
 
 use autopilot_kit::OtherTabs;
 use autopilot_shared::layout::WorkspaceConfig;
+use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_kit::screen::{self, header, section_head, ScreenEvent};
 use autopilot_shared::api::{command_outcome, AccountView, ApiClient, ApiError, ApiResult, Harness, Runtime};
@@ -33,7 +34,7 @@ use autopilot_shared::harness_credentials::{
 };
 use autopilot_shared::present::{
     audit_action_label, audit_actor, audit_subject, computer_detail, computer_roles_label,
-    computer_state_label, computer_work_line, credential_created_line, credential_profiles,
+    computer_state_label, computer_unavailable_heading, computer_work_line, credential_created_line, credential_profiles,
     credential_profiles_line, credential_used_line, device_approval_label, device_approval_line,
     device_detail, device_fingerprint, device_kind_label, device_vault_label,
     replace_credential_hint, runtime_key_changed_notice, vault_summary, CredentialProfile,
@@ -2379,6 +2380,12 @@ impl SettingsScreen {
                             .child("Runs, PM turns and design stages together, across every harness and account."),
                     ),
             );
+            card = card.child(
+                div()
+                    .text_size(text::small())
+                    .text_color(color(base.faint))
+                    .child(autopilot_shared::present::worker_version_line(&worker.capabilities)),
+            );
         }
         if !computer.installable.is_empty() && state == RuntimeApprovalState::Approved && computer.online {
             let installing = self.installing.clone();
@@ -2406,6 +2413,31 @@ impl SettingsScreen {
                                 this.install_harness(target.clone(), cx)
                             }))
                             .into_any_element()
+                    })),
+            );
+        }
+        if let Some(heading) = computer_unavailable_heading(computer) {
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.faint))
+                            .child(heading),
+                    )
+                    .children(computer.unavailable.iter().map(|limit| {
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.dim))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(limit.feature.clone()),
+                            )
+                            .child(div().text_color(color(base.faint)).child(limit.reason.clone()))
                     })),
             );
         }
@@ -3251,7 +3283,7 @@ impl SettingsSection {
             SettingsSection::Computers => "Computers",
             SettingsSection::HarnessDefaults => "Harness defaults",
             SettingsSection::Security => "Security",
-            SettingsSection::ExternalAccess => "External access",
+            SettingsSection::ExternalAccess => "Access",
             SettingsSection::Activity => "Activity",
             SettingsSection::Voice => "Voice",
         }
@@ -3264,7 +3296,7 @@ impl SettingsSection {
             SettingsSection::Computers => "The computers that run the app or take work, and whether they are allowed to.",
             SettingsSection::HarnessDefaults => "How every project runs unless it overrides a setting in its Harnesses tab.",
             SettingsSection::Security => "Advanced: the encrypted store your accounts are kept in, its recovery key, and per-account keys.",
-            SettingsSection::ExternalAccess => "Manage retained read access for projects' Engineering runs across harnesses. Each write requires its own approval.",
+            SettingsSection::ExternalAccess => "What agents may reach: environments they read through a retained grant, and the computers, apps, live systems and logins they investigate, with the rules and reach you approved. Each write requires its own approval.",
             SettingsSection::Activity => "Who approved, removed or changed what, and when.",
             SettingsSection::Voice => "Talk to Autopilot: the wake phrase, how speech becomes text, where audio goes, and the voice that answers.",
         }
@@ -3385,9 +3417,8 @@ impl SettingsScreen {
                 .child(div().flex_1().child(label))
                 .when(count > 0, |el| el.child(Tag::new(count.to_string())))
         };
-        div()
-            .w(px(190.))
-            .flex_none()
+        let nav = div()
+            .size_full()
             .flex()
             .flex_col()
             .gap(px(2.))
@@ -3409,8 +3440,8 @@ impl SettingsScreen {
                         cx.notify();
                     }))
                     .into_any_element()
-            }))
-            .into_any_element()
+            }));
+        autopilot_ui::Resizable::new(panels::SETTINGS_NAV, Edge::Right, nav).into_any_element()
     }
 
     fn attention_panel(&self, items: &[(SettingsSection, String)], cx: &mut Context<Self>) -> AnyElement {

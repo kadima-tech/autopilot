@@ -91,6 +91,7 @@ impl AppWindow {
         match target {
             PaletteTarget::NewTask => self.open_new_task(window, cx),
             PaletteTarget::CaptureNote => self.open_capture(window, cx),
+            PaletteTarget::ResetPanels => autopilot_ui::resizable::reset_all(cx),
             PaletteTarget::Command(reference) => {
                 if let Some(run) = self.registry.command(&reference) {
                     run(&self.host());
@@ -121,7 +122,7 @@ impl AppWindow {
 
     /// New task, starting on the project tab's project. A created task's
     /// workstream is selected, as the web's sidebar New task does.
-    pub(super) fn open_new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlays.new_task.is_some() {
             return;
         }

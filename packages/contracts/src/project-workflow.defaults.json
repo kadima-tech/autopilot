@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "name": "Default",
+  "description": "Planning leads the project and hands work to Engineering, Design and Canvas.",
+  "nodes": [
+    {
+      "id": "planning",
+      "title": "Planning",
+      "plugin": "autopilot.planning",
+      "view": "autopilot.planning/view",
+      "order": 0,
+      "lead": true
+    },
+    {
+      "id": "engineering",
+      "title": "Engineering",
+      "plugin": "autopilot.engineering",
+      "view": "autopilot.engineering/view",
+      "order": 1,
+      "lead": false
+    },
+    {
+      "id": "design",
+      "title": "Design",
+      "plugin": "autopilot.design",
+      "view": "autopilot.design/view",
+      "order": 2,
+      "lead": false
+    },
+    {
+      "id": "canvas",
+      "title": "Canvas",
+      "plugin": "autopilot.canvas",
+      "view": "autopilot.canvas/view",
+      "order": 3,
+      "lead": false
+    }
+  ],
+  "links": [
+    { "from": "planning", "to": "engineering", "label": "Engineering tickets" },
+    { "from": "planning", "to": "design", "label": "Design tickets" },
+    { "from": "planning", "to": "canvas", "label": "Product directions" },
+    { "from": "design", "to": "engineering", "label": "Approved designs" }
+  ]
+}

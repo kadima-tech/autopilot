@@ -157,6 +157,12 @@ impl AccessEntry {
         matches!(self.status(), GrantStatus::Active) || self.state == "setup_pending"
     }
 
+    /// Whether the issued credential can be stored (or rotated): the identity
+    /// is approved and the grant is not revoked.
+    pub fn can_store_credential(&self) -> bool {
+        matches!(self.state.as_str(), "setup_pending" | "ready")
+    }
+
     /// The text the search matches: project, environment and identity.
     fn haystack(&self) -> String {
         format!("{} {} {}", self.project_name, self.environment, self.identity).to_lowercase()
@@ -240,6 +246,18 @@ pub const NO_MATCH: &str = "No grant matches the search or state filter.";
 pub const REVOKE_EFFECT: &str = "Revoking takes effect for the next use. This cannot tell whether a run is using the credential right now, and it does not stop a run that already has it.";
 pub const WRITES_NOTE: &str = "A write is never retained. Each one is approved when the agent asks, and appears here afterwards with who approved it.";
 
+pub const STORE_CREDENTIAL_NOTE: &str = "Paste the credential issued to the agent identity, such as a read-only database URL or API token. It is encrypted here with the vault key; the control plane and the agent only ever see ciphertext, and investigation commands get it in their environment on an approved computer.";
+pub const NO_VAULT: &str = "This app has no vault key yet. Create the vault in Settings › Accounts by storing a credential there, then store this one.";
+
+/// Encrypt a grant's issued credential under the vault key, as the native app does every vault entry.
+pub fn encrypt_grant_credential(vault_key: &str, pasted: &str) -> Result<autopilot_contracts::harness_credentials::CredentialCiphertext, String> {
+    let value = pasted.trim();
+    if value.is_empty() {
+        return Err("Paste the credential first.".to_owned());
+    }
+    autopilot_contracts::harness_credentials::encrypt_harness_credential(vault_key, value, None)
+}
+
 pub fn revoke_title(entry: &AccessEntry) -> String {
     format!("Revoke access to {} · {}?", entry.project_name, entry.environment)
 }
@@ -257,6 +275,16 @@ impl ApiClient {
             grants: Vec<AccessEntry>,
         }
         self.get_json::<Body>("/api/access-inventory").map(|body| body.grants)
+    }
+
+    /// Store (or rotate) a grant's issued credential, as ciphertext.
+    pub fn store_access_credential(&self, id: &str, ciphertext: &autopilot_contracts::harness_credentials::CredentialCiphertext) -> crate::api::ApiResult<()> {
+        self.send_json(
+            "POST",
+            &format!("/api/access-grants/{}/credential", crate::api::encode(id)),
+            serde_json::json!({ "ciphertext": ciphertext }),
+        )
+        .map(|_| ())
     }
 
     pub fn revoke_access_grant(&self, id: &str) -> crate::api::ApiResult<()> {
@@ -335,6 +363,19 @@ mod tests {
         assert_eq!(waiting.scope_label(), "Requested read scope");
         assert_eq!(count_line(1, 3), "1 of 3 grants");
         assert_eq!(count_line(1, 1), "1 grant");
+    }
+
+    #[test]
+    fn a_credential_is_stored_once_the_identity_is_approved_and_only_as_ciphertext() {
+        assert!(entry("A", "Prod", "setup_pending", None).can_store_credential());
+        assert!(entry("A", "Prod", "ready", None).can_store_credential());
+        assert!(!entry("A", "Prod", "awaiting_identity", None).can_store_credential());
+        assert!(!entry("A", "Prod", "revoked", None).can_store_credential());
+        let key = autopilot_contracts::harness_credentials::create_vault_key().unwrap();
+        let sealed = encrypt_grant_credential(&key, "  postgres://ro@db/app \n").unwrap();
+        assert!(!serde_json::to_string(&sealed).unwrap().contains("postgres"));
+        assert_eq!(autopilot_contracts::harness_credentials::decrypt_harness_credential(&key, &sealed).unwrap(), "postgres://ro@db/app");
+        assert!(encrypt_grant_credential(&key, "  ").is_err());
     }
 
     #[test]

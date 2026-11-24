@@ -1,10 +1,10 @@
 //! The project's conversations: picking, opening and creating one, opening a
 //! breakout, and the autonomy policy.
 
-use super::backend::PlanningBackend;
 use super::{Busy, PlanningScreen};
-use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_chat::{chat_view, ApiChatSource, ChatIntent};
+use autopilot_kit::planning_chat::PlanningBackend;
+use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_shared::api::ApiResult;
 use autopilot_shared::planning::{
     autonomy_settings, PlanningBreakout, PlanningConversation, PlanningTab, PlanningTarget,
@@ -43,9 +43,7 @@ impl PlanningScreen {
                 return;
             }
         }
-        let backend = Arc::new(PlanningBackend {
-            conversation: conversation.clone(),
-        });
+        let backend = Arc::new(PlanningBackend::new(conversation.clone()));
         let client = self.client.clone();
         let source = cx.new(|cx| ApiChatSource::new(client, backend, cx));
         self._intents = Some(cx.subscribe(&source, |this, _, intent: &ChatIntent, cx| {
@@ -241,6 +239,7 @@ impl PlanningScreen {
         self.busy = None;
         match result {
             Ok(breakout) => {
+                self.breakout_dialog = false;
                 self.want = Some(breakout.conversation_id);
                 self.tab = PlanningTab::Conversation;
                 self.load(cx);

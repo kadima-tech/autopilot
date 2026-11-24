@@ -83,6 +83,26 @@ pub fn timeout_message(harness: &str, timeout: HarnessTimeout, limits: HarnessLi
     }
 }
 
+/// The longest command line Windows starts a program with (`CreateProcess`,
+/// in UTF-16 units); a `.cmd` or `.bat` file goes through cmd.exe, whose
+/// limit is lower.
+pub const WINDOWS_COMMAND_LINE_MAX: usize = 32_767;
+pub const WINDOWS_BATCH_COMMAND_LINE_MAX: usize = 8_191;
+
+/// Whether `binary args…` fits on one command line here. Only Windows has a
+/// limit a long prompt can reach; quoting is counted generously.
+pub fn fits_command_line(binary: &str, args: &[String]) -> bool {
+    !cfg!(windows) || fits_windows_command_line(binary, args)
+}
+
+pub fn fits_windows_command_line(binary: &str, args: &[String]) -> bool {
+    let units = |text: &str| text.encode_utf16().count() + 3 + text.matches(['"', '\\']).count();
+    let total = units(binary) + args.iter().map(|arg| units(arg)).sum::<usize>();
+    let lower = binary.to_ascii_lowercase();
+    let limit = if lower.ends_with(".cmd") || lower.ends_with(".bat") { WINDOWS_BATCH_COMMAND_LINE_MAX } else { WINDOWS_COMMAND_LINE_MAX };
+    total < limit
+}
+
 /// How a streamed process ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamResult {
@@ -99,8 +119,11 @@ pub struct StreamHandlers<'a, 'b> {
     pub on_stderr: Option<&'b mut (dyn FnMut(&str) + Send + 'b)>,
 }
 
-/// Send SIGTERM where there is one; elsewhere stop the child outright.
-fn terminate(child: &mut tokio::process::Child) {
+/// Ask a child to stop: SIGTERM where there is one. Windows has no SIGTERM,
+/// and stopping only the child would leave what it started running (node
+/// behind an npm `.cmd` shim, a harness's own tool processes), so there the
+/// whole process tree is ended.
+pub fn terminate(child: &mut tokio::process::Child) {
     #[cfg(unix)]
     if let Some(pid) = child.id() {
         // SAFETY: `kill` with a pid this process spawned and has not reaped.
@@ -109,7 +132,22 @@ fn terminate(child: &mut tokio::process::Child) {
         }
         return;
     }
+    #[cfg(windows)]
+    if let Some(pid) = child.id() {
+        kill_tree(pid);
+    }
     let _ = child.start_kill();
+}
+
+/// End a Windows process and every process it started (`taskkill /T /F`).
+#[cfg(windows)]
+pub fn kill_tree(pid: u32) {
+    let _ = std::process::Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// Spawn a process, stream its stdout line by line and keep a stderr tail.
@@ -237,6 +275,16 @@ mod tests {
         );
         assert_eq!(duration(Duration::from_millis(1500)), "2s");
         assert_eq!(duration(Duration::from_secs(60)), "1 minute");
+    }
+
+    #[test]
+    fn a_windows_command_line_has_a_limit_and_cmd_files_a_lower_one() {
+        let short = vec!["-p".to_owned(), "hello".to_owned()];
+        assert!(fits_windows_command_line("claude.exe", &short));
+        let long = vec!["x".repeat(10_000)];
+        assert!(fits_windows_command_line("claude.exe", &long));
+        assert!(!fits_windows_command_line("claude.cmd", &long));
+        assert!(!fits_windows_command_line("claude.exe", &[long[0].repeat(4)]));
     }
 
     #[cfg(unix)]

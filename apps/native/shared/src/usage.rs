@@ -1,11 +1,11 @@
 //! Presentation of recorded run usage and harness health.
 //!
-//! These are pure data-to-text rules so the status bar, the detail dialog and
-//! the tests agree about the wording. A missing number is never rendered as
-//! zero: it is `—` in a compact line and an explicit sentence in the detail.
+//! These are pure data-to-text rules so the status bar, the workstream header
+//! and the tests agree about the wording. A missing number is never rendered
+//! as zero: it is `—` in a compact line and an explicit absence beside it.
 
 use crate::api::{Harness, HarnessUsage, RunUsage, UsageReport, UsageTotals};
-use crate::harness::instances::{active_usage_group, allowance_meters, allowance_summary, AllowanceMeter};
+use crate::harness::instances::{active_usage_group, allowance_meters, allowance_summary, stale_label, AllowanceMeter};
 use crate::harness::is_harness_default_model;
 use crate::present::{plural, Tone};
 
@@ -85,8 +85,9 @@ impl ActiveHarness {
 
     /// The one instance whose allowance the compact bar shows: the active
     /// account's own plan and windows, or the harness's first account when the
-    /// exact profile is unknown. `None` while routing is automatic.
-    pub fn allowance(&self, harnesses: &[Harness]) -> Option<ActiveAllowance> {
+    /// exact profile is unknown. `None` while routing is automatic. `now` is
+    /// unix seconds, for the age of a reading that could not be refreshed.
+    pub fn allowance(&self, harnesses: &[Harness], now: i64) -> Option<ActiveAllowance> {
         let adapter = self.adapter.as_deref().map(str::trim)?;
         if adapter.is_empty() {
             return None;
@@ -100,7 +101,7 @@ impl ActiveHarness {
         Some(ActiveAllowance {
             summary: allowance_summary(&group.usage),
             tone: account_tone(&group.usage),
-            stale: group.usage.stale,
+            stale: stale_label(&group.usage, now),
             meters: allowance_meters(&group.usage),
         })
     }
@@ -111,7 +112,8 @@ impl ActiveHarness {
 pub struct ActiveAllowance {
     pub summary: String,
     pub tone: Tone,
-    pub stale: bool,
+    /// The age of a reading that could not be refreshed; `None` while live.
+    pub stale: Option<String>,
     pub meters: Vec<AllowanceMeter>,
 }
 
@@ -411,6 +413,70 @@ pub fn missing_note(totals: &UsageTotals) -> Option<String> {
     })
 }
 
+/// One workstream's recorded usage, summed over every run the report holds for
+/// it. The report already comes from persisted runs, so this adds no numbers:
+/// a run that reported nothing stays in `runs` and in `unavailable_runs`.
+pub fn workstream_usage(report: &UsageReport, workstream_id: &str) -> Option<UsageTotals> {
+    let mut totals = UsageTotals::default();
+    let mut found = false;
+    for run in report
+        .runs
+        .iter()
+        .filter(|run| run.workstream_id == workstream_id)
+    {
+        found = true;
+        totals.input_tokens = sum_missing(totals.input_tokens, run.input_tokens);
+        totals.output_tokens = sum_missing(totals.output_tokens, run.output_tokens);
+        totals.cost_usd = sum_missing(totals.cost_usd, run.cost_usd);
+        totals.duration_ms = sum_missing(totals.duration_ms, run.duration_ms);
+        totals.runs += 1;
+        if token_count(run.input_tokens, run.output_tokens).is_some() || run.cost_usd.is_some() {
+            totals.measured_runs += 1;
+        } else {
+            totals.unavailable_runs += 1;
+        }
+    }
+    found.then_some(totals)
+}
+
+/// Add two optional measurements, keeping "not reported" distinct from zero.
+fn sum_missing(left: Option<f64>, right: Option<f64>) -> Option<f64> {
+    match (left, right) {
+        (None, None) => None,
+        (left, right) => Some(left.unwrap_or(0.0) + right.unwrap_or(0.0)),
+    }
+}
+
+/// A workstream's usage line: the sum of its runs, or an honest absence. The
+/// runs count always appears, so an unmeasured run is never hidden.
+pub fn workstream_usage_line(totals: Option<&UsageTotals>) -> String {
+    let Some(totals) = totals.filter(|totals| totals.runs > 0) else {
+        return "No runs recorded yet.".to_owned();
+    };
+    let runs = format!("{} run{}", totals.runs, plural(totals.runs as usize));
+    if totals.measured_runs == 0 {
+        return format!("No usage reported for {runs}.");
+    }
+    let mut line = format!(
+        "{} · {runs}",
+        meters_line(
+            totals.input_tokens,
+            totals.output_tokens,
+            totals.cost_usd,
+            totals.duration_ms,
+        )
+    );
+    if totals.unavailable_runs > 0 {
+        line.push_str(&format!(" · {} without usage", totals.unavailable_runs));
+    }
+    line
+}
+
+/// Whether that line carries measured numbers rather than an absence.
+pub fn workstream_usage_measured(totals: Option<&UsageTotals>) -> bool {
+    totals.is_some_and(|totals| totals.measured_runs > 0)
+}
+
 /// One run's compact line, e.g. `1.2k tok · $0.02 · 1m 4s`.
 pub fn run_usage_line(usage: Option<&RunUsage>) -> String {
     match usage {
@@ -527,19 +593,19 @@ mod tests {
         };
         // The profile is unknown to this fixture, so the harness's first
         // account stands in rather than hiding the summary.
-        let allowance = active.allowance(&harnesses).unwrap();
+        let allowance = active.allowance(&harnesses, 0).unwrap();
         assert_eq!(allowance.summary, "Max · 5h 42%");
         assert_eq!(allowance.tone, Tone::Green);
         assert_eq!(allowance.meters.len(), 1);
         assert_eq!(allowance.meters[0].line, "42%");
 
         let auto = ActiveHarness::default();
-        assert!(auto.allowance(&harnesses).is_none());
+        assert!(auto.allowance(&harnesses, 0).is_none());
         let missing = ActiveHarness {
             adapter: Some("grok".into()),
             ..Default::default()
         };
-        assert!(missing.allowance(&harnesses).is_none());
+        assert!(missing.allowance(&harnesses, 0).is_none());
     }
 
     #[test]
@@ -628,5 +694,43 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(run_usage_line(Some(&usage)), "15 tok · $0.25 · 1s");
+    }
+
+    #[test]
+    fn a_workstream_sums_its_runs_and_never_invents_a_zero() {
+        let report: UsageReport = serde_json::from_value(json!({
+            "totals": { "runs": 0 },
+            "runs": [
+                { "runId": "r1", "taskId": "t1", "workstreamId": "ws_1", "harness": "claude",
+                  "inputTokens": 1200, "outputTokens": 300, "costUsd": 0.02, "durationMs": 64000,
+                  "source": "harness" },
+                { "runId": "r2", "taskId": "t1", "workstreamId": "ws_1", "harness": "claude",
+                  "source": "unavailable" },
+                { "runId": "r3", "taskId": "t2", "workstreamId": "ws_2", "harness": "codex",
+                  "inputTokens": null, "outputTokens": null, "costUsd": null, "durationMs": null,
+                  "source": "unavailable" }
+            ],
+            "byTask": [], "byHarness": []
+        }))
+        .unwrap();
+        let totals = workstream_usage(&report, "ws_1").unwrap();
+        assert_eq!(totals.runs, 2);
+        assert_eq!(totals.measured_runs, 1);
+        assert_eq!(totals.unavailable_runs, 1);
+        assert_eq!(totals.input_tokens, Some(1200.0));
+        assert_eq!(totals.cost_usd, Some(0.02));
+        assert_eq!(
+            workstream_usage_line(Some(&totals)),
+            "1.5k tok · $0.02 · 1m 4s · 2 runs · 1 without usage"
+        );
+        assert!(workstream_usage_measured(Some(&totals)));
+
+        let absent = workstream_usage(&report, "ws_2").unwrap();
+        assert_eq!(workstream_usage_line(Some(&absent)), "No usage reported for 1 run.");
+        assert!(!workstream_usage_measured(Some(&absent)));
+
+        assert!(workstream_usage(&report, "ws_missing").is_none());
+        assert_eq!(workstream_usage_line(None), "No runs recorded yet.");
+        assert!(!workstream_usage_measured(None));
     }
 }

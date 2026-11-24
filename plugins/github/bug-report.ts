@@ -1,11 +1,20 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
+  BUG_REPORT_LABEL,
+  BUG_REPORT_MARKER,
+  BUG_REPORT_MAX_EARLIER,
   BUG_REPORT_MAX_SCREENSHOT_BYTES,
   bugReportRequestSchema,
+  type BugReportCallerKind,
+  type BugReportComputer,
   type BugReportContext,
+  type BugReportEarlierAttempt,
+  type BugReportFailingCall,
   type BugReportResult,
 } from "@autopilot/contracts";
+import { BUG_REPORT_EARLIER_HEADING, BUG_REPORT_SYMPTOM_PREFIX } from "@autopilot/contracts/repeat-report";
 import {
+  AUTOPILOT_REPOSITORY,
   createGithubClient,
   githubWebBase,
   isGithubAuthError,
@@ -15,10 +24,9 @@ import {
   type GithubFetchLike,
 } from "./github";
 
-export const BUG_REPORT_REPOSITORY = "kadima-tech/autopilot";
+export const BUG_REPORT_REPOSITORY = AUTOPILOT_REPOSITORY;
 export const BUG_REPORT_ASSET_BRANCH = "bug-report-assets";
-export const BUG_REPORT_LABEL = "bug";
-export const BUG_REPORT_MARKER = "<!-- autopilot:bug-report v1 -->";
+export { BUG_REPORT_LABEL, BUG_REPORT_MARKER };
 
 /** GitHub rejects issue bodies longer than 65,536 characters. */
 const MAX_BODY_CHARS = 65_000;
@@ -83,16 +91,87 @@ const SHELL_LABEL: Record<BugReportContext["app"]["shell"], string> = {
   native: "Native app (GPUI)",
 };
 
+const CALLER_LABEL: Record<BugReportCallerKind, string> = {
+  workstream: "Engineering run",
+  canvas: "Canvas turn",
+  pm: "PM turn",
+  design: "Design turn",
+};
+
+/** `/[a-z]+_[0-9a-f]{6,}/` ids, timestamps and numbers vary between two reports of one failure. */
+function normalizeError(error: string): string {
+  return error
+    .toLowerCase()
+    .replace(/\d{4}-\d{2}-\d{2}t[\d:.]+z?/g, "<time>")
+    .replace(/\b[a-z]+_[0-9a-f]{6,}\b/g, "<id>")
+    .replace(/\d+/g, "#")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 500);
+}
+
+/**
+ * The symptom a failing call is: who called, which tool, and the error with
+ * what varies between attempts taken out. Two reports of the same failure get
+ * the same key, so a follow-up finds the attempts before it.
+ */
+export function bugReportSymptom(call: BugReportFailingCall): string {
+  const hash = createHash("sha256").update([call.callerKind, call.toolId.trim(), normalizeError(call.error)].join("\n"));
+  return `${BUG_REPORT_SYMPTOM_PREFIX}${hash.digest("hex").slice(0, 12)}`;
+}
+
+function computerCell(computer: BugReportComputer | undefined): string {
+  if (!computer) return "—";
+  const parts = [cell(computer.name)];
+  if (computer.runtime) parts.push(`runtime ${code(computer.runtime.id)} · ${cell(computer.runtime.status)}`);
+  else parts.push("no runtime on this computer");
+  if (computer.machineId) parts.push(`machine ${code(computer.machineId)}`);
+  if (computer.host) parts.push(`host ${code(computer.host)}`);
+  return parts.join(" · ");
+}
+
+function failingCallSection(call: BugReportFailingCall): string {
+  const rows: Array<[string, string]> = [
+    ["Surface", `${code(call.surface)} (${code(call.surfaceId)})`],
+    ["Caller", CALLER_LABEL[call.callerKind]],
+    ["Tool", code(call.toolId)],
+    ["Symptom", code(bugReportSymptom(call))],
+  ];
+  if (call.command) rows.push(["Command", code(call.command)]);
+  return ["### Failing call", table(rows), fenced(call.error.trim() || "(no error text)", "text")].join("\n\n");
+}
+
+function link(number: number, url: string): string {
+  return url ? `[#${number}](${url})` : `#${number}`;
+}
+
+function earlierSection(earlier: BugReportEarlierAttempt[]): string {
+  const lines = earlier.map((attempt) => {
+    const head = `- ${link(attempt.number, attempt.url)}${attempt.title ? ` ${cell(attempt.title)}` : ""}${attempt.state ? ` (${cell(attempt.state)})` : ""}`;
+    const prs = attempt.pullRequests.length
+      ? attempt.pullRequests.map((pr) => `${link(pr.number, pr.url)}${pr.title ? ` ${cell(pr.title)}` : ""} (${cell(pr.state)})`).join("; ")
+      : "none linked";
+    return `${head}\n  - Pull requests: ${prs}`;
+  });
+  return [BUG_REPORT_EARLIER_HEADING, "This symptom was reported before and still fails after these attempts.", lines.join("\n")].join(
+    "\n\n",
+  );
+}
+
 export function buildBugReportBody(input: {
   description: string;
   context: BugReportContext;
   screenshotUrl?: string | null;
+  earlier?: BugReportEarlierAttempt[];
 }): string {
   const { context } = input;
   const { view, selection, app, runtime, environment, errors } = context;
   const parts: string[] = [BUG_REPORT_MARKER];
 
   parts.push("### Description", input.description.trim() || "_No description provided._");
+
+  if (context.failingCall) parts.push(failingCallSection(context.failingCall));
+  if (input.earlier?.length) parts.push(earlierSection(input.earlier));
 
   if (input.screenshotUrl) {
     parts.push("### Screenshot", `![Screenshot of the reported screen](${input.screenshotUrl})`);
@@ -107,6 +186,7 @@ export function buildBugReportBody(input: {
       ["Workstream", selection.workstream ? ref(selection.workstream.title, selection.workstream.id, selection.workstream.status) : "—"],
       ["Branch", code(selection.workstream?.branch)],
       ["Planning task", selection.projectTask ? ref(selection.projectTask.title, selection.projectTask.id, selection.projectTask.status) : "—"],
+      ["Computer", computerCell(context.computer)],
       ["Reported at", code(context.reportedAt)],
     ]),
   );
@@ -255,6 +335,73 @@ export async function uploadBugReportScreenshot(
   }
 }
 
+function pullRequestState(issue: any): string {
+  if (issue?.pull_request?.merged_at) return "merged";
+  return String(issue?.state ?? "");
+}
+
+/**
+ * The earlier reports of this symptom: the ones the user named, then the ones
+ * whose body carries the same symptom key. Each comes with the pull requests
+ * that referenced it. A lookup that fails leaves that report with its number
+ * only, and says so in `warnings`.
+ */
+export async function findEarlierAttempts(
+  client: GithubClient,
+  input: { owner: string; repo: string; named: number[]; symptom: string | null; warnings: string[] },
+): Promise<BugReportEarlierAttempt[]> {
+  const repoPath = `/repos/${input.owner}/${input.repo}`;
+  const numbers = [...input.named];
+  if (input.symptom) {
+    try {
+      const q = `repo:${input.owner}/${input.repo} is:issue "${input.symptom}"`;
+      const found = await client.request<{ items?: Array<{ number?: number; pull_request?: unknown }> }>(
+        `/search/issues?q=${encodeURIComponent(q)}&per_page=${BUG_REPORT_MAX_EARLIER}`,
+      );
+      for (const item of found.items ?? []) {
+        if (typeof item.number === "number" && !item.pull_request) numbers.push(item.number);
+      }
+    } catch (err) {
+      warnLookup(input, "Earlier reports of this symptom could not be searched", err);
+    }
+  }
+  const unique = [...new Set(numbers)].slice(0, BUG_REPORT_MAX_EARLIER);
+  const attempts: BugReportEarlierAttempt[] = [];
+  for (const number of unique) {
+    const attempt: BugReportEarlierAttempt = { number, url: "", title: "", state: "", pullRequests: [] };
+    try {
+      const issue = await client.request<any>(`${repoPath}/issues/${number}`);
+      attempt.url = String(issue?.html_url ?? "");
+      attempt.title = String(issue?.title ?? "");
+      attempt.state = String(issue?.state ?? "");
+      const timeline = await client.request<any[]>(`${repoPath}/issues/${number}/timeline?per_page=100`);
+      const seen = new Set<number>();
+      for (const event of Array.isArray(timeline) ? timeline : []) {
+        const source = event?.event === "cross-referenced" ? event?.source?.issue : null;
+        if (!source?.pull_request || typeof source.number !== "number" || seen.has(source.number)) continue;
+        seen.add(source.number);
+        attempt.pullRequests.push({
+          number: source.number,
+          url: String(source.html_url ?? ""),
+          title: String(source.title ?? ""),
+          state: pullRequestState(source),
+        });
+      }
+    } catch (err) {
+      warnLookup(input, `Issue #${number} could not be read`, err);
+    }
+    attempts.push(attempt);
+  }
+  return attempts;
+}
+
+function warnLookup(input: { warnings: string[] }, what: string, err: unknown): void {
+  const reason = isGithubAuthError(err)
+    ? "the credential cannot read issues"
+    : redactGithubSecrets(err instanceof Error ? err.message : String(err));
+  input.warnings.push(`${what}: ${reason}`);
+}
+
 /** Returns false when the label is missing and cannot be created (e.g. no write access to labels). */
 async function ensureBugLabel(client: GithubClient, owner: string, repo: string): Promise<boolean> {
   try {
@@ -289,12 +436,15 @@ export async function fileBugReport(rawInput: unknown, deps: BugReportDeps): Pro
   const warnings: string[] = [];
 
   if (deps.dryRun) {
+    // No GitHub calls: the reports the user named are linked by number alone.
+    const earlier = input.earlierIssues.map((number) => ({ number, url: "", title: "", state: "", pullRequests: [] }));
     const body = buildBugReportBody({
       description: input.description,
       context: input.context,
       screenshotUrl: input.screenshot ? "https://example.invalid/dry-run-screenshot.png" : null,
+      earlier,
     });
-    return { ok: true, dryRun: true, issue: null, screenshotUrl: null, warnings, body };
+    return { ok: true, dryRun: true, issue: null, screenshotUrl: null, warnings, earlier, body };
   }
 
   const token = await deps.resolveToken();
@@ -324,10 +474,18 @@ export async function fileBugReport(rawInput: unknown, deps: BugReportDeps): Pro
     }
   }
 
+  const earlier = await findEarlierAttempts(client, {
+    owner: config.owner,
+    repo: config.repo,
+    named: input.earlierIssues,
+    symptom: input.context.failingCall ? bugReportSymptom(input.context.failingCall) : null,
+    warnings,
+  });
+
   const labelled = await ensureBugLabel(client, config.owner, config.repo);
   if (!labelled) warnings.push(`The "${BUG_REPORT_LABEL}" label could not be applied.`);
 
-  const body = buildBugReportBody({ description: input.description, context: input.context, screenshotUrl });
+  const body = buildBugReportBody({ description: input.description, context: input.context, screenshotUrl, earlier });
   const createIssue = (labels: string[]) =>
     client.request<{ number?: number; html_url?: string }>(`/repos/${config.owner}/${config.repo}/issues`, {
       method: "POST",
@@ -350,6 +508,7 @@ export async function fileBugReport(rawInput: unknown, deps: BugReportDeps): Pro
     issue: { number: Number(created.number ?? 0), url: String(created.html_url ?? "") },
     screenshotUrl,
     warnings,
+    earlier,
     body,
   };
 }

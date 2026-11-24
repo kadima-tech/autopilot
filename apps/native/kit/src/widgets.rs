@@ -5,13 +5,16 @@ use autopilot_chat::widgets::{builtins, detail, tone_line, AttentionCard};
 use autopilot_chat::{decide_key, ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::present::Tone;
+use autopilot_ui::markdown;
 use autopilot_ui::Button;
-use gpui::{prelude::*, AnyElement, App, ClickEvent, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, ClickEvent, SharedString, Window};
 
 /// The decision a failed run's retry button sends.
 pub const RETRY: &str = "retry";
 /// The decision that gives up the commits one computer holds unpushed.
 pub const DISCARD_UNPUSHED: &str = "discard";
+/// The decision that pushes commits the forge refused once more.
+pub const PUSH_UNPUSHED: &str = "push";
 /// The engineering widget for a pinned attention item that is not an approval.
 pub const ATTENTION: &str = "attention";
 
@@ -28,7 +31,7 @@ impl ChatWidget for Change {
         "change"
     }
 
-    fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
         let data = entry.widget_data();
         let noun = if data.text("provider") == "gitlab" {
             "merge request"
@@ -36,17 +39,33 @@ impl ChatWidget for Change {
             "pull request"
         };
         let number = data.text("number");
+        let url = data.text("url");
+        let label = format!("{noun} #{number}");
+        let change_link = |label: String| -> AnyElement {
+            if url.is_empty() || !markdown::is_openable(&url) {
+                return div().child(label).into_any_element();
+            }
+            let links = ctx.links.clone();
+            let target = url.clone();
+            markdown::link(
+                SharedString::from(format!("change-{}-{label}", entry.key)),
+                label,
+                move |_, cx| links.open_url(&target, cx),
+            )
+        };
         let row = match entry.event_type.as_deref() {
             Some("change.opened") => tone_line(Tone::Accent)
-                .child(format!("Opened {noun} #{number}"))
+                .child("Opened")
+                .child(change_link(label))
                 .child(detail(format!(
                     "{} → {}",
                     data.text("head"),
                     data.text("base")
                 ))),
-            Some("change.ready") => {
-                tone_line(Tone::Accent).child(format!("Marked {noun} #{number} ready for review"))
-            }
+            Some("change.ready") => tone_line(Tone::Accent)
+                .child("Marked")
+                .child(change_link(label))
+                .child("ready for review"),
             Some("change.failed") => {
                 let lead = if data.flag("automatic") {
                     "Could not open the pull request"
@@ -96,15 +115,11 @@ impl ChatWidget for Attention {
                     .disabled(ctx.write.busy())
                     .on_click(move |_: &ClickEvent, window, cx| decide(&run, RETRY, window, cx)),
             )
+        } else if action == PUSH_UNPUSHED && ctx.is_open(&workstream) {
+            card.action(workstream_decision(ctx, &id, &workstream, PUSH_UNPUSHED, "Try the push again").primary())
+                .action(workstream_decision(ctx, &id, &workstream, DISCARD_UNPUSHED, "Discard the unpushed commits"))
         } else if action == DISCARD_UNPUSHED && ctx.is_open(&workstream) {
-            let key = decide_key(&workstream, DISCARD_UNPUSHED);
-            let decide = ctx.actions.decide.clone();
-            card.action(
-                Button::new(SharedString::from(format!("discard:{id}")), "Discard the unpushed commits")
-                    .pending(ctx.write.is_pending(&key))
-                    .disabled(ctx.write.busy())
-                    .on_click(move |_: &ClickEvent, window, cx| decide(&workstream, DISCARD_UNPUSHED, window, cx)),
-            )
+            card.action(workstream_decision(ctx, &id, &workstream, DISCARD_UNPUSHED, "Discard the unpushed commits"))
         } else if action == "answer" || kind == "clarification" {
             let answer = ctx.actions.answer.clone();
             card.action(
@@ -117,4 +132,15 @@ impl ChatWidget for Attention {
         };
         card.into_any_element()
     }
+}
+
+/// A button that sends `decision` for the workstream an attention item belongs to.
+fn workstream_decision(ctx: &WidgetCx, id: &str, workstream: &str, decision: &'static str, label: &'static str) -> Button {
+    let key = decide_key(workstream, decision);
+    let decide = ctx.actions.decide.clone();
+    let workstream = workstream.to_owned();
+    Button::new(SharedString::from(format!("{decision}:{id}")), label)
+        .pending(ctx.write.is_pending(&key))
+        .disabled(ctx.write.busy())
+        .on_click(move |_: &ClickEvent, window, cx| decide(&workstream, decision, window, cx))
 }

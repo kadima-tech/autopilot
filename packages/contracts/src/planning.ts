@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ProjectNoteStatus, ProjectNoteTicketLink } from "./index";
+import { DISCOVERY_PACKAGES_MAX, DiscoveryPackageSchema } from "./discovery";
 
 export const PlanningSettingsSchema = z.object({
   autonomy: z.enum(["review", "board", "delegate"]).default("review"),
@@ -8,6 +9,10 @@ export const PlanningSettingsSchema = z.object({
   adapter: z.string().max(80).optional(),
   model: z.string().max(160).optional(),
   instructions: z.string().max(6000).optional(),
+  /**
+   * No longer enforced: a project may use every agent slot its computers offer
+   * ("Agents at once"). Kept so saved settings still parse and round-trip.
+   */
   maxWorkers: z.number().int().min(1).max(8).default(2),
   /** Continue a run that stopped on a usage limit once the limit resets. Off: it stays paused for a manual resume. */
   autoContinue: z.boolean().default(true),
@@ -81,6 +86,12 @@ function validateDesignDecision(
 export const RepositoryVisibilitySchema = z.enum(["private", "public"]);
 export type RepositoryVisibility = z.infer<typeof RepositoryVisibilitySchema>;
 
+/**
+ * The workstream a PM workstream action names. `workstreamTitle` is filled by
+ * the control plane when the action is proposed, so the approval card names it.
+ */
+const WorkstreamTarget = { workstreamId: z.string().min(1), workstreamTitle: z.string().max(300).optional() };
+
 const PlanningActionBase = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("create_task"), title: z.string().trim().min(1).max(300), objective: z.string().max(30000).default(""), status: z.enum(["backlog", "planned"]).default("backlog"), designDecision: DesignDecisionSchema.optional(), designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional() }),
   z.object({ kind: z.literal("update_task"), taskId: z.string().min(1), title: z.string().trim().min(1).max(300).optional(), objective: z.string().max(30000).optional(), status: z.enum(["backlog", "planned", "in_progress", "in_review", "done", "cancelled"]).optional(), designDecision: DesignDecisionSchema.optional(), designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional() }),
@@ -106,6 +117,54 @@ const PlanningActionBase = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("add_repository"), forge: z.string().trim().min(1).max(80), fullName: z.string().trim().min(1).max(200), name: z.string().trim().min(1).max(200).optional(), remoteUrl: z.string().trim().min(1).max(500).optional(), defaultBranch: z.string().trim().min(1).max(200).optional(), visibility: RepositoryVisibilitySchema.optional() }),
   /** Create a new repository on the connected forge account, then link it. */
   z.object({ kind: z.literal("create_repository"), forge: z.string().trim().min(1).max(80), owner: z.string().trim().min(1).max(100).optional(), name: z.string().trim().min(1).max(100), visibility: RepositoryVisibilitySchema, description: z.string().trim().min(1).max(350).optional() }),
+  /**
+   * Archive one of the project's workstreams, as its header's Archive does.
+   * Archiving is reversible and keeps the branch. `workstreamTitle` is filled
+   * by the control plane when the action is proposed, so the card names it.
+   */
+  z.object({ kind: z.literal("archive_workstream"), ...WorkstreamTarget }),
+  /** Restore an archived workstream, as the archive list's Unarchive does. */
+  z.object({ kind: z.literal("unarchive_workstream"), ...WorkstreamTarget }),
+  /** Stop the workstream's run in progress, as its Cancel does. The branch and the work so far stay. */
+  z.object({ kind: z.literal("stop_workstream"), ...WorkstreamTarget }),
+  /** Retry or resume the workstream's failed, cancelled, stalled or paused run, as its Retry does. */
+  z.object({ kind: z.literal("retry_workstream"), ...WorkstreamTarget }),
+  /**
+   * Continue in a new workstream seeded with this one's transcript, as its
+   * "Continue in new workstream" does; the source is archived. The harness,
+   * model or account may change, often the point of starting over; omitted
+   * keeps the last run's.
+   */
+  z.object({
+    kind: z.literal("fork_workstream"),
+    ...WorkstreamTarget,
+    adapter: z.string().trim().min(1).max(80).optional(),
+    model: z.string().trim().min(1).max(160).optional(),
+    profileId: z.string().trim().min(1).max(120).optional(),
+  }),
+  /** Start a follow-up run that brings the latest base in and resolves the change request's conflicts. */
+  z.object({ kind: z.literal("fix_workstream_conflicts"), ...WorkstreamTarget }),
+  /**
+   * Reply in one of the project's workstreams: answer the worker's question or
+   * send it a follow-up. It is delivered like a message typed in that
+   * workstream (queued behind a running turn). It never resolves a tool
+   * approval; those stay with the user.
+   */
+  z.object({ kind: z.literal("message_workstream"), ...WorkstreamTarget, text: z.string().trim().min(1).max(30000) }),
+  /**
+   * Resolve an open discovery on one of the project's tickets: split it into
+   * the packages (as suggested or adjusted), or accept the risk and continue.
+   * `taskTitle` is filled by the control plane when the action is proposed, so
+   * the approval card names the ticket.
+   */
+  z.object({
+    kind: z.literal("decide_discovery"),
+    taskId: z.string().min(1),
+    decision: z.enum(["split", "accept_risk"]),
+    /** For a split: the packages to create. Empty means the suggested ones. */
+    packages: z.array(DiscoveryPackageSchema).max(DISCOVERY_PACKAGES_MAX).default([]),
+    taskTitle: z.string().max(300).optional(),
+  }),
   /**
    * One high-level ticket proposed from one rough note in a refinement session.
    *
@@ -191,7 +250,8 @@ export function refinementTicketObjective(input: {
     : objective;
 }
 /** Who originated a planning surface. MCP conversations are visible approval surfaces, not a second PM. */
-export type PlanningConversationKind = "pm" | "mcp" | "breakout";
+/** `canvas` is the design canvas's own agent: a project conversation outside the PM's threads. */
+export type PlanningConversationKind = "pm" | "mcp" | "breakout" | "canvas";
 export interface PlanningConversation { id: string; projectId: string; title: string; updatedAt: string; kind?: PlanningConversationKind }
 
 /**
@@ -199,11 +259,13 @@ export interface PlanningConversation { id: string; projectId: string; title: st
  * project. It always names the PM conversation that opened it, and it returns
  * findings through the existing note and planning-action stores.
  *
- * `open` means the focused conversation is still working. `returned` means the
- * user reviewed the compact return dialog and sent a summary back to the PM
- * thread; the breakout stays readable and findable afterwards.
+ * `open` means the focused conversation is still working. `closed` means the
+ * breakout works refinement sessions and every one is complete; replying in
+ * it reopens them, as a follow-up reopens a finished workstream. `returned`
+ * means the user reviewed the compact return dialog and sent a summary back
+ * to the PM thread; the breakout stays readable and findable afterwards.
  */
-export type PlanningBreakoutStatus = "open" | "returned";
+export type PlanningBreakoutStatus = "open" | "closed" | "returned";
 export const BreakoutOpenSchema = z.object({
   title: z.string().trim().min(1, "Give the breakout a title").max(160),
   problem: z.string().trim().min(1, "Describe the problem to focus on").max(10000),

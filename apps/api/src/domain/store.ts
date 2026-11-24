@@ -3,7 +3,7 @@ import type { ChatRef, ChatStoredEvent, EventInput, NoteCaptureView, StoredEvent
 import { capEventPayload, capStoredEvent, parseEvent } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
-import { refreshWorkstream } from "./projector";
+import { lockWorkstream, refreshWorkstream } from "./projector";
 
 /**
  * A stored row from a chat other than a workstream. It travels as its own
@@ -176,20 +176,58 @@ export class EventStore {
   }
 
   async append(workstreamId: string, inputs: EventInput[], actorId = "local-user"): Promise<StoredEvent[]> {
-    const parsed = inputs.map((input) => ({
-      event: boundedEvent(input as EventInput),
-      createdAt: input.createdAt ?? null,
-    }));
-    const stored = await insertWorkstreamEvents(this.db, workstreamId, parsed, actorId);
+    // Agent output streams many rows a second and projects nothing, so it skips the lock.
+    const lock = inputs.some((input) => affectsProjection(input));
+    return (await this.transact(workstreamId, actorId, async (_tx, append) => append(inputs), { lock })).stored;
+  }
 
-    const view = parsed.some(({ event }) => affectsProjection(event))
-      ? await refreshWorkstream(this.db, workstreamId)
-      : null;
+  /**
+   * Append only if `when` holds, read under the workstream's lock so no other
+   * append can change the projection between the check and the write. Null
+   * when it did not hold.
+   */
+  async appendIf(
+    workstreamId: string,
+    inputs: EventInput[],
+    actorId: string,
+    when: (tx: Db) => Promise<boolean>,
+  ): Promise<StoredEvent[] | null> {
+    const done = await this.transact(workstreamId, actorId, async (tx, append) => {
+      if (!(await when(tx))) return false;
+      append(inputs);
+      return true;
+    });
+    return done.result ? done.stored : null;
+  }
 
-    for (const event of stored) this.bus.emit("message", { kind: "event", seq: event.seq, event } satisfies StreamMessage);
-    if (view) this.bus.emit("message", { kind: "workstream", workstream: view } satisfies StreamMessage);
+  /**
+   * One transaction under the workstream's lock: `fn` reads what it must,
+   * writes columns the projector does not own, and queues events with
+   * `append`; the events are then stored and projected before the commit, and
+   * published after it. The projection a client receives is the log as of
+   * this transaction, never an older fold written last.
+   */
+  async transact<T>(
+    workstreamId: string,
+    actorId: string,
+    fn: (tx: Db, append: (inputs: EventInput[]) => void) => Promise<T>,
+    options: { lock?: boolean } = {},
+  ): Promise<{ result: T; stored: StoredEvent[] }> {
+    const written = await this.db.tx(async (tx) => {
+      if (options.lock !== false) await lockWorkstream(tx, workstreamId);
+      const queued: Array<{ event: EventInput; createdAt: string | null }> = [];
+      const result = await fn(tx, (inputs) => {
+        for (const input of inputs) queued.push({ event: boundedEvent(input as EventInput), createdAt: input.createdAt ?? null });
+      });
+      const stored = queued.length > 0 ? await insertWorkstreamEvents(tx, workstreamId, queued, actorId) : [];
+      const projects = queued.some(({ event }) => affectsProjection(event));
+      return { result, stored, view: projects ? await refreshWorkstream(tx, workstreamId) : null };
+    });
 
-    return stored;
+    for (const event of written.stored) this.bus.emit("message", { kind: "event", seq: event.seq, event } satisfies StreamMessage);
+    if (written.view) this.bus.emit("message", { kind: "workstream", workstream: written.view } satisfies StreamMessage);
+
+    return { result: written.result, stored: written.stored };
   }
 
   /** Append without touching the projection (used for batched internal flows). */
@@ -257,10 +295,21 @@ export class EventStore {
   /**
    * A bounded page of one chat, oldest first. `before` pages towards older
    * history (the newest page when omitted); `after` reads forward to resume.
+   *
+   * `alignActivity` keeps a page from starting inside an activity burst: when
+   * its oldest row is one of those types, the page grows back to the burst's
+   * first row. A page projected from the middle of a burst would otherwise
+   * become another collapsible group, so the same burst would appear once per
+   * page as older history is loaded.
    */
   async readChat(
     ref: ChatRef,
-    options: { before?: number | null; after?: number | null; limit?: number } = {},
+    options: {
+      before?: number | null;
+      after?: number | null;
+      limit?: number;
+      alignActivity?: ReadonlySet<string>;
+    } = {},
   ): Promise<ChatPage> {
     const limit = Math.max(1, Math.min(2000, Math.trunc(options.limit ?? 500)));
     if (options.after !== undefined && options.after !== null) {
@@ -278,8 +327,47 @@ export class EventStore {
         order by seq desc limit $4`,
       [ref.surface, ref.id, options.before ?? null, limit + 1],
     );
-    const hasMore = rows.length > limit;
-    return { events: (hasMore ? rows.slice(0, limit) : rows).reverse().map(mapChatRow), hasMore };
+    let page = (rows.length > limit ? rows.slice(0, limit) : rows).reverse();
+    let hasMore = rows.length > limit;
+    if (options.alignActivity?.size && page.length > 0 && options.alignActivity.has(String(page[0]!.type))) {
+      const aligned = await this.activityBurstStart(ref, Number(page[0]!.seq), options.alignActivity);
+      page = [...aligned.events, ...page];
+      hasMore = aligned.hasMore;
+    }
+    return { events: page.map(mapChatRow), hasMore };
+  }
+
+  /**
+   * Rows of the activity burst that ends just before `before`, oldest first.
+   * `hasMore` says whether a row older than the burst remains.
+   */
+  private async activityBurstStart(
+    ref: ChatRef,
+    before: number,
+    activity: ReadonlySet<string>,
+  ): Promise<{ events: Record<string, any>[]; hasMore: boolean }> {
+    const CHUNK = 500;
+    const events: Record<string, any>[] = [];
+    let cursor = before;
+    for (;;) {
+      const rows = await this.db.rows<Record<string, any>>(
+        `select ${CHAT_COLUMNS} from events
+          where chat_surface = $1 and chat_id = $2 and seq < $3
+          order by seq desc limit $4`,
+        [ref.surface, ref.id, cursor, CHUNK + 1],
+      );
+      let next = 0;
+      while (next < rows.length && activity.has(String(rows[next]!.type))) next += 1;
+      if (next < rows.length) {
+        // The first non-activity row is older than the burst and stays for the
+        // next page; everything after it belongs to the burst.
+        events.push(...rows.slice(0, next));
+        return { events: events.reverse(), hasMore: true };
+      }
+      events.push(...rows);
+      if (rows.length <= CHUNK) return { events: events.reverse(), hasMore: false };
+      cursor = Number(rows[rows.length - 1]!.seq);
+    }
   }
 
   /**

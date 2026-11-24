@@ -5,7 +5,7 @@ use super::AppWindow;
 use crate::control::ControlInput;
 use crate::desktop;
 use crate::shell::Connection;
-use autopilot_plugin::{HostRequest, Workspace};
+use autopilot_plugin::{intents, HostRequest, Intent, Workspace};
 use autopilot_shared::api::{ApiClient, ApiResult, Snapshot};
 use autopilot_shared::attention;
 use autopilot_shared::layout::WorkspaceConfig;
@@ -13,6 +13,7 @@ use autopilot_shared::present::{workstreams, ProjectScope};
 use autopilot_shared::stream::{self, LiveUpdate, StreamMessage};
 use autopilot_shared::surface::{Control, ViewId, ViewState};
 use autopilot_ui::harness;
+use autopilot_shared::bug_report::FailingCall;
 use gpui::{App, Context, Window};
 use std::time::Duration;
 
@@ -26,8 +27,22 @@ pub(super) enum Inbound {
     Host(HostRequest),
     /// A task reference was clicked in some chat.
     OpenTask(String),
+    /// A board reference was clicked in some chat.
+    OpenBoard,
+    /// A workstream reference was clicked in some chat.
+    OpenWorkstream(String),
+    /// A layout queued reference ids it could not name.
+    LookUpReferences,
+    /// A resolved workstream, run, action or note reference was clicked.
+    OpenReference(Box<autopilot_shared::refs::Reference>),
+    /// "Report" on a failed call in some chat.
+    ReportCall(Box<FailingCall>),
     /// The workspace configuration the control plane served.
     Config(Box<WorkspaceConfig>),
+    /// A project's workflow, read.
+    Workflow(String, Box<autopilot_shared::projects::workflow::ProjectWorkflow>),
+    /// Show where the selected tab opens (after its project tab closed).
+    ScopeStart,
 }
 
 impl AppWindow {
@@ -55,8 +70,10 @@ impl AppWindow {
         // Paint what the last run left before the network answers; the fresh
         // snapshot below replaces it in place.
         if !self.app(cx).loaded {
-            if let Some(cached) = self.client.cached_snapshot() {
+            if let Some((cached, age)) = self.client.cached_snapshot() {
                 self.apply_snapshot(cached, cx);
+                // Until the fresh snapshot lands, the bar says how old what is on screen is.
+                self.connection = Connection::Cached(autopilot_shared::present::age_in_words(age.as_secs() as i64));
             }
         }
         self.fetch(
@@ -140,7 +157,7 @@ impl AppWindow {
     }
 
     fn apply_snapshot(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
-        if matches!(self.connection, Connection::Offline(_)) {
+        if matches!(self.connection, Connection::Offline(_) | Connection::Cached(_)) {
             self.connection = Connection::Connecting;
         }
         self.cursor = self.cursor.max(snapshot.cursor);
@@ -162,8 +179,7 @@ impl AppWindow {
             app.loaded = true;
             app.runtimes = snapshot.runtimes;
             app.projects = snapshot.projects;
-            app.workstreams = snapshot.workstreams;
-            workstreams::sort_recent(&mut app.workstreams);
+            app.workstreams = workstreams::merge_snapshot(&app.workstreams, snapshot.workstreams);
             app.scope = scope;
             cx.notify();
         });
@@ -206,9 +222,11 @@ impl AppWindow {
             project_id: app.scope.project_id().map(str::to_owned),
             open_projects: self.open.ids().to_vec(),
             screen: Some(ViewId::new(&self.active)),
+            project_views: self.project_views.clone(),
             views,
             workspace: Some(app.config.clone()),
             voice: self.voice.read(cx).settings().clone(),
+            panel_sizes: autopilot_ui::resizable::sizes(cx),
         }
     }
 
@@ -247,6 +265,9 @@ impl AppWindow {
                         StreamMessage::Other(kind) if kind == "projects" => {
                             self.load_snapshot(cx);
                             self.load_tasks(cx);
+                            if let Some(project) = self.app(cx).scope.project_id().map(str::to_owned) {
+                                self.load_workflow(&project, cx);
+                            }
                         }
                         StreamMessage::Other(kind) if kind == "board" => self.load_tasks(cx),
                         StreamMessage::Other(kind) if kind == "runtime" => self.load_machines(cx),
@@ -284,7 +305,22 @@ impl AppWindow {
             }
             Inbound::Host(request) => self.on_request(request, window, cx),
             Inbound::OpenTask(id) => self.open_task(&id, None, window, cx),
+            Inbound::OpenBoard => {
+                self.dispatch(Intent::new(intents::BOARD_OPEN), window, cx);
+            }
+            Inbound::OpenWorkstream(id) => {
+                self.dispatch(
+                    Intent::new(intents::WORKSTREAM_OPEN).with("id", id),
+                    window,
+                    cx,
+                );
+            }
+            Inbound::LookUpReferences => self.look_up_references(cx),
+            Inbound::OpenReference(reference) => self.open_reference(&reference, window, cx),
+            Inbound::ReportCall(call) => self.report_bug(Some(*call), window, cx),
             Inbound::Config(config) => self.set_config(*config, window, cx),
+            Inbound::Workflow(project, workflow) => self.apply_workflow(project, *workflow, window, cx),
+            Inbound::ScopeStart => self.show_scope_start(window, cx),
         }
         cx.notify();
         true

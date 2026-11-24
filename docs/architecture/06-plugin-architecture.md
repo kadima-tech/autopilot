@@ -197,10 +197,14 @@ no dependencies outside its folder; `@autopilot/plugin-api` is types only.
 (the manifest), `server.ts` (its `setup`) and its code. Their `setup`
 receives a `TrustedHost` (`apps/api/src/plugins/trusted.ts`): the plain host
 plus the extension points and core services only trusted code is given
-(the database, the event bus, HTTP routes). The control plane's own code does
+(the database, the event bus). The control plane's own code does
 not import a plugin; it reaches what a plugin provides through a registry,
-and a built-in plugin turned off is gone from every registry. Its routes
-stay registered and answer 404 until it is turned on again.
+and a built-in plugin turned off is gone from every registry. HTTP routes
+are its separate `routes` export, not part of `setup`: Fastify cannot add a
+route once the server listens, so every built-in plugin's routes are
+registered at start, whether it is on or not, and answer 404 while it is
+off. A plugin turned on later, or one whose `setup` failed at start, still
+has its routes.
 
 | Plugin | Provides |
 |---|---|
@@ -209,6 +213,7 @@ stay registered and answer 404 until it is turned on again.
 | `plugins/gitlab` | The GitLab forge |
 | `plugins/harness-claude`, `-codex`, `-opencode`, `-antigravity`, `-grok`, `-dsh` | One harness each: its definition, the worker module that runs it, its adapter and its own helpers |
 | `plugins/harness-detect` | The coding agents that are recognised on a computer but not driven |
+| `plugins/canvas` | The design canvas (`autopilot.canvas`): one document per project in its own storage, its routes (`/api/canvas/:projectId…`), the `read` and `apply` tools the agents edit it with, and the design agent's instructions. Its client half is `apps/native/plugins/canvas`, the Canvas view, which is off the default layout and added (or swapped for Design) in Settings → Layout |
 
 **Extension points so far.**
 
@@ -399,8 +404,11 @@ share: the API client, snapshot and stream, project tabs, top and status bars,
 overlays and the state file. It looks a view up in the registry by the
 contribution the layout names, forwards every stream message to the views it
 has created, saves each view's state under its view id, and routes intents.
-The views toggle, the View menu and the view shortcuts are built from the
-layout and rebuilt when it changes.
+The View menu and the view shortcuts are built from the layout and rebuilt
+when it changes. The views toggle lists the selected tab's views: a project's
+sub-views come from its stored workflow, whose nodes name contributions, and
+All Projects offers the views the layout routes `project.close` and
+`workstream.open` to (see `03-native-surfaces.md`).
 
 The layout last served is cached in the state file, so a window opens on the
 user's setup before the control plane answers, and the built-in defaults stand

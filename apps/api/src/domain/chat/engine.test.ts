@@ -144,7 +144,8 @@ test("design: a busy review refuses a reply, stop cancels the stage without bloc
   assert.notEqual((await f.db.one(`select status from design_reviews where id = 'dr1'`))?.status, "blocked");
 
   await assert.rejects(f.engine.decide(ref, { widget: "design.gate", targetId: "nope", decision: "approved" }), /not found/);
-  await assert.rejects(f.engine.decide(ref, { widget: "approval", targetId: "x", decision: "approved" }), /no approval decisions/);
+  // A design run's tool approvals are decided here, but only this review's.
+  await assert.rejects(f.engine.decide(ref, { widget: "approval", targetId: "x", decision: "approved" }), /Approval not found in this design/);
   await assert.rejects(f.engine.send(ref, { text: "x", requestKey: "img", attachments: [{}] }), /not a supported image type/);
   const view = await f.engine.view(ref);
   assert.equal(view.turn?.status, "cancelled");
@@ -227,4 +228,73 @@ test("routes: chat.* commands, the view and the legacy aliases all reach the eng
   assert.equal(decided.statusCode, 400);
   assert.match(decided.json().error, /no design.gate decisions/);
   assert.equal((await command("chat.decide", { ref: f.pm, widget: "spreadsheet", targetId: "x", decision: "a" })).statusCode, 400);
+});
+
+test("a harness chosen for a chat is kept, shown in its view and runs every turn sent without one, never rerouted", async (t) => {
+  const f = await fixture(t);
+  const turnAdapter = async (turnId: unknown) =>
+    (await f.db.one<Row>(`select adapter from chat_turns where id = $1`, [turnId]))?.adapter;
+
+  assert.equal((await f.engine.view(f.pm)).harness, null, "no choice: the default routing");
+  await f.engine.selectHarness(f.pm, { adapter: "claude", model: null });
+  assert.ok(f.hints.some((hint) => hint.id === f.pm.id), "every client is told the chat changed");
+  assert.deepEqual((await f.engine.view(f.pm)).harness, { adapter: "claude", profileId: null, model: null });
+
+  // Turn after turn, a message that names no harness runs on the choice.
+  const first = await f.engine.send(f.pm, { text: "One", requestKey: "h1" });
+  assert.equal(await turnAdapter(first.turnId), "claude");
+  await f.engine.stop(f.pm);
+  const second = await f.engine.send(f.pm, { text: "Two", requestKey: "h2" });
+  assert.equal(await turnAdapter(second.turnId), "claude");
+  await f.engine.stop(f.pm);
+  assert.deepEqual((await f.engine.view(f.pm)).harness?.adapter, "claude", "finishing turns keeps it");
+
+  // A choice nothing can run is kept and refuses the send instead of rerouting it.
+  await f.engine.selectHarness(f.pm, { adapter: "grok" });
+  await assert.rejects(f.engine.send(f.pm, { text: "Three", requestKey: "h3" }));
+  assert.equal(await count(f.db, `select 1 from chat_turns where conversation_id = $1`, [f.conversation.id]), 2);
+  assert.equal((await f.engine.view(f.pm)).harness?.adapter, "grok");
+
+  // No adapter returns the chat to its default routing.
+  await f.engine.selectHarness(f.pm, { adapter: null });
+  assert.equal((await f.engine.view(f.pm)).harness, null);
+  const third = await f.engine.send(f.pm, { text: "Four", requestKey: "h4" });
+  assert.ok(third.turnId);
+
+  // Another chat keeps its own routing.
+  const other = await f.planning.create("p1");
+  assert.equal((await f.engine.view({ surface: "planning", id: other.id })).harness, null);
+});
+
+test("the canvas design agent runs on the harness chosen in its composer, over the project's PM harness", async (t) => {
+  const f = await fixture(t);
+  await f.db.rows(`update projects set configuration = jsonb_set(configuration, '{planning}', '{"adapter":"dsh"}'::jsonb) where id = 'p1'`);
+  const canvas = await f.planning.openCanvas("p1", "Design canvas");
+  const ref = { surface: "canvas", id: canvas.id } as ChatRef;
+  assert.equal((await f.engine.view(ref)).spec.composer.harnessPicker, true);
+  await assert.rejects(f.engine.send(ref, { text: "Map the app", requestKey: "c0" }), /dsh/, "the PM harness is offline");
+  await f.engine.selectHarness(ref, { adapter: "claude", model: null });
+  assert.deepEqual((await f.engine.view(ref)).harness, { adapter: "claude", profileId: null, model: null });
+  const sent = await f.engine.send(ref, { text: "Map the app", requestKey: "c1" });
+  assert.deepEqual(await f.db.one(`select adapter, surface from chat_turns where id = $1`, [sent.turnId]), { adapter: "claude", surface: "canvas" });
+  // The conversation it once ran in as a breakout is not this chat.
+  const breakout = await f.planning.create("p1", "Old design agent");
+  await f.db.rows(`update planning_conversations set kind = 'breakout' where id = $1`, [breakout.id]);
+  await assert.rejects(f.engine.selectHarness({ surface: "canvas", id: breakout.id }, { adapter: "claude" }), /not found/);
+});
+
+test("a chat that keeps its harness refuses a harness choice", async (t) => {
+  const f = await fixture(t);
+  await assert.rejects(f.engine.selectHarness({ surface: "workstream", id: "ws1" }, { adapter: "claude" }), ChatError);
+  assert.equal((await f.engine.view({ surface: "workstream", id: "ws1" })).harness, null);
+});
+
+test("a workstream chat says the workstream version its page holds; other chats do not", async (t) => {
+  const f = await fixture(t);
+  await f.store.append("ws1", [{ type: "workstream.created", payload: { projectId: "p1", title: "Work", goal: "", branch: "b1", baseBranch: "main", repoId: "repo_1" } }]);
+  const stored = Number((await f.db.one<Row>(`select version from workstreams where id = 'ws1'`))?.version);
+  assert.ok(stored > 0);
+  const view = await f.engine.view({ surface: "workstream", id: "ws1" });
+  assert.equal(view.version, stored);
+  assert.equal((await f.engine.view(f.pm)).version, undefined);
 });

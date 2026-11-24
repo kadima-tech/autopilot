@@ -10,14 +10,19 @@ import { openDb } from "./db";
 import { backfillAttachmentBlobs, configureAttachmentStore } from "./domain/attachments";
 import { AppUpdater } from "./domain/app-update";
 import { ChangeRequestSync } from "./domain/change-sync";
+import { CiWatch, ciObserver } from "./domain/ci-observation";
+import { RepositoryCi } from "./domain/repository-ci";
+import { MACHINE_HEADER, recordUserMachine } from "./domain/user-computer";
 import { CommandService } from "./domain/commands";
 import { syncConductorWorkspaces } from "./domain/conductor";
 import { syncAllIntegrations } from "./domain/integration-sync";
 import { migrateLegacyDesignReviews } from "./domain/design-tickets";
 import { NoteCaptureService } from "./domain/note-capture";
-import { repairPromotedNotes } from "./domain/project-notes";
+import { repairPromotedNotes, titleUntitledNotes } from "./domain/project-notes";
 import { RepoManager } from "./domain/repo-manager";
 import { rebuildAllWorkstreams } from "./domain/projector";
+import { reconcileEndedRuns } from "./domain/run-reconcile";
+import { baselineRunStatuses, baselineWorkstreamState } from "./domain/state-baseline";
 import { EventStore } from "./domain/store";
 import { TerminalManager } from "./domain/terminals";
 import { StepRunManager } from "./domain/step-runs";
@@ -109,7 +114,7 @@ async function main() {
   const planning = new PlanningService(db, store, commands, DATA_DIR, apiBaseUrl, memory);
   const pmReports = new PmReporter(db, store);
   pmReports.start();
-  const design = new DesignAgentService(db, store, DATA_DIR);
+  const design = new DesignAgentService(db, store, DATA_DIR, apiBaseUrl);
   commands.attachDesignExecution(design.execution);
   const supervisor = new SupervisorService(db, store, planning, () => chat, DATA_DIR,
     (turnId,runtimeId) => hub.cancelPlanningRun(turnId,runtimeId));
@@ -132,6 +137,11 @@ async function main() {
   await ensureSeed(db, repos, DATA_DIR);
   // Repository preparation runs in memory; restart what the previous process left unfinished.
   await commands.preparePending();
+  // Checkouts of merged or archived workstreams that were never removed.
+  void commands
+    .releaseFinishedCheckouts()
+    .then((released) => released && console.log(`[api] removed the checkouts of ${released} finished workstream(s)`))
+    .catch((err) => console.warn(`[api] could not remove finished checkouts: ${err instanceof Error ? err.message : String(err)}`));
   // A chat message sent during a turn waits as pending. Deliver what a restart
   // left behind a completed turn; one behind a failed turn stays held.
   const resumedPending = await chat.resumePending();
@@ -148,6 +158,10 @@ async function main() {
   if (repairedNotes > 0) {
     console.log(`[api] returned ${repairedNotes} promoted note(s) without a ticket to shaping`);
   }
+  // Notes written before titles were generated get theirs, and so do the
+  // refinement breakouts named after them.
+  const titledNotes = await titleUntitledNotes(db);
+  if (titledNotes > 0) console.log(`[api] titled ${titledNotes} untitled note(s)`);
   // v1 project-level design reviews are migrated into feature-scoped design
   // tickets so old records stay readable instead of being stranded off-board.
   const migratedDesigns = await migrateLegacyDesignReviews(db);
@@ -155,6 +169,12 @@ async function main() {
     console.log(`[api] migrated ${migratedDesigns} project-level design review(s) into design tickets`);
   }
   stage("rebuild workstream projections");
+  const ended = await reconcileEndedRuns(db, store);
+  if (ended > 0) console.log(`[api] recorded the end of ${ended} run(s) whose final event was missing`);
+  const baselined = await baselineWorkstreamState(db, store);
+  if (baselined > 0) console.log(`[api] recorded the stored state of ${baselined} workstream(s) as their baseline event`);
+  const runsBaselined = await baselineRunStatuses(db, store);
+  if (runsBaselined > 0) console.log(`[api] recorded the stored status of ${runsBaselined} run(s) their events did not reproduce`);
   const rebuilt = await rebuildAllWorkstreams(db);
   stage("start services");
   if (rebuilt > 0) console.log(`[api] reconciled ${rebuilt} workstream projection(s) from the event log`);
@@ -192,11 +212,18 @@ async function main() {
   // A client always holds an /api/stream connection open; without forcing
   // it closed, close() never resolves and the database is killed mid-write.
   const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024, forceCloseConnections: true });
+  // The user's own actions say which computer they are on; agents and workers never do.
+  app.addHook("onRequest", async (req) => {
+    if (req.method !== "POST" || !req.url.startsWith("/api/") || /^\/api\/(agent|worker|git)\//.test(req.url)) return;
+    await recordUserMachine(db, req.headers[MACHINE_HEADER]).catch(() => undefined);
+  });
   // With auth on, every legitimate browser client is same-origin; reflecting any origin would only widen exposure.
   await app.register(cors, { origin: auth.apiToken ? false : true, exposedHeaders: ["x-idempotency-key"] });
   registerAuth(app, auth);
-  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub, environments });
-  registerVerifyRoutes(app, { db, repos, stepRuns });
+  const repositoryCi = new RepositoryCi(db, undefined, ciObserver(db, store));
+  const ciWatch = new CiWatch(db, repositoryCi);
+  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub, environments, repositoryCi });
+  registerVerifyRoutes(app, { db, repos, stepRuns, verifyActivity: commands.verifyActivity });
   registerMemoryRoutes(app, memory);
   registerPlanningRoutes(app, planning, chat);
   registerSupervisorRoutes(app, supervisor, chat);
@@ -205,9 +232,9 @@ async function main() {
   if (gitBackend) registerGitRoutes(app, gitBackend);
   // External agents authenticate with a per-client token and act only through
   // the same project/ticket, note and delegation paths exposed to the PM.
-  registerMcpRoutes(app, db, new McpService(db, store, planning));
+  registerMcpRoutes(app, db, new McpService(db, store, planning, commands));
   registerToolRoutes(app, db);
-  const plugins = new PluginRuntime(db, { dataDir: DATA_DIR, store, app, onReload: () => hub.pushWorkerPlugins() });
+  const plugins = new PluginRuntime(db, { dataDir: DATA_DIR, store, runtimes: hub, app, onReload: () => hub.pushWorkerPlugins() });
   hub.setWorkerPlugins(() => plugins.workerPackages());
   commands.attachPlugins(plugins);
   registerPluginRoutes(app, { db, runtime: plugins, commands, planning });
@@ -229,6 +256,7 @@ async function main() {
   // Mergeability is forge state. Poll it after listening so startup is never
   // blocked on a slow provider, and let the broadcast refresh every client.
   changes.start();
+  ciWatch.start();
 
   // Tracker sync is per-project configuration, so it is polled centrally and
   // each enabled connection (Linear or GitHub Issues) is synced independently.
@@ -267,6 +295,7 @@ async function main() {
     if (stopping) return;
     stopping = true;
     changes.stop();
+    ciWatch.stop();
     if (trackerSyncTimer) clearInterval(trackerSyncTimer);
     terminals.closeAll();
     stepRuns.closeAll();

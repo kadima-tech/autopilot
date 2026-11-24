@@ -56,7 +56,13 @@ pub fn prose(ctx: &WidgetCx, text: &str, id: &str) -> Div {
         .gap(px(8.))
         .line_height(px(19.))
         .text_size(text::body())
-        .children(markdown::render(text, id, ctx.links))
+        .children(markdown::render_message(
+            text,
+            id,
+            id,
+            ctx.links,
+            ctx.selection,
+        ))
 }
 
 /// A button that decides `target` with `decision`; pending while that write

@@ -15,7 +15,7 @@ import { z } from "zod";
  */
 
 /** Agent surfaces a tool can be granted to. */
-export const TOOL_ROLES = ["pm", "breakout", "engineering", "design", "integration"] as const;
+export const TOOL_ROLES = ["pm", "breakout", "engineering", "design", "integration", "canvas"] as const;
 export const ToolRole = z.enum(TOOL_ROLES);
 export type ToolRole = z.infer<typeof ToolRole>;
 
@@ -25,6 +25,7 @@ export const TOOL_ROLE_LABELS: Record<ToolRole, string> = {
   engineering: "Engineering worker",
   design: "Design agent",
   integration: "Integration",
+  canvas: "Canvas agent",
 };
 
 /**
@@ -42,9 +43,13 @@ export const CORE_TOOL_HANDLERS = [
   "planning.refine",
   "planning.note",
   "planning.config",
+  "planning.memory",
   "memory.propose",
   "discovery.record",
   "playbook.record",
+  "repo.switch",
+  "investigate",
+  "workstream.status",
 ] as const;
 
 /** Environment variables a tool definition may reference as `env:NAME`. */

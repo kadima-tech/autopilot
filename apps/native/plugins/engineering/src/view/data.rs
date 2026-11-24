@@ -57,14 +57,9 @@ impl EngineeringScreen {
 
     /// A fresh list from a snapshot. The selection survives it; with none,
     /// the saved or first workstream is selected.
-    fn set_workstreams(&mut self, mut list: Vec<Workstream>, cx: &mut Context<Self>) {
-        workstreams::sort_recent(&mut list);
+    fn set_workstreams(&mut self, list: Vec<Workstream>, cx: &mut Context<Self>) {
         let before = self.selected_status();
-        let unread = list.iter().any(|ws| !self.ci_summaries.contains_key(&ws.id));
-        self.workstreams = list;
-        if unread {
-            self.load_ci_summaries(cx);
-        }
+        self.workstreams = workstreams::merge_snapshot(&self.workstreams, list);
         if let Some(ws) = self.selected_workstream().cloned() {
             self.forward_workstream(ws);
         }
@@ -166,6 +161,8 @@ impl EngineeringScreen {
         let source = cx.new(|cx| ApiChatSource::new(client, backend.clone(), cx));
         let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
         self.detail = Some(Detail::new(id.clone(), chat, backend));
+        self.load_usage(cx);
+        self.load_watches(cx);
         match self.current_tab() {
             Tab::Changes => self.load_diff(cx),
             Tab::Memory => self.load_memory_context(cx),
@@ -200,6 +197,13 @@ impl EngineeringScreen {
             if tab == Tab::Changes {
                 self.load_diff(cx);
             }
+        }
+        if event.kind.starts_with("run.") {
+            self.load_usage(cx);
+        }
+        // A watch starts or stops, or the run behind it ends.
+        if autopilot_shared::investigate::touches_watches(&event.kind) || matches!(event.kind.as_str(), "run.completed" | "run.failed" | "run.cancelled") {
+            self.load_watches(cx);
         }
     }
 }

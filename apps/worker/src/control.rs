@@ -89,7 +89,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
         token: config.token.clone(),
         name: shared.name.clone(),
         host: host_name(),
-        os: node_platform().into(),
+        os: autopilot_contracts::computers::process_platform(std::env::consts::OS),
         arch: node_arch().into(),
         machine_id: shared.machine_id.clone(),
         public_key: Some(shared.identity.public_key.clone()),
@@ -113,6 +113,11 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
             voice_chat: Some(true),
             workspaces: Some(vec![WorkspaceTransport::Shared, WorkspaceTransport::Git]),
             forge_workspace: Some(true),
+            checkout_on_demand: Some(true),
+            investigate: Some(true),
+            investigate_live: Some(true),
+            commit: autopilot_worker_kit::env::raw_var(crate::self_update::COMMIT_ENV).filter(|commit| !commit.trim().is_empty()),
+            update_note: autopilot_worker_kit::env::raw_var(crate::self_update::NOTE_ENV).filter(|note| !note.trim().is_empty()),
         },
     }))
 }
@@ -120,15 +125,6 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
 /// The host name as the OS reports it.
 pub fn host_name() -> String {
     autopilot_platform::machine::host_name().unwrap_or_else(|| "localhost".into())
-}
-
-/// `process.platform`, which the control plane already understands.
-fn node_platform() -> &'static str {
-    match std::env::consts::OS {
-        "macos" => "darwin",
-        "windows" => "win32",
-        other => other,
-    }
 }
 
 /// `process.arch`.
@@ -233,7 +229,7 @@ async fn handle_workspaces_release(shared: Arc<Shared>, ids: Vec<String>) {
     let busy: HashSet<String> = shared.active.lock().unwrap_or_else(|p| p.into_inner()).values().map(|run| run.workstream_id.clone()).collect();
     let released = release_git_worktrees(&shared.git, &ids, &busy).await;
     if !released.is_empty() {
-        shared.log(&format!("removed the worktrees of {} archived workstream(s)", released.len()));
+        shared.log(&format!("removed the worktrees of {} finished workstream(s)", released.len()));
     }
 }
 
@@ -351,9 +347,47 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
             if let Some(request) = parse::<autopilot_contracts::worker::WorkspaceExec>(shared, &kind, message) {
                 let shared = shared.clone();
                 tokio::spawn(async move {
-                    let result = crate::workspace_exec::handle(&request, &shared.git).await;
+                    let busy = shared.active.lock().unwrap_or_else(|p| p.into_inner()).values().any(|run| run.workstream_id == request.workstream_id);
+                    let request_id = request.request_id.clone();
+                    let progress = |detail: &str| {
+                        send(
+                            &shared,
+                            WorkerToControl::WorkspaceExecProgress(autopilot_contracts::worker::WorkspaceExecProgress {
+                                request_id: request_id.clone(),
+                                detail: detail.to_owned(),
+                            }),
+                        )
+                    };
+                    let ctx = crate::workspace_exec::ExecContext { transport: &shared.git, secret_key: &shared.identity.secret_key, busy, on_progress: &progress };
+                    let result = crate::workspace_exec::handle(&request, &ctx).await;
                     send(&shared, WorkerToControl::WorkspaceExecResult(result));
                 });
+            }
+        }
+        "investigate.exec" => {
+            if let Some(request) = parse::<autopilot_contracts::worker::InvestigateExec>(shared, &kind, message) {
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    let request_id = request.request_id.clone();
+                    let outbox = shared.clone();
+                    let progress: crate::investigate::OnLine = std::sync::Arc::new(move |line: &str| {
+                        send(
+                            &outbox,
+                            WorkerToControl::WorkspaceExecProgress(autopilot_contracts::worker::WorkspaceExecProgress {
+                                request_id: request_id.clone(),
+                                detail: line.to_owned(),
+                            }),
+                        )
+                    });
+                    let vault_key = shared.vault.lock().unwrap_or_else(|p| p.into_inner()).key.clone();
+                    let result = crate::investigate::handle(&request, vault_key.as_deref(), progress).await;
+                    send(&shared, WorkerToControl::WorkspaceExecResult(result));
+                });
+            }
+        }
+        "investigate.stop" => {
+            if let Some(request) = parse::<autopilot_contracts::worker::InvestigateStop>(shared, &kind, message) {
+                crate::investigate::stop(&request.request_id);
             }
         }
         "vault.update" => {

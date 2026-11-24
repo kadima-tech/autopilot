@@ -1,0 +1,19 @@
+[package]
+name = "autopilot-plugin-canvas"
+version = "0.1.0"
+description = "The Canvas view: the design canvas the user and the design agent edit together"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+autopilot-chat = { path = "../../chat" }
+autopilot-kit = { path = "../../kit" }
+autopilot-plugin = { path = "../../plugin" }
+autopilot-shared = { path = "../../shared" }
+autopilot-ui = { path = "../../ui" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# runtime_shaders compiles the Metal shaders at launch, so a build does not
+# need Xcode's separately-downloaded Metal toolchain.
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }

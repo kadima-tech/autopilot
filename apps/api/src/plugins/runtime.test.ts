@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import Fastify from "fastify";
 import { HARNESS_DEFINITIONS, PluginManifest, setHarnessDefinitions } from "@autopilot/contracts";
 import type { AppUpdater } from "../domain/app-update";
 import { CommandService } from "../domain/commands";
@@ -102,7 +103,11 @@ test("turning a plugin off withdraws its tools; uninstalling it removes its data
   assert.deepEqual(runtime.serverStatus("test.probe"), { state: "off" });
   await assert.rejects(runtime.callTool("test.probe.count", {}, caller), /not running/);
   const resolved = await resolveLeaseToolGrants(db, { projectId: "proj_1", role: "engineering", endpoints: {}, apiBaseUrl: "http://control.test" });
-  assert.equal(resolved.grants.length, 0, "a granted tool whose plugin is off is not advertised");
+  assert.deepEqual(
+    resolved.grants.filter((grant) => grant.id.startsWith("test.probe.")),
+    [],
+    "a granted tool whose plugin is off is not advertised",
+  );
 
   await setPluginEnabled(db, "test.probe", true);
   await runtime.reload();
@@ -133,6 +138,27 @@ test("a plugin that cannot start is reported as failed and does not stop the oth
   assert.equal(status?.state, "failed");
   assert.ok(status?.error);
   runtime.stop();
+  await db.close();
+});
+
+test("a built-in plugin turned on after the server started answers on its routes", async () => {
+  const db = await openMemoryDb();
+  const app = Fastify();
+  const runtime = new PluginRuntime(db, { dataDir: "/nonexistent", log: () => {}, store: new EventStore(db), app });
+  assert.ok((await setPluginEnabled(db, "autopilot.canvas", false)).ok);
+  await runtime.reload();
+  await app.ready();
+  const read = () => app.inject({ method: "GET", url: "/api/canvas/proj_missing" });
+  const off = await read();
+  assert.equal(off.statusCode, 404);
+  assert.equal(off.json().error, "The plugin that serves this is turned off.");
+
+  assert.ok((await setPluginEnabled(db, "autopilot.canvas", true)).ok);
+  await runtime.reload();
+  const on = await read();
+  assert.equal(on.json().error, "Project not found", "the canvas's own route answers, not the server's bare Not Found");
+  runtime.stop();
+  await app.close();
   await db.close();
 });
 
@@ -187,6 +213,16 @@ test("an installed plugin's tracker imports and refreshes cards; the plugin only
   const after = await cards();
   assert.deepEqual(after[0], { title: "Fix checkout totals", status: "in_progress", external_id: "T-1", external_url: null });
   assert.equal(after.length, 2, "a ticket the tracker stopped listing keeps its card");
+
+  // A card the user moves on the board stays put while the tracker still
+  // reports the old status, and follows the tracker once it moves there.
+  await db.rows(`update project_tasks set status = 'in_review' where external_id = 'T-1'`);
+  await syncProjectIntegrations(db, "proj_1");
+  await syncProjectIntegrations(db, "proj_1");
+  assert.equal((await cards())[0]?.status, "in_review", "a sync does not snap a moved card back");
+  await connect({ tickets: [{ id: "T-1", title: "Fix checkout totals", status: "done" }] });
+  await syncProjectIntegrations(db, "proj_1");
+  assert.equal((await cards())[0]?.status, "done");
 
   await connect({ fail: true });
   const failed = await syncProjectIntegrations(db, "proj_1");

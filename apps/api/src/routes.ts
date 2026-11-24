@@ -1,9 +1,10 @@
 import { existsSync } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { MAX_AGENTS_PER_COMPUTER, PROJECT_NOTE_STATUSES, changeRequestNumber, parseCommand } from "@autopilot/contracts";
+import { REPRODUCTION_HOWS } from "@autopilot/contracts/discovery";
 import type { Db } from "./db";
 import { toIso } from "./db";
-import type { AppUpdater } from "./domain/app-update";
+import { countActiveRuns, type AppUpdater } from "./domain/app-update";
 import { appSettingsView, loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
 import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
@@ -16,6 +17,7 @@ import {
   loadDesignReviewView,
 } from "./domain/design-review";
 import { listProjectNoteViews } from "./domain/project-notes";
+import { MAX_REFERENCE_IDS, parseReferenceIds, resolveReferences } from "./domain/references";
 import { loadUsageReport } from "./domain/usage";
 import { getProjectNoteViewWithTransfers } from "./domain/note-transfer";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
@@ -77,6 +79,8 @@ interface Deps {
   noteCaptures: NoteCaptureService;
   hub: WorkerHub;
   environments?: EnvironmentService;
+  /** Live CI; the server builds it with the observer that records each reading. */
+  repositoryCi?: RepositoryCi;
 }
 
 function sseWrite(reply: FastifyReply, payload: string) {
@@ -85,18 +89,12 @@ function sseWrite(reply: FastifyReply, payload: string) {
 
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
   const { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub, environments } = deps;
+  const repositoryCi = deps.repositoryCi ?? new RepositoryCi(db);
   registerRoutingRoutes(app, db);
 
   app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));
 
   app.get("/api/version", async () => updates.snapshot());
-
-  const countActiveRuns = async () => {
-    const row = await db.one<Row>(
-      `select count(*)::int as n from chat_turns_all where status in ('queued','leased','running','recovering')`,
-    );
-    return Number(row?.n ?? 0);
-  };
 
   // Served by the Rust server (apps/server/src/routes/settings.rs); kept as the
   // reference tests/parity.rs holds it to. Saving settings is still served here.
@@ -128,7 +126,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
    */
   app.get("/api/updates", async () => {
     const settings = await loadAppSettings(db);
-    let activeRuns = await countActiveRuns();
+    let activeRuns = await countActiveRuns(db);
     const status = await updates.check();
     const decision = resolveUpdateAction({
       autoUpdate: settings.autoUpdate,
@@ -145,7 +143,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       if (!result.ok) {
         autoUpdateError = result.error;
         // A run can be queued between the count and the command's own guard.
-        activeRuns = await countActiveRuns();
+        activeRuns = await countActiveRuns(db);
       }
     }
 
@@ -398,6 +396,21 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/import/conductor", async () => loadConductorImportStatus(db));
 
   app.get("/api/runtimes", async () => ({ runtimes: await listRuntimeViews(db) }));
+
+  // The names behind reference ids in chat text. The Rust server serves this;
+  // see domain/references.ts.
+  app.get(
+    "/api/references",
+    async (req: FastifyRequest<{ Querystring: { ids?: string } }>, reply) => {
+      const ids = parseReferenceIds(req.query.ids ?? "");
+      if (ids.length > MAX_REFERENCE_IDS) {
+        return reply
+          .code(400)
+          .send({ ok: false, error: `Ask for at most ${MAX_REFERENCE_IDS} references at once.` });
+      }
+      return { references: await resolveReferences(db, ids) };
+    },
+  );
 
   /**
    * The install's credential vault as ciphertext plus recipient metadata.
@@ -923,7 +936,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
    * provider the repository's CI is assigned to. Read-only: nothing here
    * re-runs, cancels or merges.
    */
-  const repositoryCi = new RepositoryCi(db);
   const ciError = (err: unknown, reply: FastifyReply) => {
     const message = err instanceof Error ? err.message : String(err);
     const failure = (err as { failure?: string }).failure;
@@ -950,10 +962,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     async (req: FastifyRequest<{ Params: { id: string; runId: string } }>, reply) =>
       repositoryCi.run(req.params.id, req.params.runId).catch((err) => ciError(err, reply)),
   );
-  /** Each listed workstream's branch CI in one word, for the selector. */
-  app.get("/api/ci/summary", async (req: FastifyRequest<{ Querystring: { workstreams?: string } }>) => ({
-    items: await repositoryCi.summaries(String(req.query.workstreams ?? "").split(",")),
-  }));
   /** The default branch's CI of each repository a project owns. */
   app.get("/api/projects/:id/ci", async (req: FastifyRequest<{ Params: { id: string } }>, reply) =>
     repositoryCi
@@ -1393,6 +1401,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       body: typeof body.body === "string" ? body.body : undefined,
       description: typeof body.description === "string" ? body.description : undefined,
       draft: body.draft === true,
+      reproduced: typeof body.reproduced === "string" ? body.reproduced : undefined,
     });
     return { status: toolResultStatus(result), payload: result };
   };
@@ -1456,6 +1465,23 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(toolResultStatus(result)).send(result);
   });
 
+  /** `autopilot status`: an engineering run reads its own workstream's recorded state. */
+  app.post("/api/agent/tools/status", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.workstreamStatusTool({ token: runToken(req.headers as Record<string, unknown>, body) });
+    return reply.code(toolResultStatus(result)).send(result);
+  });
+
+  /** `autopilot repo switch`: an engineering run moves its ticket to another repository of the project. */
+  app.post("/api/agent/tools/repo-switch", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.switchRepoTool({
+      token: runToken(req.headers as Record<string, unknown>, body),
+      input: body,
+    });
+    return reply.code(toolResultStatus(result)).send(result);
+  });
+
   /** `autopilot playbook set`: an engineering run records how to run, test or screenshot its project. */
   app.post("/api/agent/tools/playbook", async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -1480,6 +1506,11 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
             title: { type: "string", description: "Concise pull request title." },
             body: { type: "string", description: "What changed and why." },
             draft: { type: "boolean", description: "Open as a draft PR." },
+            reproduced: {
+              type: "string",
+              description:
+                "When discovery recorded a reproduction: the same reproduction's output after the change. Required then; the description gains its before and after.",
+            },
           },
         },
       },
@@ -1595,6 +1626,18 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
               description: "For split: at least two work packages and the risk each removes.",
               items: { type: "object", properties: { title: { type: "string" }, risk: { type: "string" } } },
             },
+            reproduction: {
+              type: "object",
+              description:
+                "For a bug: how the failure was observed before the change. Required on a bug ticket unless the record is blocked on the access needed to reproduce it.",
+              required: ["how", "command", "observed"],
+              properties: {
+                how: { type: "string", enum: [...REPRODUCTION_HOWS] },
+                target: { type: "string", description: "The investigation target or computer it ran on." },
+                command: { type: "string", description: "What was run." },
+                observed: { type: "string", description: "The output that shows the failure." },
+              },
+            },
           },
         },
       },
@@ -1625,6 +1668,46 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     const result = await commands.accessTool({ token: runToken(req.headers as Record<string, unknown>, body), op, body });
     return reply.code(toolResultStatus(result)).send(result);
   };
+  // `autopilot investigate <op>`: targets, requests, reads, commands and watches.
+  app.post("/api/agent/tools/investigate/:op", async (req: FastifyRequest<{ Params: { op: string } }>, reply: FastifyReply) => {
+    const body = { ...((req.body ?? {}) as Record<string, unknown>) };
+    const result = await commands.investigateTool({ token: runToken(req.headers as Record<string, unknown>, body), op: req.params.op, body });
+    return reply.code(toolResultStatus(result)).send(result);
+  });
+
+  // Settings › Access: investigation targets and rules, and the run's watching bar.
+  const investigations = commands.investigations;
+  const answer = (reply: FastifyReply, result: { ok: boolean; error?: string } & Record<string, unknown>) =>
+    result.ok ? reply.send(result) : reply.code(400).send({ error: result.error });
+  // Like every other settings route: the operator of this install.
+  const actor = (_req: FastifyRequest) => "local-user";
+  app.get("/api/investigations", async () => investigations.overview());
+  app.post("/api/investigations/targets/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) =>
+    answer(reply, await investigations.setTargetReach(req.params.id, (req.body as Record<string, unknown> | undefined)?.reach, actor(req))),
+  );
+  app.post("/api/investigations/targets/:id/revoke", async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) =>
+    answer(reply, await investigations.revokeTarget(req.params.id, actor(req))),
+  );
+  app.post("/api/investigations/rules", async (req: FastifyRequest, reply: FastifyReply) =>
+    answer(reply, await investigations.addRule((req.body ?? {}) as Record<string, unknown>, actor(req))),
+  );
+  app.post("/api/investigations/rules/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) =>
+    answer(reply, await investigations.setRuleReach(req.params.id, (req.body as Record<string, unknown> | undefined)?.reach, actor(req))),
+  );
+  app.post("/api/investigations/rules/:id/revoke", async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) =>
+    answer(reply, await investigations.revokeRule(req.params.id, actor(req))),
+  );
+  app.post("/api/investigations/mode", async (req: FastifyRequest, reply: FastifyReply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    return answer(reply, await investigations.setMode(String(body.projectId ?? ""), body.mode, actor(req)));
+  });
+  app.get("/api/workstreams/:id/investigations/watches", async (req: FastifyRequest<{ Params: { id: string } }>) => ({
+    watches: await investigations.activeWatches(req.params.id),
+  }));
+  app.post("/api/investigations/watches/:id/stop", async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) =>
+    answer(reply, await investigations.stopWatch(req.params.id, "user")),
+  );
+
   app.post("/api/agent/tools/access/propose", accessTool("propose"));
   app.post("/api/agent/tools/access/read", accessTool("read"));
   app.post("/api/agent/tools/access/write", accessTool("write"));

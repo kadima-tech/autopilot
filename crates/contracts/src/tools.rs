@@ -15,6 +15,7 @@ pub enum ToolRole {
     Engineering,
     Design,
     Integration,
+    Canvas,
 }
 
 pub const TOOL_ROLES: &[&str] = ToolRole::WIRE;
@@ -27,6 +28,7 @@ impl ToolRole {
             ToolRole::Engineering => "Engineering worker",
             ToolRole::Design => "Design agent",
             ToolRole::Integration => "Integration",
+            ToolRole::Canvas => "Canvas agent",
         }
     }
 }
@@ -44,9 +46,13 @@ pub const CORE_TOOL_HANDLERS: &[&str] = &[
     "planning.refine",
     "planning.note",
     "planning.config",
+    "planning.memory",
     "memory.propose",
     "discovery.record",
     "playbook.record",
+    "repo.switch",
+    "investigate",
+    "workstream.status",
 ];
 
 /// Environment variables a tool definition may reference as `env:NAME`.

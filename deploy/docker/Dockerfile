@@ -13,21 +13,19 @@ ENV PNPM_HOME=/pnpm \
 RUN corepack enable
 WORKDIR /app
 
+# Every package and plugin manifest, gathered rather than listed, so a new
+# plugin cannot ship without its dependencies.
+FROM base AS manifests
+COPY packages packages
+COPY plugins plugins
+RUN for f in packages/*/package.json plugins/*/package.json; do \
+      mkdir -p "/manifests/$(dirname "$f")" && cp "$f" "/manifests/$f"; \
+    done
+
 FROM base AS deps
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json apps/api/
-COPY packages/contracts/package.json packages/contracts/
-COPY packages/plugin-api/package.json packages/plugin-api/
-COPY plugins/linear/package.json plugins/linear/
-COPY plugins/github/package.json plugins/github/
-COPY plugins/gitlab/package.json plugins/gitlab/
-COPY plugins/harness-antigravity/package.json plugins/harness-antigravity/
-COPY plugins/harness-claude/package.json plugins/harness-claude/
-COPY plugins/harness-codex/package.json plugins/harness-codex/
-COPY plugins/harness-detect/package.json plugins/harness-detect/
-COPY plugins/harness-dsh/package.json plugins/harness-dsh/
-COPY plugins/harness-grok/package.json plugins/harness-grok/
-COPY plugins/harness-opencode/package.json plugins/harness-opencode/
+COPY --from=manifests /manifests ./
 RUN --mount=type=cache,id=autopilot-pnpm,target=/pnpm/store \
     pnpm config set store-dir /pnpm/store && pnpm install --frozen-lockfile
 COPY tsconfig.base.json ./

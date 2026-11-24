@@ -163,8 +163,11 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     pause(250).await;
     progress("Committing")?;
     let message = if failed { format!("WIP: {title}") } else { title.clone() };
-    // Attachments live under `.autopilot/` and are input, not agent work.
-    git(worktree, &["add", "-A", "--", ".", ":(exclude).autopilot"]).await?;
+    // Attachments and the pinned design live under `.autopilot/` and are
+    // input, not agent work. Naming it in an `add` pathspec fails once the
+    // design handoff has ignored it, so stage everything and unstage it.
+    git(worktree, &["add", "-A"]).await?;
+    git(worktree, &["reset", "-q", "--", ".autopilot"]).await?;
     if git(worktree, &["status", "--porcelain", "--", ".", ":(exclude).autopilot"]).await?.is_empty() {
         bail!("agent produced no changes");
     }

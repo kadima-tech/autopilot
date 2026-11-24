@@ -1,9 +1,10 @@
-//! "Report bug" in the status bar (`BugReportButton.tsx`): the window is
-//! captured before the dialog opens, so the screenshot shows the screen being
-//! reported; the dialog takes a title and description, shows the screenshot
-//! and the context that will be attached, and files a GitHub issue through
-//! `POST /api/bug-reports`. Wording, context and the request are
-//! `autopilot_shared::bug_report`.
+//! "Report bug" in the status bar (`BugReportButton.tsx`), or "Report" on a
+//! failed call in a chat: the window is captured before the dialog opens, so
+//! the screenshot shows the screen being reported; the dialog takes a title,
+//! a description and the earlier issues the problem still fails after, shows
+//! the failing call, the screenshot and the context that will be attached,
+//! and files a GitHub issue through `POST /api/bug-reports`. Wording, context
+//! and the request are `autopilot_shared::bug_report`.
 
 use autopilot_kit::screen;
 use autopilot_shared::api::ApiClient;
@@ -77,6 +78,7 @@ pub struct BugReporter {
     phase: Phase,
     title: Entity<TextInput>,
     description: Entity<TextInput>,
+    earlier: Entity<TextInput>,
     report: Option<Report>,
     shot: Option<Shot>,
     include: bool,
@@ -103,8 +105,14 @@ impl BugReporter {
                 .min_rows(5)
                 .max_len(rules::MAX_DESCRIPTION)
         });
+        let earlier = cx.new(|cx| TextInput::new(rules::EARLIER_PLACEHOLDER, cx).max_len(200));
         let inputs = vec![
             cx.observe(&title, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&earlier, window, |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::Submit { now: true } = event {
+                    this.submit(window, cx);
+                }
+            }),
             cx.subscribe_in(&title, window, |this, _, event: &InputEvent, window, cx| {
                 if let InputEvent::Submit { now: true } = event {
                     this.submit(window, cx);
@@ -129,6 +137,7 @@ impl BugReporter {
             phase: Phase::Closed,
             title,
             description,
+            earlier,
             report: None,
             shot: None,
             include: true,
@@ -169,6 +178,12 @@ impl BugReporter {
                         report.app.commit = version.sha.chars().take(64).collect();
                         report.app.branch = version.branch.chars().take(300).collect();
                         report.app.started_at = version.started_at.chars().take(40).collect();
+                    }
+                    if let Some(call) = &report.failing_call {
+                        if this.title.read(cx).text().trim().is_empty() {
+                            let title = rules::failing_call_title(call);
+                            this.title.update(cx, |input, cx| input.set_text(title, cx));
+                        }
                     }
                     this.report = Some(report);
                     this.phase = Phase::Open;
@@ -223,6 +238,7 @@ impl BugReporter {
         if self.filed.take().is_some() {
             self.title.update(cx, |input, cx| input.clear(cx));
             self.description.update(cx, |input, cx| input.clear(cx));
+            self.earlier.update(cx, |input, cx| input.clear(cx));
             self.shot = None;
         }
         window.focus(&self.host_focus);
@@ -242,7 +258,14 @@ impl BugReporter {
             .as_ref()
             .filter(|_| self.include)
             .map(|shot| shot.png.as_slice());
-        let body = rules::request_body(&title, self.description.read(cx).text(), report, png);
+        let earlier = rules::issue_numbers(self.earlier.read(cx).text());
+        let body = rules::request_body(
+            &title,
+            self.description.read(cx).text(),
+            report,
+            png,
+            &earlier,
+        );
         self.busy = true;
         self.error = None;
         cx.notify();
@@ -350,13 +373,35 @@ impl BugReporter {
                     .unwrap_or_default();
                 el.child(code_block("bug-report-context", json))
             });
+        let failing = self
+            .report
+            .as_ref()
+            .and_then(|report| report.failing_call.as_ref())
+            .map(|call| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.dim))
+                            .child(rules::failing_call_line(call)),
+                    )
+                    .child(code_block("bug-report-failing-call", call.error.clone()))
+                    .into_any_element()
+            });
         let mut body = vec![
             Field::new("Title", self.title.clone()).into_any_element(),
             Field::new("Description", self.description.clone()).into_any_element(),
+            Field::new(rules::EARLIER_LABEL, self.earlier.clone()).into_any_element(),
+        ];
+        body.extend(failing);
+        body.extend([
             shot_row.into_any_element(),
             preview,
             details.into_any_element(),
-        ];
+        ]);
         if let Some(error) = &self.error {
             body.push(Banner::error(error.clone()).into_any_element());
         }
@@ -393,6 +438,9 @@ impl BugReporter {
                 );
             }
             None => body.push(Banner::neutral(rules::DRY_RUN).into_any_element()),
+        }
+        if let Some(line) = rules::earlier_line(&filed.earlier) {
+            body.push(hint_text(line).into_any_element());
         }
         for warning in &filed.warnings {
             body.push(hint_text(warning.clone()).into_any_element());

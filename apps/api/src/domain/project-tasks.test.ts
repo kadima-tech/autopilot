@@ -6,6 +6,7 @@ import {
 } from "@autopilot/contracts";
 import { openMemoryDb } from "../db/testing";
 import { CommandService } from "./commands";
+import { mergeColumnOrder } from "./project-tasks";
 import { EventStore } from "./store";
 
 test("a dragged card can be placed before, after or at the end of a column", () => {
@@ -222,28 +223,90 @@ test("a cross-column drag persists the complete destination column", async (t) =
   assert.equal(rows.find((row) => row.id === "b")?.status, "planned");
 });
 
-test("a stale drag is rejected and leaves both columns unchanged", async (t) => {
+test("a drag marks only the moved card as touched, not its new neighbours", async (t) => {
   const fixture = await boardFixture();
   t.after(fixture.close);
+  const old = "2026-01-01T00:00:00.000Z";
+  await fixture.db.rows(`update project_tasks set updated_at = $1`, [old]);
 
-  // Another window added d to the destination column; this drag never saw it.
   const result = await fixture.commands.execute(
     parseCommand({
       type: "projectTask.reorder",
-      payload: { taskId: "a", status: "in_review", taskIds: ["c", "a"] },
+      payload: { taskId: "a", status: "in_review", taskIds: ["a", "c", "d"] },
     }),
   );
 
-  assert.equal(result.ok, false);
-  assert.match(result.error ?? "", /board changed/i);
-  const rows = await fixture.db.rows<{ id: string; status: string }>(
-    `select id, status from project_tasks where project_id = 'p1' order by id`,
+  assert.equal(result.ok, true);
+  const rows = await fixture.db.rows<{ id: string; updated_at: string | Date }>(
+    `select id, updated_at from project_tasks where project_id = 'p1'`,
   );
-  assert.equal(rows.find((row) => row.id === "a")?.status, "planned");
-  assert.deepEqual(
-    rows.filter((row) => row.status === "in_review").map((row) => row.id),
-    ["c", "d"],
+  const touched = (id: string) =>
+    new Date(rows.find((row) => row.id === id)!.updated_at).toISOString() !== old;
+  assert.equal(touched("a"), true);
+  assert.equal(touched("c"), false);
+  assert.equal(touched("d"), false);
+  assert.equal(touched("b"), false);
+});
+
+test("a column order merges the cards the client did not know about", () => {
+  // d entered the column after the client read it: it keeps its place after c.
+  assert.deepEqual(mergeColumnOrder(["c", "d"], ["c", "a"], "a"), ["c", "d", "a"]);
+  assert.deepEqual(mergeColumnOrder(["c", "d"], ["a", "c"], "a"), ["a", "c", "d"]);
+  // A new first card stays first.
+  assert.deepEqual(mergeColumnOrder(["n", "c"], ["c", "a"], "a"), ["n", "c", "a"]);
+  // A card that left the column is dropped rather than dragged back.
+  assert.deepEqual(mergeColumnOrder(["c"], ["c", "gone", "a"], "a"), ["c", "a"]);
+  // The client's own reordering of known cards wins.
+  assert.deepEqual(mergeColumnOrder(["c", "d", "a"], ["d", "a", "c"], "a"), ["d", "a", "c"]);
+});
+
+test("a drag from a stale board still lands, and keeps every card in its column", async (t) => {
+  const fixture = await boardFixture();
+  t.after(fixture.close);
+
+  // Another window added d to the destination column and moved b away; this
+  // drag never saw either change.
+  await fixture.db.rows(`update project_tasks set status = 'done' where id = 'b'`);
+  const result = await fixture.commands.execute(
+    parseCommand({
+      type: "projectTask.reorder",
+      payload: { taskId: "a", status: "in_review", taskIds: ["c", "b", "a"] },
+    }),
   );
+
+  assert.equal(result.ok, true, result.error);
+  assert.deepEqual(result.result?.taskIds, ["c", "d", "a"]);
+  const rows = await fixture.db.rows<{ id: string; status: string; sort_order: number }>(
+    `select id, status, sort_order from project_tasks where project_id = 'p1' order by status, sort_order`,
+  );
+  const inReview = rows.filter((row) => row.status === "in_review");
+  assert.deepEqual(inReview.map((row) => row.id), ["c", "d", "a"]);
+  assert.deepEqual(inReview.map((row) => row.sort_order), [0, 1, 2]);
+  assert.equal(rows.find((row) => row.id === "b")?.status, "done", "a stale order never moves another card");
+});
+
+test("repeated drags and re-reads settle on the last move", async (t) => {
+  const fixture = await boardFixture();
+  t.after(fixture.close);
+  const move = (taskId: string, status: string, taskIds: string[]) =>
+    fixture.commands.execute(parseCommand({ type: "projectTask.reorder", payload: { taskId, status, taskIds } }));
+  const column = async (status: string) =>
+    (
+      await fixture.db.rows<{ id: string }>(
+        `select id from project_tasks where status = $1 order by sort_order, created_at`,
+        [status],
+      )
+    ).map((row) => row.id);
+
+  // The same stale snapshot of the board drives every drag, as a client
+  // whose reads lag behind its own writes would.
+  assert.equal((await move("a", "in_review", ["c", "d", "a"])).ok, true);
+  assert.equal((await move("b", "in_review", ["c", "d", "b"])).ok, true);
+  assert.equal((await move("a", "planned", ["a"])).ok, true);
+  assert.equal((await move("a", "in_review", ["a", "c", "d"])).ok, true);
+  assert.deepEqual(await column("in_review"), ["a", "c", "d", "b"]);
+  assert.deepEqual(await column("planned"), []);
+  assert.deepEqual(await column("in_review"), ["a", "c", "d", "b"], "a re-read returns the settled board");
 });
 
 test("ignoring changes only display state and leaves the external ticket intact", async (t) => {

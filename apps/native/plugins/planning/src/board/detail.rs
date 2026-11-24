@@ -7,7 +7,7 @@ use super::{field, read, set_text};
 use crate::PlanningScreen;
 use autopilot_kit::screen;
 use autopilot_shared::design::ProjectTask;
-use autopilot_shared::harness::{HarnessPolicy, PickerContext, PickerSpec};
+use autopilot_shared::harness::{PickerContext, PickerSpec};
 use autopilot_shared::planning::task_worker;
 use autopilot_shared::planning::board::{
     can_skip_design, design_skipped_label, reenable_design_payload, skip_design_payload,
@@ -208,7 +208,7 @@ impl PlanningScreen {
         let policy = self
             .project_record
             .as_ref()
-            .map(|project| HarnessPolicy::read(&project.configuration))
+            .map(|project| project.harness_policy())
             .unwrap_or_default();
         let spec = PickerSpec::task_choice();
         let ctx = PickerContext {
@@ -575,6 +575,7 @@ impl PlanningScreen {
             .child(
                 section("Now")
                     .child(div().text_color(color(base.text)).child(detail.now.clone()))
+                    .children(super::investigation::render_investigation(task))
                     .children(self.render_discovery(task, cx)),
             )
             .child(evidence)

@@ -27,7 +27,7 @@ pub use open_projects::{close_guard, tab_layout, CloseGuard, OpenProjects, Switc
 pub use projects::{filter_projects, organizations, project_filter, ProjectFilters, ProjectScope};
 pub use settings::{
     audit_action_label, audit_actor, audit_subject, computer_detail, computer_roles_label,
-    computer_state_label, computer_work_line, credential_created_line, credential_profiles_line,
+    computer_state_label, computer_unavailable_heading, computer_work_line, worker_version_line, credential_created_line, credential_profiles_line,
     credential_used_line, device_approval_label, device_approval_line, device_detail,
     device_fingerprint, device_kind_label, device_vault_label, profiles_label,
     replace_credential_hint, revoke_warning, rotate_vault_offer, WRITE_ONLY_HINT,
@@ -53,6 +53,17 @@ pub fn status_label(status: &str) -> &str {
 /// Review & Merge group, and when the verification panel opens by itself.
 pub fn awaiting_review(status: &str) -> bool {
     matches!(status, "ready_for_review" | "ready_to_merge")
+}
+
+/// A search box's query as [`contains_needle`] compares it: trimmed, lower case.
+pub fn search_needle(query: &str) -> String {
+    query.trim().to_lowercase()
+}
+
+/// Whether any of `fields` contains `needle`, ignoring case. An empty
+/// needle matches everything; the caller passes it trimmed and lowercased.
+pub fn contains_needle(fields: &[&str], needle: &str) -> bool {
+    needle.is_empty() || fields.iter().any(|field| field.to_lowercase().contains(needle))
 }
 
 /// The English plural suffix for `count`: `""` for one, `"s"` otherwise.
@@ -234,7 +245,12 @@ pub fn age_words(iso: &str, now: i64) -> String {
     let Some(then) = parse_iso_seconds(iso) else {
         return String::new();
     };
-    let minutes = ((now - then).max(0) as f64 / 60.0).round() as i64;
+    age_in_words(now - then)
+}
+
+/// An age of `seconds` in words: "1 minute", "43 minutes", "2 hours", "3 days".
+pub fn age_in_words(seconds: i64) -> String {
+    let minutes = (seconds.max(0) as f64 / 60.0).round() as i64;
     match minutes {
         0..=1 => "1 minute".to_owned(),
         2..=59 => format!("{minutes} minutes"),
@@ -337,6 +353,20 @@ pub fn local_offset_seconds(utc_seconds: i64) -> i64 {
 #[cfg(not(unix))]
 pub fn local_offset_seconds(_utc_seconds: i64) -> i64 {
     0
+}
+
+/// A status word and its reason on one line: `Resumed · from the last
+/// checkpoint`. A reason that already opens with the word (`Paused on the
+/// 5-hour limit…`) is the whole line, so the word is never said twice.
+pub fn lead_with_reason(lead: &str, reason: &str) -> String {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        lead.to_owned()
+    } else if reason.split_whitespace().next() == Some(lead) {
+        reason.to_owned()
+    } else {
+        format!("{lead} · {reason}")
+    }
 }
 
 /// Markdown as one line of plain prose for a header: code blocks and rules
@@ -656,6 +686,15 @@ pub fn keep_diff_file(current: Option<&str>, files: &[DiffFileEntry]) -> Option<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_reason_that_opens_with_its_status_word_is_not_prefixed_again() {
+        use super::lead_with_reason;
+        assert_eq!(lead_with_reason("Paused", ""), "Paused");
+        assert_eq!(lead_with_reason("Paused", "Paused on the 5-hour limit."), "Paused on the 5-hour limit.");
+        assert_eq!(lead_with_reason("Resumed", "from the last checkpoint"), "Resumed · from the last checkpoint");
+        assert_eq!(lead_with_reason("Paused", "Pausedness"), "Paused · Pausedness");
+    }
+
 
     #[test]
     fn one_paragraph_joins_lines_and_collapses_whitespace() {

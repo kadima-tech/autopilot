@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { ChatRef, ChatTurnState } from "@autopilot/contracts";
 import type { Db } from "../../../db";
 import { planningChatRef, type PlanningService } from "../../planning";
+import type { CommandService } from "../../commands";
 import { ChatError, type ChatDecideInput, type ChatHandler, type ChatResult, type ChatSendInput } from "../engine";
+import { decideApproval } from "./approval";
 
 type Row = Record<string, any>;
 
@@ -10,14 +12,14 @@ export interface PlanningStopSink {
   cancelPlanningRun(runId: string, runtimeId: string | null): void;
 }
 
-/** PM and breakout chats, through PlanningService. */
+/** PM, breakout and canvas agent chats, through PlanningService. */
 export class PlanningChatHandler implements ChatHandler {
-  readonly surfaces = ["planning", "breakout"] as const;
+  readonly surfaces = ["planning", "breakout", "canvas"] as const;
   readonly busyMessage = "The PM is still responding. Wait or stop this turn before sending another message.";
   /** Messages sent during a PM turn queue or steer through the engine. */
   readonly pendingMessages = true;
 
-  constructor(private db: Db, private planning: PlanningService, private runtime: () => PlanningStopSink | null) {}
+  constructor(private db: Db, private planning: PlanningService, private runtime: () => PlanningStopSink | null, private commands?: CommandService) {}
 
   async assertExists(ref: ChatRef) {
     const c = await this.db.one<Row>(`select kind from planning_conversations where id = $1`, [ref.id]);
@@ -46,6 +48,8 @@ export class PlanningChatHandler implements ChatHandler {
   }
 
   async decide(ref: ChatRef, input: ChatDecideInput): Promise<ChatResult> {
+    // A canvas agent's command waits on the same approval card as an engineering run's.
+    if (input.widget === "approval" && ref.surface === "canvas" && this.commands) return decideApproval(this.db, this.commands, ref, input, "canvas");
     const apply = input.decision === "apply" || input.decision === "approve";
     if (!apply && input.decision !== "dismiss" && input.decision !== "reject") throw new ChatError("A PM decision is apply or dismiss.");
     if (input.widget === "planning.action") {

@@ -10,6 +10,7 @@ mod capture;
 mod chrome;
 mod data;
 mod missing;
+mod navigation;
 mod overlays;
 mod report;
 pub mod switcher;
@@ -24,26 +25,30 @@ use crate::bug_report::BugReporter;
 use crate::capture::CaptureCenter;
 use crate::control;
 use crate::shell::Connection;
+use crate::updates::Updater;
 use crate::usage::UsagePanel;
 use crate::voice::VoiceService;
 use autopilot_plugin::{intents, Intent, Registry, View, Workspace};
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::attention;
+use autopilot_shared::navigation::{ProjectWorkflows, RememberedViews};
 use autopilot_shared::present::{CloseGuard, OpenProjects, ProjectScope};
 use autopilot_shared::stream::LiveStream;
 use autopilot_shared::surface::{Route, ViewId, ViewState, TEST_INPUT_ENV};
-use autopilot_shared::task_refs::TaskDirectory;
+use autopilot_shared::refs::RefDirectory;
 use autopilot_shared::view_state::EngineeringState;
 use autopilot_shared::window_capture::CaptureFlags;
 use autopilot_ui::harness;
 use autopilot_ui::list::{SelectNext, SelectPrevious};
+use autopilot_ui::resizable;
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::theme::{color, theme, UI_FONT};
 use data::Inbound;
 use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::StreamExt;
 use gpui::{
-    actions, div, prelude::*, px, Context, Entity, FocusHandle, KeyBinding, Subscription, Window,
+    actions, div, prelude::*, px, Context, Entity, FocusHandle, KeyBinding, Subscription, Task,
+    Window,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -51,6 +56,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use switcher::{ProjectSwitcher, SwitcherEvent};
+
+/// How long a resized panel waits before the state file is written, so a
+/// drag writes once rather than on every move.
+const PANEL_SAVE_DELAY: Duration = Duration::from_millis(400);
 
 /// The key context of the whole window.
 pub const KEY_CONTEXT: &str = "Engineering";
@@ -78,9 +87,17 @@ pub struct Options {
     pub open_usage: bool,
     /// Development harness: start with the voice popover open.
     pub open_voice: bool,
+    /// Development harness: open the New task dialog once the projects loaded.
+    pub open_new_task: bool,
     /// Development harness: start with Settings open on this section;
     /// `--capture` captures that window.
     pub open_settings: Option<String>,
+    /// Development harness: start with the update dialog open, checking
+    /// (`check`) or on a fixed state.
+    pub open_updates: Option<String>,
+    /// Development harness: open the bug reporter, from a failed call when
+    /// one is given.
+    pub open_bug_report: Option<Option<autopilot_shared::bug_report::FailingCall>>,
     pub show_changes: Option<bool>,
     pub state: Option<PathBuf>,
     pub screen: Option<ViewId>,
@@ -106,7 +123,7 @@ pub struct AppWindow {
     client: ApiClient,
     links: LinkHandler,
     /// What task references in every chat resolve against.
-    tasks: Rc<RefCell<TaskDirectory>>,
+    tasks: Rc<RefCell<RefDirectory>>,
     task_read: autopilot_kit::screen::Coalesced,
     test_input: bool,
     state_path: Option<PathBuf>,
@@ -126,6 +143,10 @@ pub struct AppWindow {
     pending_start: Option<Option<String>>,
     /// The projects whose tabs are open, in the user's explicit order.
     open: OpenProjects,
+    /// Each project's workflow as last read: its tab's sub-views.
+    workflows: ProjectWorkflows,
+    /// The sub-view each project tab showed last.
+    project_views: RememberedViews,
     /// A tab close waiting on the running-work guard.
     pending_close: Option<PendingClose>,
     catalog: Entity<autopilot_ui::HarnessCatalog>,
@@ -139,8 +160,9 @@ pub struct AppWindow {
     stream: Option<LiveStream>,
     /// The Preferences window, while it is open.
     preferences: Option<gpui::WindowHandle<crate::preferences::PreferencesWindow>>,
-    /// Development harness: a screenshot to take of the Preferences window.
-    preferences_capture: Option<CaptureFlags>,
+    /// Development harness: a screenshot to take of the Preferences window,
+    /// at `--window-size` when one is given.
+    preferences_capture: Option<(CaptureFlags, Option<(f32, f32)>)>,
     /// What the state file said, for views not opened yet.
     saved: ViewState,
     attention: attention::Tracker,
@@ -148,10 +170,14 @@ pub struct AppWindow {
     switcher: Entity<ProjectSwitcher>,
     capture: Entity<CaptureCenter>,
     bug_report: Entity<BugReporter>,
+    /// The app's own updates: the hourly check and the dialog.
+    updates: Entity<Updater>,
     /// Harness health and recorded usage; also renders the shared inspector.
     usage: Entity<UsagePanel>,
     /// Voice mode: the microphone, the wake phrase and the voice agent.
     voice: Entity<VoiceService>,
+    /// The state file write after a panel was resized, once the drag settles.
+    panel_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -202,7 +228,7 @@ impl AppWindow {
         let mut preferences_capture = None;
         match options.capture.request() {
             Some(_) if options.open_settings.is_some() => {
-                preferences_capture = Some(options.capture.clone())
+                preferences_capture = Some((options.capture.clone(), options.window_size))
             }
             Some(request) => harness::capture_after(request, window, cx),
             None => {}
@@ -231,6 +257,7 @@ impl AppWindow {
         if let Some(dir) = autopilot_shared::local_plugins::support_dir() {
             autopilot_shared::read_cache::set_dir(dir);
         }
+        let token = options.token.clone();
         let client = ApiClient::new(options.api).with_token(options.token);
         autopilot_ui::images::init(client.clone(), cx);
         let catalog = autopilot_ui::harness_picker::init(client.clone(), cx);
@@ -256,6 +283,13 @@ impl AppWindow {
             let (client, focus) = (client.clone(), focus.clone());
             cx.new(|cx| BugReporter::new(client, focus, window, cx))
         };
+        let updates = {
+            let (client, focus) = (client.clone(), focus.clone());
+            // A capture run never stops to offer an update.
+            let automatic = options.capture.request().is_none();
+            cx.new(|cx| Updater::new(client, token, focus, automatic, cx))
+        };
+        let updates_redraw = cx.observe(&updates, |_, _, cx| cx.notify());
         // The open set is new state, so a state file from before it has none.
         // The selected project was a visible tab then, so keep it open rather
         // than dropping the user's current context on upgrade.
@@ -273,17 +307,14 @@ impl AppWindow {
             window,
             |this, _, event: &SwitcherEvent, window, cx| {
                 let SwitcherEvent::Open(id) = event;
-                this.set_scope(ProjectScope::Project(id.clone()), cx);
+                this.select_scope(ProjectScope::Project(id.clone()), window, cx);
                 window.focus(&this.focus);
             },
         );
-        let usage = {
-            let client = client.clone();
-            cx.new(|cx| UsagePanel::new(client, cx))
-        };
+        let usage = cx.new(|_| UsagePanel::new());
         let usage_events = cx.subscribe(&usage, Self::on_usage_event);
         // The popover is rendered inside the status bar, so the window has to
-        // repaint when the panel's own state changes (open, fetch, close).
+        // repaint when the panel's own state changes (open, refresh, close).
         let usage_redraw = cx.observe(&usage, |_, _, cx| cx.notify());
         let voice = {
             let (client, settings) = (client.clone(), saved.voice.clone());
@@ -291,7 +322,7 @@ impl AppWindow {
         };
         let voice_events = cx.subscribe_in(&voice, window, Self::on_voice_event);
         let voice_redraw = cx.observe(&voice, |_, _, cx| cx.notify());
-        let tasks = Rc::new(RefCell::new(TaskDirectory::default()));
+        let tasks = Rc::new(RefCell::new(RefDirectory::default()));
 
         // The layout last served stands in until the control plane answers,
         // so the window opens on the user's own setup.
@@ -302,6 +333,18 @@ impl AppWindow {
             .map(ProjectScope::Project)
             .unwrap_or_default();
         let workspace = cx.new(|_| Workspace::new(scope, config));
+        // Panel widths are kept per project: they follow the project tab.
+        resizable::init(saved.panel_sizes.clone(), saved.project_id.clone(), cx);
+        let panel_scope = cx.observe(&workspace, |_, workspace, cx| {
+            let project = workspace.read(cx).scope.project_id().map(str::to_owned);
+            resizable::set_project(project.as_deref(), cx);
+        });
+        let panel_saves = cx.observe_global::<resizable::PanelLayout>(|this: &mut Self, cx| {
+            this.panel_save = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PANEL_SAVE_DELAY).await;
+                let _ = this.update(cx, |this, cx| this.save_state(cx));
+            }));
+        });
         let wanted = options.screen.clone().or(saved.screen.clone());
         let mut view = Self {
             links: task_links::link_handler(tasks.clone(), inbound.clone()),
@@ -316,7 +359,9 @@ impl AppWindow {
             views: HashMap::new(),
             active: String::new(),
             pending_start: None,
+            project_views: saved.project_views.clone(),
             open,
+            workflows: ProjectWorkflows::default(),
             pending_close: None,
             catalog,
             cursor: 0,
@@ -333,9 +378,14 @@ impl AppWindow {
             switcher,
             capture,
             bug_report,
+            updates,
             usage,
             voice,
+            panel_save: None,
             _subscriptions: vec![
+                panel_scope,
+                panel_saves,
+                updates_redraw,
                 voice_events,
                 voice_redraw,
                 capture_events,
@@ -351,6 +401,9 @@ impl AppWindow {
         view.show_start_view(wanted.as_deref(), window, cx);
         view.pending_start = Some(wanted);
         view.load_snapshot(cx);
+        for project in view.open.ids().to_vec() {
+            view.load_workflow(&project, cx);
+        }
         view.load_workspace(cx);
         view.load_tasks(cx);
         view.load_providers(cx);
@@ -403,6 +456,17 @@ impl AppWindow {
         self.show_view(&action.view, window, cx);
     }
 
+    /// "Check for Updates…" from the Autopilot menu.
+    pub fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.activate_window();
+        self.updates.update(cx, |updates, cx| updates.check_now(window, cx));
+    }
+
+    /// Development harness: `--open-updates STATE`.
+    pub fn preview_updates(&mut self, state: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.updates.update(cx, |updates, cx| updates.open_preview(state, window, cx));
+    }
+
     /// The Projects view's "Import from Conductor" dialog, from any view.
     fn import_projects(&mut self, _: &ImportProjects, window: &mut Window, cx: &mut Context<Self>) {
         self.dispatch(Intent::new(intents::PROJECT_IMPORT), window, cx);
@@ -437,6 +501,7 @@ impl Render for AppWindow {
             .children(self.render_overlays())
             .child(self.capture.clone())
             .child(self.bug_report.clone())
+            .child(self.updates.clone())
             .children(self.render_close_guard(cx))
     }
 }

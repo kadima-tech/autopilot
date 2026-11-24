@@ -1,14 +1,15 @@
 //! The Planning screen's tabs besides the conversation (History,
-//! Breakouts, Notes, Board, Plan) and the active-work panel. Each reads the
+//! Breakouts, Board, Plan; Notes is `note.rs`) and the active-work panel. Each reads the
 //! same endpoint as its web counterpart.
 
-use super::{Busy, PlanningScreen};
-use autopilot_kit::cards::{self, card, hint, row, title};
+use super::PlanningScreen;
+use autopilot_kit::cards::{self, card, hint, title};
 use autopilot_kit::screen::{section_head, tab_body, ScreenEvent};
 use autopilot_shared::planning::{active_work, history_entry, PlanningTab};
-use autopilot_shared::present::{now_seconds, plural, relative_time, status_label};
+use autopilot_shared::present::{now_seconds, relative_time, status_label};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{markdown, Button, Count, EmptyNote, Panel, Pill, Tag};
+use autopilot_shared::panel_sizes::{panels, Edge};
+use autopilot_ui::{markdown, Button, Count, EmptyNote, Panel, Pill, Resizable};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
 
 pub(super) fn note(text_: impl Into<SharedString>) -> AnyElement {
@@ -108,258 +109,6 @@ impl PlanningScreen {
             .into_any_element()
     }
 
-    pub(super) fn render_breakouts(&self, cx: &mut Context<Self>) -> AnyElement {
-        let base = theme().base;
-        let open = self.chat.as_ref().map(|(c, _)| c.clone());
-        let in_breakout = open.as_ref().is_some_and(|c| c.is_breakout());
-        let breakouts = self
-            .overview
-            .as_ref()
-            .map(|o| o.breakouts.clone())
-            .unwrap_or_default();
-        let mut body = tab_body("planning-breakouts").child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(section_head("Breakouts", None))
-                .child(hint(
-                    "Focused conversations in this project. Each breakout links back to the PM thread that opened it.",
-                )),
-        );
-
-        let parent = in_breakout
-            .then(|| {
-                breakouts
-                    .iter()
-                    .find(|b| Some(&b.conversation_id) == open.as_ref().map(|c| &c.id))
-                    .map(|b| b.parent_conversation_id.clone())
-            })
-            .flatten();
-        if let Some(parent) = parent {
-            body = body.child(div().flex().child(
-                Button::new("breakouts-back", "Back to PM thread").on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| this.open_conversation(parent.clone(), cx),
-                )),
-            ));
-        } else if open
-            .as_ref()
-            .is_some_and(|c| !c.is_breakout() && !c.is_external())
-        {
-            let pending = self.busy == Some(Busy::Breakout);
-            body = body.child(
-                card().flex_none()
-                    .child(title("New breakout"))
-                    .child(hint(
-                        "A breakout is a second conversation inside this project. It has its own agent with narrower tools, and it links back to this PM thread.",
-                    ))
-                    .child(div().text_color(color(base.dim)).child("Title"))
-                    .child(self.breakout_title.clone())
-                    .child(div().text_color(color(base.dim)).child("Problem to focus on"))
-                    .child(self.breakout_problem.clone())
-                    .child(hint(
-                        "One breakout per problem. Findings return as notes, a summary or pending ticket proposals; nothing is created or started automatically.",
-                    ))
-                    .child(
-                        div().flex().child(
-                            Button::new("breakout-open", "Open breakout")
-                                .primary()
-                                .pending(pending)
-                                .pending_label("Opening…")
-                                .disabled(self.busy.is_some() && !pending)
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.open_breakout(cx)
-                                })),
-                        ),
-                    ),
-            );
-        }
-
-        let threads: Vec<_> = self
-            .conversations()
-            .iter()
-            .filter(|c| !c.is_breakout())
-            .cloned()
-            .collect();
-        let now = now_seconds();
-        body = body
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .pt(px(6.))
-                    .child(section_head("Conversations", None))
-                    .child(Count::new(threads.len()))
-                    .child(div().flex_1())
-                    .child(
-                        Button::new("planning-new-thread", "+ New conversation")
-                            .pending(self.creating)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.create(cx))),
-                    ),
-            )
-            .children(threads.into_iter().map(|thread| {
-                let selected = open.as_ref().is_some_and(|c| c.id == thread.id);
-                let id = thread.id.clone();
-                row()
-                    .py(px(4.))
-                    .child(Tag::new(if thread.is_external() {
-                        "External agents"
-                    } else {
-                        "Project manager"
-                    }))
-                    .child(title(thread.title.clone()))
-                    .child(hint(relative_time(&thread.updated_at, now)))
-                    .child(div().flex_1())
-                    .child(if selected {
-                        Pill::new("running", "Open").into_any_element()
-                    } else {
-                        Button::new(SharedString::from(format!("thread-{id}")), "Open")
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.open_conversation(id.clone(), cx)
-                            }))
-                            .into_any_element()
-                    })
-            }));
-
-        if breakouts.is_empty() {
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .pt(px(6.))
-                    .child(cards::dim("No breakouts yet."))
-                    .child(hint(
-                        "Open one from a PM conversation when a problem needs focused work without derailing the overview.",
-                    )),
-            );
-        } else {
-            body = body.children(breakouts.into_iter().map(|b| {
-                let id = b.conversation_id.clone();
-                let current = open.as_ref().is_some_and(|c| c.id == id);
-                let button = Button::new(
-                    SharedString::from(format!("breakout-{id}")),
-                    if current { "Showing" } else { "Open breakout" },
-                )
-                .disabled(current)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.open_conversation(id.clone(), cx)
-                }));
-                div().flex().child(super::breakout_card(
-                    &b.title,
-                    &b.problem,
-                    b.status == "returned",
-                    b.summary.as_deref().unwrap_or(""),
-                    &b.parent_conversation_title,
-                    Some(button.into_any_element()),
-                ))
-            }));
-        }
-        body.into_any_element()
-    }
-
-    pub(super) fn render_notes(&self, cx: &mut Context<Self>) -> AnyElement {
-        if !self.note_open.key.is_empty() {
-            return self.render_note_editor(cx);
-        }
-        let refining = self.busy == Some(Busy::Refinement);
-        let refinable: Vec<String> = self
-            .notes
-            .value
-            .iter()
-            .flatten()
-            .filter(|n| matches!(n.status.as_str(), "raw" | "shaping"))
-            .map(|n| n.id.clone())
-            .collect();
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(section_head("Notes", None))
-            .child(Tag::new("Rough notes"))
-            .when_some(self.notes.value.as_ref(), |el, notes| {
-                el.child(Count::new(notes.iter().filter(|n| n.is_open()).count()))
-            })
-            .child(hint("Capture an idea before it becomes a ticket."))
-            .child(div().flex_1())
-            .when(refinable.len() > 1, |el| {
-                let ids = refinable.clone();
-                el.child(
-                    Button::new("notes-refine-all", format!("Refine all {}", ids.len()))
-                        .pending(refining)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.start_refinement(ids.clone(), cx)
-                        })),
-                )
-            });
-        let body = tab_body("planning-notes").child(head);
-        let Some(notes) = &self.notes.value else {
-            return body
-                .child(note(match &self.notes.error {
-                    Some(error) => format!("Could not load notes: {error}"),
-                    None => "Loading notes…".to_owned(),
-                }))
-                .into_any_element();
-        };
-        let open: Vec<_> = notes.iter().filter(|n| n.is_open()).collect();
-        let closed = notes.len() - open.len();
-        let now = now_seconds();
-        body.when(open.is_empty(), |el| {
-            el.child(note(
-                "No notes yet. Capture rough ideas here before they become tickets.",
-            ))
-        })
-        .children(open.into_iter().map(|n| {
-            let id = n.id.clone();
-            let open_id = n.id.clone();
-            card()
-                .flex_none()
-                .child(
-                    row()
-                        .child(title(n.heading()))
-                        .child(Tag::new(match n.status.as_str() {
-                            "raw" => "Raw".to_owned(),
-                            "shaping" => "Shaping".to_owned(),
-                            "promoted" => "Ticketed".to_owned(),
-                            other => other.to_owned(),
-                        }))
-                        .child(div().flex_1())
-                        .child(hint(relative_time(&n.updated_at, now)))
-                        .child(
-                            Button::new(SharedString::from(format!("open-{open_id}")), "Open")
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.open_note(open_id.clone(), cx)
-                                })),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!("refine-{id}")), "Refine")
-                                .pending(refining)
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.start_refinement(vec![id.clone()], cx)
-                                })),
-                        ),
-                )
-                .when(!n.excerpt.trim().is_empty(), |el| {
-                    el.child(cards::dim(n.excerpt.trim().to_owned()))
-                })
-                .children(n.produced_tickets.iter().map(|ticket| {
-                    hint(format!(
-                        "→ {} · {}",
-                        ticket.title,
-                        ticket.status.replace('_', " ")
-                    ))
-                }))
-        }))
-        .when(closed > 0, |el| {
-            el.child(hint(format!(
-                "{closed} archived or dismissed note{} are not listed in the native app.",
-                plural(closed)
-            )))
-        })
-        .into_any_element()
-    }
-
     pub(super) fn render_plan(&self, cx: &mut Context<Self>) -> AnyElement {
         let plan = self.overview.as_ref().and_then(|o| o.plan.clone());
         let now = now_seconds();
@@ -449,10 +198,8 @@ impl PlanningScreen {
                     .into_any_element()
             })
             .collect();
-        Panel::new()
-            .w(px(300.))
-            .flex_none()
-            .h_full()
+        let panel = Panel::new()
+            .size_full()
             .border_l_1()
             .child(
                 div()
@@ -490,7 +237,7 @@ impl PlanningScreen {
                         ))
                     })
                     .children(rows),
-            )
-            .into_any_element()
+            );
+        Resizable::new(panels::PLANNING_CONTEXT, Edge::Left, panel).into_any_element()
     }
 }

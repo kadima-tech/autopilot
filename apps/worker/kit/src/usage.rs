@@ -103,15 +103,67 @@ pub fn percent_window(key: &str, label: &str, value: Option<&Value>, seconds: Op
     })
 }
 
-pub fn usage_error(name: &str, result: &FetchJsonResult) -> String {
-    match result.status {
-        401 | 403 => format!("{name} sign-in is no longer valid — sign in again to restore usage."),
-        429 => format!(
-            "{name} usage endpoint is rate limited{}.",
-            result.retry_after.as_ref().map(|after| format!(" — retry in {after}s")).unwrap_or_default()
+/// A failed provider read as an empty allowance, stamped now.
+///
+/// A 429 is the provider pacing us, not broken data: it is `unavailable`
+/// rather than `error`, and its `Retry-After` is noted for the usage cache
+/// (`read_noting_rate_limit`) so the next read waits at least that long.
+pub fn usage_failure(name: &str, result: &FetchJsonResult) -> HarnessUsage {
+    let (detail, status) = match result.status {
+        401 | 403 => (format!("{name} sign-in is no longer valid — sign in again to restore usage."), HarnessUsageStatus::Error),
+        429 => {
+            note_rate_limit(retry_after(result.retry_after.as_deref()));
+            (format!("{name} is rate limiting usage reads, so Autopilot waits before asking again."), HarnessUsageStatus::Unavailable)
+        }
+        status => (
+            format!("{name} usage is unavailable: {}.", result.error.clone().unwrap_or_else(|| format!("HTTP {status}"))),
+            HarnessUsageStatus::Error,
         ),
-        status => format!("{name} usage is unavailable: {}.", result.error.clone().unwrap_or_else(|| format!("HTTP {status}"))),
+    };
+    let mut usage = empty_usage(&detail, status);
+    usage.fetched_at = Some(autopilot_contracts::js::now_iso());
+    usage
+}
+
+/// A `Retry-After` header as a wait: delay seconds or an HTTP date.
+pub fn retry_after(header: Option<&str>) -> Option<Duration> {
+    let header = header?.trim();
+    if let Ok(seconds) = header.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
     }
+    let at = httpdate_ms(header)?;
+    Some(Duration::from_millis((at - autopilot_contracts::js::now_ms()).max(0.0) as u64))
+}
+
+/// `Sun, 06 Nov 1994 08:49:37 GMT`, the only date form `Retry-After` uses.
+fn httpdate_ms(text: &str) -> Option<f64> {
+    let parts: Vec<&str> = text.split_whitespace().collect();
+    let [_, day, month, year, time, "GMT"] = parts.as_slice() else { return None };
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let month = MONTHS.iter().position(|m| m == month)? + 1;
+    autopilot_contracts::js::parse_date_ms(&format!("{year}-{month:02}-{:0>2}T{time}Z", day))
+}
+
+/// What one read said about the provider's rate limit: `None` when it was not
+/// rate limited, `Some(wait)` when it was, with the wait the provider asked for.
+pub type RateLimitNote = Option<Option<Duration>>;
+
+tokio::task_local! {
+    static RATE_LIMIT: std::cell::Cell<RateLimitNote>;
+}
+
+fn note_rate_limit(wait: Option<Duration>) {
+    let _ = RATE_LIMIT.try_with(|note| note.set(Some(wait)));
+}
+
+/// Run one usage read and report whether a provider rate limited it.
+pub async fn read_noting_rate_limit<F: std::future::Future>(read: F) -> (F::Output, RateLimitNote) {
+    RATE_LIMIT
+        .scope(std::cell::Cell::new(None), async move {
+            let output = read.await;
+            (output, RATE_LIMIT.with(|note| note.get()))
+        })
+        .await
 }
 
 pub async fn fetch_usage_json(url: &str, headers: &[(String, String)]) -> FetchJsonResult {
@@ -160,5 +212,32 @@ mod tests {
         assert_eq!(allowance_of(&[five_hour]), HarnessAllowanceKind::Windowed);
         assert_eq!(window_label(Some(172800.0)), "2-day window");
         assert_eq!(window_label(Some(7200.0)), "2-hour window");
+    }
+
+    fn response(status: u16, retry_after: Option<&str>) -> FetchJsonResult {
+        FetchJsonResult { status, body: Value::Null, retry_after: retry_after.map(str::to_owned), error: Some(format!("HTTP {status}")) }
+    }
+
+    #[tokio::test]
+    async fn a_rate_limited_read_is_unavailable_and_notes_its_wait() {
+        let (usage, note) = read_noting_rate_limit(async { usage_failure("Claude", &response(429, Some("120"))) }).await;
+        assert_eq!(usage.status, HarnessUsageStatus::Unavailable);
+        assert!(usage.detail.as_deref().unwrap().contains("rate limiting"), "{usage:?}");
+        assert!(usage.fetched_at.is_some());
+        assert_eq!(note, Some(Some(Duration::from_secs(120))));
+
+        let (usage, note) = read_noting_rate_limit(async { usage_failure("Claude", &response(500, None)) }).await;
+        assert_eq!(usage.status, HarnessUsageStatus::Error);
+        assert_eq!(note, None);
+        // Outside a scope the note is dropped rather than panicking.
+        assert_eq!(usage_failure("Codex", &response(429, None)).status, HarnessUsageStatus::Unavailable);
+    }
+
+    #[test]
+    fn retry_after_reads_seconds_and_dates() {
+        assert_eq!(retry_after(Some(" 30 ")), Some(Duration::from_secs(30)));
+        assert_eq!(retry_after(Some("Sun, 06 Nov 1994 08:49:37 GMT")), Some(Duration::ZERO));
+        assert_eq!(retry_after(Some("soon")), None);
+        assert_eq!(retry_after(None), None);
     }
 }

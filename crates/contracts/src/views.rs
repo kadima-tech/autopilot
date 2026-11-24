@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::attachments::ImageOutput;
 use crate::change_request::ChangeRequestStatus;
+use crate::workstream_presentation::{CiObservation, WorkstreamPresentation};
 use crate::credential_broker::{BillingMode, BillingSource};
 use crate::design_review::{DesignGate, DesignIntent, DesignOutputMode, DesignReviewStatus, DesignStage};
 use crate::events::{Diffstat, DiscoveryDecisionKind};
@@ -272,17 +273,26 @@ pub struct WorkstreamView {
     pub imported_session: Option<Option<ConductorSessionSummary>>,
     pub created_at: String,
     pub updated_at: String,
+    /// Seq of the last event the projection folded in; never lower for a newer projection.
+    #[contract(default)]
+    pub version: i64,
     pub pr_url: Option<String>,
     pub pr_number: Option<i64>,
     pub pr_provider: Option<String>,
     /// Last known provider state; null means nothing has been read, never "mergeable".
     #[contract(optional)]
     pub change_request: Option<Option<ChangeRequestStatus>>,
+    /// The branch's CI as last observed; null when nothing was read.
+    #[contract(optional)]
+    pub ci: Option<Option<CiObservation>>,
     pub archived: bool,
     pub latest_run: Option<RunView>,
     pub run_count: i64,
     pub attentions: Vec<AttentionItem>,
     pub stats: WorkstreamStats,
+    /// How clients show it; absent from an older control plane.
+    #[contract(optional)]
+    pub presentation: Option<WorkstreamPresentation>,
 }
 
 /// One execution attempt group attached to a planning task.
@@ -369,6 +379,21 @@ pub struct ProjectTaskDiscovery {
     pub missing_access: Option<String>,
     pub packages: Vec<DiscoveryPackage>,
     pub decision: Option<ProjectTaskDiscoveryDecision>,
+    pub workstream_id: Option<String>,
+    pub updated_at: String,
+    pub label: String,
+    pub open: bool,
+}
+
+/// A repeat report's investigation on a ticket (`repeat-report.ts`): why the
+/// earlier fixes didn't hold, written before any code.
+#[view]
+pub struct ProjectTaskInvestigation {
+    pub status: String,
+    pub earlier: Vec<String>,
+    pub why_earlier_fixes_did_not_hold: String,
+    pub evidence: Vec<String>,
+    pub missing_access: Option<String>,
     pub workstream_id: Option<String>,
     pub updated_at: String,
     pub label: String,
@@ -559,6 +584,8 @@ pub struct ProjectTaskCard {
     pub design_skip: Option<ProjectTaskDesignSkip>,
     /// Discovery result and decision; null before any discovery and on non-engineering tickets.
     pub discovery: Option<ProjectTaskDiscovery>,
+    /// A repeat report's investigation; null on any other ticket.
+    pub investigation: Option<ProjectTaskInvestigation>,
     /// Display state: an imported ticket the viewer has ignored.
     pub ignored: bool,
     pub design: Option<ProjectTaskDesignView>,

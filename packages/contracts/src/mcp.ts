@@ -14,6 +14,7 @@ export const MCP_SCOPES = [
   "note:create",
   "note:read",
   "work:propose",
+  "project:create",
 ] as const;
 
 export const McpScopeSchema = z.enum(MCP_SCOPES);
@@ -25,9 +26,17 @@ export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
   "note:create": "Create project notes",
   "note:read": "Read project notes",
   "work:propose": "Propose or start eligible work",
+  "project:create": "Create new projects",
 };
 
-export const MCP_DEFAULT_SCOPES: McpScope[] = [...MCP_SCOPES];
+/**
+ * Scopes that reach beyond the project they are granted on. `project:create`
+ * lets a client add projects to the portfolio, so it is never granted by
+ * default: a person turns it on for one client on purpose.
+ */
+const MCP_OPT_IN_SCOPES: readonly McpScope[] = ["project:create"];
+
+export const MCP_DEFAULT_SCOPES: McpScope[] = MCP_SCOPES.filter((scope) => !MCP_OPT_IN_SCOPES.includes(scope));
 
 export const McpClientCreateInputSchema = z.object({
   name: z.string().trim().min(1, "A client name is required").max(120),

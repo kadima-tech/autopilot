@@ -1004,3 +1004,57 @@ test("iterations retain conversation, selection notes and kept visual options", 
   assert.equal(reread?.session.carriedForward[0]?.directionId, kept.id);
   assert.equal(reread?.session.carriedForward[0]?.note, "This hierarchy works");
 });
+
+test("a design run's script waits on the same tool approval as an engineering run, and auto-approve releases it", async (t) => {
+  // Issue #477: the design lease carried no approval endpoint, so headless
+  // Claude refused `python3 g.py` (the script that writes design-artifact.json)
+  // with nobody to ask.
+  const db = await seedAccounts(await openMemoryDb());
+  t.after(async () => db.close());
+  await seed(db, { withTask: true });
+  const store = new EventStore(db);
+  const commands = new CommandService(db, store, fakeRepos(), {} as AppUpdater);
+  const reviewId = String(reviewOf(await start(commands)).id);
+  const agent = new DesignAgentService(db, store, "/tmp/autopilot-test", "http://control");
+  commands.attachDesignExecution(agent.execution);
+  const sent = await commands.execute({
+    type: "design.message.send",
+    payload: { reviewId, text: "Build the directions.", harness: "claude" },
+  } as any);
+  assert.equal(sent.ok, true, sent.error);
+
+  const lease = await agent.lease("rt_1", ["claude"]);
+  const tools = lease?.tools;
+  assert.equal(tools?.approvalUrl, "http://control/api/agent/tools/approval");
+  assert.equal(tools?.openChangeUrl, null);
+  assert.deepEqual(lease?.chat?.toolGrants, [], "the approval endpoint grants no tool verbs");
+  const token = String(tools?.token);
+
+  const ask = (command: string) => commands.requestToolApproval({ token, tool: "Bash", input: { command } });
+  const asked = await ask("python3 /tmp/gen/g.py");
+  assert.equal(asked.ok, true, asked.error);
+  const { decision, approvalId } = asked.result as { decision: string; approvalId: string };
+  assert.equal(decision, "pending");
+  const row = await db.one<Row>(`select workstream_id, review_id, run_id from approvals where id = $1`, [approvalId]);
+  assert.deepEqual(row, { workstream_id: null, review_id: reviewId, run_id: lease?.runId });
+
+  // The card is in the design conversation, decided there like a workstream's.
+  const handler = new DesignChatHandler(db, store, commands, () => null, agent);
+  const ref = { surface: "design" as const, id: reviewId };
+  const card = (await handler.project(ref, { limit: 50, turn: null })).entries.find((entry) => entry.widget?.type === "approval");
+  assert.equal((card?.widget?.data as any)?.approvalId, approvalId);
+  await handler.decide(ref, { widget: "approval", targetId: approvalId, decision: "approved" } as any);
+  assert.deepEqual((await commands.toolApprovalStatus({ token, approvalId })).result, { decision: "allow", note: undefined });
+
+  // A second, different command asks again; "auto-approve all" releases it and every later one.
+  const next = await ask("node build.mjs");
+  const nextId = (next.result as { approvalId: string }).approvalId;
+  const auto = await commands.execute({ type: "approval.resolve", payload: { approvalId: nextId, decision: "approved", autoApprove: true } } as any);
+  assert.equal(auto.ok, true, auto.error);
+  assert.deepEqual((await ask("python3 other.py")).result, { decision: "allow" });
+
+  // A finished design turn cannot ask any more.
+  await db.rows(`update chat_turns set status = 'completed' where id = $1`, [lease?.runId]);
+  const late = await ask("python3 late.py");
+  assert.equal(late.ok, false);
+});

@@ -1,9 +1,9 @@
 import type { ChangeRequestStatus } from "@autopilot/contracts";
 import { changeRequestNumber } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { parseRepoSlug, providerForRemote } from "./providers";
-import type { EventStore, StreamMessage } from "./store";
-import { loadWorkstreamView, parseStoredChange } from "./views";
+import { parseRepoSlug, providerForRemote, type RepoProvider, type RepoRef } from "./providers";
+import type { EventStore } from "./store";
+import { parseStoredChange } from "./views";
 
 type Row = Record<string, any>;
 
@@ -44,6 +44,83 @@ export function sameChangeRequest(
     left.baseSha === right.baseSha &&
     left.mergeCommitSha === right.mergeCommitSha
   );
+}
+
+type LinkedChangeRequest =
+  | { ok: true; provider: RepoProvider; repo: RepoRef; number: number }
+  | { ok: false; code: number; error: string };
+
+/** The forge, repository and number of a workstream's linked change request, once the forge can answer for it. */
+async function linkedChangeRequest(db: Db, ws: Row): Promise<LinkedChangeRequest> {
+  if (!ws.pr_url && ws.pr_number == null) {
+    return { ok: false, code: 404, error: "no change request linked" };
+  }
+
+  const repo = ws.repo_id ? await db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]) : null;
+  if (!repo) return { ok: false, code: 404, error: "unknown repository" };
+
+  const number = changeRequestNumber(ws.pr_number, ws.pr_url);
+  if (!number) {
+    return { ok: false, code: 400, error: "The change request number is missing; re-open the change request." };
+  }
+
+  const provider = await providerForRemote(repo.remote_url ?? null, ws.pr_provider ?? repo.provider ?? null);
+  let status: Awaited<ReturnType<typeof provider.detect>>;
+  try {
+    status = await provider.detect();
+  } catch (err) {
+    return { ok: false, code: 502, error: err instanceof Error ? err.message : String(err) };
+  }
+  if (!status.available) {
+    return { ok: false, code: 400, error: `${provider.label} is unavailable: ${status.detail}` };
+  }
+  if (!status.capabilities.changeRequests) {
+    return { ok: false, code: 400, error: `${provider.label} does not support change requests` };
+  }
+  const remoteUrl = repo.remote_url ?? null;
+  return { ok: true, provider, repo: { slug: parseRepoSlug(remoteUrl) ?? repo.name, remoteUrl }, number };
+}
+
+/** A reading of a change request that nobody can still merge: merged, or closed on the forge. */
+function changeRequestSettled(change: Pick<ChangeRequestStatus, "merged" | "state">): boolean {
+  return change.merged || change.state === "closed" || change.state === "merged" || change.state === "locked";
+}
+
+/**
+ * Close the change request of a workstream that was archived or continued in
+ * another one, so superseded work does not stay open for review on the forge.
+ *
+ * A merged or already-closed change request is left alone; the stored reading
+ * is checked first so archiving one whose work merged costs no forge call.
+ * The live reading decides, then the forge's reading after the close is cached
+ * on the workstream. Returns null when there was nothing to close.
+ */
+export async function closeSupersededChangeRequest(
+  db: Db,
+  store: EventStore,
+  ws: Row,
+  comment: string,
+  actorId: string,
+): Promise<ChangeRequestStatus | null> {
+  const stored = parseStoredChange(ws.pr_status);
+  if (stored && changeRequestSettled(stored)) return null;
+  const linked = await linkedChangeRequest(db, ws);
+  if (!linked.ok) {
+    if (linked.code === 404) return null;
+    throw new Error(linked.error);
+  }
+  const { provider, repo, number } = linked;
+  if (!provider.closeChangeRequest) return null;
+  const live = await provider.getChangeRequest(repo, number);
+  if (changeRequestSettled(live)) {
+    if (!sameChangeRequest(stored, live)) {
+      await store.append(String(ws.id), [{ type: "change.observed", payload: { status: { ...live } } }], actorId);
+    }
+    return null;
+  }
+  const closed = await provider.closeChangeRequest({ repo, number, comment });
+  await store.append(String(ws.id), [{ type: "change.observed", payload: { status: { ...closed } } }], actorId);
+  return closed;
 }
 
 /**
@@ -152,37 +229,10 @@ export class ChangeRequestSync {
   async read(workstreamId: string): Promise<ChangeReadResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, code: 404, error: "not found" };
-    if (!ws.pr_url && ws.pr_number == null) {
-      return { ok: false, code: 404, error: "no change request linked" };
-    }
-
-    const repo = ws.repo_id ? await this.db.one<Row>(`select * from repos where id = $1`, [ws.repo_id]) : null;
-    if (!repo) return { ok: false, code: 404, error: "unknown repository" };
-
-    const number = changeRequestNumber(ws.pr_number, ws.pr_url);
-    if (!number) {
-      return { ok: false, code: 400, error: "The change request number is missing; re-open the change request." };
-    }
-
-    const provider = await providerForRemote(repo.remote_url ?? null, ws.pr_provider ?? repo.provider ?? null);
-    let status: Awaited<ReturnType<typeof provider.detect>>;
+    const linked = await linkedChangeRequest(this.db, ws);
+    if (!linked.ok) return linked;
     try {
-      status = await provider.detect();
-    } catch (err) {
-      return { ok: false, code: 502, error: err instanceof Error ? err.message : String(err) };
-    }
-    if (!status.available) {
-      return { ok: false, code: 400, error: `${provider.label} is unavailable: ${status.detail}` };
-    }
-    if (!status.capabilities.changeRequests) {
-      return { ok: false, code: 400, error: `${provider.label} does not support change requests` };
-    }
-
-    try {
-      const change = await provider.getChangeRequest(
-        { slug: parseRepoSlug(repo.remote_url ?? null) ?? repo.name, remoteUrl: repo.remote_url ?? null },
-        number,
-      );
+      const change = await linked.provider.getChangeRequest(linked.repo, linked.number);
       await this.persist(ws, change);
       return { ok: true, change };
     } catch (err) {
@@ -193,27 +243,7 @@ export class ChangeRequestSync {
   private async persist(ws: Row, change: ChangeRequestStatus): Promise<void> {
     if (sameChangeRequest(parseStoredChange(ws.pr_status), change)) return;
 
-    const number = Number(change.number);
-    await this.db.rows(
-      `update workstreams
-          set pr_status = $2::jsonb,
-              pr_url = coalesce(nullif($3, ''), pr_url),
-              pr_number = coalesce($4, pr_number),
-              pr_provider = coalesce(nullif($5, ''), pr_provider)
-        where id = $1`,
-      [
-        ws.id,
-        JSON.stringify(change),
-        String(change.url ?? ""),
-        Number.isFinite(number) && number > 0 ? number : null,
-        String(change.provider ?? ""),
-      ],
-    );
-
-    const view = await loadWorkstreamView(this.db, ws.id);
-    if (view) {
-      this.store.bus.emit("message", { kind: "workstream", workstream: view } satisfies StreamMessage);
-    }
+    await this.store.append(String(ws.id), [{ type: "change.observed", payload: { status: { ...change } } }], "system");
   }
 
   private reportError(workstreamId: string, error: string): void {

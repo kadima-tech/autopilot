@@ -3,6 +3,7 @@
 
 use crate::clock::{ActivityClock, Clock, ElapsedDisplay};
 use crate::composer::{Composer, ComposerFocus, ComposerImages, PolicyControl, STOP_KEY};
+use crate::drafts;
 use crate::keymap::{has_content, Phase, Rules};
 use crate::pending::{Editing, PendingTray};
 use crate::registry::{ChatActions, WidgetCx, WidgetRegistry};
@@ -11,18 +12,19 @@ use crate::timeline::{self, StatusClock, StatusFace};
 use crate::write::{decide_key, Outcome, WriteState};
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{
-    running_calls, ChatEntry, ConfigurationRequestView, ConfigurationScope, PendingAction,
+    running_calls, ChatEntry, ChatRef, ConfigurationRequestView, ConfigurationScope, PendingAction,
     PendingMessage, RoleLabels, StatusFacts,
 };
 use autopilot_shared::images::AttachmentRef;
 use autopilot_ui::attachments::{clipboard_images, picker_options, read_files, DraftImages};
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::prelude::*;
+use autopilot_ui::selection::TranscriptSelection;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, EmptyNote, ImageViewer, InputEvent, Segmented, TextInput};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FocusHandle, Focusable, ScrollHandle,
-    SharedString, Task, WeakEntity, Window,
+    div, prelude::*, px, AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Focusable,
+    KeyDownEvent, ScrollHandle, SharedString, Task, WeakEntity, Window,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -52,7 +54,13 @@ pub struct ChatView<S: ChatSource> {
     source: Entity<S>,
     registry: Rc<WidgetRegistry>,
     links: LinkHandler,
+    /// The selectable text in the transcript, and the focus that receives ⌘C.
+    selection: TranscriptSelection,
+    transcript_focus: FocusHandle,
     input: Entity<TextInput>,
+    /// The conversation whose unsent text the composer keeps in
+    /// [`crate::drafts`], so it survives a screen switch.
+    draft_key: Option<ChatRef>,
     write: WriteState,
     expanded: HashSet<String>,
     /// The question the composer is answering, from a pinned item.
@@ -105,13 +113,21 @@ impl<S: ChatSource> ChatView<S> {
         links: LinkHandler,
         cx: &mut Context<Self>,
     ) -> Self {
+        let draft_key = source.read(cx).draft_key();
+        let draft = draft_key.as_ref().and_then(|key| drafts::get(key, cx));
         let input = cx.new(|cx| {
-            TextInput::new("", cx)
+            let mut input = TextInput::new("", cx)
                 .multiline(COMPOSER_ROWS)
                 .bare()
-                .tab_index(0)
+                .tab_index(0);
+            if let Some(draft) = draft {
+                input.set_text(draft, cx);
+            }
+            input
         });
         let composer_focus = ComposerFocus::new(cx);
+        let transcript_focus = cx.focus_handle();
+        let selection = TranscriptSelection::new(transcript_focus.clone());
         let config_secret = cx.new(|cx| TextInput::new("Value", cx).secret().tab_index(0));
         let config_plain = cx.new(|cx| TextInput::new("Value", cx).tab_index(0));
         let pending_input =
@@ -144,7 +160,11 @@ impl<S: ChatSource> ChatView<S> {
             InputEvent::Submit { now } => this.submit(*now, cx),
         })
         .detach();
-        cx.observe(&input, |this, _, cx| {
+        cx.observe(&input, |this, input, cx| {
+            if let Some(key) = &this.draft_key {
+                let text = input.read(cx).text().to_owned();
+                drafts::set(key, &text, cx);
+            }
             if this.write.error().is_some() {
                 this.write.clear_error();
             }
@@ -160,7 +180,10 @@ impl<S: ChatSource> ChatView<S> {
             source,
             registry,
             links,
+            selection,
+            transcript_focus,
             input,
+            draft_key,
             write: WriteState::default(),
             expanded: HashSet::new(),
             answering: None,
@@ -212,6 +235,31 @@ impl<S: ChatSource> ChatView<S> {
         cx.notify();
     }
 
+    /// Scroll the transcript to its first row, for a fixture that captures the
+    /// historical part of a long conversation.
+    pub fn scroll_to_top(&mut self, cx: &mut Context<Self>) {
+        self.scroll.scroll_to_top_of_item(0);
+        cx.notify();
+    }
+
+    /// Select a range of a message by its key, as a fixture or keyboard command
+    /// would. The surface's pointer selection uses the same range.
+    pub fn select(
+        &mut self,
+        message_id: &str,
+        message: String,
+        range: std::ops::Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        self.selection.select(
+            message_id,
+            std::rc::Rc::new(std::cell::RefCell::new(message)),
+            range.start,
+            range.end,
+        );
+        cx.notify();
+    }
+
     /// Open the rows with these keys: activity groups, tool calls and the
     /// rows inside them.
     pub fn expand(&mut self, keys: impl IntoIterator<Item = String>, cx: &mut Context<Self>) {
@@ -222,6 +270,11 @@ impl<S: ChatSource> ChatView<S> {
     /// Start the draft with `text` (a reference to a design option) and
     /// focus the composer, as the web's "Reference" does.
     pub fn set_draft(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        // Kept at once, not when the edit is observed, so a host that swaps
+        // this chat out in the same update still finds the draft.
+        if let Some(key) = &self.draft_key {
+            drafts::set(key, &text, cx);
+        }
         self.input.update(cx, |input, cx| input.set_text(text, cx));
         self.focus_composer(window, cx);
         cx.notify();
@@ -285,7 +338,6 @@ impl<S: ChatSource> ChatView<S> {
                 status,
                 view.refreshing,
                 view.error.is_some(),
-                view.status.as_deref(),
                 view.turn.as_ref().and_then(|turn| turn.waiting.as_deref()),
             ))
         });
@@ -591,13 +643,29 @@ impl<S: ChatSource> ChatView<S> {
 
     fn submit(&mut self, now: bool, cx: &mut Context<Self>) {
         let text = self.input.read(cx).text().trim().to_owned();
+        // "No, tell the agent what to do instead": the composer's text is the
+        // instructions the declined approval carries to the agent.
+        if let Some(approval) = self.answering.as_deref().and_then(autopilot_shared::investigate::declined_approval).map(str::to_owned) {
+            if text.is_empty() {
+                return;
+            }
+            let decision = autopilot_shared::investigate::InvestigationDecision {
+                approved: false,
+                remember: false,
+                reach: Default::default(),
+                note: Some(text),
+            };
+            self.decide(&approval, &decision.encode(), cx);
+            self.sent(cx);
+            return;
+        }
         let has_content = self.has_content(cx);
         let images = if self.takes_images(cx) {
             self.images.items().to_vec()
         } else {
             Vec::new()
         };
-        self.send_with(text, images, has_content, now, Self::sent, cx);
+        self.send_with(text, images, has_content, now, true, cx);
     }
 
     /// Send `text` as the user's message from a widget (an answer form),
@@ -605,7 +673,7 @@ impl<S: ChatSource> ChatView<S> {
     /// stays as it is.
     pub fn send_text(&mut self, text: String, cx: &mut Context<Self>) {
         let has_content = !text.trim().is_empty();
-        self.send_with(text, Vec::new(), has_content, false, |_, _| {}, cx);
+        self.send_with(text, Vec::new(), has_content, false, false, cx);
     }
 
     fn send_with(
@@ -614,7 +682,8 @@ impl<S: ChatSource> ChatView<S> {
         images: Vec<Attachment>,
         has_content: bool,
         now: bool,
-        on_ok: fn(&mut Self, &mut Context<Self>),
+        // The composer's own text: sending it clears the draft.
+        draft: bool,
         cx: &mut Context<Self>,
     ) {
         let rules = self.rules(cx);
@@ -634,9 +703,27 @@ impl<S: ChatSource> ChatView<S> {
         let Some(mode) = rules.submit(now) else {
             return;
         };
+        // Forget the kept draft once it is delivered, even when this view is
+        // gone by then (the user switched screens while it was sending).
+        let kept = self
+            .draft_key
+            .clone()
+            .filter(|_| draft)
+            .map(|key| (key, text.clone()));
         let task = self
             .source
             .update(cx, |source, cx| source.send(text, images, mode, cx));
+        let task = match kept {
+            Some((key, text)) => cx.spawn(async move |_, cx| {
+                let outcome = task.await;
+                if outcome.is_ok() {
+                    let _ = cx.update(|cx| drafts::sent(&key, &text, cx));
+                }
+                outcome
+            }),
+            None => task,
+        };
+        let on_ok: fn(&mut Self, &mut Context<Self>) = if draft { Self::sent } else { |_, _| {} };
         self.run(mode.key().to_owned(), task, on_ok, cx);
     }
 
@@ -902,11 +989,15 @@ impl<S: ChatSource> ChatView<S> {
             begin_config: Rc::new(move |request, window, cx| {
                 let _ = config.update(cx, |this, cx| this.begin_config(request, window, cx));
             }),
+            chat: self.source.read(cx).draft_key(),
         }
     }
 
     fn placeholder(&self, cx: &App) -> String {
         if let Some(question) = &self.answering {
+            if autopilot_shared::investigate::declined_approval(question).is_some() {
+                return autopilot_shared::investigate::DECLINE_PLACEHOLDER.to_owned();
+            }
             return format!("Answer: {question}");
         }
         let source = self.source.read(cx);
@@ -1010,6 +1101,7 @@ impl<S: ChatSource> Render for ChatView<S> {
             None => &self.scroll,
         };
         let labels = RoleLabels::of(&model.entries);
+        let selection = self.selection.clone();
         let ctx = WidgetCx {
             registry: &self.registry,
             links: &self.links,
@@ -1021,6 +1113,7 @@ impl<S: ChatSource> Render for ChatView<S> {
             pinned: false,
             clocks: &self.clocks,
             labels: &labels,
+            selection: Some(&selection),
         };
         let timeline = if keep.is_some() && model.entries.is_empty() && !model.loading {
             div()
@@ -1094,35 +1187,43 @@ impl<S: ChatSource> Render for ChatView<S> {
         let jump = behind.then(|| {
             let this = cx.entity().downgrade();
             div().flex_none().flex().justify_center().py(px(8.)).child(
-                Button::new("jump-to-latest", "Latest activity ↓").accent().on_click(
-                    move |_: &gpui::ClickEvent, _, cx| {
+                Button::new("jump-to-latest", "Latest activity ↓")
+                    .accent()
+                    .on_click(move |_: &gpui::ClickEvent, _, cx| {
                         let _ = this.update(cx, |this, cx| {
                             this.scroll.scroll_to_bottom();
                             cx.notify();
                         });
-                    },
-                ),
+                    }),
             )
         });
         div()
             .flex_1()
             .min_h_0()
+            .min_w_0()
             .flex()
             .flex_col()
+            .track_focus(&self.transcript_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if !this.transcript_focus.is_focused(window) {
+                    return;
+                }
+                if event.keystroke.key == "c"
+                    && (event.keystroke.modifiers.platform || event.keystroke.modifiers.control)
+                {
+                    if let Some(text) = this.selection.text() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                    cx.stop_propagation();
+                } else if event.keystroke.key == "escape" {
+                    this.selection.clear();
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .child(timeline)
             .children(jump)
-            .when(!pinned.is_empty(), |el| {
-                el.child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .px(px(20.))
-                        .pb(px(8.))
-                        .children(pinned),
-                )
-            })
+            .when(!pinned.is_empty(), |el| el.child(pinned_stack(pinned)))
             .children(tray)
             .child(bottom)
             .children(viewer)
@@ -1135,6 +1236,37 @@ impl<S: ChatSource> Focusable for ChatView<S> {
     }
 }
 
+/// The share of the chat's height the pinned items take before they scroll,
+/// so the composer and the transcript above stay on screen however many
+/// decisions wait.
+const PINNED_MAX_SHARE: f32 = 0.6;
+/// The pinned stack's element id, and its selector in tests.
+const PINNED_STACK: &str = "chat-pinned";
+
+/// The items pinned above the composer, one under the other. Each takes
+/// the height of its content: a card fills the width of its row (`flex_1`),
+/// never a share of the stack's height, so a one-line card beside a tall
+/// approval leaves the approval's decisions on screen (issue #619). When
+/// they need more room than [`PINNED_MAX_SHARE`] of the chat, they scroll.
+fn pinned_stack(pinned: Vec<AnyElement>) -> impl IntoElement {
+    div()
+        .id(PINNED_STACK)
+        .debug_selector(|| PINNED_STACK.to_owned())
+        .flex_none()
+        .max_h(gpui::relative(PINNED_MAX_SHARE))
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .px(px(20.))
+        .pb(px(8.))
+        .children(
+            pinned
+                .into_iter()
+                .map(|item| div().flex_none().w_full().flex().child(item)),
+        )
+}
+
 /// Builds the chat of a feature in one call.
 pub fn chat_view<S: ChatSource>(
     source: Entity<S>,
@@ -1143,4 +1275,279 @@ pub fn chat_view<S: ChatSource>(
     cx: &mut App,
 ) -> Entity<ChatView<S>> {
     cx.new(|cx| ChatView::new(source, registry, links, cx))
+}
+
+#[cfg(test)]
+mod draft_tests {
+    use super::*;
+    use crate::keymap::SendMode;
+    use crate::source::ChatViewModel;
+    use crate::widgets;
+    use autopilot_shared::chat::{workstream_composer, ChatRole, ChatSurface, ComposerSpec};
+    use gpui::TestAppContext;
+
+    struct Conversation {
+        key: ChatRef,
+        view: ChatViewModel,
+        composer: ComposerSpec,
+    }
+
+    impl ChatSource for Conversation {
+        fn view(&self) -> &ChatViewModel {
+            &self.view
+        }
+        fn composer(&self) -> &ComposerSpec {
+            &self.composer
+        }
+        fn draft_key(&self) -> Option<ChatRef> {
+            Some(self.key.clone())
+        }
+        fn send(
+            &mut self,
+            _: String,
+            _: Vec<Attachment>,
+            _: SendMode,
+            _: &mut Context<Self>,
+        ) -> Task<Outcome> {
+            Task::ready(Ok(None))
+        }
+        fn decide(&mut self, _: &str, _: &str, _: &mut Context<Self>) -> Task<Outcome> {
+            Task::ready(Ok(None))
+        }
+        fn load_older(&mut self, _: &mut Context<Self>) {}
+    }
+
+    /// A chat as a host builds one when it shows `id`'s conversation.
+    fn open(id: &str, cx: &mut TestAppContext) -> Entity<ChatView<Conversation>> {
+        cx.update(|cx| {
+            let source = cx.new(|_| Conversation {
+                key: ChatRef {
+                    surface: ChatSurface::Workstream,
+                    id: id.to_owned(),
+                },
+                view: ChatViewModel::default(),
+                composer: workstream_composer(),
+            });
+            chat_view(
+                source,
+                Rc::new(widgets::builtins()),
+                LinkHandler::new(|_, _| {}),
+                cx,
+            )
+        })
+    }
+
+    fn text(chat: &Entity<ChatView<Conversation>>, cx: &mut TestAppContext) -> String {
+        cx.read(|cx| chat.read(cx).input.read(cx).text().to_owned())
+    }
+
+    fn type_text(chat: &Entity<ChatView<Conversation>>, text: &str, cx: &mut TestAppContext) {
+        let input = cx.read(|cx| chat.read(cx).input.clone());
+        cx.update(|cx| input.update(cx, |input, cx| input.set_text(text.to_owned(), cx)));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn unsent_text_returns_with_its_conversation(cx: &mut TestAppContext) {
+        let first = open("ws_1", cx);
+        type_text(&first, "half a thought", cx);
+        drop(first);
+        cx.run_until_parked();
+
+        let other = open("ws_2", cx);
+        assert_eq!(text(&other, cx), "", "another conversation starts empty");
+        let again = open("ws_1", cx);
+        assert_eq!(text(&again, cx), "half a thought");
+    }
+
+    /// A Reference puts text in the composer and the host may swap the chat
+    /// out in the same update, before any observer runs.
+    #[gpui::test]
+    fn a_draft_set_by_the_host_is_kept_within_the_same_update(cx: &mut TestAppContext) {
+        let chat = open("ws_1", cx);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.set_draft("Option B, please".to_owned(), window, cx)
+            });
+            drop(chat);
+        });
+        assert_eq!(text(&open("ws_1", window), window), "Option B, please");
+    }
+
+    #[gpui::test]
+    fn a_sent_message_is_not_kept_as_a_draft(cx: &mut TestAppContext) {
+        let chat = open("ws_1", cx);
+        type_text(&chat, "ship it", cx);
+        cx.update(|cx| chat.update(cx, |chat, cx| chat.submit(false, cx)));
+        cx.run_until_parked();
+        assert_eq!(text(&chat, cx), "");
+        assert_eq!(text(&open("ws_1", cx), cx), "");
+    }
+
+    #[gpui::test]
+    fn a_send_that_lands_after_the_screen_changed_clears_the_draft(cx: &mut TestAppContext) {
+        let chat = open("ws_1", cx);
+        type_text(&chat, "ship it", cx);
+        cx.update(|cx| chat.update(cx, |chat, cx| chat.submit(false, cx)));
+        drop(chat);
+        cx.run_until_parked();
+        assert_eq!(text(&open("ws_1", cx), cx), "");
+    }
+
+    /// A host that sizes the chat from its content, as a `flex_1` column
+    /// in a row does while it measures (the Activity tab beside the run
+    /// inspector, Planning's main column).
+    struct SizedByContent(Entity<ChatView<Conversation>>);
+
+    impl Render for SizedByContent {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().flex().child(
+                div()
+                    .flex_none()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(self.0.clone()),
+            )
+        }
+    }
+
+    /// Issue #548: a host that measured the transcript's entries laid each
+    /// row out at the height of its text wrapped at that measuring width,
+    /// so the newest message ended in a screen-tall blank and the history
+    /// above it looked gone. The entries are laid out only at the size the
+    /// transcript gets, never measured for its host: one line that cannot
+    /// wrap does not make the chat any wider.
+    #[gpui::test]
+    fn the_transcript_is_not_measured_for_its_host(cx: &mut TestAppContext) {
+        let chat = open("ws_1", cx);
+        let source = cx.read(|cx| chat.read(cx).source.clone());
+        cx.update(|cx| {
+            source.update(cx, |source, cx| {
+                source.view.entries = vec![ChatEntry {
+                    key: "a1".into(),
+                    seq: Some(1),
+                    created_at: "2026-11-23T12:40:00.000Z".into(),
+                    role: ChatRole::Agent,
+                    text: Some(format!("`{}`", "x".repeat(4000))),
+                    ..Default::default()
+                }];
+                cx.notify();
+            })
+        });
+        let (_, window) = cx.add_window_view(|_, _| SizedByContent(chat.clone()));
+        window.run_until_parked();
+        let width = window.read(|cx| chat.read(cx).scroll.bounds().size.width);
+        assert!(
+            width < px(2000.),
+            "the transcript took the width of its longest line: {width:?}"
+        );
+    }
+
+    fn approval(id: &str, data: serde_json::Value) -> ChatEntry {
+        ChatEntry {
+            key: id.into(),
+            role: ChatRole::System,
+            kind: autopilot_shared::chat::ChatEntryKind::Widget,
+            widget: Some(autopilot_shared::chat::ChatWidgetData {
+                kind: autopilot_shared::chat::WidgetKind::Approval,
+                data,
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// A window the size of a laptop screen, holding the chat.
+    struct Screen(Entity<ChatView<Conversation>>);
+
+    impl Render for Screen {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().flex().flex_col().child(self.0.clone())
+        }
+    }
+
+    /// Issue #619: an investigation approval pinned beside a one-line card
+    /// got the same height as it, so its decisions were cut off below the
+    /// card and could not be pressed. Every pinned card is as tall as its
+    /// content.
+    #[gpui::test]
+    fn a_pinned_card_keeps_its_decisions_beside_a_shorter_one(cx: &mut TestAppContext) {
+        let chat = open("ws_1", cx);
+        let source = cx.read(|cx| chat.read(cx).source.clone());
+        cx.update(|cx| {
+            source.update(cx, |source, cx| {
+                source.view.pinned = vec![
+                    approval(
+                        "apv_read",
+                        serde_json::json!({
+                            "approvalId": "apv_read",
+                            "action": "investigate_command",
+                            "title": "Approve a read",
+                            "scope": {
+                                "target": "Autopilot Bash activity timers", "computer": "Mac Studio", "project": "Autopilot",
+                                "mode": "ask", "modeLabel": "Ask mode",
+                                "command": "http://localhost:3001/api/projects",
+                                "parts": [{ "text": "http://localhost:3001/api/projects", "decision": "ask", "reason": "Not covered by a rule", "rule": null }],
+                                "prefix": null, "prefixLabel": null,
+                                "reaches": ["computer", "project"], "reach": "computer",
+                                "approveLabel": "Yes", "declineLabel": "No, tell the agent what to do instead", "alwaysAsk": true
+                            }
+                        }),
+                    ),
+                    approval(
+                        "apv_short",
+                        serde_json::json!({ "approvalId": "apv_short", "title": "Discovery blocked · Missing access" }),
+                    ),
+                ];
+                source.view.open_decisions = ["apv_read".to_owned(), "apv_short".to_owned()].into_iter().collect();
+                cx.notify();
+            })
+        });
+        let (_, window) = cx.add_window_view(|_, _| Screen(chat.clone()));
+        window.simulate_resize(gpui::size(px(1728.), px(1084.)));
+        window.run_until_parked();
+        let card = window
+            .debug_bounds(widgets::INVESTIGATION_CARD)
+            .expect("the investigation card is drawn");
+        let actions = window
+            .debug_bounds(widgets::INVESTIGATION_ACTIONS)
+            .expect("its decisions are laid out");
+        assert!(
+            actions.bottom() <= card.bottom(),
+            "the decisions end at {:?}, below the card's edge at {:?}",
+            actions.bottom(),
+            card.bottom()
+        );
+    }
+
+    /// However many decisions wait, the pinned stack scrolls inside its
+    /// share of the chat, and the composer below it stays on screen.
+    #[gpui::test]
+    fn many_pinned_cards_scroll_instead_of_pushing_the_composer_away(cx: &mut TestAppContext) {
+        let chat = open("ws_1", cx);
+        let source = cx.read(|cx| chat.read(cx).source.clone());
+        let ids: Vec<String> = (0..30).map(|i| format!("apv_{i}")).collect();
+        cx.update(|cx| {
+            source.update(cx, |source, cx| {
+                source.view.pinned = ids
+                    .iter()
+                    .map(|id| approval(id, serde_json::json!({ "approvalId": id, "title": format!("Approve {id}") })))
+                    .collect();
+                source.view.open_decisions = ids.iter().cloned().collect();
+                cx.notify();
+            })
+        });
+        let (_, window) = cx.add_window_view(|_, _| Screen(chat.clone()));
+        window.simulate_resize(gpui::size(px(1000.), px(800.)));
+        window.run_until_parked();
+        let stack = window
+            .debug_bounds(PINNED_STACK)
+            .expect("the pinned stack is drawn");
+        assert!(
+            stack.size.height <= px(800. * PINNED_MAX_SHARE),
+            "the pinned stack took {:?} of an 800px window",
+            stack.size.height
+        );
+    }
 }

@@ -1,12 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { openMemoryDb } from "../../apps/api/src/db/testing";
-import { github } from "./forge";
+import type { SentRequest } from "../../apps/api/src/plugins/testing";
+import { github, mergeMethodsFor, refusesMergeMethod } from "./forge";
 
 const REMOTE = "git@github.com:acme/app.git";
 
-/** GitHub answering `/user` and one comparison; returns the comparison URLs it was asked for. */
-function fakeGitHub(t: { after(fn: () => void): void }, comparison: { status?: number; body: unknown }) {
+type FakeAnswer = { status?: number; body: unknown };
+
+/**
+ * GitHub answering `/user` and every other request with `comparison` (or what
+ * it returns for the request); returns the URLs it was asked for, and records
+ * each request in `sent`.
+ */
+function fakeGitHub(
+  t: { after(fn: () => void): void },
+  comparison: FakeAnswer | ((request: SentRequest) => FakeAnswer),
+  sent: SentRequest[] = [],
+) {
   const saved = process.env.GITHUB_TOKEN;
   const realFetch = globalThis.fetch;
   t.after(() => {
@@ -18,11 +29,14 @@ function fakeGitHub(t: { after(fn: () => void): void }, comparison: { status?: n
   process.env.GITHUB_TOKEN = "ghp_test";
   github.useAccountCredential(null);
   const asked: string[] = [];
-  globalThis.fetch = (async (url: string, init?: { headers?: Record<string, string> }) => {
+  globalThis.fetch = (async (url: string, init?: { method?: string; body?: string; headers?: Record<string, string> }) => {
     assert.equal(init?.headers?.authorization, "Bearer ghp_test");
     if (url.endsWith("/user")) return new Response(JSON.stringify({ login: "octo" }));
     asked.push(url);
-    return new Response(JSON.stringify(comparison.body), { status: comparison.status ?? 200 });
+    const request = { url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body) : null };
+    sent.push(request);
+    const answer = typeof comparison === "function" ? comparison(request) : comparison;
+    return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200 });
   }) as typeof fetch;
   return asked;
 }
@@ -139,9 +153,105 @@ test("a refused git credential writes the project's reconnect state and names th
     error: "fatal: Authentication failed",
   });
   assert.match(message ?? "", /GitHub account octo/);
-  assert.match(message ?? "", /"repo" scope/);
+  assert.match(message ?? "", /"repo" and "workflow" scopes/);
   assert.doesNotMatch(message ?? "", /ghp_|user:/);
   const row = await db.one<Record<string, any>>(`select status from project_integrations where id = 'int_1'`);
   assert.equal(row?.status.auth, "needs_reauth");
   assert.equal(row?.status.authMessage, message);
+});
+
+test("GitHub closes a superseded pull request with a comment saying why", async (t) => {
+  const sent: SentRequest[] = [];
+  fakeGitHub(t, { body: { number: 7, html_url: "https://github.com/acme/app/pull/7", state: "closed", merged: false } }, sent);
+
+  const closed = await github.closeChangeRequest({ repo: { slug: "acme/app", remoteUrl: REMOTE }, number: 7, comment: "Superseded." });
+
+  assert.deepEqual(
+    sent.map(({ url, method, body }) => [method, url, body]),
+    [
+      ["POST", "https://api.github.com/repos/acme/app/issues/7/comments", { body: "Superseded." }],
+      ["PATCH", "https://api.github.com/repos/acme/app/pulls/7", { state: "closed" }],
+      ["GET", "https://api.github.com/repos/acme/app/pulls/7", null],
+    ],
+  );
+  assert.equal(closed.state, "closed");
+  assert.equal(closed.merged, false);
+});
+
+test("GitHub names its reason when it refuses to close a pull request", async (t) => {
+  fakeGitHub(t, { status: 403, body: { message: "Resource not accessible by integration" } });
+  await assert.rejects(
+    github.closeChangeRequest({ repo: { slug: "acme/app", remoteUrl: REMOTE }, number: 7 }),
+    /GitHub refused to close pull request #7: Resource not accessible by integration/,
+  );
+});
+
+const PULL = { repo: { slug: "acme/app", remoteUrl: REMOTE }, number: 7, sha: "abc" };
+const merges = (sent: SentRequest[]) =>
+  sent.filter(({ method }) => method === "PUT").map(({ body }) => (body as { merge_method: string }).merge_method);
+
+test("GitHub merges with the method the repository allows", async (t) => {
+  const sent: SentRequest[] = [];
+  fakeGitHub(
+    t,
+    ({ method }) =>
+      method === "GET"
+        ? { body: { allow_merge_commit: false, allow_squash_merge: true, allow_rebase_merge: true } }
+        : { body: { merged: true, sha: "squashed", message: "Pull Request successfully merged" } },
+    sent,
+  );
+
+  const merged = await github.mergeChangeRequest(PULL);
+  assert.deepEqual(
+    sent.map(({ url, method, body }) => [method, url, body]),
+    [
+      ["GET", "https://api.github.com/repos/acme/app", null],
+      ["PUT", "https://api.github.com/repos/acme/app/pulls/7/merge", { merge_method: "squash", sha: "abc" }],
+    ],
+  );
+  assert.deepEqual(merged, { merged: true, sha: "squashed", message: "Pull Request successfully merged" });
+});
+
+test("GitHub tries the next merge method when it refuses one the settings did not rule out", async (t) => {
+  const sent: SentRequest[] = [];
+  fakeGitHub(
+    t,
+    ({ method, body }) => {
+      if (method === "GET") return { status: 403, body: { message: "Forbidden" } };
+      return (body as { merge_method: string }).merge_method === "merge"
+        ? { status: 405, body: { message: "Merge commits are not allowed on this repository." } }
+        : { body: { merged: true, sha: "squashed" } };
+    },
+    sent,
+  );
+
+  const merged = await github.mergeChangeRequest(PULL);
+  assert.deepEqual(merges(sent), ["merge", "squash"]);
+  assert.equal(merged.sha, "squashed");
+});
+
+test("GitHub stops at a refusal that is not about the merge method", async (t) => {
+  const sent: SentRequest[] = [];
+  fakeGitHub(
+    t,
+    ({ method }) =>
+      method === "GET" ? { body: {} } : { status: 405, body: { message: "Required status check \"test\" is expected." } },
+    sent,
+  );
+
+  await assert.rejects(github.mergeChangeRequest(PULL), /GitHub refused to merge pull request #7: Required status check "test" is expected\./);
+  assert.deepEqual(merges(sent), ["merge"]);
+});
+
+test("the merge methods follow the repository's settings, unknown ones last", () => {
+  assert.deepEqual(mergeMethodsFor({ allow_merge_commit: true, allow_squash_merge: true, allow_rebase_merge: true }), ["merge", "squash", "rebase"]);
+  assert.deepEqual(mergeMethodsFor({ allow_merge_commit: false, allow_squash_merge: false, allow_rebase_merge: true }), ["rebase"]);
+  assert.deepEqual(mergeMethodsFor({ allow_squash_merge: true }), ["squash", "merge", "rebase"]);
+  assert.deepEqual(mergeMethodsFor({}), ["merge", "squash", "rebase"]);
+  assert.deepEqual(mergeMethodsFor({ allow_merge_commit: false, allow_squash_merge: false, allow_rebase_merge: false }), ["merge"]);
+  assert.equal(refusesMergeMethod(405, "Merge commits are not allowed on this repository."), true);
+  assert.equal(refusesMergeMethod(405, "Squash merges are not allowed on this repository."), true);
+  assert.equal(refusesMergeMethod(405, "Repository rule violations found\n\nThis branch must not contain merge commits."), true);
+  assert.equal(refusesMergeMethod(405, "Pull Request is not mergeable"), false);
+  assert.equal(refusesMergeMethod(409, "Merge commits are not allowed on this repository."), false);
 });

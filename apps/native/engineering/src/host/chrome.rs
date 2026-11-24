@@ -5,12 +5,10 @@
 use super::{AppWindow, PendingClose};
 use crate::shell::{OpenTab, StatusBar, TopBar, TopBarActions};
 use crate::usage::{UsageEvent, UsagePanel};
-use autopilot_plugin::{intents, Intent};
-use autopilot_shared::harness::HarnessPolicy;
 use autopilot_shared::present::{close_guard, runtimes_online, ProjectScope};
 use autopilot_shared::usage::ActiveHarness;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Button, Dialog, Tag};
+use autopilot_ui::{Button, Dialog};
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, IntoElement, SharedString, Window,
 };
@@ -25,6 +23,8 @@ impl AppWindow {
             if self.app(cx).project(id).is_some() {
                 self.open.open(id.clone());
             }
+            // Its sub-views follow its workflow, read afresh on every visit.
+            self.load_workflow(id, cx);
         }
         self.workspace.update(cx, |app, cx| {
             app.scope = scope;
@@ -46,14 +46,10 @@ impl AppWindow {
         self.switcher
             .update(cx, |switcher, cx| switcher.set_data(projects, open, cx));
 
-        // The status bar and its inspector share one reading of the scope,
-        // detected harnesses and the harness/model the current run used.
-        let project = app.scope.project_id().map(str::to_owned);
-        let project_name = app.scope_project().map(|project| project.name.clone());
-        let active = self.active_harness(cx);
-        self.usage.update(cx, |usage, cx| {
-            usage.set_context(project, project_name, app.harnesses, active, cx)
-        });
+        // The status bar and its inspector share one reading of the detected
+        // harnesses; recorded run usage lives on each workstream.
+        self.usage
+            .update(cx, |usage, cx| usage.set_context(app.harnesses, cx));
     }
 
     /// The harness the current context runs (or will run) with: what the view
@@ -64,7 +60,7 @@ impl AppWindow {
             return active;
         }
         if let Some(project) = self.app(cx).scope_project() {
-            let policy = HarnessPolicy::read(&project.configuration);
+            let policy = project.harness_policy();
             if let Some(adapter) = policy.default_harness.clone() {
                 return ActiveHarness {
                     profile: policy.account(&adapter).map(|p| Some(p.to_owned())),
@@ -88,16 +84,6 @@ impl AppWindow {
         cx: &mut Context<Self>,
     ) {
         match event {
-            UsageEvent::Settings { project_id } => {
-                let intent = match project_id {
-                    Some(id) => Intent::new(intents::PROJECT_SETTINGS_OPEN)
-                        .with("id", id.clone())
-                        .in_project(id.clone()),
-                    None => Intent::new(intents::PROJECT_CLOSE),
-                };
-                self.host().intent(intent);
-                self.usage.update(cx, |usage, cx| usage.close(cx));
-            }
             UsageEvent::Refresh => {
                 self.load_machines(cx);
                 self.usage.update(cx, |usage, cx| usage.refresh(cx));
@@ -121,26 +107,32 @@ impl AppWindow {
             .scope
             .project_id()
             .map(|id| SharedString::from(id.to_owned()));
-        let views: Vec<(SharedString, String)> = app
-            .config
-            .resolved
-            .main_views()
-            .map(|view| (app.config.view_title(view).into(), view.id.clone()))
+        // A project tab lists its workflow's sub-views; All Projects lists the
+        // portfolio and All Work.
+        let (entries, selected_view) = self.nav_toggle(cx);
+        let views: Vec<(SharedString, String)> = entries
+            .into_iter()
+            .map(|view| (view.title.into(), view.entry.id))
             .collect();
+        let width = f32::from(window.viewport_size().width);
+        let capacity = crate::shell::top_bar::tab_capacity(
+            width,
+            crate::shell::top_bar::controls_width(views.iter().map(|(label, _)| label.as_ref())),
+        );
         let this = cx.entity().downgrade();
         let close = cx.entity().downgrade();
         let switcher = self.switcher.clone();
         let view = cx.entity().downgrade();
-        let mut bar = TopBar::new(
+        TopBar::new(
             tabs,
             selected,
             views,
-            self.active.clone(),
-            crate::shell::top_bar::tab_capacity(f32::from(window.viewport_size().width)),
+            selected_view,
+            capacity,
             TopBarActions {
-                on_project: Rc::new(move |id, _, cx| {
+                on_project: Rc::new(move |id, window, cx| {
                     let scope = id.map(ProjectScope::Project).unwrap_or(ProjectScope::All);
-                    let _ = this.update(cx, |this, cx| this.set_scope(scope, cx));
+                    let _ = this.update(cx, |this, cx| this.select_scope(scope, window, cx));
                 }),
                 on_close: Rc::new(move |id, _, cx| {
                     let _ = close.update(cx, |this, cx| this.request_close(id, cx));
@@ -153,11 +145,8 @@ impl AppWindow {
                 }),
             },
         )
-        .switcher(self.switcher.clone());
-        for tag in self.active_view().map(|view| view.tags(cx)).unwrap_or_default() {
-            bar = bar.trailing(Tag::new(tag));
-        }
-        bar.trailing(self.capture_trigger(cx))
+        .switcher(self.switcher.clone())
+        .trailing(self.capture_trigger(cx))
     }
 
     /// Close a tab, or hold the close back when the project has running or
@@ -198,6 +187,8 @@ impl AppWindow {
                 app.scope = ProjectScope::All;
                 cx.notify();
             });
+            // Its sub-view is no place to stay: All Projects opens on the portfolio.
+            let _ = self.inbound.unbounded_send(super::data::Inbound::ScopeStart);
         }
         self.sync_shell(cx);
         self.save_state(cx);
@@ -238,7 +229,7 @@ impl AppWindow {
                     .text_size(text::small())
                     .text_color(color(theme().base.faint))
                     .child(
-                        "Closing only removes the tab. The project and its work stay reachable from Open project, All Work and the overflow menu.",
+                        "Closing only removes the tab. The project and its work stay reachable from Open project, All Projects and the overflow menu.",
                     ),
             )
             .footer(keep)
@@ -281,7 +272,7 @@ impl AppWindow {
         let report = crate::bug_report::trigger(
             self.bug_report.read(cx).preparing(),
             move |window, cx| {
-                let _ = report_view.update(cx, |view, cx| view.report_bug(window, cx));
+                let _ = report_view.update(cx, |view, cx| view.report_bug(None, window, cx));
             },
         );
         StatusBar {

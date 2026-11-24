@@ -9,10 +9,11 @@
 use crate::clock::ActivityClock;
 use crate::write::WriteState;
 use autopilot_shared::chat::{
-    ChatEntry, ChatEntryKind, ChatRole, ConfigurationRequestView, RoleLabels,
+    ChatEntry, ChatEntryKind, ChatRef, ChatRole, ConfigurationRequestView, RoleLabels,
 };
 use autopilot_shared::images::AttachmentRef;
 use autopilot_ui::markdown::LinkHandler;
+use autopilot_ui::TranscriptSelection;
 use gpui::{AnyElement, App, Entity, Window};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -60,6 +61,9 @@ pub struct ChatActions {
     /// Open the protected reply for one configuration request. Only an
     /// explicit click takes this path; a new request never changes the input.
     pub begin_config: BeginConfig,
+    /// The chat this is, so a failed call can be reported with where it
+    /// happened. `None` for a fixture.
+    pub chat: Option<ChatRef>,
 }
 
 pub type BeginConfig = Rc<dyn Fn(ConfigurationRequestView, &mut Window, &mut App)>;
@@ -82,6 +86,8 @@ pub struct WidgetCx<'a> {
     pub clocks: &'a HashMap<String, Entity<ActivityClock>>,
     /// Which entries carry a speaker label, and which.
     pub labels: &'a RoleLabels,
+    /// The transcript's text selection, where the surface offers one.
+    pub selection: Option<&'a TranscriptSelection>,
 }
 
 impl WidgetCx<'_> {

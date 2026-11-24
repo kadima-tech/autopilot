@@ -7,6 +7,7 @@ import { DESIGN_GATES, DESIGN_STAGE_LABELS } from "./design-review";
 import type { PromptPartId } from "./prompt-parts";
 import type { ConfigurationRequestView } from "./configuration";
 import { PM_REPORT_EVENT } from "./pm-reports";
+import { investigationWatchLabel, investigationWatchStoppedLabel } from "./investigate";
 
 /*
  * The unified chat model (docs/architecture/04-chat-module.md).
@@ -18,7 +19,7 @@ import { PM_REPORT_EVENT } from "./pm-reports";
  * transcript.
  */
 
-export const ChatSurface = z.enum(["workstream", "planning", "breakout", "design", "supervisor"]);
+export const ChatSurface = z.enum(["workstream", "planning", "breakout", "design", "supervisor", "canvas"]);
 export type ChatSurface = z.infer<typeof ChatSurface>;
 
 export const ChatRef = z.object({ surface: ChatSurface, id: z.string().min(1) });
@@ -34,6 +35,7 @@ export type ToolGrantId =
   | "planning.refine"
   | "planning.note"
   | "planning.config"
+  | "planning.memory"
   | "memory.propose";
 
 export type { PromptPartId };
@@ -218,6 +220,19 @@ export function deliveryNote(delivery: ChatDelivery | null): string | undefined 
     : "The user sent this while you were still working on the previous turn; it was queued until that turn finished. Answer it as a follow-up.";
 }
 
+/**
+ * The harness a user explicitly chose for a chat (`chat.harness.select`). It
+ * holds until they choose again, on every client, and a turn sent without a
+ * harness runs on it; if it cannot run the send is refused, never rerouted.
+ */
+export interface ChatHarnessChoice {
+  adapter: string;
+  /** The imported account; `null` is the project's account for the harness. */
+  profileId: string | null;
+  /** `null` leaves the model to the project's saved one or the harness default. */
+  model: string | null;
+}
+
 export interface ChatView {
   ref: ChatRef;
   spec: ChatSpec;
@@ -226,6 +241,13 @@ export interface ChatView {
   hasOlder: boolean;
   /** Messages accepted but not yet delivered, in delivery order. */
   pending: ChatPendingMessage[];
+  /** The explicit harness choice; `null` is the surface's default routing. */
+  harness: ChatHarnessChoice | null;
+  /**
+   * A workstream chat: the workstream's `version` read before the page, so the
+   * transcript holds at least that state. Absent on other surfaces.
+   */
+  version?: number;
 }
 
 /* ------------------------------------------------------------------ */
@@ -701,6 +723,10 @@ function workstreamLine(row: ChatEventRow): string {
       return "Run started";
     case "attention.resolved":
       return `Attention resolved · ${str(p.dedupeKey)}`;
+    case "investigate.watch.started":
+      return investigationWatchLabel(str(p.stream), str(p.computer));
+    case "investigate.watch.stopped":
+      return investigationWatchStoppedLabel(str(p.stream), str(p.reason));
     // Discovery's own account of itself: one text, shared with the ticket.
     case "discovery.recorded":
     case "discovery.decided":
@@ -712,12 +738,21 @@ function workstreamLine(row: ChatEventRow): string {
     case "workstream.unarchived":
       return "Restored to the lists";
     case "workstream.unpushed.held":
-      return `Unpushed commits are held on ${str(p.runtimeName)}`;
+      return p.refused && typeof p.refused === "object"
+        ? `The forge refused the push; the commits are held on ${str(p.runtimeName)}`
+        : `Unpushed commits are held on ${str(p.runtimeName)}`;
     case "workstream.unpushed.cleared":
       return p.reason === "discarded" ? `Unpushed commits on ${str(p.runtimeName)} were discarded` : "Unpushed commits were pushed";
+    case "git.pushed":
+      return `Pushed ${str(p.sha).slice(0, 7)} to the forge`;
     default:
       return row.type;
   }
+}
+
+/** An approval card or its decision: an engineering run's, or a design run's tool call. */
+function approvalEntries(row: ChatEventRow): ChatEntry[] {
+  return [widgetEntry(row, "system", "approval", row.payload)];
 }
 
 function workstreamEntries(row: ChatEventRow, state: WorkstreamState): ChatEntry[] {
@@ -776,12 +811,22 @@ function workstreamEntries(row: ChatEventRow, state: WorkstreamState): ChatEntry
       return [widgetEntry(row, "system", "run.status", { status: "cancelled", reason: str(p.reason), payload: p })];
     case "approval.requested":
     case "approval.resolved":
-      return [widgetEntry(row, "system", "approval", p)];
+      return approvalEntries(row);
     case "change.requested":
     case "change.opened":
     case "change.ready":
     case "change.failed":
       return [widgetEntry(row, "system", "change", p)];
+    // State the header already shows, not something that happened in the conversation.
+    case "change.observed":
+    case "ci.observed":
+    case "workstream.workspace.chosen":
+    case "workstream.workspace.prepared":
+    case "workstream.workspace.failed":
+    case "workstream.state.baselined":
+    case "run.stop.requested":
+    case "run.status.baselined":
+      return [];
     default:
       return [textEntry(row, "system", workstreamLine(row))];
   }
@@ -819,6 +864,8 @@ export const PLANNING_TRANSCRIPT_TYPES: ReadonlySet<string> = new Set([
   "memory.corrected",
   "breakout.opened",
   "breakout.returned",
+  "approval.requested",
+  "approval.resolved",
   PM_REPORT_EVENT,
 ]);
 
@@ -928,6 +975,9 @@ function planningEntries(row: ChatEventRow, { context, superseded, configuration
       return intentActivityEntries(row);
     case "panel.focus":
       return [widgetEntry(row, "agent", "planning.focus", { focus: p })];
+    case "approval.requested":
+    case "approval.resolved":
+      return approvalEntries(row);
     case "config.requested": {
       const request = configurations.get(str((p as { request?: { id?: unknown } }).request?.id));
       // One card per request, kept at the point it was asked for while later
@@ -1120,6 +1170,9 @@ function designStreamEntries(row: ChatEventRow): ChatEntry[] {
       return [textEntry(row, "user", str(p.text), p.attachments)];
     case "agent.message":
       return [textEntry(row, "agent", str(p.text))];
+    case "approval.requested":
+    case "approval.resolved":
+      return approvalEntries(row);
     default:
       return activityEntries(row);
   }

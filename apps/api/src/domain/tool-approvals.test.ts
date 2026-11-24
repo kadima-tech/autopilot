@@ -258,3 +258,90 @@ test("an always-allow grant reaches the next run and shows in its recorded acces
   );
   assert.ok(policy.rules.some((entry) => entry.rule === "bash:autopilot" && entry.source === "default"));
 });
+
+test("GitHub work outside the intercept list runs without a rule, as the bug report's run needed", async (t) => {
+  const { ask, db } = await runWithToken(t);
+  for (const command of [
+    "gh pr view 499 --json headRefName,commits",
+    "gh pr list --head agent/gh-453-continue-the-snapshot-is-long-032a2",
+    "gh run view 123 --log-failed",
+    "gh issue comment 505 --body done",
+    "git ls-remote origin main",
+  ]) {
+    assert.deepEqual((await ask(command)).result, { decision: "allow" }, command);
+  }
+  assert.equal((await db.rows(`select id from approvals`)).length, 0);
+});
+
+test("an approval-gated GitHub operation always asks, even when the project auto-approves", async (t) => {
+  const { ask, status, commands, db, setConfiguration } = await runWithToken(t);
+  await setConfiguration({ autoApproveTools: true });
+
+  const asked = await ask("gh repo delete acme/app --yes");
+  assert.equal(decisionOf(asked), "pending");
+  const approvalId = approvalOf(asked);
+  const [row] = await db.rows<{ scope: unknown }>(`select scope from approvals where id = $1`, [approvalId]);
+  const scope = typeof row.scope === "string" ? JSON.parse(row.scope) : row.scope;
+  assert.equal(scope.alwaysAsk, true);
+  assert.equal(scope.rule, null, "Always allow cannot cover it");
+  assert.equal(scope.operation, "gh … delete");
+
+  // Switching auto-approve on again does not release it; only the user does.
+  await commands.execute({ type: "project.update", payload: { projectId: "proj_1", configuration: { autoApproveTools: true } } });
+  assert.equal((await status(approvalId)).result?.decision, "pending");
+  const remembered = await commands.execute({ type: "approval.resolve", payload: { approvalId, decision: "approved", remember: true } });
+  assert.equal(remembered.ok, false, "it cannot be remembered");
+  const approved = await commands.execute({ type: "approval.resolve", payload: { approvalId, decision: "approved" } });
+  assert.equal(approved.ok, true, approved.error);
+  assert.equal((await status(approvalId)).result?.decision, "allow");
+
+  // The approval covered that one call: the next one asks again, as does a force push.
+  assert.equal(decisionOf(await ask("gh repo delete acme/app --yes")), "pending");
+  assert.equal(decisionOf(await ask("git push --force origin main")), "pending");
+});
+
+test("a platform-tracked GitHub operation is refused with the platform's way, and nothing is asked", async (t) => {
+  const { ask, db, setConfiguration } = await runWithToken(t);
+  await setConfiguration({ autoApproveTools: true });
+  const created = (await ask("gh pr create --title Fix --body Done")).result as { decision: string; message: string };
+  assert.equal(created.decision, "deny");
+  assert.match(created.message, /autopilot pr open/);
+  const pushed = (await ask("git push origin HEAD")).result as { decision: string; message: string };
+  assert.equal(pushed.decision, "deny");
+  assert.match(pushed.message, /platform pushes this run's branch/);
+  assert.equal((await db.rows(`select id from approvals`)).length, 0);
+});
+
+test("a canvas agent's command waits on an approval card in its own conversation", async (t) => {
+  const db = await openMemoryDb();
+  t.after(() => db.close());
+  await db.exec(`
+    insert into projects (id, name, slug) values ('proj_1','Autopilot','autopilot');
+    insert into planning_conversations (id, project_id, title, kind) values ('pconv_c','proj_1','Canvas','canvas');
+    insert into chat_turns (id, surface, chat_id, conversation_id, request_key, status, adapter, token)
+      values ('pturn_c','canvas','pconv_c','pconv_c','r1','running','claude','canvas-token');
+  `);
+  const store = new EventStore(db);
+  const commands = new CommandService(db, store, new RepoManager(path.join(os.tmpdir(), "autopilot-tool-approvals")), {} as AppUpdater);
+  const asked = await commands.requestToolApproval({ token: "canvas-token", tool: "Bash", input: { command: "pnpm native -- --capture /tmp/x.png" } });
+  assert.equal(asked.ok, true, asked.error);
+  const { decision, approvalId } = asked.result as { decision: string; approvalId: string };
+  assert.equal(decision, "pending");
+  const row = await db.one<Record<string, any>>(`select workstream_id, review_id, run_id, scope from approvals where id = $1`, [approvalId]);
+  assert.equal(row?.workstream_id, null);
+  assert.equal(row?.review_id, null);
+  assert.equal(row?.run_id, "pturn_c");
+  assert.deepEqual(row?.scope.chat, { surface: "canvas", id: "pconv_c", projectId: "proj_1" });
+
+  const chat = await store.readChat({ surface: "canvas", id: "pconv_c" }, { limit: 20 });
+  assert.ok(chat.events.some((event) => event.type === "approval.requested"), "the card is in the canvas conversation");
+
+  const resolved = await commands.execute({ type: "approval.resolve", payload: { approvalId, decision: "approved" } } as any);
+  assert.equal(resolved.ok, true, resolved.error);
+  assert.deepEqual((await commands.toolApprovalStatus({ token: "canvas-token", approvalId })).result, { decision: "allow", note: undefined });
+  const after = await store.readChat({ surface: "canvas", id: "pconv_c" }, { limit: 20 });
+  assert.ok(after.events.some((event) => event.type === "approval.resolved"), "the decision is in the canvas conversation");
+
+  await db.rows(`update chat_turns set status = 'completed' where id = 'pturn_c'`);
+  assert.equal((await commands.requestToolApproval({ token: "canvas-token", tool: "Bash", input: { command: "ls" } })).ok, false);
+});

@@ -9,7 +9,7 @@
 use anyhow::{bail, Result};
 use autopilot_contracts::js;
 use autopilot_contracts::memory::{
-    memory_citation, memory_limits, MemoryAuthor, MemoryCandidate, MemoryDetail, MemoryEmbeddingState,
+    memory_citation, memory_limits, MemoryAuthor, MEMORY_MAX_QUERY_TERMS, MEMORY_QUERY_STOP_WORDS, MemoryCandidate, MemoryDetail, MemoryEmbeddingState,
     MemoryEmbeddingStatus, MemoryIndexState, MemoryIndexStatus, MemoryItem, MemoryQuery, MemorySearchResponse,
     MemorySearchState, MemoryShareView, MemorySourceRef, MemoryVersion,
 };
@@ -28,11 +28,6 @@ const SHARED_COLUMNS: &str = "exists (
   select 1 from memory_shares s where s.memory_id = m.id and s.to_project_id = $1
 ) as is_shared";
 const EMBEDDING_REASON: &str = "No embedding model is configured in this install; search uses the local keyword index.";
-const STOP_WORDS: [&str; 36] = [
-    "the", "and", "for", "with", "that", "this", "from", "into", "when", "where", "what", "how", "our", "your", "are",
-    "was", "were", "has", "have", "had", "not", "but", "its", "their", "them", "then", "than", "all", "any", "can",
-    "could", "should", "would", "about", "over", "under",
-];
 
 /// A JSON value, or one a row stored as its text.
 fn parsed(value: Value) -> Value {
@@ -138,17 +133,35 @@ fn candidate_from_row(row: &PgRow) -> MemoryCandidate {
     }
 }
 
-/// The search terms a reason names: lower case, longer than two characters,
-/// no stop words, at most eight.
+/// The distinguishing words of a query: lower case, longer than two
+/// characters, no stop words, at most `MEMORY_MAX_QUERY_TERMS`, in order.
 fn query_terms(query: &str) -> Vec<String> {
     let mut terms: Vec<String> = Vec::new();
     for term in query.to_lowercase().split(|c: char| !c.is_ascii_lowercase() && !c.is_ascii_digit()) {
-        if term.len() > 2 && !STOP_WORDS.contains(&term) && !terms.iter().any(|seen| seen == term) {
+        if term.len() > 2 && !MEMORY_QUERY_STOP_WORDS.contains(&term) && !terms.iter().any(|seen| seen == term) {
             terms.push(term.to_string());
         }
     }
-    terms.truncate(8);
+    terms.truncate(MEMORY_MAX_QUERY_TERMS);
     terms
+}
+
+/// The full-text query. Any distinguishing word may match (OR): a whole user
+/// message or a ticket objective is the query for recall, and ANDing every
+/// word of it would only recall a claim that repeats the message. Ranking
+/// puts the memories that match the most words first.
+fn full_text_query(text: &str) -> String {
+    let terms = query_terms(text);
+    if terms.is_empty() { text.to_string() } else { terms.join(" or ") }
+}
+
+/// Whether the project can see any memory at all, in any status.
+async fn has_any_memory(db: &PgPool, project_id: &str) -> sqlx::Result<bool> {
+    let found: Option<i32> = sqlx::query_scalar(&format!("select 1 from memories m where {VISIBILITY} limit 1"))
+        .bind(project_id)
+        .fetch_optional(db)
+        .await?;
+    Ok(found.is_some())
 }
 
 fn age_days(iso: &str) -> f64 {
@@ -214,7 +227,7 @@ pub async fn search(db: &PgPool, project_id: &str, query: &MemoryQuery) -> Resul
         "($4 = '' or m.tags ? $4)".to_string(),
         "($5 = '' or m.author_id = $5)".to_string(),
     ];
-    let mut binds: Vec<String> = vec![project_id.into(), text_query.clone(), status, tag.clone(), author];
+    let mut binds: Vec<String> = vec![project_id.into(), full_text_query(&text_query), status, tag.clone(), author];
     if !text_query.is_empty() {
         binds.push(like);
         let like_param = format!("${}", binds.len());
@@ -307,10 +320,12 @@ pub async fn search(db: &PgPool, project_id: &str, query: &MemoryQuery) -> Resul
             item
         })
         .collect();
-    let state = match (total, text_query.is_empty()) {
-        (0, false) => MemorySearchState::NoMatch,
-        (0, true) => MemorySearchState::Empty,
-        _ => MemorySearchState::Ok,
+    let state = if total > 0 {
+        MemorySearchState::Ok
+    } else if has_any_memory(db, project_id).await? {
+        MemorySearchState::NoMatch
+    } else {
+        MemorySearchState::Empty
     };
     Ok(MemorySearchResponse {
         query: text_query,
@@ -443,8 +458,15 @@ mod tests {
     #[test]
     fn query_terms_drop_short_and_stop_words() {
         assert_eq!(query_terms("How the Billing-API retries, retries and fails"), vec!["billing", "api", "retries", "fails"]);
-        let many = "alpha bravo charlie delta echo foxtrot golf hotel india juliet";
-        assert_eq!(query_terms(many).len(), 8);
+        assert_eq!(query_terms("please, thanks, okay"), Vec::<String>::new(), "chat filler is not a search term");
+        let many: Vec<String> = (0..30).map(|n| format!("word{n}")).collect();
+        assert_eq!(query_terms(&many.join(" ")).len(), MEMORY_MAX_QUERY_TERMS);
+    }
+
+    #[test]
+    fn full_text_queries_or_the_distinguishing_words() {
+        assert_eq!(full_text_query("Please check how billing retries work"), "check or billing or retries or work");
+        assert_eq!(full_text_query("the and"), "the and", "with no distinguishing word the text is searched as written");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use super::{missing, AppWindow, ImportProjects, OpenView, ShowView, KEY_CONTEXT};
 use crate::capture::ToggleCapture;
-use crate::{bug_report, capture, palette};
+use crate::{bug_report, capture, palette, updates};
 use autopilot_plugin::{Host, HostRequest, Intent, Plugin, Registry, View, ViewContext};
 use autopilot_shared::layout::{LayoutView, WorkspaceConfig};
 use autopilot_shared::present::ProjectScope;
@@ -16,6 +16,7 @@ pub fn plugins(extra: &[Box<dyn Plugin>]) -> (Registry, Vec<KeyBinding>) {
     let mut registry = Registry::default();
     registry.install(&autopilot_plugin_engineering::EngineeringPlugin);
     registry.install(&autopilot_plugin_design::DesignPlugin);
+    registry.install(&autopilot_plugin_canvas::CanvasPlugin);
     registry.install(&autopilot_plugin_planning::PlanningPlugin);
     registry.install(&autopilot_plugin_projects::ProjectsPlugin);
     registry.install(&autopilot_plugin_settings::SettingsPlugin);
@@ -47,6 +48,7 @@ fn rebind_keys(config: &WorkspaceConfig, plugins: &[KeyBinding], cx: &mut App) {
     cx.bind_keys(super::switcher::bindings());
     cx.bind_keys(capture::bindings());
     cx.bind_keys(bug_report::bindings());
+    cx.bind_keys(updates::bindings());
     cx.bind_keys([
         KeyBinding::new("1", ShowActivity, Some(&list)),
         KeyBinding::new("2", ShowChanges, Some(&list)),
@@ -73,6 +75,8 @@ fn menus(config: &WorkspaceConfig) -> Vec<Menu> {
         Menu {
             name: "Autopilot".into(),
             items: vec![
+                MenuItem::action(autopilot_shared::app_update::MENU_ITEM, updates::CheckForUpdates),
+                MenuItem::separator(),
                 MenuItem::action("Settings…", OpenPreferences),
                 MenuItem::separator(),
                 MenuItem::action("Quit Autopilot", Quit),
@@ -128,9 +132,7 @@ impl AppWindow {
             .views
             .iter()
             .filter(|(id, open)| {
-                config
-                    .resolved
-                    .view(id)
+                self.nav_entry(id, cx)
                     .is_none_or(|view| view.contribution != open.contribution)
             })
             .map(|(id, _)| id.clone())
@@ -174,6 +176,24 @@ impl AppWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A project tab opens on `wanted` when it is one of the project's
+        // sub-views, else where that project was left (Planning at first).
+        if self.app(cx).scope.project_id().is_some() {
+            let listed = wanted.and_then(|id| {
+                autopilot_shared::navigation::find(&self.nav_views(cx), id).map(|view| view.id().to_owned())
+            });
+            match listed {
+                Some(id) => {
+                    self.active.clear();
+                    self.show_view(&id, window, cx);
+                }
+                None => {
+                    self.active.clear();
+                    self.show_scope_start(window, cx);
+                }
+            }
+            return;
+        }
         let start = self
             .config(cx)
             .resolved
@@ -230,7 +250,7 @@ impl AppWindow {
     /// Show a view by its layout id. A view the layout places in Preferences
     /// opens that window instead and leaves the main window where it is.
     pub(super) fn show_view(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(entry) = self.config(cx).resolved.view(id).cloned() else {
+        let Some(entry) = self.nav_entry(id, cx) else {
             return;
         };
         if self
@@ -245,9 +265,11 @@ impl AppWindow {
         self.ensure_view(&entry, window, cx);
         self.pending_start = None;
         if self.active == entry.id {
+            self.remember_view(cx);
             return;
         }
         self.active = entry.id;
+        self.remember_view(cx);
         self.note = None;
         self.sync_shell(cx);
         self.save_state(cx);
@@ -269,8 +291,8 @@ impl AppWindow {
             return;
         };
         let element = open.view.element();
-        let capture = self.preferences_capture.take();
-        self.preferences = crate::preferences::open(self.preferences.take(), element, capture, cx);
+        let (capture, size) = self.preferences_capture.take().map_or((None, None), |(flags, size)| (Some(flags), size));
+        self.preferences = crate::preferences::open(self.preferences.take(), element, capture, size, cx);
     }
 
     /// Hand an intent to the view on show. `false` when it does not handle it.

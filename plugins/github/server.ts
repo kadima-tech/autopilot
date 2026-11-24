@@ -1,4 +1,5 @@
 import { defineTrustedPlugin } from "../../apps/api/src/plugins/trusted";
+import { appReleaseOptionsFromEnv, registerAppReleaseRoutes } from "./app-releases";
 import { bugReportOptionsFromEnv } from "./bug-report";
 import { registerBugReportRoutes } from "./bug-report-routes";
 import { github } from "./forge";
@@ -9,7 +10,7 @@ import { registerGithubRoutes } from "./routes";
 
 export default defineTrustedPlugin({
   setup(host) {
-    const { db, store } = host.core;
+    const { db } = host.core;
     // Pushes, pull requests and mirror clones use the GitHub connection made
     // in the app when the environment has no GITHUB_TOKEN; it is refreshed
     // before use.
@@ -23,13 +24,19 @@ export default defineTrustedPlugin({
     host.agents?.extend(REPOSITORY_PM_INSTRUCTIONS);
     host.trackers.register(githubIntegrationDriver);
     host.forges.register(github);
-    host.core.routes((app) => {
-      registerGithubRoutes(app, db, store);
-      registerBugReportRoutes(app, {
-        ...bugReportOptionsFromEnv(),
-        fetch: (input, init) => fetch(input, init),
-        resolveToken: () => github.token(),
-      });
+  },
+  routes(app, { db, store }) {
+    registerGithubRoutes(app, db, store);
+    registerBugReportRoutes(app, {
+      ...bugReportOptionsFromEnv(),
+      fetch: (input, init) => fetch(input, init),
+      resolveToken: () => github.token(),
+    });
+    registerAppReleaseRoutes(app, {
+      ...appReleaseOptionsFromEnv(),
+      fetch: (input, init) => fetch(input, init),
+      download: (url, init) => fetch(url, init),
+      resolveToken: () => github.token(),
     });
   },
 });

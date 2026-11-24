@@ -43,7 +43,7 @@ client secret is stored, and there is no callback URL to register.
 
    ```bash
    GITHUB_OAUTH_CLIENT_ID=Iv1.example
-   GITHUB_OAUTH_SCOPE=repo
+   GITHUB_OAUTH_SCOPE="repo workflow read:packages"
    ```
 
    The API loads `.env` itself, so this works with `pnpm dev`, `pnpm dev:api`
@@ -61,7 +61,7 @@ client secret is stored, and there is no callback URL to register.
 | Environment variable | Meaning |
 | --- | --- |
 | `GITHUB_OAUTH_CLIENT_ID` | Client id of the OAuth App. `GITHUB_CLIENT_ID` is accepted as a fallback. |
-| `GITHUB_OAUTH_SCOPE` | Space-separated scopes. Default `repo`; use `public_repo` if every connected repository is public. |
+| `GITHUB_OAUTH_SCOPE` | Space-separated scopes. Default `repo workflow read:packages` (`docs/github-access.md` says why); use `public_repo` if every connected repository is public. |
 | `GITHUB_OAUTH_BASE_URL` | GitHub web host for GitHub Enterprise; defaults to `https://github.com`. |
 
 The device-flow endpoints live on the GitHub web host, while the issue API uses

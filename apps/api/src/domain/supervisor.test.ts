@@ -189,6 +189,35 @@ test("the Head of Product chat shows the agent working from the moment the quest
   assert.equal(done.entries.find(e=>e.kind==="activity")!.activity!.live,false);
 });
 
+test("the Head of Product runs on the harness and model chosen in its composer", async t => {
+  const f = await fixture(t);
+  await f.db.rows(`update runtimes set capabilities='{"adapters":["codex","claude"],"supervisorChat":true}'::jsonb where id='runtime'`);
+  assert.equal((await f.engine.view(f.ref)).spec.composer.harnessPicker, true);
+  await f.engine.selectHarness(f.ref, {adapter:"claude",model:"claude-opus-4-1"});
+  assert.deepEqual((await f.engine.view(f.ref)).harness, {adapter:"claude",profileId:null,model:"claude-opus-4-1"});
+  const queued = await f.engine.send(f.ref, {text:"Where are we?",requestKey:"chosen"});
+  const turn = (await f.db.one<any>(`select adapter,model from chat_turns where id=$1`,[queued.turnId]))!;
+  assert.deepEqual({adapter:turn.adapter,model:turn.model},{adapter:"claude",model:"claude/claude-opus-4-1"});
+  // Only a runtime with the chosen harness takes the turn.
+  assert.equal(await f.supervisor.agent.claimNext("runtime",["codex"]),null);
+  const lease = (await f.supervisor.agent.claimNext("runtime",["claude"]))!;
+  assert.equal(lease.adapter,"claude");
+  assert.equal(lease.model,"claude/claude-opus-4-1");
+});
+
+test("a chosen Head of Product harness that cannot run refuses the send instead of routing elsewhere", async t => {
+  const f = await fixture(t);
+  await f.db.rows(`update runtimes set capabilities=capabilities || '{"supervisorChat":true}'::jsonb where id='runtime'`);
+  await f.engine.selectHarness(f.ref, {adapter:"grok"});
+  await assert.rejects(f.engine.send(f.ref, {text:"Where are we?",requestKey:"unavailable"}), /grok/);
+  assert.equal((await f.db.rows(`select id from chat_turns`)).length,0);
+  assert.equal((await f.engine.view(f.ref)).entries.filter(e=>e.kind==="text").length,0);
+  // Back to the default routing, the turn runs again.
+  await f.engine.selectHarness(f.ref, {adapter:null});
+  const queued = await f.engine.send(f.ref, {text:"Where are we?",requestKey:"default"});
+  assert.equal((await f.db.one<any>(`select adapter from chat_turns where id=$1`,[queued.turnId]))!.adapter,"codex");
+});
+
 test("supervisor answer is withheld when its project visibility changes mid-turn", async t => {
   const f = await fixture(t);
   await f.db.rows(`update runtimes set capabilities=capabilities || '{"supervisorChat":true}'::jsonb where id='runtime'`);

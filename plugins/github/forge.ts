@@ -8,6 +8,7 @@ import {
   type ChangeRequest,
   type ChangeRequestInput,
   type ChangeRequestStatus,
+  type CloseChangeRequestInput,
   type MergeChangeRequestInput,
   type MergeChangeRequestResult,
   type ProviderStatus,
@@ -23,6 +24,41 @@ import { markGithubNeedsReauthorization, redactGithubSecrets } from "./github";
 const API = "https://api.github.com";
 
 type Row = Record<string, any>;
+
+export type GithubMergeMethod = "merge" | "squash" | "rebase";
+
+/** The merge settings `GET /repos/{slug}` returns; absent when the token may not read them. */
+export interface RepositoryMergeSettings {
+  allow_merge_commit?: boolean;
+  allow_squash_merge?: boolean;
+  allow_rebase_merge?: boolean;
+}
+
+/**
+ * The merge methods to try, in order: the ones the repository allows first
+ * (a merge commit, then squash, then rebase), then the ones whose setting is
+ * unknown. Methods the repository explicitly disallows are never tried.
+ */
+export function mergeMethodsFor(settings: RepositoryMergeSettings): GithubMergeMethod[] {
+  const allowed: Array<[GithubMergeMethod, boolean | undefined]> = [
+    ["merge", settings.allow_merge_commit],
+    ["squash", settings.allow_squash_merge],
+    ["rebase", settings.allow_rebase_merge],
+  ];
+  const methods = [
+    ...allowed.filter(([, allow]) => allow === true),
+    ...allowed.filter(([, allow]) => allow === undefined),
+  ].map(([method]) => method);
+  return methods.length ? methods : ["merge"];
+}
+
+/** GitHub refused the merge method itself (not the pull request), so another method may succeed. */
+export function refusesMergeMethod(status: number, message: string): boolean {
+  if (status !== 405 && status !== 422) return false;
+  return /\b(merge commits|squash merges|rebase merges)\b.*\bnot allowed\b|linear history|must not contain merge commits/i.test(
+    message,
+  );
+}
 
 interface GitHubIdentity {
   token: string;
@@ -180,7 +216,7 @@ class GitHubProvider implements RepoProvider {
         : [],
     );
     const account = login ? `GitHub account ${login}` : "the connected GitHub account";
-    const scope = scopes.includes("repo") ? "a valid repo-scoped credential" : 'the "repo" scope';
+    const scope = scopes.includes("repo") ? "a valid repo-scoped credential" : 'the "repo" and "workflow" scopes';
     const remote = (() => {
       try {
         const url = new URL(input.remoteUrl);
@@ -348,37 +384,83 @@ class GitHubProvider implements RepoProvider {
     const identity = await this.identity();
     if (!identity) throw new Error("GitHub is not authenticated");
 
-    const res = await fetch(`${API}/repos/${slug}/pulls/${input.number}/merge`, {
-      method: "PUT",
-      headers: {
-        authorization: `Bearer ${identity.token}`,
-        accept: "application/vnd.github+json",
-        "content-type": "application/json",
-        "user-agent": "autopilot",
-      },
-      body: JSON.stringify({
-        merge_method: "merge",
-        ...(input.sha ? { sha: input.sha } : {}),
-      }),
-    });
-
-    const payload = (await res.json().catch(() => ({}))) as {
-      merged?: boolean;
-      sha?: string;
-      message?: string;
-      documentation_url?: string;
+    const headers = {
+      authorization: `Bearer ${identity.token}`,
+      accept: "application/vnd.github+json",
+      "content-type": "application/json",
+      "user-agent": "autopilot",
     };
-    if (!res.ok || payload.merged === false) {
-      throw new Error(
-        `GitHub refused to merge pull request #${input.number}: ${payload.message ?? `HTTP ${res.status}`}`,
-      );
+
+    // Each repository decides which merge methods it allows; use the first it
+    // allows, and when GitHub still refuses a method (a ruleset requiring
+    // linear history, or settings the token cannot read) try the next one.
+    const settings = await fetch(`${API}/repos/${slug}`, { headers })
+      .then((res) => (res.ok ? (res.json() as Promise<RepositoryMergeSettings>) : {}))
+      .catch(() => ({}));
+    const methods = mergeMethodsFor(settings);
+
+    let refusal = "";
+    for (const method of methods) {
+      const res = await fetch(`${API}/repos/${slug}/pulls/${input.number}/merge`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({
+          merge_method: method,
+          ...(input.sha ? { sha: input.sha } : {}),
+        }),
+      });
+
+      const payload = (await res.json().catch(() => ({}))) as {
+        merged?: boolean;
+        sha?: string;
+        message?: string;
+        documentation_url?: string;
+      };
+      if (res.ok && payload.merged !== false) {
+        return {
+          merged: true,
+          sha: payload.sha ?? null,
+          message: String(payload.message ?? "merged"),
+        };
+      }
+      refusal = payload.message ?? `HTTP ${res.status}`;
+      if (!refusesMergeMethod(res.status, refusal)) break;
     }
 
-    return {
-      merged: true,
-      sha: payload.sha ?? null,
-      message: String(payload.message ?? "merged"),
+    throw new Error(`GitHub refused to merge pull request #${input.number}: ${refusal}`);
+  }
+
+  /** A pull request is an issue to GitHub, so the reason is an issue comment; the close is a state update. */
+  async closeChangeRequest(input: CloseChangeRequestInput): Promise<ChangeRequestStatus> {
+    const slug = parseRepoSlug(input.repo.remoteUrl) ?? input.repo.slug;
+    const identity = await this.identity();
+    if (!identity) throw new Error("GitHub is not authenticated");
+    const headers = {
+      authorization: `Bearer ${identity.token}`,
+      accept: "application/vnd.github+json",
+      "content-type": "application/json",
+      "user-agent": "autopilot",
     };
+    const refused = async (res: Response) => {
+      const payload = (await res.json().catch(() => ({}))) as { message?: string };
+      return new Error(`GitHub refused to close pull request #${input.number}: ${payload.message ?? `HTTP ${res.status}`}`);
+    };
+
+    if (input.comment) {
+      const res = await fetch(`${API}/repos/${slug}/issues/${input.number}/comments`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ body: input.comment }),
+      });
+      if (!res.ok) throw await refused(res);
+    }
+    const res = await fetch(`${API}/repos/${slug}/pulls/${input.number}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ state: "closed" }),
+    });
+    if (!res.ok) throw await refused(res);
+    return this.getChangeRequest(input.repo, input.number);
   }
 
   async compare(remoteUrl: string, base: string, head: string): Promise<BranchComparison> {

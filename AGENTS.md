@@ -56,6 +56,26 @@ described in `docs/server.md`.
   `packages/contracts` helper exists once, in `shared`, and keeps the
   contract's tests.
 
+## Platform before user
+
+Before an error, a prompt or a screen asks the user to configure, choose or
+supply something (a folder, a repository, a computer, a setting, a
+credential), check that the platform can't do it itself: it may already know
+the answer, or be able to take the step. Ask only for what it cannot, and say
+why. "Choose the folder in settings" while the platform could record the
+folder itself is the failure this rule exists for.
+
+## A bug fix reproduces the failure first
+
+For a bug, observe the failure before changing code (an
+`autopilot investigate run` where it happens, a tool call, or a test that
+fails before the change) and prove the fix by running the same reproduction
+again. A test that mocks the condition in question does not count on its
+own. On a bug ticket, discovery records the reproduction (or is blocked on
+the access needed to reproduce it), and `autopilot pr open --reproduced …`
+adds its before and after output to the pull request. See
+`docs/proposals/agents-investigate-what-the-user-sees.md` §3.4.
+
 ## Contracts: TypeScript and Rust
 
 `packages/contracts` (TypeScript) and `crates/contracts` (Rust,

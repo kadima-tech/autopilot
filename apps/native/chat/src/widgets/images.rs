@@ -243,6 +243,7 @@ mod tests {
                 answer: Rc::new(|_, _, _| {}),
                 open_images: Rc::new(|_, _, _, _| {}),
                 begin_config: Rc::new(|_, _, _| {}),
+                chat: None,
             };
             let clocks = HashMap::new();
             let labels = autopilot_shared::chat::RoleLabels::default();
@@ -257,6 +258,7 @@ mod tests {
                 pinned: false,
                 clocks: &clocks,
                 labels: &labels,
+                selection: None,
             };
             let tile = self.tile.clone();
             div().w(px(400.)).flex().flex_col().child(

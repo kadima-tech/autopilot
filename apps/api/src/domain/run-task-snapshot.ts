@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { RunContextSnapshot, RunContextState, RunTaskSnapshot, WorkstreamTaskSnapshot } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { DESIGN_MISSING, type SuppliedDesign } from "./design-handoff";
 import { getProjectTaskView } from "./project-tasks";
 
 type Row = Record<string, any>;
@@ -84,7 +85,7 @@ export async function captureRunTaskSnapshot(
  */
 export async function workstreamTaskSnapshot(db: Db, workstreamId: string): Promise<WorkstreamTaskSnapshot> {
   const run = await db.one<Row>(
-    `select r.id, r.status, r.task_snapshot, r.context_snapshot, w.project_task_id
+    `select r.id, r.status, r.error, r.error_code, r.task_snapshot, r.context_snapshot, w.project_task_id
        from workstreams w
        left join runs r on r.workstream_id = w.id
       where w.id = $1
@@ -105,6 +106,7 @@ export async function workstreamTaskSnapshot(db: Db, workstreamId: string): Prom
     current: current ? { id: current.id, projectId: current.projectId, title: current.title } : null,
     changed: Boolean(snapshot && (!current || snapshot.fingerprint !== fingerprint(current))),
     context,
+    designMissing: run?.error_code === DESIGN_MISSING ? String(run.error ?? "") : null,
     // A run that was never leased has simply not captured anything yet; one
     // that ran without a context snapshot predates capture. Never fall back to
     // live project state.
@@ -116,6 +118,13 @@ export async function workstreamTaskSnapshot(db: Db, workstreamId: string): Prom
           ? "pending"
           : "missing",
   };
+}
+
+/** The pinned design recorded as supplied to a run, from its context snapshot; null when it had none. */
+export function runSuppliedDesign(run: Row | null | undefined): SuppliedDesign | null {
+  const design = parseJson<RunContextSnapshot>(run?.context_snapshot)?.design;
+  if (!design?.versionId) return null;
+  return { reviewId: design.reviewId, versionId: design.versionId, version: design.version, title: design.title };
 }
 
 /** A jsonb column as its read model; malformed or absent values are absent, never guessed. */
