@@ -82,7 +82,11 @@ test("a saved project receives pr.opened on the review node, and an unset projec
     type: "ticket.ready",
     payload: { id: "pr_1", paths: ["README.md"] },
   });
-  assert.equal(ignored.deliveries.length, 0);
+  // No link carries ticket.ready, so it falls back to the entry and not the review node.
+  assert.deepEqual(
+    ignored.deliveries.map((delivery) => delivery.agent),
+    ["autopilot.planning/pm"],
+  );
 
   const unset = await deliverWorkflowEvent(db, {
     projectId: "proj_unset",
