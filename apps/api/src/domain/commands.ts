@@ -5556,6 +5556,8 @@ export class CommandService {
     // window, a worker start, a tracker import) is merged in, not a reason to
     // refuse the move: refusing snapped the card back and started nothing.
     // Only the moved card changes column; the others only get a position.
+    // A new position is not activity on a ticket, so only the moved card's
+    // updated_at changes: the board's "recently touched" filter reads it.
     const ordered = await this.db.tx(async (tx) => {
       const current = await tx.rows<Row>(
         `select id from project_tasks where status = $1 order by sort_order asc, created_at asc`,
@@ -5564,7 +5566,9 @@ export class CommandService {
       const merged = mergeColumnOrder(current.map((row) => String(row.id)), taskIds, taskId);
       for (const [index, id] of merged.entries()) {
         await tx.rows(
-          `update project_tasks set status = $2, sort_order = $3, updated_at = now()
+          `update project_tasks
+              set status = $2, sort_order = $3,
+                  updated_at = case when id = $4 then now() else updated_at end
             where id = $1 and (id = $4 or status = $2)`,
           [id, status, index, taskId],
         );
