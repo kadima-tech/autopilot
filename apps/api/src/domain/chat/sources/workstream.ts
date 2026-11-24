@@ -27,7 +27,7 @@ import {
   workspaceWaitReason,
 } from "../../forge-workspace";
 import { providerForRemote, remoteHost, sealedForgeAccess } from "../../providers";
-import { previousRunBrief } from "../../run-brief";
+import { runKickoffBrief } from "../../workstream-brief";
 import { pinLeaseTools, resolveLeaseToolGrants } from "../../tools";
 import { sameToken, type GitGrant } from "../../git-http";
 import { baseRefFor, type RepoManager } from "../../repo-manager";
@@ -899,6 +899,7 @@ export class WorkstreamTurnSource implements TurnSource {
         "playbook.record": `${this.apiBaseUrl}/api/agent/tools/playbook`,
         "repo.switch": switchable ? `${this.apiBaseUrl}/api/agent/tools/repo-switch` : null,
         investigate: `${this.apiBaseUrl}/api/agent/tools/investigate`,
+        "workstream.status": `${this.apiBaseUrl}/api/agent/tools/status`,
       },
     });
     // The prompt is built from the advertised URLs, so a revoked tool must not
@@ -1018,7 +1019,7 @@ export class WorkstreamTurnSource implements TurnSource {
     // screenshot it, and its rules) reach every engineering run.
     const playbook = projectPlaybook(projectConfiguration);
     task.objective += playbookPrompt(playbook, playbookRecords(projectConfiguration));
-    task.objective += await previousRunBrief(this.db, String(wsId), String(run.id));
+    task.objective += await runKickoffBrief(this.db, String(wsId), String(run.id), { statusTool: granted.has("workstream.status") });
     // Recording is offered only to a run that can do it.
     if (granted.has("playbook.record")) task.objective += playbookRecordPrompt(playbook);
     if (granted.has("repo.switch")) task.objective += repoSwitchPrompt(projectRepoList, project?.repo_id);

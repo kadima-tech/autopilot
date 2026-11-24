@@ -286,6 +286,15 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     ],
     roles: ["engineering"],
   },
+  {
+    key: "workstream.status",
+    name: "Read this work's state",
+    description:
+      "Read the workstream's state as the platform recorded it: whether its commits are on the forge or only on one computer, the pull request and whether it can merge, CI, how the previous run ended and what waits on the user. The same state the app shows.",
+    permission: "workstream:read",
+    parameters: [],
+    roles: ["engineering"],
+  },
 ];
 
 /**
@@ -295,7 +304,7 @@ const BUILTIN_TOOLS: BuildinTool[] = [
  * at all. A revoked grant keeps its row, so an upgrade never resurrects it; a
  * grant that was never seeded has no row, so an upgrade can add it.
  */
-const SEED_VERSION = 9;
+const SEED_VERSION = 10;
 const SEED_KEY = "toolCatalogSeedVersion";
 
 function asRecord(value: unknown): Record<string, unknown> {

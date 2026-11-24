@@ -14,6 +14,7 @@
 //! autopilot discovery record …  discovery.record: record what discovery found on an engineering ticket
 //! autopilot playbook set …      playbook.record: record how to run, test or screenshot the project
 //! autopilot repo switch …       repo.switch: move the ticket to another repository of the project
+//! autopilot status [--json]     workstream.status: read the work's state as the platform recorded it
 //! autopilot planning <tool> …   planning.<tool>: PM and breakout project tools
 //! autopilot investigate …       investigate: look at a computer, an app on it or a live system, under the user's permission rules
 //! autopilot tool <key> …        a tool a plugin provides (files it returns are written to .autopilot/tool-files)
@@ -219,6 +220,7 @@ const USAGE: &str = "usage:
   autopilot discovery record [--input JSON | --input-file FILE]
   autopilot playbook set <toolchains|run|runFake|runReal|build|test|capture> --command \"...\" [--note \"...\"]
   autopilot repo switch <repository> [--reason \"...\"]
+  autopilot status [--json]
   autopilot planning context|focus|action|plan|refine|note|config|memory [--input JSON | --input-file FILE]
   autopilot investigate targets
   autopilot investigate request --target \"<name>\" [--computer <id|name>] --scope \"<what and why>\" [--kind app|computer] [--log PATH]... [--data-dir PATH] [--process NAME] [--port N] [--cwd PATH]
@@ -320,6 +322,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             (format!("planning.{tool}"), rest, Verb::Planning)
         }
         ["investigate", rest @ ..] => ("investigate".into(), rest, Verb::Investigate),
+        ["status", rest @ ..] => ("workstream.status".into(), rest, Verb::Status),
         ["tool", rest @ ..] => {
             let Some(key) = rest.first() else { return ToolOutcome::usage("tool needs the tool's key") };
             ((*key).to_owned(), rest, Verb::Plugin)
@@ -335,6 +338,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             Verb::Planning => format!("planning {} is not available on this run", rest[0]),
             Verb::Plugin => format!("the tool {} is not available on this run", rest[0]),
             Verb::Investigate => "investigate is not available on this run".to_owned(),
+            Verb::Status => "status is not available on this run".to_owned(),
             _ => "this command is not available on this run".to_owned(),
         };
         return ToolOutcome::usage(&refusal);
@@ -355,6 +359,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         Verb::Planning => planning_tool(&rest, url, &auth).await,
         Verb::Plugin => plugin_tool(&rest[1..], url, &auth).await,
         Verb::Investigate => investigate::run(&rest, url, &auth, &config).await,
+        Verb::Status => workstream_status(&rest, url, &auth).await,
     }
 }
 
@@ -370,6 +375,7 @@ enum Verb {
     Planning,
     Plugin,
     Investigate,
+    Status,
 }
 
 /// POST to the control plane; `Err` holds the message to print.
@@ -604,6 +610,27 @@ async fn memory_propose(args: &[String], url: &str, auth: &Auth) -> ToolOutcome 
         Ok(data) => {
             let mut lines = vec![result_text(&data, "message").unwrap_or_else(|| "Candidate learning recorded. No memory was written.".to_owned())];
             lines.extend(result_text(&data, "candidateId"));
+            ToolOutcome::print(lines)
+        }
+    }
+}
+
+/// `autopilot status`: the work's state as the platform recorded it, one line
+/// each, or the whole record with `--json`.
+async fn workstream_status(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
+    let as_json = match args {
+        [] => false,
+        [flag] if flag == "--json" => true,
+        _ => return ToolOutcome::usage("status takes only --json"),
+    };
+    match post(url, auth, &json!({})).await {
+        Err(message) => ToolOutcome::fail(message),
+        Ok(data) => {
+            let result = data.get("result").cloned().unwrap_or(Value::Null);
+            if as_json {
+                return ToolOutcome::print(vec![serde_json::to_string_pretty(&result["state"]).unwrap_or_default()]);
+            }
+            let lines = result["lines"].as_array().map(|lines| lines.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default();
             ToolOutcome::print(lines)
         }
     }
@@ -914,6 +941,35 @@ mod tests {
         let answer: Value = serde_json::from_str(&outcome.stdout[0]).unwrap();
         assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
         assert_eq!(answer["hookSpecificOutput"]["permissionDecisionReason"], "Missing grant: `pnpm add` for this project.");
+    }
+
+    #[tokio::test]
+    async fn status_prints_the_recorded_state_and_needs_its_grant() {
+        use std::io::{Read as _, Write as _};
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), r#"{"grants":{"image.add":"http://127.0.0.1:9/x"},"token":"t"}"#).unwrap();
+        let refused = run_tool_command(vec!["status".into()], Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(refused.code, 2);
+        assert!(refused.stderr[0].starts_with("autopilot: status is not available on this run"));
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/api/agent/tools/status", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            let read = stream.read(&mut buf).unwrap();
+            let body = json!({ "ok": true, "result": { "state": { "presentation": { "state": "ci_failing" } }, "lines": ["State: CI failing.", "No pull request is open yet."] } }).to_string();
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            String::from_utf8_lossy(&buf[..read]).to_string()
+        });
+        std::fs::write(dir.path().join(CONFIG_FILE), json!({ "grants": { "workstream.status": url }, "token": "t" }).to_string()).unwrap();
+        let outcome = run_tool_command(vec!["status".into()], Some(dir.path()), &mut std::io::empty()).await;
+        let request = server.join().unwrap();
+        assert_eq!(outcome.code, 0, "{:?}", outcome.stderr);
+        assert_eq!(outcome.stdout, vec!["State: CI failing.", "No pull request is open yet."]);
+        assert!(request.to_lowercase().contains("authorization: bearer t"), "{request}");
+        let bad = run_tool_command(vec!["status".into(), "--all".into()], Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(bad.code, 2);
     }
 
     #[tokio::test]

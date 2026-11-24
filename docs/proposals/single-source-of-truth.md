@@ -3,8 +3,8 @@
 > **Status:** Phases 0–2 implemented on 2026-11-22, except step 2c, which was
 > dropped (see Phase 2). The rebuild-from-log test landed on 2026-11-23. Not done from Phase 0: flagging GitHub connections
 > made before the `workflow` scope was requested (the refused-push attention
-> names the fix instead). Phase 3 implemented on 2026-11-24. Phases 4–5 not
-> started.
+> names the fix instead). Phases 3 and 5 implemented on 2026-11-24. Phase 4
+> not started.
 >
 > **Trigger:** workstream `ws_bafadf79e2` ("App locks up when volume disappears
 > for a moment"). The agent reported the work as committed and the pull request
@@ -262,6 +262,24 @@ The original plan:
   transcript and header can be matched.
 
 ### Phase 5 — The agent reads the same state (D6)
+
+Done:
+
+- `apps/api/src/domain/workstream-brief.ts` builds a workstream's state from
+  its projection (the view with its `presentation`, `ci` and change request,
+  the projected head and unpushed columns, the previous run, open attention
+  items). It replaces `run-brief.ts`, which read columns ad hoc. A follow-up
+  run's objective gets "Where this work stands": how the previous run ended,
+  the state's label, whether the forge has the commits (or which computer
+  holds them, with the refusal's fix), the pull request and its readiness,
+  CI, and what waits on the user.
+- `autopilot status [--json]` (grant `workstream.status`, served at
+  `/api/agent/tools/status`) returns the same state and its lines, for the
+  live run's own workstream only. The brief tells a run with the grant to
+  check before it claims. A worker that predates the verb answers "unknown
+  command"; workers now follow main by themselves.
+
+The original plan:
 
 - The run brief from Phase 0 is generated from the projection by a shared
   module, not assembled ad hoc.

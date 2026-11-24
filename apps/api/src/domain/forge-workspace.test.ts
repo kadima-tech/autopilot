@@ -705,7 +705,7 @@ test("a push the forge refuses for good is not repeated by every run: it waits u
   assert.equal((await attentionsOf(f.db, created.workstreamId)).some((item) => item.action === "push"), false);
   const second = (await f.claim())!;
   assert.equal(second.runId, "run_2");
-  assert.match(second.task.objective, /## How the previous run ended \(recorded by the platform\)\n- It failed: The work is committed on Studio but was not pushed\./);
+  assert.match(second.task.objective, /## Where this work stands \(recorded by the platform\)\n- The previous run failed: The work is committed on Studio but was not pushed\./);
   assert.match(second.task.objective, /exist only on Studio; the forge does not have them\./);
   const nothing = await retry();
   assert.deepEqual([nothing.ok, nothing.error], [false, "No push of this workstream is waiting to be retried"]);

@@ -49,6 +49,7 @@ export const CORE_TOOL_HANDLERS = [
   "playbook.record",
   "repo.switch",
   "investigate",
+  "workstream.status",
 ] as const;
 
 /** Environment variables a tool definition may reference as `env:NAME`. */

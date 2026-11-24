@@ -571,7 +571,8 @@
     "discovery.record",
     "playbook.record",
     "repo.switch",
-    "investigate"
+    "investigate",
+    "workstream.status"
   ],
   "CREDENTIAL_AAD": "autopilot.harness-credential.v1",
   "CREDENTIAL_AEAD_ALGORITHM": "xchacha20poly1305-ietf",

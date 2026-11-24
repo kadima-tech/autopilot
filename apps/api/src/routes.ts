@@ -1463,6 +1463,13 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(toolResultStatus(result)).send(result);
   });
 
+  /** `autopilot status`: an engineering run reads its own workstream's recorded state. */
+  app.post("/api/agent/tools/status", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await commands.workstreamStatusTool({ token: runToken(req.headers as Record<string, unknown>, body) });
+    return reply.code(toolResultStatus(result)).send(result);
+  });
+
   /** `autopilot repo switch`: an engineering run moves its ticket to another repository of the project. */
   app.post("/api/agent/tools/repo-switch", async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;

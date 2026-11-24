@@ -180,6 +180,7 @@ import {
   saveRepoSwitch,
   type RepoSwitchRequest,
 } from "./repo-switch";
+import { loadWorkstreamState, workstreamStateLines } from "./workstream-brief";
 import { trackerDriver, trackerForTask, type TrackerWorkLink } from "./trackers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
 import { getProjectNoteView, projectNoteTitle } from "./project-notes";
@@ -1612,6 +1613,22 @@ export class CommandService {
     );
     this.boardChanged();
     return { ok: true, result: { status: recorded.discovery.status, message: recorded.next } };
+  }
+
+  /**
+   * `autopilot status`: the run's own workstream as the platform recorded it,
+   * the same state its brief was built from, so an agent checks rather than
+   * assumes.
+   */
+  async workstreamStatusTool(input: { token?: string }): Promise<CommandResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot read its state");
+    if (!access.ok) return access;
+    const { lease, run, ws } = access;
+    const denied = await this.verifyRunToolAccess(lease, "workstream.status", String(ws.project_id));
+    if (denied) return denied;
+    const state = await loadWorkstreamState(this.db, String(ws.id), String(run.id));
+    if (!state) return { ok: false, error: "Unknown workstream" };
+    return { ok: true, result: { state, lines: workstreamStateLines(state) } };
   }
 
   /**
