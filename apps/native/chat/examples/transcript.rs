@@ -452,6 +452,22 @@ fn investigation_approval(variant: &str) -> ChatEntry {
     }
 }
 
+/// A one-line approval, pinned beside a taller card.
+fn short_approval() -> ChatEntry {
+    ChatEntry {
+        key: "apv_short".into(),
+        turn_id: Some(TURN.into()),
+        created_at: ago(4),
+        role: ChatRole::System,
+        kind: ChatEntryKind::Widget,
+        widget: Some(ChatWidgetData {
+            kind: WidgetKind::Approval,
+            data: json!({ "approvalId": "apv_short", "title": "Discovery blocked · Missing access", "detail": "The agent could not inspect what it needs." }),
+        }),
+        ..Default::default()
+    }
+}
+
 fn model(state: &str) -> ChatViewModel {
     if matches!(state, "empty" | "loading" | "error") {
         return ChatViewModel {
@@ -462,7 +478,7 @@ fn model(state: &str) -> ChatViewModel {
     }
     let (status, newest) = match state {
         "queued" => ("queued", 12),
-        "waiting" | "access" | "github" | "investigate" | "investigate-target" | "investigate-login" | "investigate-write" => ("pending_approval", 12),
+        "waiting" | "access" | "github" | "investigate" | "investigate-crowded" | "investigate-target" | "investigate-login" | "investigate-write" => ("pending_approval", 12),
         "completed" => ("completed", 0),
         "failed" => ("failed", 0),
         "interrupted" => ("cancelled", 0),
@@ -533,7 +549,14 @@ fn model(state: &str) -> ChatViewModel {
     } else if state.starts_with("investigate") {
         let entry = investigation_approval(state);
         let id = entry.key.clone();
-        (vec![entry], [id].into_iter().collect())
+        let mut pinned = vec![entry];
+        let mut open: std::collections::HashSet<String> = [id].into_iter().collect();
+        // Issue #619: a one-line card pinned under the tall approval.
+        if state == "investigate-crowded" {
+            pinned.push(short_approval());
+            open.insert("apv_short".to_owned());
+        }
+        (pinned, open)
     } else {
         Default::default()
     };
