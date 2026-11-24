@@ -1,7 +1,7 @@
 import type { PluginStorage } from "@autopilot/plugin-api";
+import type { NodeTurnResult } from "@autopilot/contracts";
 import { ReviewDecisionRecordSchema, ReviewVerdictSchema, type ReviewDecisionRecord, type ReviewPackageCi, type ReviewSignal } from "./model";
-import { settleReview, type ChangeForge } from "./act";
-import type { ReviewTurnRunner } from "./agent";
+import { personHasIt, prepareReviewTurn, settleReview, verdictFromOutput, type ChangeForge, type PreparedReviewTurn } from "./act";
 import { REVIEW_AGENT, REVIEW_CAPABILITY, REVIEW_EMITS, REVIEW_SUBSCRIBES } from "./ids";
 import { parseReviewPolicy, type ReviewPolicy } from "./policy";
 import { routeReview } from "./route";
@@ -10,6 +10,7 @@ export { REVIEW_AGENT, REVIEW_CAPABILITY, REVIEW_EMITS, REVIEW_SUBSCRIBES };
 
 const POLICY = "policies";
 const LOG = "log";
+const PENDING = "pending";
 const LOG_LIMIT = 100;
 const CI = new Set(["red", "green", "pending", "none"]);
 
@@ -51,9 +52,10 @@ export async function reviewWorkflowEvent(input: {
   now?: string;
   log?: (message: string) => void;
   emit: (event: ReviewEmission) => Promise<unknown>;
-  /** When set, an agent_review runs a turn and a merge decision is performed. */
+  /** When set, an agent_review is queued and a merge decision is performed. */
   forge?: ChangeForge;
-  agent?: ReviewTurnRunner;
+  /** Queues the worker turn. It resolves when the turn is queued, not when it finishes. */
+  enqueue?: (turn: PreparedReviewTurn & { packageId: string }) => Promise<void>;
 }): Promise<ReviewDecisionRecord | { ok: false; error: string }> {
   const signal = signalFromWorkflowEvent(input.event, input.payload);
   if ("error" in signal) return { ok: false, error: signal.error };
@@ -70,7 +72,19 @@ export async function reviewWorkflowEvent(input: {
     id: `${signal.package.id}:${log.length + 1}`,
   });
   const extra: ReviewEmission[] = [];
-  if (input.forge && input.agent && (record.state === "agent_review" || record.merge)) {
+  if (input.forge && record.state === "agent_review" && input.enqueue) {
+    try {
+      const turn = await prepareReviewTurn({
+        record,
+        projectId: input.projectId,
+        payload: input.payload,
+        forge: input.forge,
+      });
+      await input.enqueue({ ...turn, packageId: record.packageId });
+    } catch (error) {
+      record = personHasIt(record, error);
+    }
+  } else if (input.forge && record.merge) {
     const settled = await settleReview({
       record,
       projectId: input.projectId,
@@ -78,7 +92,6 @@ export async function reviewWorkflowEvent(input: {
       policy,
       now,
       forge: input.forge,
-      agent: input.agent,
     });
     record = settled.record;
     extra.push(...settled.extra);
@@ -90,6 +103,68 @@ export async function reviewWorkflowEvent(input: {
   for (const published of extra) await input.emit({ ...published, ...source });
   input.log?.(`${stored.packageId} ${stored.risk} -> ${stored.state}${stored.merge ? " (merged)" : ""}`);
   return stored;
+}
+
+/** Remember the package a queued turn is reviewing, so its result can be routed. */
+export async function rememberReviewTurn(
+  storage: PluginStorage,
+  projectId: string,
+  turnId: string,
+  pending: { packageId: string; payload: Record<string, unknown>; sourceNodeId?: string },
+): Promise<void> {
+  await storage.put(PENDING, `${projectId}:${turnId}`, pending);
+}
+
+/**
+ * The worker finished. A missing or failed output goes to a person. A verdict
+ * goes through `routeReview`, with `verified` taken from `appRunPassed`.
+ */
+export async function completeReviewTurn(input: {
+  result: NodeTurnResult;
+  storage: PluginStorage;
+  forge: ChangeForge;
+  now?: string;
+  emit: (event: ReviewEmission) => Promise<unknown>;
+}): Promise<ReviewDecisionRecord | { ok: false; error: string }> {
+  const key = `${input.result.projectId}:${input.result.turnId}`;
+  const pending = await input.storage.get(PENDING, key);
+  if (!pending || typeof pending !== "object") return { ok: false, error: "This review turn has no package." };
+  const stored = pending as { packageId?: unknown; payload?: unknown; sourceNodeId?: unknown };
+  const packageId = typeof stored.packageId === "string" ? stored.packageId : "";
+  const payload = stored.payload && typeof stored.payload === "object" ? (stored.payload as Record<string, unknown>) : {};
+  if (!packageId) return { ok: false, error: "This review turn has no package." };
+  const sourceNodeId = typeof stored.sourceNodeId === "string" ? stored.sourceNodeId : undefined;
+  const policy = await readPolicy(input.storage, input.result.projectId);
+  const logKey = `${input.result.projectId}:${packageId}`;
+  const log = await readLog(input.storage, logKey);
+  const prior = log.at(-1);
+  if (!prior) return { ok: false, error: "This review turn has no decision to continue." };
+  const now = input.now ?? new Date().toISOString();
+  let record = prior;
+  const extra: ReviewEmission[] = [];
+  const verdict = input.result.status === "completed" ? verdictFromOutput(input.result.output) : { error: input.result.error ?? "The review did not finish." };
+  if ("error" in verdict) {
+    record = personHasIt(prior, new Error(verdict.error));
+  } else {
+    const settled = await settleReview({
+      record: prior,
+      projectId: input.result.projectId,
+      payload,
+      policy,
+      now,
+      forge: input.forge,
+      verdict,
+    });
+    record = settled.record;
+    extra.push(...settled.extra);
+  }
+  const saved = ReviewDecisionRecordSchema.parse({ ...record, event: "review.completed" });
+  await input.storage.put(LOG, logKey, [...log, saved].slice(-LOG_LIMIT));
+  await input.storage.delete(PENDING, key);
+  const source = sourceNodeId ? { sourceNodeId } : {};
+  await input.emit({ type: "work.state_changed", ...source, payload: { ...saved } });
+  for (const published of extra) await input.emit({ ...published, ...source });
+  return saved;
 }
 
 export async function saveReviewPolicy(storage: PluginStorage, projectId: string, policy: unknown): Promise<ReviewPolicy> {

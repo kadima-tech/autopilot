@@ -2,8 +2,9 @@ import { containerFromContribution, leaseTemplate, type LeaseTemplate } from "@a
 import { REVIEW_CAPABILITY, REVIEW_EMITS, REVIEW_SUBSCRIBES } from "./ids";
 
 /**
- * The lease this container would be handed, built the same way an engineering
- * turn's lease is built: from the node container, not from a chat-surface name.
+ * The lease this container is handed, built the same way an engineering turn's
+ * lease is built: from the node container, not from a chat-surface name.
+ * The fields match `plugin.json`.
  */
 export function reviewLease(): LeaseTemplate {
   const container = containerFromContribution("autopilot.review", {
@@ -13,9 +14,11 @@ export function reviewLease(): LeaseTemplate {
     capability: REVIEW_CAPABILITY,
     subscribes: [...REVIEW_SUBSCRIBES],
     emits: [...REVIEW_EMITS],
+    prompt: ["role.review"],
     workspace: "scratch",
-    session: "none",
+    leaseSession: true,
     activity: "intent-only",
+    output: { kind: "json-file", file: "verdict.json", maxBytes: 65536 },
   });
   if (!container) throw new Error("The review container is not a valid node.");
   return leaseTemplate(container);
@@ -31,9 +34,8 @@ export interface ReviewTurnRequest {
 }
 
 /**
- * One review turn. A test supplies a fake. The built-in turn is
- * {@link scriptedReviewVerdict}, the same kind of deterministic double the
- * engineering node runs when no model harness is selected.
+ * One review turn. The live turn is a worker run queued with `host.turns`.
+ * {@link scriptedReviewVerdict} is a test double of that verdict, not the default.
  */
 export interface ReviewTurnResult {
   outcome: "approve" | "request_changes";

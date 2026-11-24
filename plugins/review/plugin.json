@@ -14,7 +14,11 @@
       "title": "Review",
       "capability": "review",
       "subscribes": ["pr.opened", "pr.updated", "ci.status_changed"],
-      "emits": ["work.state_changed", "ticket.ready"]
+      "emits": ["work.state_changed", "ticket.ready"],
+      "prompt": ["role.review"],
+      "workspace": "scratch",
+      "leaseSession": true,
+      "output": { "kind": "json-file", "file": "verdict.json", "maxBytes": 65536 }
     }
   ]
 }

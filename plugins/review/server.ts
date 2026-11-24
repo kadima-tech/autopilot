@@ -1,11 +1,10 @@
-import { projectWorkflow } from "@autopilot/contracts";
+import { projectHarnessPolicy, projectWorkflow } from "@autopilot/contracts";
 import { parseRepoSlug } from "../../apps/api/src/domain/providers/types";
 import { providerForRemote } from "../../apps/api/src/domain/providers/index";
 import { deliverWorkflowEvent } from "../../apps/api/src/domain/workflow-dispatch";
 import { defineTrustedPlugin } from "../../apps/api/src/plugins/trusted";
 import type { ChangeForge, ChangeRef } from "./act";
-import { scriptedReviewRunner } from "./agent";
-import { REVIEW_AGENT, REVIEW_CAPABILITY, REVIEW_SUBSCRIBES, reviewWorkflowEvent } from "./events";
+import { REVIEW_AGENT, REVIEW_CAPABILITY, REVIEW_SUBSCRIBES, completeReviewTurn, rememberReviewTurn, reviewWorkflowEvent } from "./events";
 
 /**
  * The review node container. A project opts in by listing `autopilot.review/agent`.
@@ -15,6 +14,18 @@ export default defineTrustedPlugin({
   setup(host) {
     const storage = host.storage;
     const db = host.core.db;
+    const forge = projectForge(db);
+    const emit = (projectId: string, published: { type: string; sourceNodeId?: string; payload: Record<string, unknown> }) =>
+      deliverWorkflowEvent(db, {
+        projectId,
+        type: published.type,
+        sourceNodeId: published.sourceNodeId,
+        payload: published.payload,
+      });
+    host.turns?.handle({
+      agent: REVIEW_AGENT,
+      onResult: (result) => completeReviewTurn({ result, storage, forge, emit: (published) => emit(result.projectId, published) }),
+    });
     for (const event of REVIEW_SUBSCRIBES) {
       host.workflow?.handle({
         agent: REVIEW_AGENT,
@@ -29,21 +40,49 @@ export default defineTrustedPlugin({
             storage,
             ...(sourceNodeId ? { sourceNodeId } : {}),
             log: ctx.log,
-            forge: projectForge(db),
-            agent: scriptedReviewRunner(),
-            emit: (published) =>
-              deliverWorkflowEvent(db, {
+            forge,
+            enqueue: async (turn) => {
+              if (!host.turns) throw new Error("This host cannot queue a review turn.");
+              const harness = await reviewAdapter(db, ctx.projectId);
+              const queued = await host.turns.enqueue({
+                agent: REVIEW_AGENT,
                 projectId: ctx.projectId,
-                type: published.type,
-                sourceNodeId: published.sourceNodeId,
-                payload: published.payload,
-              }),
+                workstreamId: turn.workstreamId,
+                adapter: harness.adapter,
+                ...(harness.model ? { model: harness.model } : {}),
+                ...(harness.profileId ? { profileId: harness.profileId } : {}),
+                title: turn.title,
+                objective: turn.objective,
+                instructions: turn.instructions,
+              });
+              await rememberReviewTurn(storage, ctx.projectId, queued.id, {
+                packageId: turn.packageId,
+                payload: ctx.payload,
+                ...(sourceNodeId ? { sourceNodeId } : {}),
+              });
+            },
+            emit: (published) => emit(ctx.projectId, published),
           });
         },
       });
     }
   },
 });
+
+async function reviewAdapter(
+  db: Parameters<typeof deliverWorkflowEvent>[0],
+  projectId: string,
+): Promise<{ adapter: string; model?: string; profileId?: string }> {
+  const row = await db.one<{ configuration: unknown }>(`select configuration from projects where id = $1`, [projectId]);
+  const policy = projectHarnessPolicy(row?.configuration);
+  const allowed = (id: string) => policy.allowedHarnesses === null || policy.allowedHarnesses.includes(id);
+  const chosen = policy.defaultHarness && allowed(policy.defaultHarness)
+    ? policy.defaultHarness
+    : policy.allowedHarnesses?.find((id) => id && id !== "scripted") ?? policy.allowedHarnesses?.[0] ?? "scripted";
+  const model = policy.harnessModels[chosen] ?? (chosen === "scripted" ? "scripted/deterministic" : undefined);
+  const profileId = policy.harnessAccounts[chosen];
+  return { adapter: chosen, ...(model ? { model } : {}), ...(profileId ? { profileId } : {}) };
+}
 
 function projectForge(db: Parameters<typeof deliverWorkflowEvent>[0]): ChangeForge {
   return {

@@ -24,6 +24,10 @@ test("the review container is opt-in: capability review, no screen, and not in t
   assert.equal(container.view, undefined);
   assert.deepEqual(container.subscribes, [...REVIEW_SUBSCRIBES]);
   assert.deepEqual(container.emits, [...REVIEW_EMITS]);
+  assert.deepEqual(container.prompt, ["role.review"]);
+  assert.equal(container.workspace, "scratch");
+  assert.equal(container.leaseSession, true);
+  assert.equal(container.output?.file, "verdict.json");
   assert.equal(DEFAULT_PROJECT_WORKFLOW.nodes.some((node) => node.plugin === "autopilot.review"), false);
 });
 

@@ -1,7 +1,6 @@
+import { z } from "zod";
 import { ReviewDecisionRecordSchema, type ReviewDecisionRecord } from "./model";
 import { routeReview } from "./route";
-import type { ReviewTurnRunner } from "./agent";
-import { reviewLease } from "./agent";
 import type { ReviewPolicy } from "./policy";
 import { REVIEW_EMITS } from "./ids";
 
@@ -19,13 +18,68 @@ export interface ChangeForge {
   merge(change: ChangeRef): Promise<{ sha: string | null; message: string }>;
 }
 
+/** What the worker must write to `verdict.json`. */
+export const REVIEW_VERDICT_INSTRUCTIONS = [
+  'Write verdict.json and no other file. Its JSON is {"outcome":"approve"|"request_changes","summary":"one paragraph","comments":["..."],"appRunPassed":true|false}.',
+  "appRunPassed is true only if you ran the application and it passed. Approve only when that is true and the change is ready.",
+];
+
+const ReviewOutput = z.object({
+  outcome: z.enum(["approve", "request_changes"]),
+  summary: z.string().trim().min(1).max(4000),
+  comments: z.array(z.string().trim().min(1).max(2000)).max(50).default([]),
+  appRunPassed: z.boolean(),
+});
+
+export interface ReviewVerdictInput {
+  outcome: "approve" | "request_changes";
+  summary: string;
+  comments: string[];
+  verified: boolean;
+}
+
+/** The worker's JSON, or why it cannot be used as a verdict. */
+export function verdictFromOutput(output: unknown): ReviewVerdictInput | { error: string } {
+  const parsed = ReviewOutput.safeParse(output);
+  if (!parsed.success) return { error: "The review finished without a readable verdict." };
+  return {
+    outcome: parsed.data.outcome,
+    summary: parsed.data.summary,
+    comments: parsed.data.comments,
+    verified: parsed.data.appRunPassed,
+  };
+}
+
+export interface PreparedReviewTurn {
+  title: string;
+  objective: string;
+  instructions: string[];
+  workstreamId: string | null;
+}
+
 /**
- * After classification, run the review turn and carry out what the router decided.
- *
- * `agent_review` reads the diff and asks the turn for a verdict, which is fed
- * back through `routeReview`. Request-changes posts that feedback and emits
- * `ticket.ready` so a link can send the work back to engineering. A merge
- * decision is performed on the forge; any error leaves the package with a person.
+ * Read the diff and build the turn the worker will run. The caller enqueues it
+ * and returns; this does not wait for a verdict.
+ */
+export async function prepareReviewTurn(input: {
+  record: ReviewDecisionRecord;
+  projectId: string;
+  payload: Record<string, unknown>;
+  forge: ChangeForge;
+}): Promise<PreparedReviewTurn> {
+  const read = await input.forge.read({ projectId: input.projectId, packageId: input.record.packageId, payload: input.payload });
+  const diff = read.diff.length > 12_000 ? `${read.diff.slice(0, 12_000)}\n…(diff truncated)` : read.diff;
+  return {
+    title: `Review ${input.record.packageId}`,
+    objective: [`Linked ticket:`, ticketText(input.payload), "", "Diff:", diff || "(empty diff)"].join("\n"),
+    instructions: REVIEW_VERDICT_INSTRUCTIONS,
+    workstreamId: text(input.payload.workstreamId) ?? text(input.payload.workstream_id) ?? null,
+  };
+}
+
+/**
+ * Feed a verdict through `routeReview`, post request-changes, and merge when
+ * the router says so. Any forge error leaves the package with a person.
  */
 export async function settleReview(input: {
   record: ReviewDecisionRecord;
@@ -34,21 +88,13 @@ export async function settleReview(input: {
   policy: ReviewPolicy;
   now: string;
   forge: ChangeForge;
-  agent: ReviewTurnRunner;
+  verdict?: ReviewVerdictInput;
 }): Promise<{ record: ReviewDecisionRecord; extra: Array<{ type: (typeof REVIEW_EMITS)[number]; payload: Record<string, unknown> }> }> {
   let record = input.record;
   const extra: Array<{ type: (typeof REVIEW_EMITS)[number]; payload: Record<string, unknown> }> = [];
   try {
-    if (record.state === "agent_review") {
-      const read = await input.forge.read({ projectId: input.projectId, packageId: record.packageId, payload: input.payload });
-      const verdict = await input.agent.review({
-        projectId: input.projectId,
-        packageId: record.packageId,
-        paths: pathsOf(input.payload),
-        diff: read.diff,
-        risk: record.risk,
-        lease: reviewLease(),
-      });
+    if (input.verdict) {
+      const verdict = input.verdict;
       record = routeReview({
         projectId: input.projectId,
         policy: input.policy,
@@ -62,6 +108,7 @@ export async function settleReview(input: {
         id: `${record.packageId}:verdict`,
       });
       if (record.state === "changes_requested") {
+        const read = await input.forge.read({ projectId: input.projectId, packageId: record.packageId, payload: input.payload });
         const body = [verdict.summary, ...verdict.comments].filter(Boolean).join("\n\n");
         await input.forge.comment(read.change, body);
         extra.push({
@@ -90,6 +137,10 @@ export async function settleReview(input: {
   }
 }
 
+export function personHasIt(record: ReviewDecisionRecord, error: unknown): ReviewDecisionRecord {
+  return failClosed(record, error);
+}
+
 function failClosed(record: ReviewDecisionRecord, error: unknown): ReviewDecisionRecord {
   const message = error instanceof Error ? error.message : String(error);
   return ReviewDecisionRecordSchema.parse({
@@ -116,6 +167,24 @@ function pathsOf(payload: Record<string, unknown>): string[] {
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function ticketText(payload: Record<string, unknown>): string {
+  const parts: string[] = [];
+  const title = text(payload.title);
+  const objective = text(payload.objective);
+  if (title) parts.push(title);
+  if (objective) parts.push(objective);
+  const ticket = payload.ticket;
+  if (typeof ticket === "string" && ticket.trim()) parts.push(ticket.trim());
+  else if (ticket && typeof ticket === "object") {
+    const record = ticket as Record<string, unknown>;
+    for (const key of ["title", "description", "objective"]) {
+      const value = text(record[key]);
+      if (value && !parts.includes(value)) parts.push(value);
+    }
+  }
+  return parts.join("\n\n") || "No linked ticket was on the event.";
 }
 
 function ciOf(payload: Record<string, unknown>): "red" | "green" | "pending" | "none" | undefined {
