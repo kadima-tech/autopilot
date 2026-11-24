@@ -4433,6 +4433,13 @@ export type ControlToWorker =
         title: string;
         objective: string;
         risk: string;
+        /**
+         * What is new for the agent this turn (the user's latest messages).
+         * When the objective goes to a context file it is still given inline,
+         * so the agent sees it without reading the file: a resumed session that
+         * already read the file once, or a read cut short, would otherwise miss it.
+         */
+        message?: string;
         /** Images travel with the work, so a worker does not need to call back. */
         attachments?: AttachmentData[];
         /** Approved, pinned design attached to the ticket, when there is one. */

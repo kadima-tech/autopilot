@@ -383,6 +383,12 @@ pub struct LeaseTask {
     pub title: String,
     pub objective: String,
     pub risk: String,
+    /// What is new for the agent this turn (the user's latest messages). When
+    /// the objective goes to a context file it is still given inline, so the
+    /// agent sees it without reading the file: a resumed session that already
+    /// read the file once, or a read cut short, would otherwise miss it.
+    #[contract(optional)]
+    pub message: Option<String>,
     /// Images travel with the work, so a worker does not need to call back.
     #[contract(optional)]
     pub attachments: Option<Vec<AttachmentData>>,
