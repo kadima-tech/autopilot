@@ -98,6 +98,12 @@ importers:
         specifier: ^5.12.8
         version: 5.12.8
 
+  plugins/discovery:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
   plugins/github:
     dependencies:
       '@autopilot/contracts':

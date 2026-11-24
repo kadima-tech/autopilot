@@ -1,0 +1,21 @@
+{
+  "manifestVersion": 1,
+  "id": "autopilot.discovery",
+  "name": "Discovery",
+  "version": "1.0.0",
+  "description": "Judges a work package against every repository in the project before engineering starts. A project opts in by listing the node.",
+  "source": { "kind": "builtin" },
+  "permissions": [],
+  "server": { "entry": "server.ts", "api": 1 },
+  "contributes": [
+    {
+      "id": "agent",
+      "kind": "node",
+      "title": "Discovery",
+      "capability": "discovery",
+      "subscribes": ["ticket.ready"],
+      "emits": ["ticket.ready", "work.state_changed"],
+      "view": "autopilot.planning/view"
+    }
+  ]
+}

@@ -7,7 +7,7 @@
       "view": "autopilot.planning/view",
       "surface": "planning",
       "capability": "planning",
-      "subscribes": ["work.reported"],
+      "subscribes": ["work.reported", "work.state_changed"],
       "emits": ["design.requested", "ticket.ready", "direction.proposed"],
       "prompt": ["role.pm", "tool.planning.pm"],
       "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory"],

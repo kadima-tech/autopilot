@@ -23,7 +23,11 @@ import type { Db } from "../db";
 type Row = Record<string, any>;
 
 /**
- * Discovery: the first phase of an engineering run.
+ * Discovery: the judgement before an engineering run.
+ *
+ * A project that lists a node with capability `discovery` runs that judgement
+ * as its own step (`plugins/discovery`). A project that does not still starts
+ * it inside the engineering run, which is what this module records.
  *
  * The record lives on the ticket (`project_tasks.discovery`), so the board, the
  * ticket page and the run conversation read one state. The agent writes it
@@ -67,7 +71,12 @@ const asList = (value: unknown): string[] => (Array.isArray(value) ? value.map((
 
 function asPackages(value: unknown): DiscoveryPackage[] {
   if (!Array.isArray(value)) return [];
-  return value.map((item) => ({ title: String(item?.title ?? ""), risk: String(item?.risk ?? "") }));
+  return value.map((item) => ({
+    title: String(item?.title ?? ""),
+    risk: String(item?.risk ?? ""),
+    ...(item?.repoId ? { repoId: String(item.repoId) } : {}),
+    ...(item?.repoName ? { repoName: String(item.repoName) } : {}),
+  }));
 }
 
 function asDecision(value: any): ProjectTaskDiscoveryDecision | null {
@@ -160,6 +169,9 @@ export function discoveryStartBlock(row: Row): string | null {
   if (discovery.status === "split_recorded") {
     return "This ticket was split into work packages. Start one of the packages instead.";
   }
+  if (discovery.status === "needs_human") {
+    return "Discovery needs a person to decide before this ticket can start. Answer the question on the ticket, then start it again.";
+  }
   return null;
 }
 
@@ -238,7 +250,7 @@ export async function prepareDiscoveryRun(
   if (!discoveryApplies(task)) return none;
   const current = discoveryFromRow(task!);
   if (current?.status === "risk_accepted") return { ...none, prompt: `\n\n${acceptedPrompt(current)}` };
-  if (current?.status === "split_proposed") return { ...none, prompt: `\n\n${OPEN_PROMPT}` };
+  if (current?.status === "split_proposed" || current?.status === "needs_human") return { ...none, prompt: `\n\n${OPEN_PROMPT}` };
   if (current && !["discovering", "blocked"].includes(current.status)) return none;
   // First run, a retry, or a re-run after access was supplied: discover again.
   // A block raised by an earlier run is superseded by this one.
@@ -424,6 +436,9 @@ export function discoveryDecisionBlock(discovery: ProjectTaskDiscovery | null): 
   if (!discovery) return "This ticket has no discovery to decide.";
   if (discovery.status === "blocked") {
     return "Discovery is blocked on missing access, so there is nothing to decide yet. Supply the access and start the ticket again.";
+  }
+  if (discovery.status === "needs_human") {
+    return "Discovery is waiting on a person, so there is no split to accept or reject. Answer the question on the ticket.";
   }
   if (discovery.status !== "split_proposed") {
     return `There is no split decision open on this ticket (${discovery.label}).`;
