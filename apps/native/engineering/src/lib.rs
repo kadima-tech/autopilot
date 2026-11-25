@@ -17,6 +17,7 @@ mod capture;
 mod control;
 mod desktop;
 mod host;
+mod local_runtime;
 mod palette;
 mod preferences;
 mod shell;
@@ -208,6 +209,18 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
                 }
             })
             .detach();
+
+            // This computer's runtime, when the app ships one (a published build).
+            let harness_run = options.capture.path.is_some() || options.control;
+            if let Some(runtime) =
+                local_runtime::start(&options.api, options.token.as_deref(), harness_run)
+            {
+                cx.on_app_quit(move |_| {
+                    runtime.stop();
+                    async {}
+                })
+                .detach();
+            }
 
             // The window binds the keys and builds the menus from the layout.
             let (registry, plugin_bindings) = host::plugins(&extra);
