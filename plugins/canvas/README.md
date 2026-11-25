@@ -54,6 +54,16 @@ A canvas the user and the design agent edit together, with one toolset.
   and other tickets' canvases stay; the app then asks the new conversation
   for round 1. A canvas whose stored document no longer reads is reset the
   same way.
+- **Proposals are whole units.** On a ticket's isolated canvas a proposal is
+  one direction that may span several screens and flow states: frames of one
+  round that share a `proposal` id (`frame.add|update … proposal`) are one
+  proposal; a frame without one is a proposal by itself (its key is its id).
+  Choosing, approving and "Use this" attach to the proposal, never a screen,
+  and approval pins every screen of it in the spec. **Iteration** spawns new
+  proposals in a new round (never editing a round): under each proposal the
+  Canvas view offers Change, Reference, Combine, Sketch, Save edits and Area,
+  each starting a message to the design agent that names the mode and the
+  proposal.
 - **Approving a proposal.** Choosing a proposal (`…/tickets/:ticketId/choose`)
   only marks it; `POST /api/canvas/:projectId/tickets/:ticketId/approve`
   commits it. It is refused, with what to change, when the project's

@@ -76,6 +76,13 @@ export interface CanvasFrame {
   x: number;
   y: number;
   note: string;
+  /**
+   * The proposal this frame belongs to, on a ticket's isolated canvas: frames
+   * of one round that share it are one proposal (screens and flow states of a
+   * single direction). Empty (or absent on older frames) means the frame is a
+   * proposal by itself.
+   */
+  proposal?: string;
   style: z.infer<typeof FrameStyle>;
   kind: FrameKind;
   /** A full HTML page, for `kind: "html"`. */
@@ -140,6 +147,7 @@ const frameFields = {
   x: coord.optional(),
   y: coord.optional(),
   note: z.string().max(MAX_NOTE).optional(),
+  proposal: id.nullable().optional(),
   style: FrameStyle.optional(),
   kind: FrameKind.optional(),
   html: z.string().max(MAX_HTML).optional(),
@@ -440,6 +448,7 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
           x: op.x ?? slot.x,
           y: op.y ?? slot.y,
           note: op.note ?? "",
+          proposal: op.proposal ?? "",
           style: op.style ?? "project",
           kind,
           html: op.html ?? "",
@@ -459,6 +468,7 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
         for (const key of ["name", "heading", "detail", "action", "note", "style", "kind", "html", "image"] as const) {
           if (op[key] !== undefined) (target as unknown as Record<string, unknown>)[key] = op[key];
         }
+        if (op.proposal !== undefined) target.proposal = op.proposal ?? "";
         if (op.design !== undefined) target.design = op.design && designed(() => designRoot(op.design!));
         if (op.x !== undefined) target.x = Math.round(op.x);
         if (op.y !== undefined) target.y = Math.round(op.y);

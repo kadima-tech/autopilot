@@ -56,7 +56,33 @@ pub struct Round<'a> {
     pub room: &'a Room,
     /// 1 for the first round.
     pub number: usize,
-    pub proposals: Vec<&'a Frame>,
+    pub proposals: Vec<Proposal<'a>>,
+}
+
+/// A proposal: one whole direction, one or more frames (screens and flow
+/// states) that are chosen, approved and judged together. A multi-screen
+/// proposal is never split.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Proposal<'a> {
+    /// What a choice names (`Frame::proposal_key`).
+    pub key: &'a str,
+    pub frames: Vec<&'a Frame>,
+}
+
+/// Group frames into proposals, in the order each one's first frame appears.
+pub fn group<'a>(frames: impl Iterator<Item = &'a Frame>) -> Vec<Proposal<'a>> {
+    let mut units: Vec<Proposal<'a>> = Vec::new();
+    for frame in frames {
+        let key = frame.proposal_key();
+        match units.iter_mut().find(|unit| unit.key == key) {
+            Some(unit) => unit.frames.push(frame),
+            None => units.push(Proposal {
+                key,
+                frames: vec![frame],
+            }),
+        }
+    }
+    units
 }
 
 /// The rounds of an isolated canvas in the order they were added, each with
@@ -70,7 +96,7 @@ pub fn rounds(canvas: &Canvas) -> Vec<Round<'_>> {
         .map(|(ix, room)| Round {
             room,
             number: ix + 1,
-            proposals: canvas.members(&room.id).collect(),
+            proposals: group(canvas.members(&room.id)),
         })
         .collect()
 }
@@ -106,14 +132,22 @@ pub fn chip(tickets: &[Ticket]) -> Option<String> {
         ));
     }
     let open = tickets.iter().filter(|ticket| !ticket.picked).count() as u64;
-    (open > 0).then(|| format!("{} to pick up", plural(open, "design ticket", "design tickets")))
+    (open > 0).then(|| {
+        format!(
+            "{} to pick up",
+            plural(open, "design ticket", "design tickets")
+        )
+    })
 }
 
 /// The line under a highlighted view: what waits there, and that a click opens it.
 pub fn view_label(tickets: &[&Ticket]) -> String {
     let proposals: u64 = tickets.iter().map(|ticket| ticket.proposals).sum();
     if proposals > 0 {
-        format!("● {} · tap to open", plural(proposals, "proposal", "proposals"))
+        format!(
+            "● {} · tap to open",
+            plural(proposals, "proposal", "proposals")
+        )
     } else {
         "● Design ticket · tap to open".to_owned()
     }
@@ -153,14 +187,41 @@ pub fn proposal_label(index: usize, round: usize) -> String {
     format!("P{} · r{round}", index + 1)
 }
 
-/// The proposal's label by frame id, for the chosen note.
-pub fn label_of(canvas: &Canvas, frame: &str) -> Option<String> {
+/// The proposal's label by its key, for the chosen note.
+pub fn label_of(canvas: &Canvas, key: &str) -> Option<String> {
     rounds(canvas).iter().find_map(|round| {
         round
             .proposals
             .iter()
-            .position(|proposal| proposal.id == frame)
+            .position(|proposal| proposal.key == key)
             .map(|ix| proposal_label(ix, round.number))
+    })
+}
+
+/// Where a frame stands in its proposal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slot {
+    pub key: String,
+    pub label: String,
+    /// The proposal's first frame carries its choice; the rest only say they belong.
+    pub leads: bool,
+    /// "screen 2 of 3" for a multi-screen proposal.
+    pub part: Option<String>,
+}
+
+/// The proposal `frame` belongs to and its place in it.
+pub fn slot_of(canvas: &Canvas, frame: &str) -> Option<Slot> {
+    rounds(canvas).iter().find_map(|round| {
+        round.proposals.iter().enumerate().find_map(|(ix, unit)| {
+            let at = unit.frames.iter().position(|member| member.id == frame)?;
+            let count = unit.frames.len();
+            Some(Slot {
+                key: unit.key.to_owned(),
+                label: proposal_label(ix, round.number),
+                leads: at == 0,
+                part: (count > 1).then(|| format!("screen {} of {count}", at + 1)),
+            })
+        })
     })
 }
 
@@ -220,7 +281,11 @@ pub struct Choice {
 pub fn choice(ticket: &Ticket, frame: &str) -> Choice {
     match (ticket.approved.as_deref(), ticket.chosen.as_deref()) {
         (Some(approved), _) => Choice {
-            label: if approved == frame { APPROVED } else { USE_THIS },
+            label: if approved == frame {
+                APPROVED
+            } else {
+                USE_THIS
+            },
             primary: approved == frame,
             step: ChoiceStep::Closed,
         },
@@ -234,6 +299,72 @@ pub fn choice(ticket: &Ticket, frame: &str) -> Choice {
             primary: false,
             step: ChoiceStep::Choose,
         },
+    }
+}
+
+/// How the user iterates: every mode spawns new proposals in a new round and
+/// never edits a proposal in place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IterationMode {
+    /// Revise a proposal as a new one.
+    Change,
+    /// Start from app screens as a reference.
+    Reference,
+    /// Take elements from several proposals into one.
+    Combine,
+    /// Build from a sketch the user attaches.
+    Sketch,
+    /// The user edited a proposal directly: keep the result as a new one.
+    Edit,
+    /// Discuss and change only a selected area.
+    Area,
+}
+
+impl IterationMode {
+    pub const ALL: [IterationMode; 6] = [
+        Self::Change,
+        Self::Reference,
+        Self::Combine,
+        Self::Sketch,
+        Self::Edit,
+        Self::Area,
+    ];
+
+    /// The word the agent's instructions know the mode by.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Change => "change",
+            Self::Reference => "reference",
+            Self::Combine => "combine",
+            Self::Sketch => "sketch",
+            Self::Edit => "edit",
+            Self::Area => "area",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Change => "Change",
+            Self::Reference => "Reference",
+            Self::Combine => "Combine",
+            Self::Sketch => "Sketch",
+            Self::Edit => "Save edits",
+            Self::Area => "Area",
+        }
+    }
+
+    /// The start of the message to the design agent about `proposal` (its
+    /// label, such as "P1 · r1"), for the user to finish.
+    pub fn draft(self, proposal: &str) -> String {
+        let ask = match self {
+            Self::Change => format!("Change {proposal} as a new proposal: "),
+            Self::Reference => format!("Using the app screens as a reference (name them), spawn new proposals like {proposal}: "),
+            Self::Combine => format!("Combine {proposal} with elements from other proposals (name them) into one new proposal: "),
+            Self::Sketch => format!("Using the attached sketch, spawn a new proposal that builds on {proposal}: "),
+            Self::Edit => format!("I edited {proposal} directly. Save the current result as a new proposal in a new round, keeping the original. "),
+            Self::Area => format!("In {proposal}, discuss and change only this area (name it): "),
+        };
+        format!("[{}] {ask}", self.key())
     }
 }
 
@@ -328,7 +459,11 @@ pub fn progress(running: bool, status: Option<&str>, entries: &[ChatEntry]) -> P
         };
     }
     let line = latest_line(entries)
-        .or_else(|| status.map(str::to_owned).filter(|status| !status.is_empty()))
+        .or_else(|| {
+            status
+                .map(str::to_owned)
+                .filter(|status| !status.is_empty())
+        })
         .unwrap_or_else(|| WORKING.to_owned());
     Progress {
         running,
@@ -338,7 +473,8 @@ pub fn progress(running: bool, status: Option<&str>, entries: &[ChatEntry]) -> P
 }
 
 pub const TICKETS_HEADING: &str = "Design tickets";
-pub const NO_TICKETS: &str = "No open design tickets. A ticket that needs design appears here to pick up.";
+pub const NO_TICKETS: &str =
+    "No open design tickets. A ticket that needs design appears here to pick up.";
 pub const TICKETS_HINT: &str = "Highlighted views have proposals waiting. Click one to open it on an isolated canvas paired with the design agent.";
 pub const BACK: &str = "← Application canvas";
 pub const PAIRED: &str = "Design agent · paired with this view";
@@ -356,7 +492,8 @@ pub const NO_ROUNDS: &str = "No proposals yet. The design agent drafts round 1 f
 pub const OPENING_CANVAS: &str = "Opening the ticket's canvas…";
 pub const WORKING: &str = "Design agent is working…";
 pub const RESET: &str = "Reset…";
-pub const RESET_HINT: &str = "Discard every proposal and have the design agent start over from the brief.";
+pub const RESET_HINT: &str =
+    "Discard every proposal and have the design agent start over from the brief.";
 pub const RESET_CONFIRM: &str = "Reset and start over";
 pub const RESETTING: &str = "Resetting…";
 pub const RESET_KEEP: &str = "Keep proposals";
@@ -399,29 +536,55 @@ mod tests {
         let rounds = rounds(&canvas);
         let shape: Vec<(usize, Vec<&str>)> = rounds
             .iter()
-            .map(|round| (round.number, round.proposals.iter().map(|f| f.id.as_str()).collect()))
+            .map(|round| {
+                (
+                    round.number,
+                    round.proposals.iter().map(|f| f.key).collect(),
+                )
+            })
             .collect();
         assert_eq!(shape, vec![(1, vec!["a", "b"]), (2, vec!["c"])]);
         assert_eq!(label_of(&canvas, "b").as_deref(), Some("P2 · r1"));
         assert_eq!(label_of(&canvas, "c").as_deref(), Some("P1 · r2"));
-        assert_eq!(isolated_where(&canvas), "Isolated canvas · 2 rounds · 3 proposals");
-        assert_eq!(isolated_where(&Canvas::default()), "Isolated canvas · 0 rounds · 0 proposals");
+        assert_eq!(
+            isolated_where(&canvas),
+            "Isolated canvas · 2 rounds · 3 proposals"
+        );
+        assert_eq!(
+            isolated_where(&Canvas::default()),
+            "Isolated canvas · 0 rounds · 0 proposals"
+        );
     }
 
     #[test]
     fn the_chip_counts_views_with_proposals_else_tickets_to_pick_up() {
-        let one = [ticket(Some("detail"), 2, true), ticket(Some("detail"), 1, true)];
+        let one = [
+            ticket(Some("detail"), 2, true),
+            ticket(Some("detail"), 1, true),
+        ];
         assert_eq!(chip(&one).as_deref(), Some("1 view has pending proposals"));
-        let two = [ticket(Some("detail"), 2, true), ticket(Some("inbox"), 1, true)];
-        assert_eq!(chip(&two).as_deref(), Some("2 views have pending proposals"));
+        let two = [
+            ticket(Some("detail"), 2, true),
+            ticket(Some("inbox"), 1, true),
+        ];
+        assert_eq!(
+            chip(&two).as_deref(),
+            Some("2 views have pending proposals")
+        );
         let waiting = [ticket(None, 0, false)];
-        assert_eq!(chip(&waiting).as_deref(), Some("1 design ticket to pick up"));
+        assert_eq!(
+            chip(&waiting).as_deref(),
+            Some("1 design ticket to pick up")
+        );
         assert_eq!(chip(&[]), None);
     }
 
     #[test]
     fn a_highlighted_view_says_what_waits_and_that_a_click_opens_it() {
-        let tickets = [ticket(Some("detail"), 2, true), ticket(Some("inbox"), 1, true)];
+        let tickets = [
+            ticket(Some("detail"), 2, true),
+            ticket(Some("inbox"), 1, true),
+        ];
         let here = on_view(&tickets, "detail");
         assert_eq!(view_label(&here), "● 2 proposals · tap to open");
         let fresh = ticket(Some("detail"), 0, false);
@@ -436,7 +599,10 @@ mod tests {
             isolated_banner(&t),
             "Isolated canvas for ticket “Redesign ticket detail” · the application canvas is unchanged until a proposal is approved"
         );
-        assert_eq!(isolated_title(&ticket(None, 0, false)), "Isolated canvas · Redesign ticket detail");
+        assert_eq!(
+            isolated_title(&ticket(None, 0, false)),
+            "Isolated canvas · Redesign ticket detail"
+        );
     }
 
     #[test]
@@ -446,20 +612,51 @@ mod tests {
         assert_eq!(chosen_note(&canvas, &t), NOTHING_CHOSEN);
         assert_eq!(choice(&t, "b").step, ChoiceStep::Choose);
         t.chosen = Some("b".into());
-        assert_eq!(chosen_note(&canvas, &t), "Chosen P2 · r1 · not approved yet");
-        assert_eq!(choice(&t, "b"), Choice { label: APPROVE, primary: true, step: ChoiceStep::Approve });
-        assert_eq!(choice(&t, "a"), Choice { label: USE_THIS, primary: false, step: ChoiceStep::Choose });
+        assert_eq!(
+            chosen_note(&canvas, &t),
+            "Chosen P2 · r1 · not approved yet"
+        );
+        assert_eq!(
+            choice(&t, "b"),
+            Choice {
+                label: APPROVE,
+                primary: true,
+                step: ChoiceStep::Approve
+            }
+        );
+        assert_eq!(
+            choice(&t, "a"),
+            Choice {
+                label: USE_THIS,
+                primary: false,
+                step: ChoiceStep::Choose
+            }
+        );
         assert_eq!(approved_banner(&canvas, &t), None);
 
         t.approved = Some("b".into());
         t.feature = "Ticket detail v2".into();
-        assert_eq!(chosen_note(&canvas, &t), "Approved P2 · r1 · pinned to “Ticket detail v2” for Engineering");
+        assert_eq!(
+            chosen_note(&canvas, &t),
+            "Approved P2 · r1 · pinned to “Ticket detail v2” for Engineering"
+        );
         assert_eq!(
             approved_banner(&canvas, &t).as_deref(),
             Some("Approved P2 · r1: it is the design pinned to “Ticket detail v2” for Engineering; Engineering builds from it. The design ticket is done.")
         );
-        assert_eq!(choice(&t, "b"), Choice { label: APPROVED, primary: true, step: ChoiceStep::Closed });
-        assert_eq!(choice(&t, "a").step, ChoiceStep::Closed, "nothing else can be chosen once approved");
+        assert_eq!(
+            choice(&t, "b"),
+            Choice {
+                label: APPROVED,
+                primary: true,
+                step: ChoiceStep::Closed
+            }
+        );
+        assert_eq!(
+            choice(&t, "a").step,
+            ChoiceStep::Closed,
+            "nothing else can be chosen once approved"
+        );
 
         t.chosen = Some("gone".into());
         t.approved = None;
@@ -468,7 +665,9 @@ mod tests {
 
     #[test]
     fn a_failed_approval_says_why_and_that_it_can_be_retried() {
-        let said = approve_failed("The Canvas node in this project's workflow is not connected to Engineering.");
+        let said = approve_failed(
+            "The Canvas node in this project's workflow is not connected to Engineering.",
+        );
         assert!(said.starts_with("The proposal was not approved: The Canvas node"));
         assert!(said.ends_with("Your choice is kept, so you can approve again."));
     }
@@ -478,11 +677,20 @@ mod tests {
         let fresh = ticket(None, 0, false);
         assert_eq!(pickup_label(&fresh, Some("Inbox")), "Pick up for Inbox");
         assert_eq!(pickup_label(&fresh, None), "Pick up");
-        assert_eq!(pickup_label(&ticket(Some("detail"), 0, true), Some("Inbox")), "Open");
+        assert_eq!(
+            pickup_label(&ticket(Some("detail"), 0, true), Some("Inbox")),
+            "Open"
+        );
         assert_eq!(pickup_body(Some("detail")), json!({ "view": "detail" }));
         assert_eq!(pickup_body(None), json!({}));
-        assert_eq!(ticket_line(&fresh), "No view on the canvas yet · Not picked up");
-        assert_eq!(ticket_line(&ticket(Some("detail"), 2, true)), "For Ticket detail · 2 proposals in 1 round");
+        assert_eq!(
+            ticket_line(&fresh),
+            "No view on the canvas yet · Not picked up"
+        );
+        assert_eq!(
+            ticket_line(&ticket(Some("detail"), 2, true)),
+            "For Ticket detail · 2 proposals in 1 round"
+        );
         let start = start_request(&ticket(Some("detail"), 0, false));
         assert!(start.contains("for the Ticket detail view"));
         assert!(start.contains("application canvas screens the ticket affects"));
@@ -524,5 +732,39 @@ mod tests {
         .unwrap();
         assert_eq!(page.ticket.chosen.as_deref(), Some("a"));
         assert!(page.ticket.picked);
+    }
+
+    #[test]
+    fn frames_sharing_a_proposal_are_one_unit_chosen_together() {
+        let canvas: Canvas = serde_json::from_value(json!({
+            "rooms": [{ "id": "round_1", "title": "Round 1", "role": "proposal" }],
+            "frames": [
+                { "id": "a1", "room": "round_1", "name": "List", "proposal": "a" },
+                { "id": "b", "room": "round_1", "name": "Solo" },
+                { "id": "a2", "room": "round_1", "name": "Detail", "proposal": "a" }
+            ]
+        }))
+        .unwrap();
+        let round = &rounds(&canvas)[0];
+        assert_eq!(round.proposals.len(), 2);
+        assert_eq!(round.proposals[0].frames.len(), 2);
+        assert_eq!(label_of(&canvas, "a").as_deref(), Some("P1 · r1"));
+        assert_eq!(label_of(&canvas, "b").as_deref(), Some("P2 · r1"));
+        let first = slot_of(&canvas, "a1").unwrap();
+        let second = slot_of(&canvas, "a2").unwrap();
+        assert_eq!((first.key.as_str(), first.leads), ("a", true));
+        assert_eq!((second.key.as_str(), second.leads), ("a", false));
+        assert_eq!(second.part.as_deref(), Some("screen 2 of 2"));
+        assert_eq!(slot_of(&canvas, "b").unwrap().part, None);
+    }
+
+    #[test]
+    fn every_iteration_mode_names_the_proposal_and_spawns_a_new_one() {
+        for mode in IterationMode::ALL {
+            let draft = mode.draft("P2 · r1");
+            assert!(draft.starts_with(&format!("[{}]", mode.key())));
+            assert!(draft.contains("P2 · r1"));
+        }
+        assert_eq!(IterationMode::ALL.len(), 6);
     }
 }
