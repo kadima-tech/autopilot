@@ -3,6 +3,8 @@
 //! started again when it stops, and is stopped when the app quits. The rules
 //! are in `autopilot_shared::local_runtime`.
 
+use autopilot_shared::api::ApiClient;
+use autopilot_shared::bug_report::Here;
 use autopilot_shared::local_runtime as rules;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -66,6 +68,43 @@ fn another_worker_running() -> bool {
         .unwrap_or(false)
 }
 
+/// Whether the app's control plane lists this computer online; `None` when
+/// it could not be asked.
+fn online_here(api: &str, token: Option<&str>) -> Option<bool> {
+    let client =
+        ApiClient::with_timeout(api, Duration::from_secs(10)).with_token(token.map(str::to_owned));
+    let runtimes = client
+        .runtimes()
+        .inspect_err(|error| {
+            log(&format!(
+                "could not ask {api} whether this computer is online: {error}"
+            ))
+        })
+        .ok()?;
+    Some(rules::online_here(&Here::detect(), &runtimes))
+}
+
+/// What the app found about other workers on this computer.
+enum Other {
+    /// None runs here.
+    None,
+    /// One runs here and serves the app's control plane.
+    Serving,
+    /// One runs here, but the app's control plane does not see this computer.
+    Unseen,
+}
+
+fn other_worker(api: &str, token: Option<&str>) -> Other {
+    if !another_worker_running() {
+        return Other::None;
+    }
+    if rules::another_worker_serves(true, online_here(api, token)) {
+        Other::Serving
+    } else {
+        Other::Unseen
+    }
+}
+
 /// The user's login-shell `PATH`: an app opened from the Finder gets a bare
 /// one, and the harness CLIs (and the node they run on) live on the user's.
 fn login_shell_path() -> Option<String> {
@@ -110,18 +149,35 @@ impl LocalRuntime {
         );
         let mut failures = 0u32;
         let mut waiting_logged = false;
+        let mut unseen_waited = false;
         while !self.stopping() {
-            if !forced && another_worker_running() {
-                if !waiting_logged {
-                    log(
-                        "a worker already runs on this computer; the app starts none while it does",
-                    );
-                    waiting_logged = true;
+            if !forced {
+                match other_worker(api, token) {
+                    Other::Serving => {
+                        if !waiting_logged {
+                            log(&format!(
+                                "a worker already serves this computer on {api}; the app starts none while it does"
+                            ));
+                            waiting_logged = true;
+                        }
+                        unseen_waited = false;
+                        std::thread::sleep(rules::RECHECK);
+                        continue;
+                    }
+                    Other::Unseen if !unseen_waited => {
+                        log(&format!(
+                            "a worker runs on this computer but {api} lists this computer offline; starting this computer's runtime unless it connects within {}s",
+                            rules::CONNECT_GRACE.as_secs()
+                        ));
+                        unseen_waited = true;
+                        std::thread::sleep(rules::CONNECT_GRACE);
+                        continue;
+                    }
+                    Other::Unseen | Other::None => {}
                 }
-                std::thread::sleep(rules::RECHECK);
-                continue;
             }
             waiting_logged = false;
+            unseen_waited = false;
             let started = Instant::now();
             let Some(exited) = self.run_once(worker, api, &env) else {
                 return;

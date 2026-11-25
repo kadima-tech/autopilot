@@ -6,6 +6,8 @@
 //! computer takes work without a checkout or `pnpm dev`. The rules for when
 //! and how are here; the engineering crate's `local_runtime` runs them.
 
+use crate::api::Runtime;
+use crate::bug_report::Here;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -77,7 +79,27 @@ pub fn control_url(api: &str) -> String {
     format!("{rest}/api/worker")
 }
 
-/// Whether `ps -axo comm=` lists a worker: one already serves this computer.
+/// How long a worker that runs here, but is offline on the app's control
+/// plane, gets to connect before the app starts this computer's runtime.
+pub const CONNECT_GRACE: Duration = Duration::from_secs(20);
+
+/// Whether the control plane lists a runtime on this computer as online.
+pub fn online_here(here: &Here, runtimes: &[Runtime]) -> bool {
+    runtimes
+        .iter()
+        .any(|runtime| runtime.status == "online" && here.runs(runtime))
+}
+
+/// Whether another worker already serves this computer, so the app starts
+/// none: one runs here (`running`) and the app's control plane lists this
+/// computer online (`online_here`, `None` when it could not be asked). A
+/// worker process alone is not enough: it may serve another control plane
+/// (a checkout's `pnpm dev`) or be left behind without a connection.
+pub fn another_worker_serves(running: bool, online_here: Option<bool>) -> bool {
+    running && online_here != Some(false)
+}
+
+/// Whether `ps -axo comm=` lists a worker process.
 pub fn worker_running(ps_comm: &str) -> bool {
     ps_comm.lines().any(|line| {
         Path::new(line.trim())
@@ -213,6 +235,48 @@ mod tests {
             "/usr/bin/autopilot-worker-helper\n/bin/zsh\n"
         ));
         assert!(!worker_running(""));
+    }
+
+    #[test]
+    fn a_running_worker_serves_this_computer_only_when_the_control_plane_sees_it() {
+        assert!(another_worker_serves(true, Some(true)));
+        assert!(
+            !another_worker_serves(true, Some(false)),
+            "a worker the app's control plane does not see serves something else"
+        );
+        assert!(
+            another_worker_serves(true, None),
+            "without an answer the running worker is trusted"
+        );
+        assert!(!another_worker_serves(false, Some(true)));
+        assert!(!another_worker_serves(false, None));
+    }
+
+    #[test]
+    fn this_computer_is_online_when_a_runtime_on_it_is() {
+        let here = Here {
+            machine_id: Some("mach_here".into()),
+            host: Some("mbp".into()),
+            name: "MacBook".into(),
+        };
+        let runtime = |id: &str, machine: Option<&str>, host: &str, status: &str| Runtime {
+            id: id.into(),
+            machine_id: machine.map(Into::into),
+            host: Some(host.into()),
+            status: status.into(),
+            ..Default::default()
+        };
+        let offline_here = runtime("rt_local", Some("mach_here"), "mbp", "offline");
+        let online_elsewhere = runtime("rt_studio", Some("mach_other"), "studio", "online");
+        assert!(!online_here(
+            &here,
+            &[offline_here.clone(), online_elsewhere]
+        ));
+        let dev_worker_here = runtime("rt_mbp", Some("mach_here"), "mbp", "online");
+        assert!(online_here(&here, &[offline_here, dev_worker_here]));
+        let older_worker = runtime("rt_old", None, "MBP", "online");
+        assert!(online_here(&here, &[older_worker]), "matched by host");
+        assert!(!online_here(&here, &[]));
     }
 
     #[test]
