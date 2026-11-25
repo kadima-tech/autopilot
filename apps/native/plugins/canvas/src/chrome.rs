@@ -2,7 +2,8 @@
 //! Canvas tab its controls (Design and Wireframe, ＋ Frame, Comment, undo and
 //! redo, Play), and the project and History; under it the open tab. The
 //! Canvas tab is the canvas over the agent's composer, beside the inspector.
-//! An open design ticket replaces all of it with its isolated canvas (`ticket`).
+//! An open design ticket replaces all of it with its isolated canvas
+//! (`ticket`), which keeps the same tabs for its sub-agent.
 
 use super::model::{CanvasTab, InspectorTab, Representation, NO_PROJECT};
 use super::{CanvasScreen, Overlay};
@@ -38,19 +39,7 @@ impl Render for CanvasScreen {
                 .into_any_element();
         }
         let history_len = self.page.as_ref().map_or(0, |page| page.history.len());
-        let tabs = Tabs::new("canvas-tabs")
-            .items(CanvasTab::ALL.map(CanvasTab::label))
-            .selected(
-                CanvasTab::ALL
-                    .iter()
-                    .position(|tab| *tab == self.tab)
-                    .unwrap_or(0),
-            )
-            .on_select(cx.listener(|this, ix: &usize, window, cx| {
-                if let Some(tab) = CanvasTab::ALL.get(*ix) {
-                    this.set_tab(*tab, window, cx);
-                }
-            }));
+        let tabs = self.render_tabs(cx);
         let canvas_tab = self.tab == CanvasTab::Canvas;
         let header = div()
             .h(px(BAR_H))
@@ -157,6 +146,24 @@ impl Render for CanvasScreen {
 }
 
 impl CanvasScreen {
+    /// The Agent and Canvas tabs: the application canvas's, and an open
+    /// design ticket's, where Agent is its sub-agent's conversation.
+    pub(super) fn render_tabs(&self, cx: &mut Context<Self>) -> Tabs {
+        Tabs::new("canvas-tabs")
+            .items(CanvasTab::ALL.map(CanvasTab::label))
+            .selected(
+                CanvasTab::ALL
+                    .iter()
+                    .position(|tab| *tab == self.tab)
+                    .unwrap_or(0),
+            )
+            .on_select(cx.listener(|this, ix: &usize, window, cx| {
+                if let Some(tab) = CanvasTab::ALL.get(*ix) {
+                    this.set_tab(*tab, window, cx);
+                }
+            }))
+    }
+
     /// The Canvas tab's controls, in the bar beside the tabs.
     fn render_controls(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let base = theme().base;

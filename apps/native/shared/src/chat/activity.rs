@@ -2,8 +2,8 @@
 //! and the calls in it that are still running.
 
 use super::tool::ToolCall;
-use super::{ChatActivity, ChatEntry, WidgetKind};
-use crate::present::{count_noun, one_paragraph};
+use super::{ChatActivity, ChatEntry, ChatEntryKind, ChatRole, WidgetKind};
+use crate::present::{count_noun, one_paragraph, short, summary_line};
 
 fn failed_calls(entries: &[ChatEntry]) -> usize {
     entries
@@ -74,6 +74,43 @@ pub fn group_title(activity: &ChatActivity) -> String {
 pub fn activity_ticking(activity: &ChatActivity) -> bool {
     let mut calls = activity.entries.iter().filter_map(ToolCall::of).peekable();
     activity.live && (calls.peek().is_none() || calls.any(|call| call.started()))
+}
+
+/// The longest line `latest_line` returns.
+const LATEST_LINE_MAX: usize = 160;
+
+/// What the agent did last, as one line, for a surface that shows its
+/// progress without the transcript: the newest progress note, tool call or
+/// reply since the user's last message. `None` when the agent has not acted
+/// since then.
+pub fn latest_line(entries: &[ChatEntry]) -> Option<String> {
+    for entry in entries.iter().rev() {
+        if entry.role == ChatRole::User {
+            return None;
+        }
+        let line = if let Some(activity) = entry.activity.as_deref() {
+            intent(activity)
+                .or_else(|| Some(activity.latest.clone()))
+                .filter(|line| !line.trim().is_empty())
+                .unwrap_or_else(|| activity.label.clone())
+        } else if let Some(call) = ToolCall::of(entry) {
+            call.title()
+        } else if let Some(widget) = entry.widget.as_ref() {
+            match widget.kind {
+                WidgetKind::RunProgress => widget.text("message"),
+                _ => String::new(),
+            }
+        } else if entry.kind == ChatEntryKind::Text && entry.role == ChatRole::Agent {
+            summary_line(entry.text())
+        } else {
+            String::new()
+        };
+        let line = short(&line, LATEST_LINE_MAX);
+        if !line.is_empty() {
+            return Some(line);
+        }
+    }
+    None
 }
 
 /// The key and start of every call still running in a live burst, so the
@@ -180,6 +217,55 @@ mod tests {
             [("open", "2026-01-01T00:00:00Z")]
         );
         assert!(running_calls(&[entry(false)]).is_empty());
+    }
+
+    fn text(key: &str, role: ChatRole, text: &str) -> ChatEntry {
+        ChatEntry {
+            key: key.into(),
+            role,
+            kind: ChatEntryKind::Text,
+            text: Some(text.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_latest_line_is_what_the_agent_did_last_since_the_user_spoke() {
+        let asked = text("u", ChatRole::User, "Draft round 1");
+        let reply = text("a", ChatRole::Agent, "I will read the **brief** first.\n\nThen draft.");
+        assert_eq!(latest_line(&[asked.clone()]), None, "nothing since the request");
+        assert_eq!(latest_line(&[]), None);
+        assert_eq!(
+            latest_line(&[asked.clone(), reply.clone()]).as_deref(),
+            Some("I will read the brief first. · Then draft.")
+        );
+        let progress = vec![
+            widget("p", WidgetKind::RunProgress, json!({ "message": "Drafting direction 2" })),
+            widget("t", WidgetKind::ToolCall, json!({ "name": "Bash" })),
+        ];
+        let live = ChatEntry {
+            key: "burst".into(),
+            role: ChatRole::Agent,
+            kind: ChatEntryKind::Activity,
+            activity: Some(Box::new(burst("2 actions", 2, true, progress))),
+            ..Default::default()
+        };
+        assert_eq!(
+            latest_line(&[asked.clone(), reply, live.clone()]).as_deref(),
+            Some("Drafting direction 2")
+        );
+        let call = widget("c", WidgetKind::ToolCall, json!({ "name": "canvas.read", "intent": "Read the canvas" }));
+        assert_eq!(latest_line(&[asked.clone(), call]).as_deref(), Some("canvas.read · Read the canvas"));
+        // A newer message from the user resets it.
+        assert_eq!(latest_line(&[live, asked]), None);
+    }
+
+    #[test]
+    fn the_latest_line_stays_one_short_line() {
+        let long = "word ".repeat(100);
+        let line = latest_line(&[text("a", ChatRole::Agent, &long)]).unwrap();
+        assert!(line.chars().count() <= LATEST_LINE_MAX);
+        assert!(line.ends_with('…'));
     }
 
     #[test]
