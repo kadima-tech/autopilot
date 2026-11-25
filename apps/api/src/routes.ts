@@ -84,6 +84,14 @@ interface Deps {
   repositoryCi?: RepositoryCi;
 }
 
+/** Invalid input reads like every other route's: the first issue's message, not zod's issue list as JSON. */
+function commandParseError(err: unknown): string {
+  if (err && typeof err === "object" && (err as { name?: string }).name === "ZodError") {
+    return (err as { issues: Array<{ message?: string }> }).issues[0]?.message ?? "Invalid input";
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
 function sseWrite(reply: FastifyReply, payload: string) {
   reply.raw.write(payload);
 }
@@ -101,12 +109,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   // reference tests/parity.rs holds it to. Saving settings is still served here.
   app.get("/api/settings", async () => appSettingsView(db));
 
+  // PUT/POST /api/settings and the app.settings.update command are served by
+  // the Rust server (apps/server); kept as the reference tests/parity.rs holds it to.
   const saveSettings = async (body: unknown, reply: FastifyReply) => {
     let command;
     try {
       command = parseCommand({ type: "app.settings.update", payload: body ?? {} });
     } catch (err) {
-      return reply.code(400).send({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      return reply.code(400).send({ ok: false, error: commandParseError(err) });
     }
     const result = await commands.execute(command, "local-user");
     if (!result.ok) return reply.code(400).send(result);
@@ -1765,6 +1775,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(outcome.status).send(outcome.payload);
   });
 
+  /**
+   * The Rust server (apps/server/src/routes/commands.rs) owns this route: it
+   * runs the command types it has ported and forwards every other one here,
+   * unchanged. This handler is the reference for the ported ones
+   * (tests/parity.rs compares them) and still runs the rest.
+   */
   app.post("/api/commands", async (req: FastifyRequest<{ Body: { type: string; payload: unknown } }>, reply) => {
     const key = (req.headers["x-idempotency-key"] as string | undefined)?.trim();
     if (key) {
@@ -1776,7 +1792,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     try {
       command = parseCommand(req.body);
     } catch (err) {
-      return reply.code(400).send({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      return reply.code(400).send({ ok: false, error: commandParseError(err) });
     }
 
     const result = await commands.execute(command, "local-user");

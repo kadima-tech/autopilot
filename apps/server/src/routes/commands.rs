@@ -1,0 +1,91 @@
+//! `POST /api/commands`: every write a client sends. Port of the route in
+//! `apps/api/src/routes.ts`.
+//!
+//! The command types this server runs (`domain::commands::PORTED`) are
+//! parsed, run and recorded for idempotency here. Every other request,
+//! including one this server cannot read, is forwarded to the TypeScript API
+//! byte for byte, and it handles that request's idempotency key itself.
+
+use axum::body::{to_bytes, Body};
+use axum::extract::{Request, State};
+use axum::http::StatusCode;
+use axum::response::Response;
+use axum::routing::post;
+use axum::Router;
+use serde_json::Value;
+
+use autopilot_contracts::commands::parse_command;
+
+use crate::domain::commands;
+use crate::http::{json_response, ok, ApiResult, BODY_LIMIT};
+use crate::proxy;
+use crate::state::AppState;
+
+const IDEMPOTENCY_HEADER: &str = "x-idempotency-key";
+
+/// Parse, run and answer one ported command, as the TypeScript route does:
+/// a stored answer for a key seen before, a 400 for invalid input or a
+/// refusal, and the answer recorded under its key when the command succeeded.
+async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<&Value>) -> ApiResult {
+    if let Some(key) = &key {
+        let stored: Option<Value> = sqlx::query_scalar("select response from command_log where idempotency_key = $1")
+            .bind(key)
+            .fetch_optional(&state.db)
+            .await?;
+        if let Some(stored) = stored {
+            return Ok(ok(&stored));
+        }
+    }
+    let command = match parse_command(kind, payload) {
+        Ok(command) => command,
+        Err(err) => return Ok(json_response(StatusCode::BAD_REQUEST, &commands::refused(err.message()))),
+    };
+    let result = commands::execute(&state.db, &command).await?;
+    let succeeded = result["ok"] == Value::Bool(true);
+    if let (Some(key), true) = (&key, succeeded) {
+        sqlx::query(
+            "insert into command_log (idempotency_key, command, response) values ($1,$2,$3::jsonb)
+             on conflict (idempotency_key) do nothing",
+        )
+        .bind(key)
+        .bind(kind)
+        .bind(&result)
+        .execute(&state.db)
+        .await?;
+    }
+    Ok(if succeeded { ok(&result) } else { json_response(StatusCode::BAD_REQUEST, &result) })
+}
+
+async fn command(State(state): State<AppState>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    let bytes = match to_bytes(body, BODY_LIMIT).await {
+        Ok(bytes) => bytes,
+        Err(err) => return crate::http::error(StatusCode::PAYLOAD_TOO_LARGE, &format!("could not read the command: {err}")),
+    };
+    let parsed: Option<Value> = serde_json::from_slice(&bytes).ok();
+    let kind = parsed.as_ref().and_then(|body| body.get("type")).and_then(Value::as_str);
+    match kind.filter(|kind| commands::is_ported(kind)) {
+        Some(kind) => {
+            let key = parts
+                .headers
+                .get(IDEMPOTENCY_HEADER)
+                .and_then(|value| value.to_str().ok())
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty());
+            let payload = parsed.as_ref().and_then(|body| body.get("payload"));
+            run(&state, key, kind, payload).await.unwrap_or_else(axum::response::IntoResponse::into_response)
+        }
+        None => proxy::forward(State(state), Request::from_parts(parts, Body::from(bytes))).await,
+    }
+}
+
+/// `PUT`/`POST /api/settings`: the `app.settings.update` command with the
+/// body as its payload, without idempotency.
+pub async fn save_settings(state: &AppState, body: &Value) -> ApiResult {
+    let payload = if body.is_null() { None } else { Some(body) };
+    run(state, None, "app.settings.update", payload).await
+}
+
+pub fn routes() -> Router<AppState> {
+    Router::new().route("/api/commands", post(command))
+}

@@ -83,12 +83,27 @@ pub enum Side {
 
 impl Server {
     pub async fn call(&self, side: Side, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
+        self.call_with(side, method, path, body, &[]).await
+    }
+
+    /// As [`Server::call`], with extra request headers.
+    pub async fn call_with(
+        &self,
+        side: Side,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        headers: &[(&str, &str)],
+    ) -> (u16, Value) {
         let mut request = self
             .http
             .request(method.parse().unwrap(), format!("{}{path}", self.base))
             .bearer_auth(TOKEN);
         if side == Side::TypeScript {
             request = request.header("x-autopilot-legacy", "1");
+        }
+        for (name, value) in headers {
+            request = request.header(*name, *value);
         }
         if let Some(body) = body {
             request = request.json(body);

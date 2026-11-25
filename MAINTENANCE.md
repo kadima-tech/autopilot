@@ -2,6 +2,13 @@
 
 ## Maintenance Log
 
+### 2026-11-25 — The Rust server owns `POST /api/commands`; settings and layout commands moved
+
+- **Why not the MCP endpoint, as planned:** its tools read project, ticket and note views and run planning and commands, none of which are ported, so the bridge alone did not unblock it. Commands are what most writes go through, so the dispatch moved first.
+- **Dispatch:** the Rust server reads each command's `type`; the ported ones (`app.settings.update`, `layout.save`, `layout.reset`) run there with their idempotency recorded in the shared `command_log`, and every other request is forwarded byte for byte. `PUT`/`POST /api/settings` moved with `app.settings.update`. Layout changes publish `{ kind: "workspace" }` through the stream bridge. How to move the next command: `docs/server.md`.
+- **Behaviour change, both sides:** invalid command input now answers with the first issue's message, as the other routes do.
+- **Verified:** the parity test covers every settings field and refusal on all three routes, layout saves and resets from the same stored row on each side, forwarded unknown and unported types, an idempotency key replayed across languages without running again, and the workspace hint on the stream; breaking a message, the hint and the replay each made it fail.
+
 ### 2026-11-24 — The Rust server announces its writes to open clients; memory corrections and rebuilds moved
 
 - **Stream bridge:** the Rust server sends `NOTIFY autopilot_stream` inside the transaction of each write that changes what a client shows; the TypeScript API, which still serves `/api/stream`, listens (`apps/api/src/domain/stream-bridge.ts`) and publishes each message on its bus, in delivery order. Chat rows travel as a pointer to their `seq`, hints as they are; the protocol is `stream.ts`/`stream.rs` in the contracts. How it works and how a ported write uses it: `docs/server.md`.

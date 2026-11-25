@@ -98,6 +98,23 @@ A write the TypeScript side broadcasts on its event bus (`store.bus` →
 `/api/stream`) cannot move until the stream does. The groups below are ordered
 so that this comes late.
 
+## Moving a command
+
+Most writes are commands: `POST /api/commands` with `{ type, payload }`. The
+server owns that route and reads `type`. A type in `domain::commands::PORTED`
+is parsed (`autopilot_contracts::commands::parse_command`, which already knows
+every type's payload), run and recorded under its `x-idempotency-key` here;
+any other request is forwarded unchanged, and the TypeScript API handles its
+key. Both sides read and write the same `command_log`, so a key recorded by
+either replays on the other.
+
+Moving one is moving a route: port the case of `CommandService.execute` into
+`domain::commands::execute`, add its type to `PORTED`, publish what the
+TypeScript case emitted (see below), and add its payloads to the parity test's
+`commands` section, including the refusals. The TypeScript case stays as the
+reference, and keeps serving TypeScript callers that run commands in process
+(the MCP endpoint, auto-update).
+
 ## Announcing writes: the stream bridge
 
 Open clients hold `/api/stream`, which the TypeScript API still serves from its
@@ -137,7 +154,8 @@ When the stream itself moves to Rust, the TypeScript publishers switch to
 | References (`GET /api/references`) | Rust, held to the TypeScript handler by `tests/references.rs`. The TypeScript handler stays because the Docker image runs the TypeScript API alone; without it every reference in chat read as unavailable there |
 | Project workflow (`GET`/`PUT /api/projects/:id/workflow`) | Rust only, new here (no TypeScript handler); `tests/project_workflow.rs`. Stored at `projects.configuration.workflow`; `project.update` keeps it (`keepProjectWorkflow`) |
 | Memory reads and sharing (search, detail, index state, candidates, run contexts; 7 routes) | Rust, held by the parity test |
-| `GET /api/settings` | Rust, held by the parity test. Saving settings is a command, still TypeScript |
+| `GET /api/settings`, and saving them (`PUT`/`POST`) | Rust, held by the parity test |
+| `POST /api/commands` | Rust owns the route and runs the ported command types (`domain::commands::PORTED`): `app.settings.update`, `layout.save`, `layout.reset`. Every other type is forwarded to the TypeScript API byte for byte, with its idempotency key |
 | Memory corrections and index rebuilds | Rust, held by the parity test, which also compares the chat events they write. A correction's chat row and planning hint reach open clients through the stream bridge |
 | Announcing writes to `/api/stream` | The stream bridge (below). The stream itself is still TypeScript: it opens with the project and workstream snapshot |
 | Supervisor, run tools (memory candidates and the other agent tool endpoints) | With the chat engine and the lease checks |

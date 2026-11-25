@@ -1,6 +1,7 @@
 //! The routes this server answers itself. Everything else is forwarded to
 //! the TypeScript API (see `proxy`).
 
+mod commands;
 mod health;
 mod mcp;
 mod memory;
@@ -15,7 +16,7 @@ use axum::Router;
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
-    Router::new().merge(health::routes()).merge(mcp::routes()).merge(memory::routes())
+    Router::new().merge(commands::routes()).merge(health::routes()).merge(mcp::routes()).merge(memory::routes())
         .merge(project_workflow::routes()).merge(references::routes()).merge(routing::routes())
         .merge(settings::routes()).merge(tools::routes())
 }
