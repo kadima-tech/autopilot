@@ -414,3 +414,23 @@ test("continuing keeps the previous run's model on the same harness and drops it
   assert.deepEqual(await fork({}), { adapter: "codex", model: "codex/gpt-6.1-sol" });
   assert.deepEqual(await fork({ adapter: "scripted" }), { adapter: "scripted", model: "scripted/deterministic" });
 });
+
+test("project.application.save adds, renames and removes project-wide applications", async (t) => {
+  const db = await seedAccounts(await openMemoryDb());
+  t.after(() => db.close());
+  await seed(db, { harnessModels: { claude: "opus" } });
+  const commands = service(db, { env: {} });
+  const run = (payload: object) => commands.execute({ type: "project.application.save", payload: { projectId: "proj_1", ...payload } } as any);
+
+  const web = await run({ name: "Web app" });
+  assert.equal(web.ok, true, web.error);
+  const mobile = await run({ name: "Mobile" });
+  assert.deepEqual((mobile.result?.applications as any[]).map((app) => app.id), ["web-app", "mobile"]);
+  assert.equal((await run({ name: "mobile" })).ok, false, "a duplicate name is refused");
+  await run({ applicationId: "mobile", name: "iOS" });
+  await run({ applicationId: "web-app", remove: true });
+  const row = await db.one<any>(`select configuration from projects where id='proj_1'`);
+  assert.deepEqual(row.configuration.applications, [{ id: "mobile", name: "iOS" }]);
+  assert.deepEqual(row.configuration.harnessModels, { claude: "opus" }, "other configuration is kept");
+  assert.equal((await run({ applicationId: "nope", remove: true })).ok, false);
+});

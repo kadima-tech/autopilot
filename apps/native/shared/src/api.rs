@@ -90,7 +90,33 @@ pub struct Project {
     pub updated_at: Option<String>,
 }
 
+/// One of a project's applications: project-wide, so the canvas, planning
+/// and tickets all refer to it by `id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectApplication {
+    pub id: String,
+    pub name: String,
+}
+
 impl Project {
+    /// The applications the project contains, from its configuration; none
+    /// means one implicit application.
+    pub fn applications(&self) -> Vec<ProjectApplication> {
+        let Some(Value::Array(rows)) = self.configuration.get("applications") else {
+            return Vec::new();
+        };
+        rows.iter()
+            .filter_map(|row| {
+                let id = row.get("id")?.as_str()?.trim();
+                let name = row.get("name")?.as_str()?.trim();
+                (!id.is_empty() && !name.is_empty()).then(|| ProjectApplication {
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                })
+            })
+            .collect()
+    }
+
     /// The organisation as the web shows and filters it.
     pub fn organization_label(&self) -> &str {
         self.organization.as_deref().unwrap_or("Local")

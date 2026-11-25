@@ -58,6 +58,12 @@ pub struct Room {
     /// "App", or the direction's letter among its feature's.
     #[serde(deserialize_with = "de::string")]
     pub stamp: String,
+    /// A proposal: the app room it is for; empty is the first app room.
+    #[serde(default, deserialize_with = "de::string")]
+    pub app: String,
+    /// An app room: the project application it shows; empty is the project's first.
+    #[serde(default, deserialize_with = "de::string")]
+    pub application: String,
 }
 
 impl Frame {
@@ -274,6 +280,29 @@ impl Canvas {
     pub fn members<'a>(&'a self, room: &str) -> impl Iterator<Item = &'a Frame> + 'a {
         let room = room.to_owned();
         self.frames.iter().filter(move |frame| frame.room == room)
+    }
+
+    /// Whether `room` belongs to the project application `selected`, among
+    /// the project's `applications` (ids, in order). A room with no
+    /// application is the first one's, so single-app canvases show whole.
+    pub fn room_in_application(&self, room: &str, selected: &str, applications: &[String]) -> bool {
+        let Some(room) = self.room(room) else {
+            return false;
+        };
+        let app_room = if room.is_app() {
+            Some(room)
+        } else {
+            self.rooms
+                .iter()
+                .find(|other| other.is_app() && other.id == room.app)
+                .or_else(|| self.app_room())
+        };
+        let application = app_room
+            .map(|app| app.application.as_str())
+            .filter(|id| !id.is_empty())
+            .or_else(|| applications.first().map(String::as_str))
+            .unwrap_or_default();
+        application == selected
     }
 
     pub fn app_room(&self) -> Option<&Room> {
@@ -543,10 +572,14 @@ pub fn connector(from: &Frame, to: &Frame, restart: bool) -> Connector {
 }
 
 /// Every link on the canvas, with the action label it carries.
-pub fn connectors(canvas: &Canvas) -> Vec<(Connector, String, bool)> {
+pub fn connectors(
+    canvas: &Canvas,
+    shown: impl Fn(&Frame) -> bool,
+) -> Vec<(Connector, String, bool)> {
     canvas
         .frames
         .iter()
+        .filter(|frame| shown(frame))
         .filter_map(|frame| {
             let target = canvas.frame(frame.next()?)?;
             let restart = canvas.entry(&target.room).map(|entry| entry.id.as_str())
@@ -805,7 +838,7 @@ mod tests {
     #[test]
     fn links_route_by_where_the_target_is() {
         let canvas = sample();
-        let routes = connectors(&canvas);
+        let routes = connectors(&canvas, |_| true);
         assert_eq!(routes.len(), 3);
         // start → invite: a forward curve from the right edge to the left edge.
         let (forward, label, alternative) = &routes[0];
@@ -946,5 +979,39 @@ mod tests {
         assert!(draft_task_title(&"x".repeat(500)).chars().count() == 120);
         let pending: Pending = serde_json::from_value(json!({ "author": "user" })).unwrap();
         assert!(pending.is_draft() && !Pending::default().is_draft());
+    }
+}
+
+#[cfg(test)]
+mod application_tests {
+    use super::*;
+
+    fn room(id: &str, role: &str, app: &str, application: &str) -> Room {
+        Room {
+            id: id.into(),
+            role: role.into(),
+            app: app.into(),
+            application: application.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_room_belongs_to_its_application_and_unnamed_ones_to_the_first() {
+        let canvas = Canvas {
+            rooms: vec![
+                room("web", "app", "", ""),
+                room("mobile", "app", "", "ios"),
+                room("p1", "proposal", "", ""),
+                room("p2", "proposal", "mobile", ""),
+            ],
+            ..Default::default()
+        };
+        let apps = ["web-app".to_owned(), "ios".to_owned()];
+        assert!(canvas.room_in_application("web", "web-app", &apps));
+        assert!(canvas.room_in_application("p1", "web-app", &apps));
+        assert!(canvas.room_in_application("mobile", "ios", &apps));
+        assert!(canvas.room_in_application("p2", "ios", &apps));
+        assert!(!canvas.room_in_application("p2", "web-app", &apps));
     }
 }

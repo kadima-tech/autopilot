@@ -27,6 +27,8 @@
     "ready_to_merge"
   ],
   "AEAD_NONCE_BYTES": 24,
+  "APPLICATIONS_MAX": 20,
+  "APPLICATION_NAME_MAX": 60,
   "APPROVED_PERMISSIONS": [
     "worker:execute"
   ],

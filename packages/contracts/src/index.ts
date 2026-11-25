@@ -22,11 +22,13 @@ import {
   EnvironmentRequirementSchema,
 } from "./environments";
 export * from "./routing";
+export * from "./applications";
 export * from "./tool-approval";
 export * from "./github-access";
 export * from "./access-grants";
 export * from "./investigate";
 import { VisualEvidence } from "./visual-evidence";
+import { APPLICATION_NAME_MAX, type ProjectApplication } from "./applications";
 import { DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
 export { DISCOVERY_ACCESS_ACTION } from "./discovery";
 import type { ProjectTaskInvestigation } from "./repeat-report";
@@ -1728,6 +1730,16 @@ export const CommandPayloads = {
    * The Jev key is written to the project credential store and never
    * returned. `null` (or an empty string) revokes it.
    */
+  /**
+   * Add, rename or remove one of the project's applications. With no
+   * `applicationId`, `name` adds a new one. Removing needs `remove: true`.
+   */
+  "project.application.save": z.object({
+    projectId: Id,
+    applicationId: z.string().trim().min(1).max(64).optional(),
+    name: z.string().trim().min(1).max(APPLICATION_NAME_MAX).optional(),
+    remove: z.boolean().optional(),
+  }),
   "project.routing.save": z.object({
     projectId: Id,
     autoRouteModels: z.boolean().optional(),
@@ -3333,6 +3345,8 @@ export interface ProjectView {
    * have a home that is not an arbitrary repository row.
    */
   configuration?: Record<string, unknown>;
+  /** The applications the project contains; empty means one implicit application. */
+  applications?: ProjectApplication[];
   /** `configuration` with harness settings resolved against the global defaults. */
   effectiveConfiguration?: Record<string, unknown>;
   /** Where each harness setting in `effectiveConfiguration` came from. */

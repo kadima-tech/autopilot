@@ -46,7 +46,7 @@ import {
   type ReportedRunUsage,
   type RepositoryInput,
 } from "@autopilot/contracts";
-import { PERMISSION_WORKER_EXECUTE, projectAllowsHarness, repositoryNameFromRemote, unapprovedPermissions, type SealedBoxEnvelope } from "@autopilot/contracts";
+import { APPLICATIONS_MAX, newApplicationId, projectApplications, PERMISSION_WORKER_EXECUTE, projectAllowsHarness, repositoryNameFromRemote, unapprovedPermissions, type SealedBoxEnvelope } from "@autopilot/contracts";
 import type { ExecCheckout, WorkspaceCheckout } from "@autopilot/contracts";
 import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/command-payload";
 import type { Db } from "../db";
@@ -949,6 +949,8 @@ export class CommandService {
         }
         case "project.integration.sync":
           return await this.syncProjectIntegrations(input.payload);
+        case "project.application.save":
+          return await this.saveProjectApplication(input.payload);
         case "project.routing.save":
           return await this.saveProjectRouting(input.payload);
         case "config.value.save":
@@ -6375,6 +6377,33 @@ export class CommandService {
    * response only says whether a credential is now available. A `null` or
    * empty key revokes it without touching saved model choices.
    */
+  /** Add, rename or remove a project application; the list lives in the project configuration. */
+  private async saveProjectApplication(payload: CommandPayload<"project.application.save">): Promise<CommandResult> {
+    const projectId = String(payload.projectId);
+    const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [projectId]);
+    if (!project) return { ok: false, error: "Unknown project" };
+    const raw = parseJson(project.configuration);
+    const configuration: Record<string, unknown> = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+    let applications = projectApplications(configuration);
+    if (payload.applicationId) {
+      const index = applications.findIndex((app) => app.id === payload.applicationId);
+      if (index < 0) return { ok: false, error: "Unknown application" };
+      if (payload.remove) applications = applications.filter((_, i) => i !== index);
+      else if (payload.name) applications = applications.map((app, i) => i === index ? { ...app, name: payload.name! } : app);
+    } else {
+      if (!payload.name) return { ok: false, error: "Name the application." };
+      if (applications.length >= APPLICATIONS_MAX) return { ok: false, error: `A project holds at most ${APPLICATIONS_MAX} applications.` };
+      if (applications.some((app) => app.name.toLowerCase() === payload.name!.toLowerCase())) return { ok: false, error: "The project already has an application with that name." };
+      applications = [...applications, { id: newApplicationId(payload.name, applications), name: payload.name }];
+    }
+    await this.db.rows(
+      `update projects set configuration = $2::jsonb, updated_at = now() where id = $1`,
+      [projectId, JSON.stringify({ ...configuration, applications })],
+    );
+    this.projectsChanged();
+    return { ok: true, result: { applications } };
+  }
+
   private async saveProjectRouting(payload: CommandPayload<"project.routing.save">): Promise<CommandResult> {
     const projectId = String(payload.projectId);
     const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [projectId]);

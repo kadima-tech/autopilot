@@ -168,6 +168,9 @@ pub struct CanvasScreen {
     focus: FocusHandle,
     project: Option<String>,
     project_name: String,
+    /// The project's applications, project-wide, and the one the canvas shows.
+    applications: Vec<autopilot_shared::api::ProjectApplication>,
+    application: Option<String>,
     page: Option<CanvasPage>,
     reads: Coalesced,
     error: Option<String>,
@@ -258,6 +261,8 @@ impl CanvasScreen {
             focus: cx.focus_handle(),
             project: None,
             project_name: String::new(),
+            applications: Vec::new(),
+            application: None,
             page: None,
             reads: Coalesced::default(),
             error: None,
@@ -400,6 +405,52 @@ impl CanvasScreen {
     }
 
     /* Loading -------------------------------------------------------------- */
+
+    /// The project's applications; the canvas keeps the chosen one while it
+    /// still exists, else shows the first.
+    pub fn set_applications(
+        &mut self,
+        applications: Vec<autopilot_shared::api::ProjectApplication>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.applications == applications {
+            return;
+        }
+        self.applications = applications;
+        let kept = self.application.as_ref().is_some_and(|id| self.applications.iter().any(|app| &app.id == id));
+        if !kept {
+            self.application = self.applications.first().map(|app| app.id.clone());
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn select_application(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.application.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        self.application = Some(id);
+        self.selected = None;
+        self.node = None;
+        self.picked.clear();
+        self.fitted = false;
+        cx.notify();
+    }
+
+    /// Whether the board draws this room: every room on a ticket's isolated
+    /// canvas or in a project without applications, else those of the
+    /// application chosen in the dropdown.
+    pub(crate) fn shows_room(&self, canvas: &model::Canvas, room: &str) -> bool {
+        if self.ticket.is_some() {
+            return true;
+        }
+        match &self.application {
+            None => true,
+            Some(selected) => {
+                let ids: Vec<String> = self.applications.iter().map(|app| app.id.clone()).collect();
+                canvas.room_in_application(room, selected, &ids)
+            }
+        }
+    }
 
     pub fn set_project(&mut self, project: Option<String>, name: String, cx: &mut Context<Self>) {
         self.project_name = name;

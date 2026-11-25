@@ -700,6 +700,18 @@ pub struct ProjectRoutingSave {
     pub jev_api_key: Option<Option<String>>,
 }
 
+/// Add (no `application_id`), rename or remove one of the project's applications.
+#[contract]
+pub struct ProjectApplicationSave {
+    #[contract(id)]
+    pub project_id: String,
+    #[contract(trim, min = 1, max = 64)]
+    pub application_id: Option<String>,
+    #[contract(trim, min = 1, max = crate::applications::APPLICATION_NAME_MAX)]
+    pub name: Option<String>,
+    pub remove: Option<bool>,
+}
+
 /// Store a protected reply's value; it is never returned or echoed.
 #[contract]
 pub struct ConfigValueSave {
@@ -1143,6 +1155,7 @@ payloads! {
         "projectNote.refineUpdate" => ProjectNoteRefineUpdate(ProjectNoteRefineUpdate),
         "project.integration.save" => ProjectIntegrationSave(ProjectIntegrationSave),
         "project.integration.delete" => ProjectIntegrationDelete(ProjectIntegrationRef),
+        "project.application.save" => ProjectApplicationSave(ProjectApplicationSave),
         "project.routing.save" => ProjectRoutingSave(ProjectRoutingSave),
         "config.value.save" => ConfigValueSave(ConfigValueSave),
         "config.value.revoke" => ConfigValueRevoke(ConfigValueRevoke),
