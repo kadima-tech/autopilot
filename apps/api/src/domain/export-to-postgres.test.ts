@@ -52,6 +52,8 @@ insert into environment_releases (id, project_id, environment_id, version, trigg
 insert into workstreams (id, project_id, project_task_id, repo_id, title, branch, external_path, imported_session) values
   ('ws_1', 'proj_1', 'task_z', 'repo_1', 'Build it', 'agent/build-it', null, null),
   ('ws_2', 'proj_1', null, 'repo_1', 'Imported', 'imported', '/Users/me/conductor/workspaces/app/astana', '{"cwd": "/Users/me/conductor/workspaces/app/astana"}');
+insert into node_turns (id, project_id, agent, workstream_id, adapter, title, objective) values
+  ('nturn_1', 'proj_1', 'autopilot.discovery/agent', 'ws_1', 'claude', 'Judge the package', 'Decide whether it is ready');
 insert into tasks (id, workstream_id, title, routing) values ('t_1', 'ws_1', 'Build it', '{"adapter": "claude"}');
 insert into runs (id, task_id, workstream_id, adapter, worktree_path, started_at, finished_at) values
   ('run_1', 't_1', 'ws_1', 'claude', '${FROM}/worktrees/ws_1/home', '2026-11-11 10:01:02.654321+00', '2026-11-11 10:05:00.000001+00');
