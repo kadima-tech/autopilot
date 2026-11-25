@@ -5,7 +5,7 @@ import { AGENT_INSTRUCTIONS, canvasTools, readable, type ScreenRenderer } from "
 import { agentAppliesDirectly, applyOps, type CanvasFrame, CanvasError, CanvasOp, describeOps, emptyCanvas, FRAME_GAP, FRAME_HEIGHT, FRAME_WIDTH, frameSize, nextSlot, roomStamp } from "./canvas";
 import { designRoot } from "./design";
 import { CanvasStore, StaleChangeError } from "./store";
-import { APPROVED_CLOSED, canvasProject, handoffBlocked, proposalSpec, roundsOf, ticketCanvasKey, ticketView } from "./tickets";
+import { APPROVED_CLOSED, canvasProject, handoffBlocked, proposalKey, proposalSpec, roundsOf, ticketCanvasKey, ticketView } from "./tickets";
 import { AGENT_INSTRUCTIONS_MAX } from "../../apps/api/src/domain/tools";
 import Fastify from "fastify";
 import { openMemoryDb } from "../../apps/api/src/db/testing";
@@ -531,7 +531,7 @@ test("a design ticket's isolated canvas takes the agent's rounds at once and nev
   assert.equal((await store.apply(key, [{ op: "frame.update", frame: "r1p1", detail: "Two panes" }], "agent", undefined, false, true)).state, "applied");
   assert.equal((await store.apply(key, round(2), "agent", "Round 2", false, true)).state, "applied");
   const rounds = roundsOf(await store.read(key));
-  assert.deepEqual(rounds.map((r) => [r.number, r.proposals.map((f) => f.id)]), [[1, ["r1p1", "r1p2"]], [2, ["r2p1", "r2p2"]]]);
+  assert.deepEqual(rounds.map((r) => [r.number, r.proposals.map((u) => u.key)]), [[1, ["r1p1", "r1p2"]], [2, ["r2p1", "r2p2"]]]);
   await assert.rejects(store.apply(key, [{ op: "room.add", id: "app", title: "Application", role: "app" }], "agent", undefined, false, true), /no app room/);
   await assert.rejects(store.apply(key, [{ op: "room.merge", room: "round_1" }], "user", undefined, false, true), /design gate/);
   assert.equal((await store.read("p1")).revision, 0, "the application canvas is unchanged");
@@ -562,7 +562,7 @@ test("a design ticket's sub-agent reads and changes its isolated canvas through 
   );
   const shown = (await read!.handler({}, context)) as ReturnType<typeof readable>;
   assert.equal(shown.ticket?.id, "task_d");
-  assert.deepEqual(shown.rounds, [{ room: "round_1", number: 1, proposals: ["p1"] }]);
+  assert.deepEqual(shown.rounds, [{ room: "round_1", number: 1, proposals: [{ proposal: "p1", frames: ["p1"] }] }]);
   assert.match(String(((await apply!.handler({ ops: [{ op: "room.merge", room: "round_1" }] }, context)) as { error: string }).error), /design gate/);
   const project = (await read!.handler({}, toolContext)) as ReturnType<typeof readable>;
   assert.equal(project.ticket, undefined);
@@ -721,6 +721,23 @@ test("a proposal becomes the spec engineering builds from: its page, or its elem
   assert.match(design.body, /^# Split/);
   assert.match(design.body, /- \*\*Heading:\*\* Inbox/);
   assert.match(design.body, /"text": "Rows"/);
+});
+
+test("frames sharing a proposal id are one proposal, and its spec carries every screen", () => {
+  const doc = applyOps(emptyCanvas("k"), [
+    { op: "room.add", id: "r", title: "Round 1", role: "proposal" },
+    { op: "frame.add", id: "a1", room: "r", name: "List", proposal: "a", next: "a2" },
+    { op: "frame.add", id: "b", room: "r", name: "Solo" },
+    { op: "frame.add", id: "a2", room: "r", name: "Detail", proposal: "a" },
+  ] as CanvasOp[], "agent");
+  const [round] = roundsOf(doc);
+  assert.deepEqual(round!.proposals.map((u) => [u.key, u.frames.map((f) => f.id)]), [["a", ["a1", "a2"]], ["b", ["b"]]]);
+  assert.equal(proposalKey(doc.frames[1]!), "b");
+  const spec = proposalSpec(round!.proposals[0]!.frames, "Inbox", "P1 · r1");
+  assert.match(spec.body, /2 screens/);
+  assert.match(spec.body, /## Screen: List/);
+  assert.match(spec.body, /## Screen: Detail/);
+  assert.match(spec.body, /Leads to:\*\* Detail/);
 });
 
 test("approving the chosen proposal pins it for engineering, and a workflow that cannot carry it is refused until fixed", async (t) => {

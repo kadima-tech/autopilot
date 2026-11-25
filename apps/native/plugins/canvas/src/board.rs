@@ -5,10 +5,10 @@
 //! canvas with the same navigation (pan, zoom, Fit, the HUD and keys) and
 //! each proposal's choice under it instead of the editing.
 
-use super::model::{self, connectors, Canvas, Segment, FRAME_H, FRAME_W, TAG_H, ZOOM_IN, ZOOM_OUT};
 use super::bench::{Probe, Step};
-use super::sheet::{self, palette, Mode, Pick, SheetArt, SheetSpec};
 use super::design;
+use super::model::{self, connectors, Canvas, Segment, FRAME_H, FRAME_W, TAG_H, ZOOM_IN, ZOOM_OUT};
+use super::sheet::{self, palette, Mode, Pick, SheetArt, SheetSpec};
 use super::tickets::{self, Ticket};
 use super::{CanvasScreen, Drag, Overlay};
 use autopilot_shared::viewport::{wheel_zoom, Rect};
@@ -187,14 +187,21 @@ impl CanvasScreen {
         let delta = ((f(to.x) - from.0) / fit, (f(to.y) - from.1) / fit);
         let ops = match design::layout::plan_move(&design.root, &laid, node, delta) {
             Some(design::layout::Moved::Offset { x, y }) => {
-                vec![design::update_many(&frame.id, node, serde_json::json!({ "x": x, "y": y }))]
+                vec![design::update_many(
+                    &frame.id,
+                    node,
+                    serde_json::json!({ "x": x, "y": y }),
+                )]
             }
             Some(design::layout::Moved::Reorder { parent, index }) => {
                 vec![design::move_to(&frame.id, node, &parent, index)]
             }
             None => return,
         };
-        let label = design.root.find(node).map_or_else(String::new, |n| n.label());
+        let label = design
+            .root
+            .find(node)
+            .map_or_else(String::new, |n| n.label());
         let title = format!("Moved {label} on {}", frame.name);
         self.edit(ops, Some(title), cx);
     }
@@ -323,7 +330,10 @@ impl CanvasScreen {
         let empty = Canvas::default();
         if let Some(open) = self.ticket.as_mut() {
             let page = open.page.take();
-            let ticket = page.as_ref().map(|page| page.ticket.clone()).unwrap_or_default();
+            let ticket = page
+                .as_ref()
+                .map(|page| page.ticket.clone())
+                .unwrap_or_default();
             let canvas_doc = page.as_ref().map_or(&empty, |page| &page.canvas);
             let board = self.render_document(
                 canvas_doc,
@@ -340,7 +350,13 @@ impl CanvasScreen {
         let page = self.page.take();
         let canvas_doc = page.as_ref().map_or(&empty, |page| &page.canvas);
         let tickets = page.as_ref().map_or(&[][..], |page| &page.tickets[..]);
-        let board = self.render_document(canvas_doc, Board::App { tickets }, page.is_some(), window, cx);
+        let board = self.render_document(
+            canvas_doc,
+            Board::App { tickets },
+            page.is_some(),
+            window,
+            cx,
+        );
         self.page = page;
         board
     }
@@ -746,12 +762,22 @@ impl CanvasScreen {
                 Board::App { tickets } => {
                     let waiting = tickets::on_view(tickets, &frame.id);
                     let highlighted = !is_selected && !waiting.is_empty();
-                    (highlighted, false, Self::render_view_label(&waiting, &frame.id, zoom, cx))
+                    (
+                        highlighted,
+                        false,
+                        Self::render_view_label(&waiting, &frame.id, zoom, cx),
+                    )
                 }
                 Board::Isolated { ticket } => {
-                    let choice = tickets::choice(ticket, &frame.id);
-                    let label = tickets::label_of(canvas_doc, &frame.id);
-                    let under = Self::render_proposal_choice(&frame.id, label, choice, approving, zoom, cx);
+                    // The choice attaches to the whole proposal: its first
+                    // frame carries the button, every frame shows the outline.
+                    let slot = tickets::slot_of(canvas_doc, &frame.id);
+                    let key = slot
+                        .as_ref()
+                        .map_or_else(|| frame.id.clone(), |slot| slot.key.clone());
+                    let choice = tickets::choice(ticket, &key);
+                    let under =
+                        Self::render_proposal_choice(&key, slot, choice, approving, zoom, cx);
                     (false, choice.primary, Some(under))
                 }
             };
@@ -1018,9 +1044,10 @@ fn route_bounds(route: &model::Connector) -> Rect {
     for segment in &route.segments {
         rect = match *segment {
             Segment::Line(to) => rect.union(point(to)),
-            Segment::Cubic { ctrl_a, ctrl_b, to } => {
-                rect.union(point(ctrl_a)).union(point(ctrl_b)).union(point(to))
-            }
+            Segment::Cubic { ctrl_a, ctrl_b, to } => rect
+                .union(point(ctrl_a))
+                .union(point(ctrl_b))
+                .union(point(to)),
         };
     }
     // An arrowhead or the start dot reaches a little past the path.

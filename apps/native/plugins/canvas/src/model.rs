@@ -6,10 +6,10 @@
 //! The document and its operations are the plugin's contract with its server
 //! half (`plugins/canvas/canvas.ts`); this is the lenient read side of it.
 
+use crate::design::Size;
 use autopilot_shared::de;
 use autopilot_shared::harness::RequestFields;
 use autopilot_shared::viewport::{Rect, ZoomRange};
-use crate::design::Size;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -66,6 +66,17 @@ pub struct Room {
     pub application: String,
 }
 
+impl Frame {
+    /// What a choice names: the shared proposal id, else the frame's own id.
+    pub fn proposal_key(&self) -> &str {
+        if self.proposal.is_empty() {
+            &self.id
+        } else {
+            &self.proposal
+        }
+    }
+}
+
 impl Room {
     pub fn is_app(&self) -> bool {
         self.role == "app"
@@ -108,6 +119,10 @@ pub struct Frame {
     pub y: f64,
     #[serde(deserialize_with = "de::string")]
     pub note: String,
+    /// The proposal this frame belongs to on an isolated canvas; empty when
+    /// the frame is a proposal by itself.
+    #[serde(deserialize_with = "de::string")]
+    pub proposal: String,
     /// `project` or `local`.
     #[serde(deserialize_with = "de::string")]
     pub style: String,
@@ -144,9 +159,10 @@ impl Frame {
             Size::Fixed(n) => Some(n),
             _ => None,
         };
-        let page = self.design.as_ref().and_then(|design| {
-            Some((fixed(design.root.width)?, fixed(design.root.height)?))
-        });
+        let page = self
+            .design
+            .as_ref()
+            .and_then(|design| Some((fixed(design.root.width)?, fixed(design.root.height)?)));
         self.height_for(page)
     }
 
@@ -952,8 +968,14 @@ mod tests {
         assert_eq!(chosen["model"], "claude-work");
         assert_eq!(chosen["profileId"], "acct");
         assert_eq!(task["projectId"], "p1");
-        assert_eq!(task["title"], "Update designed screens: Removed Text from Home");
-        assert!(task["objective"].as_str().unwrap().contains("Removed Text from Home"));
+        assert_eq!(
+            task["title"],
+            "Update designed screens: Removed Text from Home"
+        );
+        assert!(task["objective"]
+            .as_str()
+            .unwrap()
+            .contains("Removed Text from Home"));
         assert!(draft_task_title(&"x".repeat(500)).chars().count() == 120);
         let pending: Pending = serde_json::from_value(json!({ "author": "user" })).unwrap();
         assert!(pending.is_draft() && !Pending::default().is_draft());

@@ -10,9 +10,9 @@
 //! The board keeps the application canvas's view while a ticket is open and
 //! returns to it on the way back. Wording and rules are in `tickets`.
 
-use super::model::CanvasTab;
 use super::agent::dock;
 use super::inspector::{heading, muted, section};
+use super::model::CanvasTab;
 use super::tickets::{self, Ticket, TicketPage};
 use super::{AgentChat, CanvasScreen};
 use autopilot_chat::ChatSource;
@@ -65,7 +65,11 @@ impl CanvasScreen {
         let Some(id) = self.reopen.take() else {
             return;
         };
-        if self.tickets().iter().any(|ticket| ticket.id == id && ticket.picked) {
+        if self
+            .tickets()
+            .iter()
+            .any(|ticket| ticket.id == id && ticket.picked)
+        {
             self.open_ticket(id, None, cx);
         }
     }
@@ -133,7 +137,11 @@ impl CanvasScreen {
         self.overlay = None;
         self.error = None;
         let body = tickets::pickup_body(view.as_deref());
-        let url = format!("/api/canvas/{}/tickets/{}/pickup", path(&project), path(&id));
+        let url = format!(
+            "/api/canvas/{}/tickets/{}/pickup",
+            path(&project),
+            path(&id)
+        );
         screen::fetch(
             &self.client,
             cx,
@@ -310,7 +318,11 @@ impl CanvasScreen {
         open.approving = true;
         open.approve_error = None;
         let id = open.id.clone();
-        let url = format!("/api/canvas/{}/tickets/{}/approve", path(&project), path(&id));
+        let url = format!(
+            "/api/canvas/{}/tickets/{}/approve",
+            path(&project),
+            path(&id)
+        );
         cx.notify();
         screen::fetch(
             &self.client,
@@ -380,7 +392,13 @@ impl CanvasScreen {
                         this.fitted = false;
                         if let Some(conversation) = value["conversationId"].as_str() {
                             let start = tickets::start_request(&ticket);
-                            this.pair_agent(&id, conversation.to_owned(), &ticket.title, Some(start), cx);
+                            this.pair_agent(
+                                &id,
+                                conversation.to_owned(),
+                                &ticket.title,
+                                Some(start),
+                                cx,
+                            );
                         }
                     }
                     Err(error) => this.error = Some(error.message()),
@@ -473,11 +491,15 @@ impl CanvasScreen {
             list = list.child(muted(tickets::TICKETS_HINT));
         }
         for ticket in open {
-            let label = tickets::pickup_label(&ticket, selected.as_ref().map(|(_, name)| name.as_str()));
+            let label =
+                tickets::pickup_label(&ticket, selected.as_ref().map(|(_, name)| name.as_str()));
             let view = if ticket.picked {
                 None
             } else {
-                selected.as_ref().map(|(id, _)| id.clone()).or(ticket.view.clone())
+                selected
+                    .as_ref()
+                    .map(|(id, _)| id.clone())
+                    .or(ticket.view.clone())
             };
             let id = ticket.id.clone();
             list = list.child(
@@ -494,11 +516,16 @@ impl CanvasScreen {
                     .child(muted(tickets::ticket_line(&ticket)))
                     .child(
                         div().child(
-                            Button::new(SharedString::from(format!("canvas-ticket-{}", ticket.id)), label)
-                                .when(!ticket.picked, Button::primary)
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            Button::new(
+                                SharedString::from(format!("canvas-ticket-{}", ticket.id)),
+                                label,
+                            )
+                            .when(!ticket.picked, Button::primary)
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| {
                                     this.open_ticket(id.clone(), view.clone(), cx)
-                                })),
+                                },
+                            )),
                         ),
                     ),
             );
@@ -628,11 +655,9 @@ impl CanvasScreen {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.project_name.clone()),
                     )
-                    .child(
-                        Button::new("canvas-ticket-back", tickets::BACK).on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.close_ticket(cx)),
-                        ),
-                    ),
+                    .child(Button::new("canvas-ticket-back", tickets::BACK).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.close_ticket(cx)),
+                    )),
             );
         let banner = div()
             .px(px(15.))
@@ -647,7 +672,9 @@ impl CanvasScreen {
             .child(banner)
             .children(error);
         if !canvas_tab {
-            return root.child(self.render_ticket_conversation()).into_any_element();
+            return root
+                .child(self.render_ticket_conversation())
+                .into_any_element();
         }
         root.children(progress.line.map(render_log_line))
             .child(
@@ -695,7 +722,7 @@ impl CanvasScreen {
     /// approved one.
     pub(super) fn render_proposal_choice(
         frame: &str,
-        label: Option<String>,
+        slot: Option<tickets::Slot>,
         choice: tickets::Choice,
         approving: bool,
         zoom: f32,
@@ -704,8 +731,15 @@ impl CanvasScreen {
         // Canvas chrome: it stays legible rather than growing with the screens.
         let chrome = zoom.clamp(0.6, 1.25);
         let id = frame.to_owned();
+        let choose_id = id.clone();
         let step = choice.step;
-        div()
+        let leads = slot.as_ref().is_none_or(|slot| slot.leads);
+        let proposal_label = slot.as_ref().map(|slot| slot.label.clone());
+        let label = slot.map(|slot| match slot.part {
+            Some(part) => format!("{} · {part}", slot.label),
+            None => slot.label,
+        });
+        let row = div()
             .mt(px(6. * chrome))
             .flex()
             .items_center()
@@ -713,34 +747,85 @@ impl CanvasScreen {
             .text_size(px(12. * chrome))
             .children(label.map(muted))
             .child(div().flex_1())
-            .child(
-                div()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        Button::new(SharedString::from(format!("canvas-use-{frame}")), choice.label)
+            .when(leads, |row| {
+                row.child(
+                    div()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            Button::new(
+                                SharedString::from(format!("canvas-use-{frame}")),
+                                choice.label,
+                            )
                             .when(choice.primary, Button::primary)
                             .disabled(step == tickets::ChoiceStep::Closed)
                             .when(step == tickets::ChoiceStep::Approve, |button| {
                                 button.pending(approving).pending_label(tickets::APPROVING)
                             })
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| match step {
-                                tickets::ChoiceStep::Choose => this.choose(id.clone(), cx),
-                                tickets::ChoiceStep::Approve => this.approve(cx),
-                                tickets::ChoiceStep::Closed => {}
-                            })),
-                    ),
-            )
-            .into_any_element()
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| match step {
+                                    tickets::ChoiceStep::Choose => {
+                                        this.choose(choose_id.clone(), cx)
+                                    }
+                                    tickets::ChoiceStep::Approve => this.approve(cx),
+                                    tickets::ChoiceStep::Closed => {}
+                                },
+                            )),
+                        ),
+                )
+            });
+        // Iteration spawns new proposals: each mode starts a message to the
+        // design agent about this proposal; sending it asks for a new round.
+        let iterate = (leads && step != tickets::ChoiceStep::Closed)
+            .then(|| proposal_label.unwrap_or_else(|| id.clone()))
+            .map(|name| {
+                div()
+                    .mt(px(4. * chrome))
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(4. * chrome))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .children(tickets::IterationMode::ALL.iter().map(|mode| {
+                        let mode = *mode;
+                        let name = name.clone();
+                        Button::new(
+                            SharedString::from(format!("canvas-iterate-{}-{id}", mode.key())),
+                            mode.label(),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, window, cx| {
+                                this.iterate(mode, &name, window, cx)
+                            },
+                        ))
+                    }))
+            });
+        div().child(row).children(iterate).into_any_element()
+    }
+
+    /// Start a message to the ticket's design agent in `mode` about a
+    /// proposal; the user finishes and sends it, and the agent answers with
+    /// a new proposal in a new round.
+    fn iterate(
+        &mut self,
+        mode: tickets::IterationMode,
+        proposal: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(agent) = self.ticket.as_ref().and_then(|open| open.agent.as_ref()) else {
+            return;
+        };
+        let text = mode.draft(proposal);
+        agent
+            .chat
+            .update(cx, |chat, cx| chat.set_draft(text, window, cx));
     }
 
     /// Bring the newest round into view.
     fn show_newest(&mut self, cx: &mut Context<Self>) {
-        let rect = self
-            .board_canvas()
-            .and_then(|canvas| {
-                let newest = tickets::rounds(canvas).pop()?;
-                canvas.room_rect(&newest.room.id)
-            });
+        let rect = self.board_canvas().and_then(|canvas| {
+            let newest = tickets::rounds(canvas).pop()?;
+            canvas.room_rect(&newest.room.id)
+        });
         if let Some(rect) = rect {
             self.fit_to(rect, cx);
         }

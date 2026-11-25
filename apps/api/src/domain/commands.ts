@@ -175,9 +175,9 @@ import {
   recordDiscovery,
   reopenDiscovery,
 } from "./discovery";
-import { deliverWorkflowEvent, discoveryGate, workflowEntryNodeId } from "./workflow-dispatch";
+import { deliverWorkflowEvent, discoveryGate, workflowEntryNodeId, workflowNodeIdForAgent } from "./workflow-dispatch";
 import "./discovery-lead";
-import { ensureEngineeringHandler, setDiscoveryEngineeringStart } from "./ci-responder";
+import { ENGINEERING_AGENT, ensureEngineeringHandler, setDiscoveryEngineeringStart } from "./ci-responder";
 import {
   INVESTIGATION_START_NOTE,
   investigationDue,
@@ -4283,6 +4283,13 @@ export class CommandService {
       this.boardChanged();
     }
 
+    await this.publishChangeEvent("pr.opened", run, ws, repo, {
+      number: change.number,
+      url: change.url,
+      title: draft.title,
+      base: ws.base_branch,
+    });
+
     return {
       ok: true,
       result: { provider: change.provider, number: change.number, url: change.url, branch: ws.branch },
@@ -4304,6 +4311,58 @@ export class CommandService {
     const ahead = await this.repos.commitsAhead(repoPath, base.ref, branch);
     if (ahead === 0) return 0;
     return (await this.repos.hasMergeConflict(repoPath, base.ref, branch)) === true ? "conflict" : ahead;
+  }
+
+  /**
+   * Tell the project's workflow a change request was opened or updated, so a
+   * Review node linked to it runs. The Engineering node is the source. A
+   * delivery problem is recorded on the workstream and never fails the push.
+   */
+  private async publishChangeEvent(
+    type: "pr.opened" | "pr.updated",
+    run: Row,
+    ws: Row,
+    repo: Row,
+    change: { number: number | null; url: string; base: string | null; title?: string },
+  ): Promise<void> {
+    try {
+      let paths: string[] = [];
+      try {
+        // Read from the forge, so a forge workspace needs no mirror to answer.
+        const provider = await providerForRemote(repo.remote_url, ws.pr_provider ?? repo.provider ?? null);
+        const compared =
+          change.number != null && provider.changeRequestDiff
+            ? await provider.changeRequestDiff(repo.remote_url, change.number)
+            : await provider.compare(repo.remote_url, change.base ?? "main", ws.branch);
+        paths = compared.files.map((file) => file.path);
+      } catch {
+        // Unreadable paths reach Review as an empty list, which it treats as high risk.
+      }
+      const sourceNodeId = await workflowNodeIdForAgent(this.db, String(ws.project_id), ENGINEERING_AGENT);
+      await deliverWorkflowEvent(this.db, {
+        projectId: String(ws.project_id),
+        type,
+        ...(sourceNodeId ? { sourceNodeId } : {}),
+        payload: {
+          id: String(ws.id),
+          workstreamId: String(ws.id),
+          ...(ws.project_task_id ? { taskId: String(ws.project_task_id) } : {}),
+          title: change.title ?? String(ws.title ?? ""),
+          number: change.number,
+          url: change.url,
+          head: ws.branch,
+          base: change.base ?? "main",
+          remoteUrl: repo.remote_url,
+          paths,
+        },
+      });
+    } catch (err) {
+      await this.store.append(
+        ws.id,
+        [{ type: "change.failed", payload: { runId: run.id, error: `${type} could not be delivered to the workflow: ${err instanceof Error ? err.message : String(err)}`, automatic: true } }],
+        "worker",
+      );
+    }
   }
 
   /** Record a failure without turning a completed run into a failed one. */
@@ -4365,11 +4424,10 @@ export class CommandService {
     const repoPath = this.repos.mirrorPath(repo.id);
     if (ws.pr_url) {
       // The worker's own push already moved a forge workspace's review head.
-      if (ws.workspace_mode === "forge") return;
       // Keep the existing review current after a follow-up turn. A push failure
       // is reported but never rewrites the run outcome.
       try {
-        await provider.push(repoPath, ws.branch, repo.remote_url, ws.branch);
+        if (ws.workspace_mode !== "forge") await provider.push(repoPath, ws.branch, repo.remote_url, ws.branch);
       } catch (err) {
         await this.recordChangeFailure(
           run,
@@ -4377,7 +4435,13 @@ export class CommandService {
           `Could not update ${ws.pr_url}: ${err instanceof Error ? err.message : String(err)}`,
           false,
         );
+        return;
       }
+      await this.publishChangeEvent("pr.updated", run, ws, repo, {
+        number: changeRequestNumber(ws.pr_number, ws.pr_url),
+        url: ws.pr_url,
+        base: ws.base_branch,
+      });
       return;
     }
 

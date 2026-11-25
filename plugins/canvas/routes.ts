@@ -9,7 +9,7 @@ import { AGENT_TITLE, PLUGIN_ID, type CanvasTarget, type CanvasTargetResolver } 
 import { CanvasError, roomStamp, type CanvasDoc, type CanvasVersion } from "./canvas";
 import { DESIGN_TOKENS } from "./design";
 import { StaleChangeError, type CanvasLinks, type CanvasStore } from "./store";
-import { APPROVED_CLOSED, appFrames, handoffBlocked, proposalSpec, roundsOf, ticketCanvasKey, ticketHints, ticketView, type CanvasTicket } from "./tickets";
+import { APPROVED_CLOSED, appFrames, handoffBlocked, proposalKey, proposalSpec, roundsOf, ticketCanvasKey, ticketHints, ticketView, type CanvasTicket } from "./tickets";
 
 type Params = { projectId: string };
 
@@ -257,7 +257,7 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
       const link = await store().link(key);
       if (!link) throw new CanvasError("Pick the ticket up before choosing a proposal.");
       if (link.approved) throw new CanvasError(APPROVED_CLOSED);
-      if (body.frame && !(await store().read(key)).frames.some((frame) => frame.id === body.frame)) throw new CanvasError("That proposal is not on the ticket's canvas.");
+      if (body.frame && !(await store().read(key)).frames.some((frame) => proposalKey(frame) === body.frame)) throw new CanvasError("That proposal is not on the ticket's canvas.");
       return { ok: true, link: await store().setLink(key, { chosen: body.frame }) };
     }),
   );
@@ -281,22 +281,23 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
       if (link.approved) throw new CanvasError(APPROVED_CLOSED);
       if (!link.chosen) throw new CanvasError("Choose a proposal before approving it.");
       const canvas = await store().read(key);
-      const frame = canvas.frames.find((entry) => entry.id === link.chosen);
-      const round = roundsOf(canvas).find((entry) => entry.proposals.some((proposal) => proposal.id === link.chosen));
-      if (!frame || !round) throw new CanvasError("The chosen proposal is no longer on the ticket's canvas. Choose another one, then approve it.");
+      const round = roundsOf(canvas).find((entry) => entry.proposals.some((proposal) => proposal.key === link.chosen));
+      const unit = round?.proposals.find((proposal) => proposal.key === link.chosen);
+      if (!unit || !round) throw new CanvasError("The chosen proposal is no longer on the ticket's canvas. Choose another one, then approve it.");
       const configured = await db.one<{ configuration: unknown }>(`select configuration from projects where id=$1`, [projectId]);
       const { workflow } = projectWorkflow(configured?.configuration);
       const containers = await workflowContainers(db);
       const blocked = handoffBlocked(workflow.nodes, PLUGIN_ID, (node) => approvedDesignReachesEngineering(workflow, node, containers));
       if (blocked) throw new CanvasError(blocked);
-      const label = `P${round.proposals.indexOf(frame) + 1} · r${round.number}`;
+      const label = `P${round.proposals.indexOf(unit) + 1} · r${round.number}`;
+      const name = unit.frames.map((frame) => frame.name).join(" + ");
       const approved = await approveDesignProposal(db, {
         designTaskId: ticketId,
-        artifact: proposalSpec(frame, String(row.title), label),
-        note: `Approved ${label} (${frame.name}) on the design ticket's canvas.`,
+        artifact: proposalSpec(unit.frames, String(row.title), label),
+        note: `Approved ${label} (${name}) on the design ticket's canvas.`,
       });
       if (!approved.ok) throw new CanvasError(approved.error ?? "The proposal could not be approved.");
-      await store().setLink(key, { approved: frame.id });
+      await store().setLink(key, { approved: unit.key });
       boardChanged();
       return { ok: true, ticket: await ticketOf(projectId, row, await store().read(projectId)) };
     }),

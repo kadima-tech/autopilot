@@ -306,7 +306,7 @@ test("a forge workspace runs, opens its pull request and merges without the cont
   const opened = await workstream(f.db, created.workstreamId);
   assert.equal(opened.head_sha, HEAD_1);
   assert.equal(opened.pr_url, "https://forge.example/acme/app/pull/7");
-  assert.deepEqual(f.forge.calls, [`compare main...${created.branch}`, `open ${created.branch} -> main`]);
+  assert.deepEqual(f.forge.calls, [`compare main...${created.branch}`, `open ${created.branch} -> main`, "change 7"]);
 
   // A follow-up run starts from the recorded head, and its push is the pull request's update.
   await f.queueRun(created.workstreamId, "run_2");
@@ -317,7 +317,8 @@ test("a forge workspace runs, opens its pull request and merges without the cont
   assert.equal((await runRow(f.db, "run_2")).base_sha, BASE, "the worker's fetched base is recorded before it finishes");
   await f.complete(second, { headSha: HEAD_2, diffStat: { files: 3, additions: 12, deletions: 1 }, changedPaths: ["src/b.ts"] });
   assert.equal((await workstream(f.db, created.workstreamId)).head_sha, HEAD_2);
-  assert.equal(f.forge.calls.length, 2, "an open pull request is not pushed to or reopened");
+  assert.deepEqual(f.forge.calls.slice(0, 2), [`compare main...${created.branch}`, `open ${created.branch} -> main`]);
+  assert.ok(!f.forge.calls.slice(2).some((call) => call.startsWith("open ")), "an open pull request is not reopened; it is only read to announce pr.updated");
 
   const merged = await f.commands.execute({ type: "workstream.integrate", payload: { workstreamId: created.workstreamId } } as any);
   assert.equal(merged.ok, true, merged.error);

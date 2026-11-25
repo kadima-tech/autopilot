@@ -27,7 +27,7 @@ const OPERATIONS = [
   "room.current {room}",
   "room.merge {room}",
   "rooms.combine {id, title, frames:[frameId…], feature?, app?}",
-  'frame.add {id, room, name, heading?, detail?, action?, next?, x?, y?, note?, kind?:"screen"|"design"|"html"|"image", design?, html?, image?}',
+  'frame.add {id, room, name, heading?, detail?, action?, next?, x?, y?, note?, proposal?, kind?:"screen"|"design"|"html"|"image", design?, html?, image?}',
   "frame.update {frame, …any frame.add field; next:null unlinks}",
   "frame.remove {frame}",
   "node.add {frame, parent, node, index?}",
@@ -70,7 +70,8 @@ export const TICKET_ROUNDS = [
   `On a design ticket's isolated canvas (${READ_TOOL} returns "ticket"), every change applies at once and never touches the app.`,
   `Your grounding is the application canvas: "app.screens" holds whole the app screens the ticket affects (ids in "app.grounding", the view it was picked up for first), "app.more" lists every other app screen; read any of them with ${READ_TOOL} '{"screens":[id…]}' for context or inspiration.`,
   "Base every proposal on the grounding screens as they are: keep their chrome, navigation, labels and tokens, and change only what the ticket asks. When no screen is grounded, first pick the screens the ticket affects from app.more and read them.",
-  `Each round is a proposal room titled "Round N" with id "round_N"; put two to four distinct proposals in it as design frames, in order, each named for its idea with a one-line detail. Feedback starts the next round as a new room; never edit earlier rounds.`,
+  `Each round is a proposal room titled "Round N" with id "round_N". A proposal is one whole direction and may span several screens and flow states: give every frame of one proposal the same "proposal" id (for example "r1_a") and link them with "next"; a single-screen proposal needs no "proposal" id. Put two to four distinct proposals in a round, each named for its idea with a one-line detail. The user chooses a proposal, never one of its screens, so never split a multi-screen proposal across ids or leave half of it behind.`,
+  `Iteration always spawns new proposals in a new round, never edits earlier rounds. The user's message names the mode: "change" (revise the named proposal as a new proposal), "reference" (use the named app screens as the starting point), "combine" (take the named elements from several proposals into one new proposal), "sketch" (build from the attached sketch), "edit" (the user edited a proposal directly: save the result as a new proposal in the new round), "area" (discuss and change only the selected area). Copy the source proposal's frames into the new round when the new proposal builds on them.`,
   "Leave x,y out so each round's proposals sit side by side in a row below the round before; if you place them yourself, give each its own spot.",
   "Add an image frame as a mock only when your harness can generate one; treat a sketch the user attaches as the starting point of the next round.",
   PLACEMENT,
@@ -142,7 +143,7 @@ export function readable(doc: CanvasDoc, ticket: CanvasTarget["ticket"] = null, 
     ...(ticket
       ? {
           ticket: { id: ticket.id, title: ticket.title, note: TICKET_ROUNDS },
-          rounds: roundsOf(doc).map((round) => ({ room: round.room.id, number: round.number, proposals: round.proposals.map((frame) => frame.id) })),
+          rounds: roundsOf(doc).map((round) => ({ room: round.room.id, number: round.number, proposals: round.proposals.map((unit) => ({ proposal: unit.key, frames: unit.frames.map((frame) => frame.id) })) })),
           ...(app ? { app } : {}),
         }
       : {}),
