@@ -29,6 +29,7 @@ import {
   type HarnessDefinition,
   type ToolParameter,
   type ToolRole,
+  type WorkflowDelivery,
 } from "@autopilot/contracts";
 
 export const PLUGIN_API_VERSION = SERVER_PLUGIN_API_VERSION;
@@ -140,7 +141,13 @@ export interface WorkflowEventHandler {
   capability: string;
   /** An event type, such as `ci.status_changed` or `design.requested`. */
   event: string;
-  handle?(ctx: { projectId: string; payload: Record<string, unknown>; log(message: string): void }): Promise<unknown>;
+  handle?(ctx: {
+    projectId: string;
+    payload: Record<string, unknown>;
+    /** The link that delivered the event, so a handler can emit the next one from this node. */
+    delivery?: WorkflowDelivery;
+    log(message: string): void;
+  }): Promise<unknown>;
 }
 
 /** What a plugin adds to one agent role. */

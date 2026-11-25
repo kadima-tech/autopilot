@@ -322,7 +322,7 @@ export class PluginRuntime {
             agent: binding.agent,
             capability: binding.capability,
             event: binding.event,
-            handle: (ctx) => call({ projectId: ctx.projectId, payload: ctx.payload, log }),
+            handle: (ctx) => call({ projectId: ctx.projectId, payload: ctx.payload, delivery: ctx.delivery, log }),
           });
         },
       },
@@ -426,8 +426,8 @@ export class PluginRuntime {
       agent: binding.agent,
       capability: binding.capability,
       event: binding.event,
-      handle: (ctx: { projectId: string; payload: Record<string, unknown> }) => {
-        return running.deliverWorkflowEvent(binding.agent, binding.event, ctx.projectId, ctx.payload);
+      handle: (ctx: { projectId: string; payload: Record<string, unknown>; delivery?: { to: { id: string } } }) => {
+        return running.deliverWorkflowEvent(binding.agent, binding.event, ctx.projectId, ctx.payload, ctx.delivery);
       },
     }));
     return { ...nothing(), tools: live, trackers: drivers, harnesses, agents, workflow, worker };

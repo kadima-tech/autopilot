@@ -93,6 +93,8 @@ export function isPublicRoute(method: string, url: string): boolean {
   if (pathname === "/api/broker/mint" && method === "POST") return true;
   if (pathname === "/api/mcp") return true;
   if (pathname.startsWith("/api/git/")) return true;
+  // Forge CI hooks sign the body (CI_RESPONDER_WEBHOOK_SECRET). They do not carry the operator token.
+  if (pathname === "/api/hooks/ci" && method === "POST") return true;
   return false;
 }
 
