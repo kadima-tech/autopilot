@@ -322,6 +322,15 @@ impl CanvasScreen {
         self.page.as_ref().map(|page| &page.canvas)
     }
 
+    /// The document on the board: the open ticket's isolated canvas (once
+    /// read) in place of the application canvas.
+    fn board_canvas(&self) -> Option<&Canvas> {
+        match &self.ticket {
+            Some(open) => open.page.as_ref().map(|page| &page.canvas),
+            None => self.canvas(),
+        }
+    }
+
     fn selected_frame(&self) -> Option<&model::Frame> {
         self.canvas()?.frame(self.selected.as_deref()?)
     }
@@ -976,9 +985,15 @@ impl CanvasScreen {
     fn fit(&mut self, cx: &mut Context<Self>) {
         let (w, h) = self.view_size();
         let content = self
-            .canvas()
+            .board_canvas()
             .and_then(Canvas::bounds)
             .unwrap_or(Rect::new(0., 0., w, h));
+        self.fit_to(content, cx);
+    }
+
+    /// Show `content` (world points) whole on the board.
+    fn fit_to(&mut self, content: Rect, cx: &mut Context<Self>) {
+        let (w, h) = self.view_size();
         self.viewport = Viewport::fit(content, w, h - 30., 18., ZoomRange { max: 1.28, ..ZOOM });
         self.viewport.pan.1 -= 4.;
         cx.notify();

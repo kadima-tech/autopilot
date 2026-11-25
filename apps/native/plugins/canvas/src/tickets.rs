@@ -1,8 +1,8 @@
 //! Design tickets on the canvas, as the app reads them: the open tickets the
 //! Canvas view lists and highlights on their views, and a ticket's isolated
 //! canvas, where its design sub-agent's proposals stack in rounds. Each round
-//! is a proposal room shown as a column (newest at the right); each proposal
-//! is a frame stacked in its round. The server half is
+//! is a proposal room, drawn on the same board as the application canvas;
+//! each proposal is a frame in its round. The server half is
 //! `plugins/canvas/tickets.ts`; this is its lenient read side and the wording
 //! the view shows. No GPUI here, so all of it is tested.
 
@@ -46,7 +46,7 @@ pub struct TicketPage {
     pub tokens: Tokens,
 }
 
-/// One round of proposals: a column on the isolated canvas.
+/// One round of proposals: a room on the isolated canvas.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Round<'a> {
     pub room: &'a Room,
@@ -133,13 +133,15 @@ pub fn isolated_banner(ticket: &Ticket) -> String {
     )
 }
 
-/// A round's column heading.
-pub fn round_heading(number: usize, newest: bool) -> String {
-    if newest {
-        format!("Round {number} · newest")
-    } else {
-        format!("Round {number}")
-    }
+/// The label in the isolated canvas's corner: its rounds and proposals.
+pub fn isolated_where(canvas: &Canvas) -> String {
+    let rounds = rounds(canvas);
+    let proposals: usize = rounds.iter().map(|round| round.proposals.len()).sum();
+    format!(
+        "Isolated canvas · {} · {}",
+        plural(rounds.len() as u64, "round", "rounds"),
+        plural(proposals as u64, "proposal", "proposals")
+    )
 }
 
 /// A proposal's label under its card: its place in its round.
@@ -227,7 +229,8 @@ pub const NEWEST: &str = "Newest ▸";
 pub const USE_THIS: &str = "Use this";
 pub const CHOSEN: &str = "Chosen";
 pub const NOTHING_CHOSEN: &str = "Nothing chosen yet.";
-pub const NO_ROUNDS: &str = "No proposals yet. The design agent drafts round 1 from the brief; your feedback starts the next round as a new column.";
+pub const NO_ROUNDS: &str = "No proposals yet. The design agent drafts round 1 from the brief; your feedback starts the next round.";
+pub const OPENING_CANVAS: &str = "Opening the ticket's canvas…";
 pub const WORKING: &str = "Design agent is working…";
 
 #[cfg(test)]
@@ -263,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn rounds_are_columns_of_proposals_in_order() {
+    fn rounds_hold_their_proposals_in_order() {
         let canvas = canvas();
         let rounds = rounds(&canvas);
         let shape: Vec<(usize, Vec<&str>)> = rounds
@@ -273,8 +276,8 @@ mod tests {
         assert_eq!(shape, vec![(1, vec!["a", "b"]), (2, vec!["c"])]);
         assert_eq!(label_of(&canvas, "b").as_deref(), Some("P2 · r1"));
         assert_eq!(label_of(&canvas, "c").as_deref(), Some("P1 · r2"));
-        assert_eq!(round_heading(2, true), "Round 2 · newest");
-        assert_eq!(round_heading(1, false), "Round 1");
+        assert_eq!(isolated_where(&canvas), "Isolated canvas · 2 rounds · 3 proposals");
+        assert_eq!(isolated_where(&Canvas::default()), "Isolated canvas · 0 rounds · 0 proposals");
     }
 
     #[test]
