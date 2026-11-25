@@ -501,6 +501,11 @@ impl WorkflowScreen {
         self.settle(result, cx);
     }
 
+    fn set_report(&mut self, node: String, event: Option<String>, cx: &mut Context<Self>) {
+        let result = self.canvas.set_report(&node, event.as_deref());
+        self.settle(result, cx);
+    }
+
     fn set_option(&mut self, node: String, option: String, value: Value, cx: &mut Context<Self>) {
         let result = self.canvas.set_option(&node, &option, value);
         self.settle(result, cx);
@@ -560,7 +565,7 @@ impl WorkflowScreen {
             .gap(px(2.))
             .child(div().text_size(text::heading()).font_weight(FontWeight::SEMIBOLD).child(title.to_owned()))
             .child(hint_text(
-                "The project lead is the entry. Each line carries an action the next node accepts; a dashed line beside it is the response coming back.",
+                "The project lead is the entry. Each line carries an action the next node accepts; a dashed line is a response or a report coming back.",
             ))
             .into_any_element()
     }
@@ -872,6 +877,29 @@ impl WorkflowScreen {
             .child(event_chips(&node.accepts, "Nothing"))
             .child(section_title("Sends"))
             .child(event_chips(&node.sends, "Nothing"));
+        if let Some(lead) = &node.reports_to {
+            column = column.child(section_title(format!("Reports to {lead}")));
+            let none = ActionChoice { event: "No report".into(), accepted: true };
+            let id = node.id.clone();
+            column = column.child(choice_row(
+                "workflow-report-none".into(),
+                &none,
+                node.report.is_none(),
+                lead,
+                cx.listener(move |this, _: &ClickEvent, _, cx| this.set_report(id.clone(), None, cx)),
+            ));
+            for (row, choice) in node.reports.iter().enumerate() {
+                let current = node.report.as_deref() == Some(choice.event.as_str());
+                let (id, event) = (node.id.clone(), choice.event.clone());
+                column = column.child(choice_row(
+                    format!("workflow-report-{row}"),
+                    choice,
+                    current,
+                    lead,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.set_report(id.clone(), Some(event.clone()), cx)),
+                ));
+            }
+        }
         column = column.child(section_title("Options"));
         if node.options.is_empty() {
             column = column.child(hint_text("This node has no options."));
@@ -879,11 +907,7 @@ impl WorkflowScreen {
         for (option, value) in &node.options {
             column = column.child(self.option_control(&node.id, option, value, cx));
         }
-        let delete = Button::new("workflow-inspector-delete", "Delete node")
-            .danger()
-            .disabled(node.lead)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.delete_selection(cx)));
-        column = column.child(div().pt(px(6.)).child(delete));
+        column = column.child(delete_button("Delete node", node.lead, cx));
         if node.lead {
             column = column.child(div().text_size(text::small()).text_color(color(base.faint)).child(
                 autopilot_shared::projects::workflow_editor::EditError::LeadLocked.message(),
@@ -949,10 +973,11 @@ impl WorkflowScreen {
             .gap(px(8.))
             .child(div().text_size(text::heading()).font_weight(FontWeight::SEMIBOLD).child(format!("{} → {}", link.from, link.to)))
             .child(hint_text(match part {
+                EdgePart::Action if link.report => format!("The report {} sends back to {}, the Project Lead.", link.from, link.to),
                 EdgePart::Action => format!("The action {} sends along this line. {} must accept it.", link.from, link.to),
                 EdgePart::Response => format!("The response {} sends back to {}.", link.to, link.from),
             }))
-            .child(section_title("Action"));
+            .child(section_title(if link.report { "Report" } else { "Action" }));
         if link.actions.is_empty() {
             column = column.child(hint_text(format!("{} sends no actions this build knows.", link.from)));
         }
@@ -966,6 +991,9 @@ impl WorkflowScreen {
                 &link.to,
                 cx.listener(move |this, _: &ClickEvent, _, cx| this.set_action(index, event.clone(), cx)),
             ));
+        }
+        if link.report {
+            return column.child(delete_button("Delete report", false, cx)).into_any_element();
         }
         column = column.child(section_title("Response"));
         let none = ActionChoice { event: "No response".into(), accepted: true };
@@ -988,16 +1016,21 @@ impl WorkflowScreen {
             ));
         }
         let label = if part == EdgePart::Response { "Delete response" } else { "Delete line" };
-        column
-            .child(
-                div().pt(px(6.)).child(
-                    Button::new("workflow-inspector-delete", label)
-                        .danger()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.delete_selection(cx))),
-                ),
-            )
-            .into_any_element()
+        column.child(delete_button(label, false, cx)).into_any_element()
     }
+}
+
+/// The inspector's delete action for whatever is selected.
+fn delete_button(label: &'static str, disabled: bool, cx: &mut Context<WorkflowScreen>) -> AnyElement {
+    div()
+        .pt(px(6.))
+        .child(
+            Button::new("workflow-inspector-delete", label)
+                .danger()
+                .disabled(disabled)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.delete_selection(cx))),
+        )
+        .into_any_element()
 }
 
 /// One action in the inspector: chosen, choosable, or refused because the receiving node does not accept it.
@@ -1071,7 +1104,7 @@ impl Line {
             points: path.points,
             label: path.label,
             label_at: path.label_at,
-            dashed: path.part == EdgePart::Response,
+            dashed: path.returning,
             accepted: path.accepted,
             selected,
             provisional: false,
