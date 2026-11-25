@@ -18,6 +18,7 @@ pub mod plugins;
 pub mod proxy;
 pub mod routes;
 pub mod state;
+pub mod stream;
 
 use axum::extract::DefaultBodyLimit;
 use axum::middleware::from_fn_with_state;

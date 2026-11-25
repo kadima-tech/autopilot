@@ -13,7 +13,9 @@
 mod support;
 
 use serde_json::{json, Value};
-use support::{start, Database, Server, Side};
+use std::time::{Duration, Instant};
+
+use support::{start, Database, Server, Side, TOKEN};
 
 /// Generated ids and timestamps differ between two writes by design.
 fn is_generated(text: &str) -> bool {
@@ -21,7 +23,7 @@ fn is_generated(text: &str) -> bool {
     if text.starts_with("apmcp_") {
         return true;
     }
-    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_"].iter().any(|prefix| {
+    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_"].iter().any(|prefix| {
         text.strip_prefix(prefix).is_some_and(|rest| rest.len() == 10 && rest.chars().all(|c| c.is_ascii_hexdigit()))
     });
     let timestamp = text.len() == 24 && text.ends_with('Z') && text.as_bytes()[10] == b'T';
@@ -150,7 +152,9 @@ async fn owned_routes_answer_as_the_typescript_api_does() {
     tools(&mut check, &db).await;
     mcp(&mut check, &db).await;
     memory(&mut check, &db).await;
+    memory_writes(&mut check, &db).await;
     settings(&mut check, &db).await;
+    stream(&server, &db).await;
 
     // Auth: a request without the operator token is refused the same way.
     let anonymous = server.http.get(format!("{}/api/routing/node-kinds", server.base)).send().await.unwrap();
@@ -525,4 +529,180 @@ async fn settings(check: &mut Check<'_>, db: &sqlx::PgPool) {
     .await
     .unwrap();
     check.same("GET", "/api/settings", None).await;
+}
+
+/// Corrections and index rebuilds: each side corrects its own copy of the
+/// same memory, so the answers and the chat events they write must match.
+async fn memory_writes(check: &mut Check<'_>, db: &sqlx::PgPool) {
+    let p = "proj_notes";
+    for statement in [
+        "insert into planning_conversations (id, project_id, title) values ('pconv_mem', 'proj_notes', 'Memory talk')",
+        "insert into chat_turns (id, surface, chat_id, conversation_id, adapter) values ('pturn_mem', 'planning', 'pconv_mem', 'pconv_mem', 'scripted')",
+        "insert into memories (id, project_id, title, statement, tags, importance, source_session_surface, source_session_id, search_vector)
+         values ('mem_fix_ts', 'proj_notes', 'Retry limit', 'Retries are bounded at three attempts.', '[\"billing\"]', 3, 'planning', 'pturn_mem', null),
+                ('mem_fix_rust', 'proj_notes', 'Retry limit', 'Retries are bounded at three attempts.', '[\"billing\"]', 3, 'planning', 'pturn_mem', null)",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    let renames = [("mem_fix_ts", "mem_fix_rust")];
+    let base = format!("/api/projects/{p}/memories");
+    let paths = (format!("{base}/mem_fix_rust"), format!("{base}/mem_fix_ts"));
+    for body in [
+        json!({ "expectedRevision": 1, "statement": "  Retries are bounded at four attempts now. ", "tags": ["Billing", " Ops Team "], "reason": "Raised" }),
+        json!({ "expectedRevision": 1, "statement": "A stale correction of the retry count." }),
+        json!({ "expectedRevision": 2, "title": "Retry ceiling", "importance": 5 }),
+        json!({ "expectedRevision": 3, "statement": "The deploy key is api_key = sk_live_ABCDEFGHIJKLMNOPQRSTUV now." }),
+        json!({ "expectedRevision": 3, "statement": "Too short" }),
+        json!({ "statement": "No revision was given for this." }),
+        json!({ "expectedRevision": 3, "retire": true, "reason": "No longer true" }),
+        Value::Null,
+    ] {
+        check.same_each("PATCH", (&paths.0, &paths.1), (Some(body.clone()), Some(body)), &renames).await;
+    }
+    check.same("PATCH", &format!("{base}/mem_missing"), Some(json!({ "expectedRevision": 1, "reason": "x" }))).await;
+    check.same("PATCH", "/api/projects/nope/memories/mem_fix_rust", Some(json!({ "expectedRevision": 1 }))).await;
+    check.same("GET", &format!("{base}/mem_fix_rust"), None).await;
+
+    // The chat events each side wrote: TypeScript's first, then Rust's, per correction.
+    let rows: Vec<(String, String, String, Option<String>, Value)> = sqlx::query_as(
+        "select type, chat_surface, chat_id, turn_id, payload from events
+          where chat_id = 'pconv_mem' and type = 'memory.corrected' order by seq",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 6, "three successful corrections on each side wrote a chat event each");
+    for pair in rows.chunks(2) {
+        let ts = serde_json::to_string(&json!([pair[0].0, pair[0].1, pair[0].2, pair[0].3, pair[0].4])).unwrap().replace("mem_fix_ts", "mem_fix_rust");
+        let rust = json!([pair[1].0, pair[1].1, pair[1].2, pair[1].3, pair[1].4]);
+        check.compare("event", "memory.corrected row", (200, rust), (200, serde_json::from_str(&ts).unwrap()), true);
+    }
+
+    // Rebuilds answer `building`, then finish `ready`. Each side starts from the
+    // same index state: TypeScript's rebuild is undone before Rust's.
+    let rebuild = format!("{base}/rebuild-index");
+    let unindexed: Vec<String> =
+        sqlx::query_scalar("select id from memories where project_id = 'proj_notes' and search_vector is null")
+            .fetch_all(db)
+            .await
+            .unwrap();
+    let before: Option<(String, Option<chrono::DateTime<chrono::Utc>>, Option<String>)> =
+        sqlx::query_as("select status, indexed_at, error from memory_index_state where project_id = 'proj_notes'")
+            .fetch_optional(db)
+            .await
+            .unwrap();
+    let ready = async || {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let status: String = sqlx::query_scalar("select status from memory_index_state where project_id = 'proj_notes'")
+                .fetch_one(db)
+                .await
+                .unwrap();
+            if status == "ready" {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the rebuild never finished (status {status})");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    let ts = check.server.call(Side::TypeScript, "POST", &rebuild, None).await;
+    ready().await;
+    sqlx::query("update memories set search_vector = null where id = any($1)").bind(&unindexed).execute(db).await.unwrap();
+    if let Some((status, indexed_at, error)) = &before {
+        sqlx::query("update memory_index_state set status = $2, indexed_at = $3, error = $4 where project_id = $1")
+            .bind("proj_notes")
+            .bind(status)
+            .bind(indexed_at)
+            .bind(error)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+    let mut rust = check.server.call(Side::Rust, "POST", &rebuild, None).await;
+    ready().await;
+    // TypeScript counts the unindexed memories after scheduling the rebuild,
+    // so its `pending` depends on whether the rebuild already ran. Rust answers
+    // before the rebuild starts: the count it started from, every time.
+    assert_eq!(rust.1["index"]["pending"], json!(unindexed.len()), "{}", rust.1);
+    let mut ts = ts;
+    for answer in [&mut rust.1, &mut ts.1] {
+        answer["index"].as_object_mut().map(|index| index.remove("pending"));
+    }
+    check.compare("POST", &rebuild, rust, ts, true);
+    check.same("POST", "/api/projects/nope/memories/rebuild-index", None).await;
+    check.same("GET", &format!("{base}/status"), None).await;
+}
+
+/// Writes this server makes reach a client holding `/api/stream`, which the
+/// TypeScript API serves: the chat event of a correction, the planning hint
+/// beside it, and the projects hint after a workflow is saved.
+async fn stream(server: &Server, db: &sqlx::PgPool) {
+    let mut response = server
+        .http
+        .get(format!("{}/api/stream", server.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .expect("opening the stream");
+    assert_eq!(response.status(), 200);
+    let (sender, mut messages) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let reader = tokio::spawn(async move {
+        let mut buffer = String::new();
+        while let Ok(Some(chunk)) = response.chunk().await {
+            buffer.push_str(&String::from_utf8_lossy(&chunk));
+            while let Some(end) = buffer.find("\n\n") {
+                let frame: String = buffer.drain(..end + 2).collect();
+                for line in frame.lines() {
+                    if let Some(data) = line.strip_prefix("data: ") {
+                        if let Ok(message) = serde_json::from_str::<Value>(data) {
+                            let _ = sender.send(message);
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let mut wait_for = async |what: &str, matches: &dyn Fn(&Value) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match tokio::time::timeout(left, messages.recv()).await {
+                Ok(Some(message)) if matches(&message) => return message,
+                Ok(Some(_)) => continue,
+                _ => panic!("the stream never delivered {what}"),
+            }
+        }
+    };
+    // Live messages start after the snapshot that closes the replay.
+    wait_for("the snapshot", &|message| message["kind"] == "snapshot").await;
+
+    let revision: i32 = sqlx::query_scalar("select revision from memories where id = 'mem_fix_rust'").fetch_one(db).await.unwrap();
+    let corrected = server
+        .call(
+            Side::Rust,
+            "PATCH",
+            "/api/projects/proj_notes/memories/mem_fix_rust",
+            Some(&json!({ "expectedRevision": revision, "retire": false, "reason": "Stream check" })),
+        )
+        .await;
+    assert_eq!(corrected.0, 200, "{}", corrected.1);
+    let chat = wait_for("the correction's chat row", &|message| {
+        message["kind"] == "chat" && message["event"]["type"] == "memory.corrected" && message["event"]["payload"]["reason"] == "Stream check"
+    })
+    .await;
+    assert_eq!((chat["surface"].as_str(), chat["id"].as_str()), (Some("planning"), Some("pconv_mem")));
+    assert!(chat["seq"].as_i64().is_some_and(|seq| seq > 0) && chat["seq"] == chat["event"]["seq"]);
+    wait_for("the planning hint", &|message| {
+        message == &json!({ "kind": "planning", "projectId": "proj_notes", "conversationId": "pconv_mem" })
+    })
+    .await;
+
+    let workflow = server.call(Side::Rust, "GET", "/api/projects/proj_notes/workflow", None).await;
+    assert_eq!(workflow.0, 200, "{}", workflow.1);
+    let saved = server
+        .call(Side::Rust, "PUT", "/api/projects/proj_notes/workflow", Some(&json!({ "workflow": workflow.1["workflow"] })))
+        .await;
+    assert_eq!(saved.0, 200, "{}", saved.1);
+    wait_for("the projects hint", &|message| message == &json!({ "kind": "projects" })).await;
+    reader.abort();
 }

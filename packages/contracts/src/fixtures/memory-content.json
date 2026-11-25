@@ -1,0 +1,409 @@
+{
+  "sanitize": [
+    {
+      "name": "a plain claim is kept and trimmed",
+      "statement": "  Retries are bounded at three attempts.  ",
+      "title": "  Retries ",
+      "evidence": " the run log ",
+      "result": {
+        "title": "Retries",
+        "statement": "Retries are bounded at three attempts.",
+        "tags": [],
+        "evidence": "the run log"
+      }
+    },
+    {
+      "name": "windows line endings become newlines",
+      "statement": "Retries are bounded.\r\nBackoff doubles each time.",
+      "result": {
+        "title": "",
+        "statement": "Retries are bounded.\nBackoff doubles each time.",
+        "tags": [],
+        "evidence": ""
+      }
+    },
+    {
+      "name": "a short statement is refused",
+      "statement": "Too short",
+      "refusal": "A memory needs a concise statement of at least 12 characters."
+    },
+    {
+      "name": "twelve characters is enough",
+      "statement": "Twelve chars",
+      "result": {
+        "title": "",
+        "statement": "Twelve chars",
+        "tags": [],
+        "evidence": ""
+      }
+    },
+    {
+      "name": "a missing statement is refused",
+      "statement": null,
+      "refusal": "A memory needs a concise statement of at least 12 characters."
+    },
+    {
+      "name": "a statement at the length limit is kept",
+      "statement": "Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stax",
+      "result": {
+        "title": "",
+        "statement": "Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stax",
+        "tags": [],
+        "evidence": ""
+      }
+    },
+    {
+      "name": "a statement over the length limit is refused",
+      "statement": "Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stayx",
+      "refusal": "A memory statement can be at most 1200 characters."
+    },
+    {
+      "name": "a long title is cut",
+      "statement": "Retries are bounded at three.",
+      "title": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+      "result": {
+        "title": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+        "statement": "Retries are bounded at three.",
+        "tags": [],
+        "evidence": ""
+      }
+    },
+    {
+      "name": "long evidence is cut",
+      "statement": "Retries are bounded at three.",
+      "evidence": "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+      "result": {
+        "title": "",
+        "statement": "Retries are bounded at three.",
+        "tags": [],
+        "evidence": "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"
+      }
+    },
+    {
+      "name": "a control character is refused",
+      "statement": "Retries are \u0007bounded at three.",
+      "refusal": "Memory must be plain text; control characters are not allowed."
+    },
+    {
+      "name": "a control character in evidence is refused",
+      "statement": "Retries are bounded at three.",
+      "evidence": "bad\u0001",
+      "refusal": "Memory must be plain text; control characters are not allowed."
+    },
+    {
+      "name": "tabs are allowed",
+      "statement": "Retries are\tbounded at three.",
+      "result": {
+        "title": "",
+        "statement": "Retries are\tbounded at three.",
+        "tags": [],
+        "evidence": ""
+      }
+    },
+    {
+      "name": "six lines are a claim",
+      "statement": "One line here.\nTwo\nThree\nFour\nFive\nSix",
+      "result": {
+        "title": "",
+        "statement": "One line here.\nTwo\nThree\nFour\nFive\nSix",
+        "tags": [],
+        "evidence": ""
+      }
+    },
+    {
+      "name": "seven lines are a pasted block",
+      "statement": "One line here.\nTwo\nThree\nFour\nFive\nSix\nSeven",
+      "refusal": "A memory must be one claim, not a document or a pasted block."
+    },
+    {
+      "name": "four long lines are a pasted block",
+      "statement": "Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay x\nRetries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay x\nRetries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay x\nRetries stay bounded. Retries stay bounded. Retries stay bounded. Retries stay bounded. Retries stax",
+      "refusal": "A memory must be one claim, not a document or a pasted block."
+    },
+    {
+      "name": "a speaker line is a transcript",
+      "statement": "User: please remember that retries are important.\nAssistant: I will retry.",
+      "refusal": "Memory cannot contain a conversation transcript. Write the durable claim the session established, not the conversation itself."
+    },
+    {
+      "name": "a speaker with a name is a transcript",
+      "statement": "PM (Ana) > we agreed to retry three times",
+      "refusal": "Memory cannot contain a conversation transcript. Write the durable claim the session established, not the conversation itself."
+    },
+    {
+      "name": "role JSON is a transcript",
+      "statement": "Saved {\"role\": \"assistant\", \"content\": \"retry\"} for later.",
+      "refusal": "Memory cannot contain a conversation transcript. Write the durable claim the session established, not the conversation itself."
+    },
+    {
+      "name": "numbered turns are a transcript",
+      "statement": "Turn 3: the retry count was raised to three.",
+      "refusal": "Memory cannot contain a conversation transcript. Write the durable claim the session established, not the conversation itself."
+    },
+    {
+      "name": "a timestamped line is a transcript",
+      "statement": "[10:42] retries were raised to three attempts",
+      "refusal": "Memory cannot contain a conversation transcript. Write the durable claim the session established, not the conversation itself."
+    },
+    {
+      "name": "a transcript heading is a transcript",
+      "statement": "Conversation history:\nwe talked about retries",
+      "refusal": "Memory cannot contain a conversation transcript. Write the durable claim the session established, not the conversation itself."
+    },
+    {
+      "name": "the word user mid-sentence is fine",
+      "statement": "Every user sees the retry banner after three failures.",
+      "result": {
+        "title": "",
+        "statement": "Every user sees the retry banner after three failures.",
+        "tags": [],
+        "evidence": ""
+      }
+    },
+    {
+      "name": "an acceptance criteria heading is ticket text",
+      "statement": "## Acceptance criteria\n- Retry transient failures\n- Bounded attempts",
+      "refusal": "Memory cannot contain ticket text, acceptance criteria or an issue description. Write the reusable lesson the ticket established."
+    },
+    {
+      "name": "a user story is ticket text",
+      "statement": "As a user I want retries to be bounded at three.",
+      "refusal": "Memory cannot contain ticket text, acceptance criteria or an issue description. Write the reusable lesson the ticket established."
+    },
+    {
+      "name": "steps to reproduce are ticket text",
+      "statement": "Steps to reproduce the retry loop are in the issue.",
+      "refusal": "Memory cannot contain ticket text, acceptance criteria or an issue description. Write the reusable lesson the ticket established."
+    },
+    {
+      "name": "a ticket id is ticket text",
+      "statement": "Retries were bounded in ENG-1234 last week.",
+      "refusal": "Memory cannot contain ticket text, acceptance criteria or an issue description. Write the reusable lesson the ticket established."
+    },
+    {
+      "name": "an internal id is ticket text",
+      "statement": "Retries were bounded in ptask_abc123def.",
+      "refusal": "Memory cannot contain ticket text, acceptance criteria or an issue description. Write the reusable lesson the ticket established."
+    },
+    {
+      "name": "a diff is repository content",
+      "statement": "diff --git a/src/retry.ts b/src/retry.ts\n+try { retry() }",
+      "refusal": "Memory cannot contain repository contents, a diff, code, file listings or a command log. Write the reusable lesson, not the code."
+    },
+    {
+      "name": "an import is code",
+      "statement": "import { retry } from 'lib/retry'\nis how the client retries.",
+      "refusal": "Memory cannot contain repository contents, a diff, code, file listings or a command log. Write the reusable lesson, not the code."
+    },
+    {
+      "name": "a function is code",
+      "statement": "async function retry() { return 3 } is the helper.",
+      "refusal": "Memory cannot contain repository contents, a diff, code, file listings or a command log. Write the reusable lesson, not the code."
+    },
+    {
+      "name": "a Rust function is code",
+      "statement": "pub fn retry(count: u32) bounds the attempts.",
+      "refusal": "Memory cannot contain repository contents, a diff, code, file listings or a command log. Write the reusable lesson, not the code."
+    },
+    {
+      "name": "a file path is repository content",
+      "statement": "The retry limit lives in src/retry/config.ts these days.",
+      "refusal": "Memory cannot contain repository contents, a diff, code, file listings or a command log. Write the reusable lesson, not the code."
+    },
+    {
+      "name": "a command is a command log",
+      "statement": "$ pnpm test --filter retry\npasses after the change",
+      "refusal": "Memory cannot contain repository contents, a diff, code, file listings or a command log. Write the reusable lesson, not the code."
+    },
+    {
+      "name": "the word git in prose is fine",
+      "statement": "Our git history shows retries were always bounded.",
+      "result": {
+        "title": "",
+        "statement": "Our git history shows retries were always bounded.",
+        "tags": [],
+        "evidence": ""
+      }
+    },
+    {
+      "name": "a private key is a secret",
+      "statement": "-----BEGIN RSA PRIVATE KEY----- was committed once, never again.",
+      "refusal": "Memory cannot contain a secret, credential, token, private key or connection string."
+    },
+    {
+      "name": "a live key is a secret",
+      "statement": "The deploy key is api_key = sk_live_ABCDEFGHIJKLMNOPQRSTUV and must be reused.",
+      "refusal": "Memory cannot contain a secret, credential, token, private key or connection string."
+    },
+    {
+      "name": "a GitHub token is a secret",
+      "statement": "Use ghp_ABCDEFGHIJKLMNOPQRSTUVWX for the release job.",
+      "refusal": "Memory cannot contain a secret, credential, token, private key or connection string."
+    },
+    {
+      "name": "a Slack token is a secret",
+      "statement": "The bot token xoxb-1234567890-abcdef stays in the vault.",
+      "refusal": "Memory cannot contain a secret, credential, token, private key or connection string."
+    },
+    {
+      "name": "an AWS key is a secret",
+      "statement": "AKIAABCDEFGHIJKLMNOP is the old access key id.",
+      "refusal": "Memory cannot contain a secret, credential, token, private key or connection string."
+    },
+    {
+      "name": "a JWT is a secret",
+      "statement": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N is a session.",
+      "refusal": "Memory cannot contain a secret, credential, token, private key or connection string."
+    },
+    {
+      "name": "a password assignment is a secret",
+      "statement": "The staging password: hunter2hunter2 is shared.",
+      "refusal": "Memory cannot contain a secret, credential, token, private key or connection string."
+    },
+    {
+      "name": "a connection string is a secret",
+      "statement": "Connect with postgres://admin:s3cret@db.internal/app when debugging.",
+      "refusal": "Memory cannot contain a secret, credential, token, private key or connection string."
+    },
+    {
+      "name": "a bearer token is a secret",
+      "statement": "Send Bearer abcdefghijklmnopqrstuvwxyz0123456789 to the API.",
+      "refusal": "Memory cannot contain a secret, credential, token, private key or connection string."
+    },
+    {
+      "name": "a secret in evidence is refused",
+      "statement": "Retries are bounded at three.",
+      "evidence": "api_key=abcdefghijkl",
+      "refusal": "Memory cannot contain a secret, credential, token, private key or connection string."
+    },
+    {
+      "name": "a long mixed token is a secret",
+      "statement": "Rotate Zk3qP9xW2mLr7Tn4Vb8Yc1Hd6Fs5Ja0Ge the old value now.",
+      "refusal": "Memory cannot contain a secret, credential, token, private key or connection string."
+    },
+    {
+      "name": "a long word without digits is fine",
+      "statement": "Pneumonoultramicroscopicsilicovolcanoconiosis appears in the retry docs.",
+      "result": {
+        "title": "",
+        "statement": "Pneumonoultramicroscopicsilicovolcanoconiosis appears in the retry docs.",
+        "tags": [],
+        "evidence": ""
+      }
+    },
+    {
+      "name": "tags are cleaned, deduplicated and capped",
+      "statement": "Retries are bounded at three.",
+      "tags": [
+        "notes-api",
+        " Release Day ",
+        "#ops!",
+        "notes-api",
+        "a",
+        "b",
+        "c",
+        "d",
+        "e",
+        "f",
+        "g"
+      ],
+      "result": {
+        "title": "",
+        "statement": "Retries are bounded at three.",
+        "tags": [
+          "notes-api",
+          "release-day",
+          "ops",
+          "a",
+          "b",
+          "c",
+          "d",
+          "e"
+        ],
+        "evidence": ""
+      }
+    },
+    {
+      "name": "a long tag is cut",
+      "statement": "Retries are bounded at three.",
+      "tags": [
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ],
+      "result": {
+        "title": "",
+        "statement": "Retries are bounded at three.",
+        "tags": [
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ],
+        "evidence": ""
+      }
+    },
+    {
+      "name": "tags that clean to nothing are dropped",
+      "statement": "Retries are bounded at three.",
+      "tags": [
+        "!!!",
+        "",
+        null,
+        7
+      ],
+      "result": {
+        "title": "",
+        "statement": "Retries are bounded at three.",
+        "tags": [
+          "7"
+        ],
+        "evidence": ""
+      }
+    },
+    {
+      "name": "tags that are not a list are none",
+      "statement": "Retries are bounded at three.",
+      "tags": "ops",
+      "result": {
+        "title": "",
+        "statement": "Retries are bounded at three.",
+        "tags": [],
+        "evidence": ""
+      }
+    },
+    {
+      "name": "a non-string statement is read as text",
+      "statement": 123456789012345,
+      "result": {
+        "title": "",
+        "statement": "123456789012345",
+        "tags": [],
+        "evidence": ""
+      }
+    }
+  ],
+  "tags": [
+    {
+      "input": [
+        "notes-api",
+        " Release Day ",
+        "#ops!"
+      ],
+      "result": [
+        "notes-api",
+        "release-day",
+        "ops"
+      ]
+    },
+    {
+      "input": [
+        " A  B ",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ],
+      "result": [
+        "a-b",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ]
+    },
+    {
+      "input": [],
+      "result": []
+    }
+  ]
+}

@@ -1,10 +1,10 @@
 //! Durable project memory: search, detail, the index state, the candidate
-//! inbox, the context a run was given, and sharing. Port of the reading half
-//! of `MemoryService` in `apps/api/src/domain/memory.ts`.
+//! inbox, the context a run was given, sharing, corrections and index
+//! rebuilds. Port of `MemoryService` in `apps/api/src/domain/memory.ts`.
 //!
-//! Still in the TypeScript API: assessing (the PM's write), corrections and
-//! index rebuilds, which write the search vector and broadcast on the event
-//! bus, and a run's candidate proposals, which authenticate a lease.
+//! Still in the TypeScript API: assessing (the PM's write) and a run's
+//! candidate proposals, which authenticate a lease. Both use the same content
+//! filter and search-vector SQL from `autopilot_contracts::memory_content`.
 
 use anyhow::{bail, Result};
 use autopilot_contracts::js;
@@ -14,12 +14,22 @@ use autopilot_contracts::memory::{
     MemorySearchState, MemoryShareView, MemorySourceRef, MemoryVersion,
 };
 use chrono::{DateTime, Utc};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
+use autopilot_contracts::chat::ChatSurface;
+use autopilot_contracts::memory::MemoryCorrection;
+use autopilot_contracts::memory_content::{sanitize_memory_statement, MEMORY_SEARCH_VECTOR_SQL};
+use autopilot_contracts::stream::{hint, StreamHintKind};
+
 use crate::db::{iso, iso_opt};
 use crate::domain::ids::new_id;
+use crate::domain::store::append_chat;
+use crate::stream::publish;
 
 const VISIBILITY: &str = "(m.project_id = $1 or exists (
   select 1 from memory_shares s where s.memory_id = m.id and s.to_project_id = $1
@@ -449,6 +459,170 @@ pub async fn share(db: &PgPool, project_id: &str, memory_id: &str, target_projec
     .execute(db)
     .await?;
     get(db, project_id, memory_id).await
+}
+
+/// The chat a planning conversation's turns are written to.
+fn planning_surface(kind: Option<&str>) -> ChatSurface {
+    match kind {
+        Some("breakout") => ChatSurface::Breakout,
+        Some("canvas") => ChatSurface::Canvas,
+        _ => ChatSurface::Planning,
+    }
+}
+
+/// Note a change to a memory in the conversation whose turn created it, and
+/// tell open clients that conversation changed. Nothing when the memory has no
+/// source turn, or the turn is not a planning conversation's.
+async fn append_memory_event(db: &PgPool, memory: &MemoryDetail, kind: &str, extra: Map<String, Value>) -> Result<()> {
+    let Some(session_id) = memory.item.source.as_ref().map(|source| source.id.clone()) else { return Ok(()) };
+    let conversation: Option<Option<String>> =
+        sqlx::query_scalar("select conversation_id from chat_turns where id=$1").bind(&session_id).fetch_optional(db).await?;
+    let Some(conversation_id) = conversation.flatten().filter(|id| !id.is_empty()) else { return Ok(()) };
+    let conversation_kind: Option<String> = sqlx::query_scalar("select kind from planning_conversations where id=$1")
+        .bind(&conversation_id)
+        .fetch_optional(db)
+        .await?;
+    let mut payload = Map::new();
+    payload.insert("memory".into(), serde_json::to_value(memory)?);
+    payload.extend(extra);
+    let mut tx = db.begin().await?;
+    let surface = planning_surface(conversation_kind.as_deref());
+    append_chat(&mut tx, surface, &conversation_id, Some(&session_id), kind, &payload, "local-user").await?;
+    let fields = json!({ "projectId": memory.item.owner_project_id, "conversationId": conversation_id });
+    publish(&mut tx, &hint(StreamHintKind::Planning, fields.as_object().cloned().unwrap_or_default())).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Correct a memory the project owns: a new revision with its reason kept in
+/// the version history, the content filter applied again, and an optional
+/// retirement. `expected_revision` refuses a correction made against a
+/// version someone else has since changed.
+pub async fn correct(db: &PgPool, project_id: &str, memory_id: &str, input: &MemoryCorrection) -> Result<MemoryDetail> {
+    const ACTOR: &str = "local-user";
+    assert_project(db, project_id).await?;
+    let row = sqlx::query("select * from memories where id=$1 and project_id=$2")
+        .bind(memory_id)
+        .bind(project_id)
+        .fetch_optional(db)
+        .await?;
+    let Some(row) = row else { bail!("Memory not found in this project") };
+    let current_revision = i64::from(row.get::<i32, _>("revision"));
+    if current_revision != input.expected_revision {
+        bail!("This memory changed since you opened it. Refresh and review the current version before correcting it.");
+    }
+    let previous_statement = text(&row, "statement").unwrap_or_default();
+    let statement = input.statement.clone().unwrap_or_else(|| previous_statement.clone());
+    let title = input.title.clone().unwrap_or_else(|| text(&row, "title").unwrap_or_default());
+    let tags = match &input.tags {
+        Some(tags) => json!(tags),
+        None => json!(strings(row.get("tags"))),
+    };
+    let clean = sanitize_memory_statement(Some(&json!(statement)), Some(&json!(title)), None, Some(&tags))?;
+    let importance = input.importance.unwrap_or_else(|| i64::from(row.get::<i32, _>("importance")));
+    let status = if input.retire { "retired".to_string() } else { text(&row, "status").unwrap_or_default() };
+    let revision = current_revision + 1;
+
+    let mut tx = db.begin().await?;
+    let updated: Option<String> = sqlx::query_scalar(&format!(
+        "update memories set title=$2, statement=$3, tags=$4::jsonb, importance=$5, status=$6, revision=$7,
+                retired_at=case when $6 = 'retired' then now() else retired_at end,
+                retired_by=case when $6 = 'retired' then $8 else retired_by end,
+                updated_at=now(), search_vector={MEMORY_SEARCH_VECTOR_SQL}
+          where id=$1 and revision=$9
+          returning id"
+    ))
+    .bind(memory_id)
+    .bind(&clean.title)
+    .bind(&clean.statement)
+    .bind(json!(clean.tags))
+    .bind(importance as i32)
+    .bind(&status)
+    .bind(revision as i32)
+    .bind(ACTOR)
+    .bind(input.expected_revision as i32)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if updated.is_none() {
+        bail!("This memory changed while it was being corrected. Refresh and review the current version.");
+    }
+    sqlx::query(
+        "insert into memory_versions(id,memory_id,project_id,revision,title,statement,tags,importance,status,correction_reason,corrected_by)
+         values($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11)",
+    )
+    .bind(new_id("memver"))
+    .bind(memory_id)
+    .bind(project_id)
+    .bind(revision as i32)
+    .bind(&clean.title)
+    .bind(&clean.statement)
+    .bind(json!(clean.tags))
+    .bind(importance as i32)
+    .bind(&status)
+    .bind(&input.reason)
+    .bind(ACTOR)
+    .execute(&mut *tx)
+    .await?;
+    if input.retire {
+        sqlx::query("update memories set superseded_by_id = null where id=$1 and status='retired'")
+            .bind(memory_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+
+    let detail = get(db, project_id, memory_id).await?;
+    let extra = json!({ "kind": "corrected", "previousStatement": previous_statement, "reason": input.reason });
+    append_memory_event(db, &detail, "memory.corrected", extra.as_object().cloned().unwrap_or_default()).await?;
+    Ok(detail)
+}
+
+/// Rewrite every search vector of a project's memories and mark the index ready.
+pub async fn rebuild_now(db: &PgPool, project_id: &str) -> Result<MemoryIndexState> {
+    assert_project(db, project_id).await?;
+    sqlx::query(&format!("update memories set search_vector={MEMORY_SEARCH_VECTOR_SQL} where project_id=$1"))
+        .bind(project_id)
+        .execute(db)
+        .await?;
+    sqlx::query(
+        "insert into memory_index_state(project_id,status,indexed_at,error) values($1,'ready',now(),null)
+         on conflict (project_id) do update set status='ready', indexed_at=now(), error=null, updated_at=now()",
+    )
+    .bind(project_id)
+    .execute(db)
+    .await?;
+    Ok(ensure_index_state(db, project_id).await?)
+}
+
+/// Start rebuilding a project's index in the background. The answer is the
+/// state as it starts (`building`); a failure is recorded as `unavailable`
+/// with its error. One rebuild per project runs at a time.
+pub async fn start_rebuild(db: &PgPool, rebuilding: &Arc<Mutex<HashSet<String>>>, project_id: &str) -> Result<MemoryIndexState> {
+    assert_project(db, project_id).await?;
+    ensure_index_state(db, project_id).await?;
+    sqlx::query("update memory_index_state set status='building', error=null, updated_at=now() where project_id=$1")
+        .bind(project_id)
+        .execute(db)
+        .await?;
+    // Read before the rebuild starts, so the answer is always `building`.
+    let state = ensure_index_state(db, project_id).await?;
+    let started = rebuilding.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(project_id.to_string());
+    if started {
+        let (db, rebuilding, project_id) = (db.clone(), rebuilding.clone(), project_id.to_string());
+        tokio::spawn(async move {
+            if let Err(err) = rebuild_now(&db, &project_id).await {
+                let _ = sqlx::query(
+                    "update memory_index_state set status='unavailable', error=$2, updated_at=now() where project_id=$1",
+                )
+                .bind(&project_id)
+                .bind(format!("{err:#}"))
+                .execute(&db)
+                .await;
+            }
+            rebuilding.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&project_id);
+        });
+    }
+    Ok(state)
 }
 
 #[cfg(test)]

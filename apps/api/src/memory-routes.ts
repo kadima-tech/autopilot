@@ -23,11 +23,10 @@ function statusFor(err: unknown): number {
 }
 
 /**
- * The reads and `POST …/memories/:id/share` are served by the Rust server
- * (apps/server/src/routes/memory.rs); these handlers are the reference it is
- * held to until the TypeScript API goes, and change with it (tests/parity.rs
- * compares them). Corrections, index rebuilds and the agent tool endpoints
- * are still served here.
+ * Everything but the agent tool endpoints is served by the Rust server
+ * (apps/server/src/routes/memory.rs): reads, sharing, corrections and index
+ * rebuilds. These handlers are the reference it is held to until the
+ * TypeScript API goes, and change with it (tests/parity.rs compares them).
  */
 export function registerMemoryRoutes(app: FastifyInstance, memory: MemoryService) {
   const respond = async (reply: FastifyReply, fn: () => Promise<unknown>) => {

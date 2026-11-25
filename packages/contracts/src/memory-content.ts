@@ -1,5 +1,7 @@
 /**
- * The write-path boundary.
+ * The write-path boundary. The Rust port (`crates/contracts/src/memory_content.rs`)
+ * is held to this one by `fixtures/memory-content.json`
+ * (`scripts/memory-content-vectors.ts`), so a change here regenerates it.
  *
  * Memory is a small set of durable claims. Transcripts, ticket text,
  * repository contents, code and secrets are refused here, before any row is

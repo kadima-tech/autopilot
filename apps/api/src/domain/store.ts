@@ -293,6 +293,21 @@ export class EventStore {
   }
 
   /**
+   * Publish a chat row another process stored (the Rust server sends its
+   * `seq` through Postgres; see `stream-bridge.ts`). Workstream rows are not
+   * published this way: they also project, which only `transact` does.
+   */
+  async publishStoredChat(seq: number): Promise<boolean> {
+    const row = await this.db.one<Record<string, any>>(
+      `select ${CHAT_COLUMNS} from events where seq = $1 and chat_surface is not null and chat_surface <> 'workstream'`,
+      [seq],
+    );
+    if (!row) return false;
+    this.publishChat([mapChatRow(row)]);
+    return true;
+  }
+
+  /**
    * A bounded page of one chat, oldest first. `before` pages towards older
    * history (the newest page when omitted); `after` reads forward to resume.
    *

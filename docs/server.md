@@ -98,6 +98,33 @@ A write the TypeScript side broadcasts on its event bus (`store.bus` →
 `/api/stream`) cannot move until the stream does. The groups below are ordered
 so that this comes late.
 
+## Announcing writes: the stream bridge
+
+Open clients hold `/api/stream`, which the TypeScript API still serves from its
+in-memory bus. A write this server makes reaches them through Postgres:
+
+- `stream::publish` sends `NOTIFY autopilot_stream` inside the transaction
+  that made the write. Postgres delivers it only on commit, so a rolled-back
+  write is never announced.
+- A stored chat row travels as a pointer (`{ kind: "chat", seq }`), which the
+  listener reads back and publishes in full; a refresh hint (`projects`,
+  `planning`, …) travels as it is. Payloads stay far below Postgres' 8000-byte
+  limit. The shapes are `packages/contracts/src/stream.ts` and
+  `crates/contracts/src/stream.rs`.
+- `apps/api/src/domain/stream-bridge.ts` listens whenever the API runs over a
+  Postgres URL, and publishes messages one at a time in delivery order, so a
+  hint never overtakes the row it follows.
+- `domain::store::append_chat` stores a chat row and announces it in one
+  transaction. Workstream rows are not ported: they also update the
+  workstream's projection, which is still TypeScript's.
+
+A ported write that changes what a client shows publishes the same message the
+TypeScript handler emitted. `tests/parity.rs` holds `/api/stream` open and
+checks the messages arrive.
+
+When the stream itself moves to Rust, the TypeScript publishers switch to
+`NOTIFY` too and this server listens instead; the publishing side stays.
+
 ## Status
 
 | Group | State |
@@ -111,7 +138,8 @@ so that this comes late.
 | Project workflow (`GET`/`PUT /api/projects/:id/workflow`) | Rust only, new here (no TypeScript handler); `tests/project_workflow.rs`. Stored at `projects.configuration.workflow`; `project.update` keeps it (`keepProjectWorkflow`) |
 | Memory reads and sharing (search, detail, index state, candidates, run contexts; 7 routes) | Rust, held by the parity test |
 | `GET /api/settings` | Rust, held by the parity test. Saving settings is a command, still TypeScript |
-| Memory corrections and index rebuilds | With the event stream: a correction appends a chat event and broadcasts, and both write the search vector, whose SQL stays in one place |
+| Memory corrections and index rebuilds | Rust, held by the parity test, which also compares the chat events they write. A correction's chat row and planning hint reach open clients through the stream bridge |
+| Announcing writes to `/api/stream` | The stream bridge (below). The stream itself is still TypeScript: it opens with the project and workstream snapshot |
 | Supervisor, run tools (memory candidates and the other agent tool endpoints) | With the chat engine and the lease checks |
 | Workspace and plugins, projects and snapshot views | Needs the forge and tracker registries, so the GitHub, GitLab and Linear plugins move with them |
 | Event store, `/api/stream`, commands, worker hub, chat, planning, design | Last: everything else depends on them |
