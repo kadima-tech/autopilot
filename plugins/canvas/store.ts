@@ -5,6 +5,7 @@ import {
   CanvasError,
   CanvasOps,
   describeOps,
+  emptyCanvas,
   HISTORY_LIMIT,
   readCanvas,
   versionOf,
@@ -80,6 +81,9 @@ export type ApplyOutcome = { canvas: CanvasDoc; state: "applied" } | { canvas: C
 export class StaleChangeError extends CanvasError {}
 
 export const STALE_MESSAGE = "The canvas changed. Refresh the proposal before applying.";
+
+/** The history title of a design ticket's reset. */
+export const RESET_TITLE = "Reset the proposals to start over";
 
 /**
  * The canvas documents and their versions, in the plugin's own storage. Writes
@@ -179,6 +183,21 @@ export class CanvasStore {
       this.changed(key);
       return next;
     });
+  }
+
+  /**
+   * Reset a design ticket's isolated canvas to zero: no rounds, no
+   * proposals, nothing pending and nothing chosen. It is a new version, so
+   * history keeps what was there. A document that no longer reads starts
+   * from an empty one, so a broken canvas can be recovered too.
+   */
+  async resetTicket(key: string): Promise<CanvasDoc> {
+    const canvas = await this.serial(key, async () => {
+      const doc = await this.read(key).catch(() => emptyCanvas(key, this.now()));
+      return this.commit(doc, { ...doc, rooms: [], frames: [], pending: null }, RESET_TITLE, "user");
+    });
+    await this.setLink(key, { chosen: null });
+    return canvas;
   }
 
   /** Put an earlier version back as a new one; history is never rewritten. */

@@ -222,6 +222,18 @@ pub fn start_request(ticket: &Ticket) -> String {
     )
 }
 
+/// The question asked before a ticket's proposals are reset: what goes and
+/// what stays.
+pub fn reset_question(canvas: &Canvas) -> String {
+    let rounds = rounds(canvas);
+    let proposals: usize = rounds.iter().map(|round| round.proposals.len()).sum();
+    format!(
+        "Reset to zero? This discards {} in {} and the design agent's conversation, then the agent drafts a fresh round 1 from the brief. The brief and the application canvas stay.",
+        plural(proposals as u64, "proposal", "proposals"),
+        plural(rounds.len() as u64, "round", "rounds")
+    )
+}
+
 /// Where a ticket's design sub-agent stands: the header's indicator and, while
 /// it works, the one line the isolated canvas shows of what it is doing.
 #[derive(Debug, Clone, PartialEq)]
@@ -267,6 +279,11 @@ pub const NOTHING_CHOSEN: &str = "Nothing chosen yet.";
 pub const NO_ROUNDS: &str = "No proposals yet. The design agent drafts round 1 from the brief; your feedback starts the next round.";
 pub const OPENING_CANVAS: &str = "Opening the ticket's canvas…";
 pub const WORKING: &str = "Design agent is working…";
+pub const RESET: &str = "Reset…";
+pub const RESET_HINT: &str = "Discard every proposal and have the design agent start over from the brief.";
+pub const RESET_CONFIRM: &str = "Reset and start over";
+pub const RESETTING: &str = "Resetting…";
+pub const RESET_KEEP: &str = "Keep proposals";
 
 #[cfg(test)]
 mod tests {
@@ -370,6 +387,15 @@ mod tests {
         let start = start_request(&ticket(Some("detail"), 0, false));
         assert!(start.contains("for the Ticket detail view"));
         assert!(start.contains("application canvas screens the ticket affects"));
+    }
+
+    #[test]
+    fn the_reset_question_says_what_goes_and_what_stays() {
+        let question = reset_question(&canvas());
+        assert!(question.starts_with("Reset to zero? This discards 3 proposals in 2 rounds"));
+        assert!(question.contains("fresh round 1 from the brief"));
+        assert!(question.contains("The brief and the application canvas stay."));
+        assert!(reset_question(&Canvas::default()).contains("0 proposals in 0 rounds"));
     }
 
     #[test]

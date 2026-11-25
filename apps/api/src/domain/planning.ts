@@ -597,22 +597,27 @@ export class PlanningService {
    * threads (Planning does not list it). Its turns run as the canvas surface
    * and resume one harness session; the canvas plugin opens it.
    */
-  async openCanvas(projectId: string, title: string, designTaskId?: string | null) {
+  async openCanvas(projectId: string, title: string, designTaskId?: string | null, fresh = false) {
     if (!(await this.db.one(`select id from projects where id=$1`, [projectId]))) throw new Error("Project not found");
+    if (fresh && !designTaskId) throw new Error("Only a design ticket's agent conversation can be started fresh.");
     const c = designTaskId
-      ? await this.ticketCanvasConversation(projectId, designTaskId, title)
+      ? await this.ticketCanvasConversation(projectId, designTaskId, title, fresh)
       : await this.singleConversation(projectId, "canvas", title, "Could not open the canvas agent's conversation.");
     return { id: String(c.id), projectId: String(c.project_id), title: String(c.title), updatedAt: toIso(c.updated_at)!, kind: conversationKind(c.kind), designTaskId: c.design_task_id ? String(c.design_task_id) : null };
   }
   /**
    * A design ticket's design sub-agent: a canvas-kind conversation of its
    * own, one per ticket, whose canvas tools work on the ticket's isolated
-   * canvas. Only a design ticket of this project has one.
+   * canvas. Only a design ticket of this project has one. `fresh` replaces
+   * it with a new one so the agent starts over: the old conversation goes
+   * with its turns, so no harness session resumes and its run tokens stop
+   * working.
    */
-  private async ticketCanvasConversation(projectId: string, designTaskId: string, title: string) {
+  private async ticketCanvasConversation(projectId: string, designTaskId: string, title: string, fresh = false) {
     const ticket = await this.db.one<Row>(`select id from project_tasks where id=$1 and project_id=$2 and kind='design'`, [designTaskId, projectId]);
     if (!ticket) throw new Error("Design ticket not found");
     const find = () => this.db.one<Row>(`select * from planning_conversations where kind='canvas' and design_task_id=$1`, [designTaskId]);
+    if (fresh) await this.db.rows(`delete from planning_conversations where kind='canvas' and design_task_id=$1`, [designTaskId]);
     const existing = await find();
     if (existing) return existing;
     await this.db.rows(

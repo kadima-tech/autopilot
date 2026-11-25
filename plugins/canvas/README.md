@@ -44,6 +44,16 @@ A canvas the user and the design agent edit together, with one toolset.
   the user's edit (proposal rooms stay) and asks again from scratch. Agent
   changes to the app room wait for review on the same revision and
   accumulate, so the screens are applied together.
+- **Resetting a design ticket.** "Reset…" on a ticket's isolated canvas
+  asks first, then `POST /api/canvas/:projectId/tickets/:ticketId/reset`
+  stops the sub-agent's running turn, replaces its conversation with a
+  fresh one (the core's `planning/canvas` with `fresh`, so no harness
+  session or transcript carries over and the old turn's tool token stops
+  working) and empties the isolated canvas as a new version with nothing
+  chosen. The brief, the view it was picked up for, the application canvas
+  and other tickets' canvases stay; the app then asks the new conversation
+  for round 1. A canvas whose stored document no longer reads is reset the
+  same way.
 - **Storage.** A plugin value is at most 256 KB; the document is kept in
   parts when larger, and history is a list of summaries with each version
   stored on its own (older single-list history still reads and moves over
