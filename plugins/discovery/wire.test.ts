@@ -179,6 +179,8 @@ test("discovery that is ready with nowhere to go does not count as a start", () 
         to: workflow.nodes[1]!,
         agent: DISCOVERY_AGENT,
         capability: "discovery",
+        config: {},
+        response: false,
       },
     ],
     results: [
@@ -204,6 +206,8 @@ test("a discovery turn still in flight holds the start", () => {
         to: workflow.nodes[1]!,
         agent: DISCOVERY_AGENT,
         capability: "discovery",
+        config: {},
+        response: false,
       },
     ],
     results: [{ pending: true, headline: "Discovery is inspecting this package. Engineering starts when it finishes." }],
