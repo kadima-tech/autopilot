@@ -209,6 +209,11 @@ export interface RepoProvider {
   /** Merge through the provider. A local fast-forward is not a merge. */
   mergeChangeRequest(input: MergeChangeRequestInput): Promise<MergeChangeRequestResult>;
   /**
+   * Post feedback on a change request and leave it open. Optional: a provider
+   * without it cannot carry a review comment, and the caller fails closed.
+   */
+  commentOnChangeRequest?(input: { repo: RepoRef; number: number; body: string }): Promise<void>;
+  /**
    * Close a change request without merging it, for work that was abandoned or
    * superseded. Returns the forge's reading after the close. Optional: a
    * provider without change requests has nothing to close.

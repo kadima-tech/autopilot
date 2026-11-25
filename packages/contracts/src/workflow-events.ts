@@ -236,6 +236,7 @@ export function nodeAgentRef(
   containers: readonly NodeContainer[] = BUILTIN,
 ): string | null {
   if (node.agent) return node.agent;
+  if (!node.view) return null;
   return containers.find((container) => container.view === node.view)?.id ?? null;
 }
 

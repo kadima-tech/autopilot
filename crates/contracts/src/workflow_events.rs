@@ -249,7 +249,8 @@ fn node_agent<'a>(node: &'a ProjectWorkflowNode) -> Option<&'a str> {
     if let Some(agent) = node.agent.as_deref() {
         return Some(agent);
     }
-    catalog().iter().find(|container| container.view.as_deref() == Some(node.view.as_str())).map(|container| container.id.as_str())
+    let view = node.view.as_deref()?;
+    catalog().iter().find(|container| container.view.as_deref() == Some(view)).map(|container| container.id.as_str())
 }
 
 /// Where an event goes. See `routeWorkflowEvent` in the TypeScript module.

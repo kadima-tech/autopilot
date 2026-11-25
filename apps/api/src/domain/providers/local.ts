@@ -55,6 +55,10 @@ class LocalProvider implements RepoProvider {
     throw new Error("the local mirror cannot merge a pull request — use Integrate to fast-forward into the base branch");
   }
 
+  async commentOnChangeRequest(): Promise<void> {
+    throw new Error("the local mirror has no change request to comment on");
+  }
+
   async compare(): Promise<BranchComparison> {
     throw new Error("the local mirror has no forge to compare branches on");
   }

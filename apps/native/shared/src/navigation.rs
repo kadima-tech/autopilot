@@ -71,10 +71,14 @@ pub fn project_views(workflow: &ProjectWorkflow, config: &WorkspaceConfig) -> Ve
     let mut views: Vec<NavView> = Vec::new();
     let lead_id = workflow.entry.as_deref().or_else(|| workflow.lead().map(|node| node.id.as_str()));
     for node in workflow.ordered_nodes() {
+        // A container with no screen, such as review, is a step and not a tab.
+        let Some(view) = node.view.as_deref() else {
+            continue;
+        };
         if disabled(config, &node.plugin) {
             continue;
         }
-        let entry = entry_for(config, &node.view);
+        let entry = entry_for(config, view);
         if views.iter().any(|view| view.entry.id == entry.id) {
             continue;
         }
@@ -139,9 +143,10 @@ fn node_handles(config: &WorkspaceConfig, node: &ProjectWorkflowNode) -> Vec<Str
     for plugin in config.plugins.iter().filter(|plugin| plugin.manifest.id == node.plugin) {
         for contribution in &plugin.manifest.contributes {
             let reference = format!("{}/{}", plugin.manifest.id, contribution.id);
+            let view = node.view.as_deref();
             let is_node = contribution.kind == KIND_NODE
-                && (contribution.view.as_deref() == Some(node.view.as_str()) || node.agent.as_deref() == Some(reference.as_str()));
-            let is_view = reference == node.view;
+                && ((view.is_some() && contribution.view.as_deref() == view) || node.agent.as_deref() == Some(reference.as_str()));
+            let is_view = view.is_some_and(|view| reference == view);
             if is_node || is_view {
                 handles.extend(contribution.handles.iter().cloned());
             }
@@ -229,6 +234,16 @@ mod tests {
         assert_eq!(titles, ["Planning", "Engineering", "Design", "Canvas"]);
         assert!(views[0].lead && views.iter().filter(|view| view.lead).count() == 1);
         assert_eq!(views[0].entry.shortcut.as_deref(), Some("cmd-2"), "the layout's entry is kept");
+    }
+
+    #[test]
+    fn a_node_without_a_view_is_not_a_screen() {
+        let config = WorkspaceConfig::default();
+        let with_review = workflow(json!([
+            node("planning", 0, true),
+            { "id": "review", "title": "Review", "plugin": "autopilot.review", "agent": "autopilot.review/agent", "order": 4, "lead": false },
+        ]));
+        assert_eq!(ids(&project_views(&with_review, &config)), ["planning"]);
     }
 
     #[test]

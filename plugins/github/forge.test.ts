@@ -178,6 +178,18 @@ test("GitHub closes a superseded pull request with a comment saying why", async 
   assert.equal(closed.merged, false);
 });
 
+test("GitHub comments on a pull request without closing it", async (t) => {
+  const sent: SentRequest[] = [];
+  fakeGitHub(t, { body: { id: 1 } }, sent);
+
+  await github.commentOnChangeRequest({ repo: { slug: "acme/app", remoteUrl: REMOTE }, number: 7, body: "Please remove the FIXME." });
+
+  assert.deepEqual(
+    sent.map(({ url, method, body }) => [method, url, body]),
+    [["POST", "https://api.github.com/repos/acme/app/issues/7/comments", { body: "Please remove the FIXME." }]],
+  );
+});
+
 test("GitHub names its reason when it refuses to close a pull request", async (t) => {
   fakeGitHub(t, { status: 403, body: { message: "Resource not accessible by integration" } });
   await assert.rejects(
