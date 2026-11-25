@@ -693,6 +693,107 @@ export function findProjectTaskRow(db: Db, projectId: string, idOrIdentifier: st
   );
 }
 
+/** Tickets one search returns; `total` says how many matched in all. */
+export const TICKET_SEARCH_LIMIT = 20;
+/** Words of a query that are matched; the rest of a pasted paragraph is ignored. */
+const TICKET_SEARCH_MAX_TERMS = 8;
+/** Characters of a ticket's body shown around the first matching word. */
+const TICKET_SEARCH_EXCERPT = 160;
+
+/** The searchable text of a ticket, by the name a result reports it matched on. */
+const TICKET_SEARCH_FIELDS = {
+  id: `t.id`,
+  externalIdentifier: `coalesce(t.external_identifier, t.external_metadata->>'identifier', '')`,
+  title: `t.title`,
+  body: `t.objective`,
+  labels: `coalesce(t.external_metadata->'labels', '[]'::jsonb)::text`,
+} as const;
+type TicketSearchField = keyof typeof TICKET_SEARCH_FIELDS;
+
+export type TicketSearchMatch = {
+  id: string;
+  title: string;
+  status: string;
+  kind: string;
+  externalIdentifier: string | null;
+  externalUrl: string | null;
+  labels: string[];
+  matched: TicketSearchField[];
+  excerpt?: string;
+};
+
+const likePattern = (term: string) => `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+function bodyExcerpt(body: string, terms: string[]): string | undefined {
+  const lower = body.toLowerCase();
+  const at = Math.min(...terms.map((term) => lower.indexOf(term)).filter((index) => index >= 0));
+  if (!Number.isFinite(at)) return undefined;
+  const start = Math.max(0, at - TICKET_SEARCH_EXCERPT / 4);
+  const text = body.slice(start, start + TICKET_SEARCH_EXCERPT).replace(/\s+/g, " ").trim();
+  return `${start > 0 ? "…" : ""}${text}${start + TICKET_SEARCH_EXCERPT < body.length ? "…" : ""}`;
+}
+
+/**
+ * Search a project's tickets, open and settled, by internal id, tracker
+ * identifier (e.g. COR-12), title, body and tracker labels. Every word of the
+ * query must appear in one of those fields, case-insensitively. An exact id or
+ * identifier ranks first, then open tickets, then title matches, then the most
+ * recently changed.
+ */
+export async function searchProjectTasks(
+  db: Db,
+  projectId: string,
+  query: string,
+  limit = TICKET_SEARCH_LIMIT,
+): Promise<{ query: string; total: number; tickets: TicketSearchMatch[] }> {
+  const whole = query.trim();
+  const terms = Array.from(new Set(whole.toLowerCase().split(/\s+/).filter(Boolean))).slice(0, TICKET_SEARCH_MAX_TERMS);
+  if (terms.length === 0) return { query: whole, total: 0, tickets: [] };
+  const fields = Object.values(TICKET_SEARCH_FIELDS);
+  const params: unknown[] = [projectId, whole, likePattern(whole), limit];
+  const conditions = terms.map((term) => {
+    params.push(likePattern(term));
+    return `(${fields.map((field) => `${field} ilike $${params.length}`).join(" or ")})`;
+  });
+  const rows = await db.rows<Row>(
+    `select t.*, count(*) over() as search_total from project_tasks t
+      where t.project_id = $1 and ${conditions.join(" and ")}
+      order by (upper(t.id) = upper($2) or upper(${TICKET_SEARCH_FIELDS.externalIdentifier}) = upper($2)) desc,
+               (t.status not in ('done', 'cancelled')) desc,
+               (t.title ilike $3) desc,
+               t.updated_at desc, t.id
+      limit $4`,
+    params,
+  );
+  const tickets = rows.map((row): TicketSearchMatch => {
+    const metadata = parseJson(row.external_metadata) ?? {};
+    const labels = Array.isArray(metadata.labels) ? metadata.labels.filter((label: unknown) => typeof label === "string") : [];
+    const values: Record<TicketSearchField, string> = {
+      id: String(row.id),
+      externalIdentifier: String(row.external_identifier ?? metadata.identifier ?? ""),
+      title: String(row.title ?? ""),
+      body: String(row.objective ?? ""),
+      labels: labels.join(" "),
+    };
+    const matched = (Object.keys(values) as TicketSearchField[]).filter((field) =>
+      terms.some((term) => values[field].toLowerCase().includes(term)),
+    );
+    const excerpt = matched.includes("body") ? bodyExcerpt(values.body, terms) : undefined;
+    return {
+      id: values.id,
+      title: values.title,
+      status: String(row.status),
+      kind: String(row.kind ?? "feature"),
+      externalIdentifier: values.externalIdentifier || null,
+      externalUrl: row.external_url ?? null,
+      labels,
+      matched,
+      ...(excerpt ? { excerpt } : {}),
+    };
+  });
+  return { query: whole, total: Number(rows[0]?.search_total ?? 0), tickets };
+}
+
 /**
  * A column's order after a move: the order the client sent, kept for the
  * cards it knew about, with the column as it is now merged in. A submitted

@@ -22,7 +22,7 @@ import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/
 import { CHAT_SPECS, HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { agentStreamRows } from "./chat/agent-stream";
 import { loadHarnessFallbackOrder } from "./app-settings";
-import { findProjectTaskRow, getProjectTaskView, listProjectTaskViews } from "./project-tasks";
+import { findProjectTaskRow, getProjectTaskView, listProjectTaskViews, searchProjectTasks } from "./project-tasks";
 import { discoveryDecisionBlock, discoveryFromRow, discoverySplitProblem } from "./discovery";
 import { projectRepoChoice } from "./project-task-start";
 import { storedTaskWorker } from "./task-worker";
@@ -106,13 +106,16 @@ export const messageSchema = z.object({
 });
 export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan", "refine", "note", "memory", "config"]), input: z.unknown().optional() });
 /**
- * The context read is either unscoped or narrowed to one task in this project.
+ * The context read is either unscoped, narrowed to one task in this project,
+ * or a search of the project's tickets.
  *
  * Strict parsing matters here: an unsupported filter must be named rather than
  * silently ignored and turned into a whole-project read.
  */
 const planningContextRequest = z.object({
   taskId: z.string().trim().min(1).max(120).optional(),
+  /** Search every ticket, open or settled, by id, tracker identifier, title, body and labels. */
+  query: z.string().trim().min(1).max(500).optional(),
   /** One workstream with its conversation: the messages sent to its worker and each run's final reply. */
   workstreamId: z.string().trim().min(1).max(120).optional(),
   /** The brief and recent conversation a fresh turn starts from, for a turn whose session could not be resumed. */
@@ -1418,6 +1421,7 @@ export class PlanningService {
       }
       const query=parsed.data;
       try {
+        if(query.query) return {ok:true,result:await searchProjectTasks(this.db,String(t.project_id),query.query)};
         if(query.taskId) { const found=await this.taskInProject(query.taskId,t.project_id); return {ok:true,result:{task:await getProjectTaskView(this.db,String(found.id))}}; }
         if(query.workstreamId) return {ok:true,result:await this.workstreamConversation(query.workstreamId,String(t.project_id))};
         // The turn's own recorded selection, so re-reading context never widens

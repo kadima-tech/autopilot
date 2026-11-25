@@ -878,3 +878,36 @@ test('a PM reads a page the user links: its fetch goes through the project tool 
  await f.service.cancel(f.conversation.id);
  assert.equal((await f.commands.requestToolApproval({token:next.tools!.token,tool:'WebFetch',input:{url}})).ok,false);
 });
+
+test('the PM finds any ticket by search, however many tickets the brief leaves out',async t=>{
+ const f=await fixture();t.after(f.close);
+ // A tracker-synced project: well over a hundred open backlog tickets, so the
+ // brief's index cannot hold them all, then the Linear ticket the user names.
+ for(let i=0;i<150;i++) await f.db.rows(`insert into project_tasks(id,project_id,title,status,created_at) values($1,'p1',$2,'backlog',now()-interval '30 days'+($3::int*interval '1 minute'))`,[`old${i}`,`Backlog ${i}`,i]);
+ await f.db.rows(`insert into project_tasks(id,project_id,title,objective,status,external_identifier) values('signed','p1','Signed CDN URLs (editor)','Derive media URLs from asset identity behind the seam.','backlog','COR-4868')`);
+ await f.db.rows(`insert into project_tasks(id,project_id,title,status,external_metadata) values('labelled','p1','Retry uploads','done',$1::jsonb)`,[JSON.stringify({identifier:'GH-12',labels:['media-pipeline','bug']})]);
+ await f.db.rows(`insert into project_tasks(id,project_id,title,objective) values('other-project','p2','Signed CDN URLs elsewhere','COR-4868 in another project')`);
+ await f.service.cancel(f.conversation.id);
+ await f.service.message(f.conversation.id,{text:'COR-4868 can be picked up now',requestId:'pick-up'});
+ const next=(await f.service.lease('rt',['codex']))!;
+ assert.match(next.task.objective,/"query"/,'the turn brief tells the PM it can search tickets');
+ const search=async(query:string)=>(await f.service.tool(next.tools!.token,{tool:'context',input:{query}})).result as any;
+
+ const byIdentifier=await search('cor-4868');
+ assert.deepEqual(byIdentifier.tickets.map((t:any)=>t.id),['signed'],'a tracker identifier finds the ticket, case-insensitively, in this project only');
+ assert.deepEqual(byIdentifier.tickets[0].matched,['externalIdentifier']);
+ assert.equal(byIdentifier.tickets[0].status,'backlog');
+ assert.deepEqual((await search('signed')).tickets.map((t:any)=>t.id),['signed'],'an internal id finds it');
+ assert.deepEqual((await search('cdn editor')).tickets.map((t:any)=>t.id),['signed'],'every word must match, here in the title');
+ const byBody=await search('asset identity');
+ assert.deepEqual(byBody.tickets.map((t:any)=>t.id),['signed']);
+ assert.match(byBody.tickets[0].excerpt,/asset identity/,'a body match shows where it matched');
+ const byLabel=await search('media-pipeline');
+ assert.deepEqual(byLabel.tickets.map((t:any)=>({id:t.id,status:t.status,externalIdentifier:t.externalIdentifier,labels:t.labels})),[{id:'labelled',status:'done',externalIdentifier:'GH-12',labels:['media-pipeline','bug']}],'labels are searched and settled tickets are found too');
+ assert.deepEqual((await search('gh-12')).tickets.map((t:any)=>t.id),['labelled'],'an identifier kept only in tracker metadata is found');
+ const many=await search('backlog');
+ assert.equal(many.total,150,'the total says how many matched');
+ assert.equal(many.tickets.length,20,'results are bounded');
+ assert.deepEqual((await search('100%_')).tickets,[],'like wildcards in a query are literal');
+ await assert.rejects(f.service.tool(next.tools!.token,{tool:'context',input:{query:'x',bogus:1}}),/bogus/,'an unknown filter is still named');
+});
