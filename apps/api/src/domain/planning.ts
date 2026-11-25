@@ -49,7 +49,7 @@ import type { MemoryService } from "./memory";
 import { MemoryToolSchema, type MemorySelection } from "@autopilot/contracts";
 import { TURN_BRIEF_HINT, countBy, turnBrief } from "./planning-brief";
 import { ACTIVE_WORKSTREAM_SQL } from "./workstream-activity";
-import { WORKSTREAM_CONVERSATION_LIMIT, WORKSTREAM_CONVERSATION_TYPES, WORKSTREAM_NOT_IN_PROJECT, clipMessage, latestWorkstreamReplies, pmWorkstream, workstreamMessages } from "./planning-workstreams";
+import { WORKSTREAM_CONVERSATION_LIMIT, WORKSTREAM_CONVERSATION_TYPES, WORKSTREAM_NOT_IN_PROJECT, clipMessage, latestWorkstreamReplies, pmMessageForWorkstream, pmWorkstream, workstreamMessages } from "./planning-workstreams";
 import { RESUMED_TURN_HINT, planSession, reportedSession, sessionState, startedSession, unseenEvents, type SessionPlan } from "./planning-session";
 import { TOOL_APPROVAL_PATH, checkToolAccess, grantsForSurface, leaseHasPinnedTools, pinLeaseTools, resolveLeaseToolGrants } from "./tools";
 import { attachmentPayloadsForTurn, attachmentRefs, insertAttachments, prepareAttachments } from "./attachments";
@@ -2541,7 +2541,7 @@ export class PlanningService {
       else if(action.kind==="retry_workstream") command={type:"task.retry",payload:{runId:target!.runId}};
       else if(action.kind==="fork_workstream") command={type:"workstream.forkTranscript",payload:{workstreamId:action.workstreamId,archiveSource:true,...(action.adapter?{adapter:action.adapter,profileId:action.profileId??""}:{}),...(action.model?{model:action.model}:{})}};
       else if(action.kind==="fix_workstream_conflicts") command={type:"workstream.fixConflicts",payload:{workstreamId:action.workstreamId}};
-      else if(action.kind==="message_workstream") command={type:"workstream.message",payload:{workstreamId:action.workstreamId,text:action.text}};
+      else if(action.kind==="message_workstream") command={type:"workstream.message",payload:{workstreamId:action.workstreamId,text:pmMessageForWorkstream(target!.ws,action.text)}};
       else if(action.kind==="decide_discovery") command={type:"projectTask.decideDiscovery",payload:{taskId:action.taskId,decision:action.decision,packages:action.packages}};
       else if(action.kind==="create_task") {
         const objective=action.designDecision&&action.designReason
@@ -2631,10 +2631,11 @@ export class PlanningService {
    * retrying and continuing wait for a live run to end (the PM preserves
    * running work, and an archive would leave the run going without its
    * checkout being released); a stop needs a run to stop and a retry a latest
-   * run that failed, was cancelled, stalled or paused.
+   * run that failed, was cancelled, stalled or paused. The workstream's status
+   * comes back too: a message to a finished one only asks it a question.
    */
   private async workstreamActionTarget(action:WorkstreamAction,projectId:string):Promise<{ws:Row;runId:string}> {
-    const ws=await this.db.one<Row>(`select id,title,archived from workstreams where id=$1 and project_id=$2`,[action.workstreamId,projectId]);
+    const ws=await this.db.one<Row>(`select id,title,archived,status from workstreams where id=$1 and project_id=$2`,[action.workstreamId,projectId]);
     if(!ws) throw new Error("Workstream does not belong to this project");
     if(action.kind==="unarchive_workstream") {
       if(!ws.archived) throw new Error("This workstream is not archived.");

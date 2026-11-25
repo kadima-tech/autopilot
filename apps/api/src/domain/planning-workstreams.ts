@@ -34,6 +34,24 @@ const PLANNING_ACTOR_PREFIX = "planning:";
 export const WORKSTREAM_NOT_IN_PROJECT =
   "Workstream does not belong to this project. Use a workstream id from context.workstreams or context.archivedWorkstreams.";
 
+/**
+ * A finished workstream: its change is merged into its base (the projection's
+ * `done`). It can still be asked about the work it did, but it never takes on
+ * more: new work starts a new workstream.
+ */
+export function workstreamFinished(workstream: { status?: unknown }): boolean {
+  return workstream.status === "done";
+}
+
+/** What a PM message to a finished workstream tells its worker before the message itself. */
+export const FINISHED_WORKSTREAM_NOTE =
+  "Autopilot: this workstream is finished and its change is merged. Answer this from the work you already did. Do not change files, commit or open a change request here; new work gets a new workstream.";
+
+/** A PM message as its workstream's worker receives it: a finished one is only asked, never given work. */
+export function pmMessageForWorkstream(workstream: { status?: unknown }, text: string): string {
+  return workstreamFinished(workstream) ? `${FINISHED_WORKSTREAM_NOTE}\n\n${text}` : text;
+}
+
 const object = (value: unknown): Row => (typeof value === "string" ? JSON.parse(value) : (value as Row) ?? {});
 
 /** A workstream as the PM's context lists it, with the worker's latest reply. */
