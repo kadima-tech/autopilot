@@ -3,6 +3,7 @@
 //! from `autopilot-contracts`, never a copy.
 
 pub mod app_settings;
+pub mod commands;
 pub mod ids;
 pub mod jev_routing;
 pub mod mcp_access;

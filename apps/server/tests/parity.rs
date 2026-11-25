@@ -154,6 +154,7 @@ async fn owned_routes_answer_as_the_typescript_api_does() {
     memory(&mut check, &db).await;
     memory_writes(&mut check, &db).await;
     settings(&mut check, &db).await;
+    commands(&mut check, &db).await;
     stream(&server, &db).await;
 
     // Auth: a request without the operator token is refused the same way.
@@ -704,5 +705,107 @@ async fn stream(server: &Server, db: &sqlx::PgPool) {
         .await;
     assert_eq!(saved.0, 200, "{}", saved.1);
     wait_for("the projects hint", &|message| message == &json!({ "kind": "projects" })).await;
+
+    let reset = server
+        .call(Side::Rust, "POST", "/api/commands", Some(&json!({ "type": "layout.reset", "payload": {} })))
+        .await;
+    assert_eq!(reset.0, 200, "{}", reset.1);
+    wait_for("the workspace hint", &|message| message == &json!({ "kind": "workspace" })).await;
     reader.abort();
+}
+
+/// The workspace layout row, to put back between two sides' writes: every
+/// layout command bumps its revision, so each side must start from the same one.
+async fn layout_row(db: &sqlx::PgPool) -> Option<(Option<Value>, i32)> {
+    sqlx::query_as("select layout, revision from workspace_layouts where id = 'default'").fetch_optional(db).await.unwrap()
+}
+
+async fn restore_layout(db: &sqlx::PgPool, row: &Option<(Option<Value>, i32)>) {
+    sqlx::query("delete from workspace_layouts where id = 'default'").execute(db).await.unwrap();
+    if let Some((layout, revision)) = row {
+        sqlx::query("insert into workspace_layouts (id, layout, revision) values ('default', $1, $2)")
+            .bind(layout)
+            .bind(revision)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+}
+
+/// `POST /api/commands`: the types this server runs answer as TypeScript's
+/// do; every other type is forwarded and answers exactly as TypeScript does;
+/// an idempotency key recorded by either side replays on the other.
+async fn commands(check: &mut Check<'_>, db: &sqlx::PgPool) {
+    let command = |kind: &str, payload: Value| json!({ "type": kind, "payload": payload });
+    let settings = [
+        json!({ "autoUpdate": false }),
+        json!({ "harnessFallbackOrder": [" codex ", "claude", "codex"] }),
+        json!({ "harnessDefaults": { "allowedHarnesses": ["claude"], "harnessModels": { "claude": "sonnet" } } }),
+        json!({ "harnessDefaults": { "bogus": 1 } }),
+        json!({ "autoUpdate": true, "jevApiKey": "  a-jev-key  " }),
+        json!({ "jevApiKey": "only-the-key" }),
+        json!({ "jevApiKey": null }),
+        json!({ "jevApiKey": "" }),
+        json!({ "autoUpdate": "yes" }),
+        json!({ "harnessFallbackOrder": [""] }),
+        json!({}),
+    ];
+    for payload in &settings {
+        check.same("POST", "/api/commands", Some(command("app.settings.update", payload.clone()))).await;
+        check.same("PUT", "/api/settings", Some(payload.clone())).await;
+        check.same("POST", "/api/settings", Some(payload.clone())).await;
+    }
+    check.same("POST", "/api/commands", Some(json!({ "type": "app.settings.update" }))).await;
+    check.same("GET", "/api/settings", None).await;
+
+    // Layouts: each side saves from the same stored row.
+    let workspace = check.server.call(Side::TypeScript, "GET", "/api/workspace", None).await;
+    assert_eq!(workspace.0, 200, "{}", workspace.1);
+    let layout = workspace.1["layout"].clone();
+    let mut renamed = layout.clone();
+    if let Some(view) = renamed["views"].as_array_mut().and_then(|views| views.first_mut()) {
+        view["shortcut"] = json!("cmd-9");
+    }
+    for payload in [
+        json!({ "layout": renamed }),
+        json!({ "layout": layout, "revision": 0 }),
+        json!({ "layout": layout, "revision": 999 }),
+        json!({ "layout": {} }),
+        json!({}),
+    ] {
+        let before = layout_row(db).await;
+        let ts = check.server.call(Side::TypeScript, "POST", "/api/commands", Some(&command("layout.save", payload.clone()))).await;
+        restore_layout(db, &before).await;
+        let rust = check.server.call(Side::Rust, "POST", "/api/commands", Some(&command("layout.save", payload))).await;
+        check.compare("POST", "/api/commands layout.save", rust, ts, true);
+    }
+    let before = layout_row(db).await;
+    let ts = check.server.call(Side::TypeScript, "POST", "/api/commands", Some(&command("layout.reset", json!({})))).await;
+    restore_layout(db, &before).await;
+    let rust = check.server.call(Side::Rust, "POST", "/api/commands", Some(&command("layout.reset", json!({})))).await;
+    check.compare("POST", "/api/commands layout.reset", rust, ts, true);
+
+    // Types this server does not run are forwarded unchanged.
+    for body in [
+        json!({ "type": "no.such.command", "payload": {} }),
+        command("task.retry", json!({})),
+        command("plugin.enable", json!({ "pluginId": "nope" })),
+        json!({ "payload": {} }),
+        json!("not a command"),
+    ] {
+        check.same("POST", "/api/commands", Some(body)).await;
+    }
+
+    // An idempotency key recorded by one side replays on the other, and the
+    // replay does not run the command again.
+    let first = command("app.settings.update", json!({ "autoUpdate": true }));
+    let second = command("app.settings.update", json!({ "autoUpdate": false }));
+    for (writer, reader, key) in [(Side::TypeScript, Side::Rust, "parity-key-1"), (Side::Rust, Side::TypeScript, "parity-key-2")] {
+        let headers = [("x-idempotency-key", key)];
+        let written = check.server.call_with(writer, "POST", "/api/commands", Some(&first), &headers).await;
+        let replayed = check.server.call_with(reader, "POST", "/api/commands", Some(&second), &headers).await;
+        check.compare("POST", &format!("/api/commands replay of {key}"), replayed, written, false);
+        let stored: Value = sqlx::query_scalar("select value from app_settings where key = 'autoUpdate'").fetch_one(db).await.unwrap();
+        assert_eq!(stored, json!(true), "a replayed command does not run again ({key})");
+    }
 }
