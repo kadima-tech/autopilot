@@ -701,6 +701,10 @@ impl GithubPanel {
                 )))
                 .child(self.render_reconnect(&account, cx))
         });
+        let missing_scopes = account
+            .missing_scopes_message()
+            .filter(|_| !account.needs_reauth)
+            .map(|message| Banner::warning(message).into_any_element());
         let picker = self.picker_open.then(|| self.render_picker(cx));
         let confirm = confirm_remove(self, self.confirming, &wording, cx);
         let toggles = sync_toggles(
@@ -721,6 +725,7 @@ impl GithubPanel {
             .child(prose("Two-way issue sync for one repository: issues appear on this project's board, and edits here push title, body, open/closed state and assignment back. Pull requests and excluded labels are skipped. Moving a card to In Progress claims the issue and starts an agent; a change made on GitHub updates the card but never starts one."))
             .child(hint_row(delivery.line()))
             .children(reauth)
+            .children(missing_scopes)
             .child(field_row(
                 Field::new("Repository", repo_line).hint(account.repository_hint()),
                 Field::new("Claim as (login)", self.assignee.clone()),

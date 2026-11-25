@@ -140,7 +140,9 @@ HTTP responses or the client.
 
 The read model exposes `hasToken`, `hasRefreshToken`, `tokenSource`,
 `oauthLogin`, `oauthScopes` and `oauthExpiresAt`, plus the computed `auth`
-state. It never exposes the access token, the refresh token or a device code.
+state and `oauthMissingScopes`: the requested scopes (`GITHUB_OAUTH_SCOPE` or
+`repo workflow read:packages`) the OAuth token was not granted, which the
+GitHub panel asks the user to reconnect for. It never exposes the access token, the refresh token or a device code.
 
 ## Scopes
 
