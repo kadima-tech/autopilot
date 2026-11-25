@@ -60,14 +60,43 @@ export interface CanvasTicket {
 export interface Round {
   room: CanvasRoom;
   number: number;
-  proposals: CanvasFrame[];
+  /** Every frame of the round. */
+  frames: CanvasFrame[];
+  /** The round's proposals: whole units, each one or more frames. */
+  proposals: Proposal[];
+}
+
+/** A proposal: one direction that may span several screens and flow states. Choosing it chooses all of them. */
+export interface Proposal {
+  /** What a choice names: the frames' shared `proposal` id, or the frame's own id for a single-frame proposal. */
+  key: string;
+  frames: CanvasFrame[];
+}
+
+export function proposalKey(frame: CanvasFrame): string {
+  return frame.proposal || frame.id;
+}
+
+/** Group a round's frames into proposals, in the order their first frame appears; a multi-screen proposal is never split. */
+export function proposalsOf(frames: CanvasFrame[]): Proposal[] {
+  const units: Proposal[] = [];
+  for (const frame of frames) {
+    const key = proposalKey(frame);
+    const unit = units.find((entry) => entry.key === key);
+    if (unit) unit.frames.push(frame);
+    else units.push({ key, frames: [frame] });
+  }
+  return units;
 }
 
 /** The rounds of an isolated canvas in the order they were added, each with its proposals in order. */
 export function roundsOf(doc: Pick<CanvasDoc, "rooms" | "frames">): Round[] {
   return doc.rooms
     .filter((room) => room.role === "proposal")
-    .map((room, index) => ({ room, number: index + 1, proposals: doc.frames.filter((frame) => frame.room === room.id) }));
+    .map((room, index) => {
+      const frames = doc.frames.filter((frame) => frame.room === room.id);
+      return { room, number: index + 1, frames, proposals: proposalsOf(frames) };
+    });
 }
 
 /** Refuse what an isolated canvas never holds: the app room, or a merge into one. */
@@ -160,28 +189,39 @@ const SPEC_IMAGE_MAX = 1_500_000;
  * pinned artifact, which engineering builds from. An HTML proposal is its
  * page; any other is written out, with its elements when it has them.
  */
-export function proposalSpec(frame: CanvasFrame, ticketTitle: string, label: string) {
-  const title = `${ticketTitle} · ${label} ${frame.name}`.slice(0, 500);
-  const said = [
-    ["Heading", frame.heading],
-    ["Detail", frame.detail],
-    ["Primary action", frame.action],
-    ["Note", frame.note],
-  ].filter(([, text]) => text?.trim());
-  const meta = { source: "canvas", frame: frame.id, proposal: label };
-  if (frame.kind === "html" && frame.html.trim()) {
+export function proposalSpec(proposal: CanvasFrame | CanvasFrame[], ticketTitle: string, label: string) {
+  const frames = Array.isArray(proposal) ? proposal : [proposal];
+  const first = frames[0]!;
+  const title = `${ticketTitle} · ${label} ${first.name}`.slice(0, 500);
+  const said = (frame: CanvasFrame) =>
+    [
+      ["Heading", frame.heading],
+      ["Detail", frame.detail],
+      ["Primary action", frame.action],
+      ["Note", frame.note],
+    ].filter(([, text]) => text?.trim()) as [string, string][];
+  const meta = { source: "canvas", frame: first.id, frames: frames.map((frame) => frame.id), proposal: label };
+  if (frames.length === 1 && first.kind === "html" && first.html.trim()) {
     return {
       kind: "spec" as const,
       format: "html" as const,
       title,
-      body: frame.html,
-      annotations: said.map(([target, note], index) => ({ id: `a${index + 1}`, target: target!, note: note! })),
+      body: first.html,
+      annotations: said(first).map(([target, note], index) => ({ id: `a${index + 1}`, target, note })),
       meta,
     };
   }
-  const lines = [`# ${frame.name}`, "", `Approved proposal ${label} from the design ticket's canvas.`, ""];
-  for (const [target, note] of said) lines.push(`- **${target}:** ${note}`);
-  if (frame.kind === "image" && frame.image && frame.image.length <= SPEC_IMAGE_MAX) lines.push("", `![${frame.name}](${frame.image})`);
-  if (frame.design) lines.push("", "## Screen elements", "", "```json", JSON.stringify(frame.design, null, 2), "```");
+  const lines: string[] = [];
+  if (frames.length === 1) lines.push(`# ${first.name}`, "", `Approved proposal ${label} from the design ticket's canvas.`, "");
+  else lines.push(`# ${first.name}`, "", `Approved proposal ${label} from the design ticket's canvas: ${frames.length} screens that belong together.`, "");
+  for (const frame of frames) {
+    if (frames.length > 1) lines.push(`## Screen: ${frame.name}`, "");
+    for (const [target, note] of said(frame)) lines.push(`- **${target}:** ${note}`);
+    if (frame.next && frames.some((other) => other.id === frame.next)) lines.push(`- **Leads to:** ${frames.find((other) => other.id === frame.next)!.name}`);
+    if (frame.kind === "html" && frame.html.trim() && frames.length > 1) lines.push("", "```html", frame.html, "```");
+    if (frame.kind === "image" && frame.image && frame.image.length <= SPEC_IMAGE_MAX) lines.push("", `![${frame.name}](${frame.image})`);
+    if (frame.design) lines.push("", frames.length > 1 ? "### Screen elements" : "## Screen elements", "", "```json", JSON.stringify(frame.design, null, 2), "```");
+    lines.push("");
+  }
   return { kind: "spec" as const, format: "markdown" as const, title, body: lines.join("\n").trim(), meta };
 }
