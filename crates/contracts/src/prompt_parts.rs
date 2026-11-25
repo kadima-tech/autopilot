@@ -30,6 +30,10 @@ pub enum PromptPartId {
     RoleDesign,
     #[contract(rename = "role.canvas")]
     RoleCanvas,
+    #[contract(rename = "role.review")]
+    RoleReview,
+    #[contract(rename = "role.discovery")]
+    RoleDiscovery,
     #[contract(rename = "tool.planning.pm")]
     ToolPlanningPm,
     #[contract(rename = "tool.planning.breakout")]
@@ -72,6 +76,12 @@ pub fn breakout_tools() -> &'static str {
 }
 pub fn design_rules() -> &'static str {
     constants::text("DESIGN_RULES")
+}
+pub fn review_rules() -> &'static str {
+    constants::text("REVIEW_RULES")
+}
+pub fn discovery_rules() -> &'static str {
+    constants::text("DISCOVERY_RULES")
 }
 pub fn canvas_rules() -> &'static str {
     constants::text("CANVAS_RULES")
@@ -171,7 +181,18 @@ pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPr
     let tools = ctx.tools.as_ref();
     let has_url = |url: Option<&str>| url.is_some_and(|url| !url.is_empty());
 
-    let role = [P::RoleVoice, P::RoleSupervisor, P::RoleDesign, P::RoleCanvas, P::RoleBreakout, P::RolePm].into_iter().find(|role| has(*role));
+    let role = [
+        P::RoleVoice,
+        P::RoleSupervisor,
+        P::RoleDesign,
+        P::RoleCanvas,
+        P::RoleBreakout,
+        P::RolePm,
+        P::RoleReview,
+        P::RoleDiscovery,
+    ]
+    .into_iter()
+    .find(|role| has(*role));
     if let Some(role) = role {
         let tools = match role {
             P::RolePm => Some(P::ToolPlanningPm),

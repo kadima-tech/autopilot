@@ -4,7 +4,7 @@
 //! TypeScript reads. A project's links name event types; this module routes
 //! an event along those links and never names a plugin.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -85,6 +85,94 @@ fn catalog() -> &'static [CatalogContainer] {
     CATALOG.get_or_init(|| serde_json::from_str::<CatalogFile>(CATALOG_JSON).expect("node-containers.json parses").containers).as_slice()
 }
 
+static EXTRA: Mutex<Vec<CatalogContainer>> = Mutex::new(Vec::new());
+
+fn extra_containers() -> Vec<CatalogContainer> {
+    EXTRA.lock().unwrap_or_else(|poison| poison.into_inner()).clone()
+}
+
+fn container_by_id(id: &str) -> Option<CatalogContainer> {
+    catalog().iter().find(|container| container.id == id).cloned().or_else(|| extra_containers().into_iter().find(|container| container.id == id))
+}
+
+fn container_for_surface(surface: &str) -> Option<CatalogContainer> {
+    catalog()
+        .iter()
+        .find(|container| container.surface.as_deref() == Some(surface) || container.id == surface)
+        .cloned()
+        .or_else(|| extra_containers().into_iter().find(|container| container.surface.as_deref() == Some(surface) || container.id == surface))
+}
+
+/// Replace the plugin containers a lease can address. Built-in ids are ignored.
+/// Each pair is a plugin id and one contribution object, the same JSON
+/// `containerFromContribution` reads.
+pub fn set_node_containers(contributions: Vec<(String, Value)>) {
+    let mut containers = Vec::new();
+    for (plugin_id, contribution) in contributions {
+        let Some(container) = container_from_contribution(&plugin_id, &contribution) else { continue };
+        if catalog().iter().any(|builtin| builtin.id == container.id) || containers.iter().any(|existing: &CatalogContainer| existing.id == container.id) {
+            continue;
+        }
+        containers.push(container);
+    }
+    *EXTRA.lock().unwrap_or_else(|poison| poison.into_inner()) = containers;
+}
+
+fn string_list(value: Option<&Value>) -> Vec<String> {
+    value.and_then(Value::as_array).map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect()).unwrap_or_default()
+}
+
+/// A `kind: "node"` contribution as a container. Unknown prompt parts and tools
+/// are dropped: a plugin cannot make the catalog panic.
+fn container_from_contribution(plugin_id: &str, contribution: &Value) -> Option<CatalogContainer> {
+    if contribution.get("kind").and_then(Value::as_str) != Some("node") {
+        return None;
+    }
+    let id = contribution.get("id").and_then(Value::as_str)?;
+    let capability = contribution.get("capability").and_then(Value::as_str).unwrap_or("");
+    if !capability_name(capability) {
+        return None;
+    }
+    let workspace = if contribution.get("workspace").and_then(Value::as_str) == Some("git-worktree") { "git-worktree" } else { "scratch" };
+    let activity = match contribution.get("activity").and_then(Value::as_str) {
+        Some("full") => "full",
+        Some("progress-only") => "progress-only",
+        _ => "intent-only",
+    };
+    let context_file = contribution.get("contextFile").and_then(|file| {
+        Some(ContextFile { file: file.get("file")?.as_str()?.to_string(), objective: file.get("objective")?.as_str()?.to_string() })
+    });
+    let output = contribution.get("output").and_then(|output| {
+        Some(OutputFile {
+            file: output.get("file")?.as_str()?.to_string(),
+            max_bytes: output.get("maxBytes").and_then(Value::as_u64)? as usize,
+        })
+    });
+    Some(CatalogContainer {
+        id: format!("{plugin_id}/{id}"),
+        surface: contribution.get("surface").and_then(Value::as_str).map(str::to_string),
+        capability: capability.to_string(),
+        subscribes: string_list(contribution.get("subscribes")).into_iter().filter(|event| event_type(event)).collect(),
+        view: contribution.get("view").and_then(Value::as_str).map(str::to_string),
+        prompt: string_list(contribution.get("prompt")),
+        tools: string_list(contribution.get("tools")),
+        workspace: workspace.to_string(),
+        lease_session: contribution.get("leaseSession").and_then(Value::as_bool).unwrap_or(false),
+        activity: activity.to_string(),
+        context_file,
+        output,
+    })
+}
+
+fn capability_name(value: &str) -> bool {
+    let mut parts = value.split('.');
+    let head = parts.next().unwrap_or("");
+    !head.is_empty()
+        && head.chars().next().is_some_and(|char| char.is_ascii_lowercase())
+        && head.chars().all(|char| char.is_ascii_lowercase() || char.is_ascii_digit())
+        && parts.all(|part| !part.is_empty() && part.chars().all(|char| char.is_ascii_lowercase() || char.is_ascii_digit() || char == '_'))
+}
+
 pub struct LeaseFields {
     pub prompt: Vec<PromptPartId>,
     pub tools: Vec<ToolGrantId>,
@@ -106,10 +194,27 @@ fn activity(value: &str) -> ChatActivityMode {
 
 /// The lease fields of the container addressed by a built-in surface or a container id.
 pub fn lease_fields(surface: &str) -> Option<LeaseFields> {
-    let container = catalog().iter().find(|container| container.surface.as_deref() == Some(surface) || container.id == surface)?;
+    let container = container_for_surface(surface)?;
+    let builtin = catalog().iter().any(|known| known.id == container.id);
+    let part = |name: &str| {
+        PromptPartId::from_wire(name).or_else(|| {
+            if builtin {
+                panic!("unknown prompt part {name}");
+            }
+            None
+        })
+    };
+    let tool = |name: &str| {
+        ToolGrantId::from_wire(name).or_else(|| {
+            if builtin {
+                panic!("unknown tool {name}");
+            }
+            None
+        })
+    };
     Some(LeaseFields {
-        prompt: container.prompt.iter().map(|part| PromptPartId::from_wire(part).unwrap_or_else(|| panic!("unknown prompt part {part}"))).collect(),
-        tools: container.tools.iter().map(|tool| ToolGrantId::from_wire(tool).unwrap_or_else(|| panic!("unknown tool {tool}"))).collect(),
+        prompt: container.prompt.iter().filter_map(|name| part(name)).collect(),
+        tools: container.tools.iter().filter_map(|name| tool(name)).collect(),
         workspace: if container.workspace == "git-worktree" { ChatWorkspace::GitWorktree } else { ChatWorkspace::Scratch },
         session: container.lease_session.then_some(ChatSession::HarnessResume),
         context_file: container.context_file.clone().map(|file| (file.file, file.objective)),
@@ -170,13 +275,13 @@ pub fn route_workflow_event<'a>(workflow: &'a ProjectWorkflow, event: &str, sour
         matched = true;
         let Some(to) = workflow.nodes.iter().find(|node| node.id == link.to) else { continue };
         let agent = node_agent(to).map(str::to_string);
-        let container = agent.as_deref().and_then(|id| catalog().iter().find(|container| container.id == id));
-        if container.is_some_and(|container| !container.subscribes.iter().any(|subscribed| subscribed == event)) {
+        let container = agent.as_deref().and_then(container_by_id);
+        if container.as_ref().is_some_and(|container| !container.subscribes.iter().any(|subscribed| subscribed == event)) {
             continue;
         }
         deliveries.push(WorkflowDelivery {
             to_id: to.id.as_str(),
-            capability: container.map(|container| container.capability.clone()),
+            capability: container.map(|container| container.capability),
             agent,
         });
     }
@@ -187,8 +292,8 @@ pub fn route_workflow_event<'a>(workflow: &'a ProjectWorkflow, event: &str, sour
         return deliveries;
     };
     let agent = node_agent(entry).map(str::to_string);
-    let container = agent.as_deref().and_then(|id| catalog().iter().find(|container| container.id == id));
-    vec![WorkflowDelivery { to_id: entry.id.as_str(), capability: container.map(|container| container.capability.clone()), agent }]
+    let container = agent.as_deref().and_then(container_by_id);
+    vec![WorkflowDelivery { to_id: entry.id.as_str(), capability: container.map(|container| container.capability), agent }]
 }
 
 #[cfg(test)]
@@ -207,5 +312,33 @@ mod tests {
         let workstream = lease_fields("workstream").unwrap();
         assert!(workstream.tools.iter().any(|tool| tool.as_str() == "memory.propose"));
         assert_eq!(workstream.session, Some(crate::chat::ChatSession::HarnessResume));
+    }
+
+    #[test]
+    fn a_plugin_container_is_leased_without_panicking() {
+        assert!(lease_fields("example.plugin/agent").is_none());
+        set_node_containers(vec![(
+            "example.plugin".into(),
+            json!({
+                "id": "agent",
+                "kind": "node",
+                "title": "Example",
+                "capability": "example",
+                "prompt": ["role.review", "not-a-part"],
+                "tools": ["not-a-tool"],
+                "workspace": "scratch",
+                "leaseSession": true,
+                "activity": "intent-only",
+                "output": { "kind": "json-file", "file": "verdict.json", "maxBytes": 65536 }
+            }),
+        )]);
+        let fields = lease_fields("example.plugin/agent").expect("the plugin container is registered");
+        assert_eq!(fields.surface, "example.plugin/agent");
+        assert_eq!(fields.prompt, vec![crate::prompt_parts::PromptPartId::RoleReview]);
+        assert!(fields.tools.is_empty(), "an unknown tool is dropped");
+        assert_eq!(fields.session, Some(crate::chat::ChatSession::HarnessResume));
+        assert_eq!(fields.output.unwrap().file, "verdict.json");
+        assert!(crate::worker_protocol::lease_chat_for("example.plugin/agent", &crate::worker_protocol::LeaseChatOptions::default()).is_some());
+        set_node_containers(Vec::new());
     }
 }

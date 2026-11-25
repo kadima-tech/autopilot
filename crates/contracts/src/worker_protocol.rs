@@ -187,9 +187,9 @@ struct SurfaceLease {
     surface: String,
 }
 
-fn surface_lease(surface: &str) -> SurfaceLease {
-    let fields = crate::workflow_events::lease_fields(surface).unwrap_or_else(|| panic!("no node container for {surface}"));
-    SurfaceLease {
+fn surface_lease(surface: &str) -> Option<SurfaceLease> {
+    let fields = crate::workflow_events::lease_fields(surface)?;
+    Some(SurfaceLease {
         prompt_parts: fields.prompt,
         tools: fields.tools,
         workspace: fields.workspace,
@@ -198,7 +198,7 @@ fn surface_lease(surface: &str) -> SurfaceLease {
         output: fields.output,
         activity: fields.activity,
         surface: fields.surface,
-    }
+    })
 }
 
 /// Options for [`lease_chat`].
@@ -218,13 +218,14 @@ pub struct LeaseChatOptions<'a> {
 /// The `chat` block of a lease for one built-in surface. A tool is granted only
 /// when the run has an endpoint for it.
 pub fn lease_chat(surface: ChatSurface, options: &LeaseChatOptions) -> LeaseChat {
-    lease_chat_for(surface.as_str(), options)
+    lease_chat_for(surface.as_str(), options).expect("a built-in chat surface is in the catalog")
 }
 
-/// The `chat` block for a built-in surface or a plugin node container id.
-pub fn lease_chat_for(surface: &str, options: &LeaseChatOptions) -> LeaseChat {
+/// The `chat` block for a built-in surface or a registered plugin node.
+/// `None` when nothing in the catalog addresses `surface`.
+pub fn lease_chat_for(surface: &str, options: &LeaseChatOptions) -> Option<LeaseChat> {
     use PromptPartId as P;
-    let mut lease = surface_lease(surface);
+    let mut lease = surface_lease(surface)?;
     let voice = surface == "supervisor" && options.voice;
     if voice {
         // A voice turn's context is small and arrives in the objective, saving the model a file read before it can answer.
@@ -266,7 +267,7 @@ pub fn lease_chat_for(surface: &str, options: &LeaseChatOptions) -> LeaseChat {
     {
         parts.push(P::ToolMemory);
     }
-    LeaseChat {
+    Some(LeaseChat {
         surface: lease.surface,
         prompt_parts: parts,
         tool_grants,
@@ -276,7 +277,7 @@ pub fn lease_chat_for(surface: &str, options: &LeaseChatOptions) -> LeaseChat {
         context_file: lease.context_file.map(|(file, objective)| LeaseContextFile { file, objective }),
         output: lease.output,
         activity: lease.activity,
-    }
+    })
 }
 
 pub fn surface_for_purpose(purpose: Option<LeasePurpose>) -> ChatSurface {

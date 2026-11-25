@@ -27,6 +27,7 @@ import {
   PERMISSION_WORKER_EXECUTE,
   SERVER_PLUGIN_API_VERSION,
   type HarnessDefinition,
+  type NodeTurnResult,
   type ToolParameter,
   type ToolRole,
   type WorkflowDelivery,
@@ -130,7 +131,39 @@ export interface PluginHost {
    * the project listed is called.
    */
   readonly workflow?: { handle(handler: WorkflowEventHandler): void };
+  /**
+   * Queue an agent turn for a node container this plugin contributes, and
+   * receive the worker's JSON output. Present on hosts that lease node turns;
+   * check before using. The core does not name the plugin: `agent` is the
+   * container id `<plugin>/<contribution>`.
+   */
+  readonly turns?: {
+    enqueue(request: NodeTurnRequest): Promise<{ id: string }>;
+    handle(handler: NodeTurnBinding): void;
+  };
   log(message: string): void;
+}
+
+/** What a plugin asks the platform to run for one of its node containers. */
+export interface NodeTurnRequest {
+  /** `<plugin>/<contribution>`. A plugin can only queue its own containers. */
+  agent: string;
+  projectId: string;
+  /** When set, the turn resumes the harness session of this workstream. */
+  workstreamId?: string | null;
+  adapter: string;
+  model?: string;
+  profileId?: string | null;
+  title: string;
+  objective: string;
+  /** Appended to the container's prompt for this turn. */
+  instructions?: string[];
+}
+
+/** The handler that receives the worker's parsed output. */
+export interface NodeTurnBinding {
+  agent: string;
+  onResult(result: NodeTurnResult): Promise<unknown> | unknown;
 }
 
 /** A node container's reaction to one event type. */

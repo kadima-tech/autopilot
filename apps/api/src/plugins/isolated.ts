@@ -25,6 +25,7 @@ export interface IsolatedSetup {
   agents: unknown[];
   /** Workflow event handlers as the plugin gave them, without their functions. */
   workflow: Array<{ agent: string; capability: string; event: string }>;
+  turns: Array<{ agent: string }>;
 }
 
 interface Waiting {
@@ -70,6 +71,7 @@ export class IsolatedPlugin {
       entry: string;
       storage: PluginStorage;
       log(message: string): void;
+      enqueueTurn(input: Record<string, unknown>): Promise<{ id: string }>;
     },
   ) {}
 
@@ -132,6 +134,7 @@ export class IsolatedPlugin {
       harnesses: setup.harnesses ?? [],
       agents: setup.agents ?? [],
       workflow: setup.workflow ?? [],
+      turns: setup.turns ?? [],
     };
   }
 
@@ -148,6 +151,10 @@ export class IsolatedPlugin {
     delivery?: { to: { id: string } },
   ): Promise<unknown> {
     return this.request("workflow.event", { agent, event, projectId, payload, delivery }, CALL_TIMEOUT_MS);
+  }
+
+  deliverTurnResult(agent: string, result: unknown): Promise<unknown> {
+    return this.request("turns.result", { agent, result }, CALL_TIMEOUT_MS);
   }
 
   callTool(id: string, input: unknown, context: { projectId: string; role: string; workstreamId: string | null }): Promise<unknown> {
@@ -224,6 +231,9 @@ export class IsolatedPlugin {
         return null;
       case "storage.list":
         return storage.list(text("collection"));
+      case "turns.enqueue":
+        if (!this.options.enqueueTurn) throw new Error("This host cannot queue a node turn.");
+        return this.options.enqueueTurn(params);
       default:
         throw new Error(`Plugins cannot call "${method}"`);
     }

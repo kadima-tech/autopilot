@@ -82,13 +82,31 @@ export interface NodeContainer {
 
 const BUILTIN: readonly NodeContainer[] = catalog.containers as NodeContainer[];
 
+/**
+ * Plugin containers registered for this process. A built-in id is never stored
+ * here: the catalog already has it. `leaseChat` finds a plugin node only after
+ * its contribution is registered.
+ */
+let registered: readonly NodeContainer[] = [];
+
 /** The built-in node containers. Contributing one does not put it in any project. */
 export function builtinNodeContainers(): readonly NodeContainer[] {
   return BUILTIN;
 }
 
+/** Replace the plugin containers a lease can address. Built-in ids are ignored. */
+export function setNodeContainers(containers: readonly NodeContainer[]): void {
+  const builtin = new Set(BUILTIN.map((container) => container.id));
+  registered = containers.filter((container) => !builtin.has(container.id));
+}
+
+/** Built-in containers plus the plugin containers registered for this process. */
+export function nodeContainers(): readonly NodeContainer[] {
+  return [...BUILTIN, ...registered];
+}
+
 export function containerForSurface(surface: string): NodeContainer | undefined {
-  return BUILTIN.find((container) => container.surface === surface || container.id === surface);
+  return nodeContainers().find((container) => container.surface === surface || container.id === surface);
 }
 
 export function containerById(id: string, containers: readonly NodeContainer[] = BUILTIN): NodeContainer | undefined {
