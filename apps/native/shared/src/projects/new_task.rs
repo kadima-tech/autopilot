@@ -171,15 +171,7 @@ impl Resolved<'_> {
         payload.insert("title".into(), json!(title.trim()));
         payload.insert("objective".into(), json!(objective.trim()));
         payload.insert("risk".into(), json!(risk.key()));
-        if let Some(adapter) = fields.adapter {
-            payload.insert("adapter".into(), json!(adapter));
-        }
-        if let Some(model) = fields.model {
-            payload.insert("model".into(), json!(model));
-        }
-        if let Some(profile) = fields.profile_id {
-            payload.insert("profileId".into(), json!(profile));
-        }
+        fields.insert_into(&mut payload);
         payload.insert("attachments".into(), attachments::payload(images));
         Ok(Value::Object(payload))
     }

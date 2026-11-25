@@ -13,7 +13,7 @@ use autopilot_shared::chat::{
     ChatEntry, ChatRef, ChatSpec, ChatTurnState, ComposerSpec, ConfigurationScope, PendingAction,
     PendingMessage, TurnStatus,
 };
-use autopilot_shared::harness::{InstanceChoice, PickerView};
+use autopilot_shared::harness::{InstanceChoice, PickerView, RequestFields};
 use autopilot_ui::harness_picker;
 use gpui::{App, Context, Task};
 use std::collections::HashSet;
@@ -135,6 +135,13 @@ pub trait ChatSource: Sized + 'static {
     fn pick_instance(&mut self, _choice: InstanceChoice, _cx: &mut Context<Self>) {}
 
     fn pick_model(&mut self, _model: String, _cx: &mut Context<Self>) {}
+
+    /// The harness, model and account the composer has selected for the
+    /// next turn, for work another surface starts on the user's behalf; or
+    /// the sentence that blocks it. Nothing chosen leaves routing to decide.
+    fn selected_harness(&self, _cx: &App) -> Result<RequestFields, String> {
+        Ok(RequestFields::default())
+    }
 
     /// Send the draft. `attachments` is empty unless the composer spec
     /// allows images; a surface that takes none ignores it.
