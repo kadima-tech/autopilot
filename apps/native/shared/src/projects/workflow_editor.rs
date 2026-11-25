@@ -11,6 +11,12 @@
 //! carry a response the target sends back (`response`), drawn as a return
 //! line beside it. A workflow saved before responses, with a separate link
 //! back, is shown folded into that response, which routes the same way.
+//!
+//! Every node can report back to the Project Lead, however far down a chain
+//! it sits (Planning → Discovery → Engineering → Review). A node's report is
+//! the response on the lead's link to it when there is one, and otherwise a
+//! link from the node to the lead, drawn as a return line. Deleting the
+//! lead's line to a node keeps the response as that node's report.
 
 use crate::layout::{InstalledPlugin, LayoutView, KIND_NODE};
 use crate::projects::workflow::{
@@ -90,6 +96,8 @@ pub struct CanvasEdge {
     pub accepted: bool,
     /// The source accepts the response (or its container is not known).
     pub response_accepted: bool,
+    /// A line into the Project Lead: a report coming back, drawn as a return line.
+    pub report: bool,
 }
 
 /// The two lines one link can draw.
@@ -110,6 +118,8 @@ pub struct EdgePath {
     /// Where the label's centre sits, beside the line.
     pub label_at: (f64, f64),
     pub accepted: bool,
+    /// The line carries something back: a response, or a report into the Project Lead.
+    pub returning: bool,
 }
 
 impl EdgePath {
@@ -325,6 +335,12 @@ pub struct NodeDetails {
     pub sends: Vec<String>,
     /// Each option the container declares with the node's value.
     pub options: Vec<(NodeOption, Value)>,
+    /// The Project Lead's title. None on the lead itself.
+    pub reports_to: Option<String>,
+    /// What this node reports to the Project Lead, if anything.
+    pub report: Option<String>,
+    /// What it could report, each marked with whether the lead accepts it.
+    pub reports: Vec<ActionChoice>,
 }
 
 /// What the inspector shows for a line.
@@ -337,6 +353,8 @@ pub struct LinkDetails {
     pub response: Option<String>,
     pub actions: Vec<ActionChoice>,
     pub responses: Vec<ActionChoice>,
+    /// The line runs into the Project Lead: it is the source's report.
+    pub report: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -479,6 +497,7 @@ impl WorkflowCanvas {
                 label: edge.action.clone(),
                 label_at: beside(middle, -LABEL_OFFSET),
                 accepted: edge.accepted,
+                returning: edge.report,
             });
             if let Some(response) = &edge.response {
                 paths.push(EdgePath {
@@ -488,6 +507,7 @@ impl WorkflowCanvas {
                     label: Some(response.clone()),
                     label_at: beside(middle, RESPONSE_GAP + LABEL_OFFSET),
                     accepted: edge.response_accepted,
+                    returning: true,
                 });
             }
         }
@@ -553,6 +573,9 @@ impl WorkflowCanvas {
                     MenuEntry::later(MenuAction::Duplicate, "Duplicate"),
                 ]
             }
+            MenuTarget::Edge(link, EdgePart::Action) if self.edges.get(*link).is_some_and(|edge| edge.report) => {
+                vec![MenuEntry::on(MenuAction::Edit, "Edit report"), MenuEntry::on(MenuAction::Delete, "Delete report")]
+            }
             MenuTarget::Edge(_, EdgePart::Action) => {
                 vec![MenuEntry::on(MenuAction::Edit, "Edit action"), MenuEntry::on(MenuAction::Delete, "Delete line")]
             }
@@ -563,7 +586,9 @@ impl WorkflowCanvas {
     }
 
     /// Delete what the menu targets. A node takes its lines with it; the
-    /// response line clears only the response.
+    /// response line clears only the response. The lead's line to a node
+    /// that answers it becomes that node's report, so the node keeps its
+    /// route back to the lead when the line is replaced by a longer chain.
     pub fn delete(&mut self, target: &MenuTarget) -> Result<(), EditError> {
         match target {
             MenuTarget::Canvas => return Ok(()),
@@ -576,10 +601,22 @@ impl WorkflowCanvas {
                 self.workflow.links.retain(|link| &link.from != id && &link.to != id);
             }
             MenuTarget::Edge(link, EdgePart::Action) => {
-                if *link >= self.workflow.links.len() {
-                    return Err(EditError::MissingLink);
+                let stored = self.workflow.links.get(*link).ok_or(EditError::MissingLink)?;
+                let lead = self.lead_id();
+                let keep = match (&stored.response, lead) {
+                    (Some(response), Some(lead)) if stored.from == lead => {
+                        let node = stored.to.clone();
+                        let reported = self.workflow.links.iter().any(|link| link.from == node && link.to == lead);
+                        (!reported).then(|| report_link(&node, &lead, response))
+                    }
+                    _ => None,
+                };
+                match keep {
+                    Some(report) => self.workflow.links[*link] = report,
+                    None => {
+                        self.workflow.links.remove(*link);
+                    }
                 }
-                self.workflow.links.remove(*link);
             }
             MenuTarget::Edge(link, EdgePart::Response) => {
                 self.workflow.links.get_mut(*link).ok_or(EditError::MissingLink)?.response = None;
@@ -637,9 +674,13 @@ impl WorkflowCanvas {
                     || (link.from == from && link.to == to && link.response.as_deref() == Some(event))
             })
         };
+        // A line into the lead is a report. The lead's actions leave along its
+        // own lines, so one coming back here could skip the chain in between.
+        let into_lead = self.lead_id().as_deref() == Some(to);
         let response = self
             .offer_for(from)
             .zip(self.offer_for(to))
+            .filter(|_| !into_lead)
             .and_then(|(source, target)| target.emits.iter().find(|event| source.subscribes.contains(event) && !answered_already(event)).cloned());
         self.workflow.links.push(ProjectWorkflowLink {
             from: from.to_owned(),
@@ -700,6 +741,66 @@ impl WorkflowCanvas {
         Ok(())
     }
 
+    /// What `node_id` reports to the Project Lead: its link to the lead, or
+    /// the response on the lead's link to it.
+    pub fn report(&self, node_id: &str) -> Option<String> {
+        let lead = self.lead_id()?;
+        if node_id == lead {
+            return None;
+        }
+        let links = &self.workflow.links;
+        links
+            .iter()
+            .find(|link| link.from == node_id && link.to == lead)
+            .and_then(|link| link_trigger(link.trigger.as_deref(), link.label.as_deref()))
+            .or_else(|| links.iter().find(|link| link.from == lead && link.to == node_id).and_then(|link| link.response.clone()))
+    }
+
+    /// Set or clear what `node_id` reports to the Project Lead. The lead must
+    /// accept it. It rides on the lead's link to the node as the response when
+    /// that link exists, and is a link to the lead otherwise.
+    pub fn set_report(&mut self, node_id: &str, event: Option<&str>) -> Result<(), EditError> {
+        let lead = self.lead_id().ok_or(EditError::MissingNode)?;
+        if node_id == lead {
+            return Err(EditError::SelfLink);
+        }
+        if self.workflow.nodes.iter().all(|node| node.id != node_id) {
+            return Err(EditError::MissingNode);
+        }
+        if let Some(event) = event {
+            if !self.choices(node_id, &lead).iter().any(|choice| choice.event == event && choice.accepted) {
+                return Err(EditError::NotAccepted { event: event.to_owned(), node: self.title(&lead), accepts: self.accepts(&lead) });
+            }
+        }
+        let links = &mut self.workflow.links;
+        let back = links.iter().position(|link| link.from == node_id && link.to == lead);
+        let out = links.iter().position(|link| link.from == lead && link.to == node_id);
+        match (event, back, out) {
+            (Some(event), Some(back), _) => {
+                links[back].trigger = Some(event.to_owned());
+                links[back].label = None;
+                if let Some(out) = out {
+                    links[out].response = None;
+                }
+            }
+            (Some(event), None, Some(out)) => links[out].response = Some(event.to_owned()),
+            (Some(event), None, None) => {
+                if links.len() >= PROJECT_WORKFLOW_MAX_LINKS {
+                    return Err(EditError::LinkLimit);
+                }
+                links.push(report_link(node_id, &lead, event));
+            }
+            (None, _, out) => {
+                if let Some(out) = out {
+                    links[out].response = None;
+                }
+                links.retain(|link| !(link.from == node_id && link.to == lead));
+            }
+        }
+        self.rebuild();
+        Ok(())
+    }
+
     /// Store an option's value on a node. The value must be one the option allows.
     pub fn set_option(&mut self, node_id: &str, option_id: &str, value: Value) -> Result<(), EditError> {
         let option = self
@@ -720,7 +821,11 @@ impl WorkflowCanvas {
         let node = self.workflow.nodes.iter().find(|node| node.id == id)?;
         let offer = self.offer_for(id);
         let stored = node.config.as_ref();
+        let lead = self.lead_id().filter(|lead| lead != id);
         Some(NodeDetails {
+            reports_to: lead.as_deref().map(|lead| self.title(lead)),
+            report: self.report(id),
+            reports: lead.map(|lead| with_current(self.choices(id, &lead), self.report(id).as_deref())).unwrap_or_default(),
             id: node.id.clone(),
             title: node.title.clone(),
             container: offer.map(|offer| offer.title.clone()),
@@ -750,6 +855,7 @@ impl WorkflowCanvas {
             response: edge.response.clone(),
             actions: with_current(self.choices(&from, &to), edge.action.as_deref()),
             responses: with_current(self.choices(&to, &from), edge.response.as_deref()),
+            report: edge.report,
         })
     }
 
@@ -811,6 +917,10 @@ impl WorkflowCanvas {
         Ok(id)
     }
 
+    fn lead_id(&self) -> Option<String> {
+        self.workflow.lead().map(|node| node.id.clone())
+    }
+
     fn offer_for(&self, node_id: &str) -> Option<&ContainerOffer> {
         let node = self.workflow.nodes.iter().find(|node| node.id == node_id)?;
         offer_of(&self.offers, node)
@@ -861,6 +971,7 @@ impl WorkflowCanvas {
                     to: link.to.clone(),
                     accepted: accepts(&link.to, action.as_deref()),
                     response_accepted: accepts(&link.from, link.response.as_deref()),
+                    report: entry.as_deref() == Some(link.to.as_str()) && link.from != link.to,
                     action,
                     response: link.response.clone(),
                 }
@@ -871,14 +982,26 @@ impl WorkflowCanvas {
     }
 }
 
-/// The node's container: the one its agent names, else the first with its
-/// view. Several containers can share a view (Discovery shows Planning's), so
-/// the view alone must not pick one over the named agent.
+/// The container a node opted into: its `agent`, or for a document saved
+/// before that field, the container whose view it opens. A view can be
+/// shared (Discovery opens Planning's view), so it never overrides an agent.
 fn offer_of<'a>(offers: &'a [ContainerOffer], node: &ProjectWorkflowNode) -> Option<&'a ContainerOffer> {
-    node.agent
-        .as_deref()
-        .and_then(|agent| offers.iter().find(|offer| offer.id == agent))
-        .or_else(|| offers.iter().find(|offer| node.view.as_deref() == Some(offer.view.as_str())))
+    match node.agent.as_deref() {
+        Some(agent) => offers.iter().find(|offer| offer.id == agent),
+        None => offers.iter().find(|offer| node.view.as_deref() == Some(offer.view.as_str())),
+    }
+}
+
+/// A line from `node` to the lead carrying `event`: the node's report.
+fn report_link(node: &str, lead: &str, event: &str) -> ProjectWorkflowLink {
+    ProjectWorkflowLink {
+        from: node.to_owned(),
+        to: lead.to_owned(),
+        label: None,
+        trigger: Some(event.to_owned()),
+        response: None,
+        rest: Map::new(),
+    }
 }
 
 fn with_current(mut choices: Vec<ActionChoice>, current: Option<&str>) -> Vec<ActionChoice> {
@@ -1453,6 +1576,116 @@ mod tests {
         canvas.add_node("acme.review/agent", (1., 2.), None).unwrap();
         assert_eq!(canvas.node_details("agent").unwrap().options[0].0.title, "Strict review");
         canvas.set_option("agent", "strict", json!(true)).unwrap();
+    }
+
+    /// The built-in offers plus the Discovery and Review plugins as they ship.
+    fn chain_offers() -> Vec<ContainerOffer> {
+        let shipped = |manifest: &str| InstalledPlugin {
+            enabled: true,
+            manifest: serde_json::from_str(manifest).unwrap(),
+            ..InstalledPlugin::default()
+        };
+        container_offers(&[
+            shipped(include_str!("../../../../../plugins/discovery/plugin.json")),
+            shipped(include_str!("../../../../../plugins/review/plugin.json")),
+        ])
+    }
+
+    /// Planning → Discovery → Engineering → Review, built the way the canvas
+    /// builds it: Discovery is dropped on Planning's line, wired to
+    /// Engineering, and Planning's direct line to Engineering is deleted.
+    /// Returns the canvas, Discovery's id and Review's id.
+    fn chain() -> (WorkflowCanvas, String, String) {
+        let mut canvas = WorkflowCanvas::showing(preset().clone(), chain_offers());
+        let discovery = canvas.add_node("autopilot.discovery/agent", (320., 400.), Some("planning")).unwrap();
+        canvas.connect(&discovery, "engineering").unwrap();
+        let direct = link_index(&canvas, "planning", "engineering");
+        canvas.delete(&MenuTarget::Edge(direct, EdgePart::Action)).unwrap();
+        let review = canvas.add_node("autopilot.review/agent", (900., 400.), Some("engineering")).unwrap();
+        (canvas, discovery, review)
+    }
+
+    fn reaches(canvas: &WorkflowCanvas, event: &str, source: &str) -> Vec<String> {
+        autopilot_contracts::workflow_events::route_workflow_event(canvas.workflow(), event, Some(source))
+            .into_iter()
+            .map(|delivery| delivery.to_id.to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_chain_keeps_a_route_back_to_the_project_lead() {
+        let (mut canvas, discovery, review) = chain();
+        assert_eq!(canvas.node(&review).map(|node| node.title.as_str()), Some("Review"));
+        assert_eq!(canvas.node("planning").unwrap().subtitle, "planning", "Discovery opens Planning's view but Planning stays Planning");
+        assert!(
+            canvas.edges().iter().any(|edge| edge.from == "engineering" && edge.to == "planning" && edge.action.as_deref() == Some("work.reported")),
+            "deleting Planning's line to Engineering keeps Engineering's report to Planning"
+        );
+        assert_eq!(reaches(&canvas, "work.reported", "engineering"), ["planning"]);
+
+        // Dragging Review back onto Planning is a report, and adds no response
+        // that would send Planning's tickets straight to Review.
+        canvas.connect(&review, "planning").unwrap();
+        let back = &canvas.workflow().links[link_index(&canvas, &review, "planning")];
+        assert_eq!(back.trigger.as_deref(), Some("work.state_changed"));
+        assert_eq!(back.response, None);
+        assert_eq!(reaches(&canvas, "ticket.ready", "planning"), [discovery], "Planning's tickets still go through Discovery");
+        assert!(reaches(&canvas, "work.state_changed", &review).contains(&"planning".to_owned()), "Review's outcome reaches the PM");
+        round_trips(&canvas);
+
+        // Engineering dragged back onto Planning: Planning's tickets must not
+        // come back along it and skip Discovery.
+        let mut canvas = WorkflowCanvas::showing(preset().clone(), chain_offers());
+        let discovery = canvas.add_node("autopilot.discovery/agent", (320., 400.), Some("planning")).unwrap();
+        canvas.connect(&discovery, "engineering").unwrap();
+        canvas.workflow.links.retain(|link| !(link.from == "planning" && link.to == "engineering"));
+        canvas.rebuild();
+        canvas.connect("engineering", "planning").unwrap();
+        assert_eq!(canvas.workflow().links[link_index(&canvas, "engineering", "planning")].response, None);
+        assert_eq!(reaches(&canvas, "ticket.ready", "planning"), [discovery], "Planning's tickets still go through Discovery");
+    }
+
+    #[test]
+    fn any_node_in_a_chain_can_be_chosen_to_report_to_the_project_lead() {
+        let (mut canvas, discovery, review) = chain();
+        let details = canvas.node_details(&review).unwrap();
+        assert_eq!(details.reports_to.as_deref(), Some("Planning"));
+        assert_eq!(details.report, None);
+        let offered: Vec<_> = details.reports.iter().map(|choice| (choice.event.as_str(), choice.accepted)).collect();
+        assert_eq!(offered, [("work.state_changed", true), ("ticket.ready", false)]);
+        assert!(canvas.node_details("planning").unwrap().reports_to.is_none(), "the lead reports to no one");
+        assert_eq!(canvas.node_details("engineering").unwrap().report.as_deref(), Some("work.reported"));
+
+        assert!(matches!(canvas.set_report(&review, Some("ticket.ready")), Err(EditError::NotAccepted { .. })));
+        assert_eq!(canvas.set_report("planning", Some("work.reported")), Err(EditError::SelfLink));
+        canvas.set_report(&review, Some("work.state_changed")).unwrap();
+        assert_eq!(canvas.report(&review).as_deref(), Some("work.state_changed"));
+        let line = canvas.edges().iter().find(|edge| edge.from == review && edge.to == "planning").unwrap();
+        assert!(line.report);
+        let drawn = canvas.edge_paths().into_iter().find(|path| path.link == line.link).unwrap();
+        assert!(drawn.returning, "a report is drawn as a line coming back");
+        assert_eq!(canvas.menu(&MenuTarget::Edge(line.link, EdgePart::Action))[0].label, "Edit report");
+        assert!(canvas.link_details(line.link).unwrap().report);
+        assert!(reaches(&canvas, "work.state_changed", &review).contains(&"planning".to_owned()));
+
+        // Discovery hangs off the lead's own line, so its report is that line's response.
+        canvas.set_report(&discovery, Some("work.state_changed")).unwrap();
+        let out = &canvas.workflow().links[link_index(&canvas, "planning", &discovery)];
+        assert_eq!(out.response.as_deref(), Some("work.state_changed"));
+        assert!(canvas.workflow().links.iter().all(|link| !(link.from == discovery && link.to == "planning")));
+        canvas.set_report(&discovery, None).unwrap();
+        assert_eq!(canvas.workflow().links[link_index(&canvas, "planning", &discovery)].response, None);
+
+        canvas.set_report(&review, None).unwrap();
+        assert_eq!(canvas.report(&review), None);
+        assert!(canvas.workflow().links.iter().all(|link| !(link.from == review && link.to == "planning")));
+        round_trips(&canvas);
+
+        // A saved report survives a reload, and a report beside the lead's line folds into its response.
+        canvas.set_report(&review, Some("work.state_changed")).unwrap();
+        let reopened = WorkflowCanvas::showing(canvas.workflow().clone(), chain_offers());
+        assert_eq!(reopened.report(&review).as_deref(), Some("work.state_changed"));
+        assert_eq!(reopened.report("engineering").as_deref(), Some("work.reported"));
     }
 
     #[test]

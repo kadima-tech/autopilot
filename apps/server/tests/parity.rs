@@ -154,6 +154,7 @@ async fn owned_routes_answer_as_the_typescript_api_does() {
     memory(&mut check, &db).await;
     memory_writes(&mut check, &db).await;
     settings(&mut check, &db).await;
+    project_workflow(&mut check, &db).await;
     commands(&mut check, &db).await;
     stream(&server, &db).await;
 
@@ -530,6 +531,34 @@ async fn settings(check: &mut Check<'_>, db: &sqlx::PgPool) {
     .await
     .unwrap();
     check.same("GET", "/api/settings", None).await;
+}
+
+/// `GET`/`PUT /api/projects/:id/workflow`: the cluster runs the TypeScript API
+/// alone, so it answers these as the server does. Each side saves to its own
+/// project.
+async fn project_workflow(check: &mut Check<'_>, db: &sqlx::PgPool) {
+    sqlx::query("insert into projects (id, name, slug) values ('proj_wf_rust', 'R', 'wf-rust'), ('proj_wf_ts', 'T', 'wf-ts')")
+        .execute(db)
+        .await
+        .unwrap();
+    let (rust, ts) = ("/api/projects/proj_wf_rust/workflow", "/api/projects/proj_wf_ts/workflow");
+    check.same("GET", rust, None).await;
+    check.same("GET", "/api/projects/nope/workflow", None).await;
+    let node = |id: &str, lead: bool| json!({ "id": id, "title": id, "plugin": format!("autopilot.{id}"), "order": 0, "lead": lead });
+    let refused = [
+        json!({}),
+        json!({ "workflow": null }),
+        json!({ "workflow": { "version": 1, "name": "x", "nodes": [node("planning", false)] } }),
+        json!({ "workflow": { "version": 1, "name": "x", "nodes": [node("planning", true), node("design", true)] } }),
+        json!({ "workflow": { "version": 2, "name": "", "nodes": [] } }),
+    ];
+    for body in refused {
+        check.same("PUT", rust, Some(body)).await;
+    }
+    check.same("PUT", "/api/projects/nope/workflow", Some(json!({ "workflow": { "version": 1, "name": "x", "nodes": [] } }))).await;
+    let lean = json!({ "workflow": { "version": 1, "name": "Lean", "entry": "planning", "nodes": [node("planning", true)], "extra": 1 } });
+    check.same_each("PUT", (rust, ts), (Some(lean.clone()), Some(lean)), &[]).await;
+    check.same_each("GET", (rust, ts), (None, None), &[]).await;
 }
 
 /// Corrections and index rebuilds: each side corrects its own copy of the

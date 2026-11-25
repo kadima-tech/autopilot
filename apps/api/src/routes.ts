@@ -30,6 +30,7 @@ import { completeSetupStep, revokeAccess, storeAccessCredential } from "./domain
 import { listGrants } from "./domain/access-grant-store";
 import { listAccessInventory } from "./domain/access-inventory";
 import { getVaultRotation, getVaultSettings } from "./domain/vault-settings";
+import { readProjectWorkflow, saveProjectWorkflow } from "./domain/project-workflow";
 import {
   getBrokerSettings,
   mintBrokerToken,
@@ -262,6 +263,16 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     const project = await db.one(`select id from projects where id = $1`, [req.params.id]);
     if (!project) return reply.code(404).send({ error: "not found" });
     return { vault: await getProjectVault(db, req.params.id) };
+  });
+
+  /** A project's stored workflow, or the default when it never saved one (`domain/project-workflow`). */
+  app.get("/api/projects/:id/workflow", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const answer = await readProjectWorkflow(db, req.params.id);
+    return reply.code(answer.status).send(answer.body);
+  });
+  app.put("/api/projects/:id/workflow", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const answer = await saveProjectWorkflow({ db, store }, req.params.id, req.body);
+    return reply.code(answer.status).send(answer.body);
   });
 
   app.get("/api/forges/repository-owners", async () => repositoryOwners());
