@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_DESIGN_PACK_ID, PROJECT_TASK_STATUSES, parseCommand } from "@autopilot/contracts";
+import { DEFAULT_DESIGN_PACK_ID, DEFAULT_PROJECT_WORKFLOW, PROJECT_TASK_STATUSES, parseCommand } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { DESIGN_TURNS } from "./chat/turn-store";
 import { CommandService } from "./commands";
@@ -9,6 +9,7 @@ import {
   designWorkStarted,
   ensureDesignTicket,
   migrateLegacyDesignReviews,
+  requestDesignTicket,
 } from "./design-tickets";
 import { findDesignTicketForFeature } from "./project-task-start";
 import { getProjectTaskView, listProjectTaskViews } from "./project-tasks";
@@ -122,6 +123,27 @@ test("Needs design creates exactly one linked design ticket with intent and mode
   assert.equal(designView?.design?.intent, "iteration");
   assert.equal(designView?.design?.mode, "html-prototype");
   assert.equal(designView?.design?.featureTaskId, featureId);
+});
+
+test("a design request routed to Canvas creates the design ticket the Canvas view picks up", async (t) => {
+  const db = await seedAccounts(await openMemoryDb());
+  t.after(async () => db.close());
+  await seedProject(db);
+  const workflow = {
+    ...DEFAULT_PROJECT_WORKFLOW,
+    nodes: DEFAULT_PROJECT_WORKFLOW.nodes.filter((node) => node.id !== "design"),
+    links: [
+      { from: "planning", to: "canvas", trigger: "design.requested" },
+      { from: "canvas", to: "engineering", trigger: "design.approved" },
+    ],
+  };
+  await db.rows(`update projects set configuration = $2::jsonb where id = $1`, ["proj_1", JSON.stringify({ workflow })]);
+  const featureId = await createFeature(service(db));
+  const result = await requestDesignTicket(db, "proj_1", { featureTaskId: featureId, title: "Design: Checkout review surface" });
+  assert.equal(result.ok, true, result.error);
+  const design = await designTicketFor(db, featureId);
+  assert.equal(design.kind, "design");
+  assert.equal(String(design.id), result.designTaskId);
 });
 
 test("a feature is blocked by an unapproved design and approved designs stop blocking", async (t) => {

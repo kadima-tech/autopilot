@@ -2,30 +2,30 @@
 //! tickets are listed in the inspector to pick up (for the selected view),
 //! and the views they are about glow with what waits there. Opening one shows
 //! its isolated canvas instead of the application canvas: a banner saying the
-//! application canvas is unchanged, the rounds of proposals as columns (the
-//! newest at the right, proposals stacked in each), and the ticket's design
-//! sub-agent's composer docked under them, as the application canvas docks
-//! its agent's. Wording and rules are in `tickets`.
+//! application canvas is unchanged, the rounds of proposals on the same board
+//! as the application canvas (pan, zoom, Fit and the HUD work the same; each
+//! proposal's choice is under it), and the ticket's design sub-agent's
+//! composer docked under them, as the application canvas docks its agent's.
+//! The board keeps the application canvas's view while a ticket is open and
+//! returns to it on the way back. Wording and rules are in `tickets`.
 
-use super::inspector::{heading, muted, section};
 use super::model::CanvasTab;
-use super::sheet::Mode;
-use super::tickets::{self, Ticket, TicketPage};
 use super::agent::dock;
+use super::inspector::{heading, muted, section};
+use super::tickets::{self, Ticket, TicketPage};
 use super::{AgentChat, CanvasScreen};
 use autopilot_chat::ChatSource;
 use autopilot_kit::screen::{self, Coalesced, ScreenEvent};
 use autopilot_shared::api::encode as path;
+use autopilot_shared::viewport::Viewport;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Banner, Button, Chip, EmptyNote, Ring};
 use gpui::{
-    div, prelude::*, px, AnyElement, ClickEvent, Context, Div, FontWeight, ScrollHandle,
+    div, prelude::*, px, AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton,
     SharedString, Window,
 };
 use serde_json::json;
 
-/// A proposal card's width in a round's column.
-const CARD_W: f32 = 220.;
 const BAR_H: f32 = 46.;
 
 /// The design ticket open on its isolated canvas.
@@ -35,19 +35,9 @@ pub(crate) struct OpenTicket {
     /// The ticket's design sub-agent, once its conversation is open.
     pub agent: Option<AgentChat>,
     reads: Coalesced,
-    columns: ScrollHandle,
-}
-
-impl OpenTicket {
-    fn new(id: String) -> Self {
-        Self {
-            id,
-            page: None,
-            agent: None,
-            reads: Coalesced::default(),
-            columns: ScrollHandle::new(),
-        }
-    }
+    /// The application canvas's view (and whether it was fitted), restored
+    /// when the ticket closes.
+    app_view: (Viewport, bool),
 }
 
 impl CanvasScreen {
@@ -108,7 +98,24 @@ impl CanvasScreen {
             ..ticket.clone()
         });
         let title = ticket.title.clone();
-        self.ticket = Some(OpenTicket::new(id.clone()));
+        // The board fits the isolated canvas once it is read, keeping the
+        // application canvas's view for the way back.
+        let app_view = match self.ticket.take() {
+            Some(open) => open.app_view,
+            None => (self.viewport, self.fitted),
+        };
+        self.fitted = false;
+        self.drag = None;
+        // The isolated board is smaller (its header and banner): fit to its
+        // own bounds once painted, not the application board's.
+        self.bounds.set(None);
+        self.ticket = Some(OpenTicket {
+            id: id.clone(),
+            page: None,
+            agent: None,
+            reads: Coalesced::default(),
+            app_view,
+        });
         cx.emit(ScreenEvent::Changed);
         self.overlay = None;
         self.error = None;
@@ -200,7 +207,11 @@ impl CanvasScreen {
     }
 
     fn close_ticket(&mut self, cx: &mut Context<Self>) {
-        self.ticket = None;
+        if let Some(open) = self.ticket.take() {
+            (self.viewport, self.fitted) = open.app_view;
+        }
+        self.drag = None;
+        self.bounds.set(None);
         cx.emit(ScreenEvent::Changed);
         self.error = None;
         self.load(cx);
@@ -385,12 +396,9 @@ impl CanvasScreen {
                     .child(
                         Button::new("canvas-ticket-newest", tickets::NEWEST)
                             .disabled(rounds == 0)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.set_tab(CanvasTab::Canvas, window, cx);
-                                if let Some(open) = this.ticket.as_ref() {
-                                    open.columns.scroll_to_item(rounds.saturating_sub(1));
-                                }
-                                cx.notify();
+                                this.show_newest(cx);
                             })),
                     )
                     .child(
@@ -424,10 +432,11 @@ impl CanvasScreen {
         root.children(progress.line.map(render_log_line))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.render_rounds(&ticket, window, cx)),
+                    .child(self.render_board(window, cx)),
             )
             .child(self.render_ticket_dock())
             .into_any_element()
@@ -461,106 +470,54 @@ impl CanvasScreen {
         }
     }
 
-    /// The rounds as columns, newest at the right, proposals stacked in each.
-    fn render_rounds(&self, ticket: &Ticket, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let base = theme().base;
-        let Some(open) = self.ticket.as_ref() else {
-            return div().into_any_element();
-        };
-        let scroller = div()
-            .id("canvas-ticket-rounds")
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_x_scroll()
-            .track_scroll(&open.columns)
-            .p(px(16.))
+    /// Under a proposal on the isolated canvas: its place in its round, and
+    /// the choice that continues in the ticket's design gate.
+    pub(super) fn render_proposal_choice(
+        frame: &str,
+        label: Option<String>,
+        chosen: bool,
+        zoom: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // Canvas chrome: it stays legible rather than growing with the screens.
+        let chrome = zoom.clamp(0.6, 1.25);
+        let id = frame.to_owned();
+        div()
+            .mt(px(6. * chrome))
             .flex()
-            .items_start()
-            .gap(px(16.));
-        let Some(page) = open.page.as_ref() else {
-            return scroller
-                .child(muted("Opening the ticket's canvas…"))
-                .into_any_element();
-        };
-        let rounds = tickets::rounds(&page.canvas);
-        if rounds.is_empty() {
-            return scroller
-                .child(div().w(px(360.)).child(EmptyNote::new(tickets::NO_ROUNDS)))
-                .into_any_element();
-        }
-        let newest = rounds.len();
-        let mut columns = scroller;
-        for round in &rounds {
-            let mut column = div()
-                .flex_none()
-                .w(px(CARD_W))
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .text_size(text::small())
-                        .text_color(color(base.faint))
-                        .child(tickets::round_heading(round.number, round.number == newest)),
-                );
-            for (ix, proposal) in round.proposals.iter().enumerate() {
-                let chosen = ticket.chosen.as_deref() == Some(proposal.id.as_str());
-                let laid = self.laid_out(proposal, window);
-                let page_size = laid.as_ref().map(|laid| (laid.w, laid.h));
-                let scale = CARD_W / super::model::FRAME_W as f32;
-                let height = (proposal.height_for(page_size) - super::model::TAG_H) as f32 * scale;
-                let sheet = self.sheet_with(
-                    &page.canvas,
-                    proposal,
-                    (CARD_W, height),
-                    Mode::Focus,
-                    &format!("ticket-{}", proposal.id),
-                    None,
-                    window,
-                );
-                let frame = proposal.id.clone();
-                column = column.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(5.))
-                        .child(
-                            div()
-                                .text_size(text::control())
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(proposal.name.clone()),
+            .items_center()
+            .gap(px(6. * chrome))
+            .text_size(px(12. * chrome))
+            .children(label.map(muted))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        Button::new(
+                            SharedString::from(format!("canvas-use-{frame}")),
+                            if chosen { tickets::CHOSEN } else { tickets::USE_THIS },
                         )
-                        .child(
-                            div()
-                                .when(chosen, |el| {
-                                    el.border_2().border_color(color(base.accent)).m(px(-2.))
-                                })
-                                .child(sheet),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .child(muted(tickets::proposal_label(ix, round.number)))
-                                .child(div().flex_1())
-                                .child(
-                                    Button::new(
-                                        SharedString::from(format!("canvas-use-{}", proposal.id)),
-                                        if chosen { tickets::CHOSEN } else { tickets::USE_THIS },
-                                    )
-                                    .when(chosen, Button::primary)
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        this.choose(frame.clone(), cx)
-                                    })),
-                                ),
-                        ),
-                );
-            }
-            columns = columns.child(column);
+                        .when(chosen, Button::primary)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.choose(id.clone(), cx)
+                        })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Bring the newest round into view.
+    fn show_newest(&mut self, cx: &mut Context<Self>) {
+        let rect = self
+            .board_canvas()
+            .and_then(|canvas| {
+                let newest = tickets::rounds(canvas).pop()?;
+                canvas.room_rect(&newest.room.id)
+            });
+        if let Some(rect) = rect {
+            self.fit_to(rect, cx);
         }
-        columns.into_any_element()
     }
 
     /// The ticket's sub-agent composer, docked under the rounds as the

@@ -79,21 +79,40 @@ function normal(value: string): string {
 }
 
 /**
- * The app view a ticket is about: the one it was picked up for while that
- * frame is still in the app room, else the first app frame whose name its
- * design context names (route, screens, components) or its title contains.
+ * The app screens a ticket affects, its sub-agent's grounding: the view it
+ * was picked up for while that frame is still in the app room, then every
+ * app frame whose name its design context names (route, screens,
+ * components) or its title contains.
  */
-export function ticketView(appFrames: CanvasFrame[], link: TicketLink | null, hints: string[]): CanvasFrame | null {
-  if (link?.view) {
-    const linked = appFrames.find((frame) => frame.id === link.view);
-    if (linked) return linked;
-  }
+export function ticketViews(appFrames: CanvasFrame[], link: TicketLink | null, hints: string[]): CanvasFrame[] {
   const said = hints.map(normal).filter(Boolean);
-  for (const frame of appFrames) {
+  const named = appFrames.filter((frame) => {
     const name = normal(frame.name);
-    if (name && said.some((hint) => hint === name || ` ${hint} `.includes(` ${name} `))) return frame;
-  }
-  return null;
+    return name && said.some((hint) => hint === name || ` ${hint} `.includes(` ${name} `));
+  });
+  const linked = link?.view ? appFrames.find((frame) => frame.id === link.view) : undefined;
+  return linked ? [linked, ...named.filter((frame) => frame !== linked)] : named;
+}
+
+/** The app view a ticket is about: the first of the screens it affects. */
+export function ticketView(appFrames: CanvasFrame[], link: TicketLink | null, hints: string[]): CanvasFrame | null {
+  return ticketViews(appFrames, link, hints)[0] ?? null;
+}
+
+/** The frames of a canvas's app rooms: the product as it is. */
+export function appFrames(doc: Pick<CanvasDoc, "rooms" | "frames">): CanvasFrame[] {
+  const app = new Set(doc.rooms.filter((room) => room.role === "app").map((room) => room.id));
+  return doc.frames.filter((frame) => app.has(frame.room));
+}
+
+/**
+ * What a ticket's design context names, for finding the screens it affects:
+ * its route, screens and components, its title and its feature's title.
+ */
+export function ticketHints(context: unknown, title: string, feature: string | null): string[] {
+  const raw = (typeof context === "string" ? JSON.parse(context || "{}") : context ?? {}) as Record<string, unknown>;
+  const list = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
+  return [String(raw.route ?? ""), ...list(raw.screens), ...list(raw.components), title, feature ?? ""].filter(Boolean);
 }
 
 /** Read a stored link leniently. */
