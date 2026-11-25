@@ -12,6 +12,7 @@ import {
   ciDispatch,
   engineerThroughWorkflow,
   ensureEngineeringHandler,
+  pollLinkedDefaultBranches,
   publishCiStatus,
   readDefaultBranch,
   signalFromStatusPayload,
@@ -86,15 +87,16 @@ async function publishHook(db: Db, notice: HookNotice): Promise<void> {
 
 async function poll(db: Db, storage: PluginStorage): Promise<void> {
   const plugins = await listPlugins(db);
-  if (!plugins.some((plugin) => plugin.manifest.id === CI_PLUGIN_ID && plugin.enabled)) return;
-  for (const target of await watchedRepositories(db)) {
-    const signal = await readDefaultBranch(db, target.repositoryId);
-    if (!signal) continue;
-    const previous = (await storage.get("readings", target.key)) as { status?: string; sha?: string } | null;
-    if (previous && previous.status === signal.status && previous.sha === signal.sha) continue;
-    await storage.put("readings", target.key, { status: signal.status, sha: signal.sha });
-    await publishCiStatus(db, target, signal);
-  }
+  const enabled = plugins.some((plugin) => plugin.manifest.id === CI_PLUGIN_ID && plugin.enabled);
+  await pollLinkedDefaultBranches({
+    enabled,
+    targets: enabled ? await watchedRepositories(db) : [],
+    read: (target) => readDefaultBranch(db, target.repositoryId),
+    publish: async (target, signal) => {
+      await publishCiStatus(db, target, signal);
+    },
+    readings: storage,
+  });
 }
 
 export default defineTrustedPlugin({

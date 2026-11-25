@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import test from "node:test";
 import { PluginManifest, containerFromContribution, type CommandInput } from "@autopilot/contracts";
 import { readFileSync } from "node:fs";
+import type { Db } from "../db";
 import type { CommandResult } from "./commands";
 import {
   CI_AGENT,
@@ -16,9 +17,13 @@ import {
   decide,
   engineeringDispatch,
   fixBrief,
+  ciStatusPayload,
   handleTicketReady,
+  pollLinkedDefaultBranches,
   setCiResponderCommands,
+  signalFromStatusPayload,
   ticketReadyPayload,
+  watchedRepositories,
   logsFromDetail,
   parseHook,
   signalFromScope,
@@ -471,4 +476,187 @@ test("ticket.ready from a red default branch starts an engineer immediately", as
   assert.equal(opened?.state, "started");
   assert.equal(commands.some((command) => command.type === "approval.resolve"), true);
   assert.equal(await handleTicketReady({ db: { async rows() { return []; }, async one() { return null; } }, payload: { title: "Later" } }), null);
+});
+
+/** Webhook and poll both deliver `ci.status_changed` into the same watch. */
+function statusLane(initial: CiSignal) {
+  const store = memory();
+  const opened: string[] = [];
+  const archived: string[] = [];
+  let reading = initial;
+  let workstream: WorkstreamSnap | null = null;
+  const linked = { ...target(), nodeId: "ci-fix" };
+  const lane = new CiResponder({
+    targets: async () => [linked],
+    read: async () => reading,
+    logs: async (_target, runs) => runs,
+    workstream: async () => workstream,
+    open: async () => {
+      opened.push("start");
+      return { taskId: "task_1", workstreamId: "ws_1", state: "started", message: "started" };
+    },
+    record: async () => ({ taskId: "task_needs_you" }),
+    close: async (work) => {
+      const commands: string[] = [];
+      await engineeringDispatch(
+        {
+          async rows(query: string) {
+            return query.includes("from runs") ? [{ id: "run_1" }] : [];
+          },
+          async one() {
+            return { status: "running", archived: false };
+          },
+        },
+        {
+          async execute(input) {
+            commands.push(input.type);
+            return { ok: true, result: {} };
+          },
+          async startProjectTask() {
+            return { ok: true, result: {} };
+          },
+        },
+      ).close(work);
+      if (commands.includes("workstream.archive")) archived.push(work.workstreamId ?? "");
+    },
+    storage: store,
+    log: () => undefined,
+  });
+  const deliver = async (linkedTarget: CiTarget, signal: CiSignal) => {
+    const payload = ciStatusPayload(linkedTarget, signal);
+    await lane.receive(linkedTarget, signalFromStatusPayload(payload));
+  };
+  return {
+    linked,
+    opened,
+    archived,
+    deliver,
+    setReading(signal: CiSignal) {
+      reading = signal;
+    },
+    setWorkstream(next: WorkstreamSnap | null) {
+      workstream = next;
+    },
+    poll: (enabled = true) =>
+      pollLinkedDefaultBranches({
+        enabled,
+        targets: [linked],
+        read: async () => reading,
+        publish: deliver,
+        readings: store,
+      }),
+  };
+}
+
+test("a backup poll starts one engineer when no webhook arrived", async () => {
+  const lane = statusLane(failed("abc123def456"));
+  const published = await lane.poll();
+  assert.equal(published, 1);
+  assert.deepEqual(lane.opened, ["start"]);
+  assert.equal(await lane.poll(), 0, "the same red rollup is not published again");
+  assert.deepEqual(lane.opened, ["start"]);
+});
+
+test("a backup poll after the webhook does not start a second engineer", async () => {
+  const lane = statusLane(failed("abc123def456"));
+  await lane.deliver(lane.linked, failed("abc123def456"));
+  assert.deepEqual(lane.opened, ["start"]);
+  const published = await lane.poll();
+  assert.equal(published, 1, "the poll still reports the red head the webhook already handled");
+  assert.deepEqual(lane.opened, ["start"]);
+});
+
+test("a green backup poll archives the in-flight fix", async () => {
+  const lane = statusLane(failed("abc123def456"));
+  await lane.poll();
+  lane.setWorkstream({ status: "running", archived: false });
+  lane.setReading({ status: "passed", sha: "abc123def456", runs: [] });
+  const published = await lane.poll();
+  assert.equal(published, 1);
+  assert.deepEqual(lane.archived, ["ws_1"]);
+});
+
+test("the backup poll skips a project that has not opted in", async () => {
+  const workflow = {
+    version: 1,
+    name: "Mine",
+    nodes: [
+      {
+        id: "eng",
+        title: "Engineering",
+        plugin: "autopilot.engineering",
+        view: "autopilot.engineering/view",
+        agent: "autopilot.engineering/agent",
+        order: 0,
+        lead: true,
+      },
+    ],
+    links: [],
+  };
+  const opted = {
+    ...workflow,
+    nodes: [
+      ...workflow.nodes,
+      {
+        id: "ci-fix",
+        title: "CI fix",
+        plugin: "autopilot.ci-responder",
+        view: "autopilot.ci-responder/fix",
+        agent: CI_AGENT,
+        order: 1,
+        lead: false,
+      },
+    ],
+  };
+  const db = {
+    async rows(sql: string, params?: unknown[]) {
+      if (sql.includes("from projects")) {
+        return [
+          { id: "plain", name: "Plain", configuration: { workflow } },
+          { id: "opted", name: "Opted", configuration: { workflow: opted } },
+          { id: "unset", name: "Unset", configuration: {} },
+        ];
+      }
+      const projectId = params?.[0];
+      if (projectId === "opted") {
+        return [{ id: "repo_1", name: "app", remote_url: "https://github.com/acme/app.git", default_branch: "main" }];
+      }
+      return [{ id: "repo_other", name: "other", remote_url: "https://github.com/acme/other.git", default_branch: "main" }];
+    },
+    async one() {
+      return null;
+    },
+  } as Pick<Db, "rows" | "one"> as Db;
+  const watched = await watchedRepositories(db);
+  assert.deepEqual(
+    watched.map((item) => item.projectId),
+    ["opted"],
+  );
+  let reads = 0;
+  const published = await pollLinkedDefaultBranches({
+    enabled: true,
+    targets: watched,
+    read: async () => {
+      reads += 1;
+      return failed("abc123def456");
+    },
+    publish: async () => undefined,
+    readings: memory(),
+  });
+  assert.equal(reads, 1);
+  assert.equal(published, 1);
+  assert.equal(
+    await pollLinkedDefaultBranches({
+      enabled: false,
+      targets: watched,
+      read: async () => {
+        reads += 1;
+        return failed("abc123def456");
+      },
+      publish: async () => undefined,
+      readings: memory(),
+    }),
+    0,
+  );
+  assert.equal(reads, 1);
 });

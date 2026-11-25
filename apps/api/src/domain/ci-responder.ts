@@ -823,3 +823,33 @@ export function signalFromStatusPayload(payload: Record<string, unknown>): CiSig
 export function publishCiStatus(db: Db, target: CiTarget, signal: CiSignal): Promise<unknown> {
   return deliverWorkflowEvent(db, { projectId: target.projectId, type: "ci.status_changed", payload: ciStatusPayload(target, signal) });
 }
+
+const READINGS = "readings";
+
+/**
+ * Backup read of each linked repository's default branch. The signed webhook
+ * is the trigger; this only publishes a rollup that was not published last
+ * time. `publish` is the same `ci.status_changed` path the webhook uses, so
+ * the watch dedupes a red the webhook already handled. `enabled` is false
+ * when the plugin is off: an opted-out project is simply absent from `targets`.
+ */
+export async function pollLinkedDefaultBranches(input: {
+  enabled: boolean;
+  targets: CiTarget[];
+  read(target: CiTarget): Promise<CiSignal | null>;
+  publish(target: CiTarget, signal: CiSignal): Promise<void>;
+  readings: WatchStore;
+}): Promise<number> {
+  if (!input.enabled) return 0;
+  let published = 0;
+  for (const target of input.targets) {
+    const signal = await input.read(target);
+    if (!signal) continue;
+    const previous = (await input.readings.get(READINGS, target.key)) as { status?: string; sha?: string } | null;
+    if (previous && previous.status === signal.status && previous.sha === signal.sha) continue;
+    await input.readings.put(READINGS, target.key, { status: signal.status, sha: signal.sha });
+    await input.publish(target, signal);
+    published += 1;
+  }
+  return published;
+}
