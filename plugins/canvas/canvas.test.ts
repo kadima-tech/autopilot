@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { PluginStorage } from "@autopilot/plugin-api";
 import { AGENT_INSTRUCTIONS, canvasTools, readable, type ScreenRenderer } from "./agent";
-import { agentAppliesDirectly, applyOps, type CanvasFrame, CanvasError, CanvasOp, describeOps, emptyCanvas, FRAME_GAP, FRAME_HEIGHT, FRAME_WIDTH, frameSize, nextSlot, roomStamp } from "./canvas";
+import { agentAppliesDirectly, applyOps, type CanvasFrame, CanvasError, CanvasOp, describeOps, emptyCanvas, FRAME_GAP, FRAME_HEIGHT, FRAME_WIDTH, frameSize, nextSlot, readCanvas, roomStamp } from "./canvas";
 import { designRoot } from "./design";
 import { CanvasStore, StaleChangeError } from "./store";
 import { APPROVED_CLOSED, canvasProject, handoffBlocked, proposalKey, proposalSpec, roundsOf, ticketCanvasKey, ticketView } from "./tickets";
@@ -795,4 +795,27 @@ test("approving the chosen proposal pins it for engineering, and a workflow that
 
   // Approved, the choice is closed.
   for (const action of ["choose", "approve", "reset"]) assert.equal((await post(action, { frame: "r1p1" })).json().error, APPROVED_CLOSED);
+});
+
+test("a project can hold several applications: one app room each, proposals merge into their own", () => {
+  let doc = applyOps(emptyCanvas("p1"), [
+    { op: "room.add", id: "web", title: "Web", role: "app", application: "Web" },
+    { op: "room.add", id: "ios", title: "iOS", role: "app", application: "iOS" },
+    { op: "frame.add", id: "w1", room: "web", name: "Web home" },
+    { op: "room.add", id: "pa", title: "Search A", feature: "Search", application: "iOS" },
+    { op: "room.add", id: "pb", title: "Search B", feature: "Search", application: "Web" },
+    { op: "frame.add", id: "f1", room: "pa", name: "Search results" },
+  ], "user");
+  assert.deepEqual(doc.rooms.map((room) => [room.id, room.current]), [["web", true], ["ios", true], ["pa", true], ["pb", true]], "the same feature in two applications is not one set of alternatives");
+  assert.throws(() => applyOps(doc, [{ op: "room.add", title: "Again", role: "app", application: "Web" }], "user"), /already has an app room for "Web"/);
+  doc = applyOps(doc, [{ op: "room.merge", room: "pa" }], "user");
+  assert.equal(doc.frames.filter((frame) => frame.room === "ios").length, 1);
+  assert.equal(doc.frames.filter((frame) => frame.room === "web").length, 1);
+});
+
+test("a single-application project keeps working without naming an application", () => {
+  const doc = applyOps(emptyCanvas("p1"), [{ op: "room.add", id: "app", title: "App", role: "app" }, { op: "room.add", id: "p", title: "Idea" }, { op: "frame.add", room: "p", name: "X" }, { op: "room.merge", room: "p" }], "user");
+  assert.equal(doc.frames.filter((frame) => frame.room === "app").length, 1);
+  assert.equal(doc.rooms.length, 2);
+  assert.equal(readCanvas("p1", { rooms: [{ id: "old", role: "app" }] }).rooms[0]!.application, "");
 });

@@ -21,7 +21,7 @@ const HTML_PREVIEW = 1_500;
 
 /** The operations, worded once for both tools' usage and the agent's instructions. */
 const OPERATIONS = [
-  'room.add {id, title, brief?, feature?, role?:"proposal"|"app"}',
+  'room.add {id, title, brief?, feature?, role?:"proposal"|"app", application?}',
   "room.update {room, title?, brief?, feature?}",
   "room.remove {room}",
   "room.current {room}",
@@ -105,7 +105,7 @@ const projectCanvas: CanvasTargetResolver = async (context) => ({ key: context.p
 export interface AppGrounding {
   grounding: string[];
   screens: ReturnType<typeof shown>[];
-  more: { id: string; name: string }[];
+  more: { id: string; name: string; application?: string }[];
   notFound?: string[];
 }
 
@@ -124,7 +124,8 @@ function shown(frame: CanvasFrame) {
  * screen by id and name.
  */
 export async function appGrounding(store: CanvasStore, target: CanvasTarget, requested: string[] = []): Promise<AppGrounding> {
-  const frames = appFrames(await store.read(canvasProject(target.key)));
+  const doc = await store.read(canvasProject(target.key));
+  const frames = appFrames(doc);
   const affected = ticketViews(frames, await store.link(target.key), target.ticket?.hints ?? []);
   const asked = frames.filter((frame) => requested.includes(frame.id) && !affected.includes(frame));
   const whole = [...affected, ...asked];
@@ -132,7 +133,12 @@ export async function appGrounding(store: CanvasStore, target: CanvasTarget, req
   return {
     grounding: affected.map((frame) => frame.id),
     screens: whole.map(shown),
-    more: frames.filter((frame) => !whole.includes(frame)).map((frame) => ({ id: frame.id, name: frame.name })),
+    more: frames
+      .filter((frame) => !whole.includes(frame))
+      .map((frame) => {
+        const application = doc.rooms.find((room) => room.id === frame.room)?.application;
+        return { id: frame.id, name: frame.name, ...(application ? { application } : {}) };
+      }),
     ...(notFound.length ? { notFound } : {}),
   };
 }
@@ -235,7 +241,7 @@ export function canvasTools(
       id: "read",
       name: "Read the design canvas",
       description: "The project's design canvas: its rooms (the app and the proposed directions), frames and links.",
-      usage: `autopilot tool ${READ_TOOL} '{}' — returns {revision, rooms, frames, pending, tokens}. Rooms with role "app" hold the product as it is; "proposal" rooms are directions for a feature. A frame's next is the frame its action leads to. On a design ticket's canvas it adds {ticket, rounds, app}: app.screens are the app screens the ticket affects; add '{"screens":[id…]}' to read others from app.more.`,
+      usage: `autopilot tool ${READ_TOOL} '{}' — returns {revision, rooms, frames, pending, tokens}. Rooms with role "app" hold the product as it is, one per application when the project has several (room.application); "proposal" rooms are directions for a feature, for the application they name. A frame's next is the frame its action leads to. On a design ticket's canvas it adds {ticket, rounds, app}: app.screens are the app screens the ticket affects; add '{"screens":[id…]}' to read others from app.more.`,
       permission: "design:read",
       parameters: [{ name: "screens", type: "array", description: "On a design ticket's canvas: ids of more app screens to read whole, from app.more.", required: false }],
       roles: ROLES,

@@ -11,6 +11,15 @@ A canvas the user and the design agent edit together, with one toolset.
   with the design tokens) that the app draws natively and the user selects
   and edits element by element. Older frames hold a full HTML page or an
   image instead.
+- **Several applications.** A project may hold more than one application (a
+  web app and a mobile app). Every room has an `application` name: an app
+  room is that application as it is, one per application
+  (`room.add role "app" application "Web"`), and a proposal room names the
+  application it is a direction for, so it merges into that app's room and
+  is an alternative only to directions for the same feature of the same
+  application. An empty `application` is the project's only application, so
+  single-app projects and stored canvases (which read with it empty) behave
+  as before. Proposals stay whole units: `application` is per room, not per screen.
 - **One set of operations** (`canvas.ts`): `room.add|update|remove|current|merge`,
   `rooms.combine`, `frame.add|update|remove`, `node.add|update|move|remove` for a design's
   elements. The Canvas view sends them to
