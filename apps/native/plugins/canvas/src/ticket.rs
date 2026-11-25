@@ -35,6 +35,10 @@ pub(crate) struct OpenTicket {
     /// The ticket's design sub-agent, once its conversation is open.
     pub agent: Option<AgentChat>,
     reads: Coalesced,
+    /// Asking whether to reset the proposals to zero.
+    confirm_reset: bool,
+    /// The reset is on its way.
+    resetting: bool,
     /// The application canvas's view (and whether it was fitted), restored
     /// when the ticket closes.
     app_view: (Viewport, bool),
@@ -114,6 +118,8 @@ impl CanvasScreen {
             page: None,
             agent: None,
             reads: Coalesced::default(),
+            confirm_reset: false,
+            resetting: false,
             app_view,
         });
         cx.emit(ScreenEvent::Changed);
@@ -277,6 +283,106 @@ impl CanvasScreen {
         );
     }
 
+    /// Ask (or stop asking) whether to reset the open ticket's proposals.
+    fn ask_reset(&mut self, asking: bool, cx: &mut Context<Self>) {
+        if let Some(ticket) = self.ticket.as_mut() {
+            ticket.confirm_reset = asking;
+        }
+        cx.notify();
+    }
+
+    /// Reset the open ticket's proposals to zero: the server stops its
+    /// sub-agent, gives it a fresh conversation and empties the isolated
+    /// canvas; the new conversation is then asked for round 1 from the brief.
+    fn reset_ticket(&mut self, cx: &mut Context<Self>) {
+        let (Some(project), Some(open)) = (self.project.clone(), self.ticket.as_mut()) else {
+            return;
+        };
+        if open.resetting {
+            return;
+        }
+        open.resetting = true;
+        let id = open.id.clone();
+        let ticket = open
+            .page
+            .as_ref()
+            .map(|page| page.ticket.clone())
+            .unwrap_or_else(|| {
+                self.tickets()
+                    .into_iter()
+                    .find(|ticket| ticket.id == id)
+                    .unwrap_or_default()
+            });
+        let url = format!("/api/canvas/{}/tickets/{}/reset", path(&project), path(&id));
+        self.error = None;
+        cx.notify();
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.send_json("POST", &url, json!({})),
+            move |this, result, cx| {
+                let Some(open) = this.ticket.as_mut().filter(|open| open.id == id) else {
+                    return;
+                };
+                open.resetting = false;
+                match result {
+                    Ok(value) => {
+                        open.confirm_reset = false;
+                        open.agent = None;
+                        this.selected = None;
+                        this.fitted = false;
+                        if let Some(conversation) = value["conversationId"].as_str() {
+                            let start = tickets::start_request(&ticket);
+                            this.pair_agent(&id, conversation.to_owned(), &ticket.title, Some(start), cx);
+                        }
+                    }
+                    Err(error) => this.error = Some(error.message()),
+                }
+                this.load_ticket(cx);
+                cx.notify();
+            },
+        );
+    }
+
+    /// Over the isolated canvas: the reset question while it is asked, else
+    /// the banner saying the application canvas is unchanged.
+    fn render_ticket_banner(&self, ticket: &Ticket, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.ticket.as_ref();
+        if !open.is_some_and(|open| open.confirm_reset) {
+            return Banner::warning(tickets::isolated_banner(ticket)).into_any_element();
+        }
+        let resetting = open.is_some_and(|open| open.resetting);
+        let question = open
+            .and_then(|open| open.page.as_ref())
+            .map(|page| tickets::reset_question(&page.canvas))
+            .unwrap_or_else(|| tickets::reset_question(&Default::default()));
+        Banner::warning(question)
+            .action(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .child(
+                        Button::new("canvas-ticket-reset-yes", tickets::RESET_CONFIRM)
+                            .danger()
+                            .pending(resetting)
+                            .pending_label(tickets::RESETTING)
+                            .on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| this.reset_ticket(cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("canvas-ticket-reset-no", tickets::RESET_KEEP)
+                            .disabled(resetting)
+                            .on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.ask_reset(false, cx)
+                                }),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
     /* The application canvas ---------------------------------------------- */
 
     /// The header chip on the application canvas.
@@ -438,6 +544,18 @@ impl CanvasScreen {
                             })),
                     )
                     .child(
+                        Button::new("canvas-ticket-reset", tickets::RESET)
+                            .tooltip_text(tickets::RESET_HINT)
+                            .disabled(
+                                self.ticket
+                                    .as_ref()
+                                    .is_none_or(|open| open.page.is_none() || open.resetting),
+                            )
+                            .on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| this.ask_reset(true, cx)),
+                            ),
+                    )
+                    .child(
                         div()
                             .text_size(text::control())
                             .text_color(color(base.dim))
@@ -453,7 +571,7 @@ impl CanvasScreen {
         let banner = div()
             .px(px(15.))
             .py(px(6.))
-            .child(Banner::warning(tickets::isolated_banner(&ticket)));
+            .child(self.render_ticket_banner(&ticket, cx));
         let root = div()
             .flex_1()
             .min_h_0()

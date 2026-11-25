@@ -377,6 +377,22 @@ test("a design ticket gets a design sub-agent of its own, told its ticket and br
   assert.match(lease.task.objective, /Make the ticket detail calmer/);
   const caller = await f.service.turnToolCaller(lease.tools?.token ?? "");
   assert.equal(caller?.conversationId, ticket.id, "its tool calls name the conversation, so the canvas tools find the ticket");
+  const fence = { runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch };
+  await f.service.handle("rt", { type: "planning.event", ...fence, event: { type: "session.started", payload: { sessionId: "sess-d", resumable: true } } });
+  await f.service.handle("rt", { type: "planning.complete", ...fence, status: "completed", summary: "Round 1." });
+
+  // Reset: a fresh conversation replaces it, so the agent starts over from the brief.
+  const fresh = await f.service.openCanvas("p1", "Design: Redesign ticket detail", "task_d", true);
+  assert.notEqual(fresh.id, ticket.id);
+  assert.equal(fresh.designTaskId, "task_d");
+  assert.equal((await f.service.openCanvas("p1", "Design: again", "task_d")).id, fresh.id, "still one per ticket");
+  assert.equal(await f.service.turnToolCaller(lease.tools?.token ?? ""), null, "the old turn's tools stop working");
+  assert.equal((await f.service.openCanvas("p1", "Design canvas")).id, project.id, "the project's canvas agent is untouched");
+  await assert.rejects(f.service.openCanvas("p1", "Design canvas", null, true), /Only a design ticket/);
+  await f.service.message(fresh.id, { text: "Start again", requestId: "d2" });
+  const again = (await f.service.lease("rt", ["codex"]))!;
+  assert.equal(again.resumeSessionId, null, "no earlier harness session resumes");
+  assert.match(again.task.objective, /Make the ticket detail calmer/, "the brief is kept");
 });
 
 test("each conversation kind's tool calls are checked under its own role", () => {

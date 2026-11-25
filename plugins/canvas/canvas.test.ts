@@ -649,3 +649,54 @@ test("a design ticket's sub-agent is grounded in the app screens the ticket affe
   assert.match(String(shown.ticket?.note), /grounding/);
   assert.equal(((await read!.handler({}, toolContext)) as ReturnType<typeof readable>).app, undefined, "the project's canvas agent reads the app room itself");
 });
+
+test("a design ticket's proposals are reset to zero and its agent starts over in a fresh conversation, leaving other canvases alone", async (t) => {
+  const db = await openMemoryDb();
+  const server = Fastify({ logger: false });
+  const storage = memoryStorage();
+  const store = new CanvasStore(storage);
+  registerCanvasRoutes(server, db, () => store);
+  // The core's routes, as the canvas calls them.
+  const calls: string[] = [];
+  server.post<{ Params: { id: string } }>("/api/planning/conversations/:id/stop", async (req) => {
+    calls.push(`stop ${req.params.id}`);
+    return { ok: true };
+  });
+  server.post<{ Body: { designTaskId: string; fresh?: boolean } }>("/api/projects/:projectId/planning/canvas", async (req) => {
+    calls.push(`open ${req.body.designTaskId}${req.body.fresh ? " fresh" : ""}`);
+    if (req.body.fresh) await db.rows(`update planning_conversations set id='pconv_new' where design_task_id=$1`, [req.body.designTaskId]);
+    return { ok: true, conversation: { id: req.body.fresh ? "pconv_new" : "pconv_t" } };
+  });
+  t.after(async () => { await server.close(); await db.close(); });
+  await db.rows(`insert into projects (id, name, slug) values ('p1', 'One', 'one')`);
+  for (const id of ["task_d", "task_e"]) await db.rows(`insert into project_tasks (id, project_id, title, kind, status) values ($1, 'p1', $1, 'design', 'backlog')`, [id]);
+  await db.rows(`insert into planning_conversations (id, project_id, title, kind, design_task_id) values ('pconv_t', 'p1', 'Design: task_d', 'canvas', 'task_d')`);
+  await store.apply("p1", app, "user");
+  const reset = (ticket: string) => server.inject({ method: "POST", url: `/api/canvas/p1/tickets/${ticket}/reset` });
+
+  assert.equal((await reset("task_d")).statusCode, 400, "a ticket not picked up has nothing to reset");
+  for (const id of ["task_d", "task_e"]) await server.inject({ method: "POST", url: `/api/canvas/p1/tickets/${id}/pickup`, payload: {} });
+  const round: CanvasOp[] = [{ op: "room.add", id: "round_1", title: "Round 1" }, { op: "frame.add", id: "r1p1", room: "round_1", name: "Split" }];
+  for (const id of ["task_d", "task_e"]) await store.apply(ticketCanvasKey("p1", id), round, "agent", "Round 1", false, true);
+  await server.inject({ method: "POST", url: "/api/canvas/p1/tickets/task_d/choose", payload: { frame: "r1p1" } });
+  calls.length = 0;
+
+  const done = await reset("task_d");
+  assert.equal(done.statusCode, 200);
+  assert.equal(done.json().conversationId, "pconv_new");
+  assert.deepEqual(calls, ["stop pconv_t", "open task_d fresh"], "the running turn is stopped before the conversation is replaced");
+  const page = (await server.inject({ method: "GET", url: "/api/canvas/p1/tickets/task_d" })).json();
+  assert.deepEqual([page.canvas.rooms, page.canvas.frames, page.ticket.rounds, page.ticket.proposals, page.ticket.chosen], [[], [], 0, 0, null]);
+  assert.equal(page.ticket.picked, true, "the ticket stays picked up, ready for a fresh round");
+  assert.equal((await store.history(ticketCanvasKey("p1", "task_d"))).at(-1)?.title, "Reset the proposals to start over", "history keeps what was there");
+
+  assert.equal(roundsOf(await store.read(ticketCanvasKey("p1", "task_e"))).length, 1, "another ticket's canvas is not affected");
+  assert.deepEqual((await store.read("p1")).frames.map((f) => f.id), ["home", "signin"], "the application canvas is not affected");
+
+  // A canvas whose stored parts are broken is recovered by a reset too.
+  const key = ticketCanvasKey("p1", "task_e");
+  await storage.put("canvas", key, { parts: 2 });
+  await assert.rejects(store.read(key));
+  assert.equal((await reset("task_e")).statusCode, 200);
+  assert.deepEqual((await store.read(key)).rooms, []);
+});

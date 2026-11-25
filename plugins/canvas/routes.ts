@@ -200,6 +200,33 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
     }),
   );
 
+  /**
+   * Reset a design ticket's proposals to zero so its design agent starts over
+   * from the brief: a turn still running is stopped, the sub-agent gets a
+   * fresh conversation (no earlier session or transcript carries over), and
+   * the isolated canvas is emptied as a new version with nothing chosen. The
+   * brief, the view it was picked up for and every other canvas are kept.
+   * The client then asks the new conversation for round 1.
+   */
+  app.post<{ Params: TicketParams }>("/api/canvas/:projectId/tickets/:ticketId/reset", (req, reply) =>
+    respond(reply, async () => {
+      const { projectId, ticketId } = req.params;
+      await project(projectId);
+      const row = await ticket(projectId, ticketId);
+      const key = ticketCanvasKey(projectId, ticketId);
+      if (!(await store().link(key))) throw new CanvasError("Pick the ticket up before resetting its proposals.");
+      if (row.conversation_id) await call(req, { method: "POST", url: `/api/planning/conversations/${encodeURIComponent(String(row.conversation_id))}/stop` });
+      const opened = await call(req, {
+        method: "POST",
+        url: `/api/projects/${encodeURIComponent(projectId)}/planning/canvas`,
+        payload: { title: ticketAgentTitle(String(row.title)), designTaskId: ticketId, fresh: true },
+      });
+      const conversationId = String(opened.conversation?.id ?? "");
+      if (!conversationId) throw new CanvasError("The design ticket's agent conversation could not be opened.");
+      return { ok: true, conversationId, canvas: stamped(await store().resetTicket(key)) };
+    }),
+  );
+
   /** The user's edits on a ticket's isolated canvas: the same operations, which never reach the app. */
   app.post<{ Params: TicketParams }>("/api/canvas/:projectId/tickets/:ticketId/ops", (req, reply) =>
     respond(reply, async () => {
