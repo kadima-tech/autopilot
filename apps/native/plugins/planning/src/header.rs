@@ -44,18 +44,6 @@ impl PlanningScreen {
                     .into_any_element(),
             );
         }
-        actions.push(
-            Button::new(
-                "planning-context",
-                if self.context_hidden {
-                    "Show context"
-                } else {
-                    "Hide context"
-                },
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_context(cx)))
-            .into_any_element(),
-        );
         let sub = div()
             .child(Tag::new(kind))
             .child(self.project_name())

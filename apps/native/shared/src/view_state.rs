@@ -25,8 +25,6 @@ pub struct PlanningState {
     /// The PM or breakout conversation last open, per project id.
     pub conversations: BTreeMap<String, String>,
     pub tab: Option<String>,
-    /// The active-work panel was hidden.
-    pub context_hidden: bool,
     /// The board's search, reveal toggles, scope and "who you are".
     pub board: BoardFilters,
 }
@@ -61,7 +59,6 @@ struct Legacy {
     project_tab: Option<String>,
     planning_tab: Option<String>,
     design_tab: Option<String>,
-    planning_context_hidden: bool,
     planning_board: BoardFilters,
 }
 
@@ -92,7 +89,6 @@ pub fn parse(text: &str) -> Option<ViewState> {
         serde_json::to_value(PlanningState {
             conversations: legacy.planning_conversations,
             tab: legacy.planning_tab,
-            context_hidden: legacy.planning_context_hidden,
             board: legacy.planning_board,
         })
         .ok()?,
@@ -131,7 +127,7 @@ mod tests {
               "screen": "planning",
               "planningConversations": { "proj_1": "conv_1" },
               "designTaskId": "task_1", "projectDetailId": "proj_1", "projectTab": "harnesses",
-              "planningTab": "board", "designTab": "options", "planningContextHidden": true,
+              "planningTab": "board", "designTab": "options",
               "planningBoard": { "query": "checkout" }
             }"#,
         )
@@ -151,7 +147,6 @@ mod tests {
             Some("conv_1")
         );
         assert_eq!(planning.tab.as_deref(), Some("board"));
-        assert!(planning.context_hidden);
         assert_eq!(planning.board.query, "checkout");
 
         let design: DesignState = state.view(ViewId::DESIGN);

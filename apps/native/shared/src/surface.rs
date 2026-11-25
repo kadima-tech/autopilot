@@ -295,7 +295,7 @@ mod tests {
             project_views: [("proj_1".to_owned(), "design".to_owned())].into_iter().collect(),
             views: [(
                 "planning".to_owned(),
-                serde_json::json!({ "tab": "board", "contextHidden": true }),
+                serde_json::json!({ "tab": "board" }),
             )]
             .into_iter()
             .collect(),

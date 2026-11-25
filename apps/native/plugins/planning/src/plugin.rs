@@ -39,7 +39,6 @@ impl Plugin for PlanningPlugin {
                     links,
                     saved.conversations,
                     PlanningTab::parse(saved.tab.as_deref()),
-                    saved.context_hidden,
                     chat,
                     cx,
                 )
@@ -99,7 +98,6 @@ impl View for PlanningView {
         serde_json::to_value(PlanningState {
             conversations: screen.remembered().clone(),
             tab: Some(screen.tab().key().to_owned()),
-            context_hidden: screen.context_hidden(),
             board: screen.board_filters().clone(),
         })
         .unwrap_or_default()

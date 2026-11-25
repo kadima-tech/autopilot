@@ -103,7 +103,6 @@ pub struct PlanningScreen {
     others: OtherTabs,
     /// The tab strip's horizontal scroll; the selected tab is kept in view.
     tabs_scroll: gpui::ScrollHandle,
-    context_hidden: bool,
     workstreams: Vec<Workstream>,
     tasks: Loaded<Vec<ProjectTask>>,
     tasks_read: screen::Coalesced,
@@ -171,7 +170,6 @@ impl PlanningScreen {
         links: LinkHandler,
         remembered: BTreeMap<String, String>,
         tab: PlanningTab,
-        context_hidden: bool,
         chat: ChatSlot,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -242,7 +240,6 @@ impl PlanningScreen {
             tab_focus,
             others: OtherTabs::default(),
             tabs_scroll,
-            context_hidden,
             workstreams: Vec::new(),
             tasks: Loaded::default(),
             tasks_read: screen::Coalesced::default(),
@@ -289,10 +286,6 @@ impl PlanningScreen {
 
     pub fn tab(&self) -> PlanningTab {
         self.tab
-    }
-
-    pub fn context_hidden(&self) -> bool {
-        self.context_hidden
     }
 
     /// The tab row the layout asks for. A selected row tab that left it
@@ -690,12 +683,6 @@ impl PlanningScreen {
         })
     }
 
-    fn toggle_context(&mut self, cx: &mut Context<Self>) {
-        self.context_hidden = !self.context_hidden;
-        cx.emit(ScreenEvent::Changed);
-        cx.notify();
-    }
-
     fn project_name(&self) -> String {
         self.projects
             .iter()
@@ -768,9 +755,6 @@ impl Render for PlanningScreen {
                 .min_w_0()
                 .flex()
                 .child(self.render_main(cx))
-                .when(!self.context_hidden, |el| {
-                    el.child(self.render_active_work(cx))
-                })
                 .into_any_element()
         };
         // Planning works on one project. The Head of Product, who
