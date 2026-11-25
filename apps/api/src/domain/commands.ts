@@ -177,8 +177,7 @@ import {
 } from "./discovery";
 import { deliverWorkflowEvent, discoveryGate, workflowEntryNodeId } from "./workflow-dispatch";
 import "./discovery-lead";
-import { containerForSurface } from "@autopilot/contracts";
-import { registerWorkflowHandler } from "./workflow-hooks";
+import { ensureEngineeringHandler, setDiscoveryEngineeringStart } from "./ci-responder";
 import {
   INVESTIGATION_START_NOTE,
   investigationDue,
@@ -485,23 +484,18 @@ function verifyStateOf(result: { ok: boolean; detail: string; checkout?: ExecChe
 
 let activeCommands: CommandService | null = null;
 
-/** A discovery turn that finished ready starts engineering once, on the live command service. */
+/** A discovery turn that finished ready starts engineering once, on the live command service. Shares the engineering container's `ticket.ready` handler with the CI fix node. */
 function registerEngineeringStart(): void {
-  const agent = containerForSurface("workstream")?.id ?? "autopilot.engineering/agent";
-  registerWorkflowHandler({
-    agent,
-    capability: "engineering",
-    event: "ticket.ready",
-    handle: async (ctx) => {
-      if (ctx.payload.fromDiscovery !== true || !activeCommands) return null;
-      const taskId = typeof ctx.payload.taskId === "string" ? ctx.payload.taskId : "";
-      if (!taskId) return null;
-      const repoId = typeof ctx.payload.repoId === "string" ? ctx.payload.repoId : undefined;
-      const actorId = typeof ctx.payload.actorId === "string" ? ctx.payload.actorId : "discovery";
-      const trigger = typeof ctx.payload.trigger === "string" ? ctx.payload.trigger : "discovery";
-      return activeCommands.startProjectTask(taskId, actorId, trigger, { fromWorkflow: true, ...(repoId ? { repoId } : {}) });
-    },
+  setDiscoveryEngineeringStart(async (ctx) => {
+    if (!activeCommands) return null;
+    const taskId = typeof ctx.payload.taskId === "string" ? ctx.payload.taskId : "";
+    if (!taskId) return null;
+    const repoId = typeof ctx.payload.repoId === "string" ? ctx.payload.repoId : undefined;
+    const actorId = typeof ctx.payload.actorId === "string" ? ctx.payload.actorId : "discovery";
+    const trigger = typeof ctx.payload.trigger === "string" ? ctx.payload.trigger : "discovery";
+    return activeCommands.startProjectTask(taskId, actorId, trigger, { fromWorkflow: true, ...(repoId ? { repoId } : {}) });
   });
+  ensureEngineeringHandler();
 }
 
 export class CommandService {
