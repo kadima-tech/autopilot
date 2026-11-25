@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { containerFromContribution, routeWorkflowEvent } from "@autopilot/contracts";
+import { builtinNodeContainers, containerFromContribution, routeWorkflowEvent } from "@autopilot/contracts";
 import { readFileSync } from "node:fs";
+import { approvedDesignReachesEngineering } from "../../apps/api/src/domain/design-handoff";
 import { prepareDiscoveryRun } from "../../apps/api/src/domain/discovery";
 import { deliverWorkflowEvent, discoveryGate, type WorkflowPublishResult } from "../../apps/api/src/domain/workflow-dispatch";
 import { openMemoryDb } from "../../apps/api/src/db/testing";
@@ -36,13 +37,33 @@ test("the manifest is a discovery container and is not a built-in catalog entry"
   const container = containerFromContribution(manifest.id, manifest.contributes[0]!);
   assert.equal(container?.id, DISCOVERY_AGENT);
   assert.equal(container?.capability, "discovery");
-  assert.deepEqual(container?.subscribes, ["ticket.ready"]);
+  assert.deepEqual(container?.subscribes, ["ticket.ready", "design.approved"]);
   assert.deepEqual(container?.emits, ["ticket.ready", "work.state_changed"]);
   assert.deepEqual(container?.prompt, ["role.discovery"]);
   assert.equal(container?.output?.file, "discovery.json");
   const deliveries = routeWorkflowEvent(workflow, { type: "ticket.ready", sourceNodeId: "planning" }, [container!]);
   assert.equal(deliveries[0]?.capability, "discovery");
   assert.equal(deliveries[0]?.to.id, "discovery");
+});
+
+test("an approved design can go to discovery, and reaches engineering only through discovery's ticket.ready", () => {
+  const container = containerFromContribution(manifest.id, manifest.contributes[0]!)!;
+  const containers = [...builtinNodeContainers(), container];
+  const design = { id: "design", title: "Design", plugin: "autopilot.design", view: "autopilot.design/view", agent: "autopilot.design/agent", order: 3, lead: false };
+  const throughDiscovery = {
+    ...workflow,
+    nodes: [...workflow.nodes, design],
+    links: [...workflow.links, { from: "planning", to: "design", trigger: "design.requested" }, { from: "design", to: "discovery", trigger: "design.approved" }],
+  };
+  const deliveries = routeWorkflowEvent(throughDiscovery, { type: "design.approved", sourceNodeId: "design" }, containers);
+  assert.deepEqual(
+    deliveries.map((delivery) => [delivery.to.id, delivery.capability]),
+    [["discovery", "discovery"]],
+  );
+  assert.equal(approvedDesignReachesEngineering(throughDiscovery, "design", containers), true);
+
+  const deadEnd = { ...throughDiscovery, links: throughDiscovery.links.filter((link) => !(link.from === "discovery" && link.to === "engineering")) };
+  assert.equal(approvedDesignReachesEngineering(deadEnd, "design", containers), false, "discovery without a line on to engineering does not hand the design over");
 });
 
 async function project() {

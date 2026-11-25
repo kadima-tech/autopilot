@@ -13,7 +13,7 @@
       "kind": "node",
       "title": "Discovery",
       "capability": "discovery",
-      "subscribes": ["ticket.ready"],
+      "subscribes": ["ticket.ready", "design.approved"],
       "emits": ["ticket.ready", "work.state_changed"],
       "view": "autopilot.planning/view",
       "prompt": ["role.discovery"],

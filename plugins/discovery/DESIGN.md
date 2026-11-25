@@ -31,8 +31,22 @@ them. `needs_human` stays its own status.
 
 ## Events
 
-The container subscribes to `ticket.ready` and emits `ticket.ready` and
-`work.state_changed`.
+The container subscribes to `ticket.ready` and `design.approved` and emits
+`ticket.ready` and `work.state_changed`.
+
+`design.approved` lets a project put discovery between Design and
+Engineering. A finished design can still span several repositories, or
+affect work already in flight, so its implementation is judged like any
+other package. Discovery is the node that makes that judgement. It already
+reads the ticket's design status and reports split, block and question back
+to the lead. Routing the design through the Project Lead would only relay
+it: the lead would hand `ticket.ready` to discovery anyway. That adds a
+turn that judges nothing new, and it fixes a route that the workflow should
+leave to the project. The pinned spec still reaches engineering. At
+kick-off, `approvedDesignReachesEngineering` (`design-handoff.ts`) accepts
+`design.approved` that goes to engineering directly, or to discovery whose
+`ticket.ready` is linked on to engineering. A discovery node with no line on
+to engineering does not count.
 
 A feature start delivers `ticket.ready` from the entry. When a discovery
 capability receives it, the handler queues a node turn (`host.turns`,
