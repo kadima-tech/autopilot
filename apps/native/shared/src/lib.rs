@@ -83,6 +83,7 @@ pub mod layout;
 pub mod layout_edit;
 pub mod navigation;
 pub mod local_plugins;
+pub mod local_runtime;
 pub use autopilot_platform::machine;
 pub mod markdown;
 pub mod panel_sizes;

@@ -58,12 +58,27 @@ them, installs them and relaunches into them.
    `AUTOPILOT_API_URL=https://… open /Applications/Autopilot.app`, or run
    `/Applications/Autopilot.app/Contents/MacOS/autopilot-engineering --api https://…`.
    An update relaunches against the same control plane.
+5. The app also starts **this computer's runtime**: the worker the bundle
+   ships (`Contents/MacOS/autopilot-worker`) runs as the app's child against
+   the same control plane (`ws://…/api/worker`), so the Mac takes work
+   without a checkout or `pnpm dev`. It runs as `rt_local` unless
+   `RUNTIME_ID` says otherwise, so a Mac that ran a worker before keeps its
+   identity and approval. It presents `AUTOPILOT_WORKER_TOKEN`, else the
+   app's `AUTOPILOT_API_TOKEN`, and gets the PATH of your login shell, so
+   the harness CLIs resolve even when the app is opened from the Finder. It
+   logs to `~/.autopilot/runtimes/rt_local/worker.log`, is started again if
+   it stops, and stops when the app quits. The app starts none while
+   another worker runs on the computer (it looks again every 30 s), when
+   `pnpm native` launched it, for a `--capture` or `--control` run, or with
+   `AUTOPILOT_LOCAL_WORKER=0`; `AUTOPILOT_LOCAL_WORKER=1` starts it even
+   beside another worker.
 
 **Autopilot → Check for Updates…** always reports a result: a newer build to
 install, "You're up to date", or why the check failed. The dialog names the
 running version, build number and commit. Bug reports carry the version too
-(`Autopilot native/0.1.N+N`). Active runs never hold an install back:
-they run on workers, which the app neither starts nor stops. A build compiled
+(`Autopilot native/0.1.N+N`). Active runs never hold an install back. The
+relaunch stops the runtime the app started, which stops that computer's
+runs; workers the app did not start are left alone. A build compiled
 locally (`pnpm native`) has no build number. It never polls and is never
 replaced in place.
 

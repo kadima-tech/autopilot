@@ -11,6 +11,8 @@ const root = path.resolve(import.meta.dirname, "..");
 
 export const BUNDLE_ID = "tech.kadima.autopilot.native";
 export const BUNDLE_EXECUTABLE = "autopilot-engineering";
+/** The worker a published app ships beside its executable and starts as this computer's runtime. */
+export const BUNDLE_WORKER = "autopilot-worker";
 
 /** What a local build says it is: no build number, so it is never offered an update. */
 export const LOCAL_BUILD = { version: "0.1.0", build: "0", commit: "" };
@@ -42,11 +44,18 @@ function infoPlist({ version, build, commit }) {
 `;
 }
 
+function sign(target) {
+  const signed = spawnSync("codesign", ["--force", "--sign", "-", target], { stdio: "inherit" });
+  if (signed.status !== 0) throw new Error(`could not sign ${target}`);
+}
+
 /**
  * Wrap `binary` in `<dir of binary>/Autopilot.app` (or `app` when given),
- * sign it ad hoc and return the bundle's path.
+ * sign it ad hoc and return the bundle's path. With `worker`, that binary
+ * ships beside the app's executable and the app starts it as this computer's
+ * runtime (`apps/native/engineering/src/local_runtime.rs`).
  */
-export function bundleApp(binary, { identity = LOCAL_BUILD, app = path.join(path.dirname(binary), "Autopilot.app") } = {}) {
+export function bundleApp(binary, { identity = LOCAL_BUILD, app = path.join(path.dirname(binary), "Autopilot.app"), worker = null } = {}) {
   const macos = path.join(app, "Contents/MacOS");
   const resources = path.join(app, "Contents/Resources");
   fs.mkdirSync(macos, { recursive: true });
@@ -54,7 +63,15 @@ export function bundleApp(binary, { identity = LOCAL_BUILD, app = path.join(path
   fs.writeFileSync(path.join(app, "Contents/Info.plist"), infoPlist(identity));
   fs.copyFileSync(path.join(root, "apps/native/engineering/assets/icon.icns"), path.join(resources, "icon.icns"));
   fs.copyFileSync(binary, path.join(macos, BUNDLE_EXECUTABLE));
-  const signed = spawnSync("codesign", ["--force", "--sign", "-", app], { stdio: "inherit" });
-  if (signed.status !== 0) throw new Error(`could not sign ${app}`);
+  const shipped = path.join(macos, BUNDLE_WORKER);
+  if (worker) {
+    fs.copyFileSync(worker, shipped);
+    // A nested program is signed before the bundle around it.
+    sign(shipped);
+  } else {
+    // A development bundle runs under `pnpm native`, which starts the worker itself.
+    fs.rmSync(shipped, { force: true });
+  }
+  sign(app);
   return app;
 }
