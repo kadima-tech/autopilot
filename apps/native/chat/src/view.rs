@@ -12,7 +12,7 @@ use crate::timeline::{self, StatusClock, StatusFace};
 use crate::write::{decide_key, Outcome, WriteState};
 use autopilot_shared::attachments::Attachment;
 use autopilot_shared::chat::{
-    running_calls, ChatEntry, ChatRef, ConfigurationRequestView, ConfigurationScope, PendingAction,
+    activity_ticking, running_calls, ChatEntry, ChatRef, ConfigurationRequestView, ConfigurationScope, PendingAction,
     PendingMessage, RoleLabels, StatusFacts,
 };
 use autopilot_shared::images::AttachmentRef;
@@ -319,7 +319,7 @@ impl<S: ChatSource> ChatView<S> {
                     (
                         entry.key.clone(),
                         entry.created_at.clone(),
-                        activity.live,
+                        activity_ticking(activity),
                         activity.duration.clone(),
                     )
                 })
