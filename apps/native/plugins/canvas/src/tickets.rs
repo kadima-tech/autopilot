@@ -36,6 +36,8 @@ pub struct Ticket {
     pub rounds: u64,
     pub proposals: u64,
     pub chosen: Option<String>,
+    /// The proposal approved and pinned for engineering, once it is.
+    pub approved: Option<String>,
     pub conversation_id: Option<String>,
 }
 
@@ -162,12 +164,83 @@ pub fn label_of(canvas: &Canvas, frame: &str) -> Option<String> {
     })
 }
 
-/// The note under the agent panel: what is chosen, and where approval goes.
+/// The header's note: what is approved and where it went, else what is
+/// chosen and that approving it is the next step.
 pub fn chosen_note(canvas: &Canvas, ticket: &Ticket) -> String {
-    match ticket.chosen.as_deref().and_then(|frame| label_of(canvas, frame)) {
-        Some(label) => format!("Chosen {label}. Approval continues in the existing gate."),
+    let label = |frame: &Option<String>| frame.as_deref().and_then(|frame| label_of(canvas, frame));
+    if let Some(label) = label(&ticket.approved) {
+        return format!("Approved {label} · {}", handed_to(ticket));
+    }
+    match label(&ticket.chosen) {
+        Some(label) => format!("Chosen {label} · not approved yet"),
         None => NOTHING_CHOSEN.to_owned(),
     }
+}
+
+/// Where an approved proposal went: the feature ticket it is pinned on.
+fn handed_to(ticket: &Ticket) -> String {
+    if ticket.feature.is_empty() {
+        "pinned for Engineering".to_owned()
+    } else {
+        format!("pinned to “{}” for Engineering", ticket.feature)
+    }
+}
+
+/// The banner once a proposal is approved: that it is committed, and where.
+pub fn approved_banner(canvas: &Canvas, ticket: &Ticket) -> Option<String> {
+    let label = label_of(canvas, ticket.approved.as_deref()?)?;
+    Some(format!(
+        "Approved {label}: it is the design {}; Engineering builds from it. The design ticket is done.",
+        handed_to(ticket)
+    ))
+}
+
+/// What a proposal's button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoiceStep {
+    /// Make this the chosen proposal.
+    Choose,
+    /// Approve the chosen proposal and hand it to engineering.
+    Approve,
+    /// Nothing: a proposal is already approved.
+    Closed,
+}
+
+/// The button under a proposal: its label, whether it is the primary one,
+/// and what it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Choice {
+    pub label: &'static str,
+    pub primary: bool,
+    pub step: ChoiceStep,
+}
+
+/// The button under `frame`: choose it; once chosen, approve it; once a
+/// proposal is approved, nothing more (the approved one says so).
+pub fn choice(ticket: &Ticket, frame: &str) -> Choice {
+    match (ticket.approved.as_deref(), ticket.chosen.as_deref()) {
+        (Some(approved), _) => Choice {
+            label: if approved == frame { APPROVED } else { USE_THIS },
+            primary: approved == frame,
+            step: ChoiceStep::Closed,
+        },
+        (None, Some(chosen)) if chosen == frame => Choice {
+            label: APPROVE,
+            primary: true,
+            step: ChoiceStep::Approve,
+        },
+        _ => Choice {
+            label: USE_THIS,
+            primary: false,
+            step: ChoiceStep::Choose,
+        },
+    }
+}
+
+/// When approving failed: what went wrong, in the server's words, and that
+/// the choice is kept to approve again once it is fixed.
+pub fn approve_failed(error: &str) -> String {
+    format!("The proposal was not approved: {error} Your choice is kept, so you can approve again.")
 }
 
 /// The ticket list's action for a ticket: open it, or pick it up (for the
@@ -274,7 +347,10 @@ pub const OPENING_AGENT: &str = "Opening the design agent…";
 pub const FEEDBACK_PLACEHOLDER: &str = "Feedback for the next round…";
 pub const NEWEST: &str = "Newest ▸";
 pub const USE_THIS: &str = "Use this";
-pub const CHOSEN: &str = "Chosen";
+pub const APPROVE: &str = "Approve this design";
+pub const APPROVING: &str = "Approving…";
+pub const APPROVED: &str = "Approved";
+pub const TRY_AGAIN: &str = "Try again";
 pub const NOTHING_CHOSEN: &str = "Nothing chosen yet.";
 pub const NO_ROUNDS: &str = "No proposals yet. The design agent drafts round 1 from the brief; your feedback starts the next round.";
 pub const OPENING_CANVAS: &str = "Opening the ticket's canvas…";
@@ -364,14 +440,37 @@ mod tests {
     }
 
     #[test]
-    fn the_choice_points_at_the_existing_gate() {
+    fn a_chosen_proposal_is_approved_next_and_then_says_where_it_went() {
         let canvas = canvas();
         let mut t = ticket(Some("detail"), 3, true);
         assert_eq!(chosen_note(&canvas, &t), NOTHING_CHOSEN);
+        assert_eq!(choice(&t, "b").step, ChoiceStep::Choose);
         t.chosen = Some("b".into());
-        assert_eq!(chosen_note(&canvas, &t), "Chosen P2 · r1. Approval continues in the existing gate.");
+        assert_eq!(chosen_note(&canvas, &t), "Chosen P2 · r1 · not approved yet");
+        assert_eq!(choice(&t, "b"), Choice { label: APPROVE, primary: true, step: ChoiceStep::Approve });
+        assert_eq!(choice(&t, "a"), Choice { label: USE_THIS, primary: false, step: ChoiceStep::Choose });
+        assert_eq!(approved_banner(&canvas, &t), None);
+
+        t.approved = Some("b".into());
+        t.feature = "Ticket detail v2".into();
+        assert_eq!(chosen_note(&canvas, &t), "Approved P2 · r1 · pinned to “Ticket detail v2” for Engineering");
+        assert_eq!(
+            approved_banner(&canvas, &t).as_deref(),
+            Some("Approved P2 · r1: it is the design pinned to “Ticket detail v2” for Engineering; Engineering builds from it. The design ticket is done.")
+        );
+        assert_eq!(choice(&t, "b"), Choice { label: APPROVED, primary: true, step: ChoiceStep::Closed });
+        assert_eq!(choice(&t, "a").step, ChoiceStep::Closed, "nothing else can be chosen once approved");
+
         t.chosen = Some("gone".into());
+        t.approved = None;
         assert_eq!(chosen_note(&canvas, &t), NOTHING_CHOSEN);
+    }
+
+    #[test]
+    fn a_failed_approval_says_why_and_that_it_can_be_retried() {
+        let said = approve_failed("The Canvas node in this project's workflow is not connected to Engineering.");
+        assert!(said.starts_with("The proposal was not approved: The Canvas node"));
+        assert!(said.ends_with("Your choice is kept, so you can approve again."));
     }
 
     #[test]
@@ -419,7 +518,7 @@ mod tests {
     #[test]
     fn a_page_reads_leniently() {
         let page: TicketPage = serde_json::from_value(json!({
-            "ticket": { "id": "task_d", "title": "T", "view": null, "chosen": "a", "picked": true },
+            "ticket": { "id": "task_d", "title": "T", "view": null, "chosen": "a", "approved": null, "picked": true },
             "canvas": { "rooms": [], "frames": [] }
         }))
         .unwrap();

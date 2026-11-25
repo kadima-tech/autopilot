@@ -28,8 +28,8 @@ export default defineTrustedPlugin({
   },
   // Registered once per process, before the plugin may have started; they
   // answer only while it is in effect and read the store of the latest setup.
-  routes(app, { db }) {
-    registerCanvasRoutes(app, db, started);
+  routes(app, { db, store }) {
+    registerCanvasRoutes(app, db, started, () => store.bus.emit("message", { kind: "board" }));
   },
 });
 

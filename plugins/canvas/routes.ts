@@ -1,11 +1,15 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest, InjectOptions } from "fastify";
 import { z } from "zod";
 import type { Db } from "../../apps/api/src/db";
-import { AGENT_TITLE, type CanvasTarget, type CanvasTargetResolver } from "./agent";
+import { projectWorkflow } from "@autopilot/contracts";
+import { approvedDesignReachesEngineering } from "../../apps/api/src/domain/design-handoff";
+import { approveDesignProposal } from "../../apps/api/src/domain/design-review";
+import { workflowContainers } from "../../apps/api/src/domain/workflow-dispatch";
+import { AGENT_TITLE, PLUGIN_ID, type CanvasTarget, type CanvasTargetResolver } from "./agent";
 import { CanvasError, roomStamp, type CanvasDoc, type CanvasVersion } from "./canvas";
 import { DESIGN_TOKENS } from "./design";
 import { StaleChangeError, type CanvasLinks, type CanvasStore } from "./store";
-import { appFrames, roundsOf, ticketCanvasKey, ticketHints, ticketView, type CanvasTicket } from "./tickets";
+import { APPROVED_CLOSED, appFrames, handoffBlocked, proposalSpec, roundsOf, ticketCanvasKey, ticketHints, ticketView, type CanvasTicket } from "./tickets";
 
 type Params = { projectId: string };
 
@@ -76,7 +80,7 @@ function compact(version: CanvasVersion): CanvasVersion {
  * The canvas's routes. Writes are refused with the canvas's own sentence; a
  * stale pending change is a 409 so the app can offer a refresh.
  */
-export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => CanvasStore) {
+export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => CanvasStore, boardChanged: () => void = () => {}) {
   const respond = async (reply: FastifyReply, work: () => Promise<unknown>) => {
     try {
       return await work();
@@ -127,6 +131,7 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
       rounds: rounds.length,
       proposals: rounds.reduce((sum, round) => sum + round.proposals.length, 0),
       chosen: link?.chosen ?? null,
+      approved: link?.approved ?? null,
       conversationId: row.conversation_id ? String(row.conversation_id) : null,
     };
   };
@@ -214,7 +219,9 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
       await project(projectId);
       const row = await ticket(projectId, ticketId);
       const key = ticketCanvasKey(projectId, ticketId);
-      if (!(await store().link(key))) throw new CanvasError("Pick the ticket up before resetting its proposals.");
+      const link = await store().link(key);
+      if (!link) throw new CanvasError("Pick the ticket up before resetting its proposals.");
+      if (link.approved) throw new CanvasError(APPROVED_CLOSED);
       if (row.conversation_id) await call(req, { method: "POST", url: `/api/planning/conversations/${encodeURIComponent(String(row.conversation_id))}/stop` });
       const opened = await call(req, {
         method: "POST",
@@ -240,16 +247,58 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
     }),
   );
 
-  /** Choose a proposal on a ticket's isolated canvas (or clear the choice); approval continues in the design gate. */
+  /** Choose a proposal on a ticket's isolated canvas (or clear the choice); approving it is the next step. */
   app.post<{ Params: TicketParams }>("/api/canvas/:projectId/tickets/:ticketId/choose", (req, reply) =>
     respond(reply, async () => {
       const { projectId, ticketId } = req.params;
       await ticket(projectId, ticketId);
       const body = ChooseBody.parse(req.body ?? {});
       const key = ticketCanvasKey(projectId, ticketId);
-      if (!(await store().link(key))) throw new CanvasError("Pick the ticket up before choosing a proposal.");
+      const link = await store().link(key);
+      if (!link) throw new CanvasError("Pick the ticket up before choosing a proposal.");
+      if (link.approved) throw new CanvasError(APPROVED_CLOSED);
       if (body.frame && !(await store().read(key)).frames.some((frame) => frame.id === body.frame)) throw new CanvasError("That proposal is not on the ticket's canvas.");
       return { ok: true, link: await store().setLink(key, { chosen: body.frame }) };
+    }),
+  );
+
+  /**
+   * Approve the chosen proposal and hand it to engineering. It is refused,
+   * with what to change, when the project's workflow does not carry an
+   * approved design from the Canvas node to engineering, or when the design
+   * gate refuses it; nothing is written then and the user can approve again.
+   * Approved, the proposal is the design ticket's pinned spec on its feature
+   * ticket and the ticket is done.
+   */
+  app.post<{ Params: TicketParams }>("/api/canvas/:projectId/tickets/:ticketId/approve", (req, reply) =>
+    respond(reply, async () => {
+      const { projectId, ticketId } = req.params;
+      await project(projectId);
+      const row = await ticket(projectId, ticketId);
+      const key = ticketCanvasKey(projectId, ticketId);
+      const link = await store().link(key);
+      if (!link) throw new CanvasError("Pick the ticket up before approving a proposal.");
+      if (link.approved) throw new CanvasError(APPROVED_CLOSED);
+      if (!link.chosen) throw new CanvasError("Choose a proposal before approving it.");
+      const canvas = await store().read(key);
+      const frame = canvas.frames.find((entry) => entry.id === link.chosen);
+      const round = roundsOf(canvas).find((entry) => entry.proposals.some((proposal) => proposal.id === link.chosen));
+      if (!frame || !round) throw new CanvasError("The chosen proposal is no longer on the ticket's canvas. Choose another one, then approve it.");
+      const configured = await db.one<{ configuration: unknown }>(`select configuration from projects where id=$1`, [projectId]);
+      const { workflow } = projectWorkflow(configured?.configuration);
+      const containers = await workflowContainers(db);
+      const blocked = handoffBlocked(workflow.nodes, PLUGIN_ID, (node) => approvedDesignReachesEngineering(workflow, node, containers));
+      if (blocked) throw new CanvasError(blocked);
+      const label = `P${round.proposals.indexOf(frame) + 1} · r${round.number}`;
+      const approved = await approveDesignProposal(db, {
+        designTaskId: ticketId,
+        artifact: proposalSpec(frame, String(row.title), label),
+        note: `Approved ${label} (${frame.name}) on the design ticket's canvas.`,
+      });
+      if (!approved.ok) throw new CanvasError(approved.error ?? "The proposal could not be approved.");
+      await store().setLink(key, { approved: frame.id });
+      boardChanged();
+      return { ok: true, ticket: await ticketOf(projectId, row, await store().read(projectId)) };
     }),
   );
 

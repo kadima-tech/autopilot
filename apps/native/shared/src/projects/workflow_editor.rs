@@ -1384,9 +1384,10 @@ mod tests {
             response: None,
             rest: Map::new(),
         });
-        workflow.links.swap(0, 4);
+        let last = workflow.links.len() - 1;
+        workflow.links.swap(0, last);
         let canvas = WorkflowCanvas::showing(workflow.clone(), offers());
-        assert_eq!(canvas.workflow().links.len(), 4);
+        assert_eq!(canvas.workflow().links.len(), 5);
         let kept = &canvas.workflow().links[link_index(&canvas, "planning", "engineering")];
         assert_eq!(kept.response.as_deref(), Some("work.reported"));
         round_trips(&canvas);
@@ -1394,7 +1395,7 @@ mod tests {
         let mut kept_apart = workflow;
         kept_apart.links[0].rest.insert("note".into(), json!("mine"));
         let canvas = WorkflowCanvas::showing(kept_apart, offers());
-        assert_eq!(canvas.workflow().links.len(), 5, "a link back with fields this build does not know stays as it is");
+        assert_eq!(canvas.workflow().links.len(), 6, "a link back with fields this build does not know stays as it is");
     }
 
     #[test]
@@ -1541,9 +1542,8 @@ mod tests {
         let link = link_index(&canvas, "planning", "canvas");
         assert!(canvas.set_action(link, "design.requested").is_ok());
         assert!(canvas.edges()[link].accepted);
-        let offered: Vec<_> = canvas.catalog(Some("canvas")).into_iter().map(|entry| entry.title).collect();
-        assert!(offered.contains(&"Engineering".to_owned()), "a line from Canvas offers Engineering: {offered:?}");
-        canvas.connect("canvas", "engineering").unwrap();
+        // The default already sends Canvas's approved designs to Engineering.
+        assert_eq!(canvas.connect("canvas", "engineering"), Err(EditError::DuplicateLink));
         let out = link_index(&canvas, "canvas", "engineering");
         assert_eq!(canvas.workflow().links[out].trigger.as_deref(), Some("design.approved"));
         assert!(canvas.edges()[out].accepted);
