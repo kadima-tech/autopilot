@@ -1,6 +1,7 @@
-//! A project's stored workflow (`configuration.workflow`). New in the Rust
-//! server, so it has no TypeScript module: the contract and its one rule
-//! (exactly one Project Lead) are `autopilot_contracts::project_workflow`.
+//! A project's stored workflow (`configuration.workflow`). The TypeScript
+//! module is `apps/api/src/domain/project-workflow.ts`; the contract and its
+//! rules (one Project Lead, which is the entry) are
+//! `autopilot_contracts::project_workflow`.
 //!
 //! The TypeScript `project.update` keeps the stored workflow when it saves a
 //! configuration as a whole (`keepProjectWorkflow`), so this is the only
