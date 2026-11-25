@@ -14,6 +14,7 @@ import { CiWatch, ciObserver } from "./domain/ci-observation";
 import { RepositoryCi } from "./domain/repository-ci";
 import { MACHINE_HEADER, recordUserMachine } from "./domain/user-computer";
 import { CommandService } from "./domain/commands";
+import { controlPlaneApi } from "./domain/investigate";
 import { syncConductorWorkspaces } from "./domain/conductor";
 import { syncAllIntegrations } from "./domain/integration-sync";
 import { migrateLegacyDesignReviews } from "./domain/design-tickets";
@@ -117,6 +118,8 @@ async function main() {
     },
   });
   const apiBaseUrl = process.env.AUTOPILOT_API_URL ?? `http://127.0.0.1:${PORT}`;
+  // An approved "Autopilot control plane" target reads this API with the user's access.
+  commands.investigations.attachControlPlaneApi(controlPlaneApi(apiBaseUrl, auth.apiToken));
   const memory = new MemoryService(db, store);
   const planning = new PlanningService(db, store, commands, DATA_DIR, apiBaseUrl, memory);
   const pmReports = new PmReporter(db, store);

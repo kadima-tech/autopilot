@@ -709,7 +709,8 @@ mod tests {
         ))
         .unwrap();
         assert!(!control.has_reach);
-        assert_eq!(control.facts.len(), 3);
+        assert_eq!(control.facts.len(), 4);
+        assert!(control.facts.iter().any(|fact| fact.starts_with("Reads · Its API (GET /api/…) with your access")), "{:?}", control.facts);
         let login = InvestigationApproval::from_data(&approval(
             "investigate_target",
             json!({ "target": "gcloud login", "kind": "login", "login": "gcloud", "computer": "Mac Studio", "reaches": ["computer", "project"], "approveLabel": "Allow this login" }),

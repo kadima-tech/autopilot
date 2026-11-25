@@ -5,7 +5,20 @@ import test from "node:test";
 import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
 import { CONTROL_PLANE_TARGET_NAME, createVaultKey, encryptHarnessCredential } from "@autopilot/contracts";
-import { READ_ONLY_POSTGRES, readCommand, shellPath, targetCwd, watchLogCommand, type InvestigateHub } from "./investigate";
+import Fastify from "fastify";
+import { registerAuth } from "./auth";
+import {
+  CONTROL_PLANE_AUTH_HINT,
+  READ_ONLY_POSTGRES,
+  controlPlaneApi,
+  controlPlaneApiPath,
+  controlPlaneApiRefusal,
+  readCommand,
+  shellPath,
+  targetCwd,
+  watchLogCommand,
+  type InvestigateHub,
+} from "./investigate";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import { recordUserMachine, resetUserMachineCache } from "./user-computer";
@@ -431,4 +444,74 @@ test("my computer is the one the user's app acts from, not the one the agent run
   const refused = await f.commands.investigateTool({ token: "token-1", op: "request", body: { kind: "login", login: "aws", scope: "Read S3" } });
   assert.equal(refused.ok, false);
   assert.match(refused.error ?? "", /user's computer runs no Autopilot worker/);
+});
+
+async function approvedControlPlane(f: Awaited<ReturnType<typeof fixture>>) {
+  const tool = await f.startRun();
+  const requested = await tool("request", { kind: "control-plane", scope: "Read the workstream the user reported" });
+  const asked = (await f.events("approval.requested")).find((event) => (event.payload as any).approvalId === requested.approvalId)!;
+  assert.match((asked.payload as any).detail, /Reads: Its API \(GET \/api\/…\) with your access; your token stays on the control plane/);
+  assert.deepEqual(await f.decide(requested.approvalId, "approved"), { ok: true });
+  return f.startRun();
+}
+
+test("an approved control plane reads its own API with the user's access, never showing the token", async (t) => {
+  const f = await fixture(t);
+  const token = "operator-token-0123456789abcdef";
+  const app = Fastify();
+  registerAuth(app, { apiToken: token, workerToken: token });
+  app.get("/api/projects", async () => ({ projects: [{ id: "proj_1", name: "Autopilot" }], echo: token }));
+  app.get("/api/stream", async (_req, reply) => {
+    reply.raw.writeHead(200, { "content-type": "text/event-stream" });
+    reply.raw.write("data: {}\n\n");
+    return reply;
+  });
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  t.after(() => app.close());
+  const base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
+
+  // Without the user's access the control plane answers 401: the failure this read replaces.
+  assert.equal((await fetch(`${base}/api/projects`)).status, 401);
+
+  f.commands.investigations.attachControlPlaneApi(controlPlaneApi(base, token));
+  const tool = await approvedControlPlane(f);
+  const projects = await tool("read", { target: CONTROL_PLANE_TARGET_NAME, path: "/api/projects" });
+  assert.equal(projects.status, 200);
+  assert.equal(projects.ran, true);
+  assert.match(projects.output, /"name":"Autopilot"/);
+  assert.doesNotMatch(projects.output, new RegExp(token), "the operator token never reaches the run");
+  // A URL to the control plane is read from the control plane itself.
+  assert.equal((await tool("read", { target: CONTROL_PLANE_TARGET_NAME, path: "http://192.168.2.188:3011/api/projects" })).status, 200);
+  // A stream is not read, and sign-in is refused.
+  assert.match((await tool("read", { target: CONTROL_PLANE_TARGET_NAME, path: "/api/stream" })).output, /a stream/);
+  const signIn = await f.commands.investigateTool({ token: "token-2", op: "read", body: { target: CONTROL_PLANE_TARGET_NAME, path: "/api/auth/session" } });
+  assert.equal(signIn.ok && (signIn.result as any).ok, false);
+  const call = (await f.events("tool.call")).find((event) => (event.payload as any).args?.path === "GET /api/projects");
+  assert.ok(call, "the read is kept on the run");
+  assert.equal(f.hub.ran.length, 0, "nothing runs on a computer for it");
+});
+
+test("a control-plane read names an API path, a view or nothing it reads", () => {
+  assert.equal(controlPlaneApiPath("/api/workstreams/ws_1?cursor=3"), "/api/workstreams/ws_1?cursor=3");
+  assert.equal(controlPlaneApiPath("http://192.168.2.188:3011/api/projects"), "/api/projects");
+  assert.equal(controlPlaneApiPath("/api/../etc/passwd"), null);
+  assert.equal(controlPlaneApiPath("runtimes"), null);
+  assert.equal(controlPlaneApiPath("file:///api/x"), null);
+  assert.equal(controlPlaneApiRefusal("/api/projects"), null);
+  for (const path of ["/api/auth/login", "/api/worker", "/api/git/repo/info/refs", "/api/agent/tools/x"]) assert.ok(controlPlaneApiRefusal(path), path);
+  assert.equal(controlPlaneApiRefusal("/api/workers-list"), null, "a prefix matches whole segments");
+});
+
+test("a read that meets an Autopilot control plane's 401 is pointed at the control-plane target", async (t) => {
+  const f = await fixture(t);
+  const tool = await f.startRun();
+  await approvedTarget(f, tool);
+  f.hub.investigateExec = (input) => {
+    f.hub.ran.push(input);
+    return Promise.resolve({ ok: true, detail: "Exited with status 0", output: "HTTP/1.1 401 Unauthorized\nx-autopilot-auth: required\n\n{}", exitCode: 0 });
+  };
+  await f.commands.investigations.addRule({ level: "project", behavior: "allow", pattern: "Fetch(domain:localhost)", projectId: "proj_1" }, "local-user");
+  const read = await tool("read", { target: "MyApp (dev build)", path: "http://localhost:3001/api/projects" });
+  assert.equal(read.decision, "allow", JSON.stringify(read));
+  assert.equal(read.hint, CONTROL_PLANE_AUTH_HINT);
 });

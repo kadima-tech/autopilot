@@ -777,16 +777,24 @@ pub fn is_investigation_env_var(name: &str) -> bool {
 }
 
 pub const CONTROL_PLANE_TARGET_NAME: &str = "Autopilot control plane";
-pub const CONTROL_PLANE_VIEWS: &[&str] = &["runtimes", "checkouts", "tool-errors"];
+/// What the control plane answers; `api` is any GET under `/api/`, read with
+/// the user's own access (the operator credential stays on the control plane).
+pub const CONTROL_PLANE_VIEWS: &[&str] = &["runtimes", "checkouts", "tool-errors", "api"];
 
 pub fn control_plane_view_labels() -> BTreeMap<&'static str, &'static str> {
     [
         ("runtimes", "Computers with their capabilities and worker version"),
         ("checkouts", "Where this project's repositories are checked out"),
         ("tool-errors", "Recent failed tool calls in this project"),
+        ("api", "Its API (GET /api/…) with your access; your token stays on the control plane"),
     ]
     .into_iter()
     .collect()
+}
+
+/// What a control-plane read names: one of its views, or an API path for `api`.
+pub fn control_plane_read_subjects() -> Vec<&'static str> {
+    CONTROL_PLANE_VIEWS.iter().map(|view| if *view == "api" { "/api/…" } else { view }).collect()
 }
 
 pub const LIVE_WRITE_REASON: &str = "Writes to a live system: always asks";

@@ -594,12 +594,14 @@
   "CONTROL_PLANE_VIEWS": [
     "runtimes",
     "checkouts",
-    "tool-errors"
+    "tool-errors",
+    "api"
   ],
   "CONTROL_PLANE_VIEW_LABELS": {
     "runtimes": "Computers with their capabilities and worker version",
     "checkouts": "Where this project's repositories are checked out",
-    "tool-errors": "Recent failed tool calls in this project"
+    "tool-errors": "Recent failed tool calls in this project",
+    "api": "Its API (GET /api/…) with your access; your token stays on the control plane"
   },
   "CORE_TOOL_HANDLERS": [
     "pr.open",

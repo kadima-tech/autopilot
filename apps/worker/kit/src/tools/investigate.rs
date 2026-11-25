@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use autopilot_contracts::investigate::control_plane_read_subjects;
 use serde_json::{json, Map, Value};
 
 use super::{await_decision, json_text as text, post, Auth, ToolConfig, ToolOutcome, Waited};
@@ -148,7 +149,7 @@ pub(super) fn render(op: &str, result: &Value) -> ToolOutcome {
                 let logs = target.get("logs").and_then(Value::as_array).map(|logs| logs.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default();
                 let reaches = match text(&target, "kind").as_str() {
                     "system" => format!("through {} · ${}", text(&target, "environment"), text(&target, "envVar")),
-                    "control_plane" => "control plane: read runtimes, checkouts, tool-errors".to_owned(),
+                    "control_plane" => format!("control plane: read {}", control_plane_read_subjects().join(", ")),
                     "login" => format!("your {} login", text(&target, "login")),
                     _ => format!("logs: {}", if logs.is_empty() { "-".into() } else { logs }),
                 };
@@ -169,6 +170,10 @@ pub(super) fn render(op: &str, result: &Value) -> ToolOutcome {
             let detail = text(result, "detail");
             if !detail.is_empty() {
                 lines.push(format!("[{detail}]"));
+            }
+            let hint = text(result, "hint");
+            if !hint.is_empty() {
+                lines.push(hint);
             }
             let failed = result.get("exitCode").and_then(Value::as_i64).is_some_and(|code| code != 0) || result.get("ran") == Some(&Value::Bool(false));
             ToolOutcome { stdout: lines, stderr: Vec::new(), code: i32::from(failed) }

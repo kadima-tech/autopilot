@@ -577,18 +577,28 @@ export function isInvestigationEnvVar(name: string): boolean {
 /** The name of the built-in target that is the Autopilot control plane itself. */
 export const CONTROL_PLANE_TARGET_NAME = "Autopilot control plane";
 
-/** What the control plane answers: `investigate read --target "Autopilot control plane" <view>`. */
-export const CONTROL_PLANE_VIEWS = ["runtimes", "checkouts", "tool-errors"] as const;
+/**
+ * What the control plane answers: `investigate read --target "Autopilot control plane" <view>`.
+ * `api` is any GET under `/api/`, read with the user's own access: the
+ * operator credential is added on the control plane and never reaches the run.
+ */
+export const CONTROL_PLANE_VIEWS = ["runtimes", "checkouts", "tool-errors", "api"] as const;
 export type ControlPlaneView = (typeof CONTROL_PLANE_VIEWS)[number];
 
 export const CONTROL_PLANE_VIEW_LABELS: Record<ControlPlaneView, string> = {
   runtimes: "Computers with their capabilities and worker version",
   checkouts: "Where this project's repositories are checked out",
   "tool-errors": "Recent failed tool calls in this project",
+  api: "Its API (GET /api/…) with your access; your token stays on the control plane",
 };
 
 export function isControlPlaneView(value: unknown): value is ControlPlaneView {
   return CONTROL_PLANE_VIEWS.includes(value as ControlPlaneView);
+}
+
+/** What a control-plane read names: one of its views, or an API path for `api`. */
+export function controlPlaneReadSubjects(): string[] {
+  return CONTROL_PLANE_VIEWS.map((view) => (view === "api" ? "/api/…" : view));
 }
 
 /** The reason a live write gives, beside the command. */

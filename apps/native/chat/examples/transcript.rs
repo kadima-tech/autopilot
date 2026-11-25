@@ -19,7 +19,9 @@
 //! approval-gated GitHub operation. `investigate` pins an investigation
 //! command approval and `investigate-target` a proposed target;
 //! `investigate-login` asks for the first use of one of the user's logins
-//! and `investigate-write` for one write to a live system through it.
+//! and `investigate-write` for one write to a live system through it;
+//! `investigate-control-plane` asks for the Autopilot control plane, whose
+//! API the agent then reads with the user's access.
 //! `discovery-access` pins the access a blocked discovery asks for while its
 //! run waits, and `discovery-answer` shows the composer answering it.
 
@@ -406,6 +408,21 @@ fn investigation_approval(variant: &str) -> ChatEntry {
                 }
             }),
         )
+    } else if variant == "investigate-control-plane" {
+        (
+            "apv_control_plane",
+            json!({
+                "approvalId": "apv_control_plane",
+                "action": "investigate_target",
+                "title": "Approve investigation target",
+                "scope": {
+                    "target": "Autopilot control plane", "kind": "control_plane", "computer": "Control plane", "project": "Autopilot",
+                    "scope": "Read the workstream whose Bash groups keep ticking, to reproduce it against the real data.",
+                    "reaches": [], "reach": "project",
+                    "approveLabel": "Approve", "declineLabel": "Decline", "alwaysAsk": true
+                }
+            }),
+        )
     } else if variant == "investigate-target" {
         (
             "apv_target",
@@ -509,7 +526,7 @@ fn model(state: &str) -> ChatViewModel {
     let (status, newest) = match state {
         "queued" => ("queued", 12),
         "discovery-access" | "discovery-answer" => ("running", 12),
-        "waiting" | "access" | "github" | "investigate" | "investigate-crowded" | "investigate-target" | "investigate-login" | "investigate-write" => ("pending_approval", 12),
+        "waiting" | "access" | "github" | "investigate" | "investigate-crowded" | "investigate-target" | "investigate-login" | "investigate-write" | "investigate-control-plane" => ("pending_approval", 12),
         "completed" => ("completed", 0),
         "failed" => ("failed", 0),
         "interrupted" => ("cancelled", 0),

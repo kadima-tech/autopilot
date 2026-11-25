@@ -25,7 +25,9 @@
  *    command, used once; no rule, hook or mode covers it;
  *  - the Autopilot control plane is a built-in target, approved once, that
  *    answers its own reads (runtimes, recorded checkouts, failed tool calls)
- *    for the project, in-process;
+ *    for the project, in-process, and any GET under `/api/` with the user's
+ *    own access: the operator credential is added here, on the control
+ *    plane, and never reaches the run;
  *  - a command run under one of the user's logins on a computer (`gcloud`,
  *    `aws`, `psql`, …) needs that login approved for the computer the first
  *    time (a `login` target, with a reach); later reads through it don't
@@ -46,6 +48,7 @@ import {
   INVESTIGATION_RULE_LEVELS,
   capInvestigationOutput,
   checkInvestigation,
+  controlPlaneReadSubjects,
   investigationDeclinedMessage,
   investigationHookDecision,
   investigationLoginQuestion,
@@ -142,6 +145,93 @@ export const CONTROL_PLANE_RUNTIME = "control-plane";
 export const READ_ONLY_POSTGRES = { PGOPTIONS: "-c default_transaction_read_only=on" };
 /** How many failed tool calls the control plane answers. */
 const TOOL_ERRORS_LIMIT = 50;
+/** How long a read of the control plane's API may take. */
+const CONTROL_PLANE_API_TIMEOUT_MS = 20_000;
+/** How much of an API answer is read before the rest is dropped. */
+const CONTROL_PLANE_API_MAX_BYTES = 512 * 1024;
+
+/**
+ * API paths a run never reads through the control plane, even with the
+ * user's access: signing in, the worker's socket, git transfers, and the
+ * endpoints that carry their own scoped tokens.
+ */
+const CONTROL_PLANE_API_REFUSED = ["/api/auth", "/api/worker", "/api/git", "/api/mcp", "/api/broker", "/api/agent/tools", "/api/planning/tools", "/api/voice/tools", "/api/hooks"];
+
+/**
+ * The API path (with its query) a control-plane read names: `/api/…`, or a
+ * URL whose path is under `/api/` (the agent may have found the control
+ * plane's address; it is always read from the control plane itself). Null
+ * when the subject names no API path.
+ */
+export function controlPlaneApiPath(subject: string): string | null {
+  const trimmed = subject.trim();
+  if (!trimmed.startsWith("/") && !/^https?:\/\//i.test(trimmed)) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed, "http://control-plane");
+  } catch {
+    return null;
+  }
+  if (!url.pathname.startsWith("/api/")) return null;
+  return `${url.pathname}${url.search}`;
+}
+
+/** Why the control plane will not read an API path for a run; null when it will. */
+export function controlPlaneApiRefusal(path: string): string | null {
+  const pathname = path.split("?")[0] ?? "";
+  const refused = CONTROL_PLANE_API_REFUSED.find((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+  return refused ? `${refused} is not read through the control plane: it signs in, streams or carries its own token.` : null;
+}
+
+/** One GET of the control plane's API, with the user's access. */
+export type ControlPlaneApi = (path: string) => Promise<{ status: number; contentType: string; body: string; truncated: boolean }>;
+
+/**
+ * Reads the control plane's API at `baseUrl` as the operator: the token is
+ * added here and the answer is capped; a stream is not read.
+ */
+export function controlPlaneApi(baseUrl: string, apiToken: string | null, fetcher: typeof fetch = fetch): ControlPlaneApi {
+  const origin = baseUrl.replace(/\/+$/, "");
+  return async (path) => {
+    const response = await fetcher(`${origin}${path}`, {
+      method: "GET",
+      headers: { accept: "application/json", ...(apiToken ? { authorization: `Bearer ${apiToken}` } : {}) },
+      signal: AbortSignal.timeout(CONTROL_PLANE_API_TIMEOUT_MS),
+    });
+    const contentType = response.headers.get("content-type") ?? "";
+    if (contentType.includes("text/event-stream")) {
+      await response.body?.cancel().catch(() => {});
+      return { status: response.status, contentType, body: "", truncated: true };
+    }
+    const reader = response.body?.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    let truncated = false;
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.byteLength;
+      if (size >= CONTROL_PLANE_API_MAX_BYTES) {
+        truncated = true;
+        await reader.cancel().catch(() => {});
+        break;
+      }
+    }
+    const raw = new TextDecoder().decode(Buffer.concat(chunks).subarray(0, CONTROL_PLANE_API_MAX_BYTES));
+    // The operator token is never answered, even by a route that would echo it.
+    const body = apiToken ? raw.split(apiToken).join("[redacted]") : raw;
+    return { status: response.status, contentType, body, truncated };
+  };
+}
+
+/** What an investigation read of an Autopilot control plane that wants a token is told. */
+export const CONTROL_PLANE_AUTH_HINT = `This is an Autopilot control plane asking for the user's token. Read it with their access instead: \`autopilot investigate read --target "${CONTROL_PLANE_TARGET_NAME}" /api/…\` (request that target with \`autopilot investigate request --kind control-plane\` if it is not approved yet).`;
+
+/** Whether a read's output is an Autopilot control plane's "authentication required" answer. */
+export function isControlPlaneAuthRequired(output: string): boolean {
+  return /^x-autopilot-auth:\s*required/im.test(output);
+}
 
 /** A stable key for a target name, so a re-request finds the same target. */
 export function investigationNameKey(name: string): string {
@@ -196,7 +286,9 @@ When the problem shows up on the user's computer or in their running app, look t
 
 Find out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.
 
-Live systems. A database, an API or a deployment is a target through an approved environment grant (\`propose_environment_access\`): \`autopilot investigate request --kind system --target "<name>" --grant <grant id or environment> [--env DATABASE_URL] --scope "<what and why>"\`. The grant's credential is put in that variable (default \`${INVESTIGATION_CREDENTIAL_ENV}\`) for each command, e.g. \`autopilot investigate run --target "<name>" -- psql "$DATABASE_URL" -c "select …"\`. Read-only queries (\`select\`, \`show\`, \`explain\`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (${INVESTIGATION_LOGINS.join(", ")}) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: \`autopilot investigate request --kind control-plane --scope "<why>"\`, then \`autopilot investigate read --target "${CONTROL_PLANE_TARGET_NAME}" <${CONTROL_PLANE_VIEWS.join("|")}>\` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.`;
+Live systems. A database, an API or a deployment is a target through an approved environment grant (\`propose_environment_access\`): \`autopilot investigate request --kind system --target "<name>" --grant <grant id or environment> [--env DATABASE_URL] --scope "<what and why>"\`. The grant's credential is put in that variable (default \`${INVESTIGATION_CREDENTIAL_ENV}\`) for each command, e.g. \`autopilot investigate run --target "<name>" -- psql "$DATABASE_URL" -c "select …"\`. Read-only queries (\`select\`, \`show\`, \`explain\`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (${INVESTIGATION_LOGINS.join(", ")}) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: \`autopilot investigate request --kind control-plane --scope "<why>"\`, then \`autopilot investigate read --target "${CONTROL_PLANE_TARGET_NAME}" <${controlPlaneReadSubjects().join("|")}>\` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls, or reads any GET of its API (\`/api/projects\`, \`/api/workstreams/<id>\`, …) with the user's own access.
+
+Access the user approved is theirs to lend: a target's logins, a grant's credential and the control plane's API run with the user's credentials, added by the platform without you seeing them. Use them instead of stopping on a 401, and never ask the user to paste a token or password.`;
 }
 
 interface TargetDetails {
@@ -284,8 +376,9 @@ interface ResolvedTarget {
 
 /** What a run, watch or command on the control plane is told: it answers reads only. */
 function controlPlaneReadsOnly(): string {
-  return `The control plane answers reads: \`autopilot investigate read --target "${CONTROL_PLANE_TARGET_NAME}" <${CONTROL_PLANE_VIEWS.join("|")}>\`.`;
+  return `The control plane answers reads: \`autopilot investigate read --target "${CONTROL_PLANE_TARGET_NAME}" <${controlPlaneReadSubjects().join("|")}>\`.`;
 }
+
 
 /** A line of a control-plane view: the facts that are known, joined. */
 function line(...parts: Array<string | null | undefined | false>): string {
@@ -302,6 +395,13 @@ export class Investigations {
     private store: EventStore,
     private hub: () => InvestigateHub | null,
   ) {}
+
+  /** How the control plane reads its own API for a run, with the user's access. */
+  private api: ControlPlaneApi | null = null;
+
+  attachControlPlaneApi(api: ControlPlaneApi) {
+    this.api = api;
+  }
 
   /* ---------------------------------------------------------------- */
   /* Reading what exists                                               */
@@ -628,7 +728,7 @@ export class Investigations {
     const key = investigationNameKey(name);
     const existing = await this.liveTargets(run.projectId, key);
     const approved = existing.find((row) => row.state === "approved");
-    if (approved) return { ok: true, state: "approved", targetId: String(approved.id), message: `${name} is approved; read ${CONTROL_PLANE_VIEWS.join(", ")}.` };
+    if (approved) return { ok: true, state: "approved", targetId: String(approved.id), message: `${name} is approved; read ${controlPlaneReadSubjects().join(", ")}.` };
     const waiting = existing.find((row) => row.state === "awaiting_approval" && row.approval_id);
     if (waiting) return { ok: true, state: "pending", targetId: String(waiting.id), approvalId: String(waiting.approval_id), message: "Waiting for the user to approve this target." };
     const targetId = newId("itg");
@@ -643,7 +743,7 @@ export class Investigations {
       `${name} · ${project}`,
       scope,
       ...CONTROL_PLANE_VIEWS.map((view) => `Reads: ${CONTROL_PLANE_VIEW_LABELS[view]}`),
-      "Approving keeps these reads for later runs in this project. The control plane changes nothing through them.",
+      "Approving keeps these reads for later runs in this project. The control plane changes nothing through them, and your token is never shown to the agent.",
     ];
     await this.insertApproval(run, approvalId, "investigate_target", "Approve investigation target", facts.join("\n"), {
       targetId,
@@ -1078,7 +1178,8 @@ export class Investigations {
     const output = capInvestigationOutput(redactSecrets(answer.output ?? ""));
     const exit = typeof answer.exitCode === "number" ? { exitCode: answer.exitCode } : {};
     await this.record(run, target, op, subject, mode, decision, { ok: answer.ok, output: output || answer.detail, ...exit });
-    return { ok: true, decision: "allow", ran: answer.ok, ...exit, output, detail: answer.detail };
+    const hint = isControlPlaneAuthRequired(output) ? { hint: CONTROL_PLANE_AUTH_HINT } : {};
+    return { ok: true, decision: "allow", ran: answer.ok, ...exit, output, detail: answer.detail, ...hint };
   }
 
   /** `investigate watch`: stream a log or a command while the user reproduces the issue. */
@@ -1175,13 +1276,40 @@ export class Investigations {
    * (computers are the user's, shared by every project). Read only.
    */
   private async controlPlaneRead(run: InvestigateRun, target: ResolvedTarget, subject: string): Promise<InvestigateResult> {
+    const apiPath = controlPlaneApiPath(subject);
+    if (apiPath) return this.controlPlaneApiRead(run, target, apiPath);
     const view = subject.toLowerCase();
-    if (!isControlPlaneView(view)) return { ok: false, error: `Read one of ${CONTROL_PLANE_VIEWS.join(", ")} from the control plane.` };
+    if (!isControlPlaneView(view) || view === "api") return { ok: false, error: `Read one of ${controlPlaneReadSubjects().join(", ")} from the control plane.` };
     const answer =
       view === "runtimes" ? await this.controlPlaneRuntimes() : view === "checkouts" ? await this.controlPlaneCheckouts(run.projectId) : await this.controlPlaneToolErrors(run.projectId);
     const output = capInvestigationOutput(redactSecrets(answer.lines.join("\n")));
     await this.record(run, target, "read", view, projectInvestigationMode((await this.project(run.projectId)).configuration), "allow", { ok: true, output });
     return { ok: true, decision: "allow", view, output, [view === "tool-errors" ? "toolErrors" : view]: answer.items };
+  }
+
+  /**
+   * `investigate read --target "Autopilot control plane" /api/…`: a GET of
+   * the control plane's API with the user's own access. Read only; the
+   * operator credential is added by \`controlPlaneApi\` and never answered.
+   */
+  private async controlPlaneApiRead(run: InvestigateRun, target: ResolvedTarget, path: string): Promise<InvestigateResult> {
+    const refusal = controlPlaneApiRefusal(path);
+    if (refusal) return { ok: false, error: refusal };
+    if (!this.api) return { ok: false, error: "This control plane cannot read its own API." };
+    let output: string;
+    let status = 0;
+    let ok = false;
+    try {
+      const answer = await this.api(path);
+      status = answer.status;
+      ok = answer.status >= 200 && answer.status < 400;
+      const body = answer.contentType.includes("text/event-stream") ? "(a stream; read a view or a non-streaming path instead)" : answer.body;
+      output = capInvestigationOutput(redactSecrets(`HTTP ${answer.status} ${answer.contentType}\n${body}${answer.truncated ? "\n…(cut)" : ""}`));
+    } catch (err) {
+      output = `GET ${path} failed: ${err instanceof Error ? err.message : String(err)}`;
+    }
+    await this.record(run, target, "read", `GET ${path}`, projectInvestigationMode((await this.project(run.projectId)).configuration), "allow", { ok, output });
+    return { ok: true, decision: "allow", view: "api", path, status, ran: ok, output };
   }
 
   /** Every approved computer: online or not, what it can run and the worker it runs. */
