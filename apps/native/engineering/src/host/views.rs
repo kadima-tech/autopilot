@@ -20,6 +20,7 @@ pub fn plugins(extra: &[Box<dyn Plugin>]) -> (Registry, Vec<KeyBinding>) {
     registry.install(&autopilot_plugin_canvas::CanvasPlugin);
     registry.install(&autopilot_plugin_planning::PlanningPlugin);
     registry.install(&autopilot_plugin_projects::ProjectsPlugin);
+    registry.install(&autopilot_plugin_workflow::WorkflowPlugin);
     registry.install(&autopilot_plugin_settings::SettingsPlugin);
     registry.install(&autopilot_plugin_workspace::WorkspacePlugin);
     registry.install(&autopilot_plugin_linear::LinearPlugin);

@@ -53,9 +53,13 @@ struct CatalogFile {
 #[serde(rename_all = "camelCase")]
 struct CatalogContainer {
     id: String,
+    plugin: String,
+    title: String,
     surface: Option<String>,
     capability: String,
     subscribes: Vec<String>,
+    #[serde(default)]
+    emits: Vec<String>,
     view: Option<String>,
     prompt: Vec<String>,
     tools: Vec<String>,
@@ -78,6 +82,38 @@ struct ContextFile {
 struct OutputFile {
     file: String,
     max_bytes: usize,
+}
+
+/// A built-in node container, the fields a project needs to place one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuiltinContainer {
+    pub id: String,
+    pub plugin: String,
+    pub title: String,
+    pub view: Option<String>,
+    pub capability: String,
+    pub emits: Vec<String>,
+    pub subscribes: Vec<String>,
+}
+
+/// The containers in `node-containers.json`. Listing one does not add it to a project.
+pub fn builtin_node_containers() -> &'static [BuiltinContainer] {
+    static LIST: OnceLock<Vec<BuiltinContainer>> = OnceLock::new();
+    LIST.get_or_init(|| {
+        catalog()
+            .iter()
+            .map(|container| BuiltinContainer {
+                id: container.id.clone(),
+                plugin: container.plugin.clone(),
+                title: container.title.clone(),
+                view: container.view.clone(),
+                capability: container.capability.clone(),
+                emits: container.emits.clone(),
+                subscribes: container.subscribes.clone(),
+            })
+            .collect()
+    })
+    .as_slice()
 }
 
 fn catalog() -> &'static [CatalogContainer] {
@@ -150,9 +186,12 @@ fn container_from_contribution(plugin_id: &str, contribution: &Value) -> Option<
     });
     Some(CatalogContainer {
         id: format!("{plugin_id}/{id}"),
+        plugin: plugin_id.to_string(),
+        title: contribution.get("title").and_then(Value::as_str).unwrap_or(id).to_string(),
         surface: contribution.get("surface").and_then(Value::as_str).map(str::to_string),
         capability: capability.to_string(),
         subscribes: string_list(contribution.get("subscribes")).into_iter().filter(|event| event_type(event)).collect(),
+        emits: string_list(contribution.get("emits")).into_iter().filter(|event| event_type(event)).collect(),
         view: contribution.get("view").and_then(Value::as_str).map(str::to_string),
         prompt: string_list(contribution.get("prompt")),
         tools: string_list(contribution.get("tools")),
@@ -228,6 +267,11 @@ pub fn lease_fields(surface: &str) -> Option<LeaseFields> {
     })
 }
 
+/// A dotted event name, such as `design.requested`.
+pub fn is_workflow_event(value: &str) -> bool {
+    event_type(value)
+}
+
 fn event_type(value: &str) -> bool {
     let mut parts = value.split('.');
     let head = parts.next().unwrap_or("");
@@ -245,7 +289,7 @@ pub fn link_trigger(trigger: Option<&str>, label: Option<&str>) -> Option<String
     LEGACY_LINKS.iter().find(|(known, _)| *known == label).map(|(_, event)| (*event).to_string())
 }
 
-fn node_agent<'a>(node: &'a ProjectWorkflowNode) -> Option<&'a str> {
+fn node_agent(node: &ProjectWorkflowNode) -> Option<&str> {
     if let Some(agent) = node.agent.as_deref() {
         return Some(agent);
     }
