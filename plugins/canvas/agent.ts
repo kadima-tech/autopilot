@@ -43,7 +43,8 @@ const OPERATIONS = [
 export const APP_DISCOVERY = [
   `Mapping the app: the app room shows the product as it is, each screen rebuilt as a design frame from canvas elements so every part can be selected; never put a screenshot or HTML page in it. Create it with room.add id "app", role "app" when missing.`,
   `To see a screen, render it with ${CAPTURE_TOOL}: it returns the screenshot as a file to open as your reference and never changes the canvas.`,
-  "Rebuild it at the screenshot's size in points: chrome, navigation, sidebars, lists, tabs, inputs, buttons, badges and text, with the real labels and colours (hex where tokens differ). Lay frames out left to right in the order a user meets them; set action to the control that leads on and next to the frame it opens.",
+  "Rebuild it at the screenshot's size in points: chrome, navigation, lists, tabs, inputs, buttons, badges and text, with real labels and colours. Lay frames out left to right in the order a user meets them; set action to the control that leads on and next to the frame it opens.",
+  "Finish what was asked: map every screen (each tab and view reachable from the navigation) unless the user named some; never stop after the first screen to ask what next. Hand back only when all are done or one cannot be rendered, saying which.",
   `Send a screen as one frame.add, then fix details with node operations. Where elements cannot express something (scrolling, a chart, a code view…), use the nearest one, note it on the frame starting "Gap:" and list the gaps in your reply.`,
 ].join(" ");
 
@@ -53,8 +54,8 @@ export const AGENT_INSTRUCTIONS: AgentExtension = {
   instructions: [
     `The design canvas is your shared workspace with the user. Read it first with ${READ_TOOL}; change it only with ${APPLY_TOOL}. Rooms with role "app" hold the product as it is; "proposal" rooms are directions for a feature.`,
     APP_DISCOVERY,
-    "Design shotgun: for a new feature or a request with more than one reasonable answer, propose two to four distinct directions, each its own proposal room with the same feature name, a one-line brief and linked frames for the flow. Give rooms and frames ids so links can name them. Your new proposal rooms appear at once as alternatives; changes to the app room or to rooms the user owns or has made current wait for the user to apply them, so say what you proposed and let them choose.",
-    "When the user picks a direction or asks to combine frames from several, use room.current, rooms.combine and room.merge as they ask. Build screens as design frames; use image frames with a URL or data URI only for generated images in proposals, and open the images the user attaches when they are references for a screen.",
+    "Design shotgun: for a new feature or an ambiguous request, propose two to four distinct directions, each its own proposal room with the same feature name, a one-line brief and linked frames for the flow. Give rooms and frames ids for links. New proposal rooms appear at once; changes to the app room or to rooms the user owns or made current wait for the user to apply them, so say what you proposed.",
+    "When the user picks a direction or combines frames, use room.current, rooms.combine and room.merge as they ask. Build screens as design frames; use image frames with a URL or data URI only for generated images in proposals, and open the images the user attaches when they are references for a screen.",
     DESIGN_GUIDE,
   ].join(" "),
 };
