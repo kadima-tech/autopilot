@@ -1,7 +1,7 @@
 import type { AgentExtension, PluginTool, ToolCallContext } from "@autopilot/plugin-api";
 import { z } from "zod";
-import { CanvasError, type CanvasDoc, type CanvasFrame } from "./canvas";
-import { DESIGN_GUIDE, DESIGN_TOKENS } from "./design";
+import { CanvasError, FRAME_STEP_X, FRAME_WIDTH, frameSize, type CanvasDoc, type CanvasFrame } from "./canvas";
+import { DESIGN_GUIDE, DESIGN_SIZE, DESIGN_TOKENS } from "./design";
 import type { CanvasStore } from "./store";
 import { appFrames, canvasProject, roundsOf, ticketViews } from "./tickets";
 
@@ -37,6 +37,17 @@ const OPERATIONS = [
 ].join("; ");
 
 /**
+ * Where frames go, worded once for the apply tool's usage and a ticket's
+ * note: the agent places frames freely; the canvas only keeps them apart.
+ */
+export const PLACEMENT = [
+  `Placement: x,y is a frame's top-left on the canvas, in canvas units, not design points.`,
+  `Every frame is drawn ${FRAME_WIDTH} wide and as tall as its design scaled to that width (a ${DESIGN_SIZE.width}×${DESIGN_SIZE.height} screen is ${frameSize({ kind: "design", design: { id: "root", type: "box", ...DESIGN_SIZE } }).height} tall).`,
+  `Put frames where they read best, for example ${FRAME_STEP_X} apart in a row, or leave x,y out to place one beside its room's last frame (a new room starts below everything).`,
+  "A frame that would land on another is moved right until it is clear; move frames with frame.update x,y.",
+].join(" ");
+
+/**
  * How the app room is built: every screen rebuilt from canvas elements, the
  * screenshot only a reference the agent looks at. Worded once for the
  * instructions and the capture tool.
@@ -60,7 +71,9 @@ export const TICKET_ROUNDS = [
   `Your grounding is the application canvas: "app.screens" holds whole the app screens the ticket affects (ids in "app.grounding", the view it was picked up for first), "app.more" lists every other app screen; read any of them with ${READ_TOOL} '{"screens":[id…]}' for context or inspiration.`,
   "Base every proposal on the grounding screens as they are: keep their chrome, navigation, labels and tokens, and change only what the ticket asks. When no screen is grounded, first pick the screens the ticket affects from app.more and read them.",
   `Each round is a proposal room titled "Round N" with id "round_N"; put two to four distinct proposals in it as design frames, in order, each named for its idea with a one-line detail. Feedback starts the next round as a new room; never edit earlier rounds.`,
+  "Leave x,y out so each round's proposals sit side by side in a row below the round before; if you place them yourself, give each its own spot.",
   "Add an image frame as a mock only when your harness can generate one; treat a sketch the user attaches as the starting point of the next round.",
+  PLACEMENT,
 ].join(" ");
 
 /** What the canvas agent is told, on top of the platform's canvas agent rules. */
@@ -238,7 +251,7 @@ export function canvasTools(
       id: "apply",
       name: "Change the design canvas",
       description: "Apply a batch of operations to the project's design canvas, the same operations the user's edits use.",
-      usage: `autopilot tool ${APPLY_TOOL} '{"title":"…","ops":[…]}' — ops is a list, applied together or not at all: ${OPERATIONS}. Returns {state:"applied"} or {state:"pending"} when the user must apply it, or {error}.`,
+      usage: `autopilot tool ${APPLY_TOOL} '{"title":"…","ops":[…]}' — ops is a list, applied together or not at all: ${OPERATIONS}. ${PLACEMENT} Returns {state:"applied"} or {state:"pending"} when the user must apply it, or {error}.`,
       permission: "design:write",
       parameters: [
         { name: "ops", type: "array", description: "The operations, in order.", required: true },

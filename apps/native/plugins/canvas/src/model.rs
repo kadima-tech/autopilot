@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// A frame's footprint on the canvas: its free-text title over a 4:3 screen.
-/// The server still lays frames out on its 204×180 grid (`FRAME_WIDTH`,
-/// `FRAME_HEIGHT`), whose 255×263 pitch leaves room for this larger screen.
+/// The server's `FRAME_WIDTH`, `FRAME_HEIGHT` and `FRAME_TAG`
+/// (`plugins/canvas/canvas.ts`) are these, so it can keep frames it places
+/// from landing on each other.
 pub const FRAME_W: f64 = 240.;
 pub const FRAME_H: f64 = 206.;
 /// The free-text title above a frame's screen.

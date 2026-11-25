@@ -22,11 +22,19 @@ import { addNode, DesignError, DesignNode, designRoot, moveNode, NodeChanges, re
  *   rooms waits as a pending change the user applies or dismisses.
  */
 
-export const FRAME_WIDTH = 204;
-export const FRAME_HEIGHT = 180;
+/**
+ * A frame's footprint on the canvas, as the Canvas view draws it: always
+ * this wide, with a name tag above the screen, and at least this tall; a
+ * design taller than its width stretches the frame (`frameSize`).
+ */
+export const FRAME_WIDTH = 240;
+export const FRAME_HEIGHT = 206;
+export const FRAME_TAG = 26;
+/** The space left beside a frame that had to be moved off another. */
+export const FRAME_GAP = 40;
 /** Horizontal step between frames placed in a row. */
-export const FRAME_STEP_X = 255;
-/** Vertical step between rows of frames. */
+export const FRAME_STEP_X = FRAME_WIDTH + FRAME_GAP;
+/** Vertical step between rows of frames: room under each for the label the view draws there. */
 export const FRAME_STEP_Y = 263;
 /** Where the first room starts, and the gap left above a new room. */
 export const CANVAS_ORIGIN = { x: 60, y: 120 };
@@ -214,10 +222,47 @@ export function readCanvas(projectId: string, value: unknown): CanvasDoc {
   };
 }
 
+/**
+ * A frame's size on the canvas, as the Canvas view draws it: [`FRAME_WIDTH`]
+ * wide, and as tall as its design's page scaled to that width (with its tag),
+ * never shorter than [`FRAME_HEIGHT`].
+ */
+export function frameSize(frame: Pick<CanvasFrame, "kind" | "design">): { width: number; height: number } {
+  const page = frame.kind === "design" ? frame.design : null;
+  const tall = page && typeof page.width === "number" && page.width > 0 && typeof page.height === "number"
+    ? FRAME_TAG + (page.height * FRAME_WIDTH) / page.width
+    : 0;
+  return { width: FRAME_WIDTH, height: Math.max(FRAME_HEIGHT, tall) };
+}
+
+/** How far frames may overlap and still count as side by side (a hand-made layout is rarely exact). */
+const OVERLAP_SLACK = 12;
+
+/** Whether two frames would be drawn over each other. */
+function covers(a: CanvasFrame, b: CanvasFrame): boolean {
+  const sa = frameSize(a);
+  const sb = frameSize(b);
+  return a.x + OVERLAP_SLACK < b.x + sb.width && b.x + OVERLAP_SLACK < a.x + sa.width
+    && a.y + OVERLAP_SLACK < b.y + sb.height && b.y + OVERLAP_SLACK < a.y + sa.height;
+}
+
+/**
+ * Keep `frame` where it was put unless that covers another frame; then move
+ * it right, past what it lands on, until it is clear. A row stays a row, and
+ * nothing is ever placed on top of something else.
+ */
+export function clearSpot(frames: CanvasFrame[], frame: CanvasFrame): void {
+  for (;;) {
+    const crowded = frames.filter((other) => other !== frame && covers(frame, other));
+    if (!crowded.length) return;
+    frame.x = Math.max(...crowded.map((other) => other.x + frameSize(other).width + FRAME_GAP));
+  }
+}
+
 /** The lowest edge of what is on the canvas, so a new room starts below it. */
 function bottom(frames: CanvasFrame[]): number {
   if (!frames.length) return CANVAS_ORIGIN.y - ROOM_GAP;
-  return Math.max(...frames.map((frame) => frame.y + FRAME_HEIGHT));
+  return Math.max(...frames.map((frame) => frame.y + frameSize(frame).height));
 }
 
 /** Where the next frame of `room` goes when the operation gives no position. */
@@ -261,6 +306,8 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
   const taken = new Set([...rooms.map((room) => room.id), ...frames.map((frame) => frame.id)]);
   /** Frames this batch adds or changes, checked against the app room's rule after it. */
   const touched = new Set<CanvasFrame>();
+  /** Frames placed for someone (the agent's, or any given no position), cleared of the others after the batch. */
+  const placed = new Set<CanvasFrame>();
   const room = (key: string) => {
     const found = rooms.find((candidate) => candidate.id === key);
     if (!found) throw new CanvasError(`There is no room "${key}" on the canvas.`);
@@ -401,6 +448,7 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
           author,
         });
         touched.add(frames[frames.length - 1]!);
+        if (author === "agent" || op.x === undefined || op.y === undefined) placed.add(frames[frames.length - 1]!);
         // Links are resolved after the batch, so frames may link forward.
         if (op.next !== undefined) frames[frames.length - 1]!.next = op.next;
         break;
@@ -416,6 +464,7 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
         if (op.y !== undefined) target.y = Math.round(op.y);
         if (op.next !== undefined) target.next = op.next;
         if (op.kind !== undefined || op.html !== undefined || op.image !== undefined || op.room !== undefined) touched.add(target);
+        if (author === "agent" && (op.x !== undefined || op.y !== undefined)) placed.add(target);
         break;
       }
       case "frame.remove": {
@@ -445,6 +494,13 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
         break;
       }
     }
+  }
+  // The agent places frames where it likes, and the user drops them where
+  // they like; only a frame placed for someone moves, and only off another.
+  const unsettled = new Set([...placed].filter((candidate) => frames.includes(candidate)));
+  for (const candidate of unsettled) {
+    unsettled.delete(candidate);
+    clearSpot(frames.filter((other) => !unsettled.has(other)), candidate);
   }
   if (author === "agent") {
     const appRooms = new Set(rooms.filter((candidate) => candidate.role === "app").map((candidate) => candidate.id));

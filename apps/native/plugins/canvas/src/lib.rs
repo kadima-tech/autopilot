@@ -333,6 +333,37 @@ impl CanvasScreen {
         }
     }
 
+    /// The document on the board, to move a frame on while it is dragged.
+    fn board_canvas_mut(&mut self) -> Option<&mut Canvas> {
+        match &mut self.ticket {
+            Some(open) => open.page.as_mut().map(|page| &mut page.canvas),
+            None => self.page.as_mut().map(|page| &mut page.canvas),
+        }
+    }
+
+    /// Mid-drag, where the pointer has the dragged frame on the board, so a
+    /// read of the document that lands meanwhile keeps it there.
+    fn dragged_at(&self) -> Option<(String, f64, f64)> {
+        let Some(Drag::Frame { id, .. }) = &self.drag else {
+            return None;
+        };
+        let frame = self.board_canvas()?.frame(id)?;
+        Some((frame.id.clone(), frame.x, frame.y))
+    }
+
+    /// Put the dragged frame back where the pointer has it after a read.
+    fn keep_dragged(&mut self, dragged: Option<(String, f64, f64)>) {
+        let Some((id, x, y)) = dragged else {
+            return;
+        };
+        if let Some(frame) = self
+            .board_canvas_mut()
+            .and_then(|canvas| canvas.frames.iter_mut().find(|frame| frame.id == id))
+        {
+            (frame.x, frame.y) = (x, y);
+        }
+    }
+
     fn selected_frame(&self) -> Option<&model::Frame> {
         self.canvas()?.frame(self.selected.as_deref()?)
     }
@@ -432,14 +463,7 @@ impl CanvasScreen {
     }
 
     fn show(&mut self, page: CanvasPage, cx: &mut Context<Self>) {
-        // Mid-drag, the dragged frame keeps where the pointer has it.
-        let dragged = match &self.drag {
-            Some(Drag::Frame { id, .. }) => self
-                .selected_frame()
-                .filter(|frame| frame.id == *id)
-                .map(|frame| (frame.id.clone(), frame.x, frame.y)),
-            _ => None,
-        };
+        let dragged = self.dragged_at();
         let conversation = page.links.conversation_id.clone();
         if *self.tokens != page.tokens {
             self.tokens = Rc::new(page.tokens.clone());
@@ -456,11 +480,7 @@ impl CanvasScreen {
                 }
             }
         }
-        if let (Some((id, x, y)), Some(page)) = (dragged, self.page.as_mut()) {
-            if let Some(frame) = page.canvas.frames.iter_mut().find(|frame| frame.id == id) {
-                (frame.x, frame.y) = (x, y);
-            }
-        }
+        self.keep_dragged(dragged);
         if self.selected_frame().is_none() {
             self.selected = None;
         }
