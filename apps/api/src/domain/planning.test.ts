@@ -864,3 +864,20 @@ test('a PM reads a page the user links: its fetch goes through the project tool 
  await f.service.cancel(f.conversation.id);
  assert.equal((await f.commands.requestToolApproval({token:next.tools!.token,tool:'WebFetch',input:{url}})).ok,false);
 });
+
+test('the PM sees an open tracker ticket however many older tickets the project has',async t=>{
+ const f=await fixture();t.after(f.close);
+ // A tracker-synced project: well over a hundred open backlog tickets, then the new
+ // Linear ticket the user asks the PM to pick up.
+ for(let i=0;i<150;i++) await f.db.rows(`insert into project_tasks(id,project_id,title,status,created_at) values($1,'p1',$2,'backlog',now()-interval '30 days'+($3::int*interval '1 minute'))`,[`old${i}`,`Backlog ${i}`,i]);
+ await f.db.rows(`insert into project_tasks(id,project_id,title,status,external_identifier) values('signed','p1','Signed CDN URLs (editor)','backlog','COR-4868')`);
+ const context=await f.service.context('p1');
+ assert.ok(context.tasks.some(t=>t.externalIdentifier==='COR-4868'),'the full planning context lists the open ticket');
+ assert.equal(context.counts.tasks.backlog,152,'every ticket is counted (with the fixture\'s own)');
+ await f.service.cancel(f.conversation.id);
+ await f.service.message(f.conversation.id,{text:'COR-4868 can be picked up now',requestId:'pick-up'});
+ const next=(await f.service.lease('rt',['codex']))!;
+ assert.match(next.task.objective,/COR-4868/,'the turn brief names the ticket the user refers to');
+ const looked=(await f.service.tool(next.tools!.token,{tool:'context',input:{taskId:'cor-4868'}})).result as any;
+ assert.equal(looked.task.id,'signed','a tracker identifier finds the ticket');
+});
