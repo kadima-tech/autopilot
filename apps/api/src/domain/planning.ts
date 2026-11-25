@@ -1112,7 +1112,7 @@ export class PlanningService {
         const chatRef = planningChatRef(String(c.id), c.kind);
         const events = await this.turnEvents(chatRef);
         const transcript = events.filter(isConversationEvent);
-        const previous = await this.db.one<Row>(`select id,adapter,runtime_id,data from chat_turns where surface=$1 and chat_id=$2 and id<>$3 and status in ('completed','cancelled') order by created_at desc limit 1`,[chatRef.surface,String(c.id),t.id]);
+        const previous = await this.db.one<Row>(`select id,adapter,runtime_id,data from chat_turns where surface=$1 and chat_id=$2 and id<>$3 and status in ('completed','cancelled') order by finished_at desc nulls last, created_at desc limit 1`,[chatRef.surface,String(c.id),t.id]);
         const session: SessionPlan = planSession(previous,{adapter:t.adapter,runtimeId,profileId:profileId??null});
         const attachments = await attachmentPayloadsForTurn(this.db, chatRef.surface, String(c.id), String(t.id));
         const memory = await this.selectMemoryForTurn(c.project_id, t.id, transcript);
