@@ -43,6 +43,9 @@ pub struct PluginContribution {
     /// Event types a node container subscribes to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subscribes: Vec<String>,
+    /// Settings a node container declares (`NodeOption`), as written.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub options: serde_json::Value,
     /// A command's type column in the palette.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,

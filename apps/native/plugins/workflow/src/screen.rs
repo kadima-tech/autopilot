@@ -1,31 +1,38 @@
-//! The workflow canvas: pan, zoom, select, move, connect, and the right-click
-//! menu. The graph is the project's stored workflow. A project that has not
-//! saved one is drawn as the default workflow, and each edit saves it.
+//! The workflow canvas: pan, zoom, select, move, connect, delete, the
+//! right-click menu and the inspector. The graph is the project's stored
+//! workflow. A project that has not saved one is drawn as the default
+//! workflow, and each edit saves it. The rules live in
+//! `autopilot_shared::projects::workflow_editor`; this file only draws them.
 
 use autopilot_kit::screen;
 use autopilot_plugin::Workspace;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::projects::workflow::default_project_workflow;
-use autopilot_shared::projects::workflow_editor::{
-    container_offers, context_menu, in_port, node_rect, out_port, ContainerOffer, CanvasNode, Hit, MenuEffect, NodeRole,
-    WorkflowCanvas, NODE_H, NODE_W,
-};
 use autopilot_shared::projects::workflow::ProjectWorkflowSource;
+use autopilot_shared::projects::workflow_editor::{
+    container_offers, node_rect, out_port, ActionChoice, CanvasNode, ContainerOffer, EdgePart, EdgePath, Hit,
+    LinkDetails, MenuAction, MenuTarget, NodeDetails, NodeOption, NodeOptionKind, NodeRole, Selection, WorkflowCanvas,
+    NODE_H, NODE_W,
+};
 use autopilot_shared::viewport::{wheel_zoom, Viewport, ZoomRange};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{hint_text, Button};
+use autopilot_ui::{hint_text, section_title, Button, Chip};
 use gpui::{
     canvas, div, point, prelude::*, px, AnyElement, Bounds, ClickEvent, Context, FocusHandle, Focusable, FontWeight,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, ScrollDelta,
-    ScrollWheelEvent, SharedString, Window,
+    Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point,
+    ScrollDelta, ScrollWheelEvent, SharedString, Window,
 };
+use serde_json::{json, Value};
 use std::cell::Cell;
 use std::rc::Rc;
 
 const ZOOM: ZoomRange = ZoomRange { min: 0.35, max: 2.0 };
 const DRAG_SLOP: f64 = 4.;
+const INSPECTOR_W: f32 = 272.;
 const DEFAULT_NOTE: &str = "Showing the default workflow. Edits are saved on this project.";
+const ARROW: f32 = 7.;
+const DASH: f32 = 6.;
 
 #[derive(Clone)]
 enum Drag {
@@ -40,7 +47,24 @@ struct OpenMenu {
     local_y: f64,
     world_x: f64,
     world_y: f64,
+    target: MenuTarget,
+    /// The Add node list is open.
     catalog: bool,
+    /// The node a line was dragged from, when the menu opened where it was dropped.
+    from: Option<String>,
+}
+
+/// What a capture shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PreviewState {
+    #[default]
+    Plain,
+    Menu,
+    /// A line dropped on empty canvas from this node.
+    Dropped(String),
+    Node(String),
+    /// The first link out of `from`.
+    Link(String),
 }
 
 pub struct WorkflowScreen {
@@ -64,22 +88,35 @@ pub struct WorkflowScreen {
 
 impl WorkflowScreen {
     pub fn open(client: ApiClient, cx: &mut Context<Self>) -> Self {
-        Self::from_canvas(Some(client), WorkflowCanvas::showing(default_project_workflow().clone(), Vec::new()), false, cx)
+        Self::from_canvas(Some(client), WorkflowCanvas::showing(default_project_workflow().clone(), Vec::new()), cx)
     }
 
     /// The default workflow, for a capture. Nothing is saved.
-    pub fn preview(menu: bool, cx: &mut Context<Self>) -> Self {
+    pub fn preview(state: PreviewState, cx: &mut Context<Self>) -> Self {
         let offers = container_offers(&WorkspaceConfig::default().plugins);
-        Self::from_canvas(
-            None,
-            WorkflowCanvas::showing(default_project_workflow().clone(), offers),
-            menu,
-            cx,
-        )
+        let mut screen = Self::from_canvas(None, WorkflowCanvas::showing(default_project_workflow().clone(), offers.clone()), cx);
+        screen.offers = offers;
+        let menu = |target, catalog, from| OpenMenu { local_x: 36., local_y: 36., world_x: 0., world_y: 0., target, catalog, from };
+        match state {
+            PreviewState::Plain => {}
+            PreviewState::Menu => screen.menu = Some(menu(MenuTarget::Canvas, true, None)),
+            PreviewState::Dropped(from) => {
+                let at = screen.canvas.node(&from).map(|node| (node.x + NODE_W + 120., node.y)).unwrap_or((0., 0.));
+                screen.menu = Some(OpenMenu { world_x: at.0, world_y: at.1, ..menu(MenuTarget::Canvas, true, Some(from)) });
+            }
+            PreviewState::Node(id) => screen.canvas.select_node(Some(id)),
+            PreviewState::Link(from) => {
+                if let Some(edge) = screen.canvas.edges().iter().find(|edge| edge.from == from) {
+                    let link = edge.link;
+                    screen.canvas.select(Some(Selection::Edge(link, EdgePart::Action)));
+                }
+            }
+        }
+        screen
     }
 
-    fn from_canvas(client: Option<ApiClient>, canvas: WorkflowCanvas, menu: bool, cx: &mut Context<Self>) -> Self {
-        let mut screen = Self {
+    fn from_canvas(client: Option<ApiClient>, canvas: WorkflowCanvas, cx: &mut Context<Self>) -> Self {
+        Self {
             client,
             project_id: None,
             project_name: String::new(),
@@ -95,11 +132,7 @@ impl WorkflowScreen {
             menu: None,
             bounds: Rc::default(),
             focus: cx.focus_handle(),
-        };
-        if menu {
-            screen.menu = Some(OpenMenu { local_x: 36., local_y: 36., world_x: 0., world_y: 0., catalog: true });
         }
-        screen
     }
 
     pub fn set_project(&mut self, id: Option<String>, name: String, offers: Vec<ContainerOffer>, cx: &mut Context<Self>) {
@@ -155,7 +188,9 @@ impl WorkflowScreen {
                             ProjectWorkflowSource::Default => DEFAULT_NOTE,
                             ProjectWorkflowSource::Saved => "Saved workflow.",
                         };
+                        let selection = this.canvas.selection().cloned();
                         this.canvas = WorkflowCanvas::from_view(&view, this.offers.clone());
+                        this.canvas.select(selection);
                         this.status = note.into();
                     }
                     Err(error) => {
@@ -195,15 +230,24 @@ impl WorkflowScreen {
                 this.saving = false;
                 match result {
                     Ok(view) => {
-                        let selected = this.canvas.selected().map(str::to_owned);
+                        let selection = this.canvas.selection().cloned();
                         this.canvas = WorkflowCanvas::from_view(&view, this.offers.clone());
-                        this.canvas.select(selected);
+                        this.canvas.select(selection);
                         this.status = "Saved".into();
                     }
                     Err(error) => this.status = error.to_string(),
                 }
             },
         );
+    }
+
+    /// Save after an edit, or show why it was refused.
+    fn settle<T>(&mut self, result: Result<T, autopilot_shared::projects::workflow_editor::EditError>, cx: &mut Context<Self>) {
+        match result {
+            Ok(_) => self.commit(cx),
+            Err(error) => self.status = error.message(),
+        }
+        cx.notify();
     }
 
     fn view_size(&self) -> (f64, f64) {
@@ -247,7 +291,7 @@ impl WorkflowScreen {
         match self.canvas.hit(world.0, world.1) {
             Hit::OutPort(index) => {
                 let id = self.canvas.nodes()[index].id.clone();
-                self.canvas.select(Some(id.clone()));
+                self.canvas.select_node(Some(id.clone()));
                 self.drag = Some(Drag::Connect { from: id, x: world.0, y: world.1 });
             }
             Hit::Node(index) => {
@@ -255,16 +299,10 @@ impl WorkflowScreen {
                     let node = &self.canvas.nodes()[index];
                     (node.id.clone(), node.x, node.y)
                 };
-                self.canvas.select(Some(id.clone()));
-                self.drag = Some(Drag::Move {
-                    id,
-                    from_x: local.0,
-                    from_y: local.1,
-                    origin_x: x,
-                    origin_y: y,
-                    moved: false,
-                });
+                self.canvas.select_node(Some(id.clone()));
+                self.drag = Some(Drag::Move { id, from_x: local.0, from_y: local.1, origin_x: x, origin_y: y, moved: false });
             }
+            Hit::Edge(link, part) => self.canvas.select(Some(Selection::Edge(link, part))),
             Hit::Canvas => {
                 self.canvas.select(None);
                 self.drag = Some(Drag::Pan { from_x: local.0, from_y: local.1, pan: self.viewport.pan });
@@ -283,18 +321,20 @@ impl WorkflowScreen {
             return;
         };
         let world = self.viewport.to_world(local.0, local.1);
-        let hit = self.canvas.hit(world.0, world.1);
-        let id = self.canvas.id_at(hit).map(str::to_owned);
-        self.canvas.select(id);
-        self.drag = None;
-        self.menu = Some(OpenMenu {
-            local_x: local.0,
-            local_y: local.1,
-            world_x: world.0,
-            world_y: world.1,
-            catalog: false,
+        let target = self.canvas.target_at(self.canvas.hit(world.0, world.1));
+        self.canvas.select(match &target {
+            MenuTarget::Canvas => None,
+            MenuTarget::Node(id) => Some(Selection::Node(id.clone())),
+            MenuTarget::Edge(link, part) => Some(Selection::Edge(*link, *part)),
         });
+        self.drag = None;
+        self.open_menu(local, world, target, None);
         cx.notify();
+    }
+
+    fn open_menu(&mut self, local: (f64, f64), world: (f64, f64), target: MenuTarget, from: Option<String>) {
+        let catalog = from.is_some();
+        self.menu = Some(OpenMenu { local_x: local.0, local_y: local.1, world_x: world.0, world_y: world.1, target, catalog, from });
     }
 
     fn pointer_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -344,18 +384,39 @@ impl WorkflowScreen {
                 cx.notify();
             }
             Drag::Connect { from, .. } => {
-                let target = local
-                    .map(|point| self.viewport.to_world(point.0, point.1))
-                    .and_then(|world| self.canvas.id_at(self.canvas.hit(world.0, world.1)).map(str::to_owned));
-                if let Some(to) = target {
-                    match self.canvas.connect(&from, &to) {
-                        Ok(()) => self.commit(cx),
-                        Err(error) => self.status = error.message().into(),
+                let Some(local) = local else { return };
+                let world = self.viewport.to_world(local.0, local.1);
+                match self.canvas.id_at(self.canvas.hit(world.0, world.1)).map(str::to_owned) {
+                    Some(to) if to == from => {}
+                    Some(to) => {
+                        let result = self.canvas.connect(&from, &to);
+                        self.settle(result, cx);
                     }
+                    // Released on empty canvas: choose a node to create there, connected to this line.
+                    None => self.open_menu(local, world, MenuTarget::Canvas, Some(from)),
                 }
                 cx.notify();
             }
             Drag::Pan { .. } => {}
+        }
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "backspace" | "delete" if !self.loading => {
+                cx.stop_propagation();
+                let result = self.canvas.delete_selection();
+                if let Ok(false) = result {
+                    return;
+                }
+                self.settle(result, cx);
+            }
+            "escape" => {
+                self.menu = None;
+                self.canvas.select(None);
+                cx.notify();
+            }
+            _ => {}
         }
     }
 
@@ -389,46 +450,65 @@ impl WorkflowScreen {
         cx.notify();
     }
 
-    fn choose_action(&mut self, id: &'static str, cx: &mut Context<Self>) {
+    fn choose_action(&mut self, action: MenuAction, cx: &mut Context<Self>) {
         if self.loading {
             return;
         }
-        if id == "add" {
-            if let Some(menu) = self.menu.as_mut() {
-                menu.catalog = true;
+        let Some(menu) = self.menu.clone() else { return };
+        match action {
+            MenuAction::Add => {
+                if let Some(menu) = self.menu.as_mut() {
+                    menu.catalog = true;
+                }
             }
-            cx.notify();
-            return;
-        }
-        let at = self.menu.as_ref().map(|menu| (menu.world_x, menu.world_y)).unwrap_or((0., 0.));
-        let effect = self.canvas.apply_menu(id, at, None);
-        self.menu = None;
-        if effect == MenuEffect::Unimplemented {
-            self.status = "That action is not yet implemented.".into();
+            MenuAction::Edit => {
+                self.menu = None;
+                self.canvas.select(match menu.target {
+                    MenuTarget::Canvas => None,
+                    MenuTarget::Node(id) => Some(Selection::Node(id)),
+                    MenuTarget::Edge(link, part) => Some(Selection::Edge(link, part)),
+                });
+            }
+            MenuAction::Delete => {
+                self.menu = None;
+                let result = self.canvas.delete(&menu.target);
+                self.settle(result, cx);
+            }
+            MenuAction::Layout | MenuAction::Duplicate => {
+                self.menu = None;
+                self.status = "That action is not yet implemented.".into();
+            }
         }
         cx.notify();
     }
 
-    fn choose_catalog(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn choose_catalog(&mut self, offer_id: String, cx: &mut Context<Self>) {
         if self.loading {
             return;
         }
-        let at = self.menu.as_ref().map(|menu| (menu.world_x, menu.world_y)).unwrap_or((0., 0.));
-        let Some(entry) = self.canvas.catalog().get(index).cloned() else {
-            return;
-        };
-        match self.canvas.apply_menu("add", at, Some(&entry)) {
-            MenuEffect::Added(_) => {
-                self.menu = None;
-                self.commit(cx);
-            }
-            MenuEffect::Refused(error) => {
-                self.menu = None;
-                self.status = error.message().into();
-            }
-            _ => {}
-        }
-        cx.notify();
+        let Some(menu) = self.menu.take() else { return };
+        let result = self.canvas.add_node(&offer_id, (menu.world_x, menu.world_y), menu.from.as_deref());
+        self.settle(result, cx);
+    }
+
+    fn set_action(&mut self, link: usize, event: String, cx: &mut Context<Self>) {
+        let result = self.canvas.set_action(link, &event);
+        self.settle(result, cx);
+    }
+
+    fn set_response(&mut self, link: usize, event: Option<String>, cx: &mut Context<Self>) {
+        let result = self.canvas.set_response(link, event.as_deref());
+        self.settle(result, cx);
+    }
+
+    fn set_option(&mut self, node: String, option: String, value: Value, cx: &mut Context<Self>) {
+        let result = self.canvas.set_option(&node, &option, value);
+        self.settle(result, cx);
+    }
+
+    fn delete_selection(&mut self, cx: &mut Context<Self>) {
+        let result = self.canvas.delete_selection();
+        self.settle(result, cx);
     }
 }
 
@@ -480,7 +560,7 @@ impl WorkflowScreen {
             .gap(px(2.))
             .child(div().text_size(text::heading()).font_weight(FontWeight::SEMIBOLD).child(title.to_owned()))
             .child(hint_text(
-                "The project lead is the entry. Links are labeled with the event that carries work across them.",
+                "The project lead is the entry. Each line carries an action the next node accepts; a dashed line beside it is the response coming back.",
             ))
             .into_any_element()
     }
@@ -523,44 +603,69 @@ impl WorkflowScreen {
     fn stage(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let canvas = self.canvas(cx);
         let menu = self.menu_layer(cx);
-        div().relative().flex_1().min_h_0().mx(px(12.)).mb(px(8.)).child(canvas).children(menu).into_any_element()
+        let inspector = self.inspector(cx);
+        div()
+            .flex_1()
+            .min_h_0()
+            .mx(px(12.))
+            .mb(px(8.))
+            .flex()
+            .gap(px(8.))
+            .child(div().relative().flex_1().min_w_0().h_full().child(canvas).children(menu))
+            .children(inspector)
+            .into_any_element()
     }
 
     fn canvas(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         let session = self.canvas.clone();
         let view = self.viewport;
-        let selected = self.canvas.selected().map(str::to_owned);
+        let selection = self.canvas.selection().cloned();
+        let selected_node = self.canvas.selected().map(str::to_owned);
         let bounds_cell = self.bounds.clone();
-        let mut edges = edge_lines(&session);
-        if let Some(Drag::Connect { from, x, y }) = &self.drag {
-            if let Some(node) = session.node(from) {
-                let (x1, y1) = out_port(node);
-                edges.push(DrawnEdge { x1, y1, x2: *x, y2: *y, label: None, provisional: true });
+        let mut lines: Vec<Line> = session
+            .edge_paths()
+            .into_iter()
+            .map(|path| {
+                let selected = selection == Some(Selection::Edge(path.link, path.part));
+                Line::from_path(path, selected)
+            })
+            .collect();
+        let pending = match (&self.drag, &self.menu) {
+            (Some(Drag::Connect { from, x, y }), _) => Some((from.clone(), (*x, *y))),
+            // A line dropped on empty canvas stays drawn while its node is chosen.
+            (_, Some(OpenMenu { from: Some(from), world_x, world_y, .. })) => Some((from.clone(), (*world_x, *world_y))),
+            _ => None,
+        };
+        if let Some((from, end)) = pending {
+            if let Some(node) = session.node(&from) {
+                lines.push(Line::provisional(out_port(node), end));
             }
         }
-        let paint_edges = edges.clone();
-        let edge_color = color(base.accent);
-        let provisional_color = color(base.amber);
+        let paint = lines.clone();
         let ground = canvas(
             move |bounds, _, _| bounds_cell.set(Some(bounds)),
             move |bounds, _, window, _| {
-                let at = |x: f64, y: f64| {
+                let at = |(x, y): (f64, f64)| {
                     let (sx, sy) = view.to_screen(x, y);
                     point(bounds.origin.x + px(sx as f32), bounds.origin.y + px(sy as f32))
                 };
-                for edge in &paint_edges {
-                    let start = at(edge.x1, edge.y1);
-                    let end = at(edge.x2, edge.y2);
-                    let mid = point(
-                        px((f32::from(start.x) + f32::from(end.x)) / 2.),
-                        px((f32::from(start.y) + f32::from(end.y)) / 2.),
-                    );
-                    let mut path = PathBuilder::stroke(px(if edge.provisional { 1.2 } else { 1.6 }));
-                    path.move_to(start);
-                    path.curve_to(end, mid);
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, if edge.provisional { provisional_color } else { edge_color });
+                for line in &paint {
+                    let (start, end) = (at(line.start), at(line.end));
+                    let ink = line.ink();
+                    let width = px(if line.selected { 2.4 } else if line.provisional { 1.2 } else { 1.6 });
+                    if line.dashed {
+                        paint_dashed(window, start, end, width, ink);
+                    } else {
+                        let mut path = PathBuilder::stroke(width);
+                        path.move_to(start);
+                        path.line_to(end);
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, ink);
+                        }
+                    }
+                    if !line.provisional {
+                        paint_arrow(window, start, end, ink);
                     }
                 }
             },
@@ -578,6 +683,7 @@ impl WorkflowScreen {
             .border_color(color(base.line))
             .bg(color(base.bg))
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::pointer_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::pointer_right))
             .on_mouse_move(cx.listener(Self::pointer_move))
@@ -590,21 +696,32 @@ impl WorkflowScreen {
             viewport = viewport.child(lane_card(view, x, y));
         }
         for node in session.nodes() {
-            viewport = viewport.child(node_card(node, view, selected.as_deref() == Some(node.id.as_str())));
+            viewport = viewport.child(node_card(node, view, selected_node.as_deref() == Some(node.id.as_str())));
         }
-        for edge in edges.iter().filter(|edge| edge.label.is_some()) {
-            let (sx, sy) = view.to_screen((edge.x1 + edge.x2) / 2., (edge.y1 + edge.y2) / 2.);
+        for line in lines.iter().filter(|line| line.label.is_some()) {
+            let (sx, sy) = view.to_screen(line.label_at.0, line.label_at.1);
+            let label = line.label.clone().unwrap_or_default();
+            let width = label.chars().count() as f32 * 5.6 + 10.;
             viewport = viewport.child(
                 div()
                     .absolute()
-                    .left(px(sx as f32 - 8.))
-                    .top(px(sy as f32 - 16.))
+                    .left(px(sx as f32 - width / 2.))
+                    .top(px(sy as f32 - 7.))
+                    .w(px(width))
+                    .flex()
+                    .justify_center()
                     .px(px(4.))
                     .rounded(px(3.))
                     .bg(color(base.bg))
                     .text_size(px(10.))
-                    .text_color(color(base.dim))
-                    .child(edge.label.clone().unwrap_or_default()),
+                    .text_color(color(if !line.accepted {
+                        base.red
+                    } else if line.dashed {
+                        base.green
+                    } else {
+                        base.dim
+                    }))
+                    .child(label),
             );
         }
         viewport.into_any_element()
@@ -618,43 +735,47 @@ impl WorkflowScreen {
         let (width, height) = self.view_size();
         let left = menu.local_x.clamp(8., (width - 280.).max(8.));
         let top = menu.local_y.clamp(8., (height - 360.).max(8.));
+        let close = |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
+            this.menu = None;
+            cx.stop_propagation();
+            cx.notify();
+        };
         let backdrop = div()
             .id("workflow-menu-backdrop")
             .absolute()
             .inset_0()
             .occlude()
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.menu = None;
-                cx.stop_propagation();
-                cx.notify();
-            }))
-            .on_mouse_down(MouseButton::Right, cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.menu = None;
-                cx.stop_propagation();
-                cx.notify();
-            }));
+            .on_mouse_down(MouseButton::Left, cx.listener(close))
+            .on_mouse_down(MouseButton::Right, cx.listener(close));
         let mut rows = div().flex().flex_col().py(px(4.));
-        for entry in context_menu() {
-            let id = entry.id;
-            let label = entry.label.clone();
-            let implemented = entry.implemented;
-            rows = rows.child(
-                div()
-                    .id(SharedString::from(format!("workflow-menu-{id}")))
-                    .px(px(10.))
-                    .py(px(6.))
-                    .text_size(text::control())
-                    .text_color(color(if implemented { base.text } else { base.faint }))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(color(base.panel_3)))
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.choose_action(id, cx);
-                    }))
-                    .child(label),
-            );
-            if id == "add" && menu.catalog {
-                rows = rows.child(self.catalog_rows(cx));
+        if let Some(from) = &menu.from {
+            let title = self.canvas.node_details(from).map(|node| node.title).unwrap_or_default();
+            rows = rows.child(div().px(px(10.)).py(px(4.)).child(hint_text(format!("Add a node connected from {title}"))));
+            rows = rows.child(self.catalog_rows(Some(from.clone()), cx));
+        } else {
+            for entry in self.canvas.menu(&menu.target) {
+                let action = entry.action;
+                rows = rows.child(
+                    div()
+                        .id(SharedString::from(format!("workflow-menu-{action:?}")))
+                        .px(px(10.))
+                        .py(px(6.))
+                        .text_size(text::control())
+                        .text_color(color(if entry.enabled { base.text } else { base.faint }))
+                        .when(entry.enabled, |row| {
+                            row.cursor_pointer().hover(move |style| style.bg(color(base.panel_3))).on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.choose_action(action, cx);
+                                }),
+                            )
+                        })
+                        .child(entry.label),
+                );
+                if action == MenuAction::Add && menu.catalog {
+                    rows = rows.child(self.catalog_rows(None, cx));
+                }
             }
         }
         let panel = div()
@@ -674,22 +795,18 @@ impl WorkflowScreen {
         vec![backdrop.into_any_element(), panel.into_any_element()]
     }
 
-    fn catalog_rows(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn catalog_rows(&mut self, from: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
-        let listed: Vec<_> = self.canvas.catalog().to_vec();
+        let listed = self.canvas.catalog(from.as_deref());
         if listed.is_empty() {
-            return div()
-                .px(px(12.))
-                .py(px(4.))
-                .text_size(text::control())
-                .text_color(color(base.faint))
-                .child("No nodes to add")
-                .into_any_element();
+            let note = if from.is_some() { "No node accepts what this node sends" } else { "No nodes to add" };
+            return div().px(px(12.)).py(px(4.)).text_size(text::control()).text_color(color(base.faint)).child(note).into_any_element();
         }
         let mut column = div().flex().flex_col().pb(px(4.));
-        for (index, entry) in listed.iter().enumerate() {
+        for (index, entry) in listed.into_iter().enumerate() {
             let label = entry.menu_label();
             let subtitle = entry.subtitle.clone();
+            let id = entry.id.clone();
             column = column.child(
                 div()
                     .id(SharedString::from(format!("workflow-add-{index}")))
@@ -701,7 +818,7 @@ impl WorkflowScreen {
                     .hover(move |style| style.bg(color(base.panel_3)))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        this.choose_catalog(index, cx);
+                        this.choose_catalog(id.clone(), cx);
                     }))
                     .child(div().text_size(text::control()).text_color(color(base.text)).child(label))
                     .child(div().text_size(px(11.)).text_color(color(base.faint)).child(subtitle)),
@@ -709,29 +826,318 @@ impl WorkflowScreen {
         }
         column.into_any_element()
     }
+
+    /// The panel beside the canvas for the selected node or line.
+    fn inspector(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let body = match self.canvas.selection().cloned()? {
+            Selection::Node(id) => self.node_inspector(self.canvas.node_details(&id)?, cx),
+            Selection::Edge(link, part) => self.link_inspector(self.canvas.link_details(link)?, part, cx),
+        };
+        let base = theme().base;
+        Some(
+            div()
+                .id("workflow-inspector")
+                .flex_none()
+                .w(px(INSPECTOR_W))
+                .h_full()
+                .overflow_y_scroll()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(color(base.line))
+                .bg(color(base.panel))
+                .p(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(body)
+                .into_any_element(),
+        )
+    }
+
+    fn node_inspector(&mut self, node: NodeDetails, cx: &mut Context<Self>) -> AnyElement {
+        let base = theme().base;
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(div().text_size(text::heading()).font_weight(FontWeight::SEMIBOLD).child(node.title.clone()))
+            .child(hint_text(match (&node.container, node.lead) {
+                (Some(container), true) => format!("{container} · Project Lead"),
+                (Some(container), false) => container.clone(),
+                (None, _) => "This node's plugin is not installed.".to_owned(),
+            }))
+            .child(section_title("Accepts"))
+            .child(event_chips(&node.accepts, "Nothing"))
+            .child(section_title("Sends"))
+            .child(event_chips(&node.sends, "Nothing"));
+        column = column.child(section_title("Options"));
+        if node.options.is_empty() {
+            column = column.child(hint_text("This node has no options."));
+        }
+        for (option, value) in &node.options {
+            column = column.child(self.option_control(&node.id, option, value, cx));
+        }
+        let delete = Button::new("workflow-inspector-delete", "Delete node")
+            .danger()
+            .disabled(node.lead)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.delete_selection(cx)));
+        column = column.child(div().pt(px(6.)).child(delete));
+        if node.lead {
+            column = column.child(div().text_size(text::small()).text_color(color(base.faint)).child(
+                autopilot_shared::projects::workflow_editor::EditError::LeadLocked.message(),
+            ));
+        }
+        column.into_any_element()
+    }
+
+    fn option_control(&mut self, node: &str, option: &NodeOption, value: &Value, cx: &mut Context<Self>) -> AnyElement {
+        let mut control = div().flex().items_center().gap(px(5.)).flex_wrap();
+        let key = format!("workflow-option-{}", option.id);
+        let screen = cx.entity().downgrade();
+        let pick = |value: Value| {
+            let (screen, node, option) = (screen.clone(), node.to_owned(), option.id.clone());
+            move |_: &ClickEvent, _: &mut Window, app: &mut gpui::App| {
+                let _ = screen.update(app, |this, cx| this.set_option(node.clone(), option.clone(), value.clone(), cx));
+            }
+        };
+        match option.kind {
+            NodeOptionKind::Toggle => {
+                let on = value.as_bool().unwrap_or(false);
+                for (label, state) in [("Off", false), ("On", true)] {
+                    control = control.child(Chip::new(label).active(on == state).on_click(SharedString::from(format!("{key}-{label}")), pick(json!(state))));
+                }
+            }
+            NodeOptionKind::Number => {
+                let current = value.as_f64().unwrap_or(0.);
+                let step = |delta: f64| {
+                    let next = current + delta;
+                    let inside = option.min.is_none_or(|min| next >= min) && option.max.is_none_or(|max| next <= max);
+                    inside.then(|| if next.fract() == 0. { json!(next as i64) } else { json!(next) })
+                };
+                let (down, up) = (step(-1.), step(1.));
+                control = control
+                    .child(Button::new(SharedString::from(format!("{key}-down")), "−").disabled(down.is_none()).on_click(pick(down.unwrap_or(Value::Null))))
+                    .child(div().min_w(px(24.)).flex().justify_center().text_size(text::control()).child(number_label(current)))
+                    .child(Button::new(SharedString::from(format!("{key}-up")), "+").disabled(up.is_none()).on_click(pick(up.unwrap_or(Value::Null))));
+            }
+            NodeOptionKind::Choice => {
+                for (index, choice) in option.choices.iter().enumerate() {
+                    let active = value.as_str() == Some(choice.value.as_str());
+                    control = control.child(
+                        Chip::new(choice.title.clone()).active(active).on_click(SharedString::from(format!("{key}-{index}")), pick(json!(choice.value))),
+                    );
+                }
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(div().text_size(text::control()).child(option.title.clone()))
+            .child(control)
+            .children(option.help.clone().map(hint_text))
+            .into_any_element()
+    }
+
+    fn link_inspector(&mut self, link: LinkDetails, part: EdgePart, cx: &mut Context<Self>) -> AnyElement {
+        let index = link.link;
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(div().text_size(text::heading()).font_weight(FontWeight::SEMIBOLD).child(format!("{} → {}", link.from, link.to)))
+            .child(hint_text(match part {
+                EdgePart::Action => format!("The action {} sends along this line. {} must accept it.", link.from, link.to),
+                EdgePart::Response => format!("The response {} sends back to {}.", link.to, link.from),
+            }))
+            .child(section_title("Action"));
+        if link.actions.is_empty() {
+            column = column.child(hint_text(format!("{} sends no actions this build knows.", link.from)));
+        }
+        for (row, choice) in link.actions.iter().enumerate() {
+            let current = link.action.as_deref() == Some(choice.event.as_str());
+            let event = choice.event.clone();
+            column = column.child(choice_row(
+                format!("workflow-action-{row}"),
+                choice,
+                current,
+                &link.to,
+                cx.listener(move |this, _: &ClickEvent, _, cx| this.set_action(index, event.clone(), cx)),
+            ));
+        }
+        column = column.child(section_title("Response"));
+        let none = ActionChoice { event: "No response".into(), accepted: true };
+        column = column.child(choice_row(
+            "workflow-response-none".into(),
+            &none,
+            link.response.is_none(),
+            &link.from,
+            cx.listener(move |this, _: &ClickEvent, _, cx| this.set_response(index, None, cx)),
+        ));
+        for (row, choice) in link.responses.iter().enumerate() {
+            let current = link.response.as_deref() == Some(choice.event.as_str());
+            let event = choice.event.clone();
+            column = column.child(choice_row(
+                format!("workflow-response-{row}"),
+                choice,
+                current,
+                &link.from,
+                cx.listener(move |this, _: &ClickEvent, _, cx| this.set_response(index, Some(event.clone()), cx)),
+            ));
+        }
+        let label = if part == EdgePart::Response { "Delete response" } else { "Delete line" };
+        column
+            .child(
+                div().pt(px(6.)).child(
+                    Button::new("workflow-inspector-delete", label)
+                        .danger()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.delete_selection(cx))),
+                ),
+            )
+            .into_any_element()
+    }
 }
 
+/// One action in the inspector: chosen, choosable, or refused because the receiving node does not accept it.
+fn choice_row(
+    id: String,
+    choice: &ActionChoice,
+    current: bool,
+    receiver: &str,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let base = theme().base;
+    let mut row = div()
+        .id(SharedString::from(id))
+        .px(px(8.))
+        .py(px(5.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(color(if current { base.accent } else { base.line_soft }))
+        .bg(color(if current { base.panel_3 } else { base.panel }))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .text_size(text::control())
+                .text_color(color(if choice.accepted { base.text } else { base.faint }))
+                .child(choice.event.clone()),
+        );
+    if !choice.accepted {
+        row = row.child(div().text_size(px(11.)).text_color(color(base.red)).child(format!("{receiver} does not accept this")));
+    } else if !current {
+        row = row.cursor_pointer().hover(move |style| style.bg(color(base.panel_3))).on_click(on_click);
+    }
+    row.into_any_element()
+}
+
+fn event_chips(events: &[String], empty: &str) -> AnyElement {
+    if events.is_empty() {
+        return hint_text(empty.to_owned()).into_any_element();
+    }
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(px(4.))
+        .children(events.iter().map(|event| Chip::new(event.clone()).small()))
+        .into_any_element()
+}
+
+fn number_label(value: f64) -> String {
+    if value.fract() == 0. {
+        format!("{}", value as i64)
+    } else {
+        format!("{value}")
+    }
+}
+
+/// One line as painted.
 #[derive(Clone)]
-struct DrawnEdge {
-    x1: f64,
-    y1: f64,
-    x2: f64,
-    y2: f64,
+struct Line {
+    start: (f64, f64),
+    end: (f64, f64),
     label: Option<String>,
+    label_at: (f64, f64),
+    dashed: bool,
+    accepted: bool,
+    selected: bool,
     provisional: bool,
 }
 
-fn edge_lines(session: &WorkflowCanvas) -> Vec<DrawnEdge> {
-    let mut lines = Vec::new();
-    for edge in session.edges() {
-        let (Some(from), Some(to)) = (session.node(&edge.from), session.node(&edge.to)) else {
-            continue;
-        };
-        let (x1, y1) = out_port(from);
-        let (x2, y2) = in_port(to);
-        lines.push(DrawnEdge { x1, y1, x2, y2, label: edge.label.clone(), provisional: false });
+impl Line {
+    fn from_path(path: EdgePath, selected: bool) -> Self {
+        Self {
+            start: path.start,
+            end: path.end,
+            label: path.label,
+            label_at: path.label_at,
+            dashed: path.part == EdgePart::Response,
+            accepted: path.accepted,
+            selected,
+            provisional: false,
+        }
     }
-    lines
+
+    fn provisional(start: (f64, f64), end: (f64, f64)) -> Self {
+        Self { start, end, label: None, label_at: end, dashed: false, accepted: true, selected: false, provisional: true }
+    }
+
+    fn ink(&self) -> Hsla {
+        self.rgba().into()
+    }
+
+    fn rgba(&self) -> gpui::Rgba {
+        let base = theme().base;
+        color(if self.provisional {
+            base.amber
+        } else if !self.accepted {
+            base.red
+        } else if self.dashed {
+            base.green
+        } else {
+            base.accent
+        })
+    }
+}
+
+fn paint_dashed(window: &mut Window, start: Point<Pixels>, end: Point<Pixels>, width: Pixels, ink: Hsla) {
+    let (x0, y0) = (f32::from(start.x), f32::from(start.y));
+    let (dx, dy) = (f32::from(end.x) - x0, f32::from(end.y) - y0);
+    let length = (dx * dx + dy * dy).sqrt();
+    if length < 1. {
+        return;
+    }
+    let mut path = PathBuilder::stroke(width);
+    let mut at = 0.;
+    while at < length {
+        let stop = (at + DASH).min(length);
+        path.move_to(point(px(x0 + dx * at / length), px(y0 + dy * at / length)));
+        path.line_to(point(px(x0 + dx * stop / length), px(y0 + dy * stop / length)));
+        at += DASH * 1.8;
+    }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, ink);
+    }
+}
+
+/// A filled arrowhead at `end`, pointing along the line.
+fn paint_arrow(window: &mut Window, start: Point<Pixels>, end: Point<Pixels>, ink: Hsla) {
+    let (ex, ey) = (f32::from(end.x), f32::from(end.y));
+    let (dx, dy) = (ex - f32::from(start.x), ey - f32::from(start.y));
+    let length = (dx * dx + dy * dy).sqrt();
+    if length < ARROW * 2. {
+        return;
+    }
+    let (ux, uy) = (dx / length, dy / length);
+    let (bx, by) = (ex - ux * ARROW, ey - uy * ARROW);
+    let mut path = PathBuilder::fill();
+    path.move_to(point(px(ex), px(ey)));
+    path.line_to(point(px(bx - uy * ARROW * 0.55), px(by + ux * ARROW * 0.55)));
+    path.line_to(point(px(bx + uy * ARROW * 0.55), px(by - ux * ARROW * 0.55)));
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, ink);
+    }
 }
 
 fn node_card(node: &CanvasNode, view: Viewport, selected: bool) -> AnyElement {
@@ -744,7 +1150,7 @@ fn node_card(node: &CanvasNode, view: Viewport, selected: bool) -> AnyElement {
         NodeRole::Trigger => base.amber,
         NodeRole::Entry => base.accent,
         NodeRole::Step if selected => base.accent,
-        NodeRole::Step => base.line,
+        NodeRole::Step => base.faint,
     };
     let detail = if node.role == NodeRole::Entry {
         format!("{} · entry point", node.subtitle)
@@ -765,7 +1171,7 @@ fn node_card(node: &CanvasNode, view: Viewport, selected: bool) -> AnyElement {
         .gap(px(1.))
         .rounded(px(8.))
         .border_1()
-        .border_color(color(if selected { base.accent } else { accent }))
+        .border_color(color(if selected || node.role != NodeRole::Step { accent } else { base.line }))
         .bg(color(if selected { base.panel_3 } else { base.panel_2 }))
         .child(
             div()
