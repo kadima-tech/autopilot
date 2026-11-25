@@ -30,7 +30,7 @@ pub use config::{
 };
 pub use pending::{held_line, Delivery, DeliveryMode, PendingAction, PendingMessage};
 pub use autopilot_contracts::chat::latest_thinking_line;
-pub use activity::{activity_failed, group_title, running_calls};
+pub use activity::{activity_failed, activity_ticking, group_title, running_calls};
 pub use drafts::Drafts;
 pub use labels::RoleLabels;
 pub use status::{

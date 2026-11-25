@@ -68,6 +68,14 @@ pub fn group_title(activity: &ChatActivity) -> String {
     parts.join(" · ")
 }
 
+/// The group's own span still advances: its burst is live and a call in it is
+/// still running. Once every call has its result the span stops where the
+/// last action ended, even while the turn goes on.
+pub fn activity_ticking(activity: &ChatActivity) -> bool {
+    let mut calls = activity.entries.iter().filter_map(ToolCall::of).peekable();
+    activity.live && (calls.peek().is_none() || calls.any(|call| call.started()))
+}
+
 /// The key and start of every call still running in a live burst, so the
 /// chat can keep a clock for each.
 pub fn running_calls(entries: &[ChatEntry]) -> Vec<(&str, &str)> {
@@ -172,5 +180,15 @@ mod tests {
             [("open", "2026-01-01T00:00:00Z")]
         );
         assert!(running_calls(&[entry(false)]).is_empty());
+    }
+
+    #[test]
+    fn a_group_stops_ticking_once_all_its_calls_finished() {
+        let done = || widget("done", WidgetKind::ToolCall, json!({ "status": "completed" }));
+        let open = || widget("open", WidgetKind::ToolCall, json!({ "status": "started" }));
+        assert!(!activity_ticking(&burst("", 1, true, vec![done()])));
+        assert!(!activity_ticking(&burst("", 2, false, vec![open()])));
+        assert!(activity_ticking(&burst("", 2, true, vec![done(), open()])));
+        assert!(activity_ticking(&burst("", 0, true, vec![])));
     }
 }
