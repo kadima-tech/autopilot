@@ -428,14 +428,27 @@ export function approvedDesignReachesEngineering(
   );
 }
 
+/**
+ * Whether some node that sends approved designs (Design, or Canvas) reaches
+ * engineering in `workflow`. A workflow with no such node is checked from the
+ * entry, where an unlinked event goes.
+ */
+export function workflowHandsApprovedDesignsToEngineering(
+  workflow: ProjectWorkflow,
+  containers: readonly NodeContainer[],
+): boolean {
+  const sources = workflow.nodes.filter((node) => nodeContainer(node, containers)?.emits.includes("design.approved"));
+  const from = sources.length > 0 ? sources.map((node) => node.id) : [undefined];
+  return from.some((source) => approvedDesignReachesEngineering(workflow, source, containers));
+}
+
 /** Refuses the kick-off when the project's workflow does not carry the approved design to engineering. */
 async function assertApprovedDesignReachesEngineering(db: Db, projectTaskId: string): Promise<void> {
   const task = await db.one<Row>(`select project_id from project_tasks where id = $1`, [projectTaskId]);
   if (!task) return;
   const project = await db.one<Row>(`select configuration from projects where id = $1`, [String(task.project_id)]);
   const view = projectWorkflow(project?.configuration);
-  const source = view.workflow.nodes.find((node) => nodeContainer(node)?.capability === "design");
-  if (approvedDesignReachesEngineering(view.workflow, source?.id, await workflowContainers(db))) return;
+  if (workflowHandsApprovedDesignsToEngineering(view.workflow, await workflowContainers(db))) return;
   throw new Error(
     "This project's workflow does not deliver approved designs to an engineering node, directly or through discovery, so this run does not receive the pinned spec.",
   );

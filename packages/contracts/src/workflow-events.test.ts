@@ -166,9 +166,26 @@ test("a node's options come from its container, and its values persist with defa
 test("a container that does not subscribe does not receive the event", () => {
   const workflow = {
     ...DEFAULT_PROJECT_WORKFLOW,
-    links: [{ from: "planning", to: "canvas", trigger: "design.requested" }],
+    links: [{ from: "planning", to: "canvas", trigger: "ticket.ready" }],
   };
-  assert.deepEqual(routeWorkflowEvent(workflow, { type: "design.requested", sourceNodeId: "planning" }), []);
+  assert.deepEqual(routeWorkflowEvent(workflow, { type: "ticket.ready", sourceNodeId: "planning" }), []);
+});
+
+test("the canvas takes design requests and sends approved designs on", () => {
+  const canvas = containers.find((entry) => entry.surface === "canvas")!;
+  assert.ok(canvas.subscribes.includes("design.requested"));
+  assert.ok(canvas.emits.includes("design.approved"));
+  const workflow = {
+    ...DEFAULT_PROJECT_WORKFLOW,
+    links: [
+      { from: "planning", to: "canvas", trigger: "design.requested" },
+      { from: "canvas", to: "engineering", trigger: "design.approved" },
+    ],
+  };
+  const requested = routeWorkflowEvent(workflow, { type: "design.requested", sourceNodeId: "planning" });
+  assert.deepEqual(requested.map((delivery) => [delivery.to.id, delivery.capability]), [["canvas", "canvas"]]);
+  const approved = routeWorkflowEvent(workflow, { type: "design.approved", sourceNodeId: "canvas" });
+  assert.deepEqual(approved.map((delivery) => [delivery.to.id, delivery.capability]), [["engineering", "engineering"]]);
 });
 
 test("a registered plugin container is leased from its contribution", () => {
