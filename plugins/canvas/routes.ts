@@ -1,15 +1,66 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest, InjectOptions } from "fastify";
 import { z } from "zod";
 import type { Db } from "../../apps/api/src/db";
-import { AGENT_TITLE } from "./agent";
+import { AGENT_TITLE, type CanvasTarget, type CanvasTargetResolver } from "./agent";
 import { CanvasError, roomStamp, type CanvasDoc, type CanvasVersion } from "./canvas";
 import { DESIGN_TOKENS } from "./design";
 import { StaleChangeError, type CanvasLinks, type CanvasStore } from "./store";
+import { roundsOf, ticketCanvasKey, ticketView, type CanvasTicket } from "./tickets";
 
 type Params = { projectId: string };
 
 const OpsBody = z.object({ ops: z.unknown(), title: z.string().max(200).optional(), draft: z.boolean().optional() });
 const RestoreBody = z.object({ revision: z.number().int().min(0), title: z.string().max(200).optional() });
+const PickupBody = z.object({ view: z.string().trim().min(1).max(64).nullable().optional() });
+const ChooseBody = z.object({ frame: z.string().trim().min(1).max(64).nullable() });
+
+type TicketParams = Params & { ticketId: string };
+
+/** The design sub-agent conversation's title for a ticket. */
+export function ticketAgentTitle(title: string): string {
+  return `Design: ${title}`.slice(0, 160);
+}
+
+/** Open design tickets: not done or cancelled. */
+const OPEN_TICKETS = `t.kind='design' and t.status not in ('done','cancelled')`;
+
+interface TicketRow {
+  id: string;
+  title: string;
+  status: string;
+  feature: string | null;
+  context: unknown;
+  conversation_id: string | null;
+}
+
+const TICKET_ROWS = `select t.id,t.title,t.status,f.title as feature,
+    (select r.context from design_reviews r where r.project_task_id=t.id order by r.updated_at desc limit 1) as context,
+    (select pc.id from planning_conversations pc where pc.kind='canvas' and pc.design_task_id=t.id) as conversation_id
+  from project_tasks t left join project_tasks f on f.id=t.design_for_task_id`;
+
+/** What a ticket's design context names, for finding its view on the app canvas. */
+function hints(row: TicketRow): string[] {
+  const raw = (typeof row.context === "string" ? JSON.parse(row.context || "{}") : row.context ?? {}) as Record<string, unknown>;
+  const list = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
+  return [String(raw.route ?? ""), ...list(raw.screens), ...list(raw.components), row.title, row.feature ?? ""].filter(Boolean);
+}
+
+/**
+ * Which canvas a canvas agent's tool call works on: a design ticket's
+ * isolated canvas when its conversation is that ticket's sub-agent, else the
+ * project's canvas.
+ */
+export function canvasTarget(db: Db): CanvasTargetResolver {
+  return async (context): Promise<CanvasTarget> => {
+    if (!context.conversationId) return { key: context.projectId, ticket: null };
+    const row = await db.one<{ id: string; title: string }>(
+      `select t.id,t.title from planning_conversations pc join project_tasks t on t.id=pc.design_task_id
+        where pc.id=$1 and pc.kind='canvas' and pc.project_id=$2`,
+      [context.conversationId, context.projectId],
+    );
+    return row ? { key: ticketCanvasKey(context.projectId, String(row.id)), ticket: { id: String(row.id), title: String(row.title) } } : { key: context.projectId, ticket: null };
+  };
+}
 
 /** Rooms as the app shows them: each with its stamp ("App", or the direction's letter). */
 function stamped<T extends Pick<CanvasDoc, "rooms">>(doc: T): T {
@@ -47,7 +98,7 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
    * the canvas chat, where its history and harness choice could not load.
    */
   const links = async (projectId: string): Promise<CanvasLinks> => {
-    const row = await db.one<{ id: string }>(`select id from planning_conversations where project_id=$1 and kind='canvas'`, [projectId]);
+    const row = await db.one<{ id: string }>(`select id from planning_conversations where project_id=$1 and kind='canvas' and design_task_id is null`, [projectId]);
     return { conversationId: row ? String(row.id) : null };
   };
   /** Call another control-plane route as the caller, so the core's own rules and auth apply. */
@@ -57,6 +108,37 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
     const body = response.json() as Record<string, any>;
     if (response.statusCode >= 400 || body?.ok === false) throw new CanvasError(String(body?.error ?? `The request failed (HTTP ${response.statusCode}).`));
     return body;
+  };
+
+  /** A design ticket as the view lists it, against the project's canvas. */
+  const ticketOf = async (projectId: string, row: TicketRow, canvas: CanvasDoc): Promise<CanvasTicket> => {
+    const key = ticketCanvasKey(projectId, String(row.id));
+    const link = await store().link(key);
+    const app = new Set(canvas.rooms.filter((room) => room.role === "app").map((room) => room.id));
+    const view = ticketView(canvas.frames.filter((frame) => app.has(frame.room)), link, hints(row));
+    const rounds = link ? roundsOf(await store().read(key)) : [];
+    return {
+      id: String(row.id),
+      title: String(row.title),
+      status: String(row.status),
+      feature: String(row.feature ?? ""),
+      view: view?.id ?? null,
+      viewName: view?.name ?? "",
+      picked: Boolean(link),
+      rounds: rounds.length,
+      proposals: rounds.reduce((sum, round) => sum + round.proposals.length, 0),
+      chosen: link?.chosen ?? null,
+      conversationId: row.conversation_id ? String(row.conversation_id) : null,
+    };
+  };
+  const tickets = async (projectId: string, canvas: CanvasDoc) => {
+    const rows = await db.rows<TicketRow>(`${TICKET_ROWS} where t.project_id=$1 and ${OPEN_TICKETS} order by t.sort_order,t.id`, [projectId]);
+    return Promise.all(rows.map((row) => ticketOf(projectId, row, canvas)));
+  };
+  const ticket = async (projectId: string, ticketId: string) => {
+    const row = await db.one<TicketRow>(`${TICKET_ROWS} where t.project_id=$1 and t.id=$2 and t.kind='design'`, [projectId, ticketId]);
+    if (!row) throw new Error("Design ticket not found");
+    return row;
   };
 
   app.get<{ Params: Params }>("/api/canvas/:projectId", (req, reply) =>
@@ -70,7 +152,79 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
         history: await store().history(req.params.projectId),
         links: await links(req.params.projectId),
         tokens: DESIGN_TOKENS,
+        tickets: await tickets(req.params.projectId, canvas),
       };
+    }),
+  );
+
+  /** A design ticket's isolated canvas: its rounds of proposals, the ticket and its sub-agent's conversation. */
+  app.get<{ Params: TicketParams }>("/api/canvas/:projectId/tickets/:ticketId", (req, reply) =>
+    respond(reply, async () => {
+      const { projectId, ticketId } = req.params;
+      await project(projectId);
+      const row = await ticket(projectId, ticketId);
+      const canvas = await store().read(projectId);
+      return {
+        ticket: await ticketOf(projectId, row, canvas),
+        canvas: stamped(await store().read(ticketCanvasKey(projectId, ticketId))),
+        tokens: DESIGN_TOKENS,
+      };
+    }),
+  );
+
+  /**
+   * Pick a design ticket up from the canvas, for a view of the app room when
+   * one is given: it gets its isolated canvas and its design sub-agent's
+   * conversation. Picking it up again keeps both and may change the view.
+   */
+  app.post<{ Params: TicketParams }>("/api/canvas/:projectId/tickets/:ticketId/pickup", (req, reply) =>
+    respond(reply, async () => {
+      const { projectId, ticketId } = req.params;
+      await project(projectId);
+      const row = await ticket(projectId, ticketId);
+      const body = PickupBody.parse(req.body ?? {});
+      if (body.view) {
+        const canvas = await store().read(projectId);
+        const app = new Set(canvas.rooms.filter((room) => room.role === "app").map((room) => room.id));
+        if (!canvas.frames.some((frame) => frame.id === body.view && app.has(frame.room))) throw new CanvasError("Pick the ticket up for a view in the app room.");
+      }
+      const opened = await call(req, {
+        method: "POST",
+        url: `/api/projects/${encodeURIComponent(projectId)}/planning/canvas`,
+        payload: { title: ticketAgentTitle(String(row.title)), designTaskId: ticketId },
+      });
+      const conversationId = String(opened.conversation?.id ?? "");
+      if (!conversationId) throw new CanvasError("The design ticket's agent conversation could not be opened.");
+      const key = ticketCanvasKey(projectId, ticketId);
+      const before = await store().link(key);
+      await store().setLink(key, body.view === undefined ? {} : { view: body.view });
+      return { ok: true, conversationId, firstPickup: !before };
+    }),
+  );
+
+  /** The user's edits on a ticket's isolated canvas: the same operations, which never reach the app. */
+  app.post<{ Params: TicketParams }>("/api/canvas/:projectId/tickets/:ticketId/ops", (req, reply) =>
+    respond(reply, async () => {
+      const { projectId, ticketId } = req.params;
+      await ticket(projectId, ticketId);
+      const key = ticketCanvasKey(projectId, ticketId);
+      if (!(await store().link(key))) throw new CanvasError("Pick the ticket up before editing its canvas.");
+      const body = OpsBody.parse(req.body ?? {});
+      const outcome = await store().apply(key, body.ops, "user", body.title, false, true);
+      return { ok: true, canvas: outcome.canvas };
+    }),
+  );
+
+  /** Choose a proposal on a ticket's isolated canvas (or clear the choice); approval continues in the design gate. */
+  app.post<{ Params: TicketParams }>("/api/canvas/:projectId/tickets/:ticketId/choose", (req, reply) =>
+    respond(reply, async () => {
+      const { projectId, ticketId } = req.params;
+      await ticket(projectId, ticketId);
+      const body = ChooseBody.parse(req.body ?? {});
+      const key = ticketCanvasKey(projectId, ticketId);
+      if (!(await store().link(key))) throw new CanvasError("Pick the ticket up before choosing a proposal.");
+      if (body.frame && !(await store().read(key)).frames.some((frame) => frame.id === body.frame)) throw new CanvasError("That proposal is not on the ticket's canvas.");
+      return { ok: true, link: await store().setLink(key, { chosen: body.frame }) };
     }),
   );
 

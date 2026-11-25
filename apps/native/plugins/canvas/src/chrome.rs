@@ -2,6 +2,7 @@
 //! Canvas tab its controls (Design and Wireframe, ＋ Frame, Comment, undo and
 //! redo, Play), and the project and History; under it the open tab. The
 //! Canvas tab is the canvas over the agent's composer, beside the inspector.
+//! An open design ticket replaces all of it with its isolated canvas (`ticket`).
 
 use super::model::{CanvasTab, InspectorTab, Representation, NO_PROJECT};
 use super::{CanvasScreen, Overlay};
@@ -70,6 +71,7 @@ impl Render for CanvasScreen {
                     .flex()
                     .items_center()
                     .gap(px(10.))
+                    .children(self.render_tickets_chip())
                     .child(
                         div()
                             .text_size(text::control())
@@ -112,6 +114,12 @@ impl Render for CanvasScreen {
                     )),
                 ))
         });
+        // A design ticket's isolated canvas stands in for the application canvas.
+        if self.ticket.is_some() {
+            return root
+                .child(self.render_isolated(error, window, cx))
+                .into_any_element();
+        }
         let main = if canvas_tab {
             div()
                 .flex_1()

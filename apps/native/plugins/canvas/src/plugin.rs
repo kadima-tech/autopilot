@@ -23,6 +23,9 @@ struct CanvasState {
     tab: CanvasTab,
     /// The inspector's tab beside the canvas.
     inspector: InspectorTab,
+    /// The design ticket open on its isolated canvas.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ticket: Option<String>,
 }
 
 pub struct CanvasPlugin;
@@ -45,7 +48,7 @@ impl Plugin for CanvasPlugin {
                 } else {
                     Representation::Design
                 };
-                CanvasScreen::new(
+                let mut screen = CanvasScreen::new(
                     client,
                     links,
                     registry,
@@ -53,7 +56,9 @@ impl Plugin for CanvasPlugin {
                     saved.tab,
                     saved.inspector,
                     cx,
-                )
+                );
+                screen.reopen_ticket(saved.ticket.clone());
+                screen
             });
             Box::new(CanvasView {
                 screen,
@@ -95,6 +100,7 @@ impl View for CanvasView {
             wireframe: screen.repr() == Representation::Wireframe,
             tab: screen.tab(),
             inspector: screen.inspector(),
+            ticket: screen.open_ticket_id(),
         })
         .unwrap_or_default()
     }

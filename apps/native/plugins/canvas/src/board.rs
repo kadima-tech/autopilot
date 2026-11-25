@@ -303,7 +303,8 @@ impl CanvasScreen {
         let page = self.page.take();
         let empty = Canvas::default();
         let canvas_doc = page.as_ref().map_or(&empty, |page| &page.canvas);
-        let board = self.render_document(canvas_doc, page.is_some(), window, cx);
+        let tickets = page.as_ref().map_or(&[][..], |page| &page.tickets[..]);
+        let board = self.render_document(canvas_doc, tickets, page.is_some(), window, cx);
         self.page = page;
         board
     }
@@ -311,6 +312,7 @@ impl CanvasScreen {
     fn render_document(
         &mut self,
         canvas_doc: &Canvas,
+        tickets: &[super::tickets::Ticket],
         loaded: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -681,6 +683,9 @@ impl CanvasScreen {
                 },
                 Some(on_element),
             );
+            // A view with design tickets waiting glows, with what waits under it.
+            let waiting = super::tickets::on_view(tickets, &frame.id);
+            let highlighted = !is_selected && !waiting.is_empty();
             let screen = div()
                 .relative()
                 .when(is_selected, |el| {
@@ -688,7 +693,19 @@ impl CanvasScreen {
                         .border_color(color(palette::SELECTED))
                         .m(px(-2.))
                 })
+                .when(highlighted, |el| {
+                    el.border_2()
+                        .border_color(color(base.amber))
+                        .m(px(-2.))
+                        .shadow(vec![gpui::BoxShadow {
+                            color: gpui::rgba((base.amber << 8) | 0x40).into(),
+                            offset: gpui::point(px(0.), px(0.)),
+                            blur_radius: px(0.),
+                            spread_radius: px(4. * zoom.min(1.5)),
+                        }])
+                })
                 .child(sheet);
+            let waiting = Self::render_view_label(&waiting, &frame.id, zoom, cx);
             board = board.child(
                 div()
                     .absolute()
@@ -696,7 +713,8 @@ impl CanvasScreen {
                     .top(px(top as f32))
                     .w(px(width))
                     .child(tag)
-                    .child(screen),
+                    .child(screen)
+                    .children(waiting),
             );
         }
 

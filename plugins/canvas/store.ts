@@ -13,11 +13,14 @@ import {
   type CanvasOp,
   type CanvasVersion,
 } from "./canvas";
+import { readLink, refuseOnIsolated, type TicketLink } from "./tickets";
 
 const DOCS = "canvas";
 /** Per project: the version list (summaries); each version's rooms and frames are their own value in VERSIONS. */
 const HISTORY = "history";
 const VERSIONS = "version";
+/** Per isolated canvas: the design ticket's link (its view and the chosen proposal). */
+const TICKETS = "ticket";
 
 /**
  * A plugin's stored value is at most 256 KB, and a canvas of screens rebuilt
@@ -132,13 +135,18 @@ export class CanvasStore {
    * apply or dismiss. It joins a pending change made against the same
    * revision (an agent rendering several screens proposes them together) and
    * replaces one the canvas has moved past.
+   *
+   * A design ticket's isolated canvas (`isolated`) holds only its agent's
+   * proposals, so every batch there applies at once; it refuses an app room
+   * and a merge, so it can never change the application canvas.
    */
-  async apply(projectId: string, input: unknown, author: Author, title?: string, draft = false): Promise<ApplyOutcome> {
+  async apply(projectId: string, input: unknown, author: Author, title?: string, draft = false, isolated = false): Promise<ApplyOutcome> {
     const ops = CanvasOps.parse(input);
+    if (isolated) refuseOnIsolated(ops);
     return this.serial(projectId, async () => {
       const doc = await this.read(projectId);
       const summary = title?.trim() || describeOps(doc, ops);
-      if (draft || (author === "agent" && !agentAppliesDirectly(doc, ops))) {
+      if (!isolated && (draft || (author === "agent" && !agentAppliesDirectly(doc, ops)))) {
         if (doc.pending && (doc.pending.author ?? "agent") !== author && doc.pending.baseRevision === doc.revision) {
           throw new CanvasError(draft ? "The agent has a change waiting. Apply or dismiss it before drafting edits." : "Your draft is waiting. Commit or discard it before the agent edits.");
         }
@@ -154,6 +162,22 @@ export class CanvasStore {
         return { canvas: next, state: "pending", summary };
       }
       return { canvas: await this.commit(doc, applyOps(doc, ops, author), summary, author), state: "applied" };
+    });
+  }
+
+  /** A design ticket's link, kept beside its isolated canvas; null before it is picked up. */
+  async link(key: string): Promise<TicketLink | null> {
+    return readLink(await this.storage.get(TICKETS, key));
+  }
+
+  /** Change a design ticket's link; the first change picks the ticket up. */
+  async setLink(key: string, change: Partial<Omit<TicketLink, "pickedAt">>): Promise<TicketLink> {
+    return this.serial(key, async () => {
+      const before = await this.link(key);
+      const next: TicketLink = { view: before?.view ?? null, chosen: before?.chosen ?? null, pickedAt: before?.pickedAt || this.now(), ...change };
+      await this.storage.put(TICKETS, key, next);
+      this.changed(key);
+      return next;
     });
   }
 

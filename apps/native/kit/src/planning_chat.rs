@@ -19,6 +19,8 @@ pub struct PlanningBackend {
     conversation: PlanningConversation,
     /// What the composer says while the agent works, when the host names it.
     working: Option<&'static str>,
+    /// What the idle composer asks for, when the host names it.
+    placeholder: Option<&'static str>,
 }
 
 impl PlanningBackend {
@@ -26,7 +28,14 @@ impl PlanningBackend {
         Self {
             conversation,
             working: None,
+            placeholder: None,
         }
+    }
+
+    /// Say what the idle composer asks for ("Feedback for the next round…").
+    pub fn placeholder(mut self, text: &'static str) -> Self {
+        self.placeholder = Some(text);
+        self
     }
 
     /// Say what the agent is called while it works ("Design agent is working…").
@@ -49,7 +58,11 @@ impl ChatBackend for PlanningBackend {
     }
 
     fn composer(&self) -> ComposerSpec {
-        self.conversation.composer()
+        let mut spec = self.conversation.composer();
+        if let Some(text) = self.placeholder {
+            spec.placeholder.idle = text.to_owned();
+        }
+        spec
     }
 
     fn working(&self) -> &'static str {

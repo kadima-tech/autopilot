@@ -1,8 +1,9 @@
-import type { AgentExtension, PluginTool } from "@autopilot/plugin-api";
+import type { AgentExtension, PluginTool, ToolCallContext } from "@autopilot/plugin-api";
 import { z } from "zod";
 import { CanvasError, type CanvasDoc } from "./canvas";
 import { DESIGN_GUIDE, DESIGN_TOKENS } from "./design";
 import type { CanvasStore } from "./store";
+import { roundsOf } from "./tickets";
 
 export const PLUGIN_ID = "autopilot.canvas";
 export const READ_TOOL = `${PLUGIN_ID}.read`;
@@ -48,6 +49,18 @@ export const APP_DISCOVERY = [
   `Send a screen as one frame.add, then fix details with node operations. Where elements cannot express something (scrolling, a chart, a code view…), use the nearest one, note it on the frame starting "Gap:" and list the gaps in your reply.`,
 ].join(" ");
 
+/**
+ * How a design ticket's sub-agent works on its isolated canvas: rounds as
+ * rooms (shown as columns), proposals stacked in them. The canvas agent's
+ * instructions are at the host's limit, so the read tool returns this as the
+ * ticket's note, which the sub-agent's turn brief points at.
+ */
+export const TICKET_ROUNDS = [
+  `On a design ticket's isolated canvas (${READ_TOOL} returns "ticket"), every change applies at once and never touches the app.`,
+  `Each round is a proposal room titled "Round N" with id "round_N"; put two to four distinct proposals in it as design frames, in order, each named for its idea with a one-line detail. Feedback starts the next round as a new room; never edit earlier rounds.`,
+  "Add an image frame as a mock only when your harness can generate one; treat a sketch the user attaches as the starting point of the next round.",
+].join(" ");
+
 /** What the canvas agent is told, on top of the platform's canvas agent rules. */
 export const AGENT_INSTRUCTIONS: AgentExtension = {
   role: "canvas",
@@ -60,9 +73,26 @@ export const AGENT_INSTRUCTIONS: AgentExtension = {
   ].join(" "),
 };
 
+/** Which canvas a tool call works on: the project's, or the design ticket's isolated one its conversation is for. */
+export interface CanvasTarget {
+  key: string;
+  ticket: { id: string; title: string } | null;
+}
+
+export type CanvasTargetResolver = (context: Pick<ToolCallContext, "projectId" | "conversationId">) => Promise<CanvasTarget>;
+
+/** Without a resolver every call works on the project's canvas. */
+const projectCanvas: CanvasTargetResolver = async (context) => ({ key: context.projectId, ticket: null });
+
 /** The document as the read tool returns it: HTML pages shortened, everything else as stored. */
-export function readable(doc: CanvasDoc) {
+export function readable(doc: CanvasDoc, ticket: CanvasTarget["ticket"] = null) {
   return {
+    ...(ticket
+      ? {
+          ticket: { ...ticket, note: TICKET_ROUNDS },
+          rounds: roundsOf(doc).map((round) => ({ room: round.room.id, number: round.number, proposals: round.proposals.map((frame) => frame.id) })),
+        }
+      : {}),
     revision: doc.revision,
     rooms: doc.rooms,
     frames: doc.frames.map((frame) => ({
@@ -110,9 +140,9 @@ export function referenceResult(screen: string, png: Buffer) {
 }
 
 /** Apply an agent's batch and say what happened in the words the tools return. */
-async function applyAsAgent(store: CanvasStore, projectId: string, ops: unknown, title?: string) {
+async function applyAsAgent(store: CanvasStore, target: CanvasTarget, ops: unknown, title?: string) {
   try {
-    const outcome = await store.apply(projectId, ops, "agent", title);
+    const outcome = await store.apply(target.key, ops, "agent", title, false, Boolean(target.ticket));
     return outcome.state === "pending"
       ? { state: "pending", revision: outcome.canvas.revision, summary: outcome.summary, note: "Waiting for the user to apply it in the Canvas view." }
       : { state: "applied", revision: outcome.canvas.revision };
@@ -123,7 +153,13 @@ async function applyAsAgent(store: CanvasStore, projectId: string, ops: unknown,
   }
 }
 
-export function canvasTools(store: () => CanvasStore, render: ScreenRenderer, log: (message: string) => void = () => {}, now: () => number = Date.now): PluginTool[] {
+export function canvasTools(
+  store: () => CanvasStore,
+  render: ScreenRenderer,
+  log: (message: string) => void = () => {},
+  now: () => number = Date.now,
+  target: CanvasTargetResolver = projectCanvas,
+): PluginTool[] {
   const renders = new Map<string, Render>();
   const rendering = (key: string, start: () => Promise<Buffer>) => {
     for (const [other, kept] of renders) if (kept.done !== undefined && now() - kept.done > RENDER_KEEP_MS) renders.delete(other);
@@ -152,7 +188,8 @@ export function canvasTools(store: () => CanvasStore, render: ScreenRenderer, lo
       parameters: [],
       roles: ROLES,
       async handler(_input, context) {
-        return readable(await store().read(context.projectId));
+        const found = await target(context);
+        return readable(await store().read(found.key), found.ticket);
       },
     },
     {
@@ -168,7 +205,7 @@ export function canvasTools(store: () => CanvasStore, render: ScreenRenderer, lo
       roles: ROLES,
       async handler(input, context) {
         const body = (input ?? {}) as { ops?: unknown; title?: unknown };
-        return applyAsAgent(store(), context.projectId, body.ops, typeof body.title === "string" ? body.title : undefined);
+        return applyAsAgent(store(), await target(context), body.ops, typeof body.title === "string" ? body.title : undefined);
       },
     },
     {

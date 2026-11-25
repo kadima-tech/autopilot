@@ -6,8 +6,10 @@
 //! the design agent through a composer that stays at the bottom of both tabs
 //! (`agent`), and plays
 //! a room's flow, shows a room full screen and compares versions in
-//! overlays (`overlays`). The rules and payloads are in `model`; the
-//! document lives in the plugin's server half (`plugins/canvas`).
+//! overlays (`overlays`). Design tickets are picked up from the canvas and
+//! open on an isolated canvas of their own, paired with their design
+//! sub-agent (`ticket`, rules in `tickets`). The rules and payloads are in
+//! `model`; the document lives in the plugin's server half (`plugins/canvas`).
 
 mod agent;
 mod artboard;
@@ -22,6 +24,8 @@ mod model;
 mod overlays;
 mod plugin;
 mod sheet;
+mod ticket;
+mod tickets;
 
 pub use plugin::CanvasPlugin;
 
@@ -205,6 +209,10 @@ pub struct CanvasScreen {
     starting_agent: bool,
     /// A request to send once the agent's conversation is open.
     agent_request: Option<String>,
+    /// The design ticket open on its isolated canvas, over the application canvas.
+    ticket: Option<ticket::OpenTicket>,
+    /// The ticket the window had open, reopened once the canvas lists it.
+    reopen: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -279,6 +287,8 @@ impl CanvasScreen {
             agent: None,
             starting_agent: false,
             agent_request: None,
+            ticket: None,
+            reopen: None,
             _subscriptions: subscriptions,
         }
     }
@@ -365,18 +375,25 @@ impl CanvasScreen {
         self.overlay = None;
         self.versions.clear();
         self.agent = None;
+        self.ticket = None;
         self.fitted = false;
         self.error = None;
         self.load(cx);
     }
 
     pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
-        if let Some(agent) = &self.agent {
-            let source = agent.chat.read(cx).source().clone();
+        let chats = self.agent.iter().chain(
+            self.ticket
+                .as_ref()
+                .and_then(|ticket| ticket.agent.as_ref()),
+        );
+        for chat in chats {
+            let source = chat.chat.read(cx).source().clone();
             source.update(cx, |source, cx| source.on_stream(message, cx));
         }
         if matches!(message, StreamMessage::Other(kind) if kind == "canvas") {
             self.load(cx);
+            self.load_ticket(cx);
         }
     }
 
@@ -450,13 +467,21 @@ impl CanvasScreen {
         if let Some(id) = conversation {
             self.open_agent(id, cx);
         }
+        self.reopen_listed(cx);
     }
 
     /// Image frames' and design images' pictures, read once per source.
-    fn load_images(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn load_images(&mut self, cx: &mut Context<Self>) {
+        let ticket = self
+            .ticket
+            .as_ref()
+            .and_then(|ticket| ticket.page.as_ref())
+            .map(|page| &page.canvas);
         let wanted: Vec<String> = self
             .canvas()
-            .map(|canvas| {
+            .into_iter()
+            .chain(ticket)
+            .flat_map(|canvas| {
                 canvas
                     .frames
                     .iter()
@@ -470,9 +495,9 @@ impl CanvasScreen {
                             .unwrap_or_default();
                         own.into_iter().chain(designed)
                     })
-                    .collect()
+                    .collect::<Vec<_>>()
             })
-            .unwrap_or_default();
+            .collect();
         for url in wanted {
             if self.images.contains_key(&url) {
                 continue;
@@ -1016,30 +1041,46 @@ impl CanvasScreen {
         {
             return;
         }
-        let Some(project) = self.project.clone() else {
+        let Some(agent) = self.agent_chat(conversation_id, "Design canvas", None, cx) else {
             return;
         };
+        if let Some(text) = self.agent_request.take() {
+            agent.chat.update(cx, |chat, cx| chat.send_text(text, cx));
+        }
+        self.agent = Some(agent);
+        self.show_transcript(cx);
+        cx.notify();
+    }
+
+    /// A design agent's chat over its canvas-kind conversation: the
+    /// project's canvas agent, or a design ticket's sub-agent.
+    fn agent_chat(
+        &self,
+        conversation_id: String,
+        title: &str,
+        placeholder: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) -> Option<AgentChat> {
+        let project = self.project.clone()?;
         let conversation = PlanningConversation {
             id: conversation_id.clone(),
             project_id: project,
-            title: "Design canvas".to_owned(),
+            title: title.to_owned(),
             kind: "canvas".to_owned(),
             ..Default::default()
         };
-        let backend =
-            Arc::new(PlanningBackend::new(conversation).working("Design agent is working…"));
+        let mut backend = PlanningBackend::new(conversation).working(tickets::WORKING);
+        if let Some(text) = placeholder {
+            backend = backend.placeholder(text);
+        }
+        let backend = Arc::new(backend);
         let client = self.client.clone();
         let source = cx.new(|cx| ApiChatSource::new(client, backend, cx));
         let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
-        if let Some(text) = self.agent_request.take() {
-            chat.update(cx, |chat, cx| chat.send_text(text, cx));
-        }
-        self.agent = Some(AgentChat {
+        Some(AgentChat {
             conversation_id,
             chat,
-        });
-        self.show_transcript(cx);
-        cx.notify();
+        })
     }
 
     /// The first pass: ask the design agent to map the app as it is into the app room.

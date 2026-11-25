@@ -1,0 +1,345 @@
+//! Design tickets on the canvas, as the app reads them: the open tickets the
+//! Canvas view lists and highlights on their views, and a ticket's isolated
+//! canvas, where its design sub-agent's proposals stack in rounds. Each round
+//! is a proposal room shown as a column (newest at the right); each proposal
+//! is a frame stacked in its round. The server half is
+//! `plugins/canvas/tickets.ts`; this is its lenient read side and the wording
+//! the view shows. No GPUI here, so all of it is tested.
+
+use crate::design::Tokens;
+use crate::model::{Canvas, Frame, Room};
+use autopilot_shared::de;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+/// An open design ticket, from `GET /api/canvas/:projectId`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Ticket {
+    #[serde(deserialize_with = "de::string")]
+    pub id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
+    #[serde(deserialize_with = "de::string")]
+    pub status: String,
+    /// The feature ticket the design serves.
+    #[serde(deserialize_with = "de::string")]
+    pub feature: String,
+    /// The app-room frame (view) the ticket is about, when one is known.
+    pub view: Option<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub view_name: String,
+    #[serde(deserialize_with = "de::flag")]
+    pub picked: bool,
+    pub rounds: u64,
+    pub proposals: u64,
+    pub chosen: Option<String>,
+    pub conversation_id: Option<String>,
+}
+
+/// `GET /api/canvas/:projectId/tickets/:ticketId`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct TicketPage {
+    pub ticket: Ticket,
+    pub canvas: Canvas,
+    pub tokens: Tokens,
+}
+
+/// One round of proposals: a column on the isolated canvas.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Round<'a> {
+    pub room: &'a Room,
+    /// 1 for the first round.
+    pub number: usize,
+    pub proposals: Vec<&'a Frame>,
+}
+
+/// The rounds of an isolated canvas in the order they were added, each with
+/// its proposals in order (as `roundsOf` on the server).
+pub fn rounds(canvas: &Canvas) -> Vec<Round<'_>> {
+    canvas
+        .rooms
+        .iter()
+        .filter(|room| room.role == "proposal")
+        .enumerate()
+        .map(|(ix, room)| Round {
+            room,
+            number: ix + 1,
+            proposals: canvas.members(&room.id).collect(),
+        })
+        .collect()
+}
+
+/// The open tickets highlighted on a view of the app canvas.
+pub fn on_view<'a>(tickets: &'a [Ticket], view: &str) -> Vec<&'a Ticket> {
+    tickets
+        .iter()
+        .filter(|ticket| ticket.view.as_deref() == Some(view))
+        .collect()
+}
+
+fn plural(n: u64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// The header chip on the application canvas: how many views have proposals
+/// waiting, else how many design tickets wait to be picked up.
+pub fn chip(tickets: &[Ticket]) -> Option<String> {
+    let mut views: Vec<&str> = tickets
+        .iter()
+        .filter(|ticket| ticket.proposals > 0)
+        .filter_map(|ticket| ticket.view.as_deref())
+        .collect();
+    views.sort_unstable();
+    views.dedup();
+    if !views.is_empty() {
+        let n = views.len() as u64;
+        return Some(format!(
+            "{} {} pending proposals",
+            plural(n, "view", "views"),
+            if n == 1 { "has" } else { "have" }
+        ));
+    }
+    let open = tickets.iter().filter(|ticket| !ticket.picked).count() as u64;
+    (open > 0).then(|| format!("{} to pick up", plural(open, "design ticket", "design tickets")))
+}
+
+/// The line under a highlighted view: what waits there, and that a click opens it.
+pub fn view_label(tickets: &[&Ticket]) -> String {
+    let proposals: u64 = tickets.iter().map(|ticket| ticket.proposals).sum();
+    if proposals > 0 {
+        format!("● {} · tap to open", plural(proposals, "proposal", "proposals"))
+    } else {
+        "● Design ticket · tap to open".to_owned()
+    }
+}
+
+/// The title bar on an isolated canvas.
+pub fn isolated_title(ticket: &Ticket) -> String {
+    let subject = if ticket.view_name.is_empty() {
+        &ticket.title
+    } else {
+        &ticket.view_name
+    };
+    format!("Isolated canvas · {subject}")
+}
+
+/// The banner over an isolated canvas.
+pub fn isolated_banner(ticket: &Ticket) -> String {
+    format!(
+        "Isolated canvas for ticket “{}” · the application canvas is unchanged until a proposal is approved",
+        ticket.title
+    )
+}
+
+/// A round's column heading.
+pub fn round_heading(number: usize, newest: bool) -> String {
+    if newest {
+        format!("Round {number} · newest")
+    } else {
+        format!("Round {number}")
+    }
+}
+
+/// A proposal's label under its card: its place in its round.
+pub fn proposal_label(index: usize, round: usize) -> String {
+    format!("P{} · r{round}", index + 1)
+}
+
+/// The proposal's label by frame id, for the chosen note.
+pub fn label_of(canvas: &Canvas, frame: &str) -> Option<String> {
+    rounds(canvas).iter().find_map(|round| {
+        round
+            .proposals
+            .iter()
+            .position(|proposal| proposal.id == frame)
+            .map(|ix| proposal_label(ix, round.number))
+    })
+}
+
+/// The note under the agent panel: what is chosen, and where approval goes.
+pub fn chosen_note(canvas: &Canvas, ticket: &Ticket) -> String {
+    match ticket.chosen.as_deref().and_then(|frame| label_of(canvas, frame)) {
+        Some(label) => format!("Chosen {label}. Approval continues in the existing gate."),
+        None => NOTHING_CHOSEN.to_owned(),
+    }
+}
+
+/// The ticket list's action for a ticket: open it, or pick it up (for the
+/// selected view when one is selected).
+pub fn pickup_label(ticket: &Ticket, selected_view: Option<&str>) -> String {
+    match selected_view {
+        _ if ticket.picked => "Open".to_owned(),
+        Some(view) => format!("Pick up for {view}"),
+        None => "Pick up".to_owned(),
+    }
+}
+
+/// What the ticket list says about where a ticket is.
+pub fn ticket_line(ticket: &Ticket) -> String {
+    let place = if ticket.view_name.is_empty() {
+        "No view on the canvas yet".to_owned()
+    } else {
+        format!("For {}", ticket.view_name)
+    };
+    let work = if ticket.picked {
+        format!(
+            "{} in {}",
+            plural(ticket.proposals, "proposal", "proposals"),
+            plural(ticket.rounds, "round", "rounds")
+        )
+    } else {
+        "Not picked up".to_owned()
+    };
+    format!("{place} · {work}")
+}
+
+/// The pick-up request body: the selected app view, or none.
+pub fn pickup_body(view: Option<&str>) -> Value {
+    match view {
+        Some(view) => json!({ "view": view }),
+        None => json!({}),
+    }
+}
+
+/// The first message to a ticket's design sub-agent when it is picked up.
+pub fn start_request(ticket: &Ticket) -> String {
+    let subject = if ticket.view_name.is_empty() {
+        String::new()
+    } else {
+        format!(" for the {} view", ticket.view_name)
+    };
+    format!(
+        "Draft round 1 of proposals{subject} for the design ticket “{}”: two to four distinct directions, from the brief.",
+        ticket.title
+    )
+}
+
+pub const TICKETS_HEADING: &str = "Design tickets";
+pub const NO_TICKETS: &str = "No open design tickets. A ticket that needs design appears here to pick up.";
+pub const TICKETS_HINT: &str = "Highlighted views have proposals waiting. Click one to open it on an isolated canvas paired with the design agent.";
+pub const BACK: &str = "← Application canvas";
+pub const AGENT_HEADING: &str = "Design agent";
+pub const PAIRED: &str = "paired with this view";
+pub const FEEDBACK_PLACEHOLDER: &str = "Feedback for the next round…";
+pub const NEWEST: &str = "Newest ▸";
+pub const USE_THIS: &str = "Use this";
+pub const CHOSEN: &str = "Chosen";
+pub const NOTHING_CHOSEN: &str = "Nothing chosen yet.";
+pub const NO_ROUNDS: &str = "No proposals yet. The design agent drafts round 1 from the brief; your feedback starts the next round as a new column.";
+pub const WORKING: &str = "Design agent is working…";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn canvas() -> Canvas {
+        serde_json::from_value(json!({
+            "rooms": [
+                { "id": "round_1", "title": "Round 1", "role": "proposal" },
+                { "id": "round_2", "title": "Round 2", "role": "proposal" }
+            ],
+            "frames": [
+                { "id": "a", "room": "round_1", "name": "Split" },
+                { "id": "b", "room": "round_1", "name": "Tabs" },
+                { "id": "c", "room": "round_2", "name": "Split, calmer" }
+            ]
+        }))
+        .unwrap()
+    }
+
+    fn ticket(view: Option<&str>, proposals: u64, picked: bool) -> Ticket {
+        Ticket {
+            id: "task_d".into(),
+            title: "Redesign ticket detail".into(),
+            view: view.map(str::to_owned),
+            view_name: view.map(|_| "Ticket detail".to_owned()).unwrap_or_default(),
+            picked,
+            proposals,
+            rounds: u64::from(proposals > 0),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn rounds_are_columns_of_proposals_in_order() {
+        let canvas = canvas();
+        let rounds = rounds(&canvas);
+        let shape: Vec<(usize, Vec<&str>)> = rounds
+            .iter()
+            .map(|round| (round.number, round.proposals.iter().map(|f| f.id.as_str()).collect()))
+            .collect();
+        assert_eq!(shape, vec![(1, vec!["a", "b"]), (2, vec!["c"])]);
+        assert_eq!(label_of(&canvas, "b").as_deref(), Some("P2 · r1"));
+        assert_eq!(label_of(&canvas, "c").as_deref(), Some("P1 · r2"));
+        assert_eq!(round_heading(2, true), "Round 2 · newest");
+        assert_eq!(round_heading(1, false), "Round 1");
+    }
+
+    #[test]
+    fn the_chip_counts_views_with_proposals_else_tickets_to_pick_up() {
+        let one = [ticket(Some("detail"), 2, true), ticket(Some("detail"), 1, true)];
+        assert_eq!(chip(&one).as_deref(), Some("1 view has pending proposals"));
+        let two = [ticket(Some("detail"), 2, true), ticket(Some("inbox"), 1, true)];
+        assert_eq!(chip(&two).as_deref(), Some("2 views have pending proposals"));
+        let waiting = [ticket(None, 0, false)];
+        assert_eq!(chip(&waiting).as_deref(), Some("1 design ticket to pick up"));
+        assert_eq!(chip(&[]), None);
+    }
+
+    #[test]
+    fn a_highlighted_view_says_what_waits_and_that_a_click_opens_it() {
+        let tickets = [ticket(Some("detail"), 2, true), ticket(Some("inbox"), 1, true)];
+        let here = on_view(&tickets, "detail");
+        assert_eq!(view_label(&here), "● 2 proposals · tap to open");
+        let fresh = ticket(Some("detail"), 0, false);
+        assert_eq!(view_label(&[&fresh]), "● Design ticket · tap to open");
+    }
+
+    #[test]
+    fn the_isolated_canvas_names_its_ticket_and_keeps_the_app_unchanged() {
+        let t = ticket(Some("detail"), 2, true);
+        assert_eq!(isolated_title(&t), "Isolated canvas · Ticket detail");
+        assert_eq!(
+            isolated_banner(&t),
+            "Isolated canvas for ticket “Redesign ticket detail” · the application canvas is unchanged until a proposal is approved"
+        );
+        assert_eq!(isolated_title(&ticket(None, 0, false)), "Isolated canvas · Redesign ticket detail");
+    }
+
+    #[test]
+    fn the_choice_points_at_the_existing_gate() {
+        let canvas = canvas();
+        let mut t = ticket(Some("detail"), 3, true);
+        assert_eq!(chosen_note(&canvas, &t), NOTHING_CHOSEN);
+        t.chosen = Some("b".into());
+        assert_eq!(chosen_note(&canvas, &t), "Chosen P2 · r1. Approval continues in the existing gate.");
+        t.chosen = Some("gone".into());
+        assert_eq!(chosen_note(&canvas, &t), NOTHING_CHOSEN);
+    }
+
+    #[test]
+    fn a_ticket_is_picked_up_for_the_selected_view_or_opened() {
+        let fresh = ticket(None, 0, false);
+        assert_eq!(pickup_label(&fresh, Some("Inbox")), "Pick up for Inbox");
+        assert_eq!(pickup_label(&fresh, None), "Pick up");
+        assert_eq!(pickup_label(&ticket(Some("detail"), 0, true), Some("Inbox")), "Open");
+        assert_eq!(pickup_body(Some("detail")), json!({ "view": "detail" }));
+        assert_eq!(pickup_body(None), json!({}));
+        assert_eq!(ticket_line(&fresh), "No view on the canvas yet · Not picked up");
+        assert_eq!(ticket_line(&ticket(Some("detail"), 2, true)), "For Ticket detail · 2 proposals in 1 round");
+        assert!(start_request(&ticket(Some("detail"), 0, false)).contains("for the Ticket detail view"));
+    }
+
+    #[test]
+    fn a_page_reads_leniently() {
+        let page: TicketPage = serde_json::from_value(json!({
+            "ticket": { "id": "task_d", "title": "T", "view": null, "chosen": "a", "picked": true },
+            "canvas": { "rooms": [], "frames": [] }
+        }))
+        .unwrap();
+        assert_eq!(page.ticket.chosen.as_deref(), Some("a"));
+        assert!(page.ticket.picked);
+    }
+}

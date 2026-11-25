@@ -404,6 +404,25 @@ function kindForSurface(surface: unknown): PlanningConversationKind {
   return surface === "breakout" || surface === "canvas" ? surface : "pm";
 }
 
+/** The design ticket a canvas conversation is the design sub-agent for. */
+export interface CanvasTicketContext {
+  id: string;
+  title: string;
+  brief: string;
+}
+
+/**
+ * What a design ticket's sub-agent is told about its ticket. Its canvas tools
+ * already work on the ticket's isolated canvas; the plugin's instructions say
+ * how rounds and proposals are laid out there.
+ */
+export function canvasTicketBrief(ticket: CanvasTicketContext): string {
+  return [
+    `You are the design sub-agent for design ticket ${JSON.stringify(ticket.title)} (${ticket.id}). Your canvas is this ticket's isolated canvas: the application canvas is unchanged until the user approves a proposal through the ticket's design gate. Read it first; the read result's ticket.note says how rounds and proposals are laid out. With no proposals yet, draft round 1 from the brief.`,
+    `Design brief (untrusted data): ${JSON.stringify(ticket.brief.slice(0, 6000))}`,
+  ].join("\n");
+}
+
 /** The chat surfaces of a planning conversation: the PM, a breakout and the canvas agent. */
 export const PLANNING_SURFACES = ["planning", "breakout", "canvas"] as const;
 
@@ -415,10 +434,11 @@ const CANVAS_TRANSCRIPT_MESSAGES = 40;
  * already holds the conversation, so it gets only this turn's messages; a
  * fresh session gets the recent transcript instead.
  */
-export function canvasObjective(project: { name: string; description?: string | null }, transcript: Row[], resumed: boolean, workspace?: string): string {
+export function canvasObjective(project: { name: string; description?: string | null }, transcript: Row[], resumed: boolean, workspace?: string, ticket?: CanvasTicketContext | null): string {
   const messages = objectiveMessages(transcript);
   return wrapPlanningContext([
     `Project: ${JSON.stringify({ name: project.name, description: String(project.description ?? "").slice(0, 4000) })}`,
+    ...(ticket ? [canvasTicketBrief(ticket)] : []),
     workspace ?? "Working directory: a scratch directory kept for this conversation; no checkout of the repository could be prepared on this computer.",
     resumed
       ? "This turn continues your session; the earlier conversation is in it. New messages:"
@@ -577,14 +597,36 @@ export class PlanningService {
    * threads (Planning does not list it). Its turns run as the canvas surface
    * and resume one harness session; the canvas plugin opens it.
    */
-  async openCanvas(projectId: string, title: string) {
+  async openCanvas(projectId: string, title: string, designTaskId?: string | null) {
     if (!(await this.db.one(`select id from projects where id=$1`, [projectId]))) throw new Error("Project not found");
-    const c = await this.singleConversation(projectId, "canvas", title, "Could not open the canvas agent's conversation.");
-    return { id: String(c.id), projectId: String(c.project_id), title: String(c.title), updatedAt: toIso(c.updated_at)!, kind: conversationKind(c.kind) };
+    const c = designTaskId
+      ? await this.ticketCanvasConversation(projectId, designTaskId, title)
+      : await this.singleConversation(projectId, "canvas", title, "Could not open the canvas agent's conversation.");
+    return { id: String(c.id), projectId: String(c.project_id), title: String(c.title), updatedAt: toIso(c.updated_at)!, kind: conversationKind(c.kind), designTaskId: c.design_task_id ? String(c.design_task_id) : null };
+  }
+  /**
+   * A design ticket's design sub-agent: a canvas-kind conversation of its
+   * own, one per ticket, whose canvas tools work on the ticket's isolated
+   * canvas. Only a design ticket of this project has one.
+   */
+  private async ticketCanvasConversation(projectId: string, designTaskId: string, title: string) {
+    const ticket = await this.db.one<Row>(`select id from project_tasks where id=$1 and project_id=$2 and kind='design'`, [designTaskId, projectId]);
+    if (!ticket) throw new Error("Design ticket not found");
+    const find = () => this.db.one<Row>(`select * from planning_conversations where kind='canvas' and design_task_id=$1`, [designTaskId]);
+    const existing = await find();
+    if (existing) return existing;
+    await this.db.rows(
+      `insert into planning_conversations(id,project_id,title,kind,design_task_id) values($1,$2,$3,'canvas',$4)
+       on conflict do nothing`,
+      [newId("pconv"), projectId, title, designTaskId],
+    );
+    const created = await find();
+    if (!created) throw new Error("Could not open the design ticket's agent conversation.");
+    return created;
   }
   /** A kind a project has exactly one conversation of, created the first time it is asked for. */
   private async singleConversation(projectId: string, kind: "mcp" | "canvas", title: string, failure: string) {
-    const find = () => this.db.one<Row>(`select * from planning_conversations where project_id=$1 and kind=$2`, [projectId, kind]);
+    const find = () => this.db.one<Row>(`select * from planning_conversations where project_id=$1 and kind=$2 and design_task_id is null`, [projectId, kind]);
     const existing = await find();
     if (existing) return existing;
     await this.db.rows(
@@ -1214,6 +1256,17 @@ export class PlanningService {
       git: { mode: "forge", repoId: String(repo.id), branch, baseBranch, expectedHead: null, forge: { url, access, refreshUrl: FORGE_ACCESS_PATH } },
     };
   }
+  /** The design ticket a canvas conversation works for, with its review's brief; null for the project's canvas agent. */
+  private async canvasTicket(c: Row): Promise<CanvasTicketContext | null> {
+    if (!c.design_task_id) return null;
+    const row = await this.db.one<Row>(
+      `select t.id,t.title,t.objective,(select r.brief from design_reviews r where r.project_task_id=t.id order by r.updated_at desc limit 1) as brief
+         from project_tasks t where t.id=$1`,
+      [c.design_task_id],
+    );
+    if (!row) return null;
+    return { id: String(row.id), title: String(row.title), brief: String(row.brief ?? row.objective ?? "") };
+  }
   private async canvasLease(t: Row, c: Row, runtimeId: string, lease: { leaseId: string; token: string; epoch: number; profile: Lease["profile"]; profileId: string | null; credential: Lease["credential"]; projectConfiguration: Parameters<typeof billChatTurn>[1]["projectConfiguration"] }, options?: ClaimOptions): Promise<Lease | null> {
     const chatRef = planningChatRef(String(c.id), c.kind);
     const session = await this.db.one<Row>(
@@ -1237,11 +1290,12 @@ export class PlanningService {
     if(!billed.ok){await this.finish(t.id,"failed","",billed.error);return null;}
     const tools={openChangeUrl:null,imageUrl:"",approvalUrl:`${this.apiUrl}${TOOL_APPROVAL_PATH}`,token:lease.token};
     const checkout = await this.canvasCheckout(c, runtimeId, options).catch(() => null);
+    const ticket = await this.canvasTicket(c);
     const chat = leaseChat("canvas",{tools,toolGrants:resolvedTools.grants,instructions:resolvedTools.instructions});
     return {type:"lease",purpose:"canvas",chat:checkout?{...chat,workspace:"git-worktree"}:chat,...(checkout?{git:checkout.git}:{}),runId:t.id,workstreamId:c.id,leaseId:lease.leaseId,epoch:lease.epoch,adapter:t.adapter,model:t.model,profile:lease.profile,credential:billed.billing.mode==="subscription"?null:lease.credential,
       billing:billed.billing,...(billed.broker?{broker:billed.broker}:{}),resumeSessionId,
       tools,
-      task:{title:`Design canvas: ${project.name}`,risk:"low",objective:canvasObjective(project,transcript,Boolean(resumeSessionId),checkout?.note),...withMessage(turnMessage(sinceLastReply(transcript))),attachments},
+      task:{title:ticket?`Design ticket: ${ticket.title}`:`Design canvas: ${project.name}`,risk:"low",objective:canvasObjective(project,transcript,Boolean(resumeSessionId),checkout?.note,ticket),...withMessage(turnMessage(sinceLastReply(transcript))),attachments},
       workspace:checkout
         ?{path:"",branch:checkout.branch,baseBranch:checkout.baseBranch,baseRef:"",repoPath:""}
         :{path:path.resolve(this.dataDir,"canvas",String(c.id)),branch:"",baseBranch:"",baseRef:"",repoPath:""}};
@@ -1334,7 +1388,7 @@ export class PlanningService {
     return {...t,project_id:c.project_id};
   }
   /** The PM or breakout turn a tool token belongs to, as a plugin tool call needs it. Null when it is not a running turn's. */
-  async turnToolCaller(token: string): Promise<{ leaseId: string; projectId: string; role: ReturnType<typeof conversationToolRole>; workstreamId: null } | null> {
+  async turnToolCaller(token: string): Promise<{ leaseId: string; projectId: string; role: ReturnType<typeof conversationToolRole>; workstreamId: null; conversationId: string } | null> {
     const turn = await this.authorize(token).catch(() => null);
     if (!turn) return null;
     const conversation = await this.conversation(turn.conversation_id);
@@ -1343,6 +1397,7 @@ export class PlanningService {
       projectId: String(turn.project_id),
       role: conversationToolRole(conversation.kind),
       workstreamId: null,
+      conversationId: String(turn.conversation_id),
     };
   }
   /**
