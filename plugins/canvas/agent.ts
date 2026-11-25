@@ -1,9 +1,9 @@
 import type { AgentExtension, PluginTool, ToolCallContext } from "@autopilot/plugin-api";
 import { z } from "zod";
-import { CanvasError, type CanvasDoc } from "./canvas";
+import { CanvasError, type CanvasDoc, type CanvasFrame } from "./canvas";
 import { DESIGN_GUIDE, DESIGN_TOKENS } from "./design";
 import type { CanvasStore } from "./store";
-import { roundsOf } from "./tickets";
+import { appFrames, canvasProject, roundsOf, ticketViews } from "./tickets";
 
 export const PLUGIN_ID = "autopilot.canvas";
 export const READ_TOOL = `${PLUGIN_ID}.read`;
@@ -57,6 +57,8 @@ export const APP_DISCOVERY = [
  */
 export const TICKET_ROUNDS = [
   `On a design ticket's isolated canvas (${READ_TOOL} returns "ticket"), every change applies at once and never touches the app.`,
+  `Your grounding is the application canvas: "app.screens" holds whole the app screens the ticket affects (ids in "app.grounding", the view it was picked up for first), "app.more" lists every other app screen; read any of them with ${READ_TOOL} '{"screens":[id…]}' for context or inspiration.`,
+  "Base every proposal on the grounding screens as they are: keep their chrome, navigation, labels and tokens, and change only what the ticket asks. When no screen is grounded, first pick the screens the ticket affects from app.more and read them.",
   `Each round is a proposal room titled "Round N" with id "round_N"; put two to four distinct proposals in it as design frames, in order, each named for its idea with a one-line detail. Feedback starts the next round as a new room; never edit earlier rounds.`,
   "Add an image frame as a mock only when your harness can generate one; treat a sketch the user attaches as the starting point of the next round.",
 ].join(" ");
@@ -76,7 +78,8 @@ export const AGENT_INSTRUCTIONS: AgentExtension = {
 /** Which canvas a tool call works on: the project's, or the design ticket's isolated one its conversation is for. */
 export interface CanvasTarget {
   key: string;
-  ticket: { id: string; title: string } | null;
+  /** The design ticket, with what its design context names for finding the app screens it affects. */
+  ticket: { id: string; title: string; hints?: string[] } | null;
 }
 
 export type CanvasTargetResolver = (context: Pick<ToolCallContext, "projectId" | "conversationId">) => Promise<CanvasTarget>;
@@ -84,26 +87,61 @@ export type CanvasTargetResolver = (context: Pick<ToolCallContext, "projectId" |
 /** Without a resolver every call works on the project's canvas. */
 const projectCanvas: CanvasTargetResolver = async (context) => ({ key: context.projectId, ticket: null });
 
-/** The document as the read tool returns it: HTML pages shortened, everything else as stored. */
-export function readable(doc: CanvasDoc, ticket: CanvasTarget["ticket"] = null) {
+/** The application canvas as a design ticket's sub-agent sees it: the screens it is grounded in, whole, and the rest by name. */
+export interface AppGrounding {
+  grounding: string[];
+  screens: ReturnType<typeof shown>[];
+  more: { id: string; name: string }[];
+  notFound?: string[];
+}
+
+/** A frame as the read tool returns it: HTML pages and data URIs shortened. */
+function shown(frame: CanvasFrame) {
+  return {
+    ...frame,
+    html: frame.html.length > HTML_PREVIEW ? `${frame.html.slice(0, HTML_PREVIEW)}… (${frame.html.length} characters; send the whole page to replace it)` : frame.html,
+    image: frame.image.startsWith("data:") ? `${frame.image.slice(0, 40)}… (data URI)` : frame.image,
+  };
+}
+
+/**
+ * A design ticket's grounding on the application canvas: the app screens the
+ * ticket affects, then any the sub-agent asked for, whole; every other app
+ * screen by id and name.
+ */
+export async function appGrounding(store: CanvasStore, target: CanvasTarget, requested: string[] = []): Promise<AppGrounding> {
+  const frames = appFrames(await store.read(canvasProject(target.key)));
+  const affected = ticketViews(frames, await store.link(target.key), target.ticket?.hints ?? []);
+  const asked = frames.filter((frame) => requested.includes(frame.id) && !affected.includes(frame));
+  const whole = [...affected, ...asked];
+  const notFound = requested.filter((id) => !frames.some((frame) => frame.id === id));
+  return {
+    grounding: affected.map((frame) => frame.id),
+    screens: whole.map(shown),
+    more: frames.filter((frame) => !whole.includes(frame)).map((frame) => ({ id: frame.id, name: frame.name })),
+    ...(notFound.length ? { notFound } : {}),
+  };
+}
+
+/** The document as the read tool returns it: HTML pages shortened, everything else as stored; a ticket's canvas with its app grounding. */
+export function readable(doc: CanvasDoc, ticket: CanvasTarget["ticket"] = null, app?: AppGrounding) {
   return {
     ...(ticket
       ? {
-          ticket: { ...ticket, note: TICKET_ROUNDS },
+          ticket: { id: ticket.id, title: ticket.title, note: TICKET_ROUNDS },
           rounds: roundsOf(doc).map((round) => ({ room: round.room.id, number: round.number, proposals: round.proposals.map((frame) => frame.id) })),
+          ...(app ? { app } : {}),
         }
       : {}),
     revision: doc.revision,
     rooms: doc.rooms,
-    frames: doc.frames.map((frame) => ({
-      ...frame,
-      html: frame.html.length > HTML_PREVIEW ? `${frame.html.slice(0, HTML_PREVIEW)}… (${frame.html.length} characters; send the whole page to replace it)` : frame.html,
-      image: frame.image.startsWith("data:") ? `${frame.image.slice(0, 40)}… (data URI)` : frame.image,
-    })),
+    frames: doc.frames.map(shown),
     pending: doc.pending ? { summary: doc.pending.summary, baseRevision: doc.pending.baseRevision } : null,
     tokens: DESIGN_TOKENS,
   };
 }
+
+const ReadInput = z.object({ screens: z.array(z.string().trim().min(1).max(64)).max(20).optional() });
 
 /** Only the canvas agent works on the canvas; a role's grants can be widened in the tool library. */
 const ROLES: PluginTool["roles"] = ["canvas"];
@@ -183,13 +221,17 @@ export function canvasTools(
       id: "read",
       name: "Read the design canvas",
       description: "The project's design canvas: its rooms (the app and the proposed directions), frames and links.",
-      usage: `autopilot tool ${READ_TOOL} '{}' — returns {revision, rooms, frames, pending, tokens}. Rooms with role "app" hold the product as it is; "proposal" rooms are directions for a feature. A frame's next is the frame its action leads to.`,
+      usage: `autopilot tool ${READ_TOOL} '{}' — returns {revision, rooms, frames, pending, tokens}. Rooms with role "app" hold the product as it is; "proposal" rooms are directions for a feature. A frame's next is the frame its action leads to. On a design ticket's canvas it adds {ticket, rounds, app}: app.screens are the app screens the ticket affects; add '{"screens":[id…]}' to read others from app.more.`,
       permission: "design:read",
-      parameters: [],
+      parameters: [{ name: "screens", type: "array", description: "On a design ticket's canvas: ids of more app screens to read whole, from app.more.", required: false }],
       roles: ROLES,
-      async handler(_input, context) {
+      async handler(input, context) {
         const found = await target(context);
-        return readable(await store().read(found.key), found.ticket);
+        const doc = await store().read(found.key);
+        if (!found.ticket) return readable(doc);
+        const parsed = ReadInput.safeParse(input ?? {});
+        if (!parsed.success) return { error: `The read is not valid: ${parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}` };
+        return readable(doc, found.ticket, await appGrounding(store(), found, parsed.data.screens));
       },
     },
     {

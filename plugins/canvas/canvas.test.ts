@@ -8,7 +8,7 @@ import { canvasProject, roundsOf, ticketCanvasKey, ticketView } from "./tickets"
 import { AGENT_INSTRUCTIONS_MAX } from "../../apps/api/src/domain/tools";
 import Fastify from "fastify";
 import { openMemoryDb } from "../../apps/api/src/db/testing";
-import { registerCanvasRoutes } from "./routes";
+import { canvasTarget, registerCanvasRoutes } from "./routes";
 import { STORAGE_NAME } from "../../apps/api/src/plugins/storage";
 
 function memoryStorage(): PluginStorage {
@@ -558,4 +558,35 @@ test("design tickets are listed on the canvas, picked up for a view, and a propo
   assert.equal(chosen.json().link.chosen, "r1p2");
   assert.equal((await list())[0].chosen, "r1p2");
   assert.equal((await server.inject({ method: "GET", url: "/api/canvas/p1/tickets/task_old_missing" })).statusCode, 404);
+});
+
+test("a design ticket's sub-agent is grounded in the app screens the ticket affects and can read any other", async (t) => {
+  const db = await openMemoryDb();
+  const server = Fastify({ logger: false });
+  const store = new CanvasStore(memoryStorage());
+  registerCanvasRoutes(server, db, () => store);
+  server.post("/api/projects/:projectId/planning/canvas", async () => ({ ok: true, conversation: { id: "pconv_t" } }));
+  t.after(async () => { await server.close(); await db.close(); });
+  await db.rows(`insert into projects (id, name, slug) values ('p1', 'One', 'one')`);
+  await db.rows(`insert into project_tasks (id, project_id, title, kind, status) values ('task_d', 'p1', 'Redesign ticket detail', 'design', 'backlog')`);
+  await db.rows(`insert into planning_conversations (id, project_id, title, kind, design_task_id) values ('pconv_t', 'p1', 'Design: Redesign ticket detail', 'canvas', 'task_d')`);
+  // The planner named a second screen the ticket touches in its design context.
+  await db.rows(`insert into design_reviews (id, project_id, project_task_id, context, title, brief, mode) values ('dr1', 'p1', 'task_d', '{"screens":["Sign in"]}', 'Ticket detail', 'b', 'm')`);
+  await store.apply("p1", [...app, { op: "frame.add", id: "detail", room: "app", name: "Inbox", design: { type: "box", children: [{ type: "text", text: "Inbox" }] } }], "user");
+  assert.equal((await server.inject({ method: "POST", url: "/api/canvas/p1/tickets/task_d/pickup", payload: { view: "detail" } })).statusCode, 200);
+
+  const [read] = canvasTools(() => store, noRenderer, () => {}, Date.now, canvasTarget(db));
+  const context = { ...toolContext, conversationId: "pconv_t" };
+  const shown = (await read!.handler({}, context)) as ReturnType<typeof readable>;
+  assert.deepEqual(shown.app?.grounding, ["detail", "signin"], "the picked view first, then the screens its design context names");
+  assert.deepEqual(shown.app?.screens.map((f) => f.id), ["detail", "signin"]);
+  assert.equal(shown.app?.screens[0]?.design?.children?.[0]?.text, "Inbox", "grounding screens come whole, with their elements");
+  assert.deepEqual(shown.app?.more, [{ id: "home", name: "Home" }], "every other app screen is listed to read on request");
+  assert.deepEqual(shown.frames, [], "the isolated canvas itself holds no app screens");
+
+  const more = (await read!.handler({ screens: ["home"] }, context)) as ReturnType<typeof readable>;
+  assert.deepEqual(more.app?.screens.map((f) => f.id), ["detail", "signin", "home"]);
+  assert.deepEqual(more.app?.more, []);
+  assert.match(String(shown.ticket?.note), /grounding/);
+  assert.equal(((await read!.handler({}, toolContext)) as ReturnType<typeof readable>).app, undefined, "the project's canvas agent reads the app room itself");
 });

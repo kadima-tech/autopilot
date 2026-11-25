@@ -5,7 +5,7 @@ import { AGENT_TITLE, type CanvasTarget, type CanvasTargetResolver } from "./age
 import { CanvasError, roomStamp, type CanvasDoc, type CanvasVersion } from "./canvas";
 import { DESIGN_TOKENS } from "./design";
 import { StaleChangeError, type CanvasLinks, type CanvasStore } from "./store";
-import { roundsOf, ticketCanvasKey, ticketView, type CanvasTicket } from "./tickets";
+import { appFrames, roundsOf, ticketCanvasKey, ticketHints, ticketView, type CanvasTicket } from "./tickets";
 
 type Params = { projectId: string };
 
@@ -38,11 +38,9 @@ const TICKET_ROWS = `select t.id,t.title,t.status,f.title as feature,
     (select pc.id from planning_conversations pc where pc.kind='canvas' and pc.design_task_id=t.id) as conversation_id
   from project_tasks t left join project_tasks f on f.id=t.design_for_task_id`;
 
-/** What a ticket's design context names, for finding its view on the app canvas. */
+/** What a ticket's design context names, for finding the screens it affects on the app canvas. */
 function hints(row: TicketRow): string[] {
-  const raw = (typeof row.context === "string" ? JSON.parse(row.context || "{}") : row.context ?? {}) as Record<string, unknown>;
-  const list = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
-  return [String(raw.route ?? ""), ...list(raw.screens), ...list(raw.components), row.title, row.feature ?? ""].filter(Boolean);
+  return ticketHints(row.context, String(row.title), row.feature);
 }
 
 /**
@@ -53,12 +51,14 @@ function hints(row: TicketRow): string[] {
 export function canvasTarget(db: Db): CanvasTargetResolver {
   return async (context): Promise<CanvasTarget> => {
     if (!context.conversationId) return { key: context.projectId, ticket: null };
-    const row = await db.one<{ id: string; title: string }>(
-      `select t.id,t.title from planning_conversations pc join project_tasks t on t.id=pc.design_task_id
+    const row = await db.one<TicketRow>(
+      `${TICKET_ROWS} join planning_conversations pc on pc.design_task_id=t.id
         where pc.id=$1 and pc.kind='canvas' and pc.project_id=$2`,
       [context.conversationId, context.projectId],
     );
-    return row ? { key: ticketCanvasKey(context.projectId, String(row.id)), ticket: { id: String(row.id), title: String(row.title) } } : { key: context.projectId, ticket: null };
+    return row
+      ? { key: ticketCanvasKey(context.projectId, String(row.id)), ticket: { id: String(row.id), title: String(row.title), hints: hints(row) } }
+      : { key: context.projectId, ticket: null };
   };
 }
 
@@ -114,8 +114,7 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
   const ticketOf = async (projectId: string, row: TicketRow, canvas: CanvasDoc): Promise<CanvasTicket> => {
     const key = ticketCanvasKey(projectId, String(row.id));
     const link = await store().link(key);
-    const app = new Set(canvas.rooms.filter((room) => room.role === "app").map((room) => room.id));
-    const view = ticketView(canvas.frames.filter((frame) => app.has(frame.room)), link, hints(row));
+    const view = ticketView(appFrames(canvas), link, hints(row));
     const rounds = link ? roundsOf(await store().read(key)) : [];
     return {
       id: String(row.id),
@@ -185,8 +184,7 @@ export function registerCanvasRoutes(app: FastifyInstance, db: Db, store: () => 
       const body = PickupBody.parse(req.body ?? {});
       if (body.view) {
         const canvas = await store().read(projectId);
-        const app = new Set(canvas.rooms.filter((room) => room.role === "app").map((room) => room.id));
-        if (!canvas.frames.some((frame) => frame.id === body.view && app.has(frame.room))) throw new CanvasError("Pick the ticket up for a view in the app room.");
+        if (!appFrames(canvas).some((frame) => frame.id === body.view)) throw new CanvasError("Pick the ticket up for a view in the app room.");
       }
       const opened = await call(req, {
         method: "POST",

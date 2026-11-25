@@ -205,7 +205,9 @@ pub fn pickup_body(view: Option<&str>) -> Value {
     }
 }
 
-/// The first message to a ticket's design sub-agent when it is picked up.
+/// The first message to a ticket's design sub-agent when it is picked up:
+/// read the app screens the ticket affects (the canvas read returns them as
+/// its grounding) before drafting round 1 on them.
 pub fn start_request(ticket: &Ticket) -> String {
     let subject = if ticket.view_name.is_empty() {
         String::new()
@@ -213,7 +215,7 @@ pub fn start_request(ticket: &Ticket) -> String {
         format!(" for the {} view", ticket.view_name)
     };
     format!(
-        "Draft round 1 of proposals{subject} for the design ticket “{}”: two to four distinct directions, from the brief.",
+        "Draft round 1 of proposals{subject} for the design ticket “{}”: first read the application canvas screens the ticket affects (the canvas read returns them as app.screens, and any other app screen on request), then propose two to four distinct directions built on those screens, from the brief.",
         ticket.title
     )
 }
@@ -332,7 +334,9 @@ mod tests {
         assert_eq!(pickup_body(None), json!({}));
         assert_eq!(ticket_line(&fresh), "No view on the canvas yet · Not picked up");
         assert_eq!(ticket_line(&ticket(Some("detail"), 2, true)), "For Ticket detail · 2 proposals in 1 round");
-        assert!(start_request(&ticket(Some("detail"), 0, false)).contains("for the Ticket detail view"));
+        let start = start_request(&ticket(Some("detail"), 0, false));
+        assert!(start.contains("for the Ticket detail view"));
+        assert!(start.contains("application canvas screens the ticket affects"));
     }
 
     #[test]
