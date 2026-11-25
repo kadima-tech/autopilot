@@ -315,6 +315,11 @@ test("the agent rebuilds app screens from elements: screenshots and HTML pages a
   assert.doesNotThrow(() => applyOps(doc, [{ op: "frame.add", room: "app", name: "Mine", kind: "image", image: "https://example.com/a.png" }], "user"), "the user's own edits are theirs");
 });
 
+test("the instructions finish the whole job before handing back", () => {
+  assert.match(AGENT_INSTRUCTIONS.instructions, /Finish what was asked: map every screen/);
+  assert.match(AGENT_INSTRUCTIONS.instructions, /never stop after the first screen/);
+});
+
 test("the instructions rebuild the app from elements and report gaps rather than placing screenshots", () => {
   assert.match(AGENT_INSTRUCTIONS.instructions, /never put a screenshot or HTML page in it/);
   assert.match(AGENT_INSTRUCTIONS.instructions, /Gap:/);
