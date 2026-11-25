@@ -400,7 +400,7 @@ impl WorkflowCanvas {
             id: id.clone(),
             title: offer.title.clone(),
             plugin: offer.plugin.clone(),
-            view: offer.view.clone(),
+            view: Some(offer.view.clone()),
             agent: Some(offer.id.clone()),
             order,
             lead,
@@ -424,7 +424,7 @@ impl WorkflowCanvas {
     fn offer_for(&self, node_id: &str) -> Option<&ContainerOffer> {
         let node = self.workflow.nodes.iter().find(|node| node.id == node_id)?;
         let agent = node.agent.as_deref();
-        self.offers.iter().find(|offer| Some(offer.id.as_str()) == agent || offer.view == node.view)
+        self.offers.iter().find(|offer| Some(offer.id.as_str()) == agent || node.view.as_deref() == Some(offer.view.as_str()))
     }
 
     fn align(&mut self) {
@@ -451,7 +451,7 @@ impl WorkflowCanvas {
                 let (x, y) = stored.unwrap_or((0., 0.));
                 let subtitle = offers
                     .iter()
-                    .find(|offer| node.agent.as_deref() == Some(offer.id.as_str()) || offer.view == node.view)
+                    .find(|offer| node.agent.as_deref() == Some(offer.id.as_str()) || node.view.as_deref() == Some(offer.view.as_str()))
                     .map(|offer| offer.capability.clone())
                     .unwrap_or_else(|| node.plugin.clone());
                 (

@@ -253,7 +253,8 @@ mod tests {
             node("planning", 0, true),
             { "id": "review", "title": "Review", "plugin": "autopilot.review", "agent": "autopilot.review/agent", "order": 4, "lead": false },
         ]));
-        assert_eq!(ids(&project_views(&with_review, &config)), ["planning"]);
+        // Review has no view, so it is not a tab. The workflow editor still is.
+        assert_eq!(ids(&project_views(&with_review, &config)), ["planning", "workflow"]);
     }
 
     #[test]

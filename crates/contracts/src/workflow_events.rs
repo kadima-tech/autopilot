@@ -186,9 +186,12 @@ fn container_from_contribution(plugin_id: &str, contribution: &Value) -> Option<
     });
     Some(CatalogContainer {
         id: format!("{plugin_id}/{id}"),
+        plugin: plugin_id.to_string(),
+        title: contribution.get("title").and_then(Value::as_str).unwrap_or(id).to_string(),
         surface: contribution.get("surface").and_then(Value::as_str).map(str::to_string),
         capability: capability.to_string(),
         subscribes: string_list(contribution.get("subscribes")).into_iter().filter(|event| event_type(event)).collect(),
+        emits: string_list(contribution.get("emits")).into_iter().filter(|event| event_type(event)).collect(),
         view: contribution.get("view").and_then(Value::as_str).map(str::to_string),
         prompt: string_list(contribution.get("prompt")),
         tools: string_list(contribution.get("tools")),
