@@ -148,6 +148,8 @@ enum Overlay {
 struct AgentChat {
     conversation_id: String,
     chat: Entity<ChatView<ApiChatSource>>,
+    /// Repaints the canvas as the conversation moves, for its progress.
+    _observe: Subscription,
 }
 
 /// The inspector's fields; each applies on Enter.
@@ -932,9 +934,15 @@ impl CanvasScreen {
         self.tab = tab;
         self.show_transcript(cx);
         if tab == CanvasTab::Agent {
-            match &self.agent {
-                Some(agent) => agent.chat.read(cx).focus_composer(window, cx),
-                None => self.ensure_agent(cx),
+            // An open design ticket's tab is its sub-agent's conversation.
+            match (&self.ticket, &self.agent) {
+                (Some(ticket), _) => {
+                    if let Some(agent) = &ticket.agent {
+                        agent.chat.read(cx).focus_composer(window, cx);
+                    }
+                }
+                (None, Some(agent)) => agent.chat.read(cx).focus_composer(window, cx),
+                (None, None) => self.ensure_agent(cx),
             }
         }
         cx.emit(ScreenEvent::Changed);
@@ -942,18 +950,19 @@ impl CanvasScreen {
     }
 
     /// The Agent tab shows the whole conversation; the Canvas tab just its
-    /// composer, under the canvas.
+    /// composer, under the canvas. The same holds for an open design
+    /// ticket's sub-agent.
     fn show_transcript(&self, cx: &mut Context<Self>) {
-        let Some(agent) = &self.agent else {
-            return;
-        };
-        let transcript = match self.tab {
-            CanvasTab::Agent => Transcript::Full,
-            CanvasTab::Canvas => Transcript::Hidden,
-        };
-        agent
-            .chat
-            .update(cx, |chat, cx| chat.set_transcript(transcript, cx));
+        let ticket = self.ticket.as_ref().and_then(|ticket| ticket.agent.as_ref());
+        for agent in self.agent.iter().chain(ticket) {
+            let transcript = match self.tab {
+                CanvasTab::Agent => Transcript::Full,
+                CanvasTab::Canvas => Transcript::Hidden,
+            };
+            agent
+                .chat
+                .update(cx, |chat, cx| chat.set_transcript(transcript, cx));
+        }
     }
 
     fn set_inspector(&mut self, tab: InspectorTab, cx: &mut Context<Self>) {
@@ -1091,10 +1100,12 @@ impl CanvasScreen {
         let backend = Arc::new(backend);
         let client = self.client.clone();
         let source = cx.new(|cx| ApiChatSource::new(client, backend, cx));
+        let observe = cx.observe(&source, |_, _, cx| cx.notify());
         let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
         Some(AgentChat {
             conversation_id,
             chat,
+            _observe: observe,
         })
     }
 

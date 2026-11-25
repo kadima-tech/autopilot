@@ -9,16 +9,17 @@
 //! The board keeps the application canvas's view while a ticket is open and
 //! returns to it on the way back. Wording and rules are in `tickets`.
 
+use super::model::CanvasTab;
 use super::agent::dock;
 use super::inspector::{heading, muted, section};
 use super::tickets::{self, Ticket, TicketPage};
 use super::{AgentChat, CanvasScreen};
-use autopilot_chat::Transcript;
+use autopilot_chat::ChatSource;
 use autopilot_kit::screen::{self, Coalesced, ScreenEvent};
 use autopilot_shared::api::encode as path;
 use autopilot_shared::viewport::Viewport;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Banner, Button, Chip, EmptyNote};
+use autopilot_ui::{Banner, Button, Chip, EmptyNote, Ring};
 use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton,
     SharedString, Window,
@@ -161,16 +162,15 @@ impl CanvasScreen {
         ) else {
             return;
         };
-        // Like the application canvas, only the composer shows, docked under the rounds.
-        agent
-            .chat
-            .update(cx, |chat, cx| chat.set_transcript(Transcript::Hidden, cx));
         if let Some(text) = request {
             agent.chat.update(cx, |chat, cx| chat.send_text(text, cx));
         }
         if let Some(ticket) = self.ticket.as_mut() {
             ticket.agent = Some(agent);
         }
+        // Like the application canvas: the whole conversation on the Agent
+        // tab, only the composer under the rounds on the Canvas tab.
+        self.show_transcript(cx);
         cx.notify();
     }
 
@@ -352,61 +352,84 @@ impl CanvasScreen {
             .map(|page| tickets::chosen_note(&page.canvas, &ticket))
             .unwrap_or_else(|| tickets::NOTHING_CHOSEN.to_owned());
         let rounds = page.map_or(0, |page| tickets::rounds(&page.canvas).len());
+        let progress = self.ticket_progress(cx);
+        let canvas_tab = self.tab == CanvasTab::Canvas;
+        let bar = || div().h_full().flex().items_center().gap(px(10.));
         let header = div()
             .h(px(BAR_H))
             .flex_none()
             .flex()
-            .items_center()
+            .items_end()
             .gap(px(10.))
             .px(px(15.))
             .bg(color(base.panel))
             .border_b_1()
             .border_color(color(base.line))
+            .child(self.render_tabs(cx))
             .child(
-                div()
-                    .text_size(text::body())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(tickets::isolated_title(&ticket)),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(div().size(px(7.)).rounded_full().bg(color(base.green)))
-                    .child(muted(tickets::PAIRED)),
+                bar()
+                    .min_w_0()
+                    .child(div().text_color(color(base.faint)).child("|"))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(text::body())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(tickets::isolated_title(&ticket)),
+                    )
+                    .child(
+                        div()
+                            .id("canvas-ticket-progress")
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(Ring::new(progress.running))
+                            .child(muted(progress.label)),
+                    ),
             )
             .child(div().flex_1())
-            .child(muted(note))
             .child(
-                Button::new("canvas-ticket-newest", tickets::NEWEST)
-                    .disabled(rounds == 0)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_newest(cx))),
-            )
-            .child(
-                div()
-                    .text_size(text::control())
-                    .text_color(color(base.dim))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.project_name.clone()),
-            )
-            .child(
-                Button::new("canvas-ticket-back", tickets::BACK)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_ticket(cx))),
+                bar()
+                    .child(muted(note))
+                    .child(
+                        Button::new("canvas-ticket-newest", tickets::NEWEST)
+                            .disabled(rounds == 0)
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.set_tab(CanvasTab::Canvas, window, cx);
+                                this.show_newest(cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_size(text::control())
+                            .text_color(color(base.dim))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.project_name.clone()),
+                    )
+                    .child(
+                        Button::new("canvas-ticket-back", tickets::BACK).on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.close_ticket(cx)),
+                        ),
+                    ),
             );
         let banner = div()
             .px(px(15.))
             .py(px(6.))
             .child(Banner::warning(tickets::isolated_banner(&ticket)));
-        div()
+        let root = div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .child(header)
             .child(banner)
-            .children(error)
+            .children(error);
+        if !canvas_tab {
+            return root.child(self.render_ticket_conversation()).into_any_element();
+        }
+        root.children(progress.line.map(render_log_line))
             .child(
                 div()
                     .relative()
@@ -417,6 +440,34 @@ impl CanvasScreen {
             )
             .child(self.render_ticket_dock())
             .into_any_element()
+    }
+
+    /// Where the ticket's sub-agent stands, from its chat.
+    fn ticket_progress(&self, cx: &Context<Self>) -> tickets::Progress {
+        let Some(agent) = self.ticket.as_ref().and_then(|open| open.agent.as_ref()) else {
+            return tickets::progress(false, None, &[]);
+        };
+        let source = agent.chat.read(cx).source().read(cx);
+        let view = source.view();
+        tickets::progress(view.running(), view.status.as_deref(), &view.entries)
+    }
+
+    /// The Agent tab: the sub-agent's whole conversation, composer at the bottom.
+    fn render_ticket_conversation(&self) -> AnyElement {
+        match self.ticket.as_ref().and_then(|open| open.agent.as_ref()) {
+            Some(agent) => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(agent.chat.clone())
+                .into_any_element(),
+            None => div()
+                .flex_1()
+                .p(px(16.))
+                .child(muted(tickets::OPENING_AGENT))
+                .into_any_element(),
+        }
     }
 
     /// Under a proposal on the isolated canvas: its place in its round, and
@@ -481,4 +532,35 @@ impl CanvasScreen {
         };
         dock().child(composer).into_any_element()
     }
+}
+
+/// On the canvas, while the sub-agent works: one line of what it did last.
+/// The whole of it is on the Agent tab.
+fn render_log_line(line: String) -> AnyElement {
+    let base = theme().base;
+    div()
+        .id("canvas-ticket-log")
+        .flex_none()
+        .mx(px(15.))
+        .mt(px(4.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(10.))
+        .py(px(6.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(color(base.line))
+        .bg(color(base.panel))
+        .child(Ring::new(true))
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .text_size(text::control())
+                .text_color(color(base.dim))
+                .child(line),
+        )
+        .into_any_element()
 }

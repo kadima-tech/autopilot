@@ -8,6 +8,8 @@
 
 use crate::design::Tokens;
 use crate::model::{Canvas, Frame, Room};
+use autopilot_shared::chat::activity::latest_line;
+use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::de;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -220,11 +222,42 @@ pub fn start_request(ticket: &Ticket) -> String {
     )
 }
 
+/// Where a ticket's design sub-agent stands: the header's indicator and, while
+/// it works, the one line the isolated canvas shows of what it is doing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Progress {
+    pub running: bool,
+    pub label: &'static str,
+    /// What the agent did last; only while it works.
+    pub line: Option<String>,
+}
+
+/// The sub-agent's progress from its chat: whether a turn runs, the chat's
+/// own status line, and its transcript.
+pub fn progress(running: bool, status: Option<&str>, entries: &[ChatEntry]) -> Progress {
+    if !running {
+        return Progress {
+            running,
+            label: PAIRED,
+            line: None,
+        };
+    }
+    let line = latest_line(entries)
+        .or_else(|| status.map(str::to_owned).filter(|status| !status.is_empty()))
+        .unwrap_or_else(|| WORKING.to_owned());
+    Progress {
+        running,
+        label: AGENT_WORKING,
+        line: Some(line),
+    }
+}
+
 pub const TICKETS_HEADING: &str = "Design tickets";
 pub const NO_TICKETS: &str = "No open design tickets. A ticket that needs design appears here to pick up.";
 pub const TICKETS_HINT: &str = "Highlighted views have proposals waiting. Click one to open it on an isolated canvas paired with the design agent.";
 pub const BACK: &str = "← Application canvas";
 pub const PAIRED: &str = "Design agent · paired with this view";
+pub const AGENT_WORKING: &str = "Design agent · working";
 pub const OPENING_AGENT: &str = "Opening the design agent…";
 pub const FEEDBACK_PLACEHOLDER: &str = "Feedback for the next round…";
 pub const NEWEST: &str = "Newest ▸";
@@ -337,6 +370,24 @@ mod tests {
         let start = start_request(&ticket(Some("detail"), 0, false));
         assert!(start.contains("for the Ticket detail view"));
         assert!(start.contains("application canvas screens the ticket affects"));
+    }
+
+    #[test]
+    fn the_sub_agent_shows_whether_it_works_and_what_it_did_last() {
+        let idle = progress(false, None, &[]);
+        assert_eq!((idle.running, idle.label, idle.line), (false, PAIRED, None));
+        let entries: Vec<ChatEntry> = serde_json::from_value(json!([
+            { "key": "u", "role": "user", "kind": "text", "text": "Draft round 1" },
+            { "key": "a", "role": "agent", "kind": "text", "text": "Reading the brief." }
+        ]))
+        .unwrap();
+        let working = progress(true, Some("Design agent is working…"), &entries);
+        assert_eq!(working.label, AGENT_WORKING);
+        assert_eq!(working.line.as_deref(), Some("Reading the brief."));
+        // Before the agent has done anything, the chat's own status says why it waits.
+        let queued = progress(true, Some("Waiting for a computer"), &entries[..1]);
+        assert_eq!(queued.line.as_deref(), Some("Waiting for a computer"));
+        assert_eq!(progress(true, None, &[]).line.as_deref(), Some(WORKING));
     }
 
     #[test]
