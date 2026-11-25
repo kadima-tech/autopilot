@@ -871,9 +871,14 @@ impl WorkflowCanvas {
     }
 }
 
+/// The node's container: the one its agent names, else the first with its
+/// view. Several containers can share a view (Discovery shows Planning's), so
+/// the view alone must not pick one over the named agent.
 fn offer_of<'a>(offers: &'a [ContainerOffer], node: &ProjectWorkflowNode) -> Option<&'a ContainerOffer> {
-    let agent = node.agent.as_deref();
-    offers.iter().find(|offer| Some(offer.id.as_str()) == agent || node.view.as_deref() == Some(offer.view.as_str()))
+    node.agent
+        .as_deref()
+        .and_then(|agent| offers.iter().find(|offer| offer.id == agent))
+        .or_else(|| offers.iter().find(|offer| node.view.as_deref() == Some(offer.view.as_str())))
 }
 
 fn with_current(mut choices: Vec<ActionChoice>, current: Option<&str>) -> Vec<ActionChoice> {
@@ -1384,6 +1389,24 @@ mod tests {
         assert_eq!(canvas.workflow().links[link].response, None);
         canvas.set_response(link, Some("work.reported")).unwrap();
         assert!(canvas.set_response(link, Some("pr.opened")).is_err(), "Planning does not accept pr.opened");
+        round_trips(&canvas);
+    }
+
+    #[test]
+    fn an_approved_design_can_go_to_discovery_before_engineering() {
+        let manifest: PluginManifest = serde_json::from_str(include_str!("../../../../../plugins/discovery/plugin.json")).unwrap();
+        let mut plugins = vec![installed("autopilot.design", true, vec![])];
+        plugins.push(InstalledPlugin { enabled: true, manifest, ..InstalledPlugin::default() });
+        let mut canvas = WorkflowCanvas::from_view(&ProjectWorkflowView { workflow: preset().clone(), source: ProjectWorkflowSource::Default }, container_offers(&plugins));
+        let offered: Vec<_> = canvas.catalog(Some("design")).into_iter().map(|entry| entry.title).collect();
+        assert!(offered.contains(&"Discovery".to_owned()), "a line from Design offers Discovery: {offered:?}");
+        let discovery = canvas.add_node("autopilot.discovery/agent", (900., 40.), Some("design")).unwrap();
+        let link = link_index(&canvas, "design", &discovery);
+        assert_eq!(canvas.workflow().links[link].trigger.as_deref(), Some("design.approved"));
+        assert!(canvas.edges()[link].accepted);
+        assert!(canvas.set_action(link, "design.approved").is_ok());
+        let lead = link_index(&canvas, "planning", "engineering");
+        assert!(canvas.edges()[lead].response_accepted, "Planning is still Planning although Discovery shares its view");
         round_trips(&canvas);
     }
 
