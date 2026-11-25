@@ -21,7 +21,7 @@ const HTML_PREVIEW = 1_500;
 
 /** The operations, worded once for both tools' usage and the agent's instructions. */
 const OPERATIONS = [
-  'room.add {id, title, brief?, feature?, role?:"proposal"|"app", app?}',
+  'room.add {id, title, brief?, feature?, role?:"proposal"|"app", app?, application?}',
   "room.update {room, title?, brief?, feature?, app?}",
   "room.remove {room}",
   "room.current {room}",

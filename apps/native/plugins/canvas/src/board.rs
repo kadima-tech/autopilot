@@ -394,7 +394,7 @@ impl CanvasScreen {
         .inset_0();
 
         // Links, over the room outlines and under the frames.
-        let routes: Vec<_> = connectors(canvas_doc)
+        let routes: Vec<_> = connectors(canvas_doc, |frame| self.shows_room(canvas_doc, &frame.room))
             .into_iter()
             .filter(|(route, _, _)| route_bounds(route).intersects(&shown))
             .collect();
@@ -519,7 +519,11 @@ impl CanvasScreen {
             .child(ground);
 
         // Room outlines and their legends.
-        for room in &canvas_doc.rooms {
+        for room in canvas_doc
+            .rooms
+            .iter()
+            .filter(|room| self.shows_room(canvas_doc, &room.id))
+        {
             let Some(rect) = canvas_doc
                 .room_rect(&room.id)
                 .filter(|rect| rect.intersects(&shown))
@@ -607,7 +611,9 @@ impl CanvasScreen {
 
         // Frames: the tag to select and drag, the sheet, the note pin.
         let selected = self.selected.clone();
-        for frame in canvas_doc.frames.iter().filter(|frame| frame.rect().intersects(&shown)) {
+        for frame in canvas_doc.frames.iter().filter(|frame| {
+            self.shows_room(canvas_doc, &frame.room) && frame.rect().intersects(&shown)
+        }) {
             let (left, top) = view.to_screen(frame.x, frame.y);
             let is_selected = !isolated && selected.as_deref() == Some(frame.id.as_str());
             let picked = !isolated && self.picked.contains(&frame.id);

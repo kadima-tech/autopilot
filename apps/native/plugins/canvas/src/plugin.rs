@@ -74,7 +74,12 @@ fn sync(screen: &mut CanvasScreen, app: &Workspace, cx: &mut Context<CanvasScree
         .scope_project()
         .map(|project| project.name.clone())
         .unwrap_or_default();
+    let applications = app
+        .scope_project()
+        .map(|project| project.applications())
+        .unwrap_or_default();
     screen.set_project(project, name, cx);
+    screen.set_applications(applications, cx);
 }
 
 struct CanvasView {

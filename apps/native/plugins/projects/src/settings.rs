@@ -150,7 +150,7 @@ impl ProjectsScreen {
     /// The project's own details and its place in the list. Name,
     /// description and stage are edited in the project dialog, the one
     /// editor for them.
-    fn general_page(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+    fn general_page(&mut self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let order: Vec<&str> = self.projects.iter().map(|p| p.id.as_str()).collect();
         let position = order.iter().position(|id| *id == project.id).unwrap_or(0);
         let (edit, left, right) = (project.id.clone(), project.id.clone(), project.id.clone());
@@ -237,11 +237,13 @@ impl ProjectsScreen {
                     .child(Keycap::new("⌥→")),
             )
             .children(self.reorder.banners());
+        let applications = self.applications_panel(project, cx);
         div()
             .flex()
             .flex_col()
             .gap(px(10.))
             .child(details)
+            .child(applications)
             .child(place)
             .into_any_element()
     }

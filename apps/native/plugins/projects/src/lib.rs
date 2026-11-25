@@ -11,6 +11,7 @@
 //! answers.
 
 mod agents;
+mod applications;
 mod detail;
 mod environments;
 mod dialog;
@@ -105,6 +106,9 @@ pub struct ProjectsScreen {
     routing_key: Option<(String, Entity<autopilot_kit::jev_key::JevKeyField>)>,
     _routing_key_events: Option<Subscription>,
     reorder: WriteStatus,
+    /// The open project's applications panel: its name field and last write.
+    application_field: Option<applications::ApplicationsField>,
+    applications: WriteStatus,
     dialog: Option<(Entity<ProjectDialog>, Subscription)>,
     agents: Option<Entity<agents::AgentsPanel>>,
     tools: Option<Entity<tools::ToolsPanel>>,
@@ -182,6 +186,8 @@ impl ProjectsScreen {
             routing_key: None,
             _routing_key_events: None,
             reorder: WriteStatus::default(),
+            application_field: None,
+            applications: WriteStatus::default(),
             dialog: None,
             agents: None,
             tools: None,

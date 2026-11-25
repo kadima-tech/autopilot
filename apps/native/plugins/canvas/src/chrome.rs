@@ -9,12 +9,39 @@ use super::model::{CanvasTab, InspectorTab, Representation, NO_PROJECT};
 use super::{CanvasScreen, Overlay};
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Banner, Button, EmptyNote, Segmented, Tabs};
+use autopilot_ui::{Banner, Button, EmptyNote, Segmented, Select, Tabs};
 use gpui::{
     div, prelude::*, px, ClickEvent, Context, Focusable, FontWeight, IntoElement, Render, Window,
 };
 
 const BAR_H: f32 = 46.;
+
+impl CanvasScreen {
+    /// The dropdown choosing which of the project's applications the canvas
+    /// shows; absent while the project has none.
+    fn render_application_select(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.applications.is_empty() || self.ticket.is_some() {
+            return None;
+        }
+        let ids: Vec<String> = self.applications.iter().map(|app| app.id.clone()).collect();
+        let selected = self
+            .application
+            .as_ref()
+            .and_then(|id| ids.iter().position(|other| other == id));
+        Some(
+            Select::new("canvas-application")
+                .compact()
+                .tooltip_text("Application")
+                .options(self.applications.iter().map(|app| app.name.clone()))
+                .selected(selected)
+                .on_select(cx.listener(move |this, ix: &usize, _, cx| {
+                    if let Some(id) = ids.get(*ix) {
+                        this.select_application(id.clone(), cx);
+                    }
+                })),
+        )
+    }
+}
 
 impl Render for CanvasScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -61,6 +88,7 @@ impl Render for CanvasScreen {
                     .items_center()
                     .gap(px(10.))
                     .children(self.render_tickets_chip())
+                    .children(self.render_application_select(cx))
                     .child(
                         div()
                             .text_size(text::control())

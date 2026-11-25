@@ -15,6 +15,7 @@ extern crate self as autopilot_contracts;
 pub use autopilot_contracts_derive::{contract, view};
 
 pub mod access_grants;
+pub mod applications;
 pub mod schema;
 pub mod serde_helpers;
 pub mod js;

@@ -101,6 +101,8 @@ export interface CanvasRoom {
    * names one.
    */
   app?: string;
+  /** For an app room: the project application (project-wide id) it shows. Empty: the project's first. */
+  application?: string;
   /** The direction made current among its feature's alternatives. */
   current: boolean;
   /** The direction has been added to the app room. */
@@ -163,6 +165,8 @@ export const CanvasOp = z.discriminatedUnion("op", [
     feature: title.optional(),
     /** For a proposal: the id of the app room it is for; omit for the first app. */
     app: id.optional(),
+    /** For an app room: the project application it shows. */
+    application: id.optional(),
   }),
   z.object({ op: z.literal("room.update"), room: id, title: title.min(1).optional(), brief: text.optional(), feature: title.optional(), app: id.optional() }),
   z.object({ op: z.literal("room.remove"), room: id }),
@@ -387,6 +391,7 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
           role,
           feature,
           ...(op.app ? { app: op.app } : {}),
+          ...(op.application && role === "app" ? { application: op.application } : {}),
           current: role === "app" || first,
           merged: false,
           author,
