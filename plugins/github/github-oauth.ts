@@ -526,11 +526,11 @@ export class GithubOAuthService {
    * project reads this to offer the repository picker instead of a new
    * authorization.
    */
-  async account(): Promise<{ login: string | null; scopes: string[] } | null> {
+  async account(): Promise<{ login: string | null; scopes: string[]; missingScopes: string[] } | null> {
     const account = await loadGithubAccount(this.db, GITHUB_API_URL);
     if (!account) return null;
     const config = parseGithubConfig(account, this.env());
-    return { login: config.oauthLogin, scopes: config.oauthScopes };
+    return { login: config.oauthLogin, scopes: config.oauthScopes, missingScopes: config.oauthMissingScopes };
   }
 
   private async storeToken(

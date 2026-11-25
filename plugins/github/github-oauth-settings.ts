@@ -33,6 +33,46 @@ export function githubOAuthBaseUrl(apiBaseUrl?: string): string {
   return withoutTrailingSlash.replace(/\/api\/v3$/i, "");
 }
 
+function scopeList(value: string): string[] {
+  return value.split(/[\s,]+/).map((scope) => scope.trim()).filter(Boolean);
+}
+
+/** The scopes the OAuth flow asks GitHub for (`GITHUB_OAUTH_SCOPE` or the default). */
+export function requestedGithubOAuthScopes(env: NodeJS.ProcessEnv = process.env): string[] {
+  return scopeList(text(env.GITHUB_OAUTH_SCOPE) || DEFAULT_OAUTH_SCOPE);
+}
+
+/**
+ * Whether a granted scope covers a requested one. GitHub scopes nest: `repo`
+ * covers `repo:status` and `public_repo`, `write:packages` covers
+ * `read:packages`, `admin:org` covers `write:org` and `read:org`.
+ */
+function scopeCovers(granted: string, requested: string): boolean {
+  if (granted === requested) return true;
+  if (granted === "repo") return requested === "public_repo" || requested.startsWith("repo:");
+  const [grantedLevel, grantedResource] = granted.split(":");
+  const [requestedLevel, requestedResource] = requested.split(":");
+  if (!grantedResource || grantedResource !== requestedResource) return false;
+  const rank: Record<string, number> = { read: 1, write: 2, admin: 3 };
+  return (rank[grantedLevel!] ?? 0) > (rank[requestedLevel!] ?? 0) && (rank[requestedLevel!] ?? 0) > 0;
+}
+
+/**
+ * Requested scopes a connection was not granted. A connection authorized
+ * before Autopilot asked for a scope keeps its old scopes through every token
+ * refresh, so only reconnecting adds it. Empty when nothing was recorded (a
+ * pasted token), since then the granted scopes are unknown.
+ */
+export function missingGithubOAuthScopes(
+  granted: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  if (granted.length === 0) return [];
+  return requestedGithubOAuthScopes(env).filter(
+    (requested) => !granted.some((scope) => scopeCovers(scope, requested)),
+  );
+}
+
 export function parseGithubOAuthSettings(
   env: NodeJS.ProcessEnv = process.env,
   apiBaseUrl?: string,
@@ -45,7 +85,7 @@ export function parseGithubOAuthSettings(
   }
   return {
     clientId,
-    scope: text(env.GITHUB_OAUTH_SCOPE) || DEFAULT_OAUTH_SCOPE,
+    scope: requestedGithubOAuthScopes(env).join(" "),
     baseUrl: githubOAuthBaseUrl(apiBaseUrl || text(env.GITHUB_OAUTH_BASE_URL)),
   };
 }

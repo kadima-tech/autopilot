@@ -422,6 +422,8 @@ pub fn github_status(project: &Project) -> (&'static str, &'static str) {
         ("failed", "Needs reauthorization")
     } else if github.status.state == "error" {
         ("failed", "Sync error")
+    } else if has_token && !integrations::GithubAccount::read(Some(github)).missing_scopes.is_empty() {
+        ("planned", "Reconnect for access")
     } else if github.configured {
         ("done", "Connected")
     } else if has_token {
@@ -674,6 +676,13 @@ mod tests {
         p.integrations = vec![linear, github];
         assert_eq!(linear_status(&p), ("failed", "Sync error"));
         assert_eq!(github_status(&p), ("failed", "Needs reauthorization"));
+        let github = p.integrations.last_mut().unwrap();
+        github.auth.state = "connected".into();
+        github.config.insert("hasToken".into(), serde_json::json!(true));
+        github
+            .config
+            .insert("oauthMissingScopes".into(), serde_json::json!(["read:packages"]));
+        assert_eq!(github_status(&p), ("planned", "Reconnect for access"));
     }
 
     #[test]
