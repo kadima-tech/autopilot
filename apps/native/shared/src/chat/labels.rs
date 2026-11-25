@@ -41,13 +41,13 @@ impl RoleLabels {
 
     pub fn label(&self, entry: &ChatEntry) -> Option<&'static str> {
         match (entry.role, entry.kind) {
-            (ChatRole::User, ChatEntryKind::Text) => {
-                Some(if self.current_request.as_deref() == Some(entry.key.as_str()) {
+            (ChatRole::User, ChatEntryKind::Text) => Some(
+                if self.current_request.as_deref() == Some(entry.key.as_str()) {
                     CURRENT_REQUEST
                 } else {
                     YOU
-                })
-            }
+                },
+            ),
             (ChatRole::Agent, ChatEntryKind::Text) => {
                 self.answers.contains(&entry.key).then_some(ASSISTANT)
             }

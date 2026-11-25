@@ -118,7 +118,11 @@ mod tests {
     #[test]
     fn the_header_leads_with_the_intent_when_the_burst_has_one() {
         let entries = vec![
-            widget("p", WidgetKind::RunProgress, json!({ "message": "Inspect conversation" })),
+            widget(
+                "p",
+                WidgetKind::RunProgress,
+                json!({ "message": "Inspect conversation" }),
+            ),
             widget("t", WidgetKind::ToolCall, json!({ "name": "Bash" })),
         ];
         assert_eq!(
@@ -133,7 +137,10 @@ mod tests {
             group_title(&burst("3 actions · 1 file · 1 commit", 3, false, vec![])),
             "3 activities · 1 file · 1 commit"
         );
-        assert_eq!(group_title(&burst("1 action", 1, false, vec![])), "1 activity");
+        assert_eq!(
+            group_title(&burst("1 action", 1, false, vec![])),
+            "1 activity"
+        );
         assert_eq!(
             group_title(&burst("Bash · 12 lines", 2, true, vec![])),
             "Bash · 12 lines · 2 activities"
@@ -144,15 +151,27 @@ mod tests {
     #[test]
     fn failed_calls_are_counted_in_words() {
         let entries = vec![
-            widget("a", WidgetKind::ToolCall, json!({ "name": "Bash", "ok": false })),
-            widget("b", WidgetKind::ToolCall, json!({ "name": "Read", "ok": true })),
+            widget(
+                "a",
+                WidgetKind::ToolCall,
+                json!({ "name": "Bash", "ok": false }),
+            ),
+            widget(
+                "b",
+                WidgetKind::ToolCall,
+                json!({ "name": "Read", "ok": true }),
+            ),
         ];
         assert!(activity_failed(&entries));
         assert_eq!(
             group_title(&burst("2 actions", 2, false, entries)),
             "2 activities · 1 failed"
         );
-        let tests = vec![widget("t", WidgetKind::TestResult, json!({ "status": "failed" }))];
+        let tests = vec![widget(
+            "t",
+            WidgetKind::TestResult,
+            json!({ "status": "failed" }),
+        )];
         assert!(activity_failed(&tests));
         assert!(!activity_failed(&[widget(
             "t",
@@ -165,7 +184,11 @@ mod tests {
     fn only_started_calls_in_a_live_burst_are_running() {
         let calls = || {
             vec![
-                widget("done", WidgetKind::ToolCall, json!({ "status": "completed" })),
+                widget(
+                    "done",
+                    WidgetKind::ToolCall,
+                    json!({ "status": "completed" }),
+                ),
                 widget("open", WidgetKind::ToolCall, json!({ "status": "started" })),
             ]
         };
@@ -184,7 +207,13 @@ mod tests {
 
     #[test]
     fn a_group_stops_ticking_once_all_its_calls_finished() {
-        let done = || widget("done", WidgetKind::ToolCall, json!({ "status": "completed" }));
+        let done = || {
+            widget(
+                "done",
+                WidgetKind::ToolCall,
+                json!({ "status": "completed" }),
+            )
+        };
         let open = || widget("open", WidgetKind::ToolCall, json!({ "status": "started" }));
         assert!(!activity_ticking(&burst("", 1, true, vec![done()])));
         assert!(!activity_ticking(&burst("", 2, false, vec![open()])));

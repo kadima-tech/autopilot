@@ -18,7 +18,9 @@ impl Plugin for WorkflowPlugin {
 
     fn register(&self, registrar: &mut Registrar) {
         registrar.view("view", |context, _, cx| {
-            let screen = screen::mount(&context, cx, sync, |cx| WorkflowScreen::open(context.client.clone(), cx));
+            let screen = screen::mount(&context, cx, sync, |cx| {
+                WorkflowScreen::open(context.client.clone(), cx)
+            });
             Box::new(WorkflowView { screen })
         });
     }

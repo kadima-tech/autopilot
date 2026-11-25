@@ -491,7 +491,11 @@ pub fn caller_label(kind: CallerKind) -> &'static str {
 /// The title a report from a failing call starts with.
 pub fn failing_call_title(call: &FailingCall) -> String {
     clip(
-        &format!("{} failed in a {}", call.tool_id, caller_label(call.caller_kind)),
+        &format!(
+            "{} failed in a {}",
+            call.tool_id,
+            caller_label(call.caller_kind)
+        ),
         MAX_TITLE,
     )
 }
@@ -499,7 +503,11 @@ pub fn failing_call_title(call: &FailingCall) -> String {
 /// The line over a failing call's error in the dialog:
 /// "Failing call · autopilot.canvas.capture · canvas turn".
 pub fn failing_call_line(call: &FailingCall) -> String {
-    format!("Failing call · {} · {}", call.tool_id, caller_label(call.caller_kind))
+    format!(
+        "Failing call · {} · {}",
+        call.tool_id,
+        caller_label(call.caller_kind)
+    )
 }
 
 /// Issue numbers from what the user typed: `#573, 583 #590`. Duplicates and
@@ -599,7 +607,9 @@ pub fn context(snapshot: Snapshot<'_>) -> Context {
             branch: clip(&version.branch, 300),
             started_at: clip(&version.started_at, 40),
             shell: "native",
-            desktop_platform: Some(autopilot_contracts::computers::process_platform(std::env::consts::OS)),
+            desktop_platform: Some(autopilot_contracts::computers::process_platform(
+                std::env::consts::OS,
+            )),
         },
         runtime: RuntimeInfo {
             connection: clip(snapshot.connection, 40),
@@ -864,7 +874,10 @@ mod tests {
                 "runtime": { "id": "rt_studio", "name": "Mac Studio", "status": "online" },
             })
         );
-        assert!(value.get("failingCall").is_none(), "only a report from a call carries one");
+        assert!(
+            value.get("failingCall").is_none(),
+            "only a report from a call carries one"
+        );
         autopilot_contracts::parse::<autopilot_contracts::bug_report::BugReportContext>(&value)
             .expect("the context passes the contract");
     }
@@ -876,10 +889,18 @@ mod tests {
             host: Some("studio".into()),
             name: "Studio app".into(),
         };
-        let other = [runtime("rt_mbp", "MacBook Pro", Some("mach_other"), Some("studio"))];
+        let other = [runtime(
+            "rt_mbp",
+            "MacBook Pro",
+            Some("mach_other"),
+            Some("studio"),
+        )];
         let found = computer(&here, &other);
         assert_eq!(found.name, "Studio app");
-        assert_eq!(found.runtime, None, "a runtime with another machine id is another computer");
+        assert_eq!(
+            found.runtime, None,
+            "a runtime with another machine id is another computer"
+        );
         let older = [runtime("rt_old", "Old worker", None, Some("STUDIO"))];
         assert_eq!(
             computer(&here, &older).runtime.map(|r| r.id),
@@ -908,7 +929,10 @@ mod tests {
             call.error,
             "{\"error\":\"No checkout is recorded\"}\n\nCommand failed with exit code 1."
         );
-        assert_eq!(failing_call_title(&call), "autopilot.canvas.capture failed in a canvas turn");
+        assert_eq!(
+            failing_call_title(&call),
+            "autopilot.canvas.capture failed in a canvas turn"
+        );
         assert_eq!(
             failing_call_line(&call),
             "Failing call · autopilot.canvas.capture · canvas turn"
@@ -920,7 +944,10 @@ mod tests {
         };
         let read = json!({ "name": "Read", "ok": false });
         let call = failing_call(&pm, &ToolCall::from_data(&read)).expect("failed");
-        assert_eq!((call.caller_kind, call.tool_id.as_str()), (CallerKind::Pm, "Read"));
+        assert_eq!(
+            (call.caller_kind, call.tool_id.as_str()),
+            (CallerKind::Pm, "Read")
+        );
         assert_eq!(call.error, "Call failed.");
         assert_eq!(call.command, None);
 
@@ -945,7 +972,10 @@ mod tests {
             error: "boom".into(),
         });
         let built = context(snap);
-        assert_eq!(summary(&built), "image.add failed · Engineering · Studio app · 0 recent errors");
+        assert_eq!(
+            summary(&built),
+            "image.add failed · Engineering · Studio app · 0 recent errors"
+        );
         let body = request_body("t", "", &built, None, &[573]);
         assert_eq!(body["context"]["failingCall"]["callerKind"], "workstream");
         assert_eq!(body["earlierIssues"], json!([573]));
@@ -955,7 +985,10 @@ mod tests {
 
     #[test]
     fn plugin_tool_keys_and_issue_numbers_are_read_from_what_was_typed() {
-        assert_eq!(plugin_tool_key("autopilot tool image.add '{}'"), Some("image.add"));
+        assert_eq!(
+            plugin_tool_key("autopilot tool image.add '{}'"),
+            Some("image.add")
+        );
         assert_eq!(
             plugin_tool_key("cd /x && /usr/local/bin/autopilot tool 'autopilot.canvas.read' '{}'"),
             Some("autopilot.canvas.read")
@@ -964,7 +997,10 @@ mod tests {
         assert_eq!(plugin_tool_key("ls"), None);
         assert_eq!(issue_numbers("#573, 583 #573 abc -2 0"), vec![573, 583]);
         assert_eq!(issue_numbers(""), Vec::<i64>::new());
-        assert_eq!(issue_numbers(&(1..30).map(|n| n.to_string()).collect::<Vec<_>>().join(" ")).len(), MAX_EARLIER);
+        assert_eq!(
+            issue_numbers(&(1..30).map(|n| n.to_string()).collect::<Vec<_>>().join(" ")).len(),
+            MAX_EARLIER
+        );
     }
 
     #[test]

@@ -8,7 +8,9 @@ use crate::actions::{ActionKind, PrimaryAction};
 use crate::api::{ChangeRequest, Workstream};
 use crate::present::{glyph, StateMark, Tone};
 use autopilot_contracts::change_request::ChangeRequestStatus;
-use autopilot_contracts::workstream_presentation::{workstream_presentation, PresentationInput, PresentationTone, WorkstreamPresentation};
+use autopilot_contracts::workstream_presentation::{
+    workstream_presentation, PresentationInput, PresentationTone, WorkstreamPresentation,
+};
 
 /// The state the control plane decided (`workstreamPresentation`); the app adds only its glyph and buttons.
 pub use autopilot_contracts::workstream_presentation::WorkstreamState as BranchState;
@@ -115,7 +117,9 @@ impl BranchMarks for BranchState {
             (_, ActionKind::Cancel) => ButtonTone::Danger,
             (Self::ReadyToMerge | Self::Merged, _) => ButtonTone::Success,
             (Self::CiFailing | Self::RunFailed, _) => ButtonTone::Danger,
-            (Self::Conflict | Self::CiRunning | Self::NeedsYou | Self::Blocked, _) => ButtonTone::Warning,
+            (Self::Conflict | Self::CiRunning | Self::NeedsYou | Self::Blocked, _) => {
+                ButtonTone::Warning
+            }
             (Self::Draft | Self::InReview, ActionKind::Merge) => ButtonTone::Plain,
             _ => ButtonTone::Primary,
         }
@@ -138,7 +142,13 @@ mod tests {
     use autopilot_contracts::workstream_presentation::{CiObservation, SidebarGroup};
 
     fn ws(status: &str) -> Workstream {
-        Workstream { id: "ws1".into(), status: status.into(), branch: "agent/x".into(), pr_number: Some(4), ..Default::default() }
+        Workstream {
+            id: "ws1".into(),
+            status: status.into(),
+            branch: "agent/x".into(),
+            pr_number: Some(4),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -153,14 +163,29 @@ mod tests {
             needs_action: false,
             stopped: false,
         });
-        assert_eq!(branch_state(&sent), BranchState::CiFailing, "the app never re-derives what the server decided");
+        assert_eq!(
+            branch_state(&sent),
+            BranchState::CiFailing,
+            "the app never re-derives what the server decided"
+        );
     }
 
     #[test]
     fn without_one_the_same_rules_decide_it_here() {
         let mut work = ws("ready_for_review");
-        work.change_request = Some(ChangeRequest { provider: "github".into(), number: 4, mergeable: Some(true), mergeable_state: "clean".into(), ..Default::default() });
-        work.ci = Some(CiObservation { state: "ok".into(), status: Some("failed".into()), conclusion: None, verified_at: None });
+        work.change_request = Some(ChangeRequest {
+            provider: "github".into(),
+            number: 4,
+            mergeable: Some(true),
+            mergeable_state: "clean".into(),
+            ..Default::default()
+        });
+        work.ci = Some(CiObservation {
+            state: "ok".into(),
+            status: Some("failed".into()),
+            conclusion: None,
+            verified_at: None,
+        });
         assert_eq!(branch_state(&work), BranchState::CiFailing);
         assert_eq!(branch_state(&ws("running")), BranchState::Working);
         assert_eq!(branch_state(&ws("backlog")), BranchState::NoBranch);
@@ -175,14 +200,34 @@ mod tests {
 
     #[test]
     fn the_button_carries_the_state() {
-        let merge = PrimaryAction { kind: ActionKind::Merge, label: "Merge pull request".into(), disabled: false, title: None };
+        let merge = PrimaryAction {
+            kind: ActionKind::Merge,
+            label: "Merge pull request".into(),
+            disabled: false,
+            title: None,
+        };
         let red = BranchState::CiFailing.action(Some(merge.clone())).unwrap();
-        assert_eq!((red.kind, red.label.as_str()), (ActionKind::ViewCi, "CI failing · View runs"));
+        assert_eq!(
+            (red.kind, red.label.as_str()),
+            (ActionKind::ViewCi, "CI failing · View runs")
+        );
         let green = BranchState::ReadyToMerge.action(Some(merge)).unwrap();
         assert_eq!(green.title.as_deref(), Some("Ready to merge"));
-        assert_eq!(BranchState::ReadyToMerge.button_tone(ActionKind::Merge), ButtonTone::Success);
-        assert_eq!(BranchState::Conflict.button_tone(ActionKind::FixConflicts), ButtonTone::Warning);
-        assert_eq!(BranchState::Working.button_tone(ActionKind::Cancel), ButtonTone::Danger);
-        assert_eq!(BranchState::CiFailing.button_tone(ActionKind::ViewCi), ButtonTone::Danger);
+        assert_eq!(
+            BranchState::ReadyToMerge.button_tone(ActionKind::Merge),
+            ButtonTone::Success
+        );
+        assert_eq!(
+            BranchState::Conflict.button_tone(ActionKind::FixConflicts),
+            ButtonTone::Warning
+        );
+        assert_eq!(
+            BranchState::Working.button_tone(ActionKind::Cancel),
+            ButtonTone::Danger
+        );
+        assert_eq!(
+            BranchState::CiFailing.button_tone(ActionKind::ViewCi),
+            ButtonTone::Danger
+        );
     }
 }

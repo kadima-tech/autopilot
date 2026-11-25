@@ -605,7 +605,10 @@ mod tests {
         let all = ["activity", "task", "changes", "memory", "verify", "ci"];
         let tabs =
             |layout: &Layout| layout.slot_tabs("autopilot.engineering", "detail", &all, |tab| tab);
-        assert_eq!(tabs(&layout), ["activity", "task", "changes", "memory", "ci"]);
+        assert_eq!(
+            tabs(&layout),
+            ["activity", "task", "changes", "memory", "ci"]
+        );
         layout.slots.insert(
             "autopilot.engineering/detail".into(),
             vec![

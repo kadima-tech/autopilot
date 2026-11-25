@@ -5,8 +5,8 @@
 //!
 //! The git calls block, so callers run them off the UI thread.
 
-pub use autopilot_contracts::git_access::{open_forge_git_access, ForgeGitAccess};
 use autopilot_contracts::git_access::{forge_git_access_env, repository_name_from_remote};
+pub use autopilot_contracts::git_access::{open_forge_git_access, ForgeGitAccess};
 use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -43,7 +43,9 @@ pub fn local_path(value: &str, home: Option<&Path>) -> Option<PathBuf> {
     }
     if let Some(rest) = value.strip_prefix("file://") {
         let path = rest.strip_prefix("localhost").unwrap_or(rest);
-        return path.starts_with('/').then(|| PathBuf::from(percent_decode(path)));
+        return path
+            .starts_with('/')
+            .then(|| PathBuf::from(percent_decode(path)));
     }
     if value == "~" {
         return home.map(Path::to_path_buf);
@@ -135,7 +137,11 @@ impl GitOutput {
 
     /// The last lines git wrote; its first lines are progress.
     fn failure(&self) -> String {
-        let lines: Vec<&str> = self.stderr.lines().filter(|line| !line.trim().is_empty()).collect();
+        let lines: Vec<&str> = self
+            .stderr
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
         lines[lines.len().saturating_sub(2)..].join(" ")
     }
 }
@@ -158,7 +164,10 @@ pub fn run_git(
     let mut child = Command::new("git")
         .current_dir(dir)
         .args(args)
-        .envs(env.iter().map(|(name, value)| (name.as_str(), value.as_str())))
+        .envs(
+            env.iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        )
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())
@@ -182,11 +191,17 @@ pub fn run_git(
                 return Err(CheckoutError::TimedOut(dir.to_path_buf()));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(15)),
-            Err(error) => return Err(CheckoutError::Git(format!("git could not be read: {error}"))),
+            Err(error) => {
+                return Err(CheckoutError::Git(format!(
+                    "git could not be read: {error}"
+                )))
+            }
         }
     };
     let collect = |handle: Option<std::thread::JoinHandle<Vec<u8>>>| {
-        handle.and_then(|handle| handle.join().ok()).unwrap_or_default()
+        handle
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default()
     };
     Ok(GitOutput {
         success: status.success(),
@@ -202,7 +217,10 @@ fn read(dir: &Path, args: &[&str]) -> Result<GitOutput, CheckoutError> {
 /// A read that may legitimately have no answer (no origin, detached HEAD).
 fn answer(dir: &Path, args: &[&str]) -> Result<Option<String>, CheckoutError> {
     let output = read(dir, args)?;
-    Ok(output.success.then(|| output.text()).filter(|text| !text.is_empty()))
+    Ok(output
+        .success
+        .then(|| output.text())
+        .filter(|text| !text.is_empty()))
 }
 
 /// Work on the default branch that the remote does not have.
@@ -243,8 +261,11 @@ pub fn inspect(path: &Path) -> Result<Checkout, CheckoutError> {
         .map(PathBuf::from)
         .ok_or_else(|| CheckoutError::NotARepository(path.to_path_buf()))?;
     let origin = answer(&root, &["config", "--get", "remote.origin.url"])?;
-    let origin_head = answer(&root, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])?
-        .and_then(|head| head.strip_prefix("origin/").map(str::to_owned));
+    let origin_head = answer(
+        &root,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    )?
+    .and_then(|head| head.strip_prefix("origin/").map(str::to_owned));
     let current = answer(&root, &["symbolic-ref", "--short", "HEAD"])?;
     let default_branch = origin_head.or(current).unwrap_or_else(|| "main".to_owned());
     let has_commits = read(&root, &["rev-parse", "--verify", "--quiet", "HEAD"])?.success;
@@ -255,7 +276,10 @@ pub fn inspect(path: &Path) -> Result<Checkout, CheckoutError> {
     let name = origin
         .as_deref()
         .and_then(|origin| repository_name_from_remote(Some(origin)))
-        .or_else(|| root.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .or_else(|| {
+            root.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
         .unwrap_or_else(|| "repository".to_owned());
     Ok(Checkout {
         root,
@@ -279,9 +303,12 @@ fn unpushed(root: &Path, branch: &str) -> Result<Option<Unpushed>, CheckoutError
     if !exists(&remote)? {
         return Ok(Some(Unpushed::Branch));
     }
-    let count = answer(root, &["rev-list", "--count", &format!("{remote}..{local}")])?
-        .and_then(|count| count.parse::<usize>().ok())
-        .unwrap_or(0);
+    let count = answer(
+        root,
+        &["rev-list", "--count", &format!("{remote}..{local}")],
+    )?
+    .and_then(|count| count.parse::<usize>().ok())
+    .unwrap_or(0);
     Ok((count > 0).then_some(Unpushed::Commits(count)))
 }
 
@@ -349,7 +376,11 @@ pub fn push_branches(
     access: Option<&ForgeGitAccess>,
 ) -> Result<(), String> {
     let env: Vec<(String, String)> = access
-        .map(|access| forge_git_access_env(access, std::iter::empty()).into_iter().collect())
+        .map(|access| {
+            forge_git_access_env(access, std::iter::empty())
+                .into_iter()
+                .collect()
+        })
         .unwrap_or_default();
     let pushed = run_git(
         root,
@@ -365,7 +396,8 @@ pub fn push_branches(
         .map_err(|error| error.to_string())?
         .is_some();
     if !has_origin {
-        let added = read(root, &["remote", "add", "origin", remote_url]).map_err(|error| error.to_string())?;
+        let added = read(root, &["remote", "add", "origin", remote_url])
+            .map_err(|error| error.to_string())?;
         if !added.success {
             return Err(format!(
                 "The branches were pushed, but `origin` could not be added to the folder: {}",
@@ -478,7 +510,10 @@ mod tests {
     #[test]
     fn home_and_file_urls_become_paths() {
         let home = Path::new("/Users/me");
-        assert_eq!(local_path("~/code/app", Some(home)), Some(PathBuf::from("/Users/me/code/app")));
+        assert_eq!(
+            local_path("~/code/app", Some(home)),
+            Some(PathBuf::from("/Users/me/code/app"))
+        );
         assert_eq!(local_path("~", Some(home)), Some(home.to_path_buf()));
         assert_eq!(local_path("~/code", None), None);
         assert_eq!(
@@ -500,20 +535,40 @@ mod tests {
             remote_label("git@github.com:kadima-tech/home-network.git"),
             "github.com/kadima-tech/home-network"
         );
-        assert_eq!(remote_label("https://github.com/acme/app.git"), "github.com/acme/app");
-        assert_eq!(remote_label("https://token@github.com/acme/app"), "github.com/acme/app");
-        assert_eq!(remote_label("ssh://git@host.example:2222/acme/app.git"), "host.example/acme/app");
+        assert_eq!(
+            remote_label("https://github.com/acme/app.git"),
+            "github.com/acme/app"
+        );
+        assert_eq!(
+            remote_label("https://token@github.com/acme/app"),
+            "github.com/acme/app"
+        );
+        assert_eq!(
+            remote_label("ssh://git@host.example:2222/acme/app.git"),
+            "host.example/acme/app"
+        );
         assert_eq!(remote_label("/srv/git/app.git"), "/srv/git/app.git");
     }
 
     #[test]
     fn a_checkout_with_a_remote_reports_origin_its_head_and_unpushed_work() {
         let upstream = TempDir::new("checkout-upstream");
-        git(upstream.path(), &["init", "--quiet", "--bare", "--initial-branch", "trunk"]);
+        git(
+            upstream.path(),
+            &["init", "--quiet", "--bare", "--initial-branch", "trunk"],
+        );
         let work = TempDir::new("checkout-work");
         repository(work.path(), "trunk");
         let url = format!("git@github.com:acme/{}.git", "widgets");
-        git(work.path(), &["remote", "add", "origin", &upstream.path().to_string_lossy()]);
+        git(
+            work.path(),
+            &[
+                "remote",
+                "add",
+                "origin",
+                &upstream.path().to_string_lossy(),
+            ],
+        );
         git(work.path(), &["push", "--quiet", "origin", "trunk"]);
         git(work.path(), &["remote", "set-head", "origin", "trunk"]);
         git(work.path(), &["remote", "set-url", "origin", &url]);
@@ -527,8 +582,14 @@ mod tests {
         assert_eq!(checkout.default_branch, "trunk");
         assert!(checkout.has_commits);
         assert_eq!(checkout.unpushed, None);
-        assert_eq!(summary(&checkout, Some(2)), "github.com/acme/widgets · trunk · 2 local config files found");
-        assert_eq!(summary(&checkout, Some(1)), "github.com/acme/widgets · trunk · 1 local config file found");
+        assert_eq!(
+            summary(&checkout, Some(2)),
+            "github.com/acme/widgets · trunk · 2 local config files found"
+        );
+        assert_eq!(
+            summary(&checkout, Some(1)),
+            "github.com/acme/widgets · trunk · 1 local config file found"
+        );
         assert_eq!(unpushed_note(&checkout), None);
 
         // Another branch is checked out: origin's HEAD still names the default.
@@ -540,7 +601,9 @@ mod tests {
         git(work.path(), &["commit", "--quiet", "-m", "local only"]);
         let ahead = inspect(work.path()).unwrap();
         assert_eq!(ahead.unpushed, Some(Unpushed::Commits(1)));
-        assert!(unpushed_note(&ahead).unwrap().starts_with("1 commit on trunk exists only in this folder."));
+        assert!(unpushed_note(&ahead)
+            .unwrap()
+            .starts_with("1 commit on trunk exists only in this folder."));
     }
 
     #[test]
@@ -550,34 +613,59 @@ mod tests {
         let checkout = inspect(work.path()).unwrap();
         assert_eq!(checkout.origin, None);
         assert_eq!(checkout.default_branch, "develop");
-        assert_eq!(Some(checkout.name.as_str()), work.path().file_name().and_then(|name| name.to_str()));
+        assert_eq!(
+            Some(checkout.name.as_str()),
+            work.path().file_name().and_then(|name| name.to_str())
+        );
         assert_eq!(checkout.unpushed, None);
         assert_eq!(summary(&checkout, None), "No remote · develop");
-        assert_eq!(summary(&checkout, Some(0)), "No remote · develop · no local config files found");
+        assert_eq!(
+            summary(&checkout, Some(0)),
+            "No remote · develop · no local config files found"
+        );
     }
 
     #[test]
     fn a_branch_that_was_never_pushed_is_said_so() {
         let work = TempDir::new("checkout-unpushed");
         repository(work.path(), "main");
-        git(work.path(), &["remote", "add", "origin", "git@github.com:acme/app.git"]);
+        git(
+            work.path(),
+            &["remote", "add", "origin", "git@github.com:acme/app.git"],
+        );
         let checkout = inspect(work.path()).unwrap();
         assert_eq!(checkout.unpushed, Some(Unpushed::Branch));
-        assert!(unpushed_note(&checkout).unwrap().starts_with("main has not been pushed"));
+        assert!(unpushed_note(&checkout)
+            .unwrap()
+            .starts_with("main has not been pushed"));
     }
 
     #[test]
     fn what_is_not_a_checkout_says_why() {
         let dir = TempDir::new("checkout-none");
-        assert_eq!(inspect(dir.path()), Err(CheckoutError::NotARepository(dir.path().to_path_buf())));
+        assert_eq!(
+            inspect(dir.path()),
+            Err(CheckoutError::NotARepository(dir.path().to_path_buf()))
+        );
         let missing = dir.path().join("nope");
-        assert_eq!(inspect(&missing), Err(CheckoutError::NotAFolder(missing.clone())));
-        assert!(CheckoutError::NotAFolder(missing).to_string().ends_with("is not a folder on this computer."));
+        assert_eq!(
+            inspect(&missing),
+            Err(CheckoutError::NotAFolder(missing.clone()))
+        );
+        assert!(CheckoutError::NotAFolder(missing)
+            .to_string()
+            .ends_with("is not a folder on this computer."));
         let bare = TempDir::new("checkout-bare");
         git(bare.path(), &["init", "--quiet", "--bare"]);
-        assert_eq!(inspect(bare.path()), Err(CheckoutError::Bare(bare.path().to_path_buf())));
+        assert_eq!(
+            inspect(bare.path()),
+            Err(CheckoutError::Bare(bare.path().to_path_buf()))
+        );
         let empty = TempDir::new("checkout-empty");
-        git(empty.path(), &["init", "--quiet", "--initial-branch", "main"]);
+        git(
+            empty.path(),
+            &["init", "--quiet", "--initial-branch", "main"],
+        );
         let checkout = inspect(empty.path()).unwrap();
         assert!(!checkout.has_commits);
         assert_eq!(checkout.default_branch, "main");
@@ -607,9 +695,15 @@ mod tests {
         git(work.path(), &["branch", "side"]);
         let url = remote.path().to_string_lossy().into_owned();
         push_branches(work.path(), &url, None).unwrap();
-        let heads = git(remote.path(), &["for-each-ref", "--format=%(refname)", "refs/heads"]);
+        let heads = git(
+            remote.path(),
+            &["for-each-ref", "--format=%(refname)", "refs/heads"],
+        );
         assert_eq!(heads, "refs/heads/main\nrefs/heads/side");
-        assert_eq!(git(work.path(), &["config", "--get", "remote.origin.url"]), url);
+        assert_eq!(
+            git(work.path(), &["config", "--get", "remote.origin.url"]),
+            url
+        );
     }
 
     #[test]
@@ -619,9 +713,15 @@ mod tests {
         let missing = work.path().join("no-such-remote.git");
         let error = push_branches(work.path(), &missing.to_string_lossy(), None).unwrap_err();
         assert!(!error.is_empty());
-        assert!(!read(work.path(), &["config", "--get", "remote.origin.url"]).unwrap().success);
+        assert!(
+            !read(work.path(), &["config", "--get", "remote.origin.url"])
+                .unwrap()
+                .success
+        );
         let message = push_failed_message("https://github.com/acme/app.git", &error);
-        assert!(message.starts_with("The repository was created at https://github.com/acme/app.git, but pushing"));
+        assert!(message.starts_with(
+            "The repository was created at https://github.com/acme/app.git, but pushing"
+        ));
         assert!(message.contains("git push -u origin --all"));
     }
 }

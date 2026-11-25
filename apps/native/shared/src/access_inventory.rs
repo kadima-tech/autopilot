@@ -22,7 +22,12 @@ pub enum GrantStatus {
 }
 
 impl GrantStatus {
-    pub const ALL: [GrantStatus; 4] = [GrantStatus::Pending, GrantStatus::Active, GrantStatus::Declined, GrantStatus::Revoked];
+    pub const ALL: [GrantStatus; 4] = [
+        GrantStatus::Pending,
+        GrantStatus::Active,
+        GrantStatus::Declined,
+        GrantStatus::Revoked,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -45,7 +50,9 @@ impl GrantStatus {
 
     /// The label of the matching "All states" filter option, by index.
     pub fn filter_options() -> Vec<&'static str> {
-        std::iter::once("All states").chain(Self::ALL.iter().map(|status| status.label())).collect()
+        std::iter::once("All states")
+            .chain(Self::ALL.iter().map(|status| status.label()))
+            .collect()
     }
 }
 
@@ -140,9 +147,10 @@ impl AccessEntry {
                 Some(at) => format!("Revoked {}", relative_time(at, now)),
                 None => "Revoked".to_owned(),
             }),
-            GrantStatus::Pending if self.state == "setup_pending" => {
-                Some("Identity approved. Setup is not finished, so no run can read through it yet.".to_owned())
-            }
+            GrantStatus::Pending if self.state == "setup_pending" => Some(
+                "Identity approved. Setup is not finished, so no run can read through it yet."
+                    .to_owned(),
+            ),
             _ => None,
         }
     }
@@ -165,7 +173,11 @@ impl AccessEntry {
 
     /// The text the search matches: project, environment and identity.
     fn haystack(&self) -> String {
-        format!("{} {} {}", self.project_name, self.environment, self.identity).to_lowercase()
+        format!(
+            "{} {} {}",
+            self.project_name, self.environment, self.identity
+        )
+        .to_lowercase()
     }
 }
 
@@ -219,14 +231,27 @@ pub fn arranged(
         .collect();
     rows.sort_by(|a, b| {
         let order = match key {
-            SortKey::Project => a.project_name.to_lowercase().cmp(&b.project_name.to_lowercase()),
-            SortKey::Environment => a.environment.to_lowercase().cmp(&b.environment.to_lowercase()),
+            SortKey::Project => a
+                .project_name
+                .to_lowercase()
+                .cmp(&b.project_name.to_lowercase()),
+            SortKey::Environment => a
+                .environment
+                .to_lowercase()
+                .cmp(&b.environment.to_lowercase()),
             SortKey::State => a.status().cmp(&b.status()),
-            SortKey::Scope => a.read_scope.to_lowercase().cmp(&b.read_scope.to_lowercase()),
+            SortKey::Scope => a
+                .read_scope
+                .to_lowercase()
+                .cmp(&b.read_scope.to_lowercase()),
             SortKey::Approval => a.approved_at.cmp(&b.approved_at),
             SortKey::LastUsed => a.last_used_at.cmp(&b.last_used_at),
         };
-        if ascending { order } else { order.reverse() }
+        if ascending {
+            order
+        } else {
+            order.reverse()
+        }
     });
     rows
 }
@@ -250,7 +275,10 @@ pub const STORE_CREDENTIAL_NOTE: &str = "Paste the credential issued to the agen
 pub const NO_VAULT: &str = "This app has no vault key yet. Create the vault in Settings › Accounts by storing a credential there, then store this one.";
 
 /// Encrypt a grant's issued credential under the vault key, as the native app does every vault entry.
-pub fn encrypt_grant_credential(vault_key: &str, pasted: &str) -> Result<autopilot_contracts::harness_credentials::CredentialCiphertext, String> {
+pub fn encrypt_grant_credential(
+    vault_key: &str,
+    pasted: &str,
+) -> Result<autopilot_contracts::harness_credentials::CredentialCiphertext, String> {
     let value = pasted.trim();
     if value.is_empty() {
         return Err("Paste the credential first.".to_owned());
@@ -259,11 +287,17 @@ pub fn encrypt_grant_credential(vault_key: &str, pasted: &str) -> Result<autopil
 }
 
 pub fn revoke_title(entry: &AccessEntry) -> String {
-    format!("Revoke access to {} · {}?", entry.project_name, entry.environment)
+    format!(
+        "Revoke access to {} · {}?",
+        entry.project_name, entry.environment
+    )
 }
 
 pub fn approve_title(entry: &AccessEntry) -> String {
-    format!("Approve access to {} · {}?", entry.project_name, entry.environment)
+    format!(
+        "Approve access to {} · {}?",
+        entry.project_name, entry.environment
+    )
 }
 
 impl ApiClient {
@@ -274,11 +308,16 @@ impl ApiClient {
             #[serde(deserialize_with = "de::vec")]
             grants: Vec<AccessEntry>,
         }
-        self.get_json::<Body>("/api/access-inventory").map(|body| body.grants)
+        self.get_json::<Body>("/api/access-inventory")
+            .map(|body| body.grants)
     }
 
     /// Store (or rotate) a grant's issued credential, as ciphertext.
-    pub fn store_access_credential(&self, id: &str, ciphertext: &autopilot_contracts::harness_credentials::CredentialCiphertext) -> crate::api::ApiResult<()> {
+    pub fn store_access_credential(
+        &self,
+        id: &str,
+        ciphertext: &autopilot_contracts::harness_credentials::CredentialCiphertext,
+    ) -> crate::api::ApiResult<()> {
         self.send_json(
             "POST",
             &format!("/api/access-grants/{}/credential", crate::api::encode(id)),
@@ -317,11 +356,23 @@ mod tests {
 
     #[test]
     fn grant_states_map_to_what_the_table_shows() {
-        assert_eq!(entry("a", "e", "awaiting_identity", None).status(), GrantStatus::Pending);
-        assert_eq!(entry("a", "e", "setup_pending", None).status(), GrantStatus::Pending);
+        assert_eq!(
+            entry("a", "e", "awaiting_identity", None).status(),
+            GrantStatus::Pending
+        );
+        assert_eq!(
+            entry("a", "e", "setup_pending", None).status(),
+            GrantStatus::Pending
+        );
         assert_eq!(entry("a", "e", "ready", None).status(), GrantStatus::Active);
-        assert_eq!(entry("a", "e", "declined", None).status(), GrantStatus::Declined);
-        assert_eq!(entry("a", "e", "revoked", None).status(), GrantStatus::Revoked);
+        assert_eq!(
+            entry("a", "e", "declined", None).status(),
+            GrantStatus::Declined
+        );
+        assert_eq!(
+            entry("a", "e", "revoked", None).status(),
+            GrantStatus::Revoked
+        );
     }
 
     #[test]
@@ -337,22 +388,59 @@ mod tests {
     #[test]
     fn search_state_and_sort_arrange_the_rows() {
         let rows = vec![
-            entry("VEED", "Preview east", "ready", Some("2026-01-02T00:00:00Z")),
+            entry(
+                "VEED",
+                "Preview east",
+                "ready",
+                Some("2026-01-02T00:00:00Z"),
+            ),
             entry("Autopilot", "Preview west", "ready", None),
-            entry("Autopilot", "Preview east", "awaiting_identity", Some("2026-01-03T00:00:00Z")),
+            entry(
+                "Autopilot",
+                "Preview east",
+                "awaiting_identity",
+                Some("2026-01-03T00:00:00Z"),
+            ),
         ];
-        let names = |rows: Vec<AccessEntry>| rows.into_iter().map(|r| format!("{}/{}", r.project_name, r.environment)).collect::<Vec<_>>();
+        let names = |rows: Vec<AccessEntry>| {
+            rows.into_iter()
+                .map(|r| format!("{}/{}", r.project_name, r.environment))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
             names(arranged(&rows, "", None, SortKey::Project, true)),
-            ["Autopilot/Preview west", "Autopilot/Preview east", "VEED/Preview east"]
+            [
+                "Autopilot/Preview west",
+                "Autopilot/Preview east",
+                "VEED/Preview east"
+            ]
         );
-        assert_eq!(names(arranged(&rows, "veed", None, SortKey::Project, true)), ["VEED/Preview east"]);
-        assert_eq!(names(arranged(&rows, "", Some(GrantStatus::Pending), SortKey::Project, true)), ["Autopilot/Preview east"]);
+        assert_eq!(
+            names(arranged(&rows, "veed", None, SortKey::Project, true)),
+            ["VEED/Preview east"]
+        );
+        assert_eq!(
+            names(arranged(
+                &rows,
+                "",
+                Some(GrantStatus::Pending),
+                SortKey::Project,
+                true
+            )),
+            ["Autopilot/Preview east"]
+        );
         assert_eq!(
             names(arranged(&rows, "", None, SortKey::LastUsed, false)),
-            ["Autopilot/Preview east", "VEED/Preview east", "Autopilot/Preview west"]
+            [
+                "Autopilot/Preview east",
+                "VEED/Preview east",
+                "Autopilot/Preview west"
+            ]
         );
-        assert_eq!(names(arranged(&rows, "", None, SortKey::State, true))[0], "Autopilot/Preview east");
+        assert_eq!(
+            names(arranged(&rows, "", None, SortKey::State, true))[0],
+            "Autopilot/Preview east"
+        );
     }
 
     #[test]
@@ -374,7 +462,11 @@ mod tests {
         let key = autopilot_contracts::harness_credentials::create_vault_key().unwrap();
         let sealed = encrypt_grant_credential(&key, "  postgres://ro@db/app \n").unwrap();
         assert!(!serde_json::to_string(&sealed).unwrap().contains("postgres"));
-        assert_eq!(autopilot_contracts::harness_credentials::decrypt_harness_credential(&key, &sealed).unwrap(), "postgres://ro@db/app");
+        assert_eq!(
+            autopilot_contracts::harness_credentials::decrypt_harness_credential(&key, &sealed)
+                .unwrap(),
+            "postgres://ro@db/app"
+        );
         assert!(encrypt_grant_credential(&key, "  ").is_err());
     }
 

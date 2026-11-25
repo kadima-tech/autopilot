@@ -461,10 +461,7 @@ pub fn save_overrides(
 
 /// The configuration with auto-approve switched on or off and everything else
 /// kept; the composer's toggle saves this without opening the harness editor.
-pub fn with_auto_approve(
-    configuration: &Map<String, Value>,
-    on: bool,
-) -> Map<String, Value> {
+pub fn with_auto_approve(configuration: &Map<String, Value>, on: bool) -> Map<String, Value> {
     let mut next = configuration.clone();
     next.insert(AUTO_APPROVE_TOOLS_KEY.into(), json!(on));
     next
@@ -748,13 +745,19 @@ mod tests {
         let (next, _) = save_overrides(&Map::new(), &global, &untouched, &ready, &known);
         assert!(!next.contains_key("allowedHarnesses"));
         // "Enable all" adds the ready harnesses and keeps an offline choice.
-        let mut draft = HarnessDraft { allowed: vec!["codex".into()], ..untouched.clone() };
+        let mut draft = HarnessDraft {
+            allowed: vec!["codex".into()],
+            ..untouched.clone()
+        };
         draft.enable_all(&ready_adapters(&ready));
         assert_eq!(sorted(&draft.allowed), ["claude", "codex"]);
         // Reset puts "every harness" back and stores no list.
         let stored = config(json!({ "allowedHarnesses": ["claude"] }));
         let mut draft = HarnessDraft::initial(&HarnessPolicy::read(&stored), &known);
-        assert_eq!(overridden_keys(&draft, &global, &known), vec!["allowedHarnesses"]);
+        assert_eq!(
+            overridden_keys(&draft, &global, &known),
+            vec!["allowedHarnesses"]
+        );
         reset_key(&mut draft, "allowedHarnesses", &global, &known);
         let (next, _) = save_overrides(&stored, &global, &draft, &ready, &known);
         assert!(!next.contains_key("allowedHarnesses"));
@@ -762,7 +765,10 @@ mod tests {
 
     #[test]
     fn the_global_defaults_store_only_what_differs_from_the_built_in_values() {
-        let list = [harness("claude", "claude", &["prof_home"]), harness("codex", "codex", &["prof_gpt"])];
+        let list = [
+            harness("claude", "claude", &["prof_home"]),
+            harness("codex", "codex", &["prof_gpt"]),
+        ];
         let ready = ready_harnesses(&list);
         let known = known_adapters(&list);
         let builtin = HarnessPolicy::default();

@@ -10,8 +10,8 @@ use autopilot_plugin_workflow::{PreviewState, WorkflowScreen};
 use autopilot_ui::harness;
 use autopilot_ui::theme::{color, theme, UI_FONT};
 use gpui::{
-    div, prelude::*, px, size, App, Application, Bounds, Context, IntoElement, Render, Window, WindowBounds,
-    WindowOptions,
+    div, prelude::*, px, size, App, Application, Bounds, Context, IntoElement, Render, Window,
+    WindowBounds, WindowOptions,
 };
 
 struct Preview {

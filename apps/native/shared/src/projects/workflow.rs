@@ -4,7 +4,8 @@
 
 use crate::api::{encode, ApiClient, ApiError, ApiResult};
 pub use autopilot_contracts::project_workflow::{
-    default_project_workflow, ProjectWorkflow, ProjectWorkflowNode, ProjectWorkflowSource, ProjectWorkflowView,
+    default_project_workflow, ProjectWorkflow, ProjectWorkflowNode, ProjectWorkflowSource,
+    ProjectWorkflowView,
 };
 use serde_json::json;
 
@@ -20,7 +21,11 @@ impl ApiClient {
 
     /// `PUT /api/projects/:id/workflow`. A workflow with two Project Leads, or a
     /// link to a node it does not list, is refused with the control plane's message.
-    pub fn save_project_workflow(&self, project_id: &str, workflow: &ProjectWorkflow) -> ApiResult<ProjectWorkflowView> {
+    pub fn save_project_workflow(
+        &self,
+        project_id: &str,
+        workflow: &ProjectWorkflow,
+    ) -> ApiResult<ProjectWorkflowView> {
         let body = json!({ "workflow": workflow });
         let answer = self.send_json("PUT", &path(project_id), body)?;
         serde_json::from_value(answer).map_err(|error| ApiError::Decode(error.to_string()))

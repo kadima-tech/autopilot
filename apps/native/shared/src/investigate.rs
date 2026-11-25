@@ -4,10 +4,13 @@
 //! `autopilot_contracts::investigate`; this module holds the app's lenient
 //! read models, the calls to the control plane and what the views show.
 
-pub use autopilot_contracts::investigate::{InvestigationBehavior, InvestigationMode, InvestigationReach, INVESTIGATION_BEHAVIORS};
 use autopilot_contracts::investigate::{
-    control_plane_view_labels, investigation_rule_label, investigation_rule_line, investigation_target_kind_label,
-    investigation_target_state_label, InvestigationRuleLevel, CONTROL_PLANE_VIEWS, INVESTIGATION_MODES, INVESTIGATION_REACHES,
+    control_plane_view_labels, investigation_rule_label, investigation_rule_line,
+    investigation_target_kind_label, investigation_target_state_label, InvestigationRuleLevel,
+    CONTROL_PLANE_VIEWS, INVESTIGATION_MODES, INVESTIGATION_REACHES,
+};
+pub use autopilot_contracts::investigate::{
+    InvestigationBehavior, InvestigationMode, InvestigationReach, INVESTIGATION_BEHAVIORS,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -69,7 +72,11 @@ impl InvestigationApproval {
         }
         let scope = data.data.get("scope");
         let target_kind = data.text("action") == TARGET_ACTION;
-        let mut where_parts = vec![scope_text(scope, "target"), scope_text(scope, "computer"), scope_text(scope, "project")];
+        let mut where_parts = vec![
+            scope_text(scope, "target"),
+            scope_text(scope, "computer"),
+            scope_text(scope, "project"),
+        ];
         if !target_kind {
             where_parts.push(scope_text(scope, "modeLabel"));
         }
@@ -81,7 +88,8 @@ impl InvestigationApproval {
                     .iter()
                     .map(|part| ApprovalPart {
                         text: de::text_at(part, "text"),
-                        decision: InvestigationBehavior::parse(&de::text_at(part, "decision")).unwrap_or(InvestigationBehavior::Ask),
+                        decision: InvestigationBehavior::parse(&de::text_at(part, "decision"))
+                            .unwrap_or(InvestigationBehavior::Ask),
                         reason: de::text_at(part, "reason"),
                     })
                     .collect()
@@ -89,27 +97,57 @@ impl InvestigationApproval {
             .unwrap_or_default();
         let mut facts = Vec::new();
         let kind = scope_text(scope, "kind");
-        let write = scope.and_then(|scope| scope.get("write")).and_then(Value::as_bool) == Some(true);
+        let write = scope
+            .and_then(|scope| scope.get("write"))
+            .and_then(Value::as_bool)
+            == Some(true);
         // An empty list of reaches: the approval covers the whole project.
-        let reaches_offered = scope.and_then(|scope| scope.get("reaches")).and_then(Value::as_array).is_none_or(|reaches| !reaches.is_empty());
+        let reaches_offered = scope
+            .and_then(|scope| scope.get("reaches"))
+            .and_then(Value::as_array)
+            .is_none_or(|reaches| !reaches.is_empty());
         if kind == "login" {
-            facts.push(format!("Login · {} · stays on this computer, never copied or stored", scope_text(scope, "login")));
+            facts.push(format!(
+                "Login · {} · stays on this computer, never copied or stored",
+                scope_text(scope, "login")
+            ));
         }
         if kind == "control_plane" {
             let labels = control_plane_view_labels();
-            facts.extend(CONTROL_PLANE_VIEWS.iter().filter_map(|view| labels.get(view)).map(|label| format!("Reads · {label}")));
+            facts.extend(
+                CONTROL_PLANE_VIEWS
+                    .iter()
+                    .filter_map(|view| labels.get(view))
+                    .map(|label| format!("Reads · {label}")),
+            );
         }
-        if let Some(logins) = scope.and_then(|scope| scope.get("logins")).and_then(Value::as_array) {
-            let logins: Vec<String> = logins.iter().map(|login| de::text(Some(login))).filter(|login| !login.is_empty()).collect();
+        if let Some(logins) = scope
+            .and_then(|scope| scope.get("logins"))
+            .and_then(Value::as_array)
+        {
+            let logins: Vec<String> = logins
+                .iter()
+                .map(|login| de::text(Some(login)))
+                .filter(|login| !login.is_empty())
+                .collect();
             if !logins.is_empty() {
                 facts.push(format!("Runs under your {} login", logins.join(", ")));
             }
         }
         if target_kind {
-            for log in scope.and_then(|scope| scope.get("logs")).and_then(Value::as_array).into_iter().flatten() {
+            for log in scope
+                .and_then(|scope| scope.get("logs"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
                 facts.push(format!("Log · {}", de::text(Some(log))));
             }
-            for (label, key) in [("Data folder", "dataDir"), ("Process", "process"), ("Port", "port")] {
+            for (label, key) in [
+                ("Data folder", "dataDir"),
+                ("Process", "process"),
+                ("Port", "port"),
+            ] {
                 let value = scope_text(scope, key);
                 if !value.is_empty() && value != "null" {
                     facts.push(format!("{label} · {value}"));
@@ -117,7 +155,12 @@ impl InvestigationApproval {
             }
         }
         let title = match data.text("title") {
-            title if title.is_empty() => if target_kind { "Approve investigation target" } else { "Approve a command" }.to_owned(),
+            title if title.is_empty() => if target_kind {
+                "Approve investigation target"
+            } else {
+                "Approve a command"
+            }
+            .to_owned(),
             title => title,
         };
         let approve_label = match scope_text(scope, "approveLabel") {
@@ -130,8 +173,19 @@ impl InvestigationApproval {
             write,
             approve_label,
             title,
-            where_line: where_parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · "),
-            subject: match (if target_kind { scope_text(scope, "scope") } else { scope_text(scope, "command") }, data.text("detail")) {
+            where_line: where_parts
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · "),
+            subject: match (
+                if target_kind {
+                    scope_text(scope, "scope")
+                } else {
+                    scope_text(scope, "command")
+                },
+                data.text("detail"),
+            ) {
                 // The request's page is not loaded: its own text still says what it is.
                 (subject, detail) if subject.is_empty() => detail,
                 (subject, _) => subject,
@@ -146,19 +200,26 @@ impl InvestigationApproval {
 /// Pinned approvals are built from attention items, which carry no scope.
 /// An investigation approval needs its scope (where, the command, its parts,
 /// the prefix), so take it from the transcript's `approval.requested` entry.
-pub fn fill_pinned_scopes(pinned: &[crate::chat::ChatEntry], entries: &[crate::chat::ChatEntry]) -> Vec<crate::chat::ChatEntry> {
+pub fn fill_pinned_scopes(
+    pinned: &[crate::chat::ChatEntry],
+    entries: &[crate::chat::ChatEntry],
+) -> Vec<crate::chat::ChatEntry> {
     pinned
         .iter()
         .map(|entry| {
             let mut entry = entry.clone();
-            let Some(widget) = entry.widget.as_mut() else { return entry };
+            let Some(widget) = entry.widget.as_mut() else {
+                return entry;
+            };
             if !is_investigation_approval(widget) {
                 return entry;
             }
             let id = widget.text("approvalId");
             let requested = entries.iter().rev().find_map(|candidate| {
                 let data = candidate.widget.as_ref()?;
-                (candidate.event_type.as_deref() == Some("approval.requested") && data.text("approvalId") == id).then_some(data)
+                (candidate.event_type.as_deref() == Some("approval.requested")
+                    && data.text("approvalId") == id)
+                    .then_some(data)
             });
             if let (Some(requested), Some(data)) = (requested, widget.data.as_object_mut()) {
                 if let Some(scope) = requested.data.get("scope") {
@@ -172,15 +233,24 @@ pub fn fill_pinned_scopes(pinned: &[crate::chat::ChatEntry], entries: &[crate::c
 
 /// The reach choices, in the order the select shows them.
 pub fn reach_options() -> Vec<&'static str> {
-    INVESTIGATION_REACHES.iter().map(|reach| reach.label()).collect()
+    INVESTIGATION_REACHES
+        .iter()
+        .map(|reach| reach.label())
+        .collect()
 }
 
 pub fn reach_at(index: usize) -> InvestigationReach {
-    INVESTIGATION_REACHES.get(index).copied().unwrap_or_default()
+    INVESTIGATION_REACHES
+        .get(index)
+        .copied()
+        .unwrap_or_default()
 }
 
 pub fn reach_index(reach: InvestigationReach) -> usize {
-    INVESTIGATION_REACHES.iter().position(|candidate| *candidate == reach).unwrap_or(0)
+    INVESTIGATION_REACHES
+        .iter()
+        .position(|candidate| *candidate == reach)
+        .unwrap_or(0)
 }
 
 /// The "Yes, don't ask again" button's label.
@@ -237,8 +307,16 @@ impl InvestigationDecision {
             _ => return None,
         };
         let reach = InvestigationReach::parse(parts.next().unwrap_or_default());
-        let note = parts.next().map(str::to_owned).filter(|note| !note.is_empty());
-        Some(Self { approved, remember, reach, note })
+        let note = parts
+            .next()
+            .map(str::to_owned)
+            .filter(|note| !note.is_empty());
+        Some(Self {
+            approved,
+            remember,
+            reach,
+            note,
+        })
     }
 }
 
@@ -249,7 +327,9 @@ pub fn decline_question(approval_id: &str) -> String {
 
 /// The approval a composer answer declines, when it is one.
 pub fn declined_approval(question: &str) -> Option<&str> {
-    question.strip_prefix(DECISION_PREFIX)?.strip_prefix("decline:")
+    question
+        .strip_prefix(DECISION_PREFIX)?
+        .strip_prefix("decline:")
 }
 
 /// The chat-view key that remembers a card's chosen reach (set = every computer).
@@ -428,12 +508,18 @@ pub struct ProjectMode {
 
 impl ProjectMode {
     pub fn mode_index(&self) -> usize {
-        INVESTIGATION_MODES.iter().position(|mode| mode.as_str() == self.mode).unwrap_or(0)
+        INVESTIGATION_MODES
+            .iter()
+            .position(|mode| mode.as_str() == self.mode)
+            .unwrap_or(0)
     }
 }
 
 pub fn mode_options() -> Vec<&'static str> {
-    INVESTIGATION_MODES.iter().map(|mode| mode.label()).collect()
+    INVESTIGATION_MODES
+        .iter()
+        .map(|mode| mode.label())
+        .collect()
 }
 
 pub fn mode_at(index: usize) -> InvestigationMode {
@@ -485,7 +571,10 @@ pub const WATCHING: &str = "The agent is watching";
 
 /// Whether a stored event changes what the watching bar shows.
 pub fn touches_watches(kind: &str) -> bool {
-    matches!(kind, "investigate.watch.started" | "investigate.watch.stopped")
+    matches!(
+        kind,
+        "investigate.watch.started" | "investigate.watch.stopped"
+    )
 }
 
 /// What Settings › Access says after each change.
@@ -508,27 +597,57 @@ impl ApiClient {
     }
 
     pub fn set_target_reach(&self, id: &str, reach: InvestigationReach) -> ApiResult<()> {
-        self.send_json("POST", &format!("/api/investigations/targets/{}", encode(id)), json!({ "reach": reach.as_str() })).map(|_| ())
+        self.send_json(
+            "POST",
+            &format!("/api/investigations/targets/{}", encode(id)),
+            json!({ "reach": reach.as_str() }),
+        )
+        .map(|_| ())
     }
 
     pub fn revoke_target(&self, id: &str) -> ApiResult<()> {
-        self.send_json("POST", &format!("/api/investigations/targets/{}/revoke", encode(id)), json!({})).map(|_| ())
+        self.send_json(
+            "POST",
+            &format!("/api/investigations/targets/{}/revoke", encode(id)),
+            json!({}),
+        )
+        .map(|_| ())
     }
 
     pub fn add_investigation_rule(&self, rule: &NewRule) -> ApiResult<()> {
-        self.send_json("POST", "/api/investigations/rules", rule.payload()).map(|_| ())
+        self.send_json("POST", "/api/investigations/rules", rule.payload())
+            .map(|_| ())
     }
 
     pub fn set_rule_reach(&self, id: &str, reach: InvestigationReach) -> ApiResult<()> {
-        self.send_json("POST", &format!("/api/investigations/rules/{}", encode(id)), json!({ "reach": reach.as_str() })).map(|_| ())
+        self.send_json(
+            "POST",
+            &format!("/api/investigations/rules/{}", encode(id)),
+            json!({ "reach": reach.as_str() }),
+        )
+        .map(|_| ())
     }
 
     pub fn revoke_rule(&self, id: &str) -> ApiResult<()> {
-        self.send_json("POST", &format!("/api/investigations/rules/{}/revoke", encode(id)), json!({})).map(|_| ())
+        self.send_json(
+            "POST",
+            &format!("/api/investigations/rules/{}/revoke", encode(id)),
+            json!({}),
+        )
+        .map(|_| ())
     }
 
-    pub fn set_investigation_mode(&self, project_id: &str, mode: InvestigationMode) -> ApiResult<()> {
-        self.send_json("POST", "/api/investigations/mode", json!({ "projectId": project_id, "mode": mode.as_str() })).map(|_| ())
+    pub fn set_investigation_mode(
+        &self,
+        project_id: &str,
+        mode: InvestigationMode,
+    ) -> ApiResult<()> {
+        self.send_json(
+            "POST",
+            "/api/investigations/mode",
+            json!({ "projectId": project_id, "mode": mode.as_str() }),
+        )
+        .map(|_| ())
     }
 
     pub fn active_watches(&self, workstream_id: &str) -> ApiResult<Vec<WatchView>> {
@@ -537,11 +656,20 @@ impl ApiClient {
             #[serde(deserialize_with = "de::vec")]
             watches: Vec<WatchView>,
         }
-        self.get_json::<Body>(&format!("/api/workstreams/{}/investigations/watches", encode(workstream_id))).map(|body| body.watches)
+        self.get_json::<Body>(&format!(
+            "/api/workstreams/{}/investigations/watches",
+            encode(workstream_id)
+        ))
+        .map(|body| body.watches)
     }
 
     pub fn stop_watch(&self, id: &str) -> ApiResult<()> {
-        self.send_json("POST", &format!("/api/investigations/watches/{}/stop", encode(id)), json!({})).map(|_| ())
+        self.send_json(
+            "POST",
+            &format!("/api/investigations/watches/{}/stop", encode(id)),
+            json!({}),
+        )
+        .map(|_| ())
     }
 }
 
@@ -605,9 +733,15 @@ mod tests {
         );
         let card = InvestigationApproval::from_data(&data).unwrap();
         assert_eq!(card.title, "Approve a command");
-        assert_eq!(card.where_line, "Desktop app · Mac Studio · Autopilot · Ask mode");
+        assert_eq!(
+            card.where_line,
+            "Desktop app · Mac Studio · Autopilot · Ask mode"
+        );
         assert_eq!(card.parts[1].decision, InvestigationBehavior::Ask);
-        assert_eq!(dont_ask_again_label(card.prefix_label.as_deref().unwrap()), "Yes, don’t ask again for appctl restart");
+        assert_eq!(
+            dont_ask_again_label(card.prefix_label.as_deref().unwrap()),
+            "Yes, don’t ask again for appctl restart"
+        );
     }
 
     #[test]
@@ -623,7 +757,10 @@ mod tests {
             key: "e1".into(),
             kind: ChatEntryKind::Widget,
             event_type: Some("approval.requested".into()),
-            widget: Some(approval(COMMAND_ACTION, json!({ "command": "appctl restart", "target": "Desktop app" }))),
+            widget: Some(approval(
+                COMMAND_ACTION,
+                json!({ "command": "appctl restart", "target": "Desktop app" }),
+            )),
             ..Default::default()
         };
         let filled = fill_pinned_scopes(&[pinned], &[requested]);
@@ -642,7 +779,10 @@ mod tests {
         assert!(card.has_reach);
         assert_eq!(card.approve_label, "Approve");
         assert_eq!(card.subject, "Read logs");
-        assert_eq!(card.facts, vec!["Log · ~/a.log".to_owned(), "Port · 3000".to_owned()]);
+        assert_eq!(
+            card.facts,
+            vec!["Log · ~/a.log".to_owned(), "Port · 3000".to_owned()]
+        );
         assert!(InvestigationApproval::from_data(&approval("tool", json!({}))).is_none());
     }
 
@@ -653,34 +793,76 @@ mod tests {
         assert_eq!(rule.line(), "User rule · This computer · Mac Studio");
         assert_eq!(rule.reach(), InvestigationReach::Computer);
         let target: TargetView = serde_json::from_value(json!({ "id": "itg_1", "name": "Desktop app", "computer": "Mac Studio", "reach": "project", "state": "approved" })).unwrap();
-        assert_eq!(target.reach_line(), "Mac Studio · All my computers in this project");
+        assert_eq!(
+            target.reach_line(),
+            "Mac Studio · All my computers in this project"
+        );
         assert_eq!(target.where_line(), target.reach_line());
         let system: TargetView = serde_json::from_value(json!({ "id": "itg_2", "name": "Production database", "kind": "system", "computer": "Mac Studio", "reach": "project", "state": "approved", "environment": "Prod DB", "envVar": "DATABASE_URL" })).unwrap();
         assert_eq!(system.kind_label(), "Live system");
-        assert_eq!(system.where_line(), "Through Prod DB · $DATABASE_URL · writes always ask");
+        assert_eq!(
+            system.where_line(),
+            "Through Prod DB · $DATABASE_URL · writes always ask"
+        );
         assert!(!system.has_reach());
         let login: TargetView = serde_json::from_value(json!({ "id": "itg_3", "name": "gcloud login", "kind": "login", "login": "gcloud", "computer": "Mac Studio", "reach": "computer", "state": "approved" })).unwrap();
-        assert_eq!(login.where_line(), "Mac Studio · This computer · writes always ask");
+        assert_eq!(
+            login.where_line(),
+            "Mac Studio · This computer · writes always ask"
+        );
         assert!(login.has_reach());
         assert_eq!(target.state_label(), "Reads retained");
         assert_eq!(target.last_used_line(0), "Not used yet");
-        assert_eq!(reach_options(), vec!["This computer", "All my computers in this project"]);
-        assert_eq!(reach_at(reach_index(InvestigationReach::Project)), InvestigationReach::Project);
+        assert_eq!(
+            reach_options(),
+            vec!["This computer", "All my computers in this project"]
+        );
+        assert_eq!(
+            reach_at(reach_index(InvestigationReach::Project)),
+            InvestigationReach::Project
+        );
     }
 
     #[test]
     fn a_new_rule_names_its_level() {
-        let rule = NewRule { behavior: InvestigationBehavior::Deny, pattern: " Run(appctl clear-data) ".into(), project_id: Some("proj_1".into()), runtime_id: None };
-        assert_eq!(rule.payload(), json!({ "level": "project", "behavior": "deny", "pattern": "Run(appctl clear-data)", "projectId": "proj_1", "runtimeId": null }));
+        let rule = NewRule {
+            behavior: InvestigationBehavior::Deny,
+            pattern: " Run(appctl clear-data) ".into(),
+            project_id: Some("proj_1".into()),
+            runtime_id: None,
+        };
+        assert_eq!(
+            rule.payload(),
+            json!({ "level": "project", "behavior": "deny", "pattern": "Run(appctl clear-data)", "projectId": "proj_1", "runtimeId": null })
+        );
     }
 
     #[test]
     fn decisions_round_trip_through_the_chat() {
-        let decision = InvestigationDecision { approved: false, remember: false, reach: InvestigationReach::Computer, note: Some("Keep collecting logs: please".into()) };
-        assert_eq!(decision.encode(), "investigate:no:computer:Keep collecting logs: please");
-        assert_eq!(InvestigationDecision::decode(&decision.encode()), Some(decision));
-        let always = InvestigationDecision { approved: true, remember: true, reach: InvestigationReach::Project, note: None };
-        assert_eq!(InvestigationDecision::decode(&always.encode()), Some(always));
+        let decision = InvestigationDecision {
+            approved: false,
+            remember: false,
+            reach: InvestigationReach::Computer,
+            note: Some("Keep collecting logs: please".into()),
+        };
+        assert_eq!(
+            decision.encode(),
+            "investigate:no:computer:Keep collecting logs: please"
+        );
+        assert_eq!(
+            InvestigationDecision::decode(&decision.encode()),
+            Some(decision)
+        );
+        let always = InvestigationDecision {
+            approved: true,
+            remember: true,
+            reach: InvestigationReach::Project,
+            note: None,
+        };
+        assert_eq!(
+            InvestigationDecision::decode(&always.encode()),
+            Some(always)
+        );
         assert_eq!(InvestigationDecision::decode("approve"), None);
         assert_eq!(declined_approval(&decline_question("apv_1")), Some("apv_1"));
         assert_eq!(declined_approval("What should I do?"), None);
@@ -688,8 +870,15 @@ mod tests {
 
     #[test]
     fn the_watching_bar_names_stream_and_computer() {
-        let watch = WatchView { id: "iwt_1".into(), stream: "Desktop app log".into(), computer: "Mac Studio".into() };
-        assert_eq!(format!("{WATCHING}{}", watch.bar_detail()), "The agent is watching · Desktop app log · Mac Studio");
+        let watch = WatchView {
+            id: "iwt_1".into(),
+            stream: "Desktop app log".into(),
+            computer: "Mac Studio".into(),
+        };
+        assert_eq!(
+            format!("{WATCHING}{}", watch.bar_detail()),
+            "The agent is watching · Desktop app log · Mac Studio"
+        );
         assert!(touches_watches("investigate.watch.stopped"));
     }
 

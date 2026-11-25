@@ -226,7 +226,9 @@ mod tests {
         assert_eq!(settings.transcribe_command(None), None);
         assert_eq!(settings.transcribe_command(Some("  ")), None);
         assert_eq!(
-            settings.transcribe_command(Some(" env-whisper ")).as_deref(),
+            settings
+                .transcribe_command(Some(" env-whisper "))
+                .as_deref(),
             Some("env-whisper")
         );
         settings.command = " whisper-cli -f ".into();
@@ -240,13 +242,24 @@ mod tests {
     fn every_engine_says_where_audio_goes() {
         for engine in [SttEngine::Offline, SttEngine::OfflineLarge] {
             let offline = engine.audio_goes(SttProvider::OpenAi);
-            assert!(offline.contains("nowhere") && offline.contains("downloaded to this Mac"), "{offline}");
+            assert!(
+                offline.contains("nowhere") && offline.contains("downloaded to this Mac"),
+                "{offline}"
+            );
         }
         let dictation = SttEngine::Dictation.audio_goes(SttProvider::OpenAi);
-        assert!(dictation.contains("nowhere") && dictation.contains("Keyboard › Dictation"), "{dictation}");
-        assert!(SttEngine::Command.audio_goes(SttProvider::OpenAi).contains("the command below"));
+        assert!(
+            dictation.contains("nowhere") && dictation.contains("Keyboard › Dictation"),
+            "{dictation}"
+        );
+        assert!(SttEngine::Command
+            .audio_goes(SttProvider::OpenAi)
+            .contains("the command below"));
         let api = SttEngine::ApiKey.audio_goes(SttProvider::Xai);
-        assert!(api.contains("xAI") && api.contains("not set up yet"), "{api}");
+        assert!(
+            api.contains("xAI") && api.contains("not set up yet"),
+            "{api}"
+        );
     }
 
     #[test]

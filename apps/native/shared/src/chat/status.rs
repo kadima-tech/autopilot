@@ -248,11 +248,9 @@ impl StatusFacts {
     pub fn line(&self, now: i64) -> StatusLine {
         let (label, running, (clock, detail)) = match self.kind {
             // Running, but nothing recorded yet to show above the line.
-            StatusKind::Turn(TurnPhase::Working) if !self.observed => (
-                "Waiting",
-                true,
-                self.turn_line(TurnPhase::Working, now),
-            ),
+            StatusKind::Turn(TurnPhase::Working) if !self.observed => {
+                ("Waiting", true, self.turn_line(TurnPhase::Working, now))
+            }
             StatusKind::Turn(phase) => (
                 phase.label(),
                 phase == TurnPhase::Working,
@@ -277,7 +275,11 @@ impl StatusFacts {
                     "Checking current status · not yet known".to_owned(),
                 ),
             ),
-            StatusKind::Empty => ("Empty", false, (String::new(), "No messages yet".to_owned())),
+            StatusKind::Empty => (
+                "Empty",
+                false,
+                (String::new(), "No messages yet".to_owned()),
+            ),
             StatusKind::Loading => (
                 "Loading",
                 false,
@@ -347,7 +349,10 @@ mod tests {
             run_failed("  Could not prepare repository.\n"),
             entry("2026-01-01T00:00:00Z", "Bash", false),
         ];
-        assert!(transcript_shows_error(&entries, " Could not prepare repository. "));
+        assert!(transcript_shows_error(
+            &entries,
+            " Could not prepare repository. "
+        ));
         assert!(
             !transcript_shows_error(&entries, "No runtime."),
             "an earlier turn's failure is not this one's"
@@ -476,7 +481,11 @@ mod tests {
         );
         assert_eq!(
             line(Turn(TurnPhase::Completed), now),
-            text("Completed", "1m 24s total", "Run completed · findings retained")
+            text(
+                "Completed",
+                "1m 24s total",
+                "Run completed · findings retained"
+            )
         );
         assert_eq!(
             line(Turn(TurnPhase::Failed), now),
@@ -530,7 +539,11 @@ mod tests {
     #[test]
     fn only_a_working_turn_has_the_running_ring() {
         let now = START + 84;
-        assert!(facts(StatusKind::Turn(TurnPhase::Working)).line(now).running);
+        assert!(
+            facts(StatusKind::Turn(TurnPhase::Working))
+                .line(now)
+                .running
+        );
         for kind in [
             StatusKind::Turn(TurnPhase::Queued),
             StatusKind::Turn(TurnPhase::Completed),
@@ -554,7 +567,12 @@ mod tests {
         waiting.observed = false;
         let line = waiting.line(START + 84);
         assert_eq!(
-            (line.label, line.clock.as_str(), line.detail.as_str(), line.running),
+            (
+                line.label,
+                line.clock.as_str(),
+                line.detail.as_str(),
+                line.running
+            ),
             ("Waiting", "1m 24s elapsed", "", true)
         );
         assert!(working.ticks());
@@ -564,8 +582,7 @@ mod tests {
     fn facts_follow_the_read_state_and_the_surface() {
         let entries = [entry("2026-01-01T00:00:00Z", "", true)];
         let status = turn_status(&turn("running"), &entries, false).unwrap();
-        let kind =
-            |refreshing, errored| StatusFacts::of(&status, refreshing, errored, None).kind;
+        let kind = |refreshing, errored| StatusFacts::of(&status, refreshing, errored, None).kind;
         assert_eq!(kind(false, false), StatusKind::Turn(TurnPhase::Working));
         assert_eq!(
             kind(false, true),

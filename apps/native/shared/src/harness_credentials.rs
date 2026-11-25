@@ -9,8 +9,8 @@ use zeroize::Zeroize;
 
 pub use autopilot_contracts::computers::{ComputerRole, ComputerView, InstallableHarness};
 pub use autopilot_contracts::harness_credentials::*;
-use autopilot_contracts::project_vault::{project_vault_aad, ProjectVaultFileRef};
 pub use autopilot_contracts::project_vault::VaultRotationProjectFile;
+use autopilot_contracts::project_vault::{project_vault_aad, ProjectVaultFileRef};
 pub use autopilot_contracts::vault_settings::{
     CredentialProfileRef, HarnessCredentialView, RotatedCredential, VaultAuditEntry,
     VaultAuditSubjectKind, VaultDeviceView, VaultRotationBrokerAccount, VaultRotationCredential,
@@ -150,8 +150,10 @@ fn reencrypt(
 ) -> Result<Vec<RotatedCredential>, String> {
     rows.iter()
         .map(|row| {
-            let mut plaintext = decrypt_credential_with_aad(old_vault_key, &row.ciphertext, &row.aad)?;
-            let ciphertext = encrypt_harness_credential_with_aad(new_vault_key, &plaintext, None, &row.aad);
+            let mut plaintext =
+                decrypt_credential_with_aad(old_vault_key, &row.ciphertext, &row.aad)?;
+            let ciphertext =
+                encrypt_harness_credential_with_aad(new_vault_key, &plaintext, None, &row.aad);
             plaintext.zeroize();
             Ok(RotatedCredential {
                 id: row.id.clone(),
@@ -227,7 +229,9 @@ pub fn prepare_vault_rotation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use autopilot_contracts::project_vault::{decrypt_project_vault_file, encrypt_project_vault_file};
+    use autopilot_contracts::project_vault::{
+        decrypt_project_vault_file, encrypt_project_vault_file,
+    };
     use serde::Deserialize;
 
     /// The parts of the shared credential vectors the app's own tests need.
@@ -343,15 +347,25 @@ mod tests {
             project_id: file.project_id.into(),
             repo_id: file.repo_id.into(),
             path: file.path.into(),
-            ciphertext: encrypt_project_vault_file(&v.vault_key, b"API_KEY=abcdefgh\n", file).unwrap(),
+            ciphertext: encrypt_project_vault_file(&v.vault_key, b"API_KEY=abcdefgh\n", file)
+                .unwrap(),
         };
         let prepared = prepare_vault_rotation(
             &v.vault_key,
             &v.recovery.key,
-            &[CredentialToRotate::credential("cred_1", &v.credential.envelope)],
-            &[CredentialToRotate::credential("br_1", &v.credential.envelope)],
+            &[CredentialToRotate::credential(
+                "cred_1",
+                &v.credential.envelope,
+            )],
+            &[CredentialToRotate::credential(
+                "br_1",
+                &v.credential.envelope,
+            )],
             &[CredentialToRotate::project_file(&stored)],
-            &[CredentialToRotate::credential("gnt_1", &v.credential.envelope)],
+            &[CredentialToRotate::credential(
+                "gnt_1",
+                &v.credential.envelope,
+            )],
             &[RotationRecipient {
                 kind: VaultRecipientKind::Runtime,
                 id: "rt_a".into(),
@@ -394,7 +408,10 @@ mod tests {
             decrypt_project_vault_file(&opened, &rotated_file.ciphertext, file).unwrap(),
             b"API_KEY=abcdefgh\n"
         );
-        let moved = ProjectVaultFileRef { path: ".env.local", ..file };
+        let moved = ProjectVaultFileRef {
+            path: ".env.local",
+            ..file
+        };
         assert!(decrypt_project_vault_file(&opened, &rotated_file.ciphertext, moved).is_err());
         assert!(decrypt_project_vault_file(&v.vault_key, &rotated_file.ciphertext, file).is_err());
         assert!(decrypt_project_vault_file(&opened, &stored.ciphertext, file).is_err());

@@ -24,15 +24,15 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::fmt;
 
+pub use activity::{activity_failed, activity_ticking, group_title, running_calls};
+pub use autopilot_contracts::chat::latest_thinking_line;
 pub use config::{
     revoke_payload, save_payload, ConfigurationRequestView, ConfigurationScope, CONFIGURATION_MASK,
     MAX_CONFIGURATION_VALUE,
 };
-pub use pending::{held_line, Delivery, DeliveryMode, PendingAction, PendingMessage};
-pub use autopilot_contracts::chat::latest_thinking_line;
-pub use activity::{activity_failed, activity_ticking, group_title, running_calls};
 pub use drafts::Drafts;
 pub use labels::RoleLabels;
+pub use pending::{held_line, Delivery, DeliveryMode, PendingAction, PendingMessage};
 pub use status::{
     transcript_shows_error, turn_status, StatusFacts, StatusKind, StatusLine, TurnPhase, TurnStatus,
 };
@@ -404,7 +404,12 @@ impl ChatWidgetData {
     /// user replies in the composer and the agent reads it. `None` when the
     /// approval takes no answer.
     pub fn approval_answer_label(&self) -> Option<String> {
-        Some(de::text(self.data.get("scope").and_then(|scope| scope.get("answerLabel")))).filter(|label| !label.is_empty())
+        Some(de::text(
+            self.data
+                .get("scope")
+                .and_then(|scope| scope.get("answerLabel")),
+        ))
+        .filter(|label| !label.is_empty())
     }
 
     /// An approval no auto-approve setting can decide (`scope.alwaysAsk`).
@@ -499,11 +504,15 @@ pub fn approval_answer_decision(answer: &str) -> String {
 
 /// The user's words, when `decision` answers an approval.
 pub fn approval_answer(decision: &str) -> Option<&str> {
-    decision.strip_prefix(ANSWER_DECISION).map(str::trim).filter(|answer| !answer.is_empty())
+    decision
+        .strip_prefix(ANSWER_DECISION)
+        .map(str::trim)
+        .filter(|answer| !answer.is_empty())
 }
 
 /// The composer's placeholder while it answers an approval.
-pub const APPROVAL_ANSWER_PLACEHOLDER: &str = "Answer the agent: what you gave it, or what it should know or do instead";
+pub const APPROVAL_ANSWER_PLACEHOLDER: &str =
+    "Answer the agent: what you gave it, or what it should know or do instead";
 
 const ANSWER_QUESTION: &str = "approval-answer:";
 const ANSWER_DECISION: &str = "answer:";
@@ -517,14 +526,23 @@ const ANSWER_DECISION: &str = "answer:";
 pub fn open_approvals(entries: &[ChatEntry], turn: Option<&ChatTurnState>) -> Vec<ChatEntry> {
     let waiting = |entry: &ChatEntry| {
         entry.widget_data().text("action") != "tool"
-            || turn.is_some_and(|turn| turn.status == "running" && entry.turn_id.as_deref() == Some(turn.id.as_str()))
+            || turn.is_some_and(|turn| {
+                turn.status == "running" && entry.turn_id.as_deref() == Some(turn.id.as_str())
+            })
     };
     let id = |entry: &ChatEntry| entry.widget_data().text("approvalId");
     let is = |entry: &ChatEntry, kind: &str| {
         entry.event_type.as_deref() == Some(kind)
-            && entry.widget.as_ref().is_some_and(|w| w.kind == WidgetKind::Approval)
+            && entry
+                .widget
+                .as_ref()
+                .is_some_and(|w| w.kind == WidgetKind::Approval)
     };
-    let resolved: HashSet<String> = entries.iter().filter(|e| is(e, "approval.resolved")).map(id).collect();
+    let resolved: HashSet<String> = entries
+        .iter()
+        .filter(|e| is(e, "approval.resolved"))
+        .map(id)
+        .collect();
     entries
         .iter()
         .filter(|entry| is(entry, "approval.requested"))
@@ -538,7 +556,10 @@ pub fn open_approvals(entries: &[ChatEntry], turn: Option<&ChatTurnState>) -> Ve
 
 /// The ids of approval cards, as the chat's open decisions name them.
 pub fn approval_ids(approvals: &[ChatEntry]) -> HashSet<String> {
-    approvals.iter().map(|entry| entry.widget_data().text("approvalId")).collect()
+    approvals
+        .iter()
+        .map(|entry| entry.widget_data().text("approvalId"))
+        .collect()
 }
 
 /// Whether an entry is a PM report that asks the user to decide something.
@@ -678,7 +699,10 @@ mod tests {
             .map(|e| e.key.clone())
             .collect();
         assert_eq!(open, vec!["2".to_owned()]);
-        assert_eq!(approval_ids(&open_approvals(&entries, Some(&running))), HashSet::from(["apv_b".to_owned()]));
+        assert_eq!(
+            approval_ids(&open_approvals(&entries, Some(&running))),
+            HashSet::from(["apv_b".to_owned()])
+        );
         assert!(open_approvals(&entries[2..], Some(&running)).is_empty());
         // The turn that asked has ended: nothing waits on its tool approval any more.
         assert!(open_approvals(&entries, Some(&turn("failed"))).is_empty());
@@ -741,7 +765,10 @@ mod tests {
         let tool = data(json!({ "action": "tool", "scope": { "rule": "bash:docker ps" } }));
         assert!(tool.offers_auto_approve());
         let gated = data(json!({ "action": "tool", "scope": { "rule": null, "alwaysAsk": true } }));
-        assert!(!gated.offers_auto_approve(), "an always-ask GitHub operation is the user's call");
+        assert!(
+            !gated.offers_auto_approve(),
+            "an always-ask GitHub operation is the user's call"
+        );
         assert_eq!(gated.always_allow_label(), None);
         assert!(!write.offers_auto_approve());
 
@@ -758,18 +785,27 @@ mod tests {
 
     #[test]
     fn an_access_request_takes_an_answer_in_the_users_words() {
-        let data = |value| ChatWidgetData { kind: WidgetKind::Approval, data: value };
+        let data = |value| ChatWidgetData {
+            kind: WidgetKind::Approval,
+            data: value,
+        };
         let access = data(json!({ "action": "discovery_access", "scope": {
             "approveLabel": "I've given the access, continue", "answerLabel": "Answer", "declineLabel": "Decline"
         } }));
         assert_eq!(access.approval_answer_label().as_deref(), Some("Answer"));
         assert_eq!(access.approval_labels().decline.as_deref(), Some("Decline"));
-        assert_eq!(data(json!({ "action": "execute" })).approval_answer_label(), None);
+        assert_eq!(
+            data(json!({ "action": "execute" })).approval_answer_label(),
+            None
+        );
 
         let question = approval_answer_question("apv_1");
         assert_eq!(answered_approval(&question), Some("apv_1"));
         assert_eq!(answered_approval("Discovery blocked"), None);
-        assert_eq!(approval_answer(&approval_answer_decision(" The MacBook is online ")), Some("The MacBook is online"));
+        assert_eq!(
+            approval_answer(&approval_answer_decision(" The MacBook is online ")),
+            Some("The MacBook is online")
+        );
         assert_eq!(approval_answer(&approval_answer_decision("  ")), None);
         assert_eq!(approval_answer("approve"), None);
     }

@@ -37,7 +37,13 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Task, Kind::Workstream, Kind::Run, Kind::Action, Kind::Note];
+    pub const ALL: [Kind; 5] = [
+        Kind::Task,
+        Kind::Workstream,
+        Kind::Run,
+        Kind::Action,
+        Kind::Note,
+    ];
 
     /// The id prefix, underscore included.
     pub fn prefix(self) -> &'static str {
@@ -63,12 +69,16 @@ impl Kind {
 
     /// The `kind` the server answers with.
     fn from_wire(kind: &str) -> Option<Kind> {
-        Kind::ALL.into_iter().find(|candidate| candidate.noun() == kind)
+        Kind::ALL
+            .into_iter()
+            .find(|candidate| candidate.noun() == kind)
     }
 
     /// The kind an id names, by its prefix.
     pub fn of(id: &str) -> Option<Kind> {
-        Kind::ALL.into_iter().find(|kind| id.starts_with(kind.prefix()))
+        Kind::ALL
+            .into_iter()
+            .find(|kind| id.starts_with(kind.prefix()))
     }
 
     pub fn loading(self) -> String {
@@ -147,7 +157,10 @@ pub fn only_references(text: &str) -> bool {
         return false;
     }
     let mut at = 0;
-    for range in found.iter().chain(std::iter::once(&(text.len()..text.len()))) {
+    for range in found
+        .iter()
+        .chain(std::iter::once(&(text.len()..text.len())))
+    {
         if text[at..range.start].bytes().any(is_word) {
             return false;
         }
@@ -481,7 +494,12 @@ mod tests {
     fn finds_every_kind_the_control_plane_generates() {
         assert_eq!(
             ids("ws_40d8bfa532 ran run_0a1b2c3d4e for paction_e6b7833df3; see pnote_3580a4c83a."),
-            ["ws_40d8bfa532", "run_0a1b2c3d4e", "paction_e6b7833df3", "pnote_3580a4c83a"]
+            [
+                "ws_40d8bfa532",
+                "run_0a1b2c3d4e",
+                "paction_e6b7833df3",
+                "pnote_3580a4c83a"
+            ]
         );
         assert_eq!(Kind::of("paction_e6b7833df3"), Some(Kind::Action));
         assert_eq!(Kind::of("conv_1"), None);
@@ -492,7 +510,10 @@ mod tests {
         assert!(ids("myptask_abc and ptask_ and ptask_-x").is_empty());
         assert!(ids("no references here").is_empty());
         assert!(ids("run_tests, ws_url, run_command, pnote_draft, xws_40d8bfa532").is_empty());
-        assert!(ids("ws_40d8bfa532x run_0a1b").is_empty(), "glued or too short");
+        assert!(
+            ids("ws_40d8bfa532x run_0a1b").is_empty(),
+            "glued or too short"
+        );
     }
 
     #[test]
@@ -514,7 +535,10 @@ mod tests {
         };
         assert_eq!(found.label(), "Ship the login page");
         assert!(found.tooltip().ends_with("ptask_a"));
-        assert_eq!(directory.resolve("ptask_gone"), Resolved::Unavailable(Kind::Task));
+        assert_eq!(
+            directory.resolve("ptask_gone"),
+            Resolved::Unavailable(Kind::Task)
+        );
         assert_eq!(directory.label("ptask_gone"), UNAVAILABLE);
 
         directory.set(&[task("ptask_a", "Renamed", "done")]);
@@ -525,7 +549,10 @@ mod tests {
     fn a_failed_read_is_unavailable_and_a_blank_title_is_not_the_id() {
         let mut directory = RefDirectory::default();
         directory.set_failed();
-        assert_eq!(directory.resolve("ptask_a"), Resolved::Unavailable(Kind::Task));
+        assert_eq!(
+            directory.resolve("ptask_a"),
+            Resolved::Unavailable(Kind::Task)
+        );
         directory.set(&[task("ptask_b", "  ", "backlog")]);
         assert_eq!(directory.label("ptask_b"), "untitled task");
     }
@@ -533,16 +560,28 @@ mod tests {
     #[test]
     fn other_kinds_are_looked_up_once_in_one_batch() {
         let mut directory = RefDirectory::default();
-        assert!(!directory.want(["ws_40d8bfa532"]), "no lookup, nothing queued");
+        assert!(
+            !directory.want(["ws_40d8bfa532"]),
+            "no lookup, nothing queued"
+        );
         assert_eq!(directory.label("ws_40d8bfa532"), "unavailable workstream");
 
         directory.enable_lookup();
         assert_eq!(directory.label("ws_40d8bfa532"), "loading workstream…");
-        assert!(directory.want(["ws_40d8bfa532", "ptask_a"]), "the first want wakes the host");
-        assert!(!directory.want(["ws_40d8bfa532", "pnote_3580a4c83a"]), "later ones join the batch");
+        assert!(
+            directory.want(["ws_40d8bfa532", "ptask_a"]),
+            "the first want wakes the host"
+        );
+        assert!(
+            !directory.want(["ws_40d8bfa532", "pnote_3580a4c83a"]),
+            "later ones join the batch"
+        );
         let asked = directory.take_wanted();
         assert_eq!(asked, ["ws_40d8bfa532", "pnote_3580a4c83a"]);
-        assert!(!directory.want(["ws_40d8bfa532"]), "an asked id is not asked again");
+        assert!(
+            !directory.want(["ws_40d8bfa532"]),
+            "an asked id is not asked again"
+        );
 
         directory.answer(
             &asked,
@@ -554,9 +593,15 @@ mod tests {
                 ..Default::default()
             }],
         );
-        assert_eq!(directory.label("ws_40d8bfa532"), "Ids in chat show as names");
+        assert_eq!(
+            directory.label("ws_40d8bfa532"),
+            "Ids in chat show as names"
+        );
         assert_eq!(directory.label("pnote_3580a4c83a"), "unavailable note");
-        assert!(!directory.want(["pnote_3580a4c83a"]), "a missing id is not asked again");
+        assert!(
+            !directory.want(["pnote_3580a4c83a"]),
+            "a missing id is not asked again"
+        );
         assert_eq!(directory.known(), ["pnote_3580a4c83a", "ws_40d8bfa532"]);
     }
 
@@ -591,7 +636,10 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(run.label(&tasks), "Ship login · run 2");
-        assert_eq!(run.tooltip(&tasks), "Open Ship login · run 2 · succeeded\nrun_0a1b2c3d4e");
+        assert_eq!(
+            run.tooltip(&tasks),
+            "Open Ship login · run 2 · succeeded\nrun_0a1b2c3d4e"
+        );
         let action = Reference {
             id: "paction_e6b7833df3".into(),
             kind: "action".into(),

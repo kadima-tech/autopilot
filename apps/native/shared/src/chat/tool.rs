@@ -453,7 +453,8 @@ mod tests {
         assert_eq!(write.changes, Some((2, 1)));
         assert_eq!(write.text, "1m 24s");
 
-        let missing = json!({ "name": "Read", "ok": true, "status": "completed", "content": "missing" });
+        let missing =
+            json!({ "name": "Read", "ok": true, "status": "completed", "content": "missing" });
         assert_eq!(meta(missing, false).text, "content not recorded");
 
         let quick = json!({ "name": "Glob", "content": "recorded", "durationMs": 40 });
@@ -527,7 +528,8 @@ mod tests {
             )
         );
 
-        let recorded = json!({ "name": "Bash", "content": "recorded", "command": "true", "output": "" });
+        let recorded =
+            json!({ "name": "Bash", "content": "recorded", "command": "true", "output": "" });
         let call = ToolCall::from_data(&recorded);
         assert_eq!(call.content(), ToolContent::Recorded);
         assert_eq!(
@@ -576,7 +578,10 @@ mod tests {
     #[test]
     fn outcome_and_output_summary_wording() {
         let ok = json!({ "command": "ls", "ok": true });
-        assert_eq!(ToolCall::from_data(&ok).outcome(), "Command finished successfully.");
+        assert_eq!(
+            ToolCall::from_data(&ok).outcome(),
+            "Command finished successfully."
+        );
         let failed = json!({ "command": "ls", "ok": false, "exitCode": 2 });
         assert_eq!(
             ToolCall::from_data(&failed).outcome(),
@@ -595,10 +600,7 @@ mod tests {
             excerpt(84, "let a;\n\nlet b;"),
             [(84, "let a;"), (85, ""), (86, "let b;")]
         );
-        assert_eq!(
-            excerpt_text(9, "a\nb"),
-            " 9  a\n10  b"
-        );
+        assert_eq!(excerpt_text(9, "a\nb"), " 9  a\n10  b");
     }
 
     #[test]
@@ -614,7 +616,10 @@ mod tests {
 
     #[test]
     fn long_output_is_cut_with_a_count_of_what_is_left() {
-        let limit = Limit { lines: 3, chars: 100 };
+        let limit = Limit {
+            lines: 3,
+            chars: 100,
+        };
         let short = clip("a\n\tb", limit);
         assert_eq!((short.text.as_str(), short.note()), ("a\n    b", None));
 
@@ -626,11 +631,20 @@ mod tests {
             Some("… 1 more line")
         );
 
-        let wide = clip(&"x".repeat(64_000), Limit { lines: 3, chars: 10 });
+        let wide = clip(
+            &"x".repeat(64_000),
+            Limit {
+                lines: 3,
+                chars: 10,
+            },
+        );
         assert_eq!(wide.text, format!("{}…", "x".repeat(10)));
         assert_eq!(wide.note().as_deref(), Some("… rest of the line not shown"));
 
-        let both = clip(&format!("ab\n{}\nc\nd", "y".repeat(50)), Limit { lines: 9, chars: 6 });
+        let both = clip(
+            &format!("ab\n{}\nc\nd", "y".repeat(50)),
+            Limit { lines: 9, chars: 6 },
+        );
         assert_eq!(both.text, "ab\nyyyy…");
         assert_eq!(both.note().as_deref(), Some("… 2 more lines"));
 

@@ -235,7 +235,9 @@ impl Manifest {
     pub fn wake_models(&self, root: &Path) -> Vec<&Model> {
         self.models
             .iter()
-            .filter(|model| model.role == Role::Wake && model.wake.is_some() && model.installed(root))
+            .filter(|model| {
+                model.role == Role::Wake && model.wake.is_some() && model.installed(root)
+            })
             .collect()
     }
 
@@ -369,7 +371,10 @@ pub fn install(
             Ok(())
         } else {
             let _ = std::fs::remove_dir_all(&dir);
-            Err(format!("{} unpacked to files of the wrong size", model.name))
+            Err(format!(
+                "{} unpacked to files of the wrong size",
+                model.name
+            ))
         }
     })();
     let _ = std::fs::remove_dir_all(&stage);
@@ -402,13 +407,22 @@ fn save(
 }
 
 /// Take only the kept files out of a verified `.tar.bz2`.
-fn unpack(archive: &Path, into: &Path, archive_root: &str, files: &[ModelFile]) -> Result<(), String> {
+fn unpack(
+    archive: &Path,
+    into: &Path,
+    archive_root: &str,
+    files: &[ModelFile],
+) -> Result<(), String> {
     let output = Command::new("/usr/bin/tar")
         .arg("-xjf")
         .arg(archive)
         .arg("-C")
         .arg(into)
-        .args(files.iter().map(|file| format!("{archive_root}/{}", file.path)))
+        .args(
+            files
+                .iter()
+                .map(|file| format!("{archive_root}/{}", file.path)),
+        )
         .output()
         .map_err(|error| format!("could not run tar: {error}"))?;
     if output.status.success() {
@@ -441,11 +455,15 @@ mod tests {
     }
 
     fn sha(bytes: &[u8]) -> String {
-        Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     }
 
     fn root(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("ap-voice-models-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("ap-voice-models-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -493,23 +511,64 @@ mod tests {
     #[test]
     fn the_shipped_manifest_pins_every_download_and_marks_the_unverified_licence() {
         let manifest = manifest();
-        assert_eq!((manifest.wake.score, manifest.wake.threshold, manifest.wake.max_active_paths), (2.0, 0.1, 8));
+        assert_eq!(
+            (
+                manifest.wake.score,
+                manifest.wake.threshold,
+                manifest.wake.max_active_paths
+            ),
+            (2.0, 0.1, 8)
+        );
         for model in &manifest.models {
-            assert!(model.url.starts_with("https://github.com/k2-fsa/sherpa-onnx/releases/download/"), "{}", model.url);
+            assert!(
+                model
+                    .url
+                    .starts_with("https://github.com/k2-fsa/sherpa-onnx/releases/download/"),
+                "{}",
+                model.url
+            );
             assert_eq!(model.sha256.len(), 64, "{}", model.id);
             assert!(model.bytes > 0 && !model.files.is_empty(), "{}", model.id);
-            assert_eq!(model.role == Role::Wake, model.wake.is_some(), "{}", model.id);
-            assert_eq!(model.archive_root.is_some(), model.url.ends_with(".tar.bz2"), "{}", model.id);
+            assert_eq!(
+                model.role == Role::Wake,
+                model.wake.is_some(),
+                "{}",
+                model.id
+            );
+            assert_eq!(
+                model.archive_root.is_some(),
+                model.url.ends_with(".tar.bz2"),
+                "{}",
+                model.id
+            );
         }
-        let wake: Vec<&Model> = manifest.models.iter().filter(|m| m.role == Role::Wake).collect();
-        assert!(wake[0].required && wake[0].licence_verified, "the first wake model stands alone");
+        let wake: Vec<&Model> = manifest
+            .models
+            .iter()
+            .filter(|m| m.role == Role::Wake)
+            .collect();
+        assert!(
+            wake[0].required && wake[0].licence_verified,
+            "the first wake model stands alone"
+        );
         assert!(
             wake[1..].iter().all(|model| !model.required),
             "voice mode runs with only the first wake model"
         );
-        let unverified = manifest.models.iter().find(|m| m.id == "kws-zh-en").unwrap();
+        let unverified = manifest
+            .models
+            .iter()
+            .find(|m| m.id == "kws-zh-en")
+            .unwrap();
         assert!(!unverified.licence_verified && !unverified.required);
-        assert_eq!(manifest.models.iter().filter(|m| m.role == Role::Vad).count(), 1);
+        assert_eq!(
+            manifest
+                .models
+                .iter()
+                .filter(|m| m.role == Role::Vad)
+                .count(),
+            1
+        );
     }
 
     #[test]
@@ -536,7 +595,11 @@ mod tests {
         }
         let download = |engine: SttEngine| -> u64 {
             let nowhere = Path::new("/nonexistent");
-            manifest.missing(nowhere, engine).iter().map(|model| model.bytes).sum()
+            manifest
+                .missing(nowhere, engine)
+                .iter()
+                .map(|model| model.bytes)
+                .sum()
         };
         assert_eq!(download(SttEngine::Dictation), 51_156_276);
         assert_eq!(download(SttEngine::Offline), 159_191_371);
@@ -580,12 +643,20 @@ mod tests {
             ]
         );
 
-        manifest.fetch_missing(&root, OFFLINE, &source, &mut |_| {}).unwrap();
+        manifest
+            .fetch_missing(&root, OFFLINE, &source, &mut |_| {})
+            .unwrap();
         assert!(manifest.ready(&root, OFFLINE));
         assert!(small.installed(&root) && !large.installed(&root));
         assert!(!manifest.ready(&root, SttEngine::OfflineLarge));
-        assert_eq!(manifest.status(&root, OFFLINE)[2].state(), "Not downloaded · 1 KB · not used by the chosen engine");
-        assert_eq!(manifest.status(&root, SttEngine::OfflineLarge)[2].state(), "Not downloaded · 1 KB");
+        assert_eq!(
+            manifest.status(&root, OFFLINE)[2].state(),
+            "Not downloaded · 1 KB · not used by the chosen engine"
+        );
+        assert_eq!(
+            manifest.status(&root, SttEngine::OfflineLarge)[2].state(),
+            "Not downloaded · 1 KB"
+        );
 
         manifest.remove(&root).unwrap();
         assert!(!small.installed(&root), "removing takes every model");
@@ -596,8 +667,14 @@ mod tests {
     fn a_download_must_match_its_pinned_size_and_checksum() {
         let model = plain("vad", b"weights", true);
         assert_eq!(model.verify(7, &sha(b"weights").to_uppercase()), Ok(()));
-        assert!(model.verify(6, &sha(b"weights")).unwrap_err().contains("6 bytes, expected 7"));
-        assert!(model.verify(7, &sha(b"WEIGHTS")).unwrap_err().contains("pinned checksum"));
+        assert!(model
+            .verify(6, &sha(b"weights"))
+            .unwrap_err()
+            .contains("6 bytes, expected 7"));
+        assert!(model
+            .verify(7, &sha(b"WEIGHTS"))
+            .unwrap_err()
+            .contains("pinned checksum"));
     }
 
     #[test]
@@ -610,7 +687,12 @@ mod tests {
 
         let mut seen = Vec::new();
         let skipped = manifest
-            .fetch_missing(&root, OFFLINE, &serve(&[(&model, &[7u8; 200_000])]), &mut |p| seen.push(p))
+            .fetch_missing(
+                &root,
+                OFFLINE,
+                &serve(&[(&model, &[7u8; 200_000])]),
+                &mut |p| seen.push(p),
+            )
             .unwrap();
         assert!(skipped.is_empty());
         assert_eq!(seen.last(), Some(&100));
@@ -618,7 +700,10 @@ mod tests {
         assert!(manifest.ready(&root, OFFLINE));
         assert_eq!(manifest.vad(&root), Some(root.join("vad/vad.onnx")));
         assert_eq!(manifest.status(&root, OFFLINE)[0].bytes, 200_000);
-        assert!(!staging(&root).join("vad").exists(), "the download is not kept");
+        assert!(
+            !staging(&root).join("vad").exists(),
+            "the download is not kept"
+        );
         assert!(manifest.missing(&root, OFFLINE).is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
@@ -629,7 +714,12 @@ mod tests {
         let model = plain("vad", b"the real weights", true);
         let manifest = manifest_of(vec![model.clone()]);
         let error = manifest
-            .fetch_missing(&root, OFFLINE, &serve(&[(&model, b"something else!!")]), &mut |_| {})
+            .fetch_missing(
+                &root,
+                OFFLINE,
+                &serve(&[(&model, b"something else!!")]),
+                &mut |_| {},
+            )
             .unwrap_err();
         assert!(error.contains("pinned checksum"), "{error}");
         assert!(!model.dir(&root).exists());
@@ -644,15 +734,25 @@ mod tests {
     #[test]
     fn an_optional_model_may_fail_but_a_required_one_may_not() {
         let root = root("optional");
-        let (needed, extra) = (plain("needed", b"needed", true), plain("extra", b"extra", false));
+        let (needed, extra) = (
+            plain("needed", b"needed", true),
+            plain("extra", b"extra", false),
+        );
         let manifest = manifest_of(vec![needed.clone(), extra.clone()]);
         let skipped = manifest
             .fetch_missing(&root, OFFLINE, &serve(&[(&needed, b"needed")]), &mut |_| {})
             .unwrap();
         assert_eq!(skipped, ["the download answered 404"]);
-        assert!(manifest.ready(&root, OFFLINE), "the required model is enough");
+        assert!(
+            manifest.ready(&root, OFFLINE),
+            "the required model is enough"
+        );
         assert_eq!(
-            manifest.status(&root, OFFLINE).iter().map(|m| m.installed).collect::<Vec<_>>(),
+            manifest
+                .status(&root, OFFLINE)
+                .iter()
+                .map(|m| m.installed)
+                .collect::<Vec<_>>(),
             [true, false]
         );
 
@@ -675,7 +775,10 @@ mod tests {
         assert!(!model.installed(&root));
         std::fs::write(model.file(&root, "vad.onnx"), b"weights").unwrap();
         assert!(model.installed(&root));
-        assert_eq!(installed_size(&manifest_of(vec![model]).status(&root, OFFLINE)), "1 KB");
+        assert_eq!(
+            installed_size(&manifest_of(vec![model]).status(&root, OFFLINE)),
+            "1 KB"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -686,11 +789,14 @@ mod tests {
     #[ignore = "downloads the real models"]
     fn the_published_downloads_match_their_pins() {
         let root = PathBuf::from(
-            std::env::var("AUTOPILOT_VOICE_TEST_DOWNLOAD").expect("set AUTOPILOT_VOICE_TEST_DOWNLOAD"),
+            std::env::var("AUTOPILOT_VOICE_TEST_DOWNLOAD")
+                .expect("set AUTOPILOT_VOICE_TEST_DOWNLOAD"),
         );
         for engine in [OFFLINE, SttEngine::OfflineLarge] {
             let skipped = manifest()
-                .fetch_missing(&root, engine, &Http, &mut |percent| println!("{engine:?} {percent}%"))
+                .fetch_missing(&root, engine, &Http, &mut |percent| {
+                    println!("{engine:?} {percent}%")
+                })
                 .expect("the required models install");
             assert!(skipped.is_empty(), "{skipped:?}");
             assert!(manifest().missing(&root, engine).is_empty());
@@ -699,7 +805,10 @@ mod tests {
             assert!(model.installed, "{}", model.id);
             println!("{}: {}", model.id, model.state());
         }
-        println!("{} kept", installed_size(&manifest().status(&root, OFFLINE)));
+        println!(
+            "{} kept",
+            installed_size(&manifest().status(&root, OFFLINE))
+        );
     }
 
     #[cfg(target_os = "macos")]
@@ -725,8 +834,14 @@ mod tests {
         let model = Model {
             archive_root: Some("kws-test".into()),
             files: vec![
-                ModelFile { path: "encoder.onnx".into(), bytes: 15 },
-                ModelFile { path: "tokens.txt".into(), bytes: 4 },
+                ModelFile {
+                    path: "encoder.onnx".into(),
+                    bytes: 15,
+                },
+                ModelFile {
+                    path: "tokens.txt".into(),
+                    bytes: 4,
+                },
             ],
             role: Role::Wake,
             wake: Some(WakeFiles {

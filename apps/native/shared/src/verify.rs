@@ -185,7 +185,10 @@ impl VerifyOutcome {
             return None;
         }
         Some(match self.state {
-            VerifyState::Existing => format!("Ran on {}, in the checkout it already had.", self.runtime_name),
+            VerifyState::Existing => format!(
+                "Ran on {}, in the checkout it already had.",
+                self.runtime_name
+            ),
             VerifyState::Prepared => format!(
                 "Ran on {}, in a checkout it prepared for this step at the recorded commit.",
                 self.runtime_name
@@ -226,9 +229,14 @@ pub fn outcome(ok: bool, result: Option<&Value>) -> VerifyOutcome {
 
 /// A `workstream.verify` reply: a result whenever the control plane gave one
 /// (a failed command and a refusal both carry one), else the error to show.
-pub fn reply(response: crate::api::ApiResult<crate::api::CommandResponse>, fallback: &str) -> Result<VerifyOutcome, String> {
+pub fn reply(
+    response: crate::api::ApiResult<crate::api::CommandResponse>,
+    fallback: &str,
+) -> Result<VerifyOutcome, String> {
     match response {
-        Ok(response) if response.result.is_some() => Ok(outcome(response.ok, response.result.as_ref())),
+        Ok(response) if response.result.is_some() => {
+            Ok(outcome(response.ok, response.result.as_ref()))
+        }
         Ok(response) if response.ok => Ok(outcome(true, None)),
         Ok(response) => Err(response.error.unwrap_or_else(|| fallback.to_owned())),
         Err(error) => Err(error.message()),
@@ -249,11 +257,17 @@ pub struct VerifyProgress {
 impl VerifyProgress {
     /// The line under the running step, or `None` before there is anything to say.
     pub fn line(&self, action: VerifyAction) -> Option<String> {
-        let on = if self.runtime_name.is_empty() { String::new() } else { format!(" on {}", self.runtime_name) };
+        let on = if self.runtime_name.is_empty() {
+            String::new()
+        } else {
+            format!(" on {}", self.runtime_name)
+        };
         match self.state.as_str() {
             "preparing" if self.detail.is_empty() => Some(format!("Preparing a checkout{on}…")),
             "preparing" => Some(format!("Preparing a checkout{on}: {}", self.detail)),
-            "running" if !on.is_empty() => Some(format!("{}{on}", action.pending().trim_end_matches('…')) + "…"),
+            "running" if !on.is_empty() => {
+                Some(format!("{}{on}", action.pending().trim_end_matches('…')) + "…")
+            }
             _ => None,
         }
     }
@@ -494,34 +508,58 @@ mod tests {
         use crate::api::CommandResponse;
         let refused = CommandResponse {
             ok: false,
-            result: Some(json!({ "state": "stale", "detail": "agent/w is at bbbbbbb", "runtimeName": "Mac mini" })),
+            result: Some(
+                json!({ "state": "stale", "detail": "agent/w is at bbbbbbb", "runtimeName": "Mac mini" }),
+            ),
             error: Some("agent/w is at bbbbbbb".into()),
         };
         let read = reply(Ok(refused), "x").unwrap();
-        assert_eq!((read.ok, read.state, read.ran_on()), (false, VerifyState::Stale, Some("Meant for Mac mini.".into())));
+        assert_eq!(
+            (read.ok, read.state, read.ran_on()),
+            (
+                false,
+                VerifyState::Stale,
+                Some("Meant for Mac mini.".into())
+            )
+        );
         assert_eq!(read.state.tone(), Tone::Error);
 
         let prepared = CommandResponse {
             ok: true,
-            result: Some(json!({ "state": "prepared", "detail": "Finished successfully.", "runtimeName": "Mac mini" })),
+            result: Some(
+                json!({ "state": "prepared", "detail": "Finished successfully.", "runtimeName": "Mac mini" }),
+            ),
             error: None,
         };
         let read = reply(Ok(prepared), "x").unwrap();
         assert!(read.state.ran());
         assert_eq!(
             read.ran_on().as_deref(),
-            Some("Ran on Mac mini, in a checkout it prepared for this step at the recorded commit.")
+            Some(
+                "Ran on Mac mini, in a checkout it prepared for this step at the recorded commit."
+            )
         );
         // A control plane from before states refuses with only an error.
-        let old = CommandResponse { ok: false, result: None, error: Some("No runtime is connected.".into()) };
-        assert_eq!(reply(Ok(old), "x"), Err("No runtime is connected.".to_owned()));
+        let old = CommandResponse {
+            ok: false,
+            result: None,
+            error: Some("No runtime is connected.".into()),
+        };
+        assert_eq!(
+            reply(Ok(old), "x"),
+            Err("No runtime is connected.".to_owned())
+        );
     }
 
     #[test]
     fn every_state_has_its_own_heading_and_unknown_ones_are_errors() {
         for (wire, state, tone) in [
             ("no_checkout", VerifyState::NoCheckout, Tone::Warning),
-            ("credential_unavailable", VerifyState::CredentialUnavailable, Tone::Warning),
+            (
+                "credential_unavailable",
+                VerifyState::CredentialUnavailable,
+                Tone::Warning,
+            ),
             ("stale", VerifyState::Stale, Tone::Error),
             ("skipped", VerifyState::Skipped, Tone::Neutral),
             ("unsupported", VerifyState::Unsupported, Tone::Warning),
@@ -536,12 +574,21 @@ mod tests {
 
     #[test]
     fn progress_says_what_the_computer_is_doing() {
-        let progress = |state: &str, detail: &str| VerifyProgress { state: state.into(), runtime_name: "Mac mini".into(), detail: detail.into() };
+        let progress = |state: &str, detail: &str| VerifyProgress {
+            state: state.into(),
+            runtime_name: "Mac mini".into(),
+            detail: detail.into(),
+        };
         assert_eq!(
-            progress("preparing", "Fetching the repository: 42%").line(VerifyAction::Test).as_deref(),
+            progress("preparing", "Fetching the repository: 42%")
+                .line(VerifyAction::Test)
+                .as_deref(),
             Some("Preparing a checkout on Mac mini: Fetching the repository: 42%")
         );
-        assert_eq!(progress("running", "").line(VerifyAction::Test).as_deref(), Some("Running the tests on Mac mini…"));
+        assert_eq!(
+            progress("running", "").line(VerifyAction::Test).as_deref(),
+            Some("Running the tests on Mac mini…")
+        );
         assert_eq!(progress("idle", "").line(VerifyAction::Test), None);
         assert_eq!(status_path("ws_1"), "/api/workstreams/ws_1/verify-status");
     }

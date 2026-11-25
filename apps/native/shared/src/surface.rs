@@ -292,13 +292,12 @@ mod tests {
             project_id: Some("proj_1".into()),
             open_projects: vec!["proj_2".into(), "proj_1".into()],
             screen: Some(ViewId::new(ViewId::PLANNING)),
-            project_views: [("proj_1".to_owned(), "design".to_owned())].into_iter().collect(),
-            views: [(
-                "planning".to_owned(),
-                serde_json::json!({ "tab": "board" }),
-            )]
-            .into_iter()
-            .collect(),
+            project_views: [("proj_1".to_owned(), "design".to_owned())]
+                .into_iter()
+                .collect(),
+            views: [("planning".to_owned(), serde_json::json!({ "tab": "board" }))]
+                .into_iter()
+                .collect(),
             workspace: Some(crate::layout::WorkspaceConfig::default()),
             voice: crate::voice::VoiceSettings::default(),
             panel_sizes: {

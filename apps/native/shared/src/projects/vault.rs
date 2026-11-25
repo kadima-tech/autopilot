@@ -4,8 +4,8 @@
 
 use crate::present::relative_time;
 use autopilot_contracts::project_vault::{
-    encrypt_project_vault_file, project_vault_path_error, ProjectVaultFileRef, ProjectVaultFileView,
-    RepositoryLocalSource, PROJECT_VAULT_MAX_FILE_BYTES,
+    encrypt_project_vault_file, project_vault_path_error, ProjectVaultFileRef,
+    ProjectVaultFileView, RepositoryLocalSource, PROJECT_VAULT_MAX_FILE_BYTES,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -53,8 +53,12 @@ pub fn save_payload(
             PROJECT_VAULT_MAX_FILE_BYTES / 1024
         ));
     }
-    let mut bytes = std::fs::read(&file).map_err(|error| format!("{path} could not be read: {error}."))?;
-    let sha256: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
+    let mut bytes =
+        std::fs::read(&file).map_err(|error| format!("{path} could not be read: {error}."))?;
+    let sha256: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     let size = bytes.len();
     let sealed = encrypt_project_vault_file(
         vault_key,
@@ -86,7 +90,12 @@ pub fn remove_payload(project_id: &str, file_id: &str) -> Value {
     json!({ "projectId": project_id, "fileId": file_id })
 }
 
-pub fn link_checkout_payload(project_id: &str, repo_id: &str, path: &str, machine_id: &str) -> Value {
+pub fn link_checkout_payload(
+    project_id: &str,
+    repo_id: &str,
+    path: &str,
+    machine_id: &str,
+) -> Value {
     json!({
         "projectId": project_id,
         "repoId": repo_id,
@@ -98,7 +107,12 @@ pub fn link_checkout_payload(project_id: &str, repo_id: &str, path: &str, machin
 pub fn local_sources_line(sources: &[RepositoryLocalSource]) -> Option<String> {
     let names: Vec<&str> = sources
         .iter()
-        .map(|source| source.computer_name.as_deref().unwrap_or("another computer"))
+        .map(|source| {
+            source
+                .computer_name
+                .as_deref()
+                .unwrap_or("another computer")
+        })
         .collect();
     (!names.is_empty()).then(|| format!("Checkout on {}", names.join(", ")))
 }
@@ -121,7 +135,9 @@ pub fn file_line(file: &ProjectVaultFileView, now: i64) -> String {
         "{} · {} · from {} · updated {}",
         file.repo_name,
         size_label(file.size.max(0) as u64),
-        file.source_computer.as_deref().unwrap_or("an unknown computer"),
+        file.source_computer
+            .as_deref()
+            .unwrap_or("an unknown computer"),
         relative_time(&file.updated_at, now),
     )
 }
@@ -161,7 +177,15 @@ mod tests {
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
         }
         let key = create_vault_key().unwrap();
-        let payload = save_payload(&key, "proj_1", "repo_1", dir.path(), "apps/web/.env.local", Some("mach_1")).unwrap();
+        let payload = save_payload(
+            &key,
+            "proj_1",
+            "repo_1",
+            dir.path(),
+            "apps/web/.env.local",
+            Some("mach_1"),
+        )
+        .unwrap();
         assert_eq!(payload["projectId"], "proj_1");
         assert_eq!(payload["repoId"], "repo_1");
         assert_eq!(payload["path"], "apps/web/.env.local");
@@ -170,17 +194,50 @@ mod tests {
         #[cfg(unix)]
         assert_eq!(payload["mode"], 0o640);
         let sha256 = payload["sha256"].as_str().unwrap();
-        assert!(sha256.len() == 64 && sha256.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(
+            sha256.len() == 64
+                && sha256
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
         // Nothing but ciphertext and metadata travels.
         let sent = payload.to_string();
         assert!(!sent.contains("sk-live"));
-        let keys: Vec<&str> = payload.as_object().unwrap().keys().map(String::as_str).collect();
-        assert_eq!(keys, ["projectId", "repoId", "path", "ciphertext", "size", "sha256", "mode", "sourceMachineId"]);
+        let keys: Vec<&str> = payload
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "projectId",
+                "repoId",
+                "path",
+                "ciphertext",
+                "size",
+                "sha256",
+                "mode",
+                "sourceMachineId"
+            ]
+        );
 
-        let ciphertext: CredentialCiphertext = serde_json::from_value(payload["ciphertext"].clone()).unwrap();
-        let stored = ProjectVaultFileRef { project_id: "proj_1", repo_id: "repo_1", path: "apps/web/.env.local" };
-        assert_eq!(decrypt_project_vault_file(&key, &ciphertext, stored).unwrap(), b"API_KEY=sk-live-1234567890\n");
-        let moved = ProjectVaultFileRef { path: ".env", ..stored };
+        let ciphertext: CredentialCiphertext =
+            serde_json::from_value(payload["ciphertext"].clone()).unwrap();
+        let stored = ProjectVaultFileRef {
+            project_id: "proj_1",
+            repo_id: "repo_1",
+            path: "apps/web/.env.local",
+        };
+        assert_eq!(
+            decrypt_project_vault_file(&key, &ciphertext, stored).unwrap(),
+            b"API_KEY=sk-live-1234567890\n"
+        );
+        let moved = ProjectVaultFileRef {
+            path: ".env",
+            ..stored
+        };
         assert!(decrypt_project_vault_file(&key, &ciphertext, moved).is_err());
     }
 
@@ -189,13 +246,29 @@ mod tests {
         let dir = TempDir::new("vault-refuse");
         let key = create_vault_key().unwrap();
         let seal = |path: &str| save_payload(&key, "p", "r", dir.path(), path, None).unwrap_err();
-        assert_eq!(seal("../.env"), "../.env: A vault path cannot contain empty, `.` or `..` segments.");
-        assert_eq!(seal(".git/config"), ".git/config: A vault file cannot live inside .git.");
+        assert_eq!(
+            seal("../.env"),
+            "../.env: A vault path cannot contain empty, `.` or `..` segments."
+        );
+        assert_eq!(
+            seal(".git/config"),
+            ".git/config: A vault file cannot live inside .git."
+        );
         assert!(seal(".env").starts_with(".env is no longer in "));
         std::fs::write(dir.path().join("empty.env"), b"").unwrap();
-        assert_eq!(seal("empty.env"), "empty.env: a vault file cannot be empty.");
-        std::fs::write(dir.path().join("big.pem"), vec![b'x'; PROJECT_VAULT_MAX_FILE_BYTES + 1]).unwrap();
-        assert_eq!(seal("big.pem"), "big.pem is over 256 KB, the most the vault stores for one file.");
+        assert_eq!(
+            seal("empty.env"),
+            "empty.env: a vault file cannot be empty."
+        );
+        std::fs::write(
+            dir.path().join("big.pem"),
+            vec![b'x'; PROJECT_VAULT_MAX_FILE_BYTES + 1],
+        )
+        .unwrap();
+        assert_eq!(
+            seal("big.pem"),
+            "big.pem is over 256 KB, the most the vault stores for one file."
+        );
         std::fs::create_dir(dir.path().join("folder.key")).unwrap();
         assert_eq!(seal("folder.key"), "folder.key is not a regular file.");
     }
@@ -208,13 +281,19 @@ mod tests {
             computer_name: name.map(str::to_owned),
             path: "/Users/me/app".into(),
         };
-        let sources = [source("mach_1", Some("Sjaak's MacBook Pro")), source("mach_2", None)];
+        let sources = [
+            source("mach_1", Some("Sjaak's MacBook Pro")),
+            source("mach_2", None),
+        ];
         assert_eq!(
             local_sources_line(&sources).as_deref(),
             Some("Checkout on Sjaak's MacBook Pro, another computer")
         );
         assert_eq!(local_sources_line(&[]), None);
-        assert_eq!(checkout_here(&sources, "repo_1", Some("mach_2")).map(|s| s.machine_id.as_str()), Some("mach_2"));
+        assert_eq!(
+            checkout_here(&sources, "repo_1", Some("mach_2")).map(|s| s.machine_id.as_str()),
+            Some("mach_2")
+        );
         assert!(checkout_here(&sources, "repo_2", Some("mach_1")).is_none());
         assert!(checkout_here(&sources, "repo_1", None).is_none());
 
@@ -232,7 +311,10 @@ mod tests {
             updated_at: "2026-11-18T10:00:00.000Z".into(),
         };
         let now = crate::present::parse_iso_seconds("2026-11-18T12:00:00.000Z").unwrap();
-        assert_eq!(file_line(&file, now), "web · 1.5 KB · from Sjaak's MacBook Pro · updated 2h ago");
+        assert_eq!(
+            file_line(&file, now),
+            "web · 1.5 KB · from Sjaak's MacBook Pro · updated 2h ago"
+        );
     }
 
     #[test]
@@ -243,6 +325,9 @@ mod tests {
             stored_note(1, &[".env.local: too big.".to_owned()]),
             "Stored 1 file in the project vault; 1 file could not be stored. .env.local: too big."
         );
-        assert_eq!(stored_note(0, &["x.".to_owned()]), "No file was stored in the vault. x.");
+        assert_eq!(
+            stored_note(0, &["x.".to_owned()]),
+            "No file was stored in the vault. x."
+        );
     }
 }

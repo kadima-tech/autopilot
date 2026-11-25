@@ -244,7 +244,12 @@ impl RunContextApprovals {
                     "project" => "Always allow",
                     _ => return None,
                 };
-                Some(ApprovalRow { label: autopilot_contracts::tool_approval::tool_approval_rule_label(&entry.rule), source })
+                Some(ApprovalRow {
+                    label: autopilot_contracts::tool_approval::tool_approval_rule_label(
+                        &entry.rule,
+                    ),
+                    source,
+                })
             })
             .collect();
         let built_in = self.rules.len() - listed.len();
@@ -714,7 +719,11 @@ impl RunContextSnapshot {
             }),
             Some(_) => {}
         }
-        if let Some(asset) = self.design.as_ref().and_then(|design| design.asset.as_ref()) {
+        if let Some(asset) = self
+            .design
+            .as_ref()
+            .and_then(|design| design.asset.as_ref())
+        {
             if asset.body.is_none() {
                 out.push(WithheldItem {
                     item: "Pinned design visual".to_owned(),
@@ -728,10 +737,9 @@ impl RunContextSnapshot {
         for attachment in self.attachments.iter().filter(|a| !a.is_readable()) {
             out.push(WithheldItem {
                 item: format!("Attachment · {}", attachment.name),
-                reason: attachment
-                    .reason
-                    .clone()
-                    .unwrap_or_else(|| "The stored bytes could not be read at run start.".to_owned()),
+                reason: attachment.reason.clone().unwrap_or_else(|| {
+                    "The stored bytes could not be read at run start.".to_owned()
+                }),
             });
         }
         for tool in &self.tools.withheld {
@@ -740,7 +748,8 @@ impl RunContextSnapshot {
                 reason: tool.reason.clone(),
             });
         }
-        if self.project_instructions.record_offered && !self.project_instructions.missing.is_empty() {
+        if self.project_instructions.record_offered && !self.project_instructions.missing.is_empty()
+        {
             out.push(WithheldItem {
                 item: "Project instructions".to_owned(),
                 reason: format!(
@@ -766,13 +775,20 @@ impl RunContextSnapshot {
                 reason: "No environment access grant was retained for this project.".to_owned(),
             });
         }
-        for grant in self.credentials.access.iter().filter(|grant| {
-            grant.state == "revoked" || grant.state == "declined"
-        }) {
+        for grant in self
+            .credentials
+            .access
+            .iter()
+            .filter(|grant| grant.state == "revoked" || grant.state == "declined")
+        {
             out.push(WithheldItem {
                 item: format!("External access · {}", grant.environment),
                 reason: match &grant.revoked_at {
-                    Some(at) => format!("{} · {}", grant.state_label, at.chars().take(10).collect::<String>()),
+                    Some(at) => format!(
+                        "{} · {}",
+                        grant.state_label,
+                        at.chars().take(10).collect::<String>()
+                    ),
                     None => grant.state_label.clone(),
                 },
             });
@@ -795,7 +811,10 @@ impl RunContextSnapshot {
 }
 
 impl ApiClient {
-    pub fn workstream_task_snapshot(&self, workstream_id: &str) -> ApiResult<WorkstreamTaskSnapshot> {
+    pub fn workstream_task_snapshot(
+        &self,
+        workstream_id: &str,
+    ) -> ApiResult<WorkstreamTaskSnapshot> {
         self.get_json(&format!(
             "/api/workstreams/{}/task-snapshot",
             encode(workstream_id)
@@ -842,7 +861,11 @@ mod tests {
             "current": { "id": "t1", "title": "Live title" }
         }));
         assert_eq!(older.shown().unwrap_err(), Absent::Missing);
-        assert!(older.shown().unwrap_err().message().contains("No snapshot for this run"));
+        assert!(older
+            .shown()
+            .unwrap_err()
+            .message()
+            .contains("No snapshot for this run"));
         assert_eq!(older.outdated_notice(), None);
 
         let queued = read(json!({ "taskId": "t1", "runStatus": "queued" }));
@@ -866,7 +889,11 @@ mod tests {
             "current": { "id": "t1", "title": "Live title" }
         }));
         assert_eq!(missing.context_shown().unwrap_err(), ContextAbsent::Missing);
-        assert!(missing.context_shown().unwrap_err().message().contains("No run-context snapshot"));
+        assert!(missing
+            .context_shown()
+            .unwrap_err()
+            .message()
+            .contains("No run-context snapshot"));
         assert!(missing.context.is_none());
 
         let pending = read(json!({ "runStatus": "queued", "contextState": "pending" }));
@@ -885,8 +912,15 @@ mod tests {
             "runStatus": "failed", "contextState": "missing",
             "designMissing": "Missing design: this ticket is marked Needs design, but no design exists for it."
         }));
-        assert_eq!(stopped.context_shown().unwrap_err(), ContextAbsent::DesignMissing);
-        assert!(stopped.design_missing.as_deref().unwrap().starts_with("Missing design:"));
+        assert_eq!(
+            stopped.context_shown().unwrap_err(),
+            ContextAbsent::DesignMissing
+        );
+        assert!(stopped
+            .design_missing
+            .as_deref()
+            .unwrap()
+            .starts_with("Missing design:"));
         let older = read(json!({ "runStatus": "failed", "contextState": "missing" }));
         assert_eq!(older.design_missing, None);
         assert_eq!(older.context_shown().unwrap_err(), ContextAbsent::Missing);
@@ -962,16 +996,24 @@ mod tests {
         assert_eq!(
             summary.listed,
             vec![
-                ApprovalRow { label: "pnpm native".into(), source: "Playbook command" },
-                ApprovalRow { label: "WebFetch".into(), source: "Always allow" },
+                ApprovalRow {
+                    label: "pnpm native".into(),
+                    source: "Playbook command"
+                },
+                ApprovalRow {
+                    label: "WebFetch".into(),
+                    source: "Always allow"
+                },
             ]
         );
         assert_eq!(summary.meta, "2 granted · 2 built in");
 
-        let auto: RunContextApprovals = serde_json::from_value(json!({ "autoApprove": true, "rules": [] })).unwrap();
+        let auto: RunContextApprovals =
+            serde_json::from_value(json!({ "autoApprove": true, "rules": [] })).unwrap();
         assert!(auto.summary().meta.starts_with("Auto-approve on"));
         // A run captured before the policy was recorded has none, not an empty one.
-        let older: RunContextTools = serde_json::from_value(json!({ "granted": [], "withheld": [] })).unwrap();
+        let older: RunContextTools =
+            serde_json::from_value(json!({ "granted": [], "withheld": [] })).unwrap();
         assert_eq!(older.approvals, None);
     }
 
@@ -1004,7 +1046,10 @@ mod tests {
         assert_eq!(relations[0].value, "ENG-7 · Todo");
         assert_eq!(
             relations[1].target,
-            Some(Target::Task { id: "d1".into(), design: true })
+            Some(Target::Task {
+                id: "d1".into(),
+                design: true
+            })
         );
         assert_eq!(relations[2].target, None);
         assert_eq!(snapshot.images()[0].id, "a1");

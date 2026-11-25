@@ -77,7 +77,10 @@ pub fn project_line(jev: &JevRouting) -> String {
         Some("environment") => "Using JEV_API_KEY from the control plane.",
         _ => "Configured.",
     };
-    format!("{from} Model {}; falls back after {} ms.", jev.model, jev.timeout_ms)
+    format!(
+        "{from} Model {}; falls back after {} ms.",
+        jev.model, jev.timeout_ms
+    )
 }
 
 #[cfg(test)]
@@ -109,28 +112,43 @@ mod tests {
     #[test]
     fn the_voice_line_says_whether_fast_answers_are_on() {
         assert_eq!(
-            voice_line(&install(json!({ "configured": true, "source": "environment" }))),
+            voice_line(&install(
+                json!({ "configured": true, "source": "environment" })
+            )),
             "Fast answers use the Jev routing key — set."
         );
-        assert!(voice_line(&install(json!({ "configured": false, "source": null }))).contains("— not set, so every command that is not exact goes to the full agent"));
+        assert!(
+            voice_line(&install(json!({ "configured": false, "source": null })))
+                .contains("— not set, so every command that is not exact goes to the full agent")
+        );
     }
 
     #[test]
     fn a_project_says_which_key_its_routing_uses() {
-        let with = |source: &str| project(json!({ "configured": true, "source": source, "model": "jev-1", "timeoutMs": 2500 }));
+        let with = |source: &str| {
+            project(
+                json!({ "configured": true, "source": source, "model": "jev-1", "timeoutMs": 2500 }),
+            )
+        };
         assert_eq!(
             project_line(&with("install")),
             "Using the install-wide key from Settings → Harness defaults. Model jev-1; falls back after 2500 ms."
         );
         assert!(project_line(&with("project")).starts_with("Using this project's own key."));
         assert!(project_line(&with("environment")).starts_with("Using JEV_API_KEY"));
-        assert!(project_line(&project(json!({ "configured": false }))).starts_with("Not configured"));
+        assert!(
+            project_line(&project(json!({ "configured": false }))).starts_with("Not configured")
+        );
     }
 
     #[test]
     fn only_a_projects_own_key_is_removed_from_the_project() {
-        assert!(project_removable(&project(json!({ "configured": true, "source": "project" }))));
-        assert!(!project_removable(&project(json!({ "configured": true, "source": "install" }))));
+        assert!(project_removable(&project(
+            json!({ "configured": true, "source": "project" })
+        )));
+        assert!(!project_removable(&project(
+            json!({ "configured": true, "source": "install" })
+        )));
         assert!(!project_removable(&project(json!({ "configured": false }))));
     }
 }

@@ -12,12 +12,17 @@ use autopilot_contracts::mcp::{McpScope, MCP_DEFAULT_SCOPES};
 
 /// `MCP_SCOPES` with `MCP_SCOPE_LABELS`, in grant order.
 pub fn scopes() -> impl Iterator<Item = (&'static str, &'static str)> {
-    McpScope::ALL.iter().map(|scope| (scope.as_str(), scope.label()))
+    McpScope::ALL
+        .iter()
+        .map(|scope| (scope.as_str(), scope.label()))
 }
 
 /// `MCP_DEFAULT_SCOPES`: every scope a new grant starts with.
 pub fn default_scopes() -> Vec<String> {
-    MCP_DEFAULT_SCOPES.iter().map(|scope| scope.as_str().to_owned()).collect()
+    MCP_DEFAULT_SCOPES
+        .iter()
+        .map(|scope| scope.as_str().to_owned())
+        .collect()
 }
 
 /// The web input's `maxLength`.
@@ -337,7 +342,9 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(default_scopes().len(), scopes().count() - 1);
-        assert!(!default_scopes().iter().any(|scope| scope == "project:create"));
+        assert!(!default_scopes()
+            .iter()
+            .any(|scope| scope == "project:create"));
     }
 
     #[test]

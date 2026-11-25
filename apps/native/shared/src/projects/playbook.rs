@@ -123,7 +123,11 @@ pub fn problem(drafts: &[String]) -> Option<&'static str> {
 /// The `project.update` payload that stores the drafts: the project's
 /// configuration with its playbook's entries replaced. The agent marks are
 /// sent back as they are; the server decides which survive.
-pub fn save_payload(project_id: &str, configuration: &Map<String, Value>, drafts: &[String]) -> Value {
+pub fn save_payload(
+    project_id: &str,
+    configuration: &Map<String, Value>,
+    drafts: &[String],
+) -> Value {
     let mut configuration = configuration.clone();
     let mut playbook = playbook(&configuration).cloned().unwrap_or_default();
     for (entry, draft) in ENTRIES.iter().zip(drafts) {
@@ -147,11 +151,17 @@ mod tests {
     }
 
     fn drafts(configuration: &Map<String, Value>) -> Vec<String> {
-        ENTRIES.iter().map(|entry| text(configuration, entry.field)).collect()
+        ENTRIES
+            .iter()
+            .map(|entry| text(configuration, entry.field))
+            .collect()
     }
 
     fn set(drafts: &mut [String], field: &str, value: &str) {
-        let index = ENTRIES.iter().position(|entry| entry.field == field).unwrap();
+        let index = ENTRIES
+            .iter()
+            .position(|entry| entry.field == field)
+            .unwrap();
         drafts[index] = value.to_owned();
     }
 
@@ -180,8 +190,15 @@ mod tests {
         );
         assert_eq!(recorded(&configuration, "test"), None);
         assert_eq!(recorded(&configuration, "run"), None);
-        let bare = Recorded { run_id: "run_1".into(), at: String::new(), note: None };
-        assert_eq!(recorded_line(&bare, "just now"), "Recorded by an agent (run_1) just now.");
+        let bare = Recorded {
+            run_id: "run_1".into(),
+            at: String::new(),
+            note: None,
+        };
+        assert_eq!(
+            recorded_line(&bare, "just now"),
+            "Recorded by an agent (run_1) just now."
+        );
     }
 
     #[test]
@@ -190,7 +207,10 @@ mod tests {
         let mut edited = drafts(&configuration);
         assert!(!dirty(&configuration, &edited));
         set(&mut edited, "test", "pnpm test ");
-        assert!(!dirty(&configuration, &edited), "whitespace is not a change");
+        assert!(
+            !dirty(&configuration, &edited),
+            "whitespace is not a change"
+        );
         set(&mut edited, "run", "pnpm dev");
         assert!(dirty(&configuration, &edited));
     }
