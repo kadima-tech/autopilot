@@ -1,0 +1,214 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { containerFromContribution, routeWorkflowEvent } from "@autopilot/contracts";
+import { readFileSync } from "node:fs";
+import { prepareDiscoveryRun } from "../../apps/api/src/domain/discovery";
+import { deliverWorkflowEvent, discoveryGate, type WorkflowPublishResult } from "../../apps/api/src/domain/workflow-dispatch";
+import { openMemoryDb } from "../../apps/api/src/db/testing";
+import { startBuiltinPlugins } from "../../apps/api/src/plugins/testing";
+import "../../apps/api/src/domain/discovery-lead";
+import { DISCOVERY_AGENT } from "./assess";
+import { handleTicketReady, onDiscoveryResult } from "./handle";
+
+const manifest = JSON.parse(readFileSync(new URL("./plugin.json", import.meta.url), "utf8")) as {
+  id: string;
+  contributes: Record<string, unknown>[];
+};
+
+const workflow = {
+  version: 1 as const,
+  name: "With discovery",
+  description: "",
+  entry: "planning",
+  nodes: [
+    { id: "planning", title: "Planning", plugin: "autopilot.planning", view: "autopilot.planning/view", agent: "autopilot.planning/pm", order: 0, lead: true },
+    { id: "discovery", title: "Discovery", plugin: "autopilot.discovery", view: "autopilot.planning/view", agent: DISCOVERY_AGENT, order: 1, lead: false },
+    { id: "engineering", title: "Engineering", plugin: "autopilot.engineering", view: "autopilot.engineering/view", agent: "autopilot.engineering/agent", order: 2, lead: false },
+  ],
+  links: [
+    { from: "planning", to: "discovery", trigger: "ticket.ready" },
+    { from: "discovery", to: "engineering", trigger: "ticket.ready" },
+    { from: "discovery", to: "planning", trigger: "work.state_changed" },
+  ],
+};
+
+test("the manifest is a discovery container and is not a built-in catalog entry", () => {
+  const container = containerFromContribution(manifest.id, manifest.contributes[0]!);
+  assert.equal(container?.id, DISCOVERY_AGENT);
+  assert.equal(container?.capability, "discovery");
+  assert.deepEqual(container?.subscribes, ["ticket.ready"]);
+  assert.deepEqual(container?.emits, ["ticket.ready", "work.state_changed"]);
+  assert.deepEqual(container?.prompt, ["role.discovery"]);
+  assert.equal(container?.output?.file, "discovery.json");
+  const deliveries = routeWorkflowEvent(workflow, { type: "ticket.ready", sourceNodeId: "planning" }, [container!]);
+  assert.equal(deliveries[0]?.capability, "discovery");
+  assert.equal(deliveries[0]?.to.id, "discovery");
+});
+
+async function project() {
+  const db = await openMemoryDb();
+  await startBuiltinPlugins(db);
+  await db.rows(`insert into projects (id, name, slug, configuration) values ('proj_1','Queue','queue',$1::jsonb)`, [
+    JSON.stringify({ workflow, planning: { workerAdapter: "scripted" } }),
+  ]);
+  await db.rows(
+    `insert into repos (id, project_id, name, mirror_path) values ('repo_api','proj_1','api','/tmp/api'), ('repo_web','proj_1','web','/tmp/web')`,
+  );
+  await db.rows(
+    `insert into project_tasks (id, project_id, title, objective, status, sort_order) values ('ptask_1','proj_1','Queue webhooks','Deliver through the queue.','planned',0)`,
+  );
+  return db;
+}
+
+async function finish(db: Awaited<ReturnType<typeof project>>, output: Record<string, unknown>) {
+  const turn = await db.one<{ id: string }>(`select id from node_turns order by created_at desc limit 1`);
+  assert.ok(turn);
+  return onDiscoveryResult(db, {
+    turnId: turn!.id,
+    projectId: "proj_1",
+    agent: DISCOVERY_AGENT,
+    workstreamId: null,
+    status: "completed",
+    summary: "Inspected.",
+    error: null,
+    output,
+  });
+}
+
+test("ticket.ready queues a discovery turn, and the worker's JSON is offered to engineering", async () => {
+  const db = await project();
+  try {
+    const offered = await deliverWorkflowEvent(db, {
+      projectId: "proj_1",
+      type: "ticket.ready",
+      sourceNodeId: "planning",
+      payload: { taskId: "ptask_1", actorId: "user_1", trigger: "board" },
+    });
+    const gate = discoveryGate(offered);
+    assert.equal(gate.action, "stop");
+    if (gate.action === "stop") assert.match(gate.error, /inspecting/);
+    const queued = await db.one<{ adapter: string; title: string }>(`select adapter, title from node_turns`);
+    assert.equal(queued?.adapter, "scripted");
+    assert.match(queued?.title ?? "", /Queue webhooks/);
+
+    const judged = await finish(db, {
+      summary: "The queue is local to api.",
+      inspected: ["repository api"],
+      repoId: "repo_api",
+      signals: [{ repoId: "repo_api", ci: "red" }],
+    });
+    assert.equal(judged?.verdict, "ready");
+    assert.equal(judged?.delivery.deliveries[0]?.capability, "engineering");
+    const stored = await db.one<{ discovery: { status: string; risks: string[] } }>(`select discovery from project_tasks where id = 'ptask_1'`);
+    assert.equal(stored?.discovery.status, "proceed");
+    assert.ok(stored?.discovery.risks.some((risk) => /red/.test(risk)));
+    const prepared = await prepareDiscoveryRun(db, "ptask_1", "ws_later");
+    assert.equal(prepared.prompt, "");
+    const again = await handleTicketReady(db, "proj_1", { taskId: "ptask_1", fromDiscovery: true, repoId: "repo_api" });
+    assert.ok("passthrough" in again && again.passthrough);
+  } finally {
+    await db.close();
+  }
+});
+
+test("a split from the discovery turn is created by the lead, and an ambiguous package needs a person", async () => {
+  const db = await project();
+  try {
+    await deliverWorkflowEvent(db, {
+      projectId: "proj_1",
+      type: "ticket.ready",
+      sourceNodeId: "planning",
+      payload: { taskId: "ptask_1", actorId: "user_1", trigger: "board" },
+    });
+    const ambiguous = await finish(db, { summary: "It could be either repository.", inspected: ["both"] });
+    assert.equal(ambiguous?.verdict, "needs_human");
+    const waiting = await db.one<{ discovery: { status: string } }>(`select discovery from project_tasks where id = 'ptask_1'`);
+    assert.equal(waiting?.discovery.status, "needs_human");
+
+    await deliverWorkflowEvent(db, {
+      projectId: "proj_1",
+      type: "ticket.ready",
+      sourceNodeId: "planning",
+      payload: { taskId: "ptask_1", actorId: "user_1", trigger: "board" },
+    });
+    const split = await finish(db, {
+      summary: "The job and the form are separate.",
+      inspected: ["api", "web"],
+      touches: [
+        { repoId: "repo_api", summary: "The job.", dependsOnRepoIds: [] },
+        { repoId: "repo_web", summary: "The form.", dependsOnRepoIds: [] },
+      ],
+    });
+    assert.equal(split?.verdict, "split");
+    assert.equal(split?.delivery.deliveries[0]?.to.id, "planning");
+    const tasks = await db.rows<{ title: string; status: string }>(`select title, status from project_tasks order by created_at`);
+    assert.equal(tasks.length, 3);
+    assert.deepEqual(
+      tasks.slice(1).map((task) => task.title),
+      ["Queue webhooks · api", "Queue webhooks · web"],
+    );
+    assert.ok(tasks.slice(1).every((task) => task.status === "backlog"));
+    const parent = await db.one<{ discovery: { status: string; decision: { decidedBy: string } } }>(
+      `select discovery from project_tasks where id = 'ptask_1'`,
+    );
+    assert.equal(parent?.discovery.status, "split_recorded");
+    assert.equal(parent?.discovery.decision.decidedBy, "Project lead");
+  } finally {
+    await db.close();
+  }
+});
+
+test("the default workflow does not send ticket.ready to discovery", async () => {
+  const db = await openMemoryDb();
+  try {
+    await db.rows(`insert into projects (id, name, slug) values ('proj_1','Queue','queue')`);
+    const offered = await deliverWorkflowEvent(db, { projectId: "proj_1", type: "ticket.ready", payload: { taskId: "ptask_1" } });
+    assert.equal(offered.deliveries.some((delivery) => delivery.capability === "discovery"), false);
+    assert.equal(discoveryGate(offered).action, "passthrough");
+  } finally {
+    await db.close();
+  }
+});
+
+test("discovery that is ready with nowhere to go does not count as a start", () => {
+  const offered: WorkflowPublishResult = {
+    deliveries: [
+      {
+        trigger: "ticket.ready",
+        from: workflow.nodes[0]!,
+        to: workflow.nodes[1]!,
+        agent: DISCOVERY_AGENT,
+        capability: "discovery",
+      },
+    ],
+    results: [
+      {
+        verdict: "ready",
+        headline: "Ready.",
+        repoId: "repo_api",
+        delivery: { deliveries: [], results: [] },
+      },
+    ],
+  };
+  const gate = discoveryGate(offered);
+  assert.equal(gate.action, "stop");
+  if (gate.action === "stop") assert.match(gate.error, /no link that carries ticket.ready/);
+});
+
+test("a discovery turn still in flight holds the start", () => {
+  const offered: WorkflowPublishResult = {
+    deliveries: [
+      {
+        trigger: "ticket.ready",
+        from: workflow.nodes[0]!,
+        to: workflow.nodes[1]!,
+        agent: DISCOVERY_AGENT,
+        capability: "discovery",
+      },
+    ],
+    results: [{ pending: true, headline: "Discovery is inspecting this package. Engineering starts when it finishes." }],
+  };
+  const gate = discoveryGate(offered);
+  assert.equal(gate.action, "stop");
+  if (gate.action === "stop") assert.match(gate.error, /inspecting/);
+});

@@ -175,6 +175,9 @@ import {
   recordDiscovery,
   reopenDiscovery,
 } from "./discovery";
+import { deliverWorkflowEvent, discoveryGate, workflowEntryNodeId } from "./workflow-dispatch";
+import "./discovery-lead";
+import { ensureEngineeringHandler, setDiscoveryEngineeringStart } from "./ci-responder";
 import {
   INVESTIGATION_START_NOTE,
   investigationDue,
@@ -270,6 +273,11 @@ export interface ProjectTaskStartOverrides {
    * takes that worker's slot instead of asking for another one.
    */
   replacesWorker?: boolean;
+  /**
+   * The workflow already delivered `ticket.ready` for this start. Set when
+   * discovery judged the package ready, so the start does not offer it again.
+   */
+  fromWorkflow?: boolean;
 }
 
 interface ProjectTaskStartOutcome {
@@ -474,6 +482,22 @@ function verifyStateOf(result: { ok: boolean; detail: string; checkout?: ExecChe
   }
 }
 
+let activeCommands: CommandService | null = null;
+
+/** A discovery turn that finished ready starts engineering once, on the live command service. Shares the engineering container's `ticket.ready` handler with the CI fix node. */
+function registerEngineeringStart(): void {
+  setDiscoveryEngineeringStart(async (ctx) => {
+    if (!activeCommands) return null;
+    const taskId = typeof ctx.payload.taskId === "string" ? ctx.payload.taskId : "";
+    if (!taskId) return null;
+    const repoId = typeof ctx.payload.repoId === "string" ? ctx.payload.repoId : undefined;
+    const actorId = typeof ctx.payload.actorId === "string" ? ctx.payload.actorId : "discovery";
+    const trigger = typeof ctx.payload.trigger === "string" ? ctx.payload.trigger : "discovery";
+    return activeCommands.startProjectTask(taskId, actorId, trigger, { fromWorkflow: true, ...(repoId ? { repoId } : {}) });
+  });
+  ensureEngineeringHandler();
+}
+
 export class CommandService {
   /** Runs stopped on purpose to deliver a steering message. */
   private interrupted = new Set<string>();
@@ -581,6 +605,8 @@ export class CommandService {
       const hub = this.hub as (RuntimeSink & Partial<InvestigateHub>) | null;
       return hub && typeof hub.investigateExec === "function" ? (hub as unknown as InvestigateHub) : null;
     });
+    activeCommands = this;
+    registerEngineeringStart();
   }
 
   /** Investigation targets, rules and watches (`autopilot investigate`, Settings › Access). */
@@ -5868,6 +5894,30 @@ export class CommandService {
     }
 
     const settings = await this.projectStartSettings(projectId);
+
+    // A saved workflow offers the ticket at its entry before a worker exists.
+    // A node with capability `discovery` judges it; the worker starts only
+    // when that judgement is ready and a link carries `ticket.ready` on to
+    // engineering. Unset projects, and workflows that do not route the event
+    // to discovery, keep today's start.
+    if (kind === "feature" && !overrides.fromWorkflow) {
+      const sourceNodeId = await workflowEntryNodeId(this.db, projectId);
+      const offered = await deliverWorkflowEvent(this.db, {
+        projectId,
+        type: "ticket.ready",
+        sourceNodeId,
+        payload: {
+          taskId,
+          actorId,
+          trigger,
+          ...(overrides.repoId ? { repoId: overrides.repoId } : {}),
+          ...(overrides.objective ? { objective: overrides.objective } : {}),
+        },
+      });
+      const gate = discoveryGate(offered);
+      if (gate.action === "stop") return this.refuseProjectTaskStart(task, { actorId, trigger, kind, error: gate.error });
+      if (gate.action === "start") overrides = { ...overrides, fromWorkflow: true, ...(gate.repoId ? { repoId: gate.repoId } : {}) };
+    }
 
     // Design owns its runtime jobs and artifacts; it never enters Engineering.
     if (kind === "design") {

@@ -693,12 +693,28 @@ export async function engineerThroughWorkflow(
   return { taskId: null, workstreamId: null, state: "refused", message };
 }
 
+/** A discovery verdict that is ready for an engineer. Set by the command service; absent in tests that only exercise CI. */
+let discoveryStart: ((ctx: { db: DispatchDb; payload: Record<string, unknown> }) => Promise<unknown>) | null = null;
+
+export function setDiscoveryEngineeringStart(
+  start: ((ctx: { db: DispatchDb; payload: Record<string, unknown> }) => Promise<unknown>) | null,
+): void {
+  discoveryStart = start;
+}
+
 /**
- * The engineering container's handler for `ticket.ready`. Only an immediate
- * start (a red default branch) skips autonomy. Any other payload is left
- * alone so a later planning hand-off can use the same event.
+ * The engineering container's handler for `ticket.ready`.
+ *
+ * An immediate start (a red default branch) skips autonomy. A discovery
+ * verdict (`fromDiscovery`) starts the package the node already judged,
+ * through the normal board path. Any other payload is left alone so a later
+ * planning hand-off can use the same event.
  */
 export async function handleTicketReady(ctx: { db: DispatchDb; payload: Record<string, unknown> }): Promise<OpenedWork | null> {
+  if (ctx.payload.fromDiscovery === true && discoveryStart) {
+    await discoveryStart(ctx);
+    return null;
+  }
   if (ctx.payload.start !== "immediate") return null;
   if (!attached) return { taskId: null, workstreamId: null, state: "refused", message: "Engineering dispatch is not available." };
   const projectId = typeof ctx.payload.projectId === "string" ? ctx.payload.projectId : "";

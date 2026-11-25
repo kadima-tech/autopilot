@@ -10,6 +10,8 @@ import {
   containersInEffect,
   leaseTemplate,
   linkTrigger,
+  nodeConfig,
+  nodeOptions,
   routeWorkflowEvent,
   setNodeContainers,
   workflowEntry,
@@ -109,6 +111,56 @@ test("a changed link moves the event, and two plugins can offer one capability",
   assert.equal(deliveries.some((delivery) => delivery.agent === "other.review/agent"), false);
   assert.equal(linkTrigger({ label: "Approved designs" }), "design.approved");
   assert.equal(linkTrigger({ trigger: "ticket.ready", label: "Approved designs" }), "ticket.ready");
+});
+
+test("a response goes back along its link, like the reverse link saved before responses", () => {
+  const forward = DEFAULT_PROJECT_WORKFLOW.links.find((link) => link.from === "planning" && link.to === "engineering");
+  assert.equal(forward?.response, "work.reported");
+  const answered = routeWorkflowEvent(DEFAULT_PROJECT_WORKFLOW, { type: "work.reported", sourceNodeId: "engineering" });
+  assert.deepEqual(answered.map((delivery) => [delivery.from?.id, delivery.to.id, delivery.response]), [["engineering", "planning", true]]);
+  assert.deepEqual(
+    routeWorkflowEvent(DEFAULT_PROJECT_WORKFLOW, { type: "work.reported" }).map((delivery) => delivery.to.id),
+    ["planning"],
+    "a report with no source still reaches the lead",
+  );
+  const legacy = ProjectWorkflowSchema.parse({
+    ...DEFAULT_PROJECT_WORKFLOW,
+    links: [
+      { from: "planning", to: "engineering", trigger: "ticket.ready" },
+      { from: "engineering", to: "planning", label: "Worker reports", trigger: "work.reported" },
+    ],
+  });
+  assert.deepEqual(
+    routeWorkflowEvent(legacy, { type: "work.reported", sourceNodeId: "engineering" }).map((delivery) => delivery.to.id),
+    ["planning"],
+    "a workflow saved with a separate return link still routes",
+  );
+  assert.throws(() => ProjectWorkflowSchema.parse({ ...DEFAULT_PROJECT_WORKFLOW, links: [{ from: "planning", to: "engineering", response: "Reports" }] }));
+});
+
+test("a node's options come from its container, and its values persist with defaults filled in", () => {
+  const design = containers.find((entry) => entry.surface === "design")!;
+  assert.deepEqual(design.options.map((option) => [option.id, option.kind, option.default]), [["directions", "number", 4]]);
+  assert.deepEqual(nodeConfig({}, design), { directions: 4 });
+  assert.deepEqual(nodeConfig({ config: { directions: 2, gone: true } }, design), { directions: 2 });
+  assert.deepEqual(nodeConfig({ config: { directions: 40 } }, design), { directions: 4 }, "out of range is the default");
+  const parsed = ProjectWorkflowSchema.parse({
+    ...DEFAULT_PROJECT_WORKFLOW,
+    nodes: DEFAULT_PROJECT_WORKFLOW.nodes.map((node) => (node.id === "design" ? { ...node, config: { directions: 2 } } : node)),
+  });
+  const delivered = routeWorkflowEvent(parsed, { type: "design.requested", sourceNodeId: "planning" });
+  assert.deepEqual(delivered[0]?.config, { directions: 2 });
+  const options = nodeOptions([
+    { id: "mode", kind: "choice", title: "Mode", choices: ["fast", { value: "careful", title: "Careful" }], default: "careful" },
+    { id: "mode", kind: "toggle" },
+    { id: "strict", kind: "toggle", title: "Strict", default: true },
+    { id: "Bad id", kind: "toggle" },
+    { id: "empty", kind: "choice", choices: [] },
+    { id: "range", kind: "number", min: 5, max: 1 },
+  ]);
+  assert.deepEqual(options.map((option) => [option.id, option.default]), [["mode", "careful"], ["strict", true]]);
+  const plugin = containerFromContribution("acme.review", { id: "agent", kind: "node", title: "Review", capability: "review", options: [{ id: "strict", kind: "toggle" }] });
+  assert.deepEqual(plugin?.options.map((option) => option.id), ["strict"]);
 });
 
 test("a container that does not subscribe does not receive the event", () => {

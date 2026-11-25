@@ -7,10 +7,11 @@ import { BUG_REPORT_LABEL, BUG_REPORT_MARKER } from "./bug-report";
  * package index: the types reach clients through `ProjectTaskCard`, and the
  * one command (`projectTask.decideDiscovery`) is declared with the others.
  *
- * Discovery: the first phase of an engineering run.
+ * Discovery: the judgement before an engineering run.
  *
- * When an engineering ticket starts, the agent inspects the system before it
- * writes code, records what it found on the ticket and reaches one conclusion:
+ * A project can opt into a discovery node that records this before engineering
+ * starts. Otherwise, when an engineering ticket starts, the agent inspects the
+ * system before it writes code, records what it found on the ticket and reaches one conclusion:
  * proceed (the run continues into implementation), split (the run stops and the
  * user decides) or blocked (it could not see what it needs to judge). The
  * record lives on the ticket, so the board, the ticket page and the run
@@ -27,11 +28,12 @@ export const DISCOVERY_STATUSES = [
   "split_proposed",
   "risk_accepted",
   "split_recorded",
+  "needs_human",
 ] as const;
 export type DiscoveryStatus = (typeof DISCOVERY_STATUSES)[number];
 
 /** States in which nothing may be implemented: the run waits on the user. */
-export const DISCOVERY_OPEN_STATUSES: readonly DiscoveryStatus[] = ["blocked", "split_proposed"];
+export const DISCOVERY_OPEN_STATUSES: readonly DiscoveryStatus[] = ["blocked", "split_proposed", "needs_human"];
 
 /**
  * The approval a blocked discovery opens: the agent's request for the access
@@ -78,6 +80,9 @@ export interface DiscoveryPackage {
   title: string;
   /** The risk this package removes. */
   risk: string;
+  /** The repository this package targets, when discovery named one. */
+  repoId?: string;
+  repoName?: string;
 }
 
 export type DiscoveryDecisionKind = "split" | "accept_risk";
@@ -180,6 +185,7 @@ export const DISCOVERY_STATE_LABELS: Record<DiscoveryStatus, string> = {
   split_proposed: "Needs you · Decide how to proceed",
   risk_accepted: "Implementing · Risk accepted",
   split_recorded: "Split recorded",
+  needs_human: "Needs you · A person decides",
 };
 
 /** Whether a recorded discovery stops the run until the user acts. */

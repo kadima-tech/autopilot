@@ -4,8 +4,13 @@
 //! and edits save that document. The entry point and the Project Lead are the
 //! same node. Card positions are an extra `position` field on each node.
 //! Add node lists the built-in containers plus `kind: "node"` contributions
-//! from installed plugins. Each add, move, or connection is one change to
-//! the document.
+//! from installed plugins. Each add, move, connection, delete or setting is
+//! one change to the document.
+//!
+//! A link carries one action (its `trigger`) that the target accepts, and may
+//! carry a response the target sends back (`response`), drawn as a return
+//! line beside it. A workflow saved before responses, with a separate link
+//! back, is shown folded into that response, which routes the same way.
 
 use crate::layout::{InstalledPlugin, LayoutView, KIND_NODE};
 use crate::projects::workflow::{
@@ -13,7 +18,8 @@ use crate::projects::workflow::{
 };
 use crate::viewport::Rect;
 use autopilot_contracts::project_workflow::{ProjectWorkflowLink, ProjectWorkflowNode, PROJECT_WORKFLOW_MAX_LINKS, PROJECT_WORKFLOW_MAX_NODES};
-use autopilot_contracts::workflow_events::{builtin_node_containers, is_workflow_event, link_trigger};
+pub use autopilot_contracts::workflow_events::{NodeChoice, NodeOption, NodeOptionKind};
+use autopilot_contracts::workflow_events::{builtin_node_containers, is_workflow_event, link_trigger, node_option_value, node_options};
 use serde_json::{json, Map, Value};
 
 /// The view id of the editor in a project's toggle.
@@ -25,6 +31,12 @@ pub const TITLE: &str = "Workflow";
 pub const NODE_W: f64 = 196.;
 pub const NODE_H: f64 = 76.;
 pub const PORT_REACH: f64 = 14.;
+/// How far a line may be from the pointer and still be the one under it.
+pub const EDGE_REACH: f64 = 7.;
+/// The distance between a line and the response line beside it.
+pub const RESPONSE_GAP: f64 = 14.;
+/// How far a line's label sits from the line.
+const LABEL_OFFSET: f64 = 12.;
 
 const COLUMN_TRIGGER: f64 = 36.;
 const COLUMN_ENTRY: f64 = 320.;
@@ -61,11 +73,39 @@ pub struct CanvasNode {
     pub y: f64,
 }
 
+/// One link as drawn: its action and, when set, the response coming back.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CanvasEdge {
+    /// The link's index in the document.
+    pub link: usize,
     pub from: String,
     pub to: String,
+    pub action: Option<String>,
+    pub response: Option<String>,
+    /// The target accepts the action (or its container is not known).
+    pub accepted: bool,
+    /// The source accepts the response (or its container is not known).
+    pub response_accepted: bool,
+}
+
+/// The two lines one link can draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EdgePart {
+    Action,
+    Response,
+}
+
+/// One line in canvas coordinates, from where the event leaves to where it arrives.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EdgePath {
+    pub link: usize,
+    pub part: EdgePart,
+    pub start: (f64, f64),
+    pub end: (f64, f64),
     pub label: Option<String>,
+    /// Where the label's centre sits, beside the line.
+    pub label_at: (f64, f64),
+    pub accepted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,7 +138,9 @@ pub struct ContainerOffer {
     pub view: String,
     pub capability: String,
     pub emits: Vec<String>,
+    /// The actions it accepts as input.
     pub subscribes: Vec<String>,
+    pub options: Vec<NodeOption>,
 }
 
 /// Built-in containers whose plugin is not switched off, then node
@@ -117,6 +159,7 @@ pub fn container_offers(plugins: &[InstalledPlugin]) -> Vec<ContainerOffer> {
             capability: container.capability.clone(),
             emits: container.emits.clone(),
             subscribes: container.subscribes.clone(),
+            options: container.options.clone(),
         });
     }
     for plugin in plugins.iter().filter(|plugin| plugin_in_effect(plugin, plugins)) {
@@ -136,6 +179,7 @@ pub fn container_offers(plugins: &[InstalledPlugin]) -> Vec<ContainerOffer> {
                 capability: capability.to_owned(),
                 emits: contribution.emits.iter().filter(|event| is_workflow_event(event)).cloned().collect(),
                 subscribes: contribution.subscribes.iter().filter(|event| is_workflow_event(event)).cloned().collect(),
+                options: node_options(&contribution.options),
             });
         }
     }
@@ -148,24 +192,49 @@ pub fn nav_entry() -> LayoutView {
     LayoutView::main(VIEW_ID, CONTRIBUTION)
 }
 
+/// What a right-click landed on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuTarget {
+    Canvas,
+    Node(String),
+    Edge(usize, EdgePart),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuAction {
+    Add,
+    Layout,
+    Edit,
+    Delete,
+    Duplicate,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuEntry {
-    pub id: &'static str,
+    pub action: MenuAction,
     pub label: String,
-    pub implemented: bool,
+    pub enabled: bool,
 }
 
-pub fn context_menu() -> Vec<MenuEntry> {
-    vec![
-        MenuEntry { id: "add", label: "Add node".into(), implemented: true },
-        placeholder("delete", "Delete"),
-        placeholder("duplicate", "Duplicate"),
-        placeholder("layout", "Auto-layout"),
-    ]
+impl MenuEntry {
+    fn on(action: MenuAction, label: &str) -> Self {
+        Self { action, label: label.to_owned(), enabled: true }
+    }
+
+    fn off(action: MenuAction, label: String) -> Self {
+        Self { action, label, enabled: false }
+    }
+
+    fn later(action: MenuAction, name: &str) -> Self {
+        Self::off(action, format!("{name} — {NOT_YET_IMPLEMENTED}"))
+    }
 }
 
-fn placeholder(id: &'static str, name: &str) -> MenuEntry {
-    MenuEntry { id, label: format!("{name} — {NOT_YET_IMPLEMENTED}"), implemented: false }
+/// What the selection is. The inspector shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Selection {
+    Node(String),
+    Edge(usize, EdgePart),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,49 +244,98 @@ pub enum EditError {
     SelfLink,
     DuplicateLink,
     MissingNode,
+    MissingLink,
     UnknownNode,
     NoTrigger,
+    LeadLocked,
+    /// The target accepts none of the actions the source sends.
+    NothingAccepted { from: String, to: String, accepts: Vec<String> },
+    /// The target does not accept this action.
+    NotAccepted { event: String, node: String, accepts: Vec<String> },
+    UnknownOption,
+    BadValue,
 }
 
 impl EditError {
-    pub fn message(&self) -> &'static str {
+    pub fn message(&self) -> String {
         match self {
-            Self::NodeLimit => "This workflow already has as many nodes as it can hold.",
-            Self::LinkLimit => "This workflow already has as many links as it can hold.",
-            Self::SelfLink => "A node cannot connect to itself.",
-            Self::DuplicateLink => "Those nodes are already connected.",
-            Self::MissingNode => "That node is no longer on the canvas.",
-            Self::UnknownNode => "That node is not one this project's plugins provide.",
-            Self::NoTrigger => "The node you are connecting from does not emit an event.",
+            Self::NodeLimit => "This workflow already has as many nodes as it can hold.".into(),
+            Self::LinkLimit => "This workflow already has as many links as it can hold.".into(),
+            Self::SelfLink => "A node cannot connect to itself.".into(),
+            Self::DuplicateLink => "Those nodes are already connected.".into(),
+            Self::MissingNode => "That node is no longer on the canvas.".into(),
+            Self::MissingLink => "That line is no longer on the canvas.".into(),
+            Self::UnknownNode => "That node is not one this project's plugins provide.".into(),
+            Self::NoTrigger => "The node you are connecting from does not send any action.".into(),
+            Self::LeadLocked => LEAD_LOCKED.into(),
+            Self::NothingAccepted { from, to, accepts } => {
+                format!("{to} accepts none of the actions {from} sends. {}", accepts_sentence(to, accepts))
+            }
+            Self::NotAccepted { event, node, accepts } => format!("{node} does not accept {event}. {}", accepts_sentence(node, accepts)),
+            Self::UnknownOption => "That node has no such option.".into(),
+            Self::BadValue => "That value is not one this option allows.".into(),
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MenuEffect {
-    Added(String),
-    NeedsChoice,
-    Unimplemented,
-    Refused(EditError),
-    Ignored,
+const LEAD_LOCKED: &str = "The Project Lead is where this project's work starts, so it cannot be removed.";
+
+fn accepts_sentence(node: &str, accepts: &[String]) -> String {
+    if accepts.is_empty() {
+        format!("{node} accepts no actions as input.")
+    } else {
+        format!("It accepts {}.", accepts.join(", "))
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One action a line can carry, and whether the receiving node accepts it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionChoice {
+    pub event: String,
+    pub accepted: bool,
+}
+
+/// What the inspector shows for a node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodeDetails {
+    pub id: String,
+    pub title: String,
+    pub container: Option<String>,
+    pub lead: bool,
+    pub accepts: Vec<String>,
+    pub sends: Vec<String>,
+    /// Each option the container declares with the node's value.
+    pub options: Vec<(NodeOption, Value)>,
+}
+
+/// What the inspector shows for a line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkDetails {
+    pub link: usize,
+    pub from: String,
+    pub to: String,
+    pub action: Option<String>,
+    pub response: Option<String>,
+    pub actions: Vec<ActionChoice>,
+    pub responses: Vec<ActionChoice>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Hit {
     Canvas,
     Node(usize),
     OutPort(usize),
+    Edge(usize, EdgePart),
 }
 
-/// The project's workflow as the canvas edits it. One add, move, or
-/// connection changes the document once.
+/// The project's workflow as the canvas edits it. One edit changes the document once.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkflowCanvas {
     workflow: ProjectWorkflow,
     offers: Vec<ContainerOffer>,
     nodes: Vec<CanvasNode>,
     edges: Vec<CanvasEdge>,
-    selected: Option<String>,
+    selection: Option<Selection>,
 }
 
 impl WorkflowCanvas {
@@ -234,13 +352,8 @@ impl WorkflowCanvas {
 
     pub fn showing(mut workflow: ProjectWorkflow, offers: Vec<ContainerOffer>) -> Self {
         align_lead(&mut workflow);
-        let mut canvas = Self {
-            workflow,
-            offers,
-            nodes: Vec::new(),
-            edges: Vec::new(),
-            selected: None,
-        };
+        fold_return_links(&mut workflow);
+        let mut canvas = Self { workflow, offers, nodes: Vec::new(), edges: Vec::new(), selection: None };
         canvas.rebuild();
         canvas
     }
@@ -257,9 +370,13 @@ impl WorkflowCanvas {
         &self.edges
     }
 
-    pub fn catalog(&self) -> Vec<AddableNode> {
+    /// Containers Add node can place. Given a node a line was dragged from,
+    /// only those that accept one of its actions.
+    pub fn catalog(&self, from: Option<&str>) -> Vec<AddableNode> {
+        let sends = from.and_then(|from| self.offer_for(from)).map(|offer| offer.emits.clone());
         self.offers
             .iter()
+            .filter(|offer| sends.as_ref().is_none_or(|sends| sends.iter().any(|event| offer.subscribes.contains(event))))
             .map(|offer| AddableNode {
                 id: offer.id.clone(),
                 title: offer.title.clone(),
@@ -269,12 +386,27 @@ impl WorkflowCanvas {
             .collect()
     }
 
-    pub fn selected(&self) -> Option<&str> {
-        self.selected.as_deref()
+    pub fn selection(&self) -> Option<&Selection> {
+        self.selection.as_ref()
     }
 
-    pub fn select(&mut self, id: Option<String>) {
-        self.selected = id;
+    /// The selected node's id.
+    pub fn selected(&self) -> Option<&str> {
+        match &self.selection {
+            Some(Selection::Node(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn select(&mut self, selection: Option<Selection>) {
+        self.selection = selection.filter(|selection| match selection {
+            Selection::Node(id) => self.workflow.nodes.iter().any(|node| &node.id == id),
+            Selection::Edge(link, part) => self.edges.iter().any(|edge| edge.link == *link && (*part == EdgePart::Action || edge.response.is_some())),
+        });
+    }
+
+    pub fn select_node(&mut self, id: Option<String>) {
+        self.select(id.map(Selection::Node));
     }
 
     pub fn set_offers(&mut self, offers: Vec<ContainerOffer>) {
@@ -299,11 +431,49 @@ impl WorkflowCanvas {
     }
 
     pub fn empty_trigger_lane(&self) -> Option<(f64, f64)> {
-        if self.nodes.iter().any(|node| node.role == NodeRole::Trigger) || self.edges.iter().any(|edge| edge.label.is_some()) {
+        if self.nodes.iter().any(|node| node.role == NodeRole::Trigger) || self.edges.iter().any(|edge| edge.action.is_some()) {
             return None;
         }
         let top = self.nodes.iter().map(|node| node.y).reduce(f64::min).unwrap_or(0.);
         Some((COLUMN_TRIGGER, top))
+    }
+
+    /// Every line to draw. A link with a response draws two parallel lines:
+    /// the action towards the target and the response back beside it.
+    pub fn edge_paths(&self) -> Vec<EdgePath> {
+        let mut paths = Vec::new();
+        for edge in &self.edges {
+            let (Some(from), Some(to)) = (self.node(&edge.from), self.node(&edge.to)) else {
+                continue;
+            };
+            let (start, end) = (facing_side(from, to), facing_side(to, from));
+            let (nx, ny) = normal(start, end);
+            let shift = if edge.response.is_some() { RESPONSE_GAP / 2. } else { 0. };
+            let along = |point: (f64, f64), by: f64| (point.0 + nx * by, point.1 + ny * by);
+            let (a, b) = (along(start, -shift), along(end, -shift));
+            paths.push(EdgePath {
+                link: edge.link,
+                part: EdgePart::Action,
+                start: a,
+                end: b,
+                label: edge.action.clone(),
+                label_at: along(midpoint(a, b), -LABEL_OFFSET),
+                accepted: edge.accepted,
+            });
+            if let Some(response) = &edge.response {
+                let (a, b) = (along(end, shift), along(start, shift));
+                paths.push(EdgePath {
+                    link: edge.link,
+                    part: EdgePart::Response,
+                    start: a,
+                    end: b,
+                    label: Some(response.clone()),
+                    label_at: along(midpoint(a, b), LABEL_OFFSET),
+                    accepted: edge.response_accepted,
+                });
+            }
+        }
+        paths
     }
 
     pub fn hit(&self, x: f64, y: f64) -> Hit {
@@ -320,15 +490,96 @@ impl WorkflowCanvas {
                 return Hit::Node(index);
             }
         }
+        let nearest = self
+            .edge_paths()
+            .into_iter()
+            .map(|path| (segment_distance((x, y), path.start, path.end), path))
+            .filter(|(distance, _)| *distance <= EDGE_REACH)
+            .min_by(|left, right| left.0.total_cmp(&right.0));
+        if let Some((_, path)) = nearest {
+            return Hit::Edge(path.link, path.part);
+        }
         Hit::Canvas
     }
 
     pub fn id_at(&self, hit: Hit) -> Option<&str> {
         let index = match hit {
             Hit::Node(index) | Hit::OutPort(index) => index,
-            Hit::Canvas => return None,
+            Hit::Canvas | Hit::Edge(..) => return None,
         };
         self.nodes.get(index).map(|node| node.id.as_str())
+    }
+
+    /// What a right-click on `hit` targets, which the menu then lists entries for.
+    pub fn target_at(&self, hit: Hit) -> MenuTarget {
+        match hit {
+            Hit::Edge(link, part) => MenuTarget::Edge(link, part),
+            _ => self.id_at(hit).map(|id| MenuTarget::Node(id.to_owned())).unwrap_or(MenuTarget::Canvas),
+        }
+    }
+
+    /// The right-click menu for one target.
+    pub fn menu(&self, target: &MenuTarget) -> Vec<MenuEntry> {
+        match target {
+            MenuTarget::Canvas => vec![MenuEntry::on(MenuAction::Add, "Add node"), MenuEntry::later(MenuAction::Layout, "Auto-layout")],
+            MenuTarget::Node(id) => {
+                let lead = self.workflow.nodes.iter().any(|node| &node.id == id && node.lead);
+                let options = self.offer_for(id).is_some_and(|offer| !offer.options.is_empty());
+                vec![
+                    MenuEntry::on(MenuAction::Edit, if options { "Configure node" } else { "Show details" }),
+                    if lead {
+                        MenuEntry::off(MenuAction::Delete, "Delete — the Project Lead stays".into())
+                    } else {
+                        MenuEntry::on(MenuAction::Delete, "Delete node")
+                    },
+                    MenuEntry::later(MenuAction::Duplicate, "Duplicate"),
+                ]
+            }
+            MenuTarget::Edge(_, EdgePart::Action) => {
+                vec![MenuEntry::on(MenuAction::Edit, "Edit action"), MenuEntry::on(MenuAction::Delete, "Delete line")]
+            }
+            MenuTarget::Edge(_, EdgePart::Response) => {
+                vec![MenuEntry::on(MenuAction::Edit, "Edit response"), MenuEntry::on(MenuAction::Delete, "Delete response")]
+            }
+        }
+    }
+
+    /// Delete what the menu targets. A node takes its lines with it; the
+    /// response line clears only the response.
+    pub fn delete(&mut self, target: &MenuTarget) -> Result<(), EditError> {
+        match target {
+            MenuTarget::Canvas => return Ok(()),
+            MenuTarget::Node(id) => {
+                let node = self.workflow.nodes.iter().find(|node| &node.id == id).ok_or(EditError::MissingNode)?;
+                if node.lead {
+                    return Err(EditError::LeadLocked);
+                }
+                self.workflow.nodes.retain(|node| &node.id != id);
+                self.workflow.links.retain(|link| &link.from != id && &link.to != id);
+            }
+            MenuTarget::Edge(link, EdgePart::Action) => {
+                if *link >= self.workflow.links.len() {
+                    return Err(EditError::MissingLink);
+                }
+                self.workflow.links.remove(*link);
+            }
+            MenuTarget::Edge(link, EdgePart::Response) => {
+                self.workflow.links.get_mut(*link).ok_or(EditError::MissingLink)?.response = None;
+            }
+        }
+        self.selection = None;
+        self.rebuild();
+        Ok(())
+    }
+
+    /// Delete the selection, as the Delete key does.
+    pub fn delete_selection(&mut self) -> Result<bool, EditError> {
+        let target = match self.selection.clone() {
+            Some(Selection::Node(id)) => MenuTarget::Node(id),
+            Some(Selection::Edge(link, part)) => MenuTarget::Edge(link, part),
+            None => return Ok(false),
+        };
+        self.delete(&target).map(|_| true)
     }
 
     pub fn move_node(&mut self, id: &str, x: f64, y: f64) -> bool {
@@ -340,6 +591,8 @@ impl WorkflowCanvas {
         true
     }
 
+    /// Link two nodes with the first action the source sends that the target
+    /// accepts, and the first response the target sends that the source accepts.
     pub fn connect(&mut self, from: &str, to: &str) -> Result<(), EditError> {
         if from == to {
             return Err(EditError::SelfLink);
@@ -353,35 +606,163 @@ impl WorkflowCanvas {
         if self.workflow.links.len() >= PROJECT_WORKFLOW_MAX_LINKS {
             return Err(EditError::LinkLimit);
         }
-        let trigger = self.trigger_between(from, to).ok_or(EditError::NoTrigger)?;
+        let choices = self.choices(from, to);
+        if choices.is_empty() {
+            return Err(EditError::NoTrigger);
+        }
+        let trigger = choices.iter().find(|choice| choice.accepted).map(|choice| choice.event.clone()).ok_or_else(|| {
+            EditError::NothingAccepted { from: self.title(from), to: self.title(to), accepts: self.accepts(to) }
+        })?;
+        let answered_already = |event: &str| {
+            self.workflow.links.iter().any(|link| {
+                (link.from == to && link.to == from && link_trigger(link.trigger.as_deref(), link.label.as_deref()).as_deref() == Some(event))
+                    || (link.from == from && link.to == to && link.response.as_deref() == Some(event))
+            })
+        };
+        let response = self
+            .offer_for(from)
+            .zip(self.offer_for(to))
+            .and_then(|(source, target)| target.emits.iter().find(|event| source.subscribes.contains(event) && !answered_already(event)).cloned());
         self.workflow.links.push(ProjectWorkflowLink {
             from: from.to_owned(),
             to: to.to_owned(),
             label: None,
             trigger: Some(trigger),
+            response,
             rest: Map::new(),
         });
         self.rebuild();
         Ok(())
     }
 
-    pub fn apply_menu(&mut self, action: &str, at: (f64, f64), choice: Option<&AddableNode>) -> MenuEffect {
-        if context_menu().iter().any(|entry| entry.id == action && !entry.implemented) {
-            return MenuEffect::Unimplemented;
-        }
-        if action != "add" {
-            return MenuEffect::Ignored;
-        }
-        let Some(choice) = choice else {
-            return MenuEffect::NeedsChoice;
-        };
-        match self.add(&choice.id, at.0, at.1) {
-            Ok(id) => {
-                self.selected = Some(id.clone());
-                MenuEffect::Added(id)
+    /// Place a container at `at`. Given the node a line was dragged from, the
+    /// new node is connected to it, or nothing changes.
+    pub fn add_node(&mut self, offer_id: &str, at: (f64, f64), from: Option<&str>) -> Result<String, EditError> {
+        let before = self.workflow.clone();
+        let id = self.add(offer_id, at.0, at.1)?;
+        if let Some(from) = from {
+            if let Err(error) = self.connect(from, &id) {
+                self.workflow = before;
+                self.rebuild();
+                return Err(error);
             }
-            Err(error) => MenuEffect::Refused(error),
         }
+        self.selection = Some(Selection::Node(id.clone()));
+        Ok(id)
+    }
+
+    /// Change the action a line carries. The target must accept it.
+    pub fn set_action(&mut self, link: usize, event: &str) -> Result<(), EditError> {
+        let (from, to) = self.ends(link)?;
+        let choice = self.choices(&from, &to).into_iter().find(|choice| choice.event == event);
+        if !choice.as_ref().is_some_and(|choice| choice.accepted) {
+            return Err(EditError::NotAccepted { event: event.to_owned(), node: self.title(&to), accepts: self.accepts(&to) });
+        }
+        let stored = &mut self.workflow.links[link];
+        stored.trigger = Some(event.to_owned());
+        stored.label = None;
+        if stored.response.as_deref() == Some(event) {
+            stored.response = None;
+        }
+        self.rebuild();
+        Ok(())
+    }
+
+    /// Set or clear the response a line's target sends back. The source must accept it.
+    pub fn set_response(&mut self, link: usize, event: Option<&str>) -> Result<(), EditError> {
+        let (from, to) = self.ends(link)?;
+        if let Some(event) = event {
+            let choice = self.choices(&to, &from).into_iter().find(|choice| choice.event == event);
+            if !choice.as_ref().is_some_and(|choice| choice.accepted) {
+                return Err(EditError::NotAccepted { event: event.to_owned(), node: self.title(&from), accepts: self.accepts(&from) });
+            }
+        }
+        self.workflow.links[link].response = event.map(str::to_owned);
+        self.rebuild();
+        Ok(())
+    }
+
+    /// Store an option's value on a node. The value must be one the option allows.
+    pub fn set_option(&mut self, node_id: &str, option_id: &str, value: Value) -> Result<(), EditError> {
+        let option = self
+            .offer_for(node_id)
+            .and_then(|offer| offer.options.iter().find(|option| option.id == option_id))
+            .cloned()
+            .ok_or(EditError::UnknownOption)?;
+        if node_option_value(&option, Some(&value)) != value {
+            return Err(EditError::BadValue);
+        }
+        let node = self.workflow.nodes.iter_mut().find(|node| node.id == node_id).ok_or(EditError::MissingNode)?;
+        node.config.get_or_insert_with(Default::default).insert(option_id.to_owned(), value);
+        self.rebuild();
+        Ok(())
+    }
+
+    pub fn node_details(&self, id: &str) -> Option<NodeDetails> {
+        let node = self.workflow.nodes.iter().find(|node| node.id == id)?;
+        let offer = self.offer_for(id);
+        let stored = node.config.as_ref();
+        Some(NodeDetails {
+            id: node.id.clone(),
+            title: node.title.clone(),
+            container: offer.map(|offer| offer.title.clone()),
+            lead: node.lead,
+            accepts: offer.map(|offer| offer.subscribes.clone()).unwrap_or_default(),
+            sends: offer.map(|offer| offer.emits.clone()).unwrap_or_default(),
+            options: offer
+                .map(|offer| {
+                    offer
+                        .options
+                        .iter()
+                        .map(|option| (option.clone(), node_option_value(option, stored.and_then(|config| config.get(&option.id)))))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        })
+    }
+
+    pub fn link_details(&self, link: usize) -> Option<LinkDetails> {
+        let (from, to) = self.ends(link).ok()?;
+        let edge = self.edges.iter().find(|edge| edge.link == link)?;
+        Some(LinkDetails {
+            link,
+            from: self.title(&from),
+            to: self.title(&to),
+            action: edge.action.clone(),
+            response: edge.response.clone(),
+            actions: with_current(self.choices(&from, &to), edge.action.as_deref()),
+            responses: with_current(self.choices(&to, &from), edge.response.as_deref()),
+        })
+    }
+
+    fn ends(&self, link: usize) -> Result<(String, String), EditError> {
+        let link = self.workflow.links.get(link).ok_or(EditError::MissingLink)?;
+        Ok((link.from.clone(), link.to.clone()))
+    }
+
+    /// The actions `from` sends, each marked with whether `to` accepts it. A
+    /// node whose container this build does not know accepts anything.
+    fn choices(&self, from: &str, to: &str) -> Vec<ActionChoice> {
+        let Some(source) = self.offer_for(from) else {
+            return Vec::new();
+        };
+        let target = self.offer_for(to);
+        source
+            .emits
+            .iter()
+            .map(|event| ActionChoice {
+                event: event.clone(),
+                accepted: target.is_none_or(|target| target.subscribes.contains(event)),
+            })
+            .collect()
+    }
+
+    fn accepts(&self, node_id: &str) -> Vec<String> {
+        self.offer_for(node_id).map(|offer| offer.subscribes.clone()).unwrap_or_default()
+    }
+
+    fn title(&self, node_id: &str) -> String {
+        self.workflow.nodes.iter().find(|node| node.id == node_id).map(|node| node.title.clone()).unwrap_or_else(|| node_id.to_owned())
     }
 
     fn add(&mut self, offer_id: &str, x: f64, y: f64) -> Result<String, EditError> {
@@ -404,37 +785,22 @@ impl WorkflowCanvas {
             agent: Some(offer.id.clone()),
             order,
             lead,
+            config: None,
             rest,
         });
-        self.align();
+        align_lead(&mut self.workflow);
         self.rebuild();
         Ok(id)
     }
 
-    fn trigger_between(&self, from: &str, to: &str) -> Option<String> {
-        let from = self.offer_for(from)?;
-        let to_offer = self.offer_for(to);
-        from.emits
-            .iter()
-            .find(|event| to_offer.as_ref().is_some_and(|offer| offer.subscribes.iter().any(|subscribed| subscribed == *event)))
-            .cloned()
-            .or_else(|| from.emits.first().cloned())
-    }
-
     fn offer_for(&self, node_id: &str) -> Option<&ContainerOffer> {
         let node = self.workflow.nodes.iter().find(|node| node.id == node_id)?;
-        let agent = node.agent.as_deref();
-        self.offers.iter().find(|offer| Some(offer.id.as_str()) == agent || node.view.as_deref() == Some(offer.view.as_str()))
-    }
-
-    fn align(&mut self) {
-        align_lead(&mut self.workflow);
+        offer_of(&self.offers, node)
     }
 
     fn rebuild(&mut self) {
         let entry = self.workflow.lead().map(|node| node.id.clone());
         let incoming: Vec<String> = self.workflow.links.iter().map(|link| link.to.clone()).collect();
-        let offers = self.offers.clone();
         let mut placed: Vec<(CanvasNode, bool)> = self
             .workflow
             .nodes
@@ -449,30 +815,56 @@ impl WorkflowCanvas {
                     NodeRole::Step
                 };
                 let (x, y) = stored.unwrap_or((0., 0.));
-                let subtitle = offers
-                    .iter()
-                    .find(|offer| node.agent.as_deref() == Some(offer.id.as_str()) || node.view.as_deref() == Some(offer.view.as_str()))
-                    .map(|offer| offer.capability.clone())
-                    .unwrap_or_else(|| node.plugin.clone());
-                (
-                    CanvasNode { id: node.id.clone(), title: node.title.clone(), subtitle, role, x, y },
-                    stored.is_some(),
-                )
+                let subtitle = offer_of(&self.offers, node).map(|offer| offer.capability.clone()).unwrap_or_else(|| node.plugin.clone());
+                (CanvasNode { id: node.id.clone(), title: node.title.clone(), subtitle, role, x, y }, stored.is_some())
             })
             .collect();
         layout_unplaced(&mut placed);
         self.nodes = placed.into_iter().map(|(node, _)| node).collect();
+        let accepts = |node_id: &str, event: Option<&str>| {
+            let Some(event) = event else { return true };
+            self.workflow
+                .nodes
+                .iter()
+                .find(|node| node.id == node_id)
+                .and_then(|node| offer_of(&self.offers, node))
+                .is_none_or(|offer| offer.subscribes.iter().any(|accepted| accepted == event))
+        };
         self.edges = self
             .workflow
             .links
             .iter()
-            .map(|link| CanvasEdge {
-                from: link.from.clone(),
-                to: link.to.clone(),
-                label: link_trigger(link.trigger.as_deref(), link.label.as_deref()),
+            .enumerate()
+            .map(|(index, link)| {
+                let action = link_trigger(link.trigger.as_deref(), link.label.as_deref());
+                CanvasEdge {
+                    link: index,
+                    from: link.from.clone(),
+                    to: link.to.clone(),
+                    accepted: accepts(&link.to, action.as_deref()),
+                    response_accepted: accepts(&link.from, link.response.as_deref()),
+                    action,
+                    response: link.response.clone(),
+                }
             })
             .collect();
+        let selection = self.selection.take();
+        self.select(selection);
     }
+}
+
+fn offer_of<'a>(offers: &'a [ContainerOffer], node: &ProjectWorkflowNode) -> Option<&'a ContainerOffer> {
+    let agent = node.agent.as_deref();
+    offers.iter().find(|offer| Some(offer.id.as_str()) == agent || node.view.as_deref() == Some(offer.view.as_str()))
+}
+
+fn with_current(mut choices: Vec<ActionChoice>, current: Option<&str>) -> Vec<ActionChoice> {
+    if let Some(current) = current {
+        if !choices.iter().any(|choice| choice.event == current) {
+            choices.insert(0, ActionChoice { event: current.to_owned(), accepted: false });
+        }
+    }
+    choices
 }
 
 /// The lead is the entry. A document that names an entry and no lead adopts
@@ -486,6 +878,41 @@ fn align_lead(workflow: &mut ProjectWorkflow) {
         }
     }
     workflow.entry = workflow.nodes.iter().find(|node| node.lead).map(|node| node.id.clone());
+}
+
+/// A pair of links between the same two nodes, one each way, becomes one
+/// link with a response. The link leaving the lead (or else the first one)
+/// stays; the other's action becomes its response. Routing is unchanged: a
+/// response travels exactly as the link back did. A link back that holds
+/// fields this build does not know, or a response already, is left alone.
+fn fold_return_links(workflow: &mut ProjectWorkflow) {
+    let lead = workflow.entry.clone();
+    let mut index = 0;
+    while index < workflow.links.len() {
+        let partner = (index + 1..workflow.links.len()).find(|&other| {
+            let (one, two) = (&workflow.links[index], &workflow.links[other]);
+            one.from == two.to && one.to == two.from && one.response.is_none() && two.response.is_none()
+        });
+        let Some(other) = partner else {
+            index += 1;
+            continue;
+        };
+        let keep_first = lead.as_deref() != Some(workflow.links[other].from.as_str()) || lead.as_deref() == Some(workflow.links[index].from.as_str());
+        let (kept, folded) = if keep_first { (index, other) } else { (other, index) };
+        let back = &workflow.links[folded];
+        let event = link_trigger(back.trigger.as_deref(), back.label.as_deref());
+        match event {
+            Some(event) if back.rest.is_empty() => {
+                workflow.links[kept].response = Some(event);
+                workflow.links.remove(folded);
+                if folded < index {
+                    index -= 1;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
 }
 
 fn read_position(rest: &Map<String, Value>) -> Option<(f64, f64)> {
@@ -566,6 +993,48 @@ fn capability_name(value: &str) -> bool {
         && parts.all(|part| !part.is_empty() && part.chars().all(|char| char.is_ascii_lowercase() || char.is_ascii_digit() || char == '_'))
 }
 
+fn midpoint(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    ((a.0 + b.0) / 2., (a.1 + b.1) / 2.)
+}
+
+/// The unit vector a quarter turn clockwise from `a`→`b` (down, for a line
+/// running right on screen).
+fn normal(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let length = (dx * dx + dy * dy).sqrt();
+    if length < f64::EPSILON {
+        (0., 1.)
+    } else {
+        (-dy / length, dx / length)
+    }
+}
+
+fn segment_distance(point: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let length = dx * dx + dy * dy;
+    let t = if length < f64::EPSILON { 0. } else { (((point.0 - a.0) * dx + (point.1 - a.1) * dy) / length).clamp(0., 1.) };
+    let (cx, cy) = (a.0 + t * dx, a.1 + t * dy);
+    ((point.0 - cx).powi(2) + (point.1 - cy).powi(2)).sqrt()
+}
+
+fn centre(node: &CanvasNode) -> (f64, f64) {
+    (node.x + NODE_W / 2., node.y + NODE_H / 2.)
+}
+
+/// Where a line between two cards meets `node`: the middle of the side that
+/// faces `other`, so a line never runs underneath either card. Cards side
+/// by side use their left and right sides; cards above each other use
+/// their top and bottom.
+pub fn facing_side(node: &CanvasNode, other: &CanvasNode) -> (f64, f64) {
+    let ((x, y), (ox, oy)) = (centre(node), centre(other));
+    let (dx, dy) = (ox - x, oy - y);
+    if dx.abs() / NODE_W >= dy.abs() / NODE_H {
+        (x + NODE_W / 2. * dx.signum(), y)
+    } else {
+        (x, y + NODE_H / 2. * dy.signum())
+    }
+}
+
 pub fn node_rect(node: &CanvasNode) -> Rect {
     Rect::new(node.x, node.y, node.x + NODE_W, node.y + NODE_H)
 }
@@ -589,12 +1058,7 @@ mod tests {
     fn installed(id: &str, enabled: bool, contributes: Vec<PluginContribution>) -> InstalledPlugin {
         InstalledPlugin {
             enabled,
-            manifest: PluginManifest {
-                id: id.to_owned(),
-                name: id.to_owned(),
-                contributes,
-                ..PluginManifest::default()
-            },
+            manifest: PluginManifest { id: id.to_owned(), name: id.to_owned(), contributes, ..PluginManifest::default() },
             ..InstalledPlugin::default()
         }
     }
@@ -607,6 +1071,7 @@ mod tests {
             capability: capability.map(str::to_owned),
             emits: vec!["design.approved".into()],
             subscribes: vec!["ticket.ready".into()],
+            options: json!([{ "id": "strict", "kind": "toggle", "title": "Strict review" }]),
             ..PluginContribution::default()
         }
     }
@@ -621,12 +1086,7 @@ mod tests {
                 true,
                 vec![
                     node_contribution("agent", "Review", Some("review")),
-                    PluginContribution {
-                        id: "cards".into(),
-                        kind: "tab".into(),
-                        title: "Cards".into(),
-                        ..PluginContribution::default()
-                    },
+                    PluginContribution { id: "cards".into(), kind: "tab".into(), title: "Cards".into(), ..PluginContribution::default() },
                     node_contribution("bare", "Bare", None),
                 ],
             ),
@@ -636,33 +1096,115 @@ mod tests {
         container_offers(&plugins)
     }
 
+    fn default_canvas() -> WorkflowCanvas {
+        WorkflowCanvas::from_view(&ProjectWorkflowView { workflow: preset().clone(), source: ProjectWorkflowSource::Default }, offers())
+    }
+
+    fn link_index(canvas: &WorkflowCanvas, from: &str, to: &str) -> usize {
+        canvas.workflow().links.iter().position(|link| link.from == from && link.to == to).unwrap()
+    }
+
+    fn round_trips(canvas: &WorkflowCanvas) {
+        let parsed: ProjectWorkflow = parse(&serde_json::to_value(canvas.workflow()).unwrap()).unwrap();
+        assert_eq!(&parsed, canvas.workflow());
+    }
+
     #[test]
     fn an_unsaved_project_shows_the_default_with_the_lead_as_the_entry() {
-        let view = ProjectWorkflowView {
-            workflow: preset().clone(),
-            source: ProjectWorkflowSource::Default,
-        };
-        let canvas = WorkflowCanvas::from_view(&view, offers());
+        let canvas = default_canvas();
         let planning = canvas.node("planning").unwrap();
         assert_eq!(planning.role, NodeRole::Entry);
         assert_eq!(canvas.workflow().lead().map(|node| node.id.as_str()), Some("planning"));
         assert_eq!(canvas.workflow().entry.as_deref(), Some("planning"));
-        assert!(canvas.edges().iter().any(|edge| edge.from == "planning" && edge.to == "engineering" && edge.label.as_deref() == Some("ticket.ready")));
+        assert!(canvas.edges().iter().any(|edge| edge.from == "planning" && edge.to == "engineering" && edge.action.as_deref() == Some("ticket.ready")));
         assert!(canvas.nodes().iter().any(|node| node.role == NodeRole::Step));
+        assert_eq!(canvas.workflow(), preset(), "showing the default does not change it");
     }
 
     #[test]
-    fn the_context_menu_marks_placeholders_and_they_do_not_save() {
-        let menu = context_menu();
-        assert!(menu.iter().any(|entry| entry.id == "add" && entry.implemented));
-        assert!(menu.iter().filter(|entry| !entry.implemented).all(|entry| entry.label.contains(NOT_YET_IMPLEMENTED)));
-        let mut canvas = WorkflowCanvas::from_view(
-            &ProjectWorkflowView { workflow: preset().clone(), source: ProjectWorkflowSource::Default },
-            offers(),
-        );
-        let before = canvas.workflow().clone();
-        assert_eq!(canvas.apply_menu("delete", (0., 0.), None), MenuEffect::Unimplemented);
-        assert_eq!(canvas.workflow(), &before);
+    fn a_response_is_a_return_line_parallel_to_its_action() {
+        let canvas = default_canvas();
+        let link = link_index(&canvas, "planning", "engineering");
+        let paths: Vec<_> = canvas.edge_paths().into_iter().filter(|path| path.link == link).collect();
+        assert_eq!(paths.len(), 2);
+        let (action, response) = (&paths[0], &paths[1]);
+        assert_eq!((action.part, response.part), (EdgePart::Action, EdgePart::Response));
+        assert_eq!(response.label.as_deref(), Some("work.reported"));
+        let direction = |path: &EdgePath| (path.end.0 - path.start.0, path.end.1 - path.start.1);
+        let (a, r) = (direction(action), direction(response));
+        assert!((a.0 * r.1 - a.1 * r.0).abs() < 1e-6, "the lines are parallel");
+        assert!(a.0 * r.0 + a.1 * r.1 < 0., "the response runs back");
+        assert!((segment_distance(response.start, action.start, action.end) - RESPONSE_GAP).abs() < 1e-6);
+        let mid = midpoint(response.start, response.end);
+        assert_eq!(canvas.hit(mid.0, mid.1), Hit::Edge(link, EdgePart::Response));
+        let mid = midpoint(action.start, action.end);
+        assert_eq!(canvas.hit(mid.0, mid.1), Hit::Edge(link, EdgePart::Action));
+
+        let stacked = link_index(&canvas, "design", "engineering");
+        let path = canvas.edge_paths().into_iter().find(|path| path.link == stacked).unwrap();
+        let (design, engineering) = (canvas.node("design").unwrap(), canvas.node("engineering").unwrap());
+        assert_eq!(path.start, (design.x + NODE_W / 2., design.y + NODE_H), "a card above another links from its bottom");
+        assert_eq!(path.end, (engineering.x + NODE_W / 2., engineering.y));
+    }
+
+    #[test]
+    fn a_workflow_saved_with_a_link_back_loads_with_it_as_the_response() {
+        let mut workflow = preset().clone();
+        workflow.links[0].response = None;
+        workflow.links.push(ProjectWorkflowLink {
+            from: "engineering".into(),
+            to: "planning".into(),
+            label: Some("Worker reports".into()),
+            trigger: Some("work.reported".into()),
+            response: None,
+            rest: Map::new(),
+        });
+        workflow.links.swap(0, 4);
+        let canvas = WorkflowCanvas::showing(workflow.clone(), offers());
+        assert_eq!(canvas.workflow().links.len(), 4);
+        let kept = &canvas.workflow().links[link_index(&canvas, "planning", "engineering")];
+        assert_eq!(kept.response.as_deref(), Some("work.reported"));
+        round_trips(&canvas);
+
+        let mut kept_apart = workflow;
+        kept_apart.links[0].rest.insert("note".into(), json!("mine"));
+        let canvas = WorkflowCanvas::showing(kept_apart, offers());
+        assert_eq!(canvas.workflow().links.len(), 5, "a link back with fields this build does not know stays as it is");
+    }
+
+    #[test]
+    fn delete_removes_nodes_lines_and_responses_but_not_the_lead() {
+        let mut canvas = default_canvas();
+        let menu = canvas.menu(&MenuTarget::Node("planning".into()));
+        assert!(menu.iter().any(|entry| entry.action == MenuAction::Delete && !entry.enabled));
+        assert_eq!(canvas.delete(&MenuTarget::Node("planning".into())), Err(EditError::LeadLocked));
+        assert!(EditError::LeadLocked.message().contains("Project Lead"));
+
+        let link = link_index(&canvas, "planning", "engineering");
+        canvas.delete(&MenuTarget::Edge(link, EdgePart::Response)).unwrap();
+        assert_eq!(canvas.workflow().links[link].response, None);
+        canvas.delete(&MenuTarget::Edge(link, EdgePart::Action)).unwrap();
+        assert!(canvas.workflow().links.iter().all(|link| !(link.from == "planning" && link.to == "engineering")));
+
+        canvas.select_node(Some("design".into()));
+        assert_eq!(canvas.delete_selection(), Ok(true));
+        assert!(canvas.node("design").is_none());
+        assert!(canvas.workflow().links.iter().all(|link| link.from != "design" && link.to != "design"));
+        assert_eq!(canvas.selection(), None);
+        round_trips(&canvas);
+    }
+
+    #[test]
+    fn the_menu_marks_placeholders_and_names_what_it_targets() {
+        let canvas = default_canvas();
+        let canvas_menu = canvas.menu(&MenuTarget::Canvas);
+        assert!(canvas_menu.iter().any(|entry| entry.action == MenuAction::Add && entry.enabled));
+        assert!(canvas_menu.iter().filter(|entry| !entry.enabled).all(|entry| entry.label.contains(NOT_YET_IMPLEMENTED)));
+        let design = canvas.menu(&MenuTarget::Node("design".into()));
+        assert_eq!(design[0].label, "Configure node");
+        assert!(design.iter().any(|entry| entry.action == MenuAction::Delete && entry.enabled));
+        let line = canvas.menu(&MenuTarget::Edge(0, EdgePart::Action));
+        assert_eq!(line.iter().map(|entry| entry.label.as_str()).collect::<Vec<_>>(), ["Edit action", "Delete line"]);
     }
 
     #[test]
@@ -670,7 +1212,6 @@ mod tests {
         let listed = offers();
         let titles: Vec<_> = listed.iter().map(|offer| offer.title.as_str()).collect();
         assert!(titles.contains(&"Planning"));
-        assert!(titles.contains(&"Engineering"));
         assert!(titles.contains(&"Review"));
         assert!(!titles.contains(&"Cards"));
         assert!(!titles.contains(&"Bare"));
@@ -678,38 +1219,129 @@ mod tests {
         assert!(titles.contains(&"Canvas"), "a built-in container stays available when its plugin is not listed as off");
 
         let mut canvas = WorkflowCanvas::showing(default_project_workflow().clone(), listed);
-        let review = canvas.catalog().into_iter().find(|entry| entry.title == "Review").unwrap();
-        assert_eq!(canvas.apply_menu("add", (15., 25.), None), MenuEffect::NeedsChoice);
-        let effect = canvas.apply_menu("add", (15., 25.), Some(&review));
-        assert_eq!(effect, MenuEffect::Added("agent".into()));
-        let added = canvas.node("agent").unwrap();
-        assert_eq!((added.x, added.y), (15., 25.));
-        assert_ne!(added.role, NodeRole::Entry);
+        let added = canvas.add_node("acme.review/agent", (15., 25.), None).unwrap();
+        assert_eq!(added, "agent");
+        let node = canvas.node("agent").unwrap();
+        assert_eq!((node.x, node.y), (15., 25.));
+        assert_ne!(node.role, NodeRole::Entry);
         assert_eq!(canvas.workflow().nodes.iter().filter(|node| node.lead).count(), 1);
-        assert_eq!(canvas.workflow().entry.as_deref(), Some("planning"));
         let stored = canvas.workflow().nodes.iter().find(|node| node.id == "agent").unwrap();
         assert_eq!(stored.agent.as_deref(), Some("acme.review/agent"));
         assert_eq!(stored.rest.get("position"), Some(&json!({ "x": 15.0, "y": 25.0 })));
-        let parsed: ProjectWorkflow = parse(&serde_json::to_value(canvas.workflow()).unwrap()).unwrap();
-        assert_eq!(parsed.nodes.len(), canvas.workflow().nodes.len());
+        assert_eq!(canvas.selected(), Some("agent"));
+        round_trips(&canvas);
     }
 
     #[test]
-    fn a_move_keeps_unknown_fields_and_a_connection_records_its_trigger() {
+    fn a_line_dropped_on_the_canvas_adds_a_node_that_accepts_it_and_connects_it() {
+        let mut canvas = default_canvas();
+        let offered: Vec<_> = canvas.catalog(Some("design")).into_iter().map(|entry| entry.title).collect();
+        assert_eq!(offered, ["Engineering"], "only nodes that accept what Design sends");
+        assert!(canvas.catalog(None).len() > offered.len());
+        let id = canvas.add_node("autopilot.engineering/agent", (900., 40.), Some("design")).unwrap();
+        let link = &canvas.workflow().links[link_index(&canvas, "design", &id)];
+        assert_eq!(link.trigger.as_deref(), Some("design.approved"));
+        let before = canvas.workflow().clone();
+        assert!(matches!(canvas.add_node("autopilot.canvas/agent", (0., 0.), Some("design")), Err(EditError::NothingAccepted { .. })));
+        assert_eq!(canvas.workflow(), &before, "a node that cannot be connected is not added");
+    }
+
+    #[test]
+    fn an_action_is_editable_and_must_be_one_the_target_accepts() {
+        let mut canvas = default_canvas();
+        let link = link_index(&canvas, "planning", "engineering");
+        let details = canvas.link_details(link).unwrap();
+        assert_eq!(details.action.as_deref(), Some("ticket.ready"));
+        let accepted: Vec<_> = details.actions.iter().filter(|choice| choice.accepted).map(|choice| choice.event.as_str()).collect();
+        assert_eq!(accepted, ["ticket.ready"]);
+        let refused = canvas.set_action(link, "design.requested").unwrap_err();
+        assert!(refused.message().contains("Engineering does not accept design.requested"));
+
+        let mut workflow = preset().clone();
+        workflow.links.push(ProjectWorkflowLink {
+            from: "engineering".into(),
+            to: "agent".into(),
+            label: None,
+            trigger: Some("pr.opened".into()),
+            response: None,
+            rest: Map::new(),
+        });
+        workflow.nodes.push(ProjectWorkflowNode {
+            id: "agent".into(),
+            title: "Review".into(),
+            plugin: "acme.review".into(),
+            view: None,
+            agent: Some("acme.review/agent".into()),
+            order: 4,
+            lead: false,
+            config: None,
+            rest: Map::new(),
+        });
+        let mut canvas = WorkflowCanvas::showing(workflow, offers());
+        let review = link_index(&canvas, "engineering", "agent");
+        assert!(!canvas.edges()[review].accepted, "a stored action the target does not accept is flagged");
+        let design = link_index(&canvas, "design", "engineering");
+        assert!(canvas.set_action(design, "design.approved").is_ok());
+        let link = link_index(&canvas, "planning", "engineering");
+        canvas.set_response(link, None).unwrap();
+        assert_eq!(canvas.workflow().links[link].response, None);
+        canvas.set_response(link, Some("work.reported")).unwrap();
+        assert!(canvas.set_response(link, Some("pr.opened")).is_err(), "Planning does not accept pr.opened");
+        round_trips(&canvas);
+    }
+
+    #[test]
+    fn connecting_checks_the_actions_the_target_accepts() {
+        let mut canvas = default_canvas();
+        assert_eq!(canvas.connect("planning", "agent"), Err(EditError::MissingNode));
+        assert_eq!(canvas.connect("design", "engineering"), Err(EditError::DuplicateLink));
+        assert_eq!(canvas.connect("planning", "planning"), Err(EditError::SelfLink));
+        let refused = canvas.connect("engineering", "design").unwrap_err();
+        assert_eq!(
+            refused.message(),
+            "Design accepts none of the actions Engineering sends. It accepts design.requested."
+        );
+        assert_eq!(canvas.connect("canvas", "planning"), Err(EditError::NoTrigger));
+        canvas.add_node("acme.review/agent", (1., 2.), None).unwrap();
+        canvas.connect("planning", "agent").unwrap();
+        let link = canvas.workflow().links.iter().find(|link| link.to == "agent").unwrap();
+        assert_eq!(link.trigger.as_deref(), Some("ticket.ready"));
+    }
+
+    #[test]
+    fn a_node_exposes_its_options_and_their_values_persist() {
+        let mut canvas = default_canvas();
+        let design = canvas.node_details("design").unwrap();
+        assert_eq!(design.accepts, ["design.requested"]);
+        assert_eq!(design.options.len(), 1);
+        assert_eq!(design.options[0].0.id, "directions");
+        assert_eq!(design.options[0].1, json!(4));
+        canvas.set_option("design", "directions", json!(2)).unwrap();
+        assert_eq!(canvas.set_option("design", "directions", json!(40)), Err(EditError::BadValue));
+        assert_eq!(canvas.set_option("design", "colour", json!(true)), Err(EditError::UnknownOption));
+        assert_eq!(canvas.node_details("design").unwrap().options[0].1, json!(2));
+        let value = serde_json::to_value(canvas.workflow()).unwrap();
+        let stored = value["nodes"].as_array().unwrap().iter().find(|node| node["id"] == "design").unwrap();
+        assert_eq!(stored["config"], json!({ "directions": 2 }));
+        round_trips(&canvas);
+        let reopened = WorkflowCanvas::from_view(
+            &ProjectWorkflowView { workflow: parse(&value).unwrap(), source: ProjectWorkflowSource::Saved },
+            offers(),
+        );
+        assert_eq!(reopened.node_details("design").unwrap().options[0].1, json!(2));
+
+        canvas.add_node("acme.review/agent", (1., 2.), None).unwrap();
+        assert_eq!(canvas.node_details("agent").unwrap().options[0].0.title, "Strict review");
+        canvas.set_option("agent", "strict", json!(true)).unwrap();
+    }
+
+    #[test]
+    fn a_move_keeps_unknown_fields() {
         let mut workflow = default_project_workflow().clone();
         workflow.rest.insert("origin".into(), json!("community"));
         workflow.nodes[0].rest.insert("note".into(), json!("keep"));
         let mut canvas = WorkflowCanvas::showing(workflow, offers());
         assert!(canvas.move_node("design", 8., 9.));
-        assert_eq!(canvas.connect("planning", "agent"), Err(EditError::MissingNode));
-        let effect = canvas.connect("design", "engineering");
-        assert_eq!(effect, Err(EditError::DuplicateLink));
-        assert_eq!(canvas.connect("planning", "planning"), Err(EditError::SelfLink));
-        let review = canvas.catalog().into_iter().find(|entry| entry.id == "acme.review/agent").unwrap();
-        canvas.apply_menu("add", (1., 2.), Some(&review));
-        canvas.connect("planning", "agent").unwrap();
-        let link = canvas.workflow().links.iter().find(|link| link.to == "agent").unwrap();
-        assert_eq!(link.trigger.as_deref(), Some("ticket.ready"));
         assert_eq!(canvas.workflow().rest.get("origin").and_then(|value| value.as_str()), Some("community"));
         let planning = canvas.workflow().nodes.iter().find(|node| node.id == "planning").unwrap();
         assert_eq!(planning.rest.get("note"), Some(&json!("keep")));

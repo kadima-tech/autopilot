@@ -7,7 +7,7 @@
       "view": "autopilot.planning/view",
       "surface": "planning",
       "capability": "planning",
-      "subscribes": ["work.reported"],
+      "subscribes": ["work.reported", "work.state_changed"],
       "emits": ["design.requested", "ticket.ready", "direction.proposed"],
       "prompt": ["role.pm", "tool.planning.pm"],
       "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory"],
@@ -106,6 +106,17 @@
       "capability": "design",
       "subscribes": ["design.requested"],
       "emits": ["design.approved"],
+      "options": [
+        {
+          "id": "directions",
+          "title": "Directions per round",
+          "kind": "number",
+          "min": 1,
+          "max": 8,
+          "default": 4,
+          "help": "How many directions the first design round explores when a ticket does not say."
+        }
+      ],
       "prompt": ["role.design"],
       "tools": [],
       "widgets": ["design.brief", "design.stage", "design.question", "design.gate", "design.options", "approval", "run.progress", "error"],
