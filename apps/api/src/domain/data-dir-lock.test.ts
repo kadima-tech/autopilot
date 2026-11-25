@@ -70,20 +70,31 @@ test("processes racing for one stale lock produce exactly one owner", async () =
     try {
       await acquireDataDirLock(${JSON.stringify(root)});
       console.log("won");
-      setTimeout(() => {}, 1500);
+      // Hold the lock until every racer has answered; the test ends this process.
+      setInterval(() => {}, 60_000);
     } catch {
       console.log("lost");
     }
   `;
   const racers = Array.from({ length: 4 }, () =>
-    new Promise<string>((resolve) => {
+    new Promise<{ child: ReturnType<typeof spawn>; answer: string }>((resolve) => {
       const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script]);
       let out = "";
       child.stdout.on("data", (chunk) => (out += chunk));
-      child.on("exit", () => resolve(out.trim()));
+      const answered = setInterval(() => {
+        if (!out.includes("\n")) return;
+        clearInterval(answered);
+        resolve({ child, answer: out.trim() });
+      }, 20);
+      child.on("exit", () => {
+        clearInterval(answered);
+        resolve({ child, answer: out.trim() });
+      });
     }),
   );
-  const results = await Promise.all(racers);
+  const answers = await Promise.all(racers);
+  for (const { child } of answers) child.kill();
+  const results = answers.map((a) => a.answer);
   assert.equal(results.filter((r) => r === "won").length, 1, `results: ${results.join(", ")}`);
   await rm(root, { recursive: true, force: true });
 });

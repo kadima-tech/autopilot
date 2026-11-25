@@ -1,4 +1,4 @@
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
@@ -51,50 +51,67 @@ export function attachHelpers(base: Omit<Db, "one">): Db {
 export async function acquireDataDirLock(dir: string): Promise<() => Promise<void>> {
   const lockPath = path.join(dir, "autopilot.lock");
   await mkdir(dir, { recursive: true });
+  const taken = () => new Error(`Another Autopilot process took ${lockPath} while this one was starting.`);
 
-  // Exclusive create, so two processes starting together cannot both read a
-  // stale lock and both take it.
-  for (let attempt = 0; ; attempt += 1) {
+  if (!(await createLock(lockPath))) {
+    refuseLiveOwner(await lockOwner(lockPath), dir);
+    // Only the holder of the takeover file may replace a stale lock, so two
+    // processes that both judged it stale cannot both end up owning it.
+    const takeover = `${lockPath}.takeover`;
+    if (!(await createTakeover(takeover))) throw taken();
     try {
-      await writeFile(lockPath, `${process.pid} ${new Date().toISOString()}\n`, { encoding: "utf8", flag: "wx" });
-      break;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST" || attempt > 0) {
-        if ((err as NodeJS.ErrnoException).code === "EEXIST") {
-          throw new Error(`Another Autopilot process took ${lockPath} while this one was starting.`);
-        }
-        throw err;
-      }
+      refuseLiveOwner(await lockOwner(lockPath), dir);
+      await unlink(lockPath).catch(() => undefined);
+      if (!(await createLock(lockPath))) throw taken();
+    } finally {
+      await unlink(takeover).catch(() => undefined);
     }
-    let pid = Number.NaN;
-    try {
-      pid = Number((await readFile(lockPath, "utf8")).trim().split(/\s+/)[0]);
-    } catch {
-      /* unreadable: treat as stale */
-    }
-    if (Number.isFinite(pid) && pid > 0 && pid !== process.pid && isProcessAlive(pid)) {
-      throw new Error(
-        `Another Autopilot process (pid ${pid}) is already using ${dir}. ` +
-          "Two processes over one database corrupt it — stop the other one first.",
-      );
-    }
-    await unlink(lockPath).catch(() => undefined);
-  }
-  // A racer that judged the same stale lock may have removed ours; whoever's pid
-  // is in the file after the dust settles owns the directory.
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  const owner = Number((await readFile(lockPath, "utf8").catch(() => "")).trim().split(/\s+/)[0]);
-  if (owner !== process.pid) {
-    throw new Error(`Another Autopilot process took ${lockPath} while this one was starting.`);
   }
   return async () => {
-    try {
-      const current = await readFile(lockPath, "utf8");
-      if (Number(current.trim().split(/\s+/)[0]) === process.pid) await unlink(lockPath);
-    } catch {
-      /* already gone */
-    }
+    if ((await lockOwner(lockPath)) === process.pid) await unlink(lockPath).catch(() => undefined);
   };
+}
+
+/** A takeover file older than this was left by a process that died taking over. */
+const TAKEOVER_STALE_MS = 10_000;
+
+async function createLock(lockPath: string): Promise<boolean> {
+  try {
+    await writeFile(lockPath, `${process.pid} ${new Date().toISOString()}\n`, { encoding: "utf8", flag: "wx" });
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw err;
+  }
+}
+
+async function createTakeover(takeover: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await writeFile(takeover, `${process.pid}\n`, { encoding: "utf8", flag: "wx" });
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      const age = Date.now() - ((await stat(takeover).catch(() => null))?.mtimeMs ?? 0);
+      if (age < TAKEOVER_STALE_MS) return false;
+      await unlink(takeover).catch(() => undefined);
+    }
+  }
+  return false;
+}
+
+/** The pid in the lock file; `NaN` when it is gone or unreadable, which counts as stale. */
+async function lockOwner(lockPath: string): Promise<number> {
+  return Number((await readFile(lockPath, "utf8").catch(() => "")).trim().split(/\s+/)[0] || Number.NaN);
+}
+
+function refuseLiveOwner(pid: number, dir: string): void {
+  if (Number.isFinite(pid) && pid > 0 && pid !== process.pid && isProcessAlive(pid)) {
+    throw new Error(
+      `Another Autopilot process (pid ${pid}) is already using ${dir}. ` +
+        "Two processes over one database corrupt it — stop the other one first.",
+    );
+  }
 }
 
 function isProcessAlive(pid: number): boolean {
