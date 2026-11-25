@@ -21,12 +21,12 @@ const HTML_PREVIEW = 1_500;
 
 /** The operations, worded once for both tools' usage and the agent's instructions. */
 const OPERATIONS = [
-  'room.add {id, title, brief?, feature?, role?:"proposal"|"app"}',
-  "room.update {room, title?, brief?, feature?}",
+  'room.add {id, title, brief?, feature?, role?:"proposal"|"app", app?}',
+  "room.update {room, title?, brief?, feature?, app?}",
   "room.remove {room}",
   "room.current {room}",
   "room.merge {room}",
-  "rooms.combine {id, title, frames:[frameId…], feature?}",
+  "rooms.combine {id, title, frames:[frameId…], feature?, app?}",
   'frame.add {id, room, name, heading?, detail?, action?, next?, x?, y?, note?, kind?:"screen"|"design"|"html"|"image", design?, html?, image?}',
   "frame.update {frame, …any frame.add field; next:null unlinks}",
   "frame.remove {frame}",
@@ -53,7 +53,7 @@ export const PLACEMENT = [
  * instructions and the capture tool.
  */
 export const APP_DISCOVERY = [
-  `Mapping the app: the app room shows the product as it is, each screen rebuilt as a design frame from canvas elements so every part can be selected; never put a screenshot or HTML page in it. Create it with room.add id "app", role "app" when missing.`,
+  `Mapping the app: the app room shows the product as it is, each screen rebuilt as a design frame from canvas elements so every part can be selected; never put a screenshot or HTML page in it. Create it with room.add id "app", role "app" when missing. One app room per application; a proposal gives its app room id as app.`,
   `To see a screen, render it with ${CAPTURE_TOOL}: it returns the screenshot as a file to open as your reference and never changes the canvas.`,
   "Rebuild it at the screenshot's size in points: chrome, navigation, lists, tabs, inputs, buttons, badges and text, with real labels and colours. Lay frames out left to right in the order a user meets them; set action to the control that leads on and next to the frame it opens.",
   "Finish what was asked: map every screen (each tab and view reachable from the navigation) unless the user named some; never stop after the first screen to ask what next. Hand back only when all are done or one cannot be rendered, saying which.",
@@ -80,10 +80,10 @@ export const TICKET_ROUNDS = [
 export const AGENT_INSTRUCTIONS: AgentExtension = {
   role: "canvas",
   instructions: [
-    `The design canvas is your shared workspace with the user. Read it first with ${READ_TOOL}; change it only with ${APPLY_TOOL}. Rooms with role "app" hold the product as it is; "proposal" rooms are directions for a feature.`,
+    `The design canvas is your shared workspace with the user. Read it first with ${READ_TOOL}; change it only with ${APPLY_TOOL}. Role "app" rooms hold the product as it is; "proposal" rooms are directions for a feature.`,
     APP_DISCOVERY,
-    "Design shotgun: for a new feature or an ambiguous request, propose two to four distinct directions, each its own proposal room with the same feature name, a one-line brief and linked frames for the flow. Give rooms and frames ids for links. New proposal rooms appear at once; changes to the app room or to rooms the user owns or made current wait for the user to apply them, so say what you proposed.",
-    "When the user picks a direction or combines frames, use room.current, rooms.combine and room.merge as they ask. Build screens as design frames; use image frames with a URL or data URI only for generated images in proposals, and open the images the user attaches when they are references for a screen.",
+    "Design shotgun: for a new feature or an ambiguous request, propose 2-4 distinct directions, each its own proposal room with the same feature name, a brief and linked frames. Give rooms and frames ids to link them. New proposal rooms appear at once; changes to the app room or to rooms the user owns or made current wait for the user to apply them, so say so.",
+    "When the user picks a direction or combines frames, use room.current, rooms.combine and room.merge as they ask. Build screens as design frames; use image frames with a URL or data URI only for generated images in proposals, and open images the user attaches as references.",
     DESIGN_GUIDE,
   ].join(" "),
 };

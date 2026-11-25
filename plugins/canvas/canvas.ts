@@ -95,6 +95,12 @@ export interface CanvasRoom {
   role: z.infer<typeof RoomRole>;
   /** The feature a proposal is a direction for; directions for one feature are alternatives. */
   feature: string;
+  /**
+   * The app room a proposal is a direction for. Empty (and absent in older
+   * documents) means the project's first app, so a single-app project never
+   * names one.
+   */
+  app?: string;
   /** The direction made current among its feature's alternatives. */
   current: boolean;
   /** The direction has been added to the app room. */
@@ -155,8 +161,10 @@ export const CanvasOp = z.discriminatedUnion("op", [
     brief: text.optional(),
     role: RoomRole.optional(),
     feature: title.optional(),
+    /** For a proposal: the id of the app room it is for; omit for the first app. */
+    app: id.optional(),
   }),
-  z.object({ op: z.literal("room.update"), room: id, title: title.min(1).optional(), brief: text.optional(), feature: title.optional() }),
+  z.object({ op: z.literal("room.update"), room: id, title: title.min(1).optional(), brief: text.optional(), feature: title.optional(), app: id.optional() }),
   z.object({ op: z.literal("room.remove"), room: id }),
   /** Make a direction current among its feature's alternatives. */
   z.object({ op: z.literal("room.current"), room: id }),
@@ -169,6 +177,7 @@ export const CanvasOp = z.discriminatedUnion("op", [
     title: title.min(1),
     brief: text.optional(),
     feature: title.optional(),
+    app: id.optional(),
     frames: z.array(id).min(1).max(100),
   }),
   z.object({ op: z.literal("frame.add"), id: id.optional(), room: id, ...frameFields }),
@@ -275,6 +284,13 @@ export function nextSlot(frames: CanvasFrame[], room: string): { x: number; y: n
   return { x: left + (index % ROW_LENGTH) * FRAME_STEP_X, y: top + Math.floor(index / ROW_LENGTH) * FRAME_STEP_Y };
 }
 
+/** The app room a room belongs to: an app room is its own; a proposal's is the one it names, else the first. */
+export function appRoomOf(rooms: CanvasRoom[], room: CanvasRoom): CanvasRoom | undefined {
+  if (room.role === "app") return room;
+  const apps = rooms.filter((candidate) => candidate.role === "app");
+  return apps.find((candidate) => candidate.id === room.app) ?? apps[0];
+}
+
 /** Feature directions are lettered A, B, C… in the order they were added. */
 export function roomStamp(rooms: CanvasRoom[], room: CanvasRoom): string {
   if (room.role === "app") return "App";
@@ -308,6 +324,11 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
   const touched = new Set<CanvasFrame>();
   /** Frames placed for someone (the agent's, or any given no position), cleared of the others after the batch. */
   const placed = new Set<CanvasFrame>();
+  const appNamed = (key: string) => {
+    const found = rooms.find((candidate) => candidate.id === key && candidate.role === "app");
+    if (!found) throw new CanvasError(`"${key}" is not an app room on the canvas.`);
+    return found;
+  };
   const room = (key: string) => {
     const found = rooms.find((candidate) => candidate.id === key);
     if (!found) throw new CanvasError(`There is no room "${key}" on the canvas.`);
@@ -324,8 +345,9 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
     taken.add(wanted);
     return wanted;
   };
-  const appRoom = () => {
-    const existing = rooms.find((candidate) => candidate.role === "app");
+  /** The app room a proposal is for; the first app when it names none, created when there is none. */
+  const appRoom = (forRoom?: CanvasRoom) => {
+    const existing = forRoom ? appRoomOf(rooms, forRoom) : rooms.find((candidate) => candidate.role === "app");
     if (existing) return existing;
     const created: CanvasRoom = {
       id: claim(undefined, "room", "app"), title: "Application", brief: "", role: "app", feature: "", current: true, merged: false, author,
@@ -354,9 +376,8 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
     switch (op.op) {
       case "room.add": {
         const role = op.role ?? "proposal";
-        if (role === "app" && rooms.some((candidate) => candidate.role === "app")) {
-          throw new CanvasError("The canvas already has an app room.");
-        }
+        if (role === "app" && op.app) throw new CanvasError("An app room does not belong to another app.");
+        if (op.app) appNamed(op.app);
         const feature = role === "app" ? "" : op.feature?.trim() || op.title;
         const first = role === "proposal" && !rooms.some((candidate) => candidate.role === "proposal" && candidate.feature === feature);
         rooms.push({
@@ -365,6 +386,7 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
           brief: op.brief ?? "",
           role,
           feature,
+          ...(op.app ? { app: op.app } : {}),
           current: role === "app" || first,
           merged: false,
           author,
@@ -376,6 +398,10 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
         if (op.title !== undefined) target.title = op.title;
         if (op.brief !== undefined) target.brief = op.brief;
         if (op.feature !== undefined && target.role === "proposal") target.feature = op.feature.trim() || target.title;
+        if (op.app !== undefined) {
+          if (target.role !== "proposal") throw new CanvasError("Only a proposal belongs to an app.");
+          target.app = appNamed(op.app).id;
+        }
         break;
       }
       case "room.remove": {
@@ -401,7 +427,7 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
         if (target.role !== "proposal") throw new CanvasError("Only a proposal can be added to the app.");
         const sources = frames.filter((candidate) => candidate.room === target.id);
         if (!sources.length) throw new CanvasError(`"${target.title}" has no frames to add.`);
-        const app = appRoom();
+        const app = appRoom(target);
         const appFrames = frames.filter((candidate) => candidate.room === app.id);
         const origin = appFrames.length
           ? { x: Math.min(...appFrames.map((candidate) => candidate.x)), y: Math.max(...appFrames.map((candidate) => candidate.y)) + FRAME_STEP_Y }
@@ -420,6 +446,9 @@ export function applyOps(doc: CanvasDoc, ops: CanvasOp[], author: Author): Canva
         const created: CanvasRoom = {
           id: claim(op.id, "room", op.title), title: op.title, brief: op.brief ?? "", role: "proposal", feature, current: false, merged: false, author,
         };
+        const sourceRoom = rooms.find((candidate) => candidate.id === sources[0]!.room);
+        const appId = op.app ? appNamed(op.app).id : sourceRoom?.role === "app" ? sourceRoom.id : sourceRoom?.app;
+        if (appId) created.app = appId;
         rooms.push(created);
         copyFrames(sources, created.id, { x: CANVAS_ORIGIN.x, y: bottom(frames) + ROOM_GAP });
         break;

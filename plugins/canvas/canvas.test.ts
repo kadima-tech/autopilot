@@ -779,3 +779,21 @@ test("approving the chosen proposal pins it for engineering, and a workflow that
   // Approved, the choice is closed.
   for (const action of ["choose", "approve", "reset"]) assert.equal((await post(action, { frame: "r1p1" })).json().error, APPROVED_CLOSED);
 });
+
+test("a project can hold several apps and a proposal is merged into the app it is for", () => {
+  let doc = emptyCanvas("p");
+  doc = applyOps(doc, [
+    { op: "room.add", id: "web", title: "Web", role: "app" },
+    { op: "room.add", id: "mobile", title: "Mobile", role: "app" },
+    { op: "room.add", id: "pm", title: "Mobile login", feature: "Login", app: "mobile" },
+    { op: "room.add", id: "pw", title: "Plain login", feature: "Plain" },
+    { op: "frame.add", id: "fm", room: "pm", name: "Login" },
+    { op: "frame.add", id: "fw", room: "pw", name: "Login" },
+  ], "user");
+  assert.equal(doc.rooms.filter((room) => room.role === "app").length, 2);
+  assert.throws(() => applyOps(doc, [{ op: "room.add", id: "x", title: "X", app: "pm" }], "user"), CanvasError);
+  doc = applyOps(doc, [{ op: "room.merge", room: "pm" }, { op: "room.merge", room: "pw" }], "user");
+  const inRoom = (room: string) => doc.frames.filter((frame) => frame.room === room).length;
+  assert.equal(inRoom("mobile"), 1);
+  assert.equal(inRoom("web"), 1, "a proposal naming no app goes to the first app");
+});
