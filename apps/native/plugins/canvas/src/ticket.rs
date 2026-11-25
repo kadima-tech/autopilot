@@ -4,12 +4,15 @@
 //! its isolated canvas instead of the application canvas: a banner saying the
 //! application canvas is unchanged, the rounds of proposals as columns (the
 //! newest at the right, proposals stacked in each), and the ticket's design
-//! sub-agent paired beside them. Wording and rules are in `tickets`.
+//! sub-agent's composer docked under them, as the application canvas docks
+//! its agent's. Wording and rules are in `tickets`.
 
 use super::inspector::{heading, muted, section};
 use super::sheet::Mode;
 use super::tickets::{self, Ticket, TicketPage};
+use super::agent::dock;
 use super::{AgentChat, CanvasScreen};
+use autopilot_chat::Transcript;
 use autopilot_kit::screen::{self, Coalesced, ScreenEvent};
 use autopilot_shared::api::encode as path;
 use autopilot_ui::theme::{color, text, theme};
@@ -22,8 +25,6 @@ use serde_json::json;
 
 /// A proposal card's width in a round's column.
 const CARD_W: f32 = 220.;
-/// The paired agent panel's width.
-const PANEL_W: f32 = 340.;
 const BAR_H: f32 = 46.;
 
 /// The design ticket open on its isolated canvas.
@@ -153,6 +154,10 @@ impl CanvasScreen {
         ) else {
             return;
         };
+        // Like the application canvas, only the composer shows, docked under the rounds.
+        agent
+            .chat
+            .update(cx, |chat, cx| chat.set_transcript(Transcript::Hidden, cx));
         if let Some(text) = request {
             agent.chat.update(cx, |chat, cx| chat.send_text(text, cx));
         }
@@ -331,6 +336,11 @@ impl CanvasScreen {
                 self.tickets().into_iter().find(|ticket| ticket.id == id)
             })
             .unwrap_or_default();
+        let page = self.ticket.as_ref().and_then(|open| open.page.as_ref());
+        let note = page
+            .map(|page| tickets::chosen_note(&page.canvas, &ticket))
+            .unwrap_or_else(|| tickets::NOTHING_CHOSEN.to_owned());
+        let rounds = page.map_or(0, |page| tickets::rounds(&page.canvas).len());
         let header = div()
             .h(px(BAR_H))
             .flex_none()
@@ -347,7 +357,27 @@ impl CanvasScreen {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tickets::isolated_title(&ticket)),
             )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().size(px(7.)).rounded_full().bg(color(base.green)))
+                    .child(muted(tickets::PAIRED)),
+            )
             .child(div().flex_1())
+            .child(muted(note))
+            .child(
+                Button::new("canvas-ticket-newest", tickets::NEWEST)
+                    .disabled(rounds == 0)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if let Some(open) = this.ticket.as_ref() {
+                            open.columns.scroll_to_item(rounds.saturating_sub(1));
+                        }
+                        cx.notify();
+                    })),
+            )
             .child(
                 div()
                     .text_size(text::control())
@@ -376,9 +406,9 @@ impl CanvasScreen {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.render_rounds(&ticket, window, cx))
-                    .child(self.render_paired(&ticket, cx)),
+                    .child(self.render_rounds(&ticket, window, cx)),
             )
+            .child(self.render_ticket_dock())
             .into_any_element()
     }
 
@@ -484,49 +514,16 @@ impl CanvasScreen {
         columns.into_any_element()
     }
 
-    /// The design sub-agent paired with the ticket's view.
-    fn render_paired(&self, ticket: &Ticket, cx: &mut Context<Self>) -> AnyElement {
-        let base = theme().base;
-        let open = self.ticket.as_ref();
-        let chat: AnyElement = match open.and_then(|open| open.agent.as_ref()) {
+    /// The ticket's sub-agent composer, docked under the rounds as the
+    /// application canvas docks its agent's.
+    fn render_ticket_dock(&self) -> AnyElement {
+        let composer: AnyElement = match self.ticket.as_ref().and_then(|open| open.agent.as_ref()) {
             Some(agent) => agent.chat.clone().into_any_element(),
-            None => muted("Opening the design agent…").into_any_element(),
+            None => div()
+                .p(px(13.))
+                .child(muted(tickets::OPENING_AGENT))
+                .into_any_element(),
         };
-        let note = open
-            .and_then(|open| open.page.as_ref())
-            .map(|page| tickets::chosen_note(&page.canvas, ticket))
-            .unwrap_or_else(|| tickets::NOTHING_CHOSEN.to_owned());
-        let rounds = open
-            .and_then(|open| open.page.as_ref())
-            .map_or(0, |page| tickets::rounds(&page.canvas).len());
-        div()
-            .flex_none()
-            .w(px(PANEL_W))
-            .m(px(12.))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .p(px(10.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(color(base.line))
-            .bg(color(base.panel))
-            .child(heading(tickets::AGENT_HEADING))
-            .child(div().child(Chip::new(tickets::PAIRED).dot(base.green).small()))
-            .child(div().flex_1().min_h_0().flex().flex_col().child(chat))
-            .child(
-                div().flex().gap(px(6.)).child(
-                    Button::new("canvas-ticket-newest", tickets::NEWEST)
-                        .disabled(rounds == 0)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if let Some(open) = this.ticket.as_ref() {
-                                open.columns.scroll_to_item(rounds.saturating_sub(1));
-                            }
-                            cx.notify();
-                        })),
-                ),
-            )
-            .child(muted(note))
-            .into_any_element()
+        dock().child(composer).into_any_element()
     }
 }

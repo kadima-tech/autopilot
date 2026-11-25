@@ -1,7 +1,8 @@
 //! The design agent's surfaces: the Agent tab holds its whole conversation
 //! beside its pending change and the first mapping pass, and the Canvas tab
 //! docks the same conversation's composer under the canvas, so the composer
-//! stays at the bottom whichever tab is open.
+//! stays at the bottom whichever tab is open. An open design ticket docks its
+//! sub-agent's composer in the same strip (`dock`).
 
 use super::inspector::{heading, muted, section};
 use super::model::{DISCOVER, DISCOVER_HINT};
@@ -177,7 +178,6 @@ impl CanvasScreen {
     /// the composer, which the Agent tab shows at the bottom of its
     /// conversation in the same place.
     pub(super) fn render_dock(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let base = theme().base;
         let composer: AnyElement = match &self.agent {
             Some(agent) => agent.chat.clone().into_any_element(),
             None => div()
@@ -190,15 +190,25 @@ impl CanvasScreen {
                 .into_any_element(),
         };
         let pending = self.canvas().is_some_and(|canvas| canvas.pending.is_some());
-        div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .bg(color(base.panel))
-            .border_t_1()
-            .border_color(color(base.line))
+        dock()
             .when(pending, |el| el.child(self.render_review("canvas-dock-pending", false, cx)))
             .child(composer)
             .into_any_element()
     }
+}
+
+/// The strip under a canvas that holds a design agent's composer: the
+/// application canvas's agent, or an open design ticket's sub-agent.
+pub(super) fn dock() -> Div {
+    let base = theme().base;
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .bg(color(base.panel))
+        .border_t_1()
+        .border_color(color(base.line))
+}
+
+impl CanvasScreen {
 }
