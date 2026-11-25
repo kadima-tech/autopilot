@@ -2,8 +2,11 @@
 //!
 //!   cargo run -p autopilot-plugin-workflow --example editor -- --capture out.png --capture-hidden
 //!   cargo run -p autopilot-plugin-workflow --example editor -- --menu --capture menu.png --capture-hidden
+//!   … --node design      the inspector for a node, with its options
+//!   … --link planning    the inspector for the first line out of a node
+//!   … --drop design      the Add menu after a line from a node is dropped on empty canvas
 
-use autopilot_plugin_workflow::WorkflowScreen;
+use autopilot_plugin_workflow::{PreviewState, WorkflowScreen};
 use autopilot_ui::harness;
 use autopilot_ui::theme::{color, theme, UI_FONT};
 use gpui::{
@@ -28,11 +31,13 @@ impl Render for Preview {
 }
 
 fn main() {
-    let mut menu = false;
-    let capture = harness::fixture_flags(|arg, _| {
-        if arg == "--menu" {
-            menu = true;
-        }
+    let mut state = PreviewState::Plain;
+    let capture = harness::fixture_flags(|arg, value| match arg {
+        "--menu" => state = PreviewState::Menu,
+        "--node" => state = PreviewState::Node(value().unwrap_or_default()),
+        "--link" => state = PreviewState::Link(value().unwrap_or_default()),
+        "--drop" => state = PreviewState::Dropped(value().unwrap_or_default()),
+        _ => {}
     });
 
     Application::new().run(move |cx: &mut App| {
@@ -48,7 +53,7 @@ fn main() {
         };
         let window = cx.open_window(harness::window_options(&capture, options), |window, cx| {
             cx.new(|cx| {
-                let screen = cx.new(|cx| WorkflowScreen::preview(menu, cx));
+                let screen = cx.new(|cx| WorkflowScreen::preview(state.clone(), cx));
                 if let Some(request) = capture.request() {
                     harness::capture_after(request, window, cx);
                 }
