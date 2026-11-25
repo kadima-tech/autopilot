@@ -1,15 +1,14 @@
 //! The Planning screen's tabs besides the conversation (History,
-//! Breakouts, Board, Plan; Notes is `note.rs`) and the active-work panel. Each reads the
+//! Breakouts, Board, Plan; Notes is `note.rs`). Each reads the
 //! same endpoint as its web counterpart.
 
 use super::PlanningScreen;
-use autopilot_kit::cards::{self, card, hint, title};
-use autopilot_kit::screen::{section_head, tab_body, ScreenEvent};
-use autopilot_shared::planning::{active_work, history_entry, PlanningTab};
-use autopilot_shared::present::{now_seconds, relative_time, status_label};
+use autopilot_kit::cards::{self, hint, title};
+use autopilot_kit::screen::{section_head, tab_body};
+use autopilot_shared::planning::{history_entry, PlanningTab};
+use autopilot_shared::present::{now_seconds, relative_time};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_shared::panel_sizes::{panels, Edge};
-use autopilot_ui::{markdown, Button, Count, EmptyNote, Panel, Pill, Resizable};
+use autopilot_ui::{markdown, Button, EmptyNote};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
 
 pub(super) fn note(text_: impl Into<SharedString>) -> AnyElement {
@@ -153,91 +152,5 @@ impl PlanningScreen {
                 )
             })
             .into_any_element()
-    }
-
-    /// The right-hand panel: the project's work in progress or waiting for a
-    /// review or merge, each with a way into Engineering.
-    pub(super) fn render_active_work(&self, cx: &mut Context<Self>) -> AnyElement {
-        let base = theme().base;
-        let list = self
-            .project
-            .as_deref()
-            .map(|project| active_work(&self.workstreams, project))
-            .unwrap_or_default();
-        let count = list.len();
-        let rows: Vec<AnyElement> = list
-            .into_iter()
-            .map(|ws| {
-                let id = ws.id.clone();
-                card()
-                    .flex_none()
-                    .child(div().flex().child(Pill::new(
-                        ws.status.clone(),
-                        status_label(&ws.status).to_owned(),
-                    )))
-                    .child(title(ws.title.clone()))
-                    .children(ws.attentions.iter().map(|attention| {
-                        div()
-                            .text_size(text::small())
-                            .text_color(color(base.amber))
-                            .child(attention.title.clone())
-                    }))
-                    .child(
-                        div().flex().child(
-                            Button::new(
-                                SharedString::from(format!("open-eng-{id}")),
-                                "Open Engineering ›",
-                            )
-                            .on_click(cx.listener(
-                                move |_, _: &ClickEvent, _, cx| {
-                                    cx.emit(ScreenEvent::OpenWorkstream(id.clone()))
-                                },
-                            )),
-                        ),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-        let panel = Panel::new()
-            .size_full()
-            .border_l_1()
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .px(px(14.))
-                    .py(px(12.))
-                    .border_b_1()
-                    .border_color(color(base.line))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(section_head("Active work", None))
-                            .child(Count::new(count)),
-                    )
-                    .child(hint("Running, or ready for review or merge.")),
-            )
-            .child(
-                div()
-                    .id("planning-active-work")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .p(px(12.))
-                    .when(rows.is_empty(), |el| {
-                        el.child(hint(
-                            "Nothing is in progress or waiting for review. Completed work is on the Board.",
-                        ))
-                    })
-                    .children(rows),
-            );
-        Resizable::new(panels::PLANNING_CONTEXT, Edge::Left, panel).into_any_element()
     }
 }
