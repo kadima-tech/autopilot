@@ -175,7 +175,7 @@ import {
   recordDiscovery,
   reopenDiscovery,
 } from "./discovery";
-import { deliverWorkflowEvent, discoveryGate, workflowEntryNodeId } from "./workflow-dispatch";
+import { changeEventPayload, deliverWorkflowEvent, discoveryGate, workflowEntryNodeId } from "./workflow-dispatch";
 import "./discovery-lead";
 import { ensureEngineeringHandler, setDiscoveryEngineeringStart } from "./ci-responder";
 import {
@@ -4280,6 +4280,7 @@ export class CommandService {
     if (await advanceProjectTaskForDelivery(this.db, ws.project_task_id, "in_review")) {
       this.boardChanged();
     }
+    await this.publishChangeEvent("pr.opened", ws, repo, change.provider, { number: change.number, url: change.url, title: draft.title });
 
     return {
       ok: true,
@@ -4302,6 +4303,48 @@ export class CommandService {
     const ahead = await this.repos.commitsAhead(repoPath, base.ref, branch);
     if (ahead === 0) return 0;
     return (await this.repos.hasMergeConflict(repoPath, base.ref, branch)) === true ? "conflict" : ahead;
+  }
+
+  /**
+   * Tell the project's workflow that a change request opened or moved, so a
+   * node linked on `pr.opened` / `pr.updated` (review) receives it. Delivery
+   * is downstream of the change: a failing handler never fails the open.
+   */
+  private async publishChangeEvent(
+    type: "pr.opened" | "pr.updated",
+    ws: Row,
+    repo: Row,
+    provider: string,
+    opened?: { number: number; url: string; title: string },
+  ): Promise<void> {
+    try {
+      let paths: string[] = [];
+      if (ws.workspace_mode !== "forge") {
+        paths = await this.repos
+          .diffNames(this.repos.mirrorPath(repo.id), String(ws.base_branch ?? "main"), String(ws.branch))
+          .catch(() => []);
+      }
+      const number = opened?.number ?? changeRequestNumber(ws.pr_number, ws.pr_url);
+      await deliverWorkflowEvent(this.db, {
+        projectId: String(ws.project_id),
+        type,
+        payload: changeEventPayload({
+          workstreamId: String(ws.id),
+          taskId: ws.project_task_id ? String(ws.project_task_id) : null,
+          repositoryId: String(repo.id),
+          remoteUrl: String(repo.remote_url),
+          provider,
+          number,
+          url: opened?.url ?? (ws.pr_url ? String(ws.pr_url) : null),
+          title: opened?.title ?? String(ws.title ?? ""),
+          head: String(ws.branch),
+          base: String(ws.base_branch ?? "main"),
+          paths,
+        }),
+      });
+    } catch (err) {
+      console.error(`Could not deliver ${type}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /** Record a failure without turning a completed run into a failed one. */
@@ -4375,7 +4418,9 @@ export class CommandService {
           `Could not update ${ws.pr_url}: ${err instanceof Error ? err.message : String(err)}`,
           false,
         );
+        return;
       }
+      await this.publishChangeEvent("pr.updated", ws, repo, provider.id);
       return;
     }
 

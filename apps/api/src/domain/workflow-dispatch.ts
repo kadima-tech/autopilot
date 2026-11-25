@@ -67,6 +67,33 @@ export async function deliverWorkflowEvent(db: Db, event: WorkflowPublish): Prom
   return { deliveries, results };
 }
 
+/**
+ * What `pr.opened` and `pr.updated` carry. `id` names the change request
+ * (repository and number) so every later event about it joins one record.
+ */
+export function changeEventPayload(change: {
+  workstreamId: string;
+  taskId: string | null;
+  repositoryId: string;
+  remoteUrl: string;
+  provider: string;
+  number: number | null;
+  url: string | null;
+  title: string;
+  head: string;
+  base: string;
+  paths: string[];
+}): Record<string, unknown> {
+  const { number, taskId, url, ...rest } = change;
+  return {
+    ...rest,
+    id: number != null ? `${change.repositoryId}#${number}` : change.workstreamId,
+    ...(number != null ? { number } : {}),
+    ...(taskId ? { taskId } : {}),
+    ...(url ? { url } : {}),
+  };
+}
+
 const DISCOVERY_VERDICTS = ["ready", "split", "blocked", "needs_human"] as const;
 
 interface DiscoveryJudgement {

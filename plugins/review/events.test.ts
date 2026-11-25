@@ -134,3 +134,14 @@ test("a payload without a package id is refused and emits nothing", async () => 
   assert.deepEqual(result, { ok: false, error: "A review event needs a package id." });
   assert.equal(emitted.length, 0);
 });
+
+test("the payload the platform publishes for an opened change is a review package", async () => {
+  const { changeEventPayload } = await import("../../apps/api/src/domain/workflow-dispatch");
+  const payload = changeEventPayload({
+    workstreamId: "ws_1", taskId: "ptask_1", repositoryId: "repo_1", remoteUrl: "https://github.com/a/b.git",
+    provider: "github", number: 7, url: "https://github.com/a/b/pull/7", title: "T", head: "h", base: "main", paths: ["a.ts"],
+  });
+  assert.equal(payload.id, "repo_1#7");
+  const signal = signalFromWorkflowEvent("pr.opened", payload);
+  assert.equal("error" in signal, false);
+});
