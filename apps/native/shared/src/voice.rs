@@ -21,8 +21,7 @@ pub mod view;
 
 pub use autopilot_contracts::views::{InstallJevView, JevKeySource};
 pub use autopilot_contracts::voice::{
-    VoiceOrigin as Origin, VoiceRoute, VoiceTarget, VoiceTargetKind as TargetKind, VoiceVia,
-    VoiceView,
+    VoiceOrigin as Origin, VoiceRoute, VoiceTarget, VoiceTargetKind as TargetKind, VoiceVia, VoiceView,
 };
 pub use settings::{SttEngine, SttProvider, VoiceSettings};
 pub use target::VoiceEvent;
@@ -122,9 +121,7 @@ pub enum Unavailable {
     PermissionDenied,
     /// The mode was on last time, but the models are gone.
     ModelsMissing,
-    Downloading {
-        percent: u8,
-    },
+    Downloading { percent: u8 },
     DownloadFailed(String),
     EngineFailed(String),
 }
@@ -209,16 +206,11 @@ pub enum State {
     Waiting,
     /// Capturing a command. `speaking` holds the deadline off while the user
     /// is mid-sentence.
-    Listening {
-        deadline: Millis,
-        speaking: bool,
-    },
+    Listening { deadline: Millis, speaking: bool },
     Thinking(Thinking),
     /// A reply is being read aloud; capture is paused so the app does not
     /// hear itself.
-    Speaking {
-        id: u64,
-    },
+    Speaking { id: u64 },
 }
 
 impl State {
@@ -268,15 +260,11 @@ pub enum Action {
     StopWake,
     /// Start buffering a command. After the wake phrase the buffer begins a
     /// moment earlier, because the phrase is recognised after it ends.
-    StartCapture {
-        after_wake: bool,
-    },
+    StartCapture { after_wake: bool },
     /// Stop buffering and throw the audio away.
     StopCapture,
     /// Hand what was buffered to speech to text; answer with `transcribed`.
-    Transcribe {
-        id: u64,
-    },
+    Transcribe { id: u64 },
     Send {
         text: String,
         about: Option<VoiceTarget>,
@@ -284,10 +272,7 @@ pub enum Action {
     /// Ask the agent to stop its turn.
     StopTurn,
     /// Read `text` aloud; answer with `speech_finished(id)`.
-    Speak {
-        id: u64,
-        text: String,
-    },
+    Speak { id: u64, text: String },
     StopSpeaking,
     Navigate(VoiceTarget),
 }
@@ -730,15 +715,8 @@ fn spoken_words(text: &str) -> Vec<String> {
 pub fn is_stop(transcript: &str) -> bool {
     matches!(
         spoken_words(transcript).join(" ").as_str(),
-        "stop"
-            | "stop it"
-            | "stop that"
-            | "stop listening"
-            | "cancel"
-            | "cancel it"
-            | "cancel that"
-            | "never mind"
-            | "nevermind"
+        "stop" | "stop it" | "stop that" | "stop listening" | "cancel" | "cancel it"
+            | "cancel that" | "never mind" | "nevermind"
     )
 }
 
@@ -752,10 +730,7 @@ pub fn strip_wake_phrase(transcript: &str) -> String {
             .find(|c: char| !c.is_alphanumeric())
             .unwrap_or(rest.len());
         let word = rest[..word_end].to_lowercase();
-        if !matches!(
-            word.as_str(),
-            "hey" | "autopilot" | "auto" | "pilot" | "otto"
-        ) {
+        if !matches!(word.as_str(), "hey" | "autopilot" | "auto" | "pilot" | "otto") {
             break;
         }
         rest = rest[word_end..].trim_start_matches(|c: char| !c.is_alphanumeric());
@@ -904,10 +879,7 @@ mod tests {
         voice.wake(0);
         voice.speech_started();
         assert_eq!(voice.tick(60_000), [], "mid-sentence is never cut off");
-        assert!(matches!(
-            voice.utterance_ended()[..],
-            [Action::Transcribe { .. }]
-        ));
+        assert!(matches!(voice.utterance_ended()[..], [Action::Transcribe { .. }]));
         assert_eq!(voice.state().label(), "Thinking…");
     }
 
@@ -926,11 +898,7 @@ mod tests {
         );
         assert_eq!(voice.heard.as_deref(), Some("what is blocked?"));
 
-        let actions = voice.reply(
-            "**Two** tasks are blocked: `ptask_84b3474923`.",
-            None,
-            5_000,
-        );
+        let actions = voice.reply("**Two** tasks are blocked: `ptask_84b3474923`.", None, 5_000);
         let [Action::StopCapture, Action::Speak { id: speech, text }] = &actions[..] else {
             panic!("expected speech, got {actions:?}");
         };
@@ -974,11 +942,7 @@ mod tests {
     fn capture_is_paused_while_the_app_speaks() {
         let (mut voice, _) = speaking(0);
         voice.speech_started();
-        assert_eq!(
-            voice.utterance_ended(),
-            [],
-            "its own voice is not a command"
-        );
+        assert_eq!(voice.utterance_ended(), [], "its own voice is not a command");
         assert_eq!(voice.tick(1_000_000), [], "speech has no deadline");
     }
 
@@ -1021,11 +985,7 @@ mod tests {
             [Action::StopTurn, Action::StartCapture { after_wake: true }]
         );
         assert!(matches!(voice.state(), State::Listening { .. }));
-        assert_eq!(
-            voice.reply("too late", None, 4_500).len(),
-            2,
-            "a reply in the new window is still spoken"
-        );
+        assert_eq!(voice.reply("too late", None, 4_500).len(), 2, "a reply in the new window is still spoken");
     }
 
     #[test]
@@ -1039,12 +999,7 @@ mod tests {
 
     #[test]
     fn stop_and_cancel_end_a_command_without_sending_it() {
-        for word in [
-            "Stop.",
-            "cancel",
-            "Never mind",
-            "Hey Autopilot, cancel that",
-        ] {
+        for word in ["Stop.", "cancel", "Never mind", "Hey Autopilot, cancel that"] {
             let (mut voice, id) = transcribing(0);
             assert_eq!(voice.transcribed(id, word, 1_000), [], "{word}");
             assert_eq!(voice.state(), &State::Waiting, "{word}");
@@ -1092,10 +1047,7 @@ mod tests {
             voice.transcription_failed(id, Failure::Transcription("x".into())),
             []
         );
-        assert_eq!(
-            voice.problem, None,
-            "a failed check is not the user's problem"
-        );
+        assert_eq!(voice.problem, None, "a failed check is not the user's problem");
         assert_eq!(voice.reply("Done.", None, 4_000).len(), 2);
     }
 
@@ -1140,11 +1092,7 @@ mod tests {
         assert_eq!(voice.state().label(), "Thinking…");
         assert_eq!(voice.transcription_failed(id, Failure::DictationOff), []);
         assert_eq!(voice.state(), &State::Waiting, "not left thinking");
-        assert!(voice
-            .problem
-            .as_deref()
-            .unwrap()
-            .starts_with("macOS Dictation is off."));
+        assert!(voice.problem.as_deref().unwrap().starts_with("macOS Dictation is off."));
         assert_eq!(voice.remedy, Some(Remedy::UseOfflineModel));
         assert_eq!(voice.tick(1_000_000), [], "nothing is pending");
 
@@ -1165,11 +1113,7 @@ mod tests {
         assert!(matches!(voice.state(), State::Thinking(_)));
         assert_eq!(voice.remedy, Some(Remedy::UseOfflineModel));
         voice.transcribed(next, "what needs me", 3_000);
-        assert_eq!(
-            (voice.problem.clone(), voice.remedy),
-            (None, None),
-            "a command that works clears it"
-        );
+        assert_eq!((voice.problem.clone(), voice.remedy), (None, None), "a command that works clears it");
 
         let (mut voice, id) = transcribing(0);
         voice.transcription_failed(id, Failure::ModelMissing);
@@ -1214,10 +1158,7 @@ mod tests {
             panic!("expected a spoken failure line, got {actions:?}");
         };
         assert_eq!(text, FAILED_LINE);
-        assert_eq!(
-            voice.problem.as_deref(),
-            Some("The agent stopped without a reply.")
-        );
+        assert_eq!(voice.problem.as_deref(), Some("The agent stopped without a reply."));
         voice.speech_finished(*id, 2_000);
         assert_eq!(
             voice.state(),
@@ -1227,17 +1168,11 @@ mod tests {
             }
         );
         let mut idle = waiting();
-        assert_eq!(
-            idle.turn_failed("a replayed failure"),
-            [],
-            "nothing was sent"
-        );
+        assert_eq!(idle.turn_failed("a replayed failure"), [], "nothing was sent");
 
         let mut voice = sent(0);
         assert_eq!(
-            voice
-                .reply("```\nfn main() {}\n```\nptask_84b3474923", None, 1_000)
-                .len(),
+            voice.reply("```\nfn main() {}\n```\nptask_84b3474923", None, 1_000).len(),
             2,
             "the code block notice is still spoken"
         );
@@ -1311,10 +1246,7 @@ mod tests {
         let mut voice = sent(0);
         assert_eq!(voice.prompt("First?", target(TargetKind::Task)), []);
         assert_eq!(voice.prompt("Second?", target(TargetKind::Board)), []);
-        assert!(
-            matches!(voice.state(), State::Thinking(_)),
-            "not interrupted"
-        );
+        assert!(matches!(voice.state(), State::Thinking(_)), "not interrupted");
 
         let actions = voice.reply("Done.", None, 1_000);
         let Action::Speak { id, .. } = actions[1] else {
@@ -1354,11 +1286,7 @@ mod tests {
         assert_eq!(voice.state().label(), "Downloading voice models · 0%");
         voice.download_progress(40);
         assert_eq!(voice.state().label(), "Downloading voice models · 40%");
-        assert_eq!(
-            voice.turn_on(false),
-            [],
-            "a download in flight is not started twice"
-        );
+        assert_eq!(voice.turn_on(false), [], "a download in flight is not started twice");
         assert_eq!(voice.models_ready(), [Action::StartWake]);
         assert_eq!(voice.state(), &State::Waiting);
         assert_eq!(voice.models_ready(), [], "only a download ends in a start");
@@ -1401,55 +1329,24 @@ mod tests {
         assert_eq!(voice.state().label(), "Microphone access is off");
         assert_eq!(voice.wake(0), []);
         assert_eq!(voice.turn_on(true), [Action::StartWake]);
-        assert_eq!(
-            voice.tick(1_000_000),
-            [],
-            "the queued question went with the failure"
-        );
+        assert_eq!(voice.tick(1_000_000), [], "the queued question went with the failure");
     }
 
     #[test]
     fn every_unavailable_state_has_a_label_a_reason_and_a_fix() {
         let cases = [
-            (
-                Unavailable::NoMicrophone("no input device".into()),
-                "No microphone",
-                "no input device",
-            ),
-            (
-                Unavailable::PermissionDenied,
-                "Microphone access is off",
-                "microphone",
-            ),
-            (
-                Unavailable::ModelsMissing,
-                "Voice models are missing",
-                "not every model",
-            ),
-            (
-                Unavailable::Downloading { percent: 7 },
-                "Downloading voice models · 7%",
-                "GitHub",
-            ),
-            (
-                Unavailable::DownloadFailed("timeout".into()),
-                "Voice models did not download",
-                "timeout",
-            ),
-            (
-                Unavailable::EngineFailed("bad model".into()),
-                "Voice is unavailable",
-                "bad model",
-            ),
+            (Unavailable::NoMicrophone("no input device".into()), "No microphone", "no input device"),
+            (Unavailable::PermissionDenied, "Microphone access is off", "microphone"),
+            (Unavailable::ModelsMissing, "Voice models are missing", "not every model"),
+            (Unavailable::Downloading { percent: 7 }, "Downloading voice models · 7%", "GitHub"),
+            (Unavailable::DownloadFailed("timeout".into()), "Voice models did not download", "timeout"),
+            (Unavailable::EngineFailed("bad model".into()), "Voice is unavailable", "bad model"),
         ];
         for (why, label, reason) in cases {
             assert_eq!(why.label(), label);
             assert!(why.reason().contains(reason), "{}", why.reason());
             assert!(why.fix().ends_with('.'), "{}", why.fix());
-            assert_eq!(
-                State::Unavailable(why).tone() == Tone::Faint,
-                label.starts_with("Downloading")
-            );
+            assert_eq!(State::Unavailable(why).tone() == Tone::Faint, label.starts_with("Downloading"));
         }
         assert_eq!(
             Unavailable::from(Failure::NoMicrophone("x".into())),
@@ -1459,9 +1356,7 @@ mod tests {
             Unavailable::from(Failure::Transcription("x".into())),
             Unavailable::EngineFailed(_)
         ));
-        assert!(Failure::SpeechAccessDenied
-            .message()
-            .contains("Speech Recognition"));
+        assert!(Failure::SpeechAccessDenied.message().contains("Speech Recognition"));
     }
 
     #[test]
@@ -1475,25 +1370,16 @@ mod tests {
             Failure::SpeechAccessDenied,
             Failure::DictationUnavailable("No English.".into()),
         ] {
-            assert_eq!(
-                failure.remedy(),
-                Some(Remedy::UseOfflineModel),
-                "{failure:?}"
-            );
+            assert_eq!(failure.remedy(), Some(Remedy::UseOfflineModel), "{failure:?}");
         }
-        assert!(Failure::SpeechAccessDenied
-            .message()
-            .contains("offline model"));
+        assert!(Failure::SpeechAccessDenied.message().contains("offline model"));
         assert_eq!(Failure::ModelMissing.remedy(), Some(Remedy::Retry));
         assert!(Failure::ModelMissing.message().contains("not on this Mac"));
         assert_eq!(Failure::Transcription("x".into()).remedy(), None);
         assert_eq!(Failure::NotSetUp("x".into()).remedy(), None);
 
         assert_eq!(Unavailable::ModelsMissing.remedy(), Some(Remedy::Retry));
-        assert_eq!(
-            Unavailable::DownloadFailed("x".into()).remedy(),
-            Some(Remedy::Retry)
-        );
+        assert_eq!(Unavailable::DownloadFailed("x".into()).remedy(), Some(Remedy::Retry));
         assert_eq!(Unavailable::PermissionDenied.remedy(), None);
         assert_eq!(Unavailable::Downloading { percent: 1 }.remedy(), None);
         assert_eq!(Remedy::UseOfflineModel.label(), "Use the offline model");
@@ -1534,7 +1420,10 @@ mod tests {
     #[test]
     fn turning_off_stops_whatever_was_running() {
         assert_eq!(waiting().turn_off(), [Action::StopWake]);
-        assert_eq!(sent(0).turn_off(), [Action::StopCapture, Action::StopWake]);
+        assert_eq!(
+            sent(0).turn_off(),
+            [Action::StopCapture, Action::StopWake]
+        );
         let (mut voice, _) = speaking(0);
         assert_eq!(voice.turn_off(), [Action::StopSpeaking, Action::StopWake]);
         assert_eq!(voice.state(), &State::Off);
@@ -1543,19 +1432,10 @@ mod tests {
 
     #[test]
     fn the_tail_of_the_wake_phrase_is_not_part_of_the_command() {
-        assert_eq!(
-            strip_wake_phrase("Hey Autopilot, open billing"),
-            "open billing"
-        );
+        assert_eq!(strip_wake_phrase("Hey Autopilot, open billing"), "open billing");
         assert_eq!(strip_wake_phrase("pilot. Open billing"), "Open billing");
-        assert_eq!(
-            strip_wake_phrase("Hey auto pilot open billing"),
-            "open billing"
-        );
-        assert_eq!(
-            strip_wake_phrase("Pilots are waiting"),
-            "Pilots are waiting"
-        );
+        assert_eq!(strip_wake_phrase("Hey auto pilot open billing"), "open billing");
+        assert_eq!(strip_wake_phrase("Pilots are waiting"), "Pilots are waiting");
         assert_eq!(strip_wake_phrase("Hey Autopilot"), "");
     }
 
@@ -1631,17 +1511,11 @@ https://example.com/x?token=abc. Key sk-live12345678901234 and `ws_e70a80fb6e`.\
         };
         let mut idle = waiting();
         idle.routed(route.clone());
-        assert_eq!(
-            idle.route, None,
-            "a replayed event outside an exchange is ignored"
-        );
+        assert_eq!(idle.route, None, "a replayed event outside an exchange is ignored");
 
         let mut voice = sent(0);
         voice.routed(route.clone());
-        assert_eq!(
-            view::thinking_label(voice.route.as_ref()),
-            "Thinking… (Jev was not confident: 0.42)"
-        );
+        assert_eq!(view::thinking_label(voice.route.as_ref()), "Thinking… (Jev was not confident: 0.42)");
         let via = VoiceVia {
             tier: 2,
             ms: 9_000,
@@ -1663,11 +1537,7 @@ https://example.com/x?token=abc. Key sk-live12345678901234 and `ws_e70a80fb6e`.\
         voice.reply = Some("Showing the board.".into());
         assert_eq!(voice.reply("", None, 1_000), [Action::StopCapture]);
         assert_eq!(voice.state(), &State::Waiting, "no follow-up window opens");
-        assert_eq!(
-            voice.reply.as_deref(),
-            Some("Showing the board."),
-            "the last real reply stays on show"
-        );
+        assert_eq!(voice.reply.as_deref(), Some("Showing the board."), "the last real reply stays on show");
         let mut blank = sent(0);
         assert_eq!(blank.reply("  \n", None, 1_000), [Action::StopCapture]);
     }

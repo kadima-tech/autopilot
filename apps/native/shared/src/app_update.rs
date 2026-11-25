@@ -483,9 +483,7 @@ mod tests {
     }
 
     fn answer(build: Option<u64>) -> DevBuilds {
-        DevBuilds {
-            release: build.map(release),
-        }
+        DevBuilds { release: build.map(release) }
     }
 
     #[test]
@@ -524,9 +522,7 @@ mod tests {
         assert_eq!(assess(&current, answer(None)), Check::UpToDate);
         assert_eq!(
             assess(&current, answer(Some(43))),
-            Check::Available {
-                release: release(43)
-            }
+            Check::Available { release: release(43) }
         );
     }
 
@@ -542,10 +538,7 @@ mod tests {
             "blockedReason": "A run is active (1 queued, leased, or running)."
         });
         let answer: DevBuilds = serde_json::from_value(json).unwrap();
-        assert!(matches!(
-            assess(&published(1), answer),
-            Check::Available { .. }
-        ));
+        assert!(matches!(assess(&published(1), answer), Check::Available { .. }));
     }
 
     #[test]

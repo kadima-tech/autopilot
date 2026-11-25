@@ -84,9 +84,7 @@ impl ZoomRange {
 pub fn wheel_zoom(pixels: f64, lines: f64) -> f64 {
     const PER_PIXEL: f64 = 0.002;
     const PER_LINE: f64 = 0.1;
-    (pixels * PER_PIXEL + lines * PER_LINE)
-        .exp()
-        .clamp(0.8, 1.25)
+    (pixels * PER_PIXEL + lines * PER_LINE).exp().clamp(0.8, 1.25)
 }
 
 /// Screen = world × zoom + pan.

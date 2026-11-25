@@ -1190,9 +1190,7 @@ pub fn apply_label(action: &Value) -> &'static str {
 fn action_label(input: &Value, target: &str) -> String {
     match text_at(input, "kind").as_str() {
         "create_task" => format!("Create task: {target}"),
-        "update_task" if text_at(input, "status") == "cancelled" => {
-            format!("Cancel task: {target}")
-        }
+        "update_task" if text_at(input, "status") == "cancelled" => format!("Cancel task: {target}"),
         "update_task" => format!("Update task: {target}"),
         "delegate" => format!("Start worker for {target}"),
         "archive_workstream" => format!("Archive workstream: {target}"),
@@ -1214,11 +1212,7 @@ fn action_label(input: &Value, target: &str) -> String {
         "create_repository" => {
             let owner = text_at(input, "owner");
             let name = text_at(input, "name");
-            let full = if owner.is_empty() {
-                name
-            } else {
-                format!("{owner}/{name}")
-            };
+            let full = if owner.is_empty() { name } else { format!("{owner}/{name}") };
             format!("Create {} repository {full}", text_at(input, "visibility"))
         }
         _ => "Project change".to_owned(),
@@ -1625,10 +1619,7 @@ mod tests {
             BreakoutFilter::CHIPS.map(BreakoutFilter::label),
             ["Open", "Closed", "Returned", "All"]
         );
-        assert_eq!(
-            BreakoutFilter::default(),
-            BreakoutFilter::Only(BreakoutState::Open)
-        );
+        assert_eq!(BreakoutFilter::default(), BreakoutFilter::Only(BreakoutState::Open));
     }
 
     fn widget(kind: WidgetKind, data: Value) -> ChatEntry {
@@ -1679,10 +1670,7 @@ mod tests {
             ..pm.clone()
         };
         assert_eq!(canvas.surface(), ChatSurface::Canvas);
-        assert!(
-            canvas.composer().attachments,
-            "the design agent takes images like any chat"
-        );
+        assert!(canvas.composer().attachments, "the design agent takes images like any chat");
         assert_eq!(canvas.composer().placeholder.idle, "Ask the design agent…");
         let mcp = PlanningConversation {
             kind: "mcp".into(),
@@ -1732,10 +1720,7 @@ mod tests {
             vec![
                 ("Outcome", "Users finish setup".to_owned()),
                 ("Acceptance criteria", "Setup completes".to_owned()),
-                (
-                    "Design",
-                    "Design required: New first-run screens".to_owned()
-                ),
+                ("Design", "Design required: New first-run screens".to_owned()),
             ]
         );
         let revision = json!({ "kind": "revised", "reason": "Tour is out of scope",
@@ -1830,17 +1815,10 @@ mod tests {
         assert_eq!(apply_label(&archive), "Archive workstream");
         assert_eq!(action_kind(&archive), "archive workstream");
         let reply = json!({ "action": { "kind": "message_workstream", "workstreamId": "ws_2", "text": "Yes" } });
-        assert_eq!(
-            action_title(&reply),
-            "ws_2",
-            "an untitled proposal falls back to the id"
-        );
+        assert_eq!(action_title(&reply), "ws_2", "an untitled proposal falls back to the id");
         assert_eq!(apply_label(&reply), "Send reply");
         assert_eq!(
-            outcome_title(
-                "action.result",
-                &json!({ "ok": true, "action": reply["action"] })
-            ),
+            outcome_title("action.result", &json!({ "ok": true, "action": reply["action"] })),
             "Applied · Reply in workstream: ws_2"
         );
         assert_eq!(
@@ -1856,41 +1834,18 @@ mod tests {
     #[test]
     fn worker_controls_say_what_they_do_to_the_workstream() {
         let cases = [
-            (
-                "stop_workstream",
-                "Stop run",
-                "Stop the run in workstream: Export",
-            ),
-            (
-                "retry_workstream",
-                "Retry run",
-                "Retry the run in workstream: Export",
-            ),
-            (
-                "fork_workstream",
-                "Continue in new workstream",
-                "Continue in a new workstream: Export",
-            ),
-            (
-                "fix_workstream_conflicts",
-                "Fix conflicts",
-                "Fix conflicts in workstream: Export",
-            ),
-            (
-                "unarchive_workstream",
-                "Unarchive workstream",
-                "Unarchive workstream: Export",
-            ),
+            ("stop_workstream", "Stop run", "Stop the run in workstream: Export"),
+            ("retry_workstream", "Retry run", "Retry the run in workstream: Export"),
+            ("fork_workstream", "Continue in new workstream", "Continue in a new workstream: Export"),
+            ("fix_workstream_conflicts", "Fix conflicts", "Fix conflicts in workstream: Export"),
+            ("unarchive_workstream", "Unarchive workstream", "Unarchive workstream: Export"),
         ];
         for (kind, button, outcome) in cases {
             let action = json!({ "action": { "kind": kind, "workstreamId": "ws_1", "workstreamTitle": "Export" } });
             assert_eq!(apply_label(&action), button, "{kind}");
             assert_eq!(action_title(&action), "Export", "{kind}");
             assert_eq!(
-                outcome_title(
-                    "action.result",
-                    &json!({ "ok": true, "action": action["action"] })
-                ),
+                outcome_title("action.result", &json!({ "ok": true, "action": action["action"] })),
                 format!("Applied · {outcome}"),
                 "{kind}"
             );
@@ -1911,10 +1866,7 @@ mod tests {
         assert_eq!(apply_label(&accept), "Accept risk & continue");
         assert_eq!(action_kind(&accept), "decide discovery");
         assert_eq!(
-            outcome_title(
-                "action.result",
-                &json!({ "ok": true, "action": accept["action"] })
-            ),
+            outcome_title("action.result", &json!({ "ok": true, "action": accept["action"] })),
             "Applied · Accept discovery risk: Move webhooks to the queue"
         );
         assert!(discovery_action_packages(&accept["action"]).is_empty());

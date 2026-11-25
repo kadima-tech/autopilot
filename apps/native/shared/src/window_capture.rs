@@ -250,10 +250,7 @@ pub fn preview_missing_note(bounds: PixelRect, reason: &str) -> String {
 mod tests {
     use super::*;
 
-    fn parse(
-        mut flags: CaptureFlags,
-        args: &[&str],
-    ) -> Result<(CaptureFlags, Vec<String>), String> {
+    fn parse(mut flags: CaptureFlags, args: &[&str]) -> Result<(CaptureFlags, Vec<String>), String> {
         let mut args = args.iter().map(|arg| (*arg).to_owned());
         let mut rest = Vec::new();
         while let Some(arg) = args.next() {
@@ -268,16 +265,8 @@ mod tests {
     fn capture_flags_are_taken_and_other_arguments_left() {
         let (flags, rest) = parse(
             CaptureFlags::app(),
-            &[
-                "--screen",
-                "work",
-                "--capture",
-                "/tmp/a.png",
-                "--capture-delay-ms",
-                "250",
-                "--exit-after-capture",
-                "--capture-hidden",
-            ],
+            &["--screen", "work", "--capture", "/tmp/a.png", "--capture-delay-ms", "250",
+              "--exit-after-capture", "--capture-hidden"],
         )
         .unwrap();
         assert_eq!(rest, ["--screen", "work"]);
@@ -368,12 +357,7 @@ mod tests {
     fn points_scale_to_pixels() {
         assert_eq!(
             PixelRect::from_points(10., 20., 30., 40., 2.),
-            PixelRect {
-                x: 20,
-                y: 40,
-                width: 60,
-                height: 80
-            }
+            PixelRect { x: 20, y: 40, width: 60, height: 80 }
         );
     }
 
@@ -385,19 +369,11 @@ mod tests {
     fn a_snapshot_is_stretched_over_its_bounds() {
         let mut dest = grid(4, 4, [0, 0, 0, 255]);
         let source = [1, 1, 1, 255, 2, 2, 2, 255];
-        let bounds = PixelRect {
-            x: 0,
-            y: 1,
-            width: 4,
-            height: 2,
-        };
+        let bounds = PixelRect { x: 0, y: 1, width: 4, height: 2 };
         assert_eq!(overlay(&mut dest, 4, &source, 2, bounds, bounds), 8);
         let row = |y: usize| dest[y * 16..y * 16 + 16].to_vec();
         assert_eq!(row(0), grid(4, 1, [0, 0, 0, 255]));
-        assert_eq!(
-            row(1),
-            [1, 1, 1, 255, 1, 1, 1, 255, 2, 2, 2, 255, 2, 2, 2, 255]
-        );
+        assert_eq!(row(1), [1, 1, 1, 255, 1, 1, 1, 255, 2, 2, 2, 255, 2, 2, 2, 255]);
         assert_eq!(row(2), row(1));
         assert_eq!(row(3), row(0));
     }
@@ -406,18 +382,8 @@ mod tests {
     fn a_snapshot_is_cut_to_its_clip_and_the_image() {
         let mut dest = grid(4, 4, [0, 0, 0, 255]);
         let source = grid(2, 2, [9, 9, 9, 255]);
-        let bounds = PixelRect {
-            x: -2,
-            y: -2,
-            width: 8,
-            height: 8,
-        };
-        let clip = PixelRect {
-            x: 1,
-            y: 1,
-            width: 10,
-            height: 2,
-        };
+        let bounds = PixelRect { x: -2, y: -2, width: 8, height: 8 };
+        let clip = PixelRect { x: 1, y: 1, width: 10, height: 2 };
         assert_eq!(overlay(&mut dest, 4, &source, 2, bounds, clip), 6);
         assert_eq!(&dest[0..4], [0, 0, 0, 255]);
         assert_eq!(&dest[(4 + 1) * 4..(4 + 1) * 4 + 4], [9, 9, 9, 255]);
@@ -427,23 +393,13 @@ mod tests {
     #[test]
     fn an_empty_snapshot_draws_nothing() {
         let mut dest = grid(2, 2, [0, 0, 0, 255]);
-        let bounds = PixelRect {
-            x: 0,
-            y: 0,
-            width: 2,
-            height: 2,
-        };
+        let bounds = PixelRect { x: 0, y: 0, width: 2, height: 2 };
         assert_eq!(overlay(&mut dest, 2, &[], 0, bounds, bounds), 0);
     }
 
     #[test]
     fn a_missing_preview_is_named_with_its_place() {
-        let bounds = PixelRect {
-            x: 10,
-            y: 20,
-            width: 300,
-            height: 200,
-        };
+        let bounds = PixelRect { x: 10, y: 20, width: 300, height: 200 };
         assert_eq!(
             preview_missing_note(bounds, "WebKit returned no snapshot"),
             "the web preview at 10,20 (300x200 px) is NOT in this image: WebKit returned no snapshot"

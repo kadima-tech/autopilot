@@ -590,10 +590,7 @@ mod tests {
     }
 
     fn reference_ids(spans: &[Span]) -> Vec<&str> {
-        spans
-            .iter()
-            .filter_map(|s| s.reference.as_deref())
-            .collect()
+        spans.iter().filter_map(|s| s.reference.as_deref()).collect()
     }
 
     #[test]
@@ -630,10 +627,7 @@ mod tests {
         let Block::Paragraph(spans) = &blocks[0] else {
             panic!("{blocks:?}")
         };
-        assert_eq!(
-            reference_ids(spans),
-            ["ptask_e6b7833df3", "paction_0a1b2c3d4e"]
-        );
+        assert_eq!(reference_ids(spans), ["ptask_e6b7833df3", "paction_0a1b2c3d4e"]);
         assert!(spans
             .iter()
             .filter(|s| s.reference.is_some())
@@ -648,10 +642,7 @@ mod tests {
                 other => panic!("{other:?}"),
             })
             .collect();
-        assert_eq!(
-            item_ids,
-            ["ws_40d8bfa532", "run_1f2e3d4c5b", "pnote_3580a4c83a"]
-        );
+        assert_eq!(item_ids, ["ws_40d8bfa532", "run_1f2e3d4c5b", "pnote_3580a4c83a"]);
     }
 
     #[test]
@@ -663,10 +654,7 @@ mod tests {
             panic!("{blocks:?}")
         };
         assert!(reference_ids(spans).is_empty());
-        assert_eq!(
-            plain(spans),
-            "Run autopilot task show ptask_aa11 or ptask_bb22."
-        );
+        assert_eq!(plain(spans), "Run autopilot task show ptask_aa11 or ptask_bb22.");
         assert!(spans.iter().any(|s| s.code));
         assert_eq!(
             spans.iter().find_map(|s| s.link.as_deref()),

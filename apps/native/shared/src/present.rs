@@ -27,11 +27,10 @@ pub use open_projects::{close_guard, tab_layout, CloseGuard, OpenProjects, Switc
 pub use projects::{filter_projects, organizations, project_filter, ProjectFilters, ProjectScope};
 pub use settings::{
     audit_action_label, audit_actor, audit_subject, computer_detail, computer_roles_label,
-    computer_state_label, computer_unavailable_heading, computer_work_line,
-    credential_created_line, credential_profiles_line, credential_used_line, device_approval_label,
-    device_approval_line, device_detail, device_fingerprint, device_kind_label, device_vault_label,
-    profiles_label, replace_credential_hint, revoke_warning, rotate_vault_offer,
-    worker_version_line, WRITE_ONLY_HINT,
+    computer_state_label, computer_unavailable_heading, computer_work_line, worker_version_line, credential_created_line, credential_profiles_line,
+    credential_used_line, device_approval_label, device_approval_line, device_detail,
+    device_fingerprint, device_kind_label, device_vault_label, profiles_label,
+    replace_credential_hint, revoke_warning, rotate_vault_offer, WRITE_ONLY_HINT,
 };
 pub use sidebar::{sidebar_groups, GroupKey, SidebarGroup, SidebarRow};
 
@@ -64,10 +63,7 @@ pub fn search_needle(query: &str) -> String {
 /// Whether any of `fields` contains `needle`, ignoring case. An empty
 /// needle matches everything; the caller passes it trimmed and lowercased.
 pub fn contains_needle(fields: &[&str], needle: &str) -> bool {
-    needle.is_empty()
-        || fields
-            .iter()
-            .any(|field| field.to_lowercase().contains(needle))
+    needle.is_empty() || fields.iter().any(|field| field.to_lowercase().contains(needle))
 }
 
 /// The English plural suffix for `count`: `""` for one, `"s"` otherwise.
@@ -217,9 +213,7 @@ pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(month <= 2), month, day)
 }
 
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// "Nov 20 · 02:19" in the machine's local time: when something ran.
 pub fn day_clock(iso: &str) -> String {
@@ -232,11 +226,7 @@ pub fn day_clock(iso: &str) -> String {
 pub fn day_clock_at_offset(utc_seconds: i64, offset_seconds: i64) -> String {
     let local = utc_seconds + offset_seconds;
     let (_, month, day) = civil_from_days(local.div_euclid(86_400));
-    format!(
-        "{} {day} · {}",
-        MONTHS[(month - 1) as usize],
-        clock_at_offset(utc_seconds, offset_seconds)
-    )
+    format!("{} {day} · {}", MONTHS[(month - 1) as usize], clock_at_offset(utc_seconds, offset_seconds))
 }
 
 /// "02:19:02" in the machine's local time: a log line's timestamp.
@@ -287,11 +277,7 @@ pub struct StateMark {
 
 impl StateMark {
     pub fn new(glyph: &'static str, label: impl Into<String>, tone: Tone) -> Self {
-        Self {
-            glyph,
-            label: label.into(),
-            tone,
-        }
+        Self { glyph, label: label.into(), tone }
     }
 }
 
@@ -618,11 +604,7 @@ impl ParsedDiff {
     pub fn file_lines(&self, path: &str) -> Option<Range<usize>> {
         let index = self.files.iter().position(|file| file.path == path)?;
         let start = self.files[index].first_line;
-        let end = self
-            .files
-            .get(index + 1)
-            .map(|file| file.first_line)
-            .unwrap_or(self.lines.len());
+        let end = self.files.get(index + 1).map(|file| file.first_line).unwrap_or(self.lines.len());
         Some(start..end)
     }
 }
@@ -645,11 +627,9 @@ pub fn diff_file_entries(numstat: &[NumStat], parsed: &ParsedDiff) -> Vec<DiffFi
     // A file header alone is not a textual diff: binary and rename-only files
     // have one, and the forge may have left every hunk out.
     let has_patch = |path: &str| {
-        parsed.file_lines(path).is_some_and(|range| {
-            parsed.lines[range]
-                .iter()
-                .any(|line| line.kind == DiffLineKind::Hunk)
-        })
+        parsed
+            .file_lines(path)
+            .is_some_and(|range| parsed.lines[range].iter().any(|line| line.kind == DiffLineKind::Hunk))
     };
     if numstat.is_empty() {
         return parsed
@@ -710,19 +690,11 @@ mod tests {
     fn a_reason_that_opens_with_its_status_word_is_not_prefixed_again() {
         use super::lead_with_reason;
         assert_eq!(lead_with_reason("Paused", ""), "Paused");
-        assert_eq!(
-            lead_with_reason("Paused", "Paused on the 5-hour limit."),
-            "Paused on the 5-hour limit."
-        );
-        assert_eq!(
-            lead_with_reason("Resumed", "from the last checkpoint"),
-            "Resumed · from the last checkpoint"
-        );
-        assert_eq!(
-            lead_with_reason("Paused", "Pausedness"),
-            "Paused · Pausedness"
-        );
+        assert_eq!(lead_with_reason("Paused", "Paused on the 5-hour limit."), "Paused on the 5-hour limit.");
+        assert_eq!(lead_with_reason("Resumed", "from the last checkpoint"), "Resumed · from the last checkpoint");
+        assert_eq!(lead_with_reason("Paused", "Pausedness"), "Paused · Pausedness");
     }
+
 
     #[test]
     fn one_paragraph_joins_lines_and_collapses_whitespace() {
@@ -863,34 +835,17 @@ mod tests {
             "diff --git a/src/a.rs b/src/a.rs\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ\n",
         );
         let numstat = vec![
-            NumStat {
-                path: "src/a.rs".to_owned(),
-                additions: 1,
-                deletions: 1,
-            },
-            NumStat {
-                path: "logo.png".to_owned(),
-                additions: 0,
-                deletions: 0,
-            },
+            NumStat { path: "src/a.rs".to_owned(), additions: 1, deletions: 1 },
+            NumStat { path: "logo.png".to_owned(), additions: 0, deletions: 0 },
         ];
         let files = diff_file_entries(&numstat, &parsed);
         assert_eq!(files.len(), 2);
         assert_eq!(files[0].path, "src/a.rs");
         assert!(files[0].has_patch);
         assert_eq!(files[1].path, "logo.png");
-        assert!(
-            !files[1].has_patch,
-            "a binary file is listed without a patch"
-        );
-        assert_eq!(
-            keep_diff_file(Some("logo.png"), &files).as_deref(),
-            Some("logo.png")
-        );
-        assert_eq!(
-            keep_diff_file(Some("gone.rs"), &files).as_deref(),
-            Some("src/a.rs")
-        );
+        assert!(!files[1].has_patch, "a binary file is listed without a patch");
+        assert_eq!(keep_diff_file(Some("logo.png"), &files).as_deref(), Some("logo.png"));
+        assert_eq!(keep_diff_file(Some("gone.rs"), &files).as_deref(), Some("src/a.rs"));
         assert_eq!(keep_diff_file(None, &files).as_deref(), Some("src/a.rs"));
     }
 

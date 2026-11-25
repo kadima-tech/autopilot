@@ -376,7 +376,8 @@ pub fn board_view<'a>(
         }
         let in_view = visible(task, filters);
         if !recent_enough(task, filters, now) {
-            hidden_by_touched += usize::from(in_view && in_scope(task, filters.scope, viewer));
+            hidden_by_touched +=
+                usize::from(in_view && in_scope(task, filters.scope, viewer));
             continue;
         }
         let column = BOARD_COLUMNS.iter().position(|c| c.status == task.status);
@@ -469,10 +470,7 @@ impl BoardView<'_> {
                 self.hidden_by_touched,
                 window.span()
             ),
-            Some(window) => format!(
-                "Every ticket here was touched in the last {}",
-                window.span()
-            ),
+            Some(window) => format!("Every ticket here was touched in the last {}", window.span()),
         }
     }
 
@@ -1144,10 +1142,7 @@ mod tests {
             ids(&filter_tasks(&tasks, "p", "Shop", &filters, now)),
             ["edge", "worked", "fresh"]
         );
-        assert_eq!(
-            view.touched_note(),
-            "2 not touched in the last 24 hours hidden"
-        );
+        assert_eq!(view.touched_note(), "2 not touched in the last 24 hours hidden");
         assert!(view.summary().ends_with(" · touched in the last 24 hours"));
 
         filters.touched_window = TouchedWindow::Month;

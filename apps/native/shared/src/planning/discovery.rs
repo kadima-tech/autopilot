@@ -108,12 +108,11 @@ pub fn accept_summary(discovery: &TaskDiscovery) -> String {
 /// The risks discovery found plus the ones each proposed package would remove.
 fn accepted_risks(discovery: &TaskDiscovery) -> Vec<String> {
     let mut risks: Vec<String> = Vec::new();
-    for risk in discovery.risks.iter().chain(
-        discovery
-            .packages
-            .iter()
-            .map(|package: &DiscoveryPackage| &package.risk),
-    ) {
+    for risk in discovery
+        .risks
+        .iter()
+        .chain(discovery.packages.iter().map(|package: &DiscoveryPackage| &package.risk))
+    {
         if !risks.contains(risk) {
             risks.push(risk.clone());
         }
@@ -134,10 +133,7 @@ pub fn evidence(discovery: &TaskDiscovery) -> Vec<(&'static str, String)> {
         ("Inspected", join(&discovery.inspected, "Nothing recorded")),
         (
             "Could not inspect",
-            join(
-                &discovery.could_not_inspect,
-                "None required for this assessment.",
-            ),
+            join(&discovery.could_not_inspect, "None required for this assessment."),
         ),
     ];
     if !discovery.risks.is_empty() {
@@ -288,16 +284,10 @@ mod tests {
     #[test]
     fn evidence_says_what_could_not_be_inspected() {
         let lines = evidence(&split());
-        assert_eq!(
-            lines[0],
-            ("Inspected", "Webhook dispatcher · Retry tests".to_owned())
-        );
+        assert_eq!(lines[0], ("Inspected", "Webhook dispatcher · Retry tests".to_owned()));
         assert_eq!(
             lines[1],
-            (
-                "Could not inspect",
-                "None required for this assessment.".to_owned()
-            )
+            ("Could not inspect", "None required for this assessment.".to_owned())
         );
         let blocked = TaskDiscovery {
             could_not_inspect: vec!["Staging queue".into()],

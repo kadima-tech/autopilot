@@ -56,9 +56,7 @@ impl FrameMeter {
         self.last = Some(at);
         let done = if paused {
             let burst = std::mem::take(&mut self.samples);
-            (burst.len() >= MIN_FRAMES)
-                .then(|| summarise(&burst))
-                .flatten()
+            (burst.len() >= MIN_FRAMES).then(|| summarise(&burst)).flatten()
         } else {
             None
         };
@@ -120,10 +118,7 @@ mod tests {
         let mut meter = FrameMeter::default();
         let start = Instant::now();
         meter.record(start, Duration::from_millis(3));
-        assert_eq!(
-            meter.record(start + PAUSE * 2, Duration::from_millis(3)),
-            None
-        );
+        assert_eq!(meter.record(start + PAUSE * 2, Duration::from_millis(3)), None);
     }
 
     #[test]

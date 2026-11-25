@@ -56,9 +56,7 @@ pub fn route_note(route: &VoiceRoute) -> Option<String> {
     let detail = detail.replace('_', " ");
     Some(match reason {
         "no_key" => "no Jev key is set".into(),
-        "jev_failed" if matches!(detail.as_str(), "timeout" | "unreachable") => {
-            format!("Jev could not be reached: {detail}")
-        }
+        "jev_failed" if matches!(detail.as_str(), "timeout" | "unreachable") => format!("Jev could not be reached: {detail}"),
         "jev_failed" if detail.is_empty() => "Jev failed".into(),
         "jev_failed" => format!("Jev failed: {detail}"),
         "jev_escalated" => "Jev found no fast answer".into(),
@@ -93,10 +91,7 @@ pub fn answered_label(via: &VoiceVia) -> String {
         1 => "Jev",
         _ => "agent",
     };
-    with_note(
-        format!("Answered in {:.1} s · {by}", via.ms as f64 / 1000.),
-        via.route().as_ref(),
-    )
+    with_note(format!("Answered in {:.1} s · {by}", via.ms as f64 / 1000.), via.route().as_ref())
 }
 
 #[cfg(test)]
@@ -118,9 +113,7 @@ mod tests {
         let planning = current(
             "planning",
             Some("proj_1"),
-            Some(
-                &json!({ "conversations": { "proj_1": "pconv_1", "proj_2": "pconv_2" }, "tab": "board" }),
-            ),
+            Some(&json!({ "conversations": { "proj_1": "pconv_1", "proj_2": "pconv_2" }, "tab": "board" })),
         );
         assert_eq!(
             serde_json::to_value(&planning).unwrap(),
@@ -131,11 +124,7 @@ mod tests {
             serde_json::to_value(&design).unwrap(),
             json!({ "screen": "design", "taskId": "ptask_1" })
         );
-        let projects = current(
-            "projects",
-            None,
-            Some(&json!({ "detailId": "proj_2", "tab": "" })),
-        );
+        let projects = current("projects", None, Some(&json!({ "detailId": "proj_2", "tab": "" })));
         assert_eq!(
             serde_json::to_value(&projects).unwrap(),
             json!({ "screen": "projects", "projectId": "proj_2" })
@@ -149,12 +138,7 @@ mod tests {
             json!({ "screen": "engineering" })
         );
         assert_eq!(
-            serde_json::to_value(current(
-                "acme.calendar",
-                Some("proj_1"),
-                Some(&json!({ "tab": "week" }))
-            ))
-            .unwrap(),
+            serde_json::to_value(current("acme.calendar", Some("proj_1"), Some(&json!({ "tab": "week" })))).unwrap(),
             json!({ "screen": "acme.calendar", "projectId": "proj_1" })
         );
         assert_eq!(
@@ -165,27 +149,17 @@ mod tests {
 
     #[test]
     fn the_answer_line_names_the_tier_and_the_time() {
-        let via = |tier, ms| VoiceVia {
-            tier,
-            ms,
-            ..VoiceVia::default()
-        };
+        let via = |tier, ms| VoiceVia { tier, ms, ..VoiceVia::default() };
         assert_eq!(answered_label(&via(0, 412)), "Answered in 0.4 s · instant");
         assert_eq!(answered_label(&via(1, 1_260)), "Answered in 1.3 s · Jev");
-        assert_eq!(
-            answered_label(&via(2, 14_000)),
-            "Answered in 14.0 s · agent"
-        );
+        assert_eq!(answered_label(&via(2, 14_000)), "Answered in 14.0 s · agent");
         let slow = VoiceVia {
             reason: Some("low_confidence".into()),
             confidence: Some(0.42),
             threshold: Some(0.6),
             ..via(2, 14_000)
         };
-        assert_eq!(
-            answered_label(&slow),
-            "Answered in 14.0 s · agent (Jev was not confident: 0.42)"
-        );
+        assert_eq!(answered_label(&slow), "Answered in 14.0 s · agent (Jev was not confident: 0.42)");
     }
 
     #[test]
@@ -197,49 +171,22 @@ mod tests {
         };
         assert_eq!(thinking_label(None), "Thinking…");
         for (reason, confidence, line) in [
-            (
-                "low_confidence",
-                Some(0.42),
-                "Thinking… (Jev was not confident: 0.42)",
-            ),
+            ("low_confidence", Some(0.42), "Thinking… (Jev was not confident: 0.42)"),
             ("low_confidence", None, "Thinking… (Jev was not confident)"),
-            (
-                "jev_failed:timeout",
-                None,
-                "Thinking… (Jev could not be reached: timeout)",
-            ),
-            (
-                "jev_failed:unreachable",
-                None,
-                "Thinking… (Jev could not be reached: unreachable)",
-            ),
-            (
-                "jev_failed:invalid_key",
-                None,
-                "Thinking… (Jev failed: invalid key)",
-            ),
+            ("jev_failed:timeout", None, "Thinking… (Jev could not be reached: timeout)"),
+            ("jev_failed:unreachable", None, "Thinking… (Jev could not be reached: unreachable)"),
+            ("jev_failed:invalid_key", None, "Thinking… (Jev failed: invalid key)"),
             ("jev_failed", None, "Thinking… (Jev failed)"),
-            (
-                "jev_escalated",
-                None,
-                "Thinking… (Jev found no fast answer)",
-            ),
+            ("jev_escalated", None, "Thinking… (Jev found no fast answer)"),
             ("no_fast_match", None, "Thinking… (no fast answer fits)"),
             ("no_key", None, "Thinking… (no Jev key is set)"),
             ("system_notice", None, "Thinking… (a notice from the app)"),
             ("a_later_reason", None, "Thinking…"),
         ] {
-            assert_eq!(
-                thinking_label(Some(&route(reason, confidence))),
-                line,
-                "{reason}"
-            );
+            assert_eq!(thinking_label(Some(&route(reason, confidence))), line, "{reason}");
         }
         for reason in autopilot_contracts::voice::VOICE_ROUTE_REASONS {
-            assert!(
-                route_note(&route(reason, None)).is_some(),
-                "{reason} has words"
-            );
+            assert!(route_note(&route(reason, None)).is_some(), "{reason} has words");
         }
     }
 }

@@ -508,11 +508,7 @@ mod tests {
             image_source("data:image/png;base64,iVBORw0KGgo="),
             Some(ImageSource::Inline(b"\x89PNG\r\n\x1a\n".to_vec()))
         );
-        assert_eq!(
-            image_source("data:image/svg+xml,<svg/>"),
-            None,
-            "only base64 is read"
-        );
+        assert_eq!(image_source("data:image/svg+xml,<svg/>"), None, "only base64 is read");
         assert_eq!(image_source("data:text/html;base64,PGI+"), None);
     }
 

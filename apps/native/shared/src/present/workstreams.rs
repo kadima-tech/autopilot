@@ -12,12 +12,10 @@ pub fn sort_recent(list: &mut [Workstream]) {
 pub fn merge_snapshot(held: &[Workstream], snapshot: Vec<Workstream>) -> Vec<Workstream> {
     let mut list: Vec<Workstream> = snapshot
         .into_iter()
-        .map(
-            |incoming| match held.iter().find(|ws| ws.id == incoming.id) {
-                Some(newer) if is_older(&incoming, newer) => newer.clone(),
-                _ => incoming,
-            },
-        )
+        .map(|incoming| match held.iter().find(|ws| ws.id == incoming.id) {
+            Some(newer) if is_older(&incoming, newer) => newer.clone(),
+            _ => incoming,
+        })
         .collect();
     sort_recent(&mut list);
     list
@@ -35,10 +33,7 @@ pub fn is_older(incoming: &Workstream, held: &Workstream) -> bool {
 /// stays so it can be restored). Returns whether its review state (status or
 /// change request) changed, or it is new to the list.
 pub fn upsert(list: &mut Vec<Workstream>, workstream: Workstream, keep: Option<&str>) -> bool {
-    if list
-        .iter()
-        .any(|held| held.id == workstream.id && is_older(&workstream, held))
-    {
+    if list.iter().any(|held| held.id == workstream.id && is_older(&workstream, held)) {
         return false;
     }
     if workstream.archived && keep != Some(workstream.id.as_str()) {
@@ -66,13 +61,7 @@ mod tests {
     use super::*;
 
     fn versioned(id: &str, version: i64, status: &str) -> Workstream {
-        Workstream {
-            id: id.into(),
-            version,
-            status: status.into(),
-            updated_at: format!("2026-01-0{version}"),
-            ..Default::default()
-        }
+        Workstream { id: id.into(), version, status: status.into(), updated_at: format!("2026-01-0{version}"), ..Default::default() }
     }
 
     #[test]
@@ -90,19 +79,9 @@ mod tests {
     #[test]
     fn a_snapshot_keeps_what_the_stream_already_made_newer() {
         let held = vec![versioned("a", 7, "done")];
-        let merged = merge_snapshot(
-            &held,
-            vec![versioned("a", 4, "running"), versioned("b", 2, "queued")],
-        );
-        assert_eq!(
-            merged.iter().find(|ws| ws.id == "a").unwrap().status,
-            "done"
-        );
-        assert_eq!(
-            merged.len(),
-            2,
-            "the snapshot decides which workstreams are listed"
-        );
+        let merged = merge_snapshot(&held, vec![versioned("a", 4, "running"), versioned("b", 2, "queued")]);
+        assert_eq!(merged.iter().find(|ws| ws.id == "a").unwrap().status, "done");
+        assert_eq!(merged.len(), 2, "the snapshot decides which workstreams are listed");
     }
 
     fn ws(id: &str, updated_at: &str, status: &str) -> Workstream {

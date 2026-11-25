@@ -449,13 +449,7 @@ pub fn allowance_meters(usage: &HarnessUsage) -> Vec<AllowanceMeter> {
         .collect::<Vec<_>>();
     // A reading that could not be refreshed is muted: it is never coloured as live.
     if usage.stale {
-        return meters
-            .into_iter()
-            .map(|meter| AllowanceMeter {
-                tone: Tone::Faint,
-                ..meter
-            })
-            .collect();
+        return meters.into_iter().map(|meter| AllowanceMeter { tone: Tone::Faint, ..meter }).collect();
     }
     meters
 }
@@ -464,12 +458,7 @@ pub fn allowance_meters(usage: &HarnessUsage) -> Vec<AllowanceMeter> {
 /// ago`) so an older value never passes for a live one. `None` while live.
 pub fn stale_label(usage: &HarnessUsage, now: i64) -> Option<String> {
     usage.stale.then(|| {
-        match usage
-            .fetched_at
-            .as_deref()
-            .map(|at| relative_time(at, now))
-            .filter(|age| !age.is_empty())
-        {
+        match usage.fetched_at.as_deref().map(|at| relative_time(at, now)).filter(|age| !age.is_empty()) {
             Some(age) => format!("read {age}"),
             None => "last known reading".to_owned(),
         }
@@ -478,8 +467,9 @@ pub fn stale_label(usage: &HarnessUsage, now: i64) -> Option<String> {
 
 /// The sentence a stale reading gets where there is room for one.
 pub fn stale_sentence(usage: &HarnessUsage, now: i64) -> Option<String> {
-    stale_label(usage, now)
-        .map(|label| format!("Showing the last known reading ({label}) until a refresh succeeds."))
+    stale_label(usage, now).map(|label| {
+        format!("Showing the last known reading ({label}) until a refresh succeeds.")
+    })
 }
 
 /// One account/credential's allowance, however many runtimes report it.
@@ -1053,16 +1043,11 @@ pub(crate) mod tests {
         harness.instances[0].usage.stale = true;
         harness.instances[0].usage.detail = Some("last refresh failed".into());
         let stale = shared_usage_groups(&harness).remove(0);
-        assert_eq!(
-            stale.allowance_note(now).as_deref(),
-            Some("last known reading")
-        );
+        assert_eq!(stale.allowance_note(now).as_deref(), Some("last known reading"));
         harness.instances[0].usage.fetched_at = Some("2026-11-21T10:00:00Z".into());
         let aged = shared_usage_groups(&harness).remove(0);
         assert_eq!(aged.allowance_note(now).as_deref(), Some("read 12m ago"));
-        assert!(!stale
-            .allowance_line(&harness)
-            .contains("last refresh failed"));
+        assert!(!stale.allowance_line(&harness).contains("last refresh failed"));
     }
 
     #[test]
@@ -1071,12 +1056,7 @@ pub(crate) mod tests {
         let mut usage = HarnessUsage {
             status: "ok".into(),
             fetched_at: Some("2026-11-21T10:00:00Z".into()),
-            windows: vec![UsageWindow {
-                key: "five_hour".into(),
-                label: "5-hour window".into(),
-                used_percent: Some(100.),
-                ..Default::default()
-            }],
+            windows: vec![UsageWindow { key: "five_hour".into(), label: "5-hour window".into(), used_percent: Some(100.), ..Default::default() }],
             ..Default::default()
         };
         assert_eq!(stale_label(&usage, now), None);
@@ -1094,17 +1074,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_fresh_report_of_an_account_outranks_a_stale_one_from_another_runtime() {
-        let fresh = HarnessUsage {
-            status: "ok".into(),
-            fetched_at: Some("2026-11-21T10:10:00Z".into()),
-            ..Default::default()
-        };
-        let stale = HarnessUsage {
-            status: "ok".into(),
-            stale: true,
-            fetched_at: Some("2026-11-21T09:00:00Z".into()),
-            ..Default::default()
-        };
+        let fresh = HarnessUsage { status: "ok".into(), fetched_at: Some("2026-11-21T10:10:00Z".into()), ..Default::default() };
+        let stale = HarnessUsage { status: "ok".into(), stale: true, fetched_at: Some("2026-11-21T09:00:00Z".into()), ..Default::default() };
         for merged in [merge_usage(&fresh, &stale), merge_usage(&stale, &fresh)] {
             assert!(!merged.stale);
             assert_eq!(merged.fetched_at.as_deref(), Some("2026-11-21T10:10:00Z"));

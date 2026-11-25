@@ -2,9 +2,7 @@
 //! (`VoiceMessage` in the server contract) and the chat's events as they
 //! arrive on the stream.
 
-use autopilot_contracts::voice::{
-    VoiceMessage, VoiceOrigin, VoiceRoute, VoiceTarget, VoiceVia, VoiceView,
-};
+use autopilot_contracts::voice::{VoiceMessage, VoiceOrigin, VoiceRoute, VoiceTarget, VoiceVia, VoiceView};
 use serde_json::Value;
 
 /// The body of `POST /api/voice/messages`. `view` is what the app is showing,
@@ -62,16 +60,10 @@ impl VoiceEvent {
             "ui.focus" => serde_json::from_value(payload.get("target")?.clone())
                 .ok()
                 .map(Self::Focus),
-            "voice.route" => serde_json::from_value(payload.clone())
-                .ok()
-                .map(Self::Route),
+            "voice.route" => serde_json::from_value(payload.clone()).ok().map(Self::Route),
             "turn.status" => {
                 let status = payload.get("status")?.as_str()?;
-                matches!(
-                    status,
-                    "failed" | "error" | "stopped" | "cancelled" | "canceled"
-                )
-                .then(|| {
+                matches!(status, "failed" | "error" | "stopped" | "cancelled" | "canceled").then(|| {
                     let detail = payload
                         .get("error")
                         .or_else(|| payload.get("reason"))
@@ -129,13 +121,7 @@ mod tests {
             ..VoiceTarget::of(VoiceTargetKind::Approval)
         };
         assert_eq!(
-            message_body(
-                "A deploy is waiting.",
-                "key-2",
-                VoiceOrigin::System,
-                Some(&about),
-                None
-            ),
+            message_body("A deploy is waiting.", "key-2", VoiceOrigin::System, Some(&about), None),
             json!({
                 "text": "A deploy is waiting.",
                 "requestKey": "key-2",
@@ -161,7 +147,9 @@ mod tests {
 
     #[test]
     fn only_a_final_agent_message_is_a_reply_and_it_carries_its_tier_when_sent() {
-        let message = |done: Value| json!({ "type": "agent.message", "payload": { "text": "Two are blocked.", "final": done } });
+        let message = |done: Value| {
+            json!({ "type": "agent.message", "payload": { "text": "Two are blocked.", "final": done } })
+        };
         assert_eq!(
             VoiceEvent::read(&message(json!(true))),
             Some(VoiceEvent::Reply {
@@ -189,15 +177,9 @@ mod tests {
         let Some(VoiceEvent::Reply { via: Some(via), .. }) = VoiceEvent::read(&slow) else {
             panic!("expected a reply with its route");
         };
-        assert_eq!(
-            via.route().map(|route| (route.reason, route.confidence)),
-            Some(("low_confidence".into(), Some(0.42)))
-        );
+        assert_eq!(via.route().map(|route| (route.reason, route.confidence)), Some(("low_confidence".into(), Some(0.42))));
         let odd = json!({ "type": "agent.message", "payload": { "text": "Done.", "final": true, "via": "soon" } });
-        assert!(matches!(
-            VoiceEvent::read(&odd),
-            Some(VoiceEvent::Reply { via: None, .. })
-        ));
+        assert!(matches!(VoiceEvent::read(&odd), Some(VoiceEvent::Reply { via: None, .. })));
     }
 
     #[test]
@@ -209,10 +191,7 @@ mod tests {
         let Some(VoiceEvent::Focus(target)) = VoiceEvent::read(&focus) else {
             panic!("expected a focus");
         };
-        assert_eq!(
-            (target.kind, target.task_id.as_deref()),
-            (VoiceTargetKind::Task, Some("ptask_1"))
-        );
+        assert_eq!((target.kind, target.task_id.as_deref()), (VoiceTargetKind::Task, Some("ptask_1")));
 
         let failed = json!({ "type": "turn.status", "payload": { "status": "failed", "error": "no harness" } });
         assert_eq!(

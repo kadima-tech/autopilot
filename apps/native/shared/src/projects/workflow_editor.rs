@@ -17,14 +17,9 @@ use crate::projects::workflow::{
     default_project_workflow, ProjectWorkflow, ProjectWorkflowSource, ProjectWorkflowView,
 };
 use crate::viewport::Rect;
-use autopilot_contracts::project_workflow::{
-    ProjectWorkflowLink, ProjectWorkflowNode, PROJECT_WORKFLOW_MAX_LINKS,
-    PROJECT_WORKFLOW_MAX_NODES,
-};
-use autopilot_contracts::workflow_events::{
-    builtin_node_containers, is_workflow_event, link_trigger, node_option_value, node_options,
-};
+use autopilot_contracts::project_workflow::{ProjectWorkflowLink, ProjectWorkflowNode, PROJECT_WORKFLOW_MAX_LINKS, PROJECT_WORKFLOW_MAX_NODES};
 pub use autopilot_contracts::workflow_events::{NodeChoice, NodeOption, NodeOptionKind};
+use autopilot_contracts::workflow_events::{builtin_node_containers, is_workflow_event, link_trigger, node_option_value, node_options};
 use serde_json::{json, Map, Value};
 
 /// The view id of the editor in a project's toggle.
@@ -128,10 +123,7 @@ impl EdgePath {
 
     /// How far `point` is from the nearest part of the line.
     pub fn distance(&self, point: (f64, f64)) -> f64 {
-        self.points
-            .windows(2)
-            .map(|pair| segment_distance(point, pair[0], pair[1]))
-            .fold(f64::INFINITY, f64::min)
+        self.points.windows(2).map(|pair| segment_distance(point, pair[0], pair[1])).fold(f64::INFINITY, f64::min)
     }
 }
 
@@ -182,35 +174,20 @@ pub fn container_offers(plugins: &[InstalledPlugin]) -> Vec<ContainerOffer> {
             id: container.id.clone(),
             plugin: container.plugin.clone(),
             title: container.title.clone(),
-            view: container
-                .view
-                .clone()
-                .unwrap_or_else(|| container.id.clone()),
+            view: container.view.clone().unwrap_or_else(|| container.id.clone()),
             capability: container.capability.clone(),
             emits: container.emits.clone(),
             subscribes: container.subscribes.clone(),
             options: container.options.clone(),
         });
     }
-    for plugin in plugins
-        .iter()
-        .filter(|plugin| plugin_in_effect(plugin, plugins))
-    {
-        for contribution in plugin
-            .manifest
-            .contributes
-            .iter()
-            .filter(|contribution| contribution.kind == KIND_NODE)
-        {
+    for plugin in plugins.iter().filter(|plugin| plugin_in_effect(plugin, plugins)) {
+        for contribution in plugin.manifest.contributes.iter().filter(|contribution| contribution.kind == KIND_NODE) {
             let id = format!("{}/{}", plugin.manifest.id, contribution.id);
             if offers.iter().any(|offer| offer.id == id) {
                 continue;
             }
-            let Some(capability) = contribution
-                .capability
-                .as_deref()
-                .filter(|capability| capability_name(capability))
-            else {
+            let Some(capability) = contribution.capability.as_deref().filter(|capability| capability_name(capability)) else {
                 continue;
             };
             offers.push(ContainerOffer {
@@ -219,18 +196,8 @@ pub fn container_offers(plugins: &[InstalledPlugin]) -> Vec<ContainerOffer> {
                 plugin: plugin.manifest.id.clone(),
                 title: contribution.title.clone(),
                 capability: capability.to_owned(),
-                emits: contribution
-                    .emits
-                    .iter()
-                    .filter(|event| is_workflow_event(event))
-                    .cloned()
-                    .collect(),
-                subscribes: contribution
-                    .subscribes
-                    .iter()
-                    .filter(|event| is_workflow_event(event))
-                    .cloned()
-                    .collect(),
+                emits: contribution.emits.iter().filter(|event| is_workflow_event(event)).cloned().collect(),
+                subscribes: contribution.subscribes.iter().filter(|event| is_workflow_event(event)).cloned().collect(),
                 options: node_options(&contribution.options),
             });
         }
@@ -270,19 +237,11 @@ pub struct MenuEntry {
 
 impl MenuEntry {
     fn on(action: MenuAction, label: &str) -> Self {
-        Self {
-            action,
-            label: label.to_owned(),
-            enabled: true,
-        }
+        Self { action, label: label.to_owned(), enabled: true }
     }
 
     fn off(action: MenuAction, label: String) -> Self {
-        Self {
-            action,
-            label,
-            enabled: false,
-        }
+        Self { action, label, enabled: false }
     }
 
     fn later(action: MenuAction, name: &str) -> Self {
@@ -309,17 +268,9 @@ pub enum EditError {
     NoTrigger,
     LeadLocked,
     /// The target accepts none of the actions the source sends.
-    NothingAccepted {
-        from: String,
-        to: String,
-        accepts: Vec<String>,
-    },
+    NothingAccepted { from: String, to: String, accepts: Vec<String> },
     /// The target does not accept this action.
-    NotAccepted {
-        event: String,
-        node: String,
-        accepts: Vec<String>,
-    },
+    NotAccepted { event: String, node: String, accepts: Vec<String> },
     UnknownOption,
     BadValue,
 }
@@ -337,27 +288,16 @@ impl EditError {
             Self::NoTrigger => "The node you are connecting from does not send any action.".into(),
             Self::LeadLocked => LEAD_LOCKED.into(),
             Self::NothingAccepted { from, to, accepts } => {
-                format!(
-                    "{to} accepts none of the actions {from} sends. {}",
-                    accepts_sentence(to, accepts)
-                )
+                format!("{to} accepts none of the actions {from} sends. {}", accepts_sentence(to, accepts))
             }
-            Self::NotAccepted {
-                event,
-                node,
-                accepts,
-            } => format!(
-                "{node} does not accept {event}. {}",
-                accepts_sentence(node, accepts)
-            ),
+            Self::NotAccepted { event, node, accepts } => format!("{node} does not accept {event}. {}", accepts_sentence(node, accepts)),
             Self::UnknownOption => "That node has no such option.".into(),
             Self::BadValue => "That value is not one this option allows.".into(),
         }
     }
 }
 
-const LEAD_LOCKED: &str =
-    "The Project Lead is where this project's work starts, so it cannot be removed.";
+const LEAD_LOCKED: &str = "The Project Lead is where this project's work starts, so it cannot be removed.";
 
 fn accepts_sentence(node: &str, accepts: &[String]) -> String {
     if accepts.is_empty() {
@@ -423,9 +363,7 @@ impl WorkflowCanvas {
     pub fn from_view(view: &ProjectWorkflowView, offers: Vec<ContainerOffer>) -> Self {
         let workflow = match view.source {
             ProjectWorkflowSource::Default => default_project_workflow().clone(),
-            ProjectWorkflowSource::Saved if view.workflow.nodes.is_empty() => {
-                default_project_workflow().clone()
-            }
+            ProjectWorkflowSource::Saved if view.workflow.nodes.is_empty() => default_project_workflow().clone(),
             ProjectWorkflowSource::Saved => view.workflow.clone(),
         };
         Self::showing(workflow, offers)
@@ -434,13 +372,7 @@ impl WorkflowCanvas {
     pub fn showing(mut workflow: ProjectWorkflow, offers: Vec<ContainerOffer>) -> Self {
         align_lead(&mut workflow);
         fold_return_links(&mut workflow);
-        let mut canvas = Self {
-            workflow,
-            offers,
-            nodes: Vec::new(),
-            edges: Vec::new(),
-            selection: None,
-        };
+        let mut canvas = Self { workflow, offers, nodes: Vec::new(), edges: Vec::new(), selection: None };
         canvas.rebuild();
         canvas
     }
@@ -460,16 +392,10 @@ impl WorkflowCanvas {
     /// Containers Add node can place. Given a node a line was dragged from,
     /// only those that accept one of its actions.
     pub fn catalog(&self, from: Option<&str>) -> Vec<AddableNode> {
-        let sends = from
-            .and_then(|from| self.offer_for(from))
-            .map(|offer| offer.emits.clone());
+        let sends = from.and_then(|from| self.offer_for(from)).map(|offer| offer.emits.clone());
         self.offers
             .iter()
-            .filter(|offer| {
-                sends
-                    .as_ref()
-                    .is_none_or(|sends| sends.iter().any(|event| offer.subscribes.contains(event)))
-            })
+            .filter(|offer| sends.as_ref().is_none_or(|sends| sends.iter().any(|event| offer.subscribes.contains(event))))
             .map(|offer| AddableNode {
                 id: offer.id.clone(),
                 title: offer.title.clone(),
@@ -494,9 +420,7 @@ impl WorkflowCanvas {
     pub fn select(&mut self, selection: Option<Selection>) {
         self.selection = selection.filter(|selection| match selection {
             Selection::Node(id) => self.workflow.nodes.iter().any(|node| &node.id == id),
-            Selection::Edge(link, part) => self.edges.iter().any(|edge| {
-                edge.link == *link && (*part == EdgePart::Action || edge.response.is_some())
-            }),
+            Selection::Edge(link, part) => self.edges.iter().any(|edge| edge.link == *link && (*part == EdgePart::Action || edge.response.is_some())),
         });
     }
 
@@ -510,10 +434,7 @@ impl WorkflowCanvas {
     }
 
     pub fn snapshot(&self) -> CanvasSnapshot {
-        CanvasSnapshot {
-            nodes: self.nodes.clone(),
-            edges: self.edges.clone(),
-        }
+        CanvasSnapshot { nodes: self.nodes.clone(), edges: self.edges.clone() }
     }
 
     pub fn node(&self, id: &str) -> Option<&CanvasNode> {
@@ -529,17 +450,10 @@ impl WorkflowCanvas {
     }
 
     pub fn empty_trigger_lane(&self) -> Option<(f64, f64)> {
-        if self.nodes.iter().any(|node| node.role == NodeRole::Trigger)
-            || self.edges.iter().any(|edge| edge.action.is_some())
-        {
+        if self.nodes.iter().any(|node| node.role == NodeRole::Trigger) || self.edges.iter().any(|edge| edge.action.is_some()) {
             return None;
         }
-        let top = self
-            .nodes
-            .iter()
-            .map(|node| node.y)
-            .reduce(f64::min)
-            .unwrap_or(0.);
+        let top = self.nodes.iter().map(|node| node.y).reduce(f64::min).unwrap_or(0.);
         Some((COLUMN_TRIGGER, top))
     }
 
@@ -570,10 +484,7 @@ impl WorkflowCanvas {
                 paths.push(EdgePath {
                     link: edge.link,
                     part: EdgePart::Response,
-                    points: (0..curve.len())
-                        .rev()
-                        .map(|index| beside(index, RESPONSE_GAP))
-                        .collect(),
+                    points: (0..curve.len()).rev().map(|index| beside(index, RESPONSE_GAP)).collect(),
                     label: Some(response.clone()),
                     label_at: beside(middle, RESPONSE_GAP + LABEL_OFFSET),
                     accepted: edge.response_accepted,
@@ -621,38 +532,19 @@ impl WorkflowCanvas {
     pub fn target_at(&self, hit: Hit) -> MenuTarget {
         match hit {
             Hit::Edge(link, part) => MenuTarget::Edge(link, part),
-            _ => self
-                .id_at(hit)
-                .map(|id| MenuTarget::Node(id.to_owned()))
-                .unwrap_or(MenuTarget::Canvas),
+            _ => self.id_at(hit).map(|id| MenuTarget::Node(id.to_owned())).unwrap_or(MenuTarget::Canvas),
         }
     }
 
     /// The right-click menu for one target.
     pub fn menu(&self, target: &MenuTarget) -> Vec<MenuEntry> {
         match target {
-            MenuTarget::Canvas => vec![
-                MenuEntry::on(MenuAction::Add, "Add node"),
-                MenuEntry::later(MenuAction::Layout, "Auto-layout"),
-            ],
+            MenuTarget::Canvas => vec![MenuEntry::on(MenuAction::Add, "Add node"), MenuEntry::later(MenuAction::Layout, "Auto-layout")],
             MenuTarget::Node(id) => {
-                let lead = self
-                    .workflow
-                    .nodes
-                    .iter()
-                    .any(|node| &node.id == id && node.lead);
-                let options = self
-                    .offer_for(id)
-                    .is_some_and(|offer| !offer.options.is_empty());
+                let lead = self.workflow.nodes.iter().any(|node| &node.id == id && node.lead);
+                let options = self.offer_for(id).is_some_and(|offer| !offer.options.is_empty());
                 vec![
-                    MenuEntry::on(
-                        MenuAction::Edit,
-                        if options {
-                            "Configure node"
-                        } else {
-                            "Show details"
-                        },
-                    ),
+                    MenuEntry::on(MenuAction::Edit, if options { "Configure node" } else { "Show details" }),
                     if lead {
                         MenuEntry::off(MenuAction::Delete, "Delete — the Project Lead stays".into())
                     } else {
@@ -662,16 +554,10 @@ impl WorkflowCanvas {
                 ]
             }
             MenuTarget::Edge(_, EdgePart::Action) => {
-                vec![
-                    MenuEntry::on(MenuAction::Edit, "Edit action"),
-                    MenuEntry::on(MenuAction::Delete, "Delete line"),
-                ]
+                vec![MenuEntry::on(MenuAction::Edit, "Edit action"), MenuEntry::on(MenuAction::Delete, "Delete line")]
             }
             MenuTarget::Edge(_, EdgePart::Response) => {
-                vec![
-                    MenuEntry::on(MenuAction::Edit, "Edit response"),
-                    MenuEntry::on(MenuAction::Delete, "Delete response"),
-                ]
+                vec![MenuEntry::on(MenuAction::Edit, "Edit response"), MenuEntry::on(MenuAction::Delete, "Delete response")]
             }
         }
     }
@@ -682,19 +568,12 @@ impl WorkflowCanvas {
         match target {
             MenuTarget::Canvas => return Ok(()),
             MenuTarget::Node(id) => {
-                let node = self
-                    .workflow
-                    .nodes
-                    .iter()
-                    .find(|node| &node.id == id)
-                    .ok_or(EditError::MissingNode)?;
+                let node = self.workflow.nodes.iter().find(|node| &node.id == id).ok_or(EditError::MissingNode)?;
                 if node.lead {
                     return Err(EditError::LeadLocked);
                 }
                 self.workflow.nodes.retain(|node| &node.id != id);
-                self.workflow
-                    .links
-                    .retain(|link| &link.from != id && &link.to != id);
+                self.workflow.links.retain(|link| &link.from != id && &link.to != id);
             }
             MenuTarget::Edge(link, EdgePart::Action) => {
                 if *link >= self.workflow.links.len() {
@@ -703,11 +582,7 @@ impl WorkflowCanvas {
                 self.workflow.links.remove(*link);
             }
             MenuTarget::Edge(link, EdgePart::Response) => {
-                self.workflow
-                    .links
-                    .get_mut(*link)
-                    .ok_or(EditError::MissingLink)?
-                    .response = None;
+                self.workflow.links.get_mut(*link).ok_or(EditError::MissingLink)?.response = None;
             }
         }
         self.selection = None;
@@ -729,8 +604,7 @@ impl WorkflowCanvas {
         let Some(node) = self.workflow.nodes.iter_mut().find(|node| node.id == id) else {
             return false;
         };
-        node.rest
-            .insert(POSITION.to_owned(), json!({ "x": x, "y": y }));
+        node.rest.insert(POSITION.to_owned(), json!({ "x": x, "y": y }));
         self.rebuild();
         true
     }
@@ -741,17 +615,10 @@ impl WorkflowCanvas {
         if from == to {
             return Err(EditError::SelfLink);
         }
-        if self.workflow.nodes.iter().all(|node| node.id != from)
-            || self.workflow.nodes.iter().all(|node| node.id != to)
-        {
+        if self.workflow.nodes.iter().all(|node| node.id != from) || self.workflow.nodes.iter().all(|node| node.id != to) {
             return Err(EditError::MissingNode);
         }
-        if self
-            .workflow
-            .links
-            .iter()
-            .any(|link| link.from == from && link.to == to)
-        {
+        if self.workflow.links.iter().any(|link| link.from == from && link.to == to) {
             return Err(EditError::DuplicateLink);
         }
         if self.workflow.links.len() >= PROJECT_WORKFLOW_MAX_LINKS {
@@ -761,36 +628,19 @@ impl WorkflowCanvas {
         if choices.is_empty() {
             return Err(EditError::NoTrigger);
         }
-        let trigger = choices
-            .iter()
-            .find(|choice| choice.accepted)
-            .map(|choice| choice.event.clone())
-            .ok_or_else(|| EditError::NothingAccepted {
-                from: self.title(from),
-                to: self.title(to),
-                accepts: self.accepts(to),
-            })?;
+        let trigger = choices.iter().find(|choice| choice.accepted).map(|choice| choice.event.clone()).ok_or_else(|| {
+            EditError::NothingAccepted { from: self.title(from), to: self.title(to), accepts: self.accepts(to) }
+        })?;
         let answered_already = |event: &str| {
             self.workflow.links.iter().any(|link| {
-                (link.from == to
-                    && link.to == from
-                    && link_trigger(link.trigger.as_deref(), link.label.as_deref()).as_deref()
-                        == Some(event))
-                    || (link.from == from
-                        && link.to == to
-                        && link.response.as_deref() == Some(event))
+                (link.from == to && link.to == from && link_trigger(link.trigger.as_deref(), link.label.as_deref()).as_deref() == Some(event))
+                    || (link.from == from && link.to == to && link.response.as_deref() == Some(event))
             })
         };
         let response = self
             .offer_for(from)
             .zip(self.offer_for(to))
-            .and_then(|(source, target)| {
-                target
-                    .emits
-                    .iter()
-                    .find(|event| source.subscribes.contains(event) && !answered_already(event))
-                    .cloned()
-            });
+            .and_then(|(source, target)| target.emits.iter().find(|event| source.subscribes.contains(event) && !answered_already(event)).cloned());
         self.workflow.links.push(ProjectWorkflowLink {
             from: from.to_owned(),
             to: to.to_owned(),
@@ -805,12 +655,7 @@ impl WorkflowCanvas {
 
     /// Place a container at `at`. Given the node a line was dragged from, the
     /// new node is connected to it, or nothing changes.
-    pub fn add_node(
-        &mut self,
-        offer_id: &str,
-        at: (f64, f64),
-        from: Option<&str>,
-    ) -> Result<String, EditError> {
+    pub fn add_node(&mut self, offer_id: &str, at: (f64, f64), from: Option<&str>) -> Result<String, EditError> {
         let before = self.workflow.clone();
         let id = self.add(offer_id, at.0, at.1)?;
         if let Some(from) = from {
@@ -827,16 +672,9 @@ impl WorkflowCanvas {
     /// Change the action a line carries. The target must accept it.
     pub fn set_action(&mut self, link: usize, event: &str) -> Result<(), EditError> {
         let (from, to) = self.ends(link)?;
-        let choice = self
-            .choices(&from, &to)
-            .into_iter()
-            .find(|choice| choice.event == event);
+        let choice = self.choices(&from, &to).into_iter().find(|choice| choice.event == event);
         if !choice.as_ref().is_some_and(|choice| choice.accepted) {
-            return Err(EditError::NotAccepted {
-                event: event.to_owned(),
-                node: self.title(&to),
-                accepts: self.accepts(&to),
-            });
+            return Err(EditError::NotAccepted { event: event.to_owned(), node: self.title(&to), accepts: self.accepts(&to) });
         }
         let stored = &mut self.workflow.links[link];
         stored.trigger = Some(event.to_owned());
@@ -852,16 +690,9 @@ impl WorkflowCanvas {
     pub fn set_response(&mut self, link: usize, event: Option<&str>) -> Result<(), EditError> {
         let (from, to) = self.ends(link)?;
         if let Some(event) = event {
-            let choice = self
-                .choices(&to, &from)
-                .into_iter()
-                .find(|choice| choice.event == event);
+            let choice = self.choices(&to, &from).into_iter().find(|choice| choice.event == event);
             if !choice.as_ref().is_some_and(|choice| choice.accepted) {
-                return Err(EditError::NotAccepted {
-                    event: event.to_owned(),
-                    node: self.title(&from),
-                    accepts: self.accepts(&from),
-                });
+                return Err(EditError::NotAccepted { event: event.to_owned(), node: self.title(&from), accepts: self.accepts(&from) });
             }
         }
         self.workflow.links[link].response = event.map(str::to_owned);
@@ -870,12 +701,7 @@ impl WorkflowCanvas {
     }
 
     /// Store an option's value on a node. The value must be one the option allows.
-    pub fn set_option(
-        &mut self,
-        node_id: &str,
-        option_id: &str,
-        value: Value,
-    ) -> Result<(), EditError> {
+    pub fn set_option(&mut self, node_id: &str, option_id: &str, value: Value) -> Result<(), EditError> {
         let option = self
             .offer_for(node_id)
             .and_then(|offer| offer.options.iter().find(|option| option.id == option_id))
@@ -884,15 +710,8 @@ impl WorkflowCanvas {
         if node_option_value(&option, Some(&value)) != value {
             return Err(EditError::BadValue);
         }
-        let node = self
-            .workflow
-            .nodes
-            .iter_mut()
-            .find(|node| node.id == node_id)
-            .ok_or(EditError::MissingNode)?;
-        node.config
-            .get_or_insert_with(Default::default)
-            .insert(option_id.to_owned(), value);
+        let node = self.workflow.nodes.iter_mut().find(|node| node.id == node_id).ok_or(EditError::MissingNode)?;
+        node.config.get_or_insert_with(Default::default).insert(option_id.to_owned(), value);
         self.rebuild();
         Ok(())
     }
@@ -906,24 +725,14 @@ impl WorkflowCanvas {
             title: node.title.clone(),
             container: offer.map(|offer| offer.title.clone()),
             lead: node.lead,
-            accepts: offer
-                .map(|offer| offer.subscribes.clone())
-                .unwrap_or_default(),
+            accepts: offer.map(|offer| offer.subscribes.clone()).unwrap_or_default(),
             sends: offer.map(|offer| offer.emits.clone()).unwrap_or_default(),
             options: offer
                 .map(|offer| {
                     offer
                         .options
                         .iter()
-                        .map(|option| {
-                            (
-                                option.clone(),
-                                node_option_value(
-                                    option,
-                                    stored.and_then(|config| config.get(&option.id)),
-                                ),
-                            )
-                        })
+                        .map(|option| (option.clone(), node_option_value(option, stored.and_then(|config| config.get(&option.id)))))
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -945,11 +754,7 @@ impl WorkflowCanvas {
     }
 
     fn ends(&self, link: usize) -> Result<(String, String), EditError> {
-        let link = self
-            .workflow
-            .links
-            .get(link)
-            .ok_or(EditError::MissingLink)?;
+        let link = self.workflow.links.get(link).ok_or(EditError::MissingLink)?;
         Ok((link.from.clone(), link.to.clone()))
     }
 
@@ -971,45 +776,22 @@ impl WorkflowCanvas {
     }
 
     fn accepts(&self, node_id: &str) -> Vec<String> {
-        self.offer_for(node_id)
-            .map(|offer| offer.subscribes.clone())
-            .unwrap_or_default()
+        self.offer_for(node_id).map(|offer| offer.subscribes.clone()).unwrap_or_default()
     }
 
     fn title(&self, node_id: &str) -> String {
-        self.workflow
-            .nodes
-            .iter()
-            .find(|node| node.id == node_id)
-            .map(|node| node.title.clone())
-            .unwrap_or_else(|| node_id.to_owned())
+        self.workflow.nodes.iter().find(|node| node.id == node_id).map(|node| node.title.clone()).unwrap_or_else(|| node_id.to_owned())
     }
 
     fn add(&mut self, offer_id: &str, x: f64, y: f64) -> Result<String, EditError> {
         if self.workflow.nodes.len() >= PROJECT_WORKFLOW_MAX_NODES {
             return Err(EditError::NodeLimit);
         }
-        let Some(offer) = self
-            .offers
-            .iter()
-            .find(|offer| offer.id == offer_id)
-            .cloned()
-        else {
+        let Some(offer) = self.offers.iter().find(|offer| offer.id == offer_id).cloned() else {
             return Err(EditError::UnknownNode);
         };
-        let id = unique_id(
-            &self.workflow.nodes,
-            offer.id.rsplit('/').next().unwrap_or("node"),
-        );
-        let order = self
-            .workflow
-            .nodes
-            .iter()
-            .map(|node| node.order)
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1)
-            .min(10_000);
+        let id = unique_id(&self.workflow.nodes, offer.id.rsplit('/').next().unwrap_or("node"));
+        let order = self.workflow.nodes.iter().map(|node| node.order).max().unwrap_or(0).saturating_add(1).min(10_000);
         let lead = self.workflow.lead().is_none();
         let mut rest = Map::new();
         rest.insert(POSITION.to_owned(), json!({ "x": x, "y": y }));
@@ -1036,12 +818,7 @@ impl WorkflowCanvas {
 
     fn rebuild(&mut self) {
         let entry = self.workflow.lead().map(|node| node.id.clone());
-        let incoming: Vec<String> = self
-            .workflow
-            .links
-            .iter()
-            .map(|link| link.to.clone())
-            .collect();
+        let incoming: Vec<String> = self.workflow.links.iter().map(|link| link.to.clone()).collect();
         let mut placed: Vec<(CanvasNode, bool)> = self
             .workflow
             .nodes
@@ -1056,20 +833,8 @@ impl WorkflowCanvas {
                     NodeRole::Step
                 };
                 let (x, y) = stored.unwrap_or((0., 0.));
-                let subtitle = offer_of(&self.offers, node)
-                    .map(|offer| offer.capability.clone())
-                    .unwrap_or_else(|| node.plugin.clone());
-                (
-                    CanvasNode {
-                        id: node.id.clone(),
-                        title: node.title.clone(),
-                        subtitle,
-                        role,
-                        x,
-                        y,
-                    },
-                    stored.is_some(),
-                )
+                let subtitle = offer_of(&self.offers, node).map(|offer| offer.capability.clone()).unwrap_or_else(|| node.plugin.clone());
+                (CanvasNode { id: node.id.clone(), title: node.title.clone(), subtitle, role, x, y }, stored.is_some())
             })
             .collect();
         layout_unplaced(&mut placed);
@@ -1106,26 +871,15 @@ impl WorkflowCanvas {
     }
 }
 
-fn offer_of<'a>(
-    offers: &'a [ContainerOffer],
-    node: &ProjectWorkflowNode,
-) -> Option<&'a ContainerOffer> {
+fn offer_of<'a>(offers: &'a [ContainerOffer], node: &ProjectWorkflowNode) -> Option<&'a ContainerOffer> {
     let agent = node.agent.as_deref();
-    offers.iter().find(|offer| {
-        Some(offer.id.as_str()) == agent || node.view.as_deref() == Some(offer.view.as_str())
-    })
+    offers.iter().find(|offer| Some(offer.id.as_str()) == agent || node.view.as_deref() == Some(offer.view.as_str()))
 }
 
 fn with_current(mut choices: Vec<ActionChoice>, current: Option<&str>) -> Vec<ActionChoice> {
     if let Some(current) = current {
         if !choices.iter().any(|choice| choice.event == current) {
-            choices.insert(
-                0,
-                ActionChoice {
-                    event: current.to_owned(),
-                    accepted: false,
-                },
-            );
+            choices.insert(0, ActionChoice { event: current.to_owned(), accepted: false });
         }
     }
     choices
@@ -1141,11 +895,7 @@ fn align_lead(workflow: &mut ProjectWorkflow) {
             }
         }
     }
-    workflow.entry = workflow
-        .nodes
-        .iter()
-        .find(|node| node.lead)
-        .map(|node| node.id.clone());
+    workflow.entry = workflow.nodes.iter().find(|node| node.lead).map(|node| node.id.clone());
 }
 
 /// A pair of links between the same two nodes, one each way, becomes one
@@ -1159,22 +909,14 @@ fn fold_return_links(workflow: &mut ProjectWorkflow) {
     while index < workflow.links.len() {
         let partner = (index + 1..workflow.links.len()).find(|&other| {
             let (one, two) = (&workflow.links[index], &workflow.links[other]);
-            one.from == two.to
-                && one.to == two.from
-                && one.response.is_none()
-                && two.response.is_none()
+            one.from == two.to && one.to == two.from && one.response.is_none() && two.response.is_none()
         });
         let Some(other) = partner else {
             index += 1;
             continue;
         };
-        let keep_first = lead.as_deref() != Some(workflow.links[other].from.as_str())
-            || lead.as_deref() == Some(workflow.links[index].from.as_str());
-        let (kept, folded) = if keep_first {
-            (index, other)
-        } else {
-            (other, index)
-        };
+        let keep_first = lead.as_deref() != Some(workflow.links[other].from.as_str()) || lead.as_deref() == Some(workflow.links[index].from.as_str());
+        let (kept, folded) = if keep_first { (index, other) } else { (other, index) };
         let back = &workflow.links[folded];
         let event = link_trigger(back.trigger.as_deref(), back.label.as_deref());
         match event {
@@ -1218,10 +960,7 @@ fn layout_unplaced(nodes: &mut [(CanvasNode, bool)]) {
             nodes[*index].0.y = row as f64 * ROW_STEP;
         }
     }
-    if let Some(index) = nodes
-        .iter()
-        .position(|(node, _)| node.role == NodeRole::Entry)
-    {
+    if let Some(index) = nodes.iter().position(|(node, _)| node.role == NodeRole::Entry) {
         if !nodes[index].1 {
             nodes[index].0.x = COLUMN_ENTRY;
             nodes[index].0.y = span / 2.;
@@ -1250,9 +989,7 @@ fn unique_id(nodes: &[ProjectWorkflowNode], base: &str) -> String {
 }
 
 fn plugin_off(plugins: &[InstalledPlugin], id: &str) -> bool {
-    plugins
-        .iter()
-        .any(|plugin| plugin.manifest.id == id && !plugin.enabled)
+    plugins.iter().any(|plugin| plugin.manifest.id == id && !plugin.enabled)
 }
 
 fn plugin_in_effect(plugin: &InstalledPlugin, plugins: &[InstalledPlugin]) -> bool {
@@ -1267,23 +1004,11 @@ fn plugin_in_effect(plugin: &InstalledPlugin, plugins: &[InstalledPlugin]) -> bo
 
 fn capability_name(value: &str) -> bool {
     let mut parts = value.split('.');
-    let Some(head) = parts.next() else {
-        return false;
-    };
+    let Some(head) = parts.next() else { return false };
     !head.is_empty()
-        && head
-            .chars()
-            .next()
-            .is_some_and(|char| char.is_ascii_lowercase())
-        && head
-            .chars()
-            .all(|char| char.is_ascii_lowercase() || char.is_ascii_digit())
-        && parts.all(|part| {
-            !part.is_empty()
-                && part
-                    .chars()
-                    .all(|char| char.is_ascii_lowercase() || char.is_ascii_digit() || char == '_')
-        })
+        && head.chars().next().is_some_and(|char| char.is_ascii_lowercase())
+        && head.chars().all(|char| char.is_ascii_lowercase() || char.is_ascii_digit())
+        && parts.all(|part| !part.is_empty() && part.chars().all(|char| char.is_ascii_lowercase() || char.is_ascii_digit() || char == '_'))
 }
 
 /// The unit vector a quarter turn clockwise from `a`→`b` (down, for a line
@@ -1303,29 +1028,17 @@ fn normal(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
 /// ports however the cards are placed, and loops round when the target sits
 /// behind the source.
 pub fn port_curve(start: (f64, f64), end: (f64, f64)) -> Vec<(f64, f64)> {
-    port_curve_with_normals(start, end)
-        .into_iter()
-        .map(|(point, _)| point)
-        .collect()
+    port_curve_with_normals(start, end).into_iter().map(|(point, _)| point).collect()
 }
 
 /// Each point of [`port_curve`] with the curve's normal there: a quarter
 /// turn clockwise from the way it runs, so level at both ports.
 fn port_curve_with_normals(start: (f64, f64), end: (f64, f64)) -> Vec<((f64, f64), (f64, f64))> {
     let reach = ((end.0 - start.0).abs() / 2.).max(CURVE_REACH);
-    let controls = [
-        start,
-        (start.0 + reach, start.1),
-        (end.0 - reach, end.1),
-        end,
-    ];
+    let controls = [start, (start.0 + reach, start.1), (end.0 - reach, end.1), end];
     let mix = |weights: [f64; 4]| {
-        let x = (0..4)
-            .map(|index| weights[index] * controls[index].0)
-            .sum::<f64>();
-        let y = (0..4)
-            .map(|index| weights[index] * controls[index].1)
-            .sum::<f64>();
+        let x = (0..4).map(|index| weights[index] * controls[index].0).sum::<f64>();
+        let y = (0..4).map(|index| weights[index] * controls[index].1).sum::<f64>();
         (x, y)
     };
     (0..=CURVE_STEPS)
@@ -1344,11 +1057,7 @@ fn port_curve_with_normals(start: (f64, f64), end: (f64, f64)) -> Vec<((f64, f64
 fn segment_distance(point: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let length = dx * dx + dy * dy;
-    let t = if length < f64::EPSILON {
-        0.
-    } else {
-        (((point.0 - a.0) * dx + (point.1 - a.1) * dy) / length).clamp(0., 1.)
-    };
+    let t = if length < f64::EPSILON { 0. } else { (((point.0 - a.0) * dx + (point.1 - a.1) * dy) / length).clamp(0., 1.) };
     let (cx, cy) = (a.0 + t * dx, a.1 + t * dy);
     ((point.0 - cx).powi(2) + (point.1 - cy).powi(2)).sqrt()
 }
@@ -1376,12 +1085,7 @@ mod tests {
     fn installed(id: &str, enabled: bool, contributes: Vec<PluginContribution>) -> InstalledPlugin {
         InstalledPlugin {
             enabled,
-            manifest: PluginManifest {
-                id: id.to_owned(),
-                name: id.to_owned(),
-                contributes,
-                ..PluginManifest::default()
-            },
+            manifest: PluginManifest { id: id.to_owned(), name: id.to_owned(), contributes, ..PluginManifest::default() },
             ..InstalledPlugin::default()
         }
     }
@@ -1409,47 +1113,26 @@ mod tests {
                 true,
                 vec![
                     node_contribution("agent", "Review", Some("review")),
-                    PluginContribution {
-                        id: "cards".into(),
-                        kind: "tab".into(),
-                        title: "Cards".into(),
-                        ..PluginContribution::default()
-                    },
+                    PluginContribution { id: "cards".into(), kind: "tab".into(), title: "Cards".into(), ..PluginContribution::default() },
                     node_contribution("bare", "Bare", None),
                 ],
             ),
-            installed(
-                "acme.off",
-                false,
-                vec![node_contribution("agent", "Hidden", Some("hidden"))],
-            ),
+            installed("acme.off", false, vec![node_contribution("agent", "Hidden", Some("hidden"))]),
         ];
         plugins[0].manifest.requires = vec!["missing.optional".into()];
         container_offers(&plugins)
     }
 
     fn default_canvas() -> WorkflowCanvas {
-        WorkflowCanvas::from_view(
-            &ProjectWorkflowView {
-                workflow: preset().clone(),
-                source: ProjectWorkflowSource::Default,
-            },
-            offers(),
-        )
+        WorkflowCanvas::from_view(&ProjectWorkflowView { workflow: preset().clone(), source: ProjectWorkflowSource::Default }, offers())
     }
 
     fn link_index(canvas: &WorkflowCanvas, from: &str, to: &str) -> usize {
-        canvas
-            .workflow()
-            .links
-            .iter()
-            .position(|link| link.from == from && link.to == to)
-            .unwrap()
+        canvas.workflow().links.iter().position(|link| link.from == from && link.to == to).unwrap()
     }
 
     fn round_trips(canvas: &WorkflowCanvas) {
-        let parsed: ProjectWorkflow =
-            parse(&serde_json::to_value(canvas.workflow()).unwrap()).unwrap();
+        let parsed: ProjectWorkflow = parse(&serde_json::to_value(canvas.workflow()).unwrap()).unwrap();
         assert_eq!(&parsed, canvas.workflow());
     }
 
@@ -1458,62 +1141,24 @@ mod tests {
         let canvas = default_canvas();
         let planning = canvas.node("planning").unwrap();
         assert_eq!(planning.role, NodeRole::Entry);
-        assert_eq!(
-            canvas.workflow().lead().map(|node| node.id.as_str()),
-            Some("planning")
-        );
+        assert_eq!(canvas.workflow().lead().map(|node| node.id.as_str()), Some("planning"));
         assert_eq!(canvas.workflow().entry.as_deref(), Some("planning"));
-        assert!(canvas.edges().iter().any(|edge| edge.from == "planning"
-            && edge.to == "engineering"
-            && edge.action.as_deref() == Some("ticket.ready")));
-        assert!(canvas
-            .nodes()
-            .iter()
-            .any(|node| node.role == NodeRole::Step));
-        assert_eq!(
-            canvas.workflow(),
-            preset(),
-            "showing the default does not change it"
-        );
+        assert!(canvas.edges().iter().any(|edge| edge.from == "planning" && edge.to == "engineering" && edge.action.as_deref() == Some("ticket.ready")));
+        assert!(canvas.nodes().iter().any(|node| node.role == NodeRole::Step));
+        assert_eq!(canvas.workflow(), preset(), "showing the default does not change it");
     }
 
     #[test]
-    fn every_action_leaves_from_the_output_port_and_enters_the_input_port_wherever_nodes_are_dragged(
-    ) {
+    fn every_action_leaves_from_the_output_port_and_enters_the_input_port_wherever_nodes_are_dragged() {
         let mut canvas = default_canvas();
-        let placements = [
-            (900., 400.),
-            (100., 400.),
-            (500., 50.),
-            (500., 800.),
-            (330., 420.),
-        ];
+        let placements = [(900., 400.), (100., 400.), (500., 50.), (500., 800.), (330., 420.)];
         for (x, y) in placements {
             assert!(canvas.move_node("engineering", x, y));
-            for path in canvas
-                .edge_paths()
-                .into_iter()
-                .filter(|path| path.part == EdgePart::Action)
-            {
+            for path in canvas.edge_paths().into_iter().filter(|path| path.part == EdgePart::Action) {
                 let link = &canvas.workflow().links[path.link];
-                let (from, to) = (
-                    canvas.node(&link.from).unwrap(),
-                    canvas.node(&link.to).unwrap(),
-                );
-                assert_eq!(
-                    path.start(),
-                    out_port(from),
-                    "{} → {} with engineering at ({x}, {y})",
-                    link.from,
-                    link.to
-                );
-                assert_eq!(
-                    path.end(),
-                    in_port(to),
-                    "{} → {} with engineering at ({x}, {y})",
-                    link.from,
-                    link.to
-                );
+                let (from, to) = (canvas.node(&link.from).unwrap(), canvas.node(&link.to).unwrap());
+                assert_eq!(path.start(), out_port(from), "{} → {} with engineering at ({x}, {y})", link.from, link.to);
+                assert_eq!(path.end(), in_port(to), "{} → {} with engineering at ({x}, {y})", link.from, link.to);
             }
         }
     }
@@ -1522,81 +1167,39 @@ mod tests {
     fn a_response_is_a_return_line_parallel_to_its_action() {
         let canvas = default_canvas();
         let link = link_index(&canvas, "planning", "engineering");
-        let paths: Vec<_> = canvas
-            .edge_paths()
-            .into_iter()
-            .filter(|path| path.link == link)
-            .collect();
+        let paths: Vec<_> = canvas.edge_paths().into_iter().filter(|path| path.link == link).collect();
         assert_eq!(paths.len(), 2);
         let (action, response) = (&paths[0], &paths[1]);
-        assert_eq!(
-            (action.part, response.part),
-            (EdgePart::Action, EdgePart::Response)
-        );
+        assert_eq!((action.part, response.part), (EdgePart::Action, EdgePart::Response));
         assert_eq!(response.label.as_deref(), Some("work.reported"));
         assert_eq!(action.points.len(), response.points.len());
         for (index, point) in response.points.iter().rev().enumerate() {
             let on = action.points[index];
             let gap = ((point.0 - on.0).powi(2) + (point.1 - on.1).powi(2)).sqrt();
-            assert!(
-                (gap - RESPONSE_GAP).abs() < 1e-6,
-                "the response runs back beside the action"
-            );
+            assert!((gap - RESPONSE_GAP).abs() < 1e-6, "the response runs back beside the action");
         }
-        let (planning, engineering) = (
-            canvas.node("planning").unwrap(),
-            canvas.node("engineering").unwrap(),
-        );
-        assert_eq!(
-            response.start(),
-            (
-                in_port(engineering).0,
-                in_port(engineering).1 + RESPONSE_GAP
-            )
-        );
-        assert_eq!(
-            response.end(),
-            (out_port(planning).0, out_port(planning).1 + RESPONSE_GAP)
-        );
+        let (planning, engineering) = (canvas.node("planning").unwrap(), canvas.node("engineering").unwrap());
+        assert_eq!(response.start(), (in_port(engineering).0, in_port(engineering).1 + RESPONSE_GAP));
+        assert_eq!(response.end(), (out_port(planning).0, out_port(planning).1 + RESPONSE_GAP));
         let mid = response.points[response.points.len() / 2];
-        assert_eq!(
-            canvas.hit(mid.0, mid.1),
-            Hit::Edge(link, EdgePart::Response)
-        );
+        assert_eq!(canvas.hit(mid.0, mid.1), Hit::Edge(link, EdgePart::Response));
         let mid = action.points[action.points.len() / 2];
         assert_eq!(canvas.hit(mid.0, mid.1), Hit::Edge(link, EdgePart::Action));
 
         let stacked = link_index(&canvas, "design", "engineering");
-        let path = canvas
-            .edge_paths()
-            .into_iter()
-            .find(|path| path.link == stacked)
-            .unwrap();
+        let path = canvas.edge_paths().into_iter().find(|path| path.link == stacked).unwrap();
         let design = canvas.node("design").unwrap();
-        assert_eq!(
-            path.start(),
-            out_port(design),
-            "a card above another still links from its output"
-        );
+        assert_eq!(path.start(), out_port(design), "a card above another still links from its output");
         assert_eq!(path.end(), in_port(engineering));
     }
 
     #[test]
     fn a_line_leaves_its_port_level_and_loops_round_to_a_target_behind_it() {
         let curve = port_curve((500., 100.), (200., 300.));
-        assert_eq!(
-            (curve[0], curve[curve.len() - 1]),
-            ((500., 100.), (200., 300.))
-        );
-        assert!(
-            curve[1].0 > 500. && (curve[1].1 - 100.).abs() < 1.,
-            "it leaves rightwards"
-        );
+        assert_eq!((curve[0], curve[curve.len() - 1]), ((500., 100.), (200., 300.)));
+        assert!(curve[1].0 > 500. && (curve[1].1 - 100.).abs() < 1., "it leaves rightwards");
         let before = curve[curve.len() - 2];
-        assert!(
-            before.0 < 200. && (before.1 - 300.).abs() < 1.,
-            "it arrives from the left"
-        );
+        assert!(before.0 < 200. && (before.1 - 300.).abs() < 1., "it arrives from the left");
     }
 
     #[test]
@@ -1619,52 +1222,29 @@ mod tests {
         round_trips(&canvas);
 
         let mut kept_apart = workflow;
-        kept_apart.links[0]
-            .rest
-            .insert("note".into(), json!("mine"));
+        kept_apart.links[0].rest.insert("note".into(), json!("mine"));
         let canvas = WorkflowCanvas::showing(kept_apart, offers());
-        assert_eq!(
-            canvas.workflow().links.len(),
-            5,
-            "a link back with fields this build does not know stays as it is"
-        );
+        assert_eq!(canvas.workflow().links.len(), 5, "a link back with fields this build does not know stays as it is");
     }
 
     #[test]
     fn delete_removes_nodes_lines_and_responses_but_not_the_lead() {
         let mut canvas = default_canvas();
         let menu = canvas.menu(&MenuTarget::Node("planning".into()));
-        assert!(menu
-            .iter()
-            .any(|entry| entry.action == MenuAction::Delete && !entry.enabled));
-        assert_eq!(
-            canvas.delete(&MenuTarget::Node("planning".into())),
-            Err(EditError::LeadLocked)
-        );
+        assert!(menu.iter().any(|entry| entry.action == MenuAction::Delete && !entry.enabled));
+        assert_eq!(canvas.delete(&MenuTarget::Node("planning".into())), Err(EditError::LeadLocked));
         assert!(EditError::LeadLocked.message().contains("Project Lead"));
 
         let link = link_index(&canvas, "planning", "engineering");
-        canvas
-            .delete(&MenuTarget::Edge(link, EdgePart::Response))
-            .unwrap();
+        canvas.delete(&MenuTarget::Edge(link, EdgePart::Response)).unwrap();
         assert_eq!(canvas.workflow().links[link].response, None);
-        canvas
-            .delete(&MenuTarget::Edge(link, EdgePart::Action))
-            .unwrap();
-        assert!(canvas
-            .workflow()
-            .links
-            .iter()
-            .all(|link| !(link.from == "planning" && link.to == "engineering")));
+        canvas.delete(&MenuTarget::Edge(link, EdgePart::Action)).unwrap();
+        assert!(canvas.workflow().links.iter().all(|link| !(link.from == "planning" && link.to == "engineering")));
 
         canvas.select_node(Some("design".into()));
         assert_eq!(canvas.delete_selection(), Ok(true));
         assert!(canvas.node("design").is_none());
-        assert!(canvas
-            .workflow()
-            .links
-            .iter()
-            .all(|link| link.from != "design" && link.to != "design"));
+        assert!(canvas.workflow().links.iter().all(|link| link.from != "design" && link.to != "design"));
         assert_eq!(canvas.selection(), None);
         round_trips(&canvas);
     }
@@ -1673,25 +1253,13 @@ mod tests {
     fn the_menu_marks_placeholders_and_names_what_it_targets() {
         let canvas = default_canvas();
         let canvas_menu = canvas.menu(&MenuTarget::Canvas);
-        assert!(canvas_menu
-            .iter()
-            .any(|entry| entry.action == MenuAction::Add && entry.enabled));
-        assert!(canvas_menu
-            .iter()
-            .filter(|entry| !entry.enabled)
-            .all(|entry| entry.label.contains(NOT_YET_IMPLEMENTED)));
+        assert!(canvas_menu.iter().any(|entry| entry.action == MenuAction::Add && entry.enabled));
+        assert!(canvas_menu.iter().filter(|entry| !entry.enabled).all(|entry| entry.label.contains(NOT_YET_IMPLEMENTED)));
         let design = canvas.menu(&MenuTarget::Node("design".into()));
         assert_eq!(design[0].label, "Configure node");
-        assert!(design
-            .iter()
-            .any(|entry| entry.action == MenuAction::Delete && entry.enabled));
+        assert!(design.iter().any(|entry| entry.action == MenuAction::Delete && entry.enabled));
         let line = canvas.menu(&MenuTarget::Edge(0, EdgePart::Action));
-        assert_eq!(
-            line.iter()
-                .map(|entry| entry.label.as_str())
-                .collect::<Vec<_>>(),
-            ["Edit action", "Delete line"]
-        );
+        assert_eq!(line.iter().map(|entry| entry.label.as_str()).collect::<Vec<_>>(), ["Edit action", "Delete line"]);
     }
 
     #[test]
@@ -1703,39 +1271,18 @@ mod tests {
         assert!(!titles.contains(&"Cards"));
         assert!(!titles.contains(&"Bare"));
         assert!(!titles.contains(&"Hidden"));
-        assert!(
-            titles.contains(&"Canvas"),
-            "a built-in container stays available when its plugin is not listed as off"
-        );
+        assert!(titles.contains(&"Canvas"), "a built-in container stays available when its plugin is not listed as off");
 
         let mut canvas = WorkflowCanvas::showing(default_project_workflow().clone(), listed);
-        let added = canvas
-            .add_node("acme.review/agent", (15., 25.), None)
-            .unwrap();
+        let added = canvas.add_node("acme.review/agent", (15., 25.), None).unwrap();
         assert_eq!(added, "agent");
         let node = canvas.node("agent").unwrap();
         assert_eq!((node.x, node.y), (15., 25.));
         assert_ne!(node.role, NodeRole::Entry);
-        assert_eq!(
-            canvas
-                .workflow()
-                .nodes
-                .iter()
-                .filter(|node| node.lead)
-                .count(),
-            1
-        );
-        let stored = canvas
-            .workflow()
-            .nodes
-            .iter()
-            .find(|node| node.id == "agent")
-            .unwrap();
+        assert_eq!(canvas.workflow().nodes.iter().filter(|node| node.lead).count(), 1);
+        let stored = canvas.workflow().nodes.iter().find(|node| node.id == "agent").unwrap();
         assert_eq!(stored.agent.as_deref(), Some("acme.review/agent"));
-        assert_eq!(
-            stored.rest.get("position"),
-            Some(&json!({ "x": 15.0, "y": 25.0 }))
-        );
+        assert_eq!(stored.rest.get("position"), Some(&json!({ "x": 15.0, "y": 25.0 })));
         assert_eq!(canvas.selected(), Some("agent"));
         round_trips(&canvas);
     }
@@ -1743,32 +1290,15 @@ mod tests {
     #[test]
     fn a_line_dropped_on_the_canvas_adds_a_node_that_accepts_it_and_connects_it() {
         let mut canvas = default_canvas();
-        let offered: Vec<_> = canvas
-            .catalog(Some("design"))
-            .into_iter()
-            .map(|entry| entry.title)
-            .collect();
-        assert_eq!(
-            offered,
-            ["Engineering"],
-            "only nodes that accept what Design sends"
-        );
+        let offered: Vec<_> = canvas.catalog(Some("design")).into_iter().map(|entry| entry.title).collect();
+        assert_eq!(offered, ["Engineering"], "only nodes that accept what Design sends");
         assert!(canvas.catalog(None).len() > offered.len());
-        let id = canvas
-            .add_node("autopilot.engineering/agent", (900., 40.), Some("design"))
-            .unwrap();
+        let id = canvas.add_node("autopilot.engineering/agent", (900., 40.), Some("design")).unwrap();
         let link = &canvas.workflow().links[link_index(&canvas, "design", &id)];
         assert_eq!(link.trigger.as_deref(), Some("design.approved"));
         let before = canvas.workflow().clone();
-        assert!(matches!(
-            canvas.add_node("autopilot.canvas/agent", (0., 0.), Some("design")),
-            Err(EditError::NothingAccepted { .. })
-        ));
-        assert_eq!(
-            canvas.workflow(),
-            &before,
-            "a node that cannot be connected is not added"
-        );
+        assert!(matches!(canvas.add_node("autopilot.canvas/agent", (0., 0.), Some("design")), Err(EditError::NothingAccepted { .. })));
+        assert_eq!(canvas.workflow(), &before, "a node that cannot be connected is not added");
     }
 
     #[test]
@@ -1777,17 +1307,10 @@ mod tests {
         let link = link_index(&canvas, "planning", "engineering");
         let details = canvas.link_details(link).unwrap();
         assert_eq!(details.action.as_deref(), Some("ticket.ready"));
-        let accepted: Vec<_> = details
-            .actions
-            .iter()
-            .filter(|choice| choice.accepted)
-            .map(|choice| choice.event.as_str())
-            .collect();
+        let accepted: Vec<_> = details.actions.iter().filter(|choice| choice.accepted).map(|choice| choice.event.as_str()).collect();
         assert_eq!(accepted, ["ticket.ready"]);
         let refused = canvas.set_action(link, "design.requested").unwrap_err();
-        assert!(refused
-            .message()
-            .contains("Engineering does not accept design.requested"));
+        assert!(refused.message().contains("Engineering does not accept design.requested"));
 
         let mut workflow = preset().clone();
         workflow.links.push(ProjectWorkflowLink {
@@ -1811,57 +1334,32 @@ mod tests {
         });
         let mut canvas = WorkflowCanvas::showing(workflow, offers());
         let review = link_index(&canvas, "engineering", "agent");
-        assert!(
-            !canvas.edges()[review].accepted,
-            "a stored action the target does not accept is flagged"
-        );
+        assert!(!canvas.edges()[review].accepted, "a stored action the target does not accept is flagged");
         let design = link_index(&canvas, "design", "engineering");
         assert!(canvas.set_action(design, "design.approved").is_ok());
         let link = link_index(&canvas, "planning", "engineering");
         canvas.set_response(link, None).unwrap();
         assert_eq!(canvas.workflow().links[link].response, None);
         canvas.set_response(link, Some("work.reported")).unwrap();
-        assert!(
-            canvas.set_response(link, Some("pr.opened")).is_err(),
-            "Planning does not accept pr.opened"
-        );
+        assert!(canvas.set_response(link, Some("pr.opened")).is_err(), "Planning does not accept pr.opened");
         round_trips(&canvas);
     }
 
     #[test]
     fn connecting_checks_the_actions_the_target_accepts() {
         let mut canvas = default_canvas();
-        assert_eq!(
-            canvas.connect("planning", "agent"),
-            Err(EditError::MissingNode)
-        );
-        assert_eq!(
-            canvas.connect("design", "engineering"),
-            Err(EditError::DuplicateLink)
-        );
-        assert_eq!(
-            canvas.connect("planning", "planning"),
-            Err(EditError::SelfLink)
-        );
+        assert_eq!(canvas.connect("planning", "agent"), Err(EditError::MissingNode));
+        assert_eq!(canvas.connect("design", "engineering"), Err(EditError::DuplicateLink));
+        assert_eq!(canvas.connect("planning", "planning"), Err(EditError::SelfLink));
         let refused = canvas.connect("engineering", "design").unwrap_err();
         assert_eq!(
             refused.message(),
             "Design accepts none of the actions Engineering sends. It accepts design.requested."
         );
-        assert_eq!(
-            canvas.connect("canvas", "planning"),
-            Err(EditError::NoTrigger)
-        );
-        canvas
-            .add_node("acme.review/agent", (1., 2.), None)
-            .unwrap();
+        assert_eq!(canvas.connect("canvas", "planning"), Err(EditError::NoTrigger));
+        canvas.add_node("acme.review/agent", (1., 2.), None).unwrap();
         canvas.connect("planning", "agent").unwrap();
-        let link = canvas
-            .workflow()
-            .links
-            .iter()
-            .find(|link| link.to == "agent")
-            .unwrap();
+        let link = canvas.workflow().links.iter().find(|link| link.to == "agent").unwrap();
         assert_eq!(link.trigger.as_deref(), Some("ticket.ready"));
     }
 
@@ -1874,46 +1372,21 @@ mod tests {
         assert_eq!(design.options[0].0.id, "directions");
         assert_eq!(design.options[0].1, json!(4));
         canvas.set_option("design", "directions", json!(2)).unwrap();
-        assert_eq!(
-            canvas.set_option("design", "directions", json!(40)),
-            Err(EditError::BadValue)
-        );
-        assert_eq!(
-            canvas.set_option("design", "colour", json!(true)),
-            Err(EditError::UnknownOption)
-        );
-        assert_eq!(
-            canvas.node_details("design").unwrap().options[0].1,
-            json!(2)
-        );
+        assert_eq!(canvas.set_option("design", "directions", json!(40)), Err(EditError::BadValue));
+        assert_eq!(canvas.set_option("design", "colour", json!(true)), Err(EditError::UnknownOption));
+        assert_eq!(canvas.node_details("design").unwrap().options[0].1, json!(2));
         let value = serde_json::to_value(canvas.workflow()).unwrap();
-        let stored = value["nodes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|node| node["id"] == "design")
-            .unwrap();
+        let stored = value["nodes"].as_array().unwrap().iter().find(|node| node["id"] == "design").unwrap();
         assert_eq!(stored["config"], json!({ "directions": 2 }));
         round_trips(&canvas);
         let reopened = WorkflowCanvas::from_view(
-            &ProjectWorkflowView {
-                workflow: parse(&value).unwrap(),
-                source: ProjectWorkflowSource::Saved,
-            },
+            &ProjectWorkflowView { workflow: parse(&value).unwrap(), source: ProjectWorkflowSource::Saved },
             offers(),
         );
-        assert_eq!(
-            reopened.node_details("design").unwrap().options[0].1,
-            json!(2)
-        );
+        assert_eq!(reopened.node_details("design").unwrap().options[0].1, json!(2));
 
-        canvas
-            .add_node("acme.review/agent", (1., 2.), None)
-            .unwrap();
-        assert_eq!(
-            canvas.node_details("agent").unwrap().options[0].0.title,
-            "Strict review"
-        );
+        canvas.add_node("acme.review/agent", (1., 2.), None).unwrap();
+        assert_eq!(canvas.node_details("agent").unwrap().options[0].0.title, "Strict review");
         canvas.set_option("agent", "strict", json!(true)).unwrap();
     }
 
@@ -1924,30 +1397,10 @@ mod tests {
         workflow.nodes[0].rest.insert("note".into(), json!("keep"));
         let mut canvas = WorkflowCanvas::showing(workflow, offers());
         assert!(canvas.move_node("design", 8., 9.));
-        assert_eq!(
-            canvas
-                .workflow()
-                .rest
-                .get("origin")
-                .and_then(|value| value.as_str()),
-            Some("community")
-        );
-        let planning = canvas
-            .workflow()
-            .nodes
-            .iter()
-            .find(|node| node.id == "planning")
-            .unwrap();
+        assert_eq!(canvas.workflow().rest.get("origin").and_then(|value| value.as_str()), Some("community"));
+        let planning = canvas.workflow().nodes.iter().find(|node| node.id == "planning").unwrap();
         assert_eq!(planning.rest.get("note"), Some(&json!("keep")));
-        let design = canvas
-            .workflow()
-            .nodes
-            .iter()
-            .find(|node| node.id == "design")
-            .unwrap();
-        assert_eq!(
-            design.rest.get("position"),
-            Some(&json!({ "x": 8.0, "y": 9.0 }))
-        );
+        let design = canvas.workflow().nodes.iter().find(|node| node.id == "design").unwrap();
+        assert_eq!(design.rest.get("position"), Some(&json!({ "x": 8.0, "y": 9.0 })));
     }
 }

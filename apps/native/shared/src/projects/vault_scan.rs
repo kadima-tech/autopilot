@@ -85,9 +85,7 @@ const TEMPLATE_SUFFIXES: &[&str] = &["example", "sample", "template"];
 pub fn skipped(path: &str) -> bool {
     let mut segments: Vec<&str> = path.split('/').collect();
     segments.pop();
-    segments
-        .iter()
-        .any(|segment| SKIPPED_DIRECTORIES.contains(segment))
+    segments.iter().any(|segment| SKIPPED_DIRECTORIES.contains(segment))
 }
 
 /// The rule a relative path matches, by its file name.
@@ -108,9 +106,7 @@ pub fn classify(path: &str) -> Option<Kind> {
     if parts.len() > 1 && ["pem", "key", "p12"].contains(&extension) {
         return Some(Kind::Key);
     }
-    if extension == "json"
-        && (name.starts_with("credentials") || name.starts_with("service-account"))
-    {
+    if extension == "json" && (name.starts_with("credentials") || name.starts_with("service-account")) {
         return Some(Kind::Credentials);
     }
     if name.starts_with("secrets.") && name.len() > "secrets.".len() {
@@ -203,14 +199,10 @@ pub fn scan(root: &Path) -> Result<Scan, CheckoutError> {
     let mut scan = Scan::default();
     let mut total = 0u64;
     for path in paths {
-        let Some(kind) = classify(&path) else {
-            continue;
-        };
+        let Some(kind) = classify(&path) else { continue };
         let file = root.join(&path);
         // A link could point outside the checkout; only real files are offered.
-        let Ok(meta) = std::fs::symlink_metadata(&file) else {
-            continue;
-        };
+        let Ok(meta) = std::fs::symlink_metadata(&file) else { continue };
         if !meta.is_file() || meta.len() == 0 {
             continue;
         }
@@ -218,8 +210,7 @@ pub fn scan(root: &Path) -> Result<Scan, CheckoutError> {
             scan.too_large.push(path);
             continue;
         }
-        if !kind.may_be_binary() && std::fs::read(&file).map_or(true, |bytes| looks_binary(&bytes))
-        {
+        if !kind.may_be_binary() && std::fs::read(&file).map_or(true, |bytes| looks_binary(&bytes)) {
             continue;
         }
         if scan.candidates.len() >= PROJECT_VAULT_MAX_FILES
@@ -350,34 +341,19 @@ mod tests {
         let work = TempDir::new("scan");
         repository(work.path(), "main");
         write(work.path(), ".gitignore", b".env\nnode_modules/\n*.pem\n");
-        write(
-            work.path(),
-            "config/settings.local.json",
-            b"{\"tracked\":true}",
-        );
-        git(
-            work.path(),
-            &["add", ".gitignore", "config/settings.local.json"],
-        );
+        write(work.path(), "config/settings.local.json", b"{\"tracked\":true}");
+        git(work.path(), &["add", ".gitignore", "config/settings.local.json"]);
         git(work.path(), &["commit", "--quiet", "-m", "config"]);
 
         write(work.path(), ".env", b"API_KEY=abcdefgh\n");
         write(work.path(), ".env.example", b"API_KEY=\n");
-        write(
-            work.path(),
-            "apps/web/.env.local",
-            b"URL=http://localhost\n",
-        );
+        write(work.path(), "apps/web/.env.local", b"URL=http://localhost\n");
         write(work.path(), "node_modules/pkg/.env", b"X=1\n");
         write(work.path(), "certs/dev.pem", &[0, 1, 2, 3]);
         write(work.path(), "secrets.yaml", &[b'a', 0, b'b']);
         write(work.path(), ".npmrc", b"");
         write(work.path(), "notes.txt", b"hello");
-        write(
-            work.path(),
-            "big/.env",
-            &vec![b'x'; PROJECT_VAULT_MAX_FILE_BYTES + 1],
-        );
+        write(work.path(), "big/.env", &vec![b'x'; PROJECT_VAULT_MAX_FILE_BYTES + 1]);
         #[cfg(unix)]
         std::os::unix::fs::symlink("/etc/hosts", work.path().join("linked.key")).unwrap();
 
@@ -425,10 +401,7 @@ mod tests {
             write(heavy.path(), &format!("env/{index:02}/.env"), &chunk);
         }
         let found = scan(heavy.path()).unwrap();
-        assert_eq!(
-            found.candidates.len(),
-            PROJECT_VAULT_MAX_TOTAL_BYTES / PROJECT_VAULT_MAX_FILE_BYTES
-        );
+        assert_eq!(found.candidates.len(), PROJECT_VAULT_MAX_TOTAL_BYTES / PROJECT_VAULT_MAX_FILE_BYTES);
         assert!(found.truncated);
     }
 

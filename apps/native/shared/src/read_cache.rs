@@ -67,17 +67,9 @@ pub fn has_secret(value: &Value) -> bool {
     match value {
         Value::Object(map) => map.iter().any(|(key, value)| {
             let key = key.to_ascii_lowercase();
-            [
-                "token",
-                "secret",
-                "password",
-                "credential",
-                "apikey",
-                "api_key",
-                "privatekey",
-            ]
-            .iter()
-            .any(|word| key.contains(word))
+            ["token", "secret", "password", "credential", "apikey", "api_key", "privatekey"]
+                .iter()
+                .any(|word| key.contains(word))
                 || has_secret(value)
         }),
         Value::Array(items) => items.iter().any(has_secret),
@@ -281,11 +273,7 @@ impl ReadCache {
             if !inner.dirty {
                 return;
             }
-            if !force
-                && inner
-                    .last_persist
-                    .is_some_and(|at| at.elapsed() < PERSIST_EVERY)
-            {
+            if !force && inner.last_persist.is_some_and(|at| at.elapsed() < PERSIST_EVERY) {
                 return;
             }
             inner.dirty = false;
@@ -409,10 +397,7 @@ mod tests {
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(!text.contains("token"));
         let again = ReadCache::at("a".into(), Some(file.clone()));
-        assert_eq!(
-            again.peek("/api/snapshot").unwrap().value,
-            json!({"k": "v"})
-        );
+        assert_eq!(again.peek("/api/snapshot").unwrap().value, json!({"k": "v"}));
         let other = ReadCache::at("b".into(), Some(file.clone()));
         assert!(other.peek("/api/snapshot").is_none());
         assert!(!file.exists());

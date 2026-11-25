@@ -90,8 +90,7 @@ impl GroupKey {
 
     /// Whether a workstream's row lists here; Needs Action and Archived build their own rows.
     fn holds(self, ws: &Workstream) -> bool {
-        !matches!(self, GroupKey::NeedsAction | GroupKey::Archived)
-            && crate::branch::presentation(ws).group.as_str() == self.key()
+        !matches!(self, GroupKey::NeedsAction | GroupKey::Archived) && crate::branch::presentation(ws).group.as_str() == self.key()
     }
 }
 

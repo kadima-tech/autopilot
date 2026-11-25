@@ -12,16 +12,16 @@ use crate::harness_credentials::{
     CredentialCiphertext, HarnessCredentialSummary, RecoveryWrap, RotatedCredential,
     VaultDeviceView, VaultRecipient, VaultRotationView, VaultSettingsView, VaultView,
 };
-use crate::read_cache::{Cached, ReadCache};
 use crate::routing;
-use crate::runtime_identity::RuntimeApprovalState;
 pub use autopilot_contracts::project_vault::{
     ProjectVaultFileView, ProjectVaultView, RepositoryLocalSource, RepositoryOwnersForge,
     RepositoryOwnersView,
 };
+use crate::runtime_identity::RuntimeApprovalState;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use crate::read_cache::{Cached, ReadCache};
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -1198,10 +1198,7 @@ fn read_install_jev(settings: &Value) -> crate::voice::InstallJevView {
     settings
         .get("jev")
         .and_then(|jev| serde_json::from_value(jev.clone()).ok())
-        .unwrap_or(crate::voice::InstallJevView {
-            configured: false,
-            source: None,
-        })
+        .unwrap_or(crate::voice::InstallJevView { configured: false, source: None })
 }
 
 pub fn run_command(
@@ -1246,11 +1243,7 @@ fn scope_digest(base: &str, token: Option<&str>) -> String {
     hash.update(base.as_bytes());
     hash.update([0]);
     hash.update(token.unwrap_or_default().as_bytes());
-    hash.finalize()
-        .iter()
-        .take(12)
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hash.finalize().iter().take(12).map(|b| format!("{b:02x}")).collect()
 }
 
 fn chat_view_path(surface: ChatSurface, id: &str, before: Option<i64>, limit: u32) -> String {
@@ -1307,10 +1300,7 @@ impl ApiClient {
             .map(Arc::from);
         // The cache belongs to one origin and one token: a new token is a
         // new account, so nothing cached for the old one is shown.
-        self.cache = Arc::new(ReadCache::new(scope_digest(
-            &self.base,
-            self.token.as_deref(),
-        )));
+        self.cache = Arc::new(ReadCache::new(scope_digest(&self.base, self.token.as_deref())));
         self
     }
 
@@ -1423,18 +1413,14 @@ impl ApiClient {
             while slot.is_none() {
                 slot = ready.wait(slot).unwrap_or_else(|e| e.into_inner());
             }
-            return slot
-                .clone()
-                .unwrap_or_else(|| Err(ApiError::Local("no answer".into())));
+            return slot.clone().unwrap_or_else(|| Err(ApiError::Local("no answer".into())));
         }
         let result: ApiResult<Value> = self.read(self.request_on(&self.agent, "GET", path).call());
         match &result {
             Ok(value) => self.cache.put(path, value),
             // The access is gone: what was kept must not keep showing.
             Err(ApiError::Unauthorized { .. }) => self.cache.clear(),
-            Err(ApiError::Status {
-                status: 403 | 404, ..
-            }) => self.cache.forget(path),
+            Err(ApiError::Status { status: 403 | 404, .. }) => self.cache.forget(path),
             Err(_) => {}
         }
         self.flights
@@ -1528,22 +1514,14 @@ impl ApiClient {
 
     /// Save the install-wide Jev key, or revoke it with `None`. Write-only:
     /// the answer says whether a key now exists.
-    pub fn save_install_jev_key(
-        &self,
-        key: Option<&str>,
-    ) -> Result<crate::voice::InstallJevView, String> {
+    pub fn save_install_jev_key(&self, key: Option<&str>) -> Result<crate::voice::InstallJevView, String> {
         let saved = run_command(
             self,
             "app.settings.update",
             serde_json::json!({ "jevApiKey": key }),
             "Could not save the Jev key.",
         )?;
-        Ok(read_install_jev(
-            saved
-                .as_ref()
-                .and_then(|result| result.get("settings"))
-                .unwrap_or(&Value::Null),
-        ))
+        Ok(read_install_jev(saved.as_ref().and_then(|result| result.get("settings")).unwrap_or(&Value::Null)))
     }
 
     /// `POST /api/voice/stop`: stop the voice agent's running turn.
@@ -1552,7 +1530,12 @@ impl ApiClient {
     }
 
     /// The newest page of a chat as last read, for a first paint.
-    pub fn cached_chat_view(&self, surface: ChatSurface, id: &str, limit: u32) -> Option<ChatView> {
+    pub fn cached_chat_view(
+        &self,
+        surface: ChatSurface,
+        id: &str,
+        limit: u32,
+    ) -> Option<ChatView> {
         self.cached(&chat_view_path(surface, id, None, limit))
             .map(|(view, _)| view)
     }
@@ -1689,9 +1672,7 @@ impl ApiClient {
         source: Option<(&str, &str)>,
     ) -> ApiResult<crate::ci::BranchCiView> {
         let body = match source {
-            Some((provider, target)) => {
-                serde_json::json!({ "provider": provider, "target": target })
-            }
+            Some((provider, target)) => serde_json::json!({ "provider": provider, "target": target }),
             None => serde_json::json!({ "provider": null, "target": null }),
         };
         let value = self.send_json(
@@ -1872,12 +1853,7 @@ impl ApiClient {
         if let Some(device_id) = device_id {
             payload["deviceId"] = serde_json::json!(device_id);
         }
-        let result = run_command(
-            self,
-            "forge.repository.create",
-            payload,
-            "Could not create the repository.",
-        )?;
+        let result = run_command(self, "forge.repository.create", payload, "Could not create the repository.")?;
         serde_json::from_value(result.unwrap_or_default())
             .map_err(|_| "The control plane created the repository but answered in a shape this app does not read.".to_owned())
     }
@@ -2452,8 +2428,7 @@ mod tests {
         .expect("run");
         assert_eq!(run.base_label().as_deref(), Some("base aaaaaaaaaaaa"));
 
-        let legacy: Run =
-            serde_json::from_value(json!({ "id": "run_2", "adapter": "scripted" })).expect("run");
+        let legacy: Run = serde_json::from_value(json!({ "id": "run_2", "adapter": "scripted" })).expect("run");
         assert_eq!(legacy.base_label(), None, "a legacy run invents no base");
     }
 
@@ -2465,35 +2440,24 @@ mod tests {
         }))
         .expect("diff");
         assert_eq!(partial.partial_note(), Some("Only part of this change."));
-        assert_eq!(
-            partial.compare_url.as_deref(),
-            Some("https://forge.example/compare")
-        );
+        assert_eq!(partial.compare_url.as_deref(), Some("https://forge.example/compare"));
 
-        let whole: Diff = serde_json::from_value(json!({ "patch": "", "note": "No changes yet." }))
-            .expect("diff");
+        let whole: Diff = serde_json::from_value(json!({ "patch": "", "note": "No changes yet." })).expect("diff");
         assert_eq!(whole.partial_note(), None);
     }
 
     #[test]
     fn a_diff_distinguishes_empty_from_unavailable() {
-        let empty: Diff =
-            serde_json::from_value(json!({ "patch": "", "state": "empty" })).expect("diff");
+        let empty: Diff = serde_json::from_value(json!({ "patch": "", "state": "empty" })).expect("diff");
         assert!(!empty.unavailable());
         let unavailable: Diff = serde_json::from_value(json!({
             "patch": "", "state": "unavailable", "note": "The branch is not available locally yet."
         }))
         .expect("diff");
         assert!(unavailable.unavailable());
-        assert_eq!(
-            unavailable.note.as_deref(),
-            Some("The branch is not available locally yet.")
-        );
+        assert_eq!(unavailable.note.as_deref(), Some("The branch is not available locally yet."));
         let legacy: Diff = serde_json::from_value(json!({ "patch": "" })).expect("diff");
-        assert!(
-            !legacy.unavailable(),
-            "an older control plane is not called unavailable"
-        );
+        assert!(!legacy.unavailable(), "an older control plane is not called unavailable");
     }
 
     #[test]
@@ -2813,9 +2777,7 @@ mod tests {
             replay.get_json::<Value>("/api/project-tasks").unwrap_err(),
             ApiError::NotCached
         );
-        client
-            .get_json::<Value>("/api/project-tasks")
-            .expect("read");
+        client.get_json::<Value>("/api/project-tasks").expect("read");
         requests.recv().expect("one request");
         assert!(replay.get_json::<Value>("/api/project-tasks").is_ok());
         assert_eq!(

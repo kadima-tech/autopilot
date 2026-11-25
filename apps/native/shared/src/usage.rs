@@ -5,9 +5,7 @@
 //! as zero: it is `—` in a compact line and an explicit absence beside it.
 
 use crate::api::{Harness, HarnessUsage, RunUsage, UsageReport, UsageTotals};
-use crate::harness::instances::{
-    active_usage_group, allowance_meters, allowance_summary, stale_label, AllowanceMeter,
-};
+use crate::harness::instances::{active_usage_group, allowance_meters, allowance_summary, stale_label, AllowanceMeter};
 use crate::harness::is_harness_default_model;
 use crate::present::{plural, Tone};
 
@@ -728,10 +726,7 @@ mod tests {
         assert!(workstream_usage_measured(Some(&totals)));
 
         let absent = workstream_usage(&report, "ws_2").unwrap();
-        assert_eq!(
-            workstream_usage_line(Some(&absent)),
-            "No usage reported for 1 run."
-        );
+        assert_eq!(workstream_usage_line(Some(&absent)), "No usage reported for 1 run.");
         assert!(!workstream_usage_measured(Some(&absent)));
 
         assert!(workstream_usage(&report, "ws_missing").is_none());

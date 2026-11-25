@@ -111,15 +111,11 @@ pub fn restore_vault(
 /* Platform stores                                                     */
 /* ------------------------------------------------------------------ */
 
-use autopilot_platform::secret_store::{platform_store, StoreSpec};
 pub use autopilot_platform::secret_store::{FileStore, MemoryStore, SecretStore};
+use autopilot_platform::secret_store::{platform_store, StoreSpec};
 
 /// The native vault's keychain service, Secret Service label and error noun.
-pub const VAULT_STORE: StoreSpec = StoreSpec {
-    service: VAULT_SERVICE,
-    label: "Autopilot credential vault",
-    noun: "the vault key",
-};
+pub const VAULT_STORE: StoreSpec = StoreSpec { service: VAULT_SERVICE, label: "Autopilot credential vault", noun: "the vault key" };
 
 pub fn vault_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("AUTOPILOT_NATIVE_VAULT_DIR") {

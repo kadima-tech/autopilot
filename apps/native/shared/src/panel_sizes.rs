@@ -196,11 +196,7 @@ mod tests {
         assert!(sizes.set(None, &SIDEBAR, 260.));
         assert_eq!(sizes.width(Some("proj_1"), &SIDEBAR), 400.);
         assert_eq!(sizes.width(None, &SIDEBAR), 260.);
-        assert_eq!(
-            sizes.width(Some("proj_2"), &SIDEBAR),
-            320.,
-            "a new project starts on the default"
-        );
+        assert_eq!(sizes.width(Some("proj_2"), &SIDEBAR), 320., "a new project starts on the default");
     }
 
     #[test]
@@ -240,10 +236,7 @@ mod tests {
         sizes.set(Some("p"), &SIDEBAR, 400.);
         assert!(sizes.set(Some("p"), &SIDEBAR, 320.));
         assert!(!sizes.is_customised(Some("p")));
-        assert!(
-            !sizes.set(Some("p"), &SIDEBAR, 320.),
-            "an unchanged width is no change"
-        );
+        assert!(!sizes.set(Some("p"), &SIDEBAR, 320.), "an unchanged width is no change");
     }
 
     #[test]
@@ -259,11 +252,7 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), panels::ALL.len());
         for spec in panels::ALL {
-            assert!(
-                spec.min <= spec.default && spec.default <= spec.max,
-                "{}",
-                spec.id
-            );
+            assert!(spec.min <= spec.default && spec.default <= spec.max, "{}", spec.id);
         }
     }
 
@@ -273,9 +262,6 @@ mod tests {
         sizes.set(Some("proj_1"), &SIDEBAR, 400.);
         let text = serde_json::to_string(&sizes).expect("json");
         assert_eq!(text, r#"{"proj_1":{"engineering.sidebar":400.0}}"#);
-        assert_eq!(
-            serde_json::from_str::<PanelSizes>(&text).expect("sizes"),
-            sizes
-        );
+        assert_eq!(serde_json::from_str::<PanelSizes>(&text).expect("sizes"), sizes);
     }
 }

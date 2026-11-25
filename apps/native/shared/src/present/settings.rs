@@ -8,8 +8,8 @@ use crate::harness_credentials::{
     ComputerView, HarnessCredentialView, VaultAuditEntry, VaultDeviceView,
 };
 use crate::present::{plural, relative_time};
-use crate::runtime_identity::RuntimeApprovalState;
 use autopilot_contracts::computers::os_label;
+use crate::runtime_identity::RuntimeApprovalState;
 
 /// `work, personal`; an empty list never renders a dangling separator.
 pub fn profiles_label(profiles: &[crate::harness_credentials::CredentialProfileRef]) -> String {
@@ -182,19 +182,10 @@ pub fn computer_detail(computer: &ComputerView, now: i64) -> String {
 /// capabilities (`commit`, `updateNote`). A worker that reports neither
 /// predates version reporting or runs outside `pnpm dev`.
 pub fn worker_version_line(capabilities: &serde_json::Map<String, serde_json::Value>) -> String {
-    let text = |key: &str| {
-        capabilities
-            .get(key)
-            .and_then(|value| value.as_str())
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-    };
+    let text = |key: &str| capabilities.get(key).and_then(|value| value.as_str()).map(str::trim).filter(|value| !value.is_empty());
     let version = match text("commit") {
         Some(commit) => format!("Worker at {}", &commit[..commit.len().min(7)]),
-        None => {
-            "Worker version unknown: it predates version reporting or was not started by `pnpm dev`"
-                .to_owned()
-        }
+        None => "Worker version unknown: it predates version reporting or was not started by `pnpm dev`".to_owned(),
     };
     match text("updateNote") {
         Some(note) => format!("{version}. {note}"),
@@ -333,17 +324,12 @@ mod tests {
     #[test]
     fn a_worker_says_which_build_it_runs_and_why_it_stays_there() {
         let caps = |value: serde_json::Value| value.as_object().cloned().unwrap();
-        assert_eq!(
-            worker_version_line(&caps(serde_json::json!({ "commit": "0f298d40abc" }))),
-            "Worker at 0f298d4"
-        );
+        assert_eq!(worker_version_line(&caps(serde_json::json!({ "commit": "0f298d40abc" }))), "Worker at 0f298d4");
         assert_eq!(
             worker_version_line(&caps(serde_json::json!({ "commit": "0f298d40abc", "updateNote": "The worker's checkout has uncommitted changes, so it does not update itself." }))),
             "Worker at 0f298d4. The worker's checkout has uncommitted changes, so it does not update itself."
         );
-        assert!(
-            worker_version_line(&caps(serde_json::json!({}))).starts_with("Worker version unknown")
-        );
+        assert!(worker_version_line(&caps(serde_json::json!({}))).starts_with("Worker version unknown"));
     }
 
     use super::*;
@@ -379,10 +365,7 @@ mod tests {
         pc.arch = Some("x64".into());
         pc.unavailable = autopilot_contracts::computers::platform_limits(pc.os.as_deref());
         assert_eq!(computer_detail(&pc, 0), "Windows · x64 · online");
-        assert_eq!(
-            computer_unavailable_heading(&pc).as_deref(),
-            Some("Not available on Windows")
-        );
+        assert_eq!(computer_unavailable_heading(&pc).as_deref(), Some("Not available on Windows"));
         let mac = computer(&["worker"], &[], "approved");
         assert_eq!(computer_unavailable_heading(&mac), None);
     }

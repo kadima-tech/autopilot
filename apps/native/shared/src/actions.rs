@@ -352,11 +352,7 @@ impl Command {
         if let Some(note) = note.map(str::trim).filter(|note| !note.is_empty()) {
             payload["note"] = json!(note);
         }
-        Self::new(
-            "approval.resolve",
-            payload,
-            "Could not resolve the approval.",
-        )
+        Self::new("approval.resolve", payload, "Could not resolve the approval.")
     }
 
     /// Answer an approval that asks the user something (an agent's access
@@ -794,14 +790,8 @@ mod tests {
             })
         );
         assert_eq!(Command::archive("ws_1", false).kind, "workstream.unarchive");
-        assert_eq!(
-            Command::discard_unpushed("ws_1").kind,
-            "workstream.unpushed.discard"
-        );
-        assert_eq!(
-            Command::retry_unpushed("ws_1").kind,
-            "workstream.unpushed.retry"
-        );
+        assert_eq!(Command::discard_unpushed("ws_1").kind, "workstream.unpushed.discard");
+        assert_eq!(Command::retry_unpushed("ws_1").kind, "workstream.unpushed.retry");
     }
 
     #[test]

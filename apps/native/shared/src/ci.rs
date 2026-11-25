@@ -7,8 +7,8 @@
 //! nothing here names a provider. Everything is read-only.
 
 use crate::de;
-use crate::present::{self, glyph, StateMark, Tone};
 pub use autopilot_contracts::workstream_presentation::CiObservation;
+use crate::present::{self, glyph, StateMark, Tone};
 use serde::Deserialize;
 
 pub const TITLE: &str = "Branch CI";
@@ -517,14 +517,8 @@ pub fn observed_mark(ci: Option<&CiObservation>, now: i64) -> StateMark {
     let Some(ci) = ci else {
         return StateMark::new(glyph::NONE, "Not read yet", Tone::Faint);
     };
-    let stale = is_stale(ci.verified_at.as_deref(), now)
-        .then(|| present::age_words(ci.verified_at.as_deref().unwrap_or_default(), now));
-    mark(
-        &ci.state,
-        ci.status.as_deref().map(CheckStatus::parse),
-        ci.conclusion.as_deref(),
-        stale,
-    )
+    let stale = is_stale(ci.verified_at.as_deref(), now).then(|| present::age_words(ci.verified_at.as_deref().unwrap_or_default(), now));
+    mark(&ci.state, ci.status.as_deref().map(CheckStatus::parse), ci.conclusion.as_deref(), stale)
 }
 
 /// One repository's default-branch CI, on the project that owns it.
@@ -834,12 +828,7 @@ mod tests {
 
     #[test]
     fn an_old_read_says_its_age_and_is_never_live() {
-        let observed = CiObservation {
-            state: "ok".into(),
-            status: Some("passed".into()),
-            conclusion: None,
-            verified_at: Some(iso(43 * 60)),
-        };
+        let observed = CiObservation { state: "ok".into(), status: Some("passed".into()), conclusion: None, verified_at: Some(iso(43 * 60)) };
         let mark = observed_mark(Some(&observed), NOW);
         assert_eq!(mark.label, "Passed · 43 minutes old");
         assert_eq!(mark.tone, Tone::Faint);
@@ -940,10 +929,7 @@ mod tests {
     fn a_read_covers_only_the_commits_it_looked_up() {
         let view = BranchCiView {
             commits: vec!["c0ffee1".into()],
-            runs: vec![
-                run("590", "c0ffee1", "running", None),
-                run("580", "aaa", "passed", None),
-            ],
+            runs: vec![run("590", "c0ffee1", "running", None), run("580", "aaa", "passed", None)],
             ..ok(vec![])
         };
         assert!(view.covers("c0ffee1"));
@@ -955,17 +941,11 @@ mod tests {
     #[test]
     fn finished_runs_are_held_and_a_rerun_drops_them() {
         let mut held = HeldRuns::default();
-        let detail = |status: &str| CiRunDetail {
-            run: run("581", "aaa", status, None),
-            jobs: vec![],
-        };
+        let detail = |status: &str| CiRunDetail { run: run("581", "aaa", status, None), jobs: vec![] };
         held.keep(&detail("running"));
         assert!(held.get("581").is_none(), "a running run is read again");
         held.keep(&detail("failed"));
-        assert_eq!(
-            held.get("581").map(|d| d.run.status.as_str()),
-            Some("failed")
-        );
+        assert_eq!(held.get("581").map(|d| d.run.status.as_str()), Some("failed"));
         held.observe(&[run("581", "aaa", "failed", None)]);
         assert!(held.get("581").is_some());
         held.observe(&[run("581", "aaa", "running", None)]);

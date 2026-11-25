@@ -5,11 +5,11 @@
 //! server's.
 
 use crate::design::{ProjectTask, TaskWorkstream};
+use crate::planning::discovery::{discovery_of, headline};
+use crate::planning::investigation;
 use crate::planning::board::{
     blocked_label, is_running, move_status, neighbour_column, tracker_label,
 };
-use crate::planning::discovery::{discovery_of, headline};
-use crate::planning::investigation;
 use crate::present::{plural, workstream_tone, Tone};
 
 /// Which designed state the view is in.
@@ -177,9 +177,7 @@ fn blockers(task: &ProjectTask) -> Vec<Blocker> {
             tone: Tone::Amber,
         });
     }
-    if let Some(blocked) =
-        investigation::investigation_of(task).filter(|_| investigation::needs_you(task))
-    {
+    if let Some(blocked) = investigation::investigation_of(task).filter(|_| investigation::needs_you(task)) {
         list.push(Blocker {
             title: blocked.label.clone(),
             needed: investigation::BLOCKED_NEEDED.to_owned(),
@@ -528,9 +526,7 @@ mod tests {
         });
         let d = task_detail(&t);
         assert!(d.now.contains("No recommendation is recorded"));
-        assert!(d.blockers[0]
-            .needed
-            .contains("Answer its request in the run"));
+        assert!(d.blockers[0].needed.contains("Answer its request in the run"));
 
         t.discovery = Some(TaskDiscovery {
             status: "discovering".into(),

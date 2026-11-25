@@ -291,18 +291,9 @@ mod tests {
             name: "Home Network".into(),
             ..Default::default()
         };
-        for folder in [
-            "/Volumes/Development/home-network",
-            "~/code/app",
-            "file:///Users/me/app",
-            "./app",
-        ] {
+        for folder in ["/Volumes/Development/home-network", "~/code/app", "file:///Users/me/app", "./app"] {
             form.first_repo.remote_url = folder.into();
-            assert_eq!(
-                form.create_payload(),
-                Err(FOLDER_AS_REMOTE.to_owned()),
-                "{folder}"
-            );
+            assert_eq!(form.create_payload(), Err(FOLDER_AS_REMOTE.to_owned()), "{folder}");
             assert_eq!(
                 add_repository_payload("p", &form.first_repo),
                 Err(FOLDER_AS_REMOTE.to_owned()),
@@ -325,16 +316,10 @@ mod tests {
             "defaultBranch": "main",
             "localCheckout": { "path": "/Volumes/Development/home-network", "machineId": "mach_1" },
         });
-        assert_eq!(
-            form.create_payload().unwrap()["repositories"],
-            json!([expected])
-        );
+        assert_eq!(form.create_payload().unwrap()["repositories"], json!([expected]));
         let mut added = expected;
         added["projectId"] = json!("p");
-        assert_eq!(
-            add_repository_payload("p", &form.first_repo).unwrap(),
-            added
-        );
+        assert_eq!(add_repository_payload("p", &form.first_repo).unwrap(), added);
     }
 
     #[test]

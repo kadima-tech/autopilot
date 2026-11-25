@@ -367,10 +367,7 @@ mod tests {
         assert_eq!(
             labels,
             [
-                (
-                    "Project",
-                    vec!["General", "Environments", "Repositories", "Vault"]
-                ),
+                ("Project", vec!["General", "Environments", "Repositories", "Vault"]),
                 (
                     "Harnesses & agents",
                     vec!["Model routing", "Harnesses", "Agents & tools"]
