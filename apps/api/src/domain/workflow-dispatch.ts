@@ -108,7 +108,17 @@ function asPending(result: unknown): string | null {
 export function discoveryGate(
   offered: WorkflowPublishResult,
 ): { action: "start"; repoId: string | null } | { action: "stop"; error: string } | { action: "passthrough" } {
-  if (!offered.deliveries.some((delivery) => delivery.capability === "discovery")) return { action: "passthrough" };
+  if (!offered.deliveries.some((delivery) => delivery.capability === "discovery")) {
+    // The workflow is what the user drew: without a link that carries
+    // ticket.ready to an engineering node there is no engineering to start.
+    if (!offered.deliveries.some((delivery) => delivery.capability === "engineering")) {
+      return {
+        action: "stop",
+        error: "This project's workflow has no link that carries ticket.ready to an Engineering node, so engineering does not start. In Workflow, add an Engineering node and link it from Planning.",
+      };
+    }
+    return { action: "passthrough" };
+  }
   const pending = offered.results.map(asPending).find((headline): headline is string => headline != null);
   if (pending) return { action: "stop", error: pending };
   const judged = offered.results.map(asJudgement).find((item): item is DiscoveryJudgement => item != null);
@@ -122,4 +132,10 @@ export function discoveryGate(
     };
   }
   return { action: "start", repoId: judged.repoId };
+}
+
+/** The node a project lists for one container, so an event it emits names its source. */
+export async function workflowNodeIdForAgent(db: Db, projectId: string, agent: string): Promise<string | undefined> {
+  const row = await db.one<{ configuration: unknown }>(`select configuration from projects where id = $1`, [projectId]);
+  return projectWorkflow(row?.configuration).workflow.nodes.find((node) => node.agent === agent)?.id;
 }
