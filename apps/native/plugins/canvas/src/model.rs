@@ -235,6 +235,8 @@ pub struct CanvasPage {
     pub links: Links,
     /// The design system design frames are drawn with and checked against.
     pub tokens: crate::design::Tokens,
+    /// The project's open design tickets, to pick up and to highlight on their views.
+    pub tickets: Vec<crate::tickets::Ticket>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]

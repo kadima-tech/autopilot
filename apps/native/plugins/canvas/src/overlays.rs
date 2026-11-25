@@ -61,9 +61,6 @@ impl CanvasScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let alternative = canvas
-            .room(&frame.room)
-            .is_some_and(|room| !room.is_app() && room.stamp != "A");
         let id = frame.id.clone();
         let entity = cx.entity();
         // Playing, an action or an element a pointer acts on (a button, a
@@ -102,6 +99,24 @@ impl CanvasScreen {
                 entity.update(cx, |this, cx| this.locate(id, cx));
             }),
         };
+        self.sheet_with(canvas, frame, (width, height), mode, key, Some(on_element), window)
+    }
+
+    /// A frame's sheet at a size, drawn read-only unless `on_element` acts on a click.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn sheet_with(
+        &self,
+        canvas: &Canvas,
+        frame: &Frame,
+        (width, height): (f32, f32),
+        mode: Mode,
+        key: &str,
+        on_element: Option<sheet::OnElement>,
+        window: &mut Window,
+    ) -> Div {
+        let alternative = canvas
+            .room(&frame.room)
+            .is_some_and(|room| !room.is_app() && room.stamp != "A");
         let laid = self.laid_out(frame, window);
         sheet::render(
             SheetSpec {
@@ -122,7 +137,7 @@ impl CanvasScreen {
                 }),
                 key,
             },
-            Some(on_element),
+            on_element,
         )
     }
 

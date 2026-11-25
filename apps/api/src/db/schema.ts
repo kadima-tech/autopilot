@@ -1073,13 +1073,19 @@ create table if not exists planning_plans (
 create table if not exists planning_conversations (
  id text primary key, project_id text not null references projects(id) on delete cascade,
  title text not null, kind text not null default 'pm',
+ -- A canvas-kind conversation for one design ticket: that ticket's design
+ -- sub-agent, which works on the ticket's isolated canvas. Null for the
+ -- project's own canvas agent.
+ design_task_id text references project_tasks(id) on delete cascade,
  created_at timestamptz not null default now(), updated_at timestamptz not null default now()
 );
 create index if not exists planning_conversations_project on planning_conversations(project_id, updated_at);
 create unique index if not exists planning_conversations_external_idx
   on planning_conversations(project_id) where kind = 'mcp';
-create unique index if not exists planning_conversations_canvas_idx
-  on planning_conversations(project_id) where kind = 'canvas';
+create unique index if not exists planning_conversations_project_canvas_idx
+  on planning_conversations(project_id) where kind = 'canvas' and design_task_id is null;
+create unique index if not exists planning_conversations_ticket_canvas_idx
+  on planning_conversations(design_task_id) where kind = 'canvas' and design_task_id is not null;
 create table if not exists planning_actions (
  id text primary key, conversation_id text not null references planning_conversations(id) on delete cascade,
  -- A chat_turns id. No foreign key, so a downgraded build that writes
@@ -2038,8 +2044,13 @@ export const MIGRATIONS: string[] = [
   `alter table planning_conversations add column if not exists kind text not null default 'pm'`,
   `create unique index if not exists planning_conversations_external_idx
      on planning_conversations(project_id) where kind = 'mcp'`,
-  `create unique index if not exists planning_conversations_canvas_idx
-     on planning_conversations(project_id) where kind = 'canvas'`,
+  // One canvas agent per project, and one design sub-agent per design ticket.
+  `alter table planning_conversations add column if not exists design_task_id text references project_tasks(id) on delete cascade`,
+  `drop index if exists planning_conversations_canvas_idx`,
+  `create unique index if not exists planning_conversations_project_canvas_idx
+     on planning_conversations(project_id) where kind = 'canvas' and design_task_id is null`,
+  `create unique index if not exists planning_conversations_ticket_canvas_idx
+     on planning_conversations(design_task_id) where kind = 'canvas' and design_task_id is not null`,
   `alter table planning_actions add column if not exists actor_kind text`,
   `alter table planning_actions add column if not exists actor_id text`,
   `alter table planning_actions add column if not exists actor_name text`,

@@ -52,6 +52,7 @@ export function registerPluginRoutes(
           projectId: caller.projectId,
           role: caller.role,
           workstreamId: caller.workstreamId,
+          conversationId: "conversationId" in caller ? caller.conversationId : null,
         });
         return { ok: true, result };
       } catch (error) {

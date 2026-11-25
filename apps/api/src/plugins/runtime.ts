@@ -54,6 +54,8 @@ export interface ToolCaller {
   projectId: string;
   role: string;
   workstreamId: string | null;
+  /** The planning conversation whose turn calls, when it is one. */
+  conversationId?: string | null;
 }
 
 interface LiveTool {

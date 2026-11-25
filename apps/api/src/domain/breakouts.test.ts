@@ -355,6 +355,30 @@ test("the canvas agent has its own conversation and surface, and each turn resum
   assert.equal(detail.conversation.kind, "canvas");
 });
 
+test("a design ticket gets a design sub-agent of its own, told its ticket and brief", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  await f.db.rows(`insert into project_tasks (id, project_id, title, kind, status) values ('task_d', 'p1', 'Redesign ticket detail', 'design', 'backlog')`);
+  await f.db.rows(`insert into project_tasks (id, project_id, title, kind, status) values ('task_f', 'p1', 'A feature', 'feature', 'backlog')`);
+  await f.db.rows(`insert into design_reviews (id, project_id, project_task_id, title, brief, mode) values ('dr1', 'p1', 'task_d', 'Redesign', 'Make the ticket detail calmer.', 'annotated-spec')`);
+  const project = await f.service.openCanvas("p1", "Design canvas");
+  const ticket = await f.service.openCanvas("p1", "Design: Redesign ticket detail", "task_d");
+  assert.notEqual(ticket.id, project.id, "the ticket's agent is not the project's canvas agent");
+  assert.equal(ticket.designTaskId, "task_d");
+  assert.equal((await f.service.openCanvas("p1", "Design: again", "task_d")).id, ticket.id, "one per ticket");
+  assert.equal((await f.service.openCanvas("p1", "Design canvas")).id, project.id, "the project's canvas agent is unchanged");
+  await assert.rejects(f.service.openCanvas("p1", "Design", "task_f"), /Design ticket not found/);
+
+  await f.service.message(ticket.id, { text: "Start", requestId: "d1" });
+  const lease = (await f.service.lease("rt", ["codex"]))!;
+  assert.equal(lease.purpose, "canvas");
+  assert.equal(lease.task.title, "Design ticket: Redesign ticket detail");
+  assert.match(lease.task.objective, /design sub-agent for design ticket/);
+  assert.match(lease.task.objective, /Make the ticket detail calmer/);
+  const caller = await f.service.turnToolCaller(lease.tools?.token ?? "");
+  assert.equal(caller?.conversationId, ticket.id, "its tool calls name the conversation, so the canvas tools find the ticket");
+});
+
 test("each conversation kind's tool calls are checked under its own role", () => {
   assert.equal(conversationToolRole("canvas"), "canvas");
   assert.equal(conversationToolRole("breakout"), "breakout");

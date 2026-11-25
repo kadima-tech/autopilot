@@ -49,6 +49,8 @@ export interface ToolCallContext {
   /** The agent role the grant was resolved for (`engineering`, `pm`, `breakout`, …). */
   role: string;
   workstreamId: string | null;
+  /** The planning conversation (PM, breakout or canvas agent) whose turn calls; null or absent for a run. */
+  conversationId?: string | null;
   storage: PluginStorage;
   log(message: string): void;
 }
