@@ -286,7 +286,7 @@ pub fn link_trigger(trigger: Option<&str>, label: Option<&str>) -> Option<String
     LEGACY_LINKS.iter().find(|(known, _)| *known == label).map(|(_, event)| (*event).to_string())
 }
 
-fn node_agent<'a>(node: &'a ProjectWorkflowNode) -> Option<&'a str> {
+fn node_agent(node: &ProjectWorkflowNode) -> Option<&str> {
     if let Some(agent) = node.agent.as_deref() {
         return Some(agent);
     }
