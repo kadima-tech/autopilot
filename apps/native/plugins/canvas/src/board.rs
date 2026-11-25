@@ -135,7 +135,7 @@ impl CanvasScreen {
         }
         cx.stop_propagation();
         self.focus.focus(window);
-        let Some(frame) = self.canvas().and_then(|canvas| canvas.frame(&id)) else {
+        let Some(frame) = self.board_canvas().and_then(|canvas| canvas.frame(&id)) else {
             return;
         };
         let origin = (frame.x, frame.y);
@@ -145,7 +145,10 @@ impl CanvasScreen {
             origin,
             moved: false,
         });
-        self.select(id, None, false, cx);
+        // A proposal is moved, not selected: selection is the application canvas's.
+        if self.ticket.is_none() {
+            self.select(id, None, false, cx);
+        }
     }
 
     /// Start carrying the element just clicked on the selected design frame.
@@ -220,9 +223,8 @@ impl CanvasScreen {
             Drag::Node { .. } => {}
             Drag::Frame { id, origin, .. } => {
                 if let Some(frame) = self
-                    .page
-                    .as_mut()
-                    .and_then(|page| page.canvas.frames.iter_mut().find(|frame| frame.id == id))
+                    .board_canvas_mut()
+                    .and_then(|canvas| canvas.frames.iter_mut().find(|frame| frame.id == id))
                 {
                     frame.x = (origin.0 + delta.0 / zoom).round();
                     frame.y = (origin.1 + delta.1 / zoom).round();
@@ -240,10 +242,14 @@ impl CanvasScreen {
             Drag::Frame {
                 id, moved: true, ..
             } => {
-                if let Some(frame) = self.canvas().and_then(|canvas| canvas.frame(&id)) {
+                if let Some(frame) = self.board_canvas().and_then(|canvas| canvas.frame(&id)) {
                     let ops = vec![model::move_to(&frame.id, frame.x, frame.y)];
                     let title = format!("Moved {}", frame.name);
-                    self.edit(ops, Some(title), cx);
+                    if self.ticket.is_some() {
+                        self.move_on_ticket(ops, title, cx);
+                    } else {
+                        self.edit(ops, Some(title), cx);
+                    }
                 }
             }
             Drag::Node {
@@ -647,20 +653,21 @@ impl CanvasScreen {
                 .text_size(px(13. * zoom))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color(if is_selected { base.accent } else { base.text }))
-                // A proposal is not moved: the tag pans the board like the ground.
+                // The tag moves the frame, a proposal too, so frames that
+                // landed on each other can be pulled apart.
+                .cursor_move()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        this.begin_move(id.clone(), event, window, cx)
+                    }),
+                )
                 .when(!isolated, |el| {
-                    el.cursor_move()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                this.begin_move(id.clone(), event, window, cx)
-                            }),
-                        )
-                        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                            if event.modifiers().shift {
-                                this.select(click_id.clone(), None, true, cx);
-                            }
-                        }))
+                    el.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if event.modifiers().shift {
+                            this.select(click_id.clone(), None, true, cx);
+                        }
+                    }))
                 })
                 .child(frame.name.clone())
                 .when(picked, |el| {

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { PluginStorage } from "@autopilot/plugin-api";
 import { AGENT_INSTRUCTIONS, canvasTools, readable, type ScreenRenderer } from "./agent";
-import { agentAppliesDirectly, applyOps, CanvasError, CanvasOp, describeOps, emptyCanvas, nextSlot, roomStamp } from "./canvas";
+import { agentAppliesDirectly, applyOps, type CanvasFrame, CanvasError, CanvasOp, describeOps, emptyCanvas, FRAME_GAP, FRAME_HEIGHT, FRAME_WIDTH, frameSize, nextSlot, roomStamp } from "./canvas";
+import { designRoot } from "./design";
 import { CanvasStore, StaleChangeError } from "./store";
 import { canvasProject, roundsOf, ticketCanvasKey, ticketView } from "./tickets";
 import { AGENT_INSTRUCTIONS_MAX } from "../../apps/api/src/domain/tools";
@@ -163,6 +164,64 @@ test("the frame after the last one wraps to a new row", () => {
   const frames = Array.from({ length: 4 }, (_, i) => ({ ...applyOps(emptyCanvas("p"), app, "user").frames[0]!, id: `f${i}`, x: 60 + i * 255, y: 120 }));
   const slot = nextSlot(frames, "app");
   assert.deepEqual(slot, { x: 60, y: 383 });
+});
+
+/** Whether any two frames are drawn over each other, as the Canvas view draws them. */
+function overlapping(frames: CanvasFrame[]): string[] {
+  const found: string[] = [];
+  frames.forEach((a, i) => frames.slice(i + 1).forEach((b) => {
+    const [sa, sb] = [frameSize(a), frameSize(b)];
+    if (a.x < b.x + sb.width && b.x < a.x + sa.width && a.y < b.y + sb.height && b.y < a.y + sa.height) found.push(`${a.id}/${b.id}`);
+  }));
+  return found;
+}
+
+const page = (height = 860) => ({ type: "box" as const, width: 1320, height, children: [{ type: "text" as const, text: "Hi" }] });
+
+test("an agent's proposals sent to one spot are set side by side, not on top of each other", () => {
+  // What the design agent sent for #683: every proposal of every round at the same x,y.
+  const rounds: CanvasOp[] = [1, 2, 3].flatMap((round) => [
+    { op: "room.add", id: `round_${round}`, title: `Round ${round}`, feature: "Widgets" } as CanvasOp,
+    ...[1, 2, 3, 4].map((n): CanvasOp => ({ op: "frame.add", id: `r${round}p${n}`, room: `round_${round}`, name: `Proposal ${n}`, x: 0, y: 0, design: page() })),
+  ]);
+  const doc = applyOps(emptyCanvas("p"), rounds, "agent");
+  assert.deepEqual(overlapping(doc.frames), []);
+  assert.ok(doc.frames.every((frame) => frame.y === 0), "each stays on the row it was put on");
+});
+
+test("the agent places frames freely; only one that would land on another moves, just clear of it", () => {
+  const doc = applyOps(emptyCanvas("p"), [
+    { op: "room.add", id: "round_1", title: "Round 1" },
+    { op: "frame.add", id: "a", room: "round_1", name: "A", x: 900, y: 40, design: page() },
+    { op: "frame.add", id: "b", room: "round_1", name: "B", x: 100, y: 700, design: page() },
+    { op: "frame.add", id: "c", room: "round_1", name: "C", x: 950, y: 60, design: page() },
+  ], "agent");
+  const at = (id: string) => doc.frames.find((frame) => frame.id === id)!;
+  assert.deepEqual([at("a").x, at("a").y], [900, 40]);
+  assert.deepEqual([at("b").x, at("b").y], [100, 700]);
+  assert.deepEqual([at("c").x, at("c").y], [900 + FRAME_WIDTH + FRAME_GAP, 60]);
+  // Moving one onto another moves it clear too.
+  const moved = applyOps(doc, [{ op: "frame.update", frame: "b", x: 900, y: 40 }], "agent");
+  assert.deepEqual(overlapping(moved.frames), []);
+});
+
+test("the user's own drop is kept where they put it", () => {
+  const doc = applyOps(emptyCanvas("p"), app, "user");
+  const dropped = applyOps(doc, [{ op: "frame.update", frame: "signin", x: doc.frames[0]!.x, y: doc.frames[0]!.y }], "user");
+  assert.deepEqual([dropped.frames[1]!.x, dropped.frames[1]!.y], [doc.frames[0]!.x, doc.frames[0]!.y]);
+});
+
+test("a frame is as tall on the canvas as its design at the view's width", () => {
+  assert.deepEqual(frameSize({ kind: "design", design: designRoot(page(860)) }), { width: FRAME_WIDTH, height: FRAME_HEIGHT });
+  assert.equal(frameSize({ kind: "design", design: designRoot(page(2640)) }).height, 26 + 480);
+  assert.equal(frameSize({ kind: "screen", design: null }).height, FRAME_HEIGHT);
+  // A long page added after a tall one in the same row does not cover the row below.
+  const doc = applyOps(emptyCanvas("p"), [
+    { op: "room.add", id: "r", title: "R" },
+    { op: "frame.add", id: "long", room: "r", name: "Long", x: 0, y: 0, design: page(2640) },
+    { op: "frame.add", id: "under", room: "r", name: "Under", x: 0, y: 263, design: page() },
+  ], "agent");
+  assert.deepEqual(overlapping(doc.frames), []);
 });
 
 test("a change is described in a line", () => {

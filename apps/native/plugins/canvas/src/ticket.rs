@@ -194,7 +194,13 @@ impl CanvasScreen {
                 };
                 let again = ticket.reads.finish();
                 match result {
-                    Ok(page) => ticket.page = Some(page),
+                    Ok(page) => {
+                        let dragged = this.dragged_at();
+                        if let Some(ticket) = this.ticket.as_mut() {
+                            ticket.page = Some(page);
+                        }
+                        this.keep_dragged(dragged);
+                    }
                     Err(error) => this.error = Some(error.panel_message("design ticket")),
                 }
                 this.load_images(cx);
@@ -216,6 +222,36 @@ impl CanvasScreen {
         self.error = None;
         self.load(cx);
         cx.notify();
+    }
+
+    /// Move a proposal on the isolated canvas: the user's own edit there,
+    /// which never reaches the application canvas.
+    pub(super) fn move_on_ticket(
+        &mut self,
+        ops: Vec<serde_json::Value>,
+        title: String,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(project), Some(ticket)) = (self.project.clone(), self.ticket.as_ref()) else {
+            return;
+        };
+        let url = format!(
+            "/api/canvas/{}/tickets/{}/ops",
+            path(&project),
+            path(&ticket.id)
+        );
+        let body = super::model::ops_body(ops, Some(&title), false);
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.send_json("POST", &url, body),
+            |this, result, cx| {
+                if let Err(error) = result {
+                    this.error = Some(error.message());
+                }
+                this.load_ticket(cx);
+            },
+        );
     }
 
     /// Choose a proposal; approval continues in the ticket's design gate.
