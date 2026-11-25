@@ -2947,6 +2947,7 @@
   "WORKFLOW_EVENT_TYPES": [
     "ci.status_changed",
     "pr.opened",
+    "pr.updated",
     "work.state_changed",
     "work.reported",
     "ticket.ready",

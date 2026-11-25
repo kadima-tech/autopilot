@@ -19,6 +19,7 @@ const CATALOG_JSON: &str = include_str!("../../../packages/contracts/src/node-co
 pub const WORKFLOW_EVENT_TYPES: &[&str] = &[
     "ci.status_changed",
     "pr.opened",
+    "pr.updated",
     "work.state_changed",
     "work.reported",
     "ticket.ready",

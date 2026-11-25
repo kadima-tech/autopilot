@@ -237,3 +237,23 @@ test("a discovery turn still in flight holds the start", () => {
   assert.equal(gate.action, "stop");
   if (gate.action === "stop") assert.match(gate.error, /inspecting/);
 });
+
+test("a start with no link carrying ticket.ready to engineering is stopped and explained", async () => {
+  const db = await openMemoryDb();
+  try {
+    const noEngineering = {
+      ...workflow,
+      nodes: workflow.nodes.filter((node) => node.id !== "discovery" && node.id !== "engineering"),
+      links: [],
+    };
+    await db.rows(`insert into projects (id, name, slug, configuration) values ('proj_1','Queue','queue',$1::jsonb)`, [
+      JSON.stringify({ workflow: noEngineering }),
+    ]);
+    const offered = await deliverWorkflowEvent(db, { projectId: "proj_1", type: "ticket.ready", payload: { taskId: "ptask_1" } });
+    const gate = discoveryGate(offered);
+    assert.equal(gate.action, "stop");
+    if (gate.action === "stop") assert.match(gate.error, /Engineering node/);
+  } finally {
+    await db.close();
+  }
+});

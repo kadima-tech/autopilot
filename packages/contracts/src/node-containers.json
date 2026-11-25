@@ -75,7 +75,7 @@
       "surface": "workstream",
       "capability": "engineering",
       "subscribes": ["ticket.ready", "design.approved", "ci.status_changed", "pr.opened", "work.state_changed"],
-      "emits": ["work.reported", "work.state_changed", "pr.opened"],
+      "emits": ["work.reported", "work.state_changed", "pr.opened", "pr.updated"],
       "prompt": ["rules.worktree", "design.handoff", "tool.pr", "tool.image"],
       "tools": ["pr.open", "image.add", "memory.propose"],
       "widgets": ["approval", "run.status", "run.progress", "tool.call", "diff", "file.changed", "git.commit", "test.result", "image", "change", "error"],
