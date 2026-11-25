@@ -1534,6 +1534,24 @@ mod tests {
     }
 
     #[test]
+    fn the_canvas_takes_design_requests_and_sends_approved_designs_on() {
+        let mut canvas = default_canvas();
+        let details = canvas.node_details("canvas").unwrap();
+        assert!(details.accepts.contains(&"design.requested".to_owned()), "Canvas accepts {:?}", details.accepts);
+        let link = link_index(&canvas, "planning", "canvas");
+        assert!(canvas.set_action(link, "design.requested").is_ok());
+        assert!(canvas.edges()[link].accepted);
+        let offered: Vec<_> = canvas.catalog(Some("canvas")).into_iter().map(|entry| entry.title).collect();
+        assert!(offered.contains(&"Engineering".to_owned()), "a line from Canvas offers Engineering: {offered:?}");
+        canvas.connect("canvas", "engineering").unwrap();
+        let out = link_index(&canvas, "canvas", "engineering");
+        assert_eq!(canvas.workflow().links[out].trigger.as_deref(), Some("design.approved"));
+        assert!(canvas.edges()[out].accepted);
+        assert!(canvas.set_action(out, "ticket.ready").is_err(), "Canvas does not send ticket.ready");
+        round_trips(&canvas);
+    }
+
+    #[test]
     fn connecting_checks_the_actions_the_target_accepts() {
         let mut canvas = default_canvas();
         assert_eq!(canvas.connect("planning", "agent"), Err(EditError::MissingNode));
@@ -1544,7 +1562,10 @@ mod tests {
             refused.message(),
             "Design accepts none of the actions Engineering sends. It accepts design.requested."
         );
-        assert_eq!(canvas.connect("canvas", "planning"), Err(EditError::NoTrigger));
+        let refused = canvas.connect("canvas", "planning").unwrap_err();
+        assert_eq!(refused.message(), "Planning accepts none of the actions Canvas sends. It accepts work.reported, work.state_changed.");
+        let silent = canvas.add_node("autopilot.planning/breakout", (3., 4.), None).unwrap();
+        assert_eq!(canvas.connect(&silent, "planning"), Err(EditError::NoTrigger));
         canvas.add_node("acme.review/agent", (1., 2.), None).unwrap();
         canvas.connect("planning", "agent").unwrap();
         let link = canvas.workflow().links.iter().find(|link| link.to == "agent").unwrap();

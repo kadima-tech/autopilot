@@ -3,6 +3,7 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { DEFAULT_PROJECT_WORKFLOW, builtinNodeContainers } from "@autopilot/contracts";
 import type { Db } from "../db";
 import {
   DESIGN_MISSING,
@@ -11,6 +12,7 @@ import {
   designReferenceLine,
   pinnedSpecMarker,
   withDesignReference,
+  workflowHandsApprovedDesignsToEngineering,
   type DesignMissingKind,
 } from "./design-handoff";
 import { openMemoryDb } from "../db/testing";
@@ -313,4 +315,20 @@ test("a delivered change names the pinned design version the run was supplied", 
   assert.equal(withDesignReference(change, null), change, "no design, no line");
   const stale = { ...change, body: "What changed.\nDesign: built from pinned design `dver_old` (version 1)" };
   assert.equal(withDesignReference(stale, design).body, `What changed.\n\n${line}`, "a stale claim is replaced");
+});
+
+test("an approved design reaches engineering from Design or from Canvas, and nowhere else", () => {
+  const containers = builtinNodeContainers();
+  assert.equal(workflowHandsApprovedDesignsToEngineering(DEFAULT_PROJECT_WORKFLOW, containers), true);
+  const throughCanvas = {
+    ...DEFAULT_PROJECT_WORKFLOW,
+    nodes: DEFAULT_PROJECT_WORKFLOW.nodes.filter((node) => node.id !== "design"),
+    links: [
+      { from: "planning", to: "canvas", trigger: "design.requested" },
+      { from: "canvas", to: "engineering", trigger: "design.approved" },
+    ],
+  };
+  assert.equal(workflowHandsApprovedDesignsToEngineering(throughCanvas, containers), true);
+  const canvasDeadEnd = { ...throughCanvas, links: [throughCanvas.links[0]!] };
+  assert.equal(workflowHandsApprovedDesignsToEngineering(canvasDeadEnd, containers), false);
 });
