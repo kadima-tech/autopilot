@@ -198,6 +198,8 @@ export interface EnsureDesignTicketInput {
   packId?: string | null;
   /** Breadth of the first directions iteration; four when omitted. */
   count?: number;
+  /** The breadth to use when neither `count` nor an existing review sets one: the design node's option. */
+  defaultCount?: number;
   context?: Partial<DesignContext> | null;
 }
 
@@ -253,7 +255,7 @@ export async function ensureDesignTicket(
     : normalizeDesignContext(existingReview?.context);
   const count = normalizeDesignCount(
     input.count ?? existingReview?.design_count,
-    DESIGN_DEFAULT_COUNT,
+    input.defaultCount ?? DESIGN_DEFAULT_COUNT,
   );
   const brief =
     input.brief?.trim() ||
@@ -683,7 +685,12 @@ registerWorkflowHandler({
   event: "design.requested",
   handle: (ctx) => {
     const { inTransaction, ...input } = ctx.payload;
-    return ensureDesignTicket(ctx.db, input as unknown as EnsureDesignTicketInput, { inTransaction: inTransaction === true });
+    const directions = ctx.delivery.config.directions;
+    return ensureDesignTicket(
+      ctx.db,
+      { ...(input as unknown as EnsureDesignTicketInput), ...(typeof directions === "number" ? { defaultCount: directions } : {}) },
+      { inTransaction: inTransaction === true },
+    );
   },
 });
 

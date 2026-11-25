@@ -213,7 +213,7 @@ pub struct DiscoveryDecision {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskDiscovery {
-    /// `discovering`, `blocked`, `proceed`, `split_proposed`, `risk_accepted` or `split_recorded`.
+    /// `discovering`, `blocked`, `proceed`, `split_proposed`, `risk_accepted`, `split_recorded` or `needs_human`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::vec")]

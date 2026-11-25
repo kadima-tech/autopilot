@@ -8,9 +8,10 @@
 
 use std::sync::OnceLock;
 
+use indexmap::IndexMap;
 use serde_json::{Map, Value};
 
-use crate::schema::Issue;
+use crate::schema::{Issue, Schema};
 use crate::workspace::{contribution_ref_schema, local_id, plugin_id};
 use crate::{contract, view};
 
@@ -20,6 +21,19 @@ const DEFAULTS_JSON: &str = include_str!("../../../packages/contracts/src/projec
 pub const PROJECT_WORKFLOW_KEY: &str = "workflow";
 pub const PROJECT_WORKFLOW_MAX_NODES: usize = 32;
 pub const PROJECT_WORKFLOW_MAX_LINKS: usize = 128;
+
+/// A dotted event type, such as `design.requested`.
+fn event_type_schema() -> Schema {
+    Schema::string()
+        .trim()
+        .regex("^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$", "", Some("A trigger is a dotted event type, such as design.requested"))
+        .max(80usize)
+}
+
+/// A node option's value: a toggle, a number or a choice.
+fn node_config_value_schema() -> Schema {
+    Schema::union(vec![Schema::boolean(), Schema::number(), Schema::string().max(400usize)])
+}
 
 /// One node the project opted into: a plugin container and the view it opens.
 #[contract]
@@ -45,6 +59,11 @@ pub struct ProjectWorkflowNode {
     /// The Project Lead, which is the entry point. At most one node has it.
     #[contract(default = false)]
     pub lead: bool,
+    /// Values for the options its container declares, by option id. An
+    /// option left out uses its default; a key the container no longer
+    /// declares is kept and ignored.
+    #[contract(schema = Schema::record_keyed(local_id(), node_config_value_schema()))]
+    pub config: Option<IndexMap<String, Value>>,
     /// Fields this build does not know, kept as written.
     #[contract(rest)]
     pub rest: Map<String, Value>,
@@ -61,8 +80,13 @@ pub struct ProjectWorkflowLink {
     #[contract(trim, min = 1, max = 120)]
     pub label: Option<String>,
     /// The event type the link carries, such as `design.requested`.
-    #[contract(trim, regex("^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$", "", "A trigger is a dotted event type, such as design.requested"), max = 80)]
+    #[contract(schema = event_type_schema())]
     pub trigger: Option<String>,
+    /// The event the target sends back to the source along this link, such as
+    /// `work.reported` answering `ticket.ready`. Routed like a link from `to`
+    /// to `from`, and drawn as a return line beside it.
+    #[contract(schema = event_type_schema())]
+    pub response: Option<String>,
     #[contract(rest)]
     pub rest: Map<String, Value>,
 }

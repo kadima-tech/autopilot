@@ -275,6 +275,20 @@ impl PlanningScreen {
                         })),
                 )
                 .child(self.render_evidence(discovery, cx)),
+            "needs_human" => div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    panel(base.amber)
+                        .child(heading(&discovery.label, base.amber))
+                        .child(dim(if discovery.summary.is_empty() {
+                            "A person has to decide before engineering starts. Nothing is implemented until then.".to_owned()
+                        } else {
+                            format!("{} Nothing is implemented until then.", discovery.summary)
+                        })),
+                )
+                .child(self.render_evidence(discovery, cx)),
             "risk_accepted" | "split_recorded" => {
                 let accepted = discovery.status == "risk_accepted";
                 let recorded: Vec<PackageDraft> = discovery

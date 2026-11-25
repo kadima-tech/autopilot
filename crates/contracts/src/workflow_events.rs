@@ -60,6 +60,8 @@ struct CatalogContainer {
     subscribes: Vec<String>,
     #[serde(default)]
     emits: Vec<String>,
+    #[serde(default)]
+    options: Value,
     view: Option<String>,
     prompt: Vec<String>,
     tools: Vec<String>,
@@ -93,7 +95,144 @@ pub struct BuiltinContainer {
     pub view: Option<String>,
     pub capability: String,
     pub emits: Vec<String>,
+    /// The actions (event types) it accepts as input. A link into it must carry one.
     pub subscribes: Vec<String>,
+    /// Settings a project can change on this node.
+    pub options: Vec<NodeOption>,
+}
+
+/// How a node option is edited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeOptionKind {
+    Toggle,
+    Number,
+    Choice,
+}
+
+/// One value of a choice option.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeChoice {
+    pub value: String,
+    pub title: String,
+}
+
+/// One setting a node container declares (`NodeOption` in the TypeScript).
+/// The value is stored on the workflow node (`config`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodeOption {
+    pub id: String,
+    pub title: String,
+    pub kind: NodeOptionKind,
+    pub help: Option<String>,
+    pub default: Value,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub choices: Vec<NodeChoice>,
+}
+
+impl Eq for NodeOption {}
+
+const MAX_OPTIONS: usize = 16;
+
+fn option_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.split(['.', '-']).all(|part| !part.is_empty() && part.chars().all(|char| char.is_ascii_lowercase() || char.is_ascii_digit()))
+}
+
+fn trimmed(value: Option<&Value>, max: usize) -> Option<String> {
+    let text = value?.as_str()?.trim();
+    (!text.is_empty()).then(|| text.chars().take(max).collect())
+}
+
+fn node_option(raw: &Value) -> Option<NodeOption> {
+    let id = raw.get("id")?.as_str().filter(|id| option_id(id))?.to_string();
+    let title = trimmed(raw.get("title"), 80).unwrap_or_else(|| id.clone());
+    let help = trimmed(raw.get("help"), 240);
+    let finite = |key: &str| raw.get(key).and_then(Value::as_f64).filter(|value| value.is_finite());
+    let base = |kind, default| NodeOption { id: id.clone(), title: title.clone(), kind, help: help.clone(), default, min: None, max: None, choices: Vec::new() };
+    match raw.get("kind").and_then(Value::as_str)? {
+        "toggle" => Some(base(NodeOptionKind::Toggle, Value::Bool(raw.get("default") == Some(&Value::Bool(true))))),
+        "number" => {
+            let (min, max) = (finite("min"), finite("max"));
+            if let (Some(min), Some(max)) = (min, max) {
+                if min > max {
+                    return None;
+                }
+            }
+            let value = finite("default").unwrap_or(min.unwrap_or(0.));
+            let clamped = value.max(min.unwrap_or(value)).min(max.unwrap_or(value));
+            let default = raw.get("default").filter(|stored| stored.as_f64() == Some(clamped)).cloned().unwrap_or_else(|| json_number(clamped));
+            Some(NodeOption { min, max, ..base(NodeOptionKind::Number, default) })
+        }
+        "choice" => {
+            let choices: Vec<NodeChoice> = raw
+                .get("choices")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|choice| match choice {
+                    Value::String(value) => Some(NodeChoice { value: value.clone(), title: value.clone() }),
+                    Value::Object(_) => {
+                        let value = choice.get("value")?.as_str()?.to_string();
+                        let title = trimmed(choice.get("title"), usize::MAX).unwrap_or_else(|| value.clone());
+                        Some(NodeChoice { value, title })
+                    }
+                    _ => None,
+                })
+                .filter(|choice| !choice.value.is_empty() && choice.value.encode_utf16().count() <= 400)
+                .collect();
+            let preferred = choices.iter().find(|choice| raw.get("default").and_then(Value::as_str) == Some(choice.value.as_str())).or(choices.first())?;
+            let default = Value::String(preferred.value.clone());
+            Some(NodeOption { choices, ..base(NodeOptionKind::Choice, default) })
+        }
+        _ => None,
+    }
+}
+
+fn json_number(value: f64) -> Value {
+    if value.fract() == 0. && value.abs() < 9e15 {
+        Value::from(value as i64)
+    } else {
+        serde_json::Number::from_f64(value).map(Value::Number).unwrap_or(Value::Null)
+    }
+}
+
+/// The options a container or contribution declares. Malformed entries and repeated ids are dropped.
+pub fn node_options(value: &Value) -> Vec<NodeOption> {
+    let mut options: Vec<NodeOption> = Vec::new();
+    for raw in value.as_array().map(Vec::as_slice).unwrap_or_default() {
+        if let Some(option) = node_option(raw) {
+            if options.len() < MAX_OPTIONS && !options.iter().any(|existing| existing.id == option.id) {
+                options.push(option);
+            }
+        }
+    }
+    options
+}
+
+/// A stored value when it fits the option, otherwise the option's default.
+pub fn node_option_value(option: &NodeOption, stored: Option<&Value>) -> Value {
+    let fits = match (option.kind, stored) {
+        (NodeOptionKind::Toggle, Some(Value::Bool(_))) => true,
+        (NodeOptionKind::Number, Some(Value::Number(number))) => number.as_f64().is_some_and(|value| {
+            value.is_finite() && option.min.is_none_or(|min| value >= min) && option.max.is_none_or(|max| value <= max)
+        }),
+        (NodeOptionKind::Choice, Some(Value::String(value))) => option.choices.iter().any(|choice| &choice.value == value),
+        _ => false,
+    };
+    match stored {
+        Some(value) if fits => value.clone(),
+        _ => option.default.clone(),
+    }
+}
+
+/// Every option `options` declares, with the node's value or the default.
+pub fn node_config(node: &ProjectWorkflowNode, options: &[NodeOption]) -> indexmap::IndexMap<String, Value> {
+    options
+        .iter()
+        .map(|option| (option.id.clone(), node_option_value(option, node.config.as_ref().and_then(|config| config.get(&option.id)))))
+        .collect()
 }
 
 /// The containers in `node-containers.json`. Listing one does not add it to a project.
@@ -110,6 +249,7 @@ pub fn builtin_node_containers() -> &'static [BuiltinContainer] {
                 capability: container.capability.clone(),
                 emits: container.emits.clone(),
                 subscribes: container.subscribes.clone(),
+                options: node_options(&container.options),
             })
             .collect()
     })
@@ -192,6 +332,7 @@ fn container_from_contribution(plugin_id: &str, contribution: &Value) -> Option<
         capability: capability.to_string(),
         subscribes: string_list(contribution.get("subscribes")).into_iter().filter(|event| event_type(event)).collect(),
         emits: string_list(contribution.get("emits")).into_iter().filter(|event| event_type(event)).collect(),
+        options: contribution.get("options").cloned().unwrap_or(Value::Null),
         view: contribution.get("view").and_then(Value::as_str).map(str::to_string),
         prompt: string_list(contribution.get("prompt")),
         tools: string_list(contribution.get("tools")),
@@ -302,6 +443,24 @@ pub struct WorkflowDelivery<'a> {
     pub to_id: &'a str,
     pub agent: Option<String>,
     pub capability: Option<String>,
+    /// The target node's option values, defaults filled in.
+    pub config: indexmap::IndexMap<String, Value>,
+    /// Whether the event answers the link it travels back along (`response`).
+    pub response: bool,
+}
+
+fn delivery_to<'a>(node: &'a ProjectWorkflowNode, response: bool) -> (WorkflowDelivery<'a>, Option<CatalogContainer>) {
+    let agent = node_agent(node).map(str::to_string);
+    let container = agent.as_deref().and_then(container_by_id);
+    let options = container.as_ref().map(|container| node_options(&container.options)).unwrap_or_default();
+    let delivery = WorkflowDelivery {
+        to_id: node.id.as_str(),
+        capability: container.as_ref().map(|container| container.capability.clone()),
+        agent,
+        config: node_config(node, &options),
+        response,
+    };
+    (delivery, container)
 }
 
 pub fn route_workflow_event<'a>(workflow: &'a ProjectWorkflow, event: &str, source_node_id: Option<&str>) -> Vec<WorkflowDelivery<'a>> {
@@ -311,24 +470,19 @@ pub fn route_workflow_event<'a>(workflow: &'a ProjectWorkflow, event: &str, sour
     let mut deliveries = Vec::new();
     let mut matched = false;
     for link in &workflow.links {
-        if link_trigger(link.trigger.as_deref(), link.label.as_deref()).as_deref() != Some(event) {
-            continue;
+        let forward = link_trigger(link.trigger.as_deref(), link.label.as_deref()).as_deref() == Some(event)
+            && source_node_id.is_none_or(|source| source == link.from);
+        let back = link.response.as_deref() == Some(event) && source_node_id.is_none_or(|source| source == link.to);
+        for (target, response) in [(forward.then_some(&link.to), false), (back.then_some(&link.from), true)] {
+            let Some(target) = target else { continue };
+            matched = true;
+            let Some(to) = workflow.nodes.iter().find(|node| &node.id == target) else { continue };
+            let (delivery, container) = delivery_to(to, response);
+            if container.as_ref().is_some_and(|container| !container.subscribes.iter().any(|subscribed| subscribed == event)) {
+                continue;
+            }
+            deliveries.push(delivery);
         }
-        if source_node_id.is_some_and(|source| source != link.from) {
-            continue;
-        }
-        matched = true;
-        let Some(to) = workflow.nodes.iter().find(|node| node.id == link.to) else { continue };
-        let agent = node_agent(to).map(str::to_string);
-        let container = agent.as_deref().and_then(container_by_id);
-        if container.as_ref().is_some_and(|container| !container.subscribes.iter().any(|subscribed| subscribed == event)) {
-            continue;
-        }
-        deliveries.push(WorkflowDelivery {
-            to_id: to.id.as_str(),
-            capability: container.map(|container| container.capability),
-            agent,
-        });
     }
     if matched {
         return deliveries;
@@ -336,9 +490,7 @@ pub fn route_workflow_event<'a>(workflow: &'a ProjectWorkflow, event: &str, sour
     let Some(entry) = workflow.entry.as_deref().and_then(|id| workflow.nodes.iter().find(|node| node.id == id)).or_else(|| workflow.nodes.iter().find(|node| node.lead)) else {
         return deliveries;
     };
-    let agent = node_agent(entry).map(str::to_string);
-    let container = agent.as_deref().and_then(container_by_id);
-    vec![WorkflowDelivery { to_id: entry.id.as_str(), capability: container.map(|container| container.capability), agent }]
+    vec![delivery_to(entry, false).0]
 }
 
 #[cfg(test)]
@@ -353,10 +505,38 @@ mod tests {
         assert_eq!(to("ticket.ready", Some("planning")), vec!["engineering"]);
         assert_eq!(to("design.approved", Some("design")), vec!["engineering"]);
         assert_eq!(to("design.requested", Some("engineering")), vec!["planning"]);
+        assert_eq!(to("work.reported", Some("engineering")), vec!["planning"], "a response goes back along its link");
+        assert_eq!(to("work.reported", None), vec!["planning"]);
+        assert!(route_workflow_event(workflow, "work.reported", Some("engineering"))[0].response);
         assert_eq!(to("ci.status_changed", None), vec!["planning"]);
         let workstream = lease_fields("workstream").unwrap();
         assert!(workstream.tools.iter().any(|tool| tool.as_str() == "memory.propose"));
         assert_eq!(workstream.session, Some(crate::chat::ChatSession::HarnessResume));
+    }
+
+    #[test]
+    fn a_node_reads_its_options_from_its_container_with_defaults_filled_in() {
+        let design = builtin_node_containers().iter().find(|container| container.capability == "design").unwrap();
+        assert_eq!(design.options.len(), 1);
+        assert_eq!(design.options[0].id, "directions");
+        assert_eq!(design.options[0].default, json!(4));
+        let mut workflow = default_project_workflow().clone();
+        let node = workflow.nodes.iter_mut().find(|node| node.id == "design").unwrap();
+        node.config = Some([("directions".to_string(), json!(2)), ("gone".to_string(), json!(true))].into_iter().collect());
+        let delivered = route_workflow_event(&workflow, "design.requested", Some("planning"));
+        assert_eq!(delivered[0].config.get("directions"), Some(&json!(2)));
+        assert_eq!(delivered[0].config.len(), 1);
+        let options = node_options(&json!([
+            { "id": "mode", "kind": "choice", "title": "Mode", "choices": ["fast", { "value": "careful", "title": "Careful" }], "default": "careful" },
+            { "id": "mode", "kind": "toggle" },
+            { "id": "strict", "kind": "toggle", "title": "Strict", "default": true },
+            { "id": "Bad id", "kind": "toggle" },
+            { "id": "empty", "kind": "choice", "choices": [] },
+            { "id": "range", "kind": "number", "min": 5, "max": 1 }
+        ]));
+        let ids: Vec<(&str, &Value)> = options.iter().map(|option| (option.id.as_str(), &option.default)).collect();
+        assert_eq!(ids, vec![("mode", &json!("careful")), ("strict", &json!(true))]);
+        assert_eq!(node_option_value(&design.options[0], Some(&json!(40))), json!(4));
     }
 
     #[test]
