@@ -1025,8 +1025,10 @@ fn normal(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
 
 /// The curve a line takes from an output port at `start` to an input port at
 /// `end`: it leaves rightwards and arrives from the left, so it stays on the
-/// ports however the cards are placed, and loops round when the target sits
-/// behind the source.
+/// ports however the cards are placed. A target behind the source is reached
+/// by looping out of the output, across the gap between the cards (or below
+/// both when they share a row) and into the input, so the line never runs
+/// through either card.
 pub fn port_curve(start: (f64, f64), end: (f64, f64)) -> Vec<(f64, f64)> {
     port_curve_with_normals(start, end).into_iter().map(|(point, _)| point).collect()
 }
@@ -1034,24 +1036,42 @@ pub fn port_curve(start: (f64, f64), end: (f64, f64)) -> Vec<(f64, f64)> {
 /// Each point of [`port_curve`] with the curve's normal there: a quarter
 /// turn clockwise from the way it runs, so level at both ports.
 fn port_curve_with_normals(start: (f64, f64), end: (f64, f64)) -> Vec<((f64, f64), (f64, f64))> {
-    let reach = ((end.0 - start.0).abs() / 2.).max(CURVE_REACH);
-    let controls = [start, (start.0 + reach, start.1), (end.0 - reach, end.1), end];
-    let mix = |weights: [f64; 4]| {
-        let x = (0..4).map(|index| weights[index] * controls[index].0).sum::<f64>();
-        let y = (0..4).map(|index| weights[index] * controls[index].1).sum::<f64>();
-        (x, y)
+    let pieces = if end.0 >= start.0 {
+        let reach = ((end.0 - start.0) / 2.).max(CURVE_REACH);
+        vec![[start, (start.0 + reach, start.1), (end.0 - reach, end.1), end]]
+    } else {
+        let across = if (end.1 - start.1).abs() >= NODE_H + CURVE_REACH / 2. {
+            (start.1 + end.1) / 2.
+        } else {
+            start.1.max(end.1) + NODE_H / 2. + CURVE_REACH
+        };
+        let turn = ((start.0 + end.0) / 2., across);
+        vec![
+            [start, (start.0 + CURVE_REACH, start.1), (start.0 + CURVE_REACH, across), turn],
+            [turn, (end.0 - CURVE_REACH, across), (end.0 - CURVE_REACH, end.1), end],
+        ]
     };
-    (0..=CURVE_STEPS)
-        .map(|step| {
-            let t = step as f64 / CURVE_STEPS as f64;
+    let mut points = Vec::new();
+    for (index, controls) in pieces.iter().enumerate() {
+        let mix = |weights: [f64; 4]| {
+            let x = (0..4).map(|at| weights[at] * controls[at].0).sum::<f64>();
+            let y = (0..4).map(|at| weights[at] * controls[at].1).sum::<f64>();
+            (x, y)
+        };
+        let steps = CURVE_STEPS / pieces.len();
+        // A later piece starts where the one before ended.
+        let first = if index == 0 { 0 } else { 1 };
+        points.extend((first..=steps).map(|step| {
+            let t = step as f64 / steps as f64;
             let u = 1. - t;
             let point = mix([u * u * u, 3. * u * u * t, 3. * u * t * t, t * t * t]);
             // The curve's derivative, which points the way it runs.
             let (a, b, c) = (3. * u * u, 6. * u * t, 3. * t * t);
             let along = mix([-a, a - b, b - c, c]);
             (point, normal((0., 0.), along))
-        })
-        .collect()
+        }));
+    }
+    points
 }
 
 fn segment_distance(point: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
@@ -1195,11 +1215,33 @@ mod tests {
 
     #[test]
     fn a_line_leaves_its_port_level_and_loops_round_to_a_target_behind_it() {
-        let curve = port_curve((500., 100.), (200., 300.));
-        assert_eq!((curve[0], curve[curve.len() - 1]), ((500., 100.), (200., 300.)));
-        assert!(curve[1].0 > 500. && (curve[1].1 - 100.).abs() < 1., "it leaves rightwards");
-        let before = curve[curve.len() - 2];
-        assert!(before.0 < 200. && (before.1 - 300.).abs() < 1., "it arrives from the left");
+        let level = |from: (f64, f64), to: (f64, f64)| (to.0 - from.0).abs() > 4. * (to.1 - from.1).abs();
+        for (start, end) in [((500., 100.), (200., 300.)), ((500., 100.), (900., 300.)), ((500., 100.), (200., 120.))] {
+            let curve = port_curve(start, end);
+            assert_eq!((curve[0], curve[curve.len() - 1]), (start, end));
+            assert!(curve[1].0 > start.0 && level(curve[0], curve[1]), "it leaves rightwards");
+            let before = curve[curve.len() - 2];
+            assert!(before.0 < end.0 && level(before, end), "it arrives from the left");
+        }
+    }
+
+    #[test]
+    fn no_line_runs_through_the_cards_it_joins_wherever_they_are_dragged() {
+        let mut canvas = default_canvas();
+        let inside = |rect: Rect, (x, y): (f64, f64)| {
+            x > rect.min_x + 1. && x < rect.max_x - 1. && y > rect.min_y + 1. && y < rect.max_y - 1.
+        };
+        for (x, y) in [(620., 236.), (900., 400.), (100., 400.), (500., -100.), (500., 800.), (330., 420.), (100., 150.)] {
+            assert!(canvas.move_node("engineering", x, y));
+            for path in canvas.edge_paths() {
+                let link = &canvas.workflow().links[path.link];
+                for id in [&link.from, &link.to] {
+                    let rect = node_rect(canvas.node(id).unwrap());
+                    let through = path.points.iter().find(|point| inside(rect, **point));
+                    assert!(through.is_none(), "{} → {} runs through {id} at {through:?} with engineering at ({x}, {y})", link.from, link.to);
+                }
+            }
+        }
     }
 
     #[test]
