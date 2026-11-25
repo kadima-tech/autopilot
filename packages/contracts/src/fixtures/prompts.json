@@ -16,6 +16,7 @@
    "surface": "workstream",
    "workspace": "git-worktree",
    "activity": "full",
+   "session": "harness-resume",
    "promptParts": [
     "rules.worktree",
     "design.handoff",
@@ -53,6 +54,7 @@
    "surface": "workstream",
    "workspace": "git-worktree",
    "activity": "full",
+   "session": "harness-resume",
    "promptParts": [
     "rules.worktree",
     "design.handoff",
@@ -102,6 +104,7 @@
    "surface": "workstream",
    "workspace": "git-worktree",
    "activity": "full",
+   "session": "harness-resume",
    "promptParts": [
     "rules.worktree",
     "design.handoff",
@@ -145,6 +148,7 @@
    "surface": "workstream",
    "workspace": "git-worktree",
    "activity": "full",
+   "session": "harness-resume",
    "promptParts": [
     "rules.worktree",
     "rules.conflict-fix",
@@ -206,6 +210,7 @@
    "surface": "workstream",
    "workspace": "git-worktree",
    "activity": "full",
+   "session": "harness-resume",
    "promptParts": [
     "rules.worktree",
     "design.handoff",
@@ -269,6 +274,7 @@
    "surface": "workstream",
    "workspace": "git-worktree",
    "activity": "full",
+   "session": "harness-resume",
    "promptParts": [
     "rules.worktree",
     "design.handoff",
@@ -312,6 +318,7 @@
    "surface": "workstream",
    "workspace": "git-worktree",
    "activity": "full",
+   "session": "harness-resume",
    "promptParts": [
     "rules.worktree",
     "design.handoff",
@@ -337,6 +344,7 @@
    "surface": "workstream",
    "workspace": "git-worktree",
    "activity": "full",
+   "session": "harness-resume",
    "promptParts": [
     "rules.worktree",
     "design.handoff",
@@ -385,6 +393,7 @@
    "surface": "workstream",
    "workspace": "git-worktree",
    "activity": "full",
+   "session": "harness-resume",
    "promptParts": [
     "rules.worktree",
     "design.handoff",
@@ -441,6 +450,7 @@
    "surface": "workstream",
    "workspace": "git-worktree",
    "activity": "full",
+   "session": "harness-resume",
    "promptParts": [
     "rules.worktree",
     "design.handoff",
@@ -667,12 +677,12 @@
     "file": "design-context.txt",
     "objective": "Read {path} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json."
    },
+   "activity": "progress-only",
    "output": {
     "kind": "json-file",
     "file": "design-artifact.json",
     "maxBytes": 3145728
    },
-   "activity": "progress-only",
    "promptParts": [
     "role.design"
    ],
@@ -694,11 +704,11 @@
   "chat": {
    "surface": "supervisor",
    "workspace": "scratch",
-   "activity": "intent-only",
    "contextFile": {
     "file": "portfolio-context.txt",
     "objective": "Answer the user's question using only the authorized portfolio context and transcript below."
    },
+   "activity": "intent-only",
    "promptParts": [
     "role.supervisor"
    ],

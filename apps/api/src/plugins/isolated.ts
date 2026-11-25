@@ -23,6 +23,8 @@ export interface IsolatedSetup {
   harnesses: unknown[];
   /** Agent extensions as the plugin gave them; the runtime checks them. */
   agents: unknown[];
+  /** Workflow event handlers as the plugin gave them, without their functions. */
+  workflow: Array<{ agent: string; capability: string; event: string }>;
 }
 
 interface Waiting {
@@ -124,12 +126,22 @@ export class IsolatedPlugin {
       { entry, plugin: { id: this.options.id, version: this.options.version } },
       SETUP_TIMEOUT_MS,
     )) as Partial<IsolatedSetup>;
-    return { tools: setup.tools ?? [], trackers: setup.trackers ?? [], harnesses: setup.harnesses ?? [], agents: setup.agents ?? [] };
+    return {
+      tools: setup.tools ?? [],
+      trackers: setup.trackers ?? [],
+      harnesses: setup.harnesses ?? [],
+      agents: setup.agents ?? [],
+      workflow: setup.workflow ?? [],
+    };
   }
 
   /** The tickets of one project connection, from the plugin's tracker. */
   listTickets(id: string, projectId: string, config: Record<string, unknown>): Promise<unknown> {
     return this.request("tracker.list", { id, projectId, config }, CALL_TIMEOUT_MS);
+  }
+
+  deliverWorkflowEvent(agent: string, event: string, projectId: string, payload: Record<string, unknown>): Promise<unknown> {
+    return this.request("workflow.event", { agent, event, projectId, payload }, CALL_TIMEOUT_MS);
   }
 
   callTool(id: string, input: unknown, context: { projectId: string; role: string; workstreamId: string | null }): Promise<unknown> {

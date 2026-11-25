@@ -39,18 +39,17 @@ async fn a_project_reads_and_saves_its_own_workflow() {
         views(&answer),
         ["autopilot.planning/view", "autopilot.engineering/view", "autopilot.design/view", "autopilot.canvas/view"]
     );
+    assert_eq!(answer["workflow"]["entry"], "planning");
     assert_eq!(answer["workflow"]["nodes"][0]["lead"], true);
-    assert_eq!(answer["workflow"]["nodes"][3]["order"], 3);
 
-    // Refusals: no lead, two leads, no document, an unknown project.
+    // Nodes without an entry are refused. Two leads are still refused.
     let (status, answer) = server.call(Side::Rust, "PUT", a, Some(&workflow("x", vec![node("planning", 0, false)]))).await;
-    assert_eq!(status, 400);
-    assert_eq!(answer["error"], "A workflow needs exactly one Project Lead; no node is marked as the lead.");
-    assert_eq!(answer["issues"][0]["path"], json!(["nodes"]));
+    assert_eq!(status, 400, "{answer}");
+    assert_eq!(answer["error"], "A workflow with nodes needs an entry point, the Project Lead.");
     let two = workflow("x", vec![node("planning", 0, true), node("design", 1, true)]);
     let (status, answer) = server.call(Side::Rust, "PUT", a, Some(&two)).await;
     assert_eq!(status, 400);
-    assert_eq!(answer["error"], "A workflow needs exactly one Project Lead; 2 nodes are marked as the lead (planning, design).");
+    assert_eq!(answer["error"], "A workflow can mark at most one Project Lead; 2 nodes are marked as the lead (planning, design).");
     let (status, _) = server.call(Side::Rust, "PUT", a, Some(&json!({}))).await;
     assert_eq!(status, 400);
     let (status, _) = server.call(Side::Rust, "GET", "/api/projects/nope/workflow", None).await;

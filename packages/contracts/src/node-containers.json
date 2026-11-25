@@ -1,0 +1,203 @@
+{
+  "containers": [
+    {
+      "id": "autopilot.planning/pm",
+      "plugin": "autopilot.planning",
+      "title": "Planning",
+      "view": "autopilot.planning/view",
+      "surface": "planning",
+      "capability": "planning",
+      "subscribes": ["work.reported"],
+      "emits": ["design.requested", "ticket.ready", "direction.proposed"],
+      "prompt": ["role.pm", "tool.planning.pm"],
+      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory"],
+      "widgets": ["planning.action", "planning.refinement", "planning.breakout", "planning.focus", "config.request", "pm.report", "approval", "run.progress", "tool.call", "error"],
+      "composer": {
+        "attachments": true,
+        "queueWhileRunning": true,
+        "interrupt": true,
+        "stop": true,
+        "harnessPicker": true,
+        "placeholder": {
+          "idle": "Message the project manager",
+          "running": "Queued for when the PM finishes — Cmd/Ctrl+Enter steers it now",
+          "locked": "This conversation records external proposals"
+        }
+      },
+      "harness": { "allowOpenShell": false, "allowPerTurnOverride": true, "inheritFromPreviousTurn": false },
+      "workspace": "scratch",
+      "session": "harness-resume",
+      "leaseSession": false,
+      "activity": "intent-only",
+      "contextFile": {
+        "file": "project-context.txt",
+        "objective": "Read {path} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy."
+      }
+    },
+    {
+      "id": "autopilot.planning/breakout",
+      "plugin": "autopilot.planning",
+      "title": "Breakout",
+      "surface": "breakout",
+      "capability": "planning",
+      "subscribes": [],
+      "emits": [],
+      "prompt": ["role.breakout", "tool.planning.breakout"],
+      "tools": ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note", "planning.memory"],
+      "widgets": ["planning.action", "planning.breakout", "planning.focus", "approval", "run.progress", "tool.call", "error"],
+      "composer": {
+        "attachments": true,
+        "queueWhileRunning": true,
+        "interrupt": true,
+        "stop": true,
+        "harnessPicker": true,
+        "placeholder": {
+          "idle": "Message the breakout",
+          "running": "Queued for when the breakout finishes — Cmd/Ctrl+Enter steers it now",
+          "locked": "This breakout has returned"
+        }
+      },
+      "harness": { "allowOpenShell": false, "allowPerTurnOverride": true, "inheritFromPreviousTurn": false },
+      "workspace": "scratch",
+      "session": "harness-resume",
+      "leaseSession": false,
+      "activity": "intent-only",
+      "contextFile": {
+        "file": "project-context.txt",
+        "objective": "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel, propose new tickets and work the refinement sessions this breakout holds; plan, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy."
+      }
+    },
+    {
+      "id": "autopilot.engineering/agent",
+      "plugin": "autopilot.engineering",
+      "title": "Engineering",
+      "view": "autopilot.engineering/view",
+      "surface": "workstream",
+      "capability": "engineering",
+      "subscribes": ["ticket.ready", "design.approved", "ci.status_changed", "pr.opened", "work.state_changed"],
+      "emits": ["work.reported", "work.state_changed", "pr.opened"],
+      "prompt": ["rules.worktree", "design.handoff", "tool.pr", "tool.image"],
+      "tools": ["pr.open", "image.add", "memory.propose"],
+      "widgets": ["approval", "run.status", "run.progress", "tool.call", "diff", "file.changed", "git.commit", "test.result", "image", "change", "error"],
+      "composer": {
+        "attachments": true,
+        "queueWhileRunning": true,
+        "interrupt": true,
+        "stop": true,
+        "harnessPicker": false,
+        "placeholder": {
+          "idle": "Message the agent",
+          "running": "Queued for when this turn ends — Cmd/Ctrl+Enter sends now",
+          "locked": "This workstream is archived"
+        }
+      },
+      "harness": { "allowOpenShell": true, "allowPerTurnOverride": false, "inheritFromPreviousTurn": true },
+      "workspace": "git-worktree",
+      "session": "harness-resume",
+      "leaseSession": true,
+      "activity": "full"
+    },
+    {
+      "id": "autopilot.design/agent",
+      "plugin": "autopilot.design",
+      "title": "Design",
+      "view": "autopilot.design/view",
+      "surface": "design",
+      "capability": "design",
+      "subscribes": ["design.requested"],
+      "emits": ["design.approved"],
+      "prompt": ["role.design"],
+      "tools": [],
+      "widgets": ["design.brief", "design.stage", "design.question", "design.gate", "design.options", "approval", "run.progress", "error"],
+      "composer": {
+        "attachments": true,
+        "queueWhileRunning": false,
+        "interrupt": false,
+        "stop": true,
+        "harnessPicker": true,
+        "placeholder": {
+          "idle": "Reply to the design agent",
+          "running": "The design agent is working…",
+          "locked": "This design is handed off"
+        }
+      },
+      "harness": { "allowOpenShell": false, "allowPerTurnOverride": true, "qualify": "design-mode", "inheritFromPreviousTurn": false },
+      "workspace": "scratch",
+      "session": "none",
+      "leaseSession": false,
+      "activity": "progress-only",
+      "contextFile": {
+        "file": "design-context.txt",
+        "objective": "Read {path} for the stage brief, output contract, prior artifacts and feedback. Produce this stage in design-artifact.json."
+      },
+      "output": { "kind": "json-file", "file": "design-artifact.json", "maxBytes": 3145728 }
+    },
+    {
+      "id": "autopilot.canvas/agent",
+      "plugin": "autopilot.canvas",
+      "title": "Canvas",
+      "view": "autopilot.canvas/view",
+      "surface": "canvas",
+      "capability": "canvas",
+      "subscribes": ["direction.proposed"],
+      "emits": [],
+      "prompt": ["role.canvas"],
+      "tools": [],
+      "widgets": ["approval", "run.progress", "tool.call", "image", "error"],
+      "composer": {
+        "attachments": true,
+        "queueWhileRunning": true,
+        "interrupt": true,
+        "stop": true,
+        "harnessPicker": true,
+        "placeholder": {
+          "idle": "Ask the design agent",
+          "running": "Queued for when the design agent finishes — Cmd/Ctrl+Enter steers it now",
+          "locked": "The design agent is unavailable"
+        }
+      },
+      "harness": { "allowOpenShell": false, "allowPerTurnOverride": true, "inheritFromPreviousTurn": false },
+      "workspace": "scratch",
+      "session": "harness-resume",
+      "leaseSession": true,
+      "activity": "intent-only",
+      "contextFile": {
+        "file": "canvas-context.txt",
+        "objective": "Read {path} for the design canvas as it is now, the attached images and the conversation. Respond to the latest user message, working on the canvas with the canvas tools."
+      }
+    },
+    {
+      "id": "autopilot.projects/supervisor",
+      "plugin": "autopilot.projects",
+      "title": "Head of Product",
+      "surface": "supervisor",
+      "capability": "supervisor",
+      "subscribes": [],
+      "emits": [],
+      "prompt": ["role.supervisor"],
+      "tools": [],
+      "widgets": ["pm.report"],
+      "composer": {
+        "attachments": false,
+        "queueWhileRunning": false,
+        "interrupt": false,
+        "stop": true,
+        "harnessPicker": true,
+        "placeholder": {
+          "idle": "Ask for a portfolio report, or choose a PM destination",
+          "running": "Routing…",
+          "locked": "Portfolio unavailable"
+        }
+      },
+      "harness": { "allowOpenShell": false, "allowPerTurnOverride": true, "inheritFromPreviousTurn": false },
+      "workspace": "scratch",
+      "session": "none",
+      "leaseSession": false,
+      "activity": "intent-only",
+      "contextFile": {
+        "file": "portfolio-context.txt",
+        "objective": "Answer the user's question using only the authorized portfolio context and transcript below."
+      }
+    }
+  ]
+}

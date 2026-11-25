@@ -65,17 +65,18 @@ test("lease message headers follow the control plane's protocol", () => {
 });
 
 test("lease messages of both protocols read back to one kind and surface", () => {
-  assert.deepEqual(readLeaseMessage({ type: "heartbeat" }), { kind: "heartbeat", surface: "workstream", protocol: 1 });
-  assert.deepEqual(readLeaseMessage({ type: "planning.event" }), { kind: "event", surface: "planning", protocol: 1 });
-  assert.deepEqual(readLeaseMessage({ type: "design.complete" }), { kind: "complete", surface: "design", protocol: 1 });
-  assert.deepEqual(readLeaseMessage({ type: "complete", surface: "design" }), { kind: "complete", surface: "design", protocol: 2 });
+  assert.deepEqual(readLeaseMessage({ type: "heartbeat" }), { kind: "heartbeat", surface: "workstream", agent: "workstream", protocol: 1 });
+  assert.deepEqual(readLeaseMessage({ type: "planning.event" }), { kind: "event", surface: "planning", agent: "planning", protocol: 1 });
+  assert.deepEqual(readLeaseMessage({ type: "design.complete" }), { kind: "complete", surface: "design", agent: "design", protocol: 1 });
+  assert.deepEqual(readLeaseMessage({ type: "complete", surface: "design" }), { kind: "complete", surface: "design", agent: "design", protocol: 2 });
+  assert.deepEqual(readLeaseMessage({ type: "event", surface: "acme.review/agent" }), { kind: "event", surface: null, agent: "acme.review/agent", protocol: 2 });
   // A completion reads the same with or without what a forge workspace reports.
   const completion = { type: "complete", surface: "workstream", runId: "r", leaseId: "l", epoch: 1, status: "completed", headSha: "abc" };
-  const read = { kind: "complete", surface: "workstream", protocol: 2 };
+  const read = { kind: "complete", surface: "workstream", agent: "workstream", protocol: 2 };
   assert.deepEqual(readLeaseMessage(completion), read);
   const reported = { ...completion, diffStat: { files: 1, additions: 2, deletions: 0 }, changedPaths: ["a.ts"], mergesCleanly: null };
   assert.deepEqual(readLeaseMessage(reported), read);
-  assert.deepEqual(readLeaseMessage({ type: "event", surface: "nope" }), { kind: "event", surface: null, protocol: 2 });
+  assert.deepEqual(readLeaseMessage({ type: "event", surface: "nope" }), { kind: "event", surface: null, agent: null, protocol: 2 });
   assert.equal(readLeaseMessage({ type: "hello" }), null);
   assert.equal(readLeaseMessage({ type: "planning.hello" }), null);
 });
@@ -86,5 +87,5 @@ test("supervisor leases carry only their read-only role and round-trip their sur
   assert.deepEqual(chat.promptParts, ["role.supervisor"]);
   assert.equal(chat.workspace, "scratch");
   assert.equal(chat.contextFile?.file, "portfolio-context.txt");
-  assert.deepEqual(readLeaseMessage(leaseMessageHeader("complete","supervisor",2)), {kind:"complete",surface:"supervisor",protocol:2});
+  assert.deepEqual(readLeaseMessage(leaseMessageHeader("complete","supervisor",2)), {kind:"complete",surface:"supervisor",agent:"supervisor",protocol:2});
 });

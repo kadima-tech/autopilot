@@ -6,6 +6,7 @@ use crate::capture::ToggleCapture;
 use crate::{bug_report, capture, palette, updates};
 use autopilot_plugin::{Host, HostRequest, Intent, Plugin, Registry, View, ViewContext};
 use autopilot_shared::layout::{LayoutView, WorkspaceConfig};
+use autopilot_shared::navigation;
 use autopilot_shared::present::ProjectScope;
 use gpui::{App, Context, KeyBinding, Menu, MenuItem, Window};
 use serde_json::Value;
@@ -312,11 +313,35 @@ impl AppWindow {
         if let Some(scope) = intent.scope.clone() {
             self.set_scope(scope, cx);
         }
-        let target = self
-            .config(cx)
-            .resolved
-            .intent_view(&intent.name)
-            .map(|view| view.id.clone());
+        // A saved workflow names its own nodes. An intent one of them handles
+        // opens that node; an intent a node could handle, but this project
+        // left out, opens nothing. An empty workflow still uses the layout.
+        let routed = {
+            let config = self.config(cx);
+            let project = self.app(cx).scope.project_id().map(str::to_owned);
+            project.as_deref().and_then(|project| {
+                let workflow = self.workflows.get(project);
+                if workflow.nodes.is_empty() {
+                    return None;
+                }
+                if let Some(id) = navigation::intent_target(workflow, config, &intent.name) {
+                    return Some(Ok(id));
+                }
+                navigation::is_node_intent(config, &intent.name).then_some(Err(()))
+            })
+        };
+        if let Some(routed) = routed {
+            if let Ok(id) = routed {
+                self.show_view(&id, window, cx);
+                if let Some(open) = self.views.get(&id) {
+                    open.view.handle(&intent, window, cx);
+                }
+            }
+            self.save_state(cx);
+            cx.notify();
+            return;
+        }
+        let target = self.config(cx).resolved.intent_view(&intent.name).map(|view| view.id.clone());
         if let Some(id) = target {
             self.show_view(&id, window, cx);
             if let Some(open) = self.views.get(&id) {

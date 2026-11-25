@@ -19,6 +19,15 @@
           ]
         },
         {
+          "id": "agent",
+          "kind": "node",
+          "title": "Engineering",
+          "view": "autopilot.engineering/view",
+          "handles": [
+            "workstream.open"
+          ]
+        },
+        {
           "id": "activity",
           "kind": "tab",
           "title": "Activity",
@@ -77,6 +86,15 @@
           "id": "view",
           "kind": "view",
           "title": "Design",
+          "handles": [
+            "design.task.open"
+          ]
+        },
+        {
+          "id": "agent",
+          "kind": "node",
+          "title": "Design",
+          "view": "autopilot.design/view",
           "handles": [
             "design.task.open"
           ]
@@ -141,6 +159,24 @@
           ]
         },
         {
+          "id": "pm",
+          "kind": "node",
+          "title": "Planning",
+          "view": "autopilot.planning/view",
+          "handles": [
+            "task.open",
+            "notes.open",
+            "pm.open",
+            "board.open"
+          ]
+        },
+        {
+          "id": "breakout",
+          "kind": "node",
+          "title": "Breakout",
+          "handles": []
+        },
+        {
           "id": "conversation",
           "kind": "tab",
           "title": "Conversation",
@@ -191,6 +227,14 @@
             "project.close",
             "project.settings.open",
             "project.import",
+            "supervisor.open"
+          ]
+        },
+        {
+          "id": "supervisor",
+          "kind": "node",
+          "title": "Head of Product",
+          "handles": [
             "supervisor.open"
           ]
         },

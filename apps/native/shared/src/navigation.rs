@@ -6,9 +6,9 @@
 //!   portfolio and All Work (every project's workstreams), the views the
 //!   layout routes `project.close` and `workstream.open` to.
 //! - A project tab's toggle lists the project's workflow nodes in order, each
-//!   shown by the view its node names. The Project Lead (Planning) is always
-//!   among them; a project whose workflow is not read yet, or cannot be read,
-//!   has the default one (Planning, Engineering, Design and Canvas).
+//!   shown by the view its node names. A project that has not saved a workflow,
+//!   or whose workflow is not read yet, uses the default (Planning leading
+//!   Engineering, Design and Canvas). A saved workflow lists only its own nodes.
 //!
 //! A sub-view is the layout's view for the node's contribution when the
 //! layout has one (so it keeps its id, title override and shortcut), else an
@@ -16,8 +16,9 @@
 //! kind serves every project and a view the layout leaves out (Canvas, by
 //! default) still opens.
 
-use crate::layout::{LayoutView, WorkspaceConfig};
+use crate::layout::{LayoutView, WorkspaceConfig, KIND_NODE};
 use crate::projects::workflow::{default_project_workflow, ProjectWorkflow};
+use autopilot_contracts::project_workflow::ProjectWorkflowNode;
 use std::collections::{BTreeMap, HashMap};
 
 /// The strip's first tab, and the portfolio's name in its toggle.
@@ -63,15 +64,14 @@ fn disabled(config: &WorkspaceConfig, plugin: &str) -> bool {
         .any(|installed| installed.manifest.id == plugin && !installed.enabled)
 }
 
-/// A project's sub-views, in the workflow's order. A node whose plugin is
-/// switched off is left out, except the lead: Planning is never missing.
+/// A project's sub-views, in the workflow's order. Only nodes the project
+/// listed are shown. A node whose plugin is switched off is left out, and
+/// nothing is added in its place.
 pub fn project_views(workflow: &ProjectWorkflow, config: &WorkspaceConfig) -> Vec<NavView> {
     let mut views: Vec<NavView> = Vec::new();
-    let lead_missing = workflow.lead().is_none();
-    let fallback = default_project_workflow();
-    let lead = fallback.lead().filter(|_| lead_missing);
-    for node in lead.into_iter().chain(workflow.ordered_nodes()) {
-        if !node.lead && disabled(config, &node.plugin) {
+    let lead_id = workflow.entry.as_deref().or_else(|| workflow.lead().map(|node| node.id.as_str()));
+    for node in workflow.ordered_nodes() {
+        if disabled(config, &node.plugin) {
             continue;
         }
         let entry = entry_for(config, &node.view);
@@ -82,7 +82,7 @@ pub fn project_views(workflow: &ProjectWorkflow, config: &WorkspaceConfig) -> Ve
             entry,
             title: node.title.clone(),
             node: Some(node.id.clone()),
-            lead: node.lead,
+            lead: lead_id == Some(node.id.as_str()),
         });
     }
     views
@@ -127,22 +127,44 @@ pub fn find<'a>(views: &'a [NavView], id: &str) -> Option<&'a NavView> {
         .or_else(|| views.iter().find(|view| view.node.as_deref() == Some(id)))
 }
 
-/// The toggle's entries and the selected one. A view an intent showed that
-/// the scope does not list (a workstream opened in a project without
-/// Engineering) is added at the end while it is on show, so the toggle always
-/// says where the window is.
-pub fn toggle(mut views: Vec<NavView>, active: Option<NavView>) -> (Vec<NavView>, Option<usize>) {
-    let Some(active) = active else {
-        return (views, None);
-    };
-    let selected = match views.iter().position(|view| view.id() == active.id()) {
-        Some(index) => index,
-        None => {
-            views.push(active);
-            views.len() - 1
+/// The toggle's entries and the selected one. A view the workflow did not
+/// list is not added: the toggle shows the project's nodes and nothing else.
+pub fn toggle(views: Vec<NavView>, active: Option<NavView>) -> (Vec<NavView>, Option<usize>) {
+    let selected = active.as_ref().and_then(|active| views.iter().position(|view| view.id() == active.id()));
+    (views, selected)
+}
+
+fn node_handles(config: &WorkspaceConfig, node: &ProjectWorkflowNode) -> Vec<String> {
+    let mut handles = Vec::new();
+    for plugin in config.plugins.iter().filter(|plugin| plugin.manifest.id == node.plugin) {
+        for contribution in &plugin.manifest.contributes {
+            let reference = format!("{}/{}", plugin.manifest.id, contribution.id);
+            let is_node = contribution.kind == KIND_NODE
+                && (contribution.view.as_deref() == Some(node.view.as_str()) || node.agent.as_deref() == Some(reference.as_str()));
+            let is_view = reference == node.view;
+            if is_node || is_view {
+                handles.extend(contribution.handles.iter().cloned());
+            }
         }
-    };
-    (views, Some(selected))
+    }
+    handles
+}
+
+/// The sub-view a project's workflow gives `intent`, when one of its nodes handles it.
+pub fn intent_target(workflow: &ProjectWorkflow, config: &WorkspaceConfig, intent: &str) -> Option<String> {
+    project_views(workflow, config).into_iter().find(|view| {
+        let Some(node_id) = view.node.as_deref() else { return false };
+        let Some(node) = workflow.nodes.iter().find(|node| node.id == node_id) else { return false };
+        node_handles(config, node).iter().any(|handle| handle == intent)
+    }).map(|view| view.id().to_owned())
+}
+
+/// Whether any installed node container receives `intent`. Layout intents that
+/// are not a node's are unaffected.
+pub fn is_node_intent(config: &WorkspaceConfig, intent: &str) -> bool {
+    config.plugins.iter().any(|plugin| {
+        plugin.manifest.contributes.iter().any(|contribution| contribution.kind == KIND_NODE && contribution.handles.iter().any(|handle| handle == intent))
+    })
 }
 
 /// Each project's workflow as last read. A project not read yet has the default.
@@ -181,6 +203,7 @@ pub type RememberedViews = BTreeMap<String, String>;
 mod tests {
     use super::*;
     use crate::layout::InstalledPlugin;
+    use crate::projects::workflow::default_project_workflow;
     use serde_json::json;
 
     fn workflow(nodes: serde_json::Value) -> ProjectWorkflow {
@@ -218,17 +241,15 @@ mod tests {
     }
 
     #[test]
-    fn planning_is_never_missing() {
+    fn a_switched_off_plugin_hides_its_node_and_nothing_is_added() {
         let mut config = WorkspaceConfig::default();
         for plugin in &mut config.plugins {
             plugin.enabled = false;
         }
         let views = project_views(default_project_workflow(), &config);
-        assert_eq!(ids(&views), ["planning", "autopilot.canvas/view"], "switched-off plugins go, the lead stays");
-        assert!(views[0].lead);
-        // A lead that is not Planning's view still leads.
+        assert_eq!(ids(&views), ["autopilot.canvas/view"], "a disabled lead is not replaced");
         let other = workflow(json!([node("design", 0, true)]));
-        assert_eq!(ids(&project_views(&other, &config)), ["design"]);
+        assert!(project_views(&other, &config).is_empty(), "design is switched off, so its node is hidden");
     }
 
     #[test]
@@ -282,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn the_toggle_shows_a_view_the_scope_does_not_list_while_it_is_on_show() {
+    fn the_toggle_does_not_add_a_view_the_workflow_left_out() {
         let config = WorkspaceConfig::default();
         let lean = workflow(json!([node("planning", 0, true)]));
         let views = project_views(&lean, &config);
@@ -293,11 +314,13 @@ mod tests {
             lead: false,
         };
         let (shown, selected) = toggle(views.clone(), Some(engineering));
-        assert_eq!(ids(&shown), ["planning", "engineering"]);
-        assert_eq!(selected, Some(1));
+        assert_eq!(ids(&shown), ["planning"]);
+        assert_eq!(selected, None);
         let (shown, selected) = toggle(views.clone(), Some(views[0].clone()));
         assert_eq!((ids(&shown), selected), (vec!["planning"], Some(0)));
         assert_eq!(toggle(views, None).1, None);
+        assert_eq!(intent_target(&lean, &config, "task.open").as_deref(), Some("planning"));
+        assert_eq!(intent_target(&lean, &config, "workstream.open"), None);
     }
 
     #[test]

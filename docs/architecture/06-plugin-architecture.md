@@ -30,7 +30,7 @@ at the end says which is which.
 | Term | Meaning |
 |---|---|
 | Plugin | A unit with a manifest: id (`autopilot.planning`), version, source (`builtin` or `git` url + rev), permissions, and the contributions it provides. |
-| Contribution | One thing a plugin provides, named `<plugin id>/<contribution id>`, with a kind: `view`, `tab`, `panel`, `widgets`, `command`, `status`, `settings`. |
+| Contribution | One thing a plugin provides, named `<plugin id>/<contribution id>`, with a kind: `view`, `node`, `tab`, `panel`, `widgets`, `command`, `status`, `settings`. |
 | Layout | The server-owned arrangement: the ordered views (each a route id, a contribution, a placement and an optional shortcut), the default view, the contributions filling each slot, and which view receives each intent. |
 | View id | The route id a layout gives a view (`autopilot://planning`). It is stable when the contribution behind it is swapped. |
 | Slot | A named place a view offers for other contributions, such as the Engineering detail's tabs (`autopilot.engineering/detail`). |
@@ -84,6 +84,7 @@ part every side reads; the schema is `PluginManifest` in
 | Kind | What it is | Where it goes |
 |---|---|---|
 | `view` | A top-level view. `handles` lists the intents it receives. | A layout view. |
+| `node` | An agent container a project can opt into. It does not appear in a workflow until the project lists it. `view` is the view it opens. The chat it runs, the events it subscribes to and emits, and the capability it provides are the workflow event contract (`packages/contracts/src/workflow-events.ts`). Two plugins may provide the same capability. | A project's workflow, when that project lists the container. |
 | `tab` | A tab or section inside a view. | A view's tab slot, such as `autopilot.planning/tabs` or `autopilot.settings/sections`. A view's own tabs are listed first, then other plugins'. |
 | `command` | A palette entry. `group` is its type column. | The host's `autopilot/palette` slot. |
 | `widgets` | Chat widgets, added to a chat's own set; a widget of the same kind replaces the built-in one. | A chat slot: `autopilot.engineering/chat`, `autopilot.planning/chat`, `autopilot.design/chat`. |
