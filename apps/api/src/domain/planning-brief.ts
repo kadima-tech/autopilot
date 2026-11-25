@@ -38,24 +38,9 @@ const INBOX_NOTE_STATUSES = new Set(["raw", "shaping"]);
 const USAGE_WARNING_PERCENT = 80;
 /** Worker reports the brief carries; older ones are already reflected in workstream state. */
 const RECENT_REPORTS = 5;
-/** Settled (closed) tickets a project read lists; the rest are only counted. */
-export const LISTED_CLOSED_TICKETS = 100;
 
 export const TURN_BRIEF_HINT =
-  "This is the turn brief: what needs a decision, what is open or moving, the note inbox and the usable harnesses. The board index lists every open ticket; settled history (closed tickets, finished workstreams, processed notes) is only counted. Read the complete live project with `autopilot planning context`, one ticket by its id or tracker identifier (such as a Linear key) with `autopilot planning context --input '{\"taskId\":\"…\"}'`, or one workstream's conversation and its worker's full reply with `autopilot planning context --input '{\"workstreamId\":\"…\"}'`, when you need something the brief leaves out. Before saying a ticket the user names does not exist, look it up by that identifier.";
-
-/** A ticket that is still work, as opposed to settled history. */
-export const isOpenTicket = (task: { status?: unknown }): boolean => !CLOSED_TASK_STATUSES.has(String(task.status));
-
-/**
- * The tickets a project read lists: every open ticket, however many the
- * project has, so a reader never misses one it is asked about, and only the
- * first few settled ones, which are counted elsewhere.
- */
-export function listedTickets<T extends { status?: unknown }>(tasks: T[]): T[] {
-  const closed = tasks.filter((task) => !isOpenTicket(task));
-  return [...tasks.filter(isOpenTicket), ...closed.slice(0, LISTED_CLOSED_TICKETS)];
-}
+  "This is the turn brief: what needs a decision, what is open or moving, the note inbox and the usable harnesses. Settled history (closed tickets, finished workstreams, processed notes) is only counted. Read the complete live project with `autopilot planning context`, one ticket with `autopilot planning context --input '{\"taskId\":\"…\"}'`, or one workstream's conversation and its worker's full reply with `autopilot planning context --input '{\"workstreamId\":\"…\"}'`, when you need something the brief leaves out. The board index is not every ticket: find any ticket, open or settled, by its id, tracker identifier (such as COR-123), title, body or labels with `autopilot planning context --input '{\"query\":\"…\"}'`, and search before saying a ticket the user names does not exist or creating one that may already be there.";
 
 const list = (value: unknown): Row[] => (Array.isArray(value) ? value : []);
 
@@ -132,7 +117,7 @@ export function turnBrief(context: Row): Row {
     }),
     board: {
       counts: context.counts?.tasks ?? countBy(tasks, "status"),
-      open: tasks.filter(isOpenTicket).map(compact),
+      open: tasks.filter((task) => !CLOSED_TASK_STATUSES.has(task.status)).map(compact),
     },
     activeWork: active.map((workstream) => compact({ id: workstream.id, projectTaskId: workstream.projectTaskId, title: workstream.title, status: workstream.status })),
     workstreamCounts: context.counts?.workstreams ?? countBy(workstreams, "status"),

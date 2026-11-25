@@ -22,7 +22,7 @@ import { checkHarnessAccess, harnessAvailability, resolveHarness } from "./chat/
 import { CHAT_SPECS, HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { agentStreamRows } from "./chat/agent-stream";
 import { loadHarnessFallbackOrder } from "./app-settings";
-import { findProjectTaskRow, getProjectTaskView, listProjectTaskViews } from "./project-tasks";
+import { findProjectTaskRow, getProjectTaskView, listProjectTaskViews, searchProjectTasks } from "./project-tasks";
 import { discoveryDecisionBlock, discoveryFromRow, discoverySplitProblem } from "./discovery";
 import { projectRepoChoice } from "./project-task-start";
 import { storedTaskWorker } from "./task-worker";
@@ -47,7 +47,7 @@ import { createPmNotes } from "./pm-notes";
 import { createConfigurationRequest } from "./configuration";
 import type { MemoryService } from "./memory";
 import { MemoryToolSchema, type MemorySelection } from "@autopilot/contracts";
-import { TURN_BRIEF_HINT, countBy, listedTickets, turnBrief } from "./planning-brief";
+import { TURN_BRIEF_HINT, countBy, turnBrief } from "./planning-brief";
 import { ACTIVE_WORKSTREAM_SQL } from "./workstream-activity";
 import { WORKSTREAM_CONVERSATION_LIMIT, WORKSTREAM_CONVERSATION_TYPES, WORKSTREAM_NOT_IN_PROJECT, clipMessage, latestWorkstreamReplies, pmWorkstream, workstreamMessages } from "./planning-workstreams";
 import { RESUMED_TURN_HINT, planSession, reportedSession, sessionState, startedSession, unseenEvents, type SessionPlan } from "./planning-session";
@@ -106,13 +106,16 @@ export const messageSchema = z.object({
 });
 export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan", "refine", "note", "memory", "config"]), input: z.unknown().optional() });
 /**
- * The context read is either unscoped or narrowed to one task in this project.
+ * The context read is either unscoped, narrowed to one task in this project,
+ * or a search of the project's tickets.
  *
  * Strict parsing matters here: an unsupported filter must be named rather than
  * silently ignored and turned into a whole-project read.
  */
 const planningContextRequest = z.object({
   taskId: z.string().trim().min(1).max(120).optional(),
+  /** Search every ticket, open or settled, by id, tracker identifier, title, body and labels. */
+  query: z.string().trim().min(1).max(500).optional(),
   /** One workstream with its conversation: the messages sent to its worker and each run's final reply. */
   workstreamId: z.string().trim().min(1).max(120).optional(),
   /** The brief and recent conversation a fresh turn starts from, for a turn whose session could not be resumed. */
@@ -1068,7 +1071,7 @@ export class PlanningService {
     const memoryCandidates = this.memory ? await this.memory.listCandidates(projectId, "pending", 10) : [];
     const listed = workstreams.slice(0,50);
     const replies = await latestWorkstreamReplies(this.db,listed.map(w=>w.id));
-    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:(event.type===PM_REPORT_EVENT&&typeof event.payload?.text==="string"?event.payload.text:JSON.stringify(event.payload)).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,counts:{tasks:countBy(tasks,"status"),workstreams:countBy(workstreams,"status"),notes:countBy(notes,"status")},tasks:listedTickets(tasks).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,discovery:task.discovery,investigation:task.investigation,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:listed.map(w=>pmWorkstream(w,replies.get(w.id))),archivedWorkstreams:archivedWorkstreams.map(w=>({id:w.id,projectTaskId:w.project_task_id??null,title:w.title})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
+    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:(event.type===PM_REPORT_EVENT&&typeof event.payload?.text==="string"?event.payload.text:JSON.stringify(event.payload)).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,counts:{tasks:countBy(tasks,"status"),workstreams:countBy(workstreams,"status"),notes:countBy(notes,"status")},tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,discovery:task.discovery,investigation:task.investigation,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:listed.map(w=>pmWorkstream(w,replies.get(w.id))),archivedWorkstreams:archivedWorkstreams.map(w=>({id:w.id,projectTaskId:w.project_task_id??null,title:w.title})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
   }
   /**
    * A PM/breakout turn's bounded memory selection. The query is the latest
@@ -1418,6 +1421,7 @@ export class PlanningService {
       }
       const query=parsed.data;
       try {
+        if(query.query) return {ok:true,result:await searchProjectTasks(this.db,String(t.project_id),query.query)};
         if(query.taskId) { const found=await this.taskInProject(query.taskId,t.project_id); return {ok:true,result:{task:await getProjectTaskView(this.db,String(found.id))}}; }
         if(query.workstreamId) return {ok:true,result:await this.workstreamConversation(query.workstreamId,String(t.project_id))};
         // The turn's own recorded selection, so re-reading context never widens

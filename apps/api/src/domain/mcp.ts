@@ -19,7 +19,6 @@ import type { EventStore } from "./store";
 import type { PlanningService } from "./planning";
 import type { CommandService } from "./commands";
 import { ACTIVE_WORKSTREAM_STATUSES } from "@autopilot/contracts";
-import { listedTickets } from "./planning-brief";
 
 type Row = Record<string, any>;
 
@@ -522,7 +521,7 @@ export class McpService {
         })),
       },
       ticketCount: tasks.length,
-      tickets: listedTickets(tasks).map(ticketSummary),
+      tickets: tasks.slice(0, 100).map(ticketSummary),
       activeWorkstreams: workstreams.map((row) => ({
         id: String(row.id),
         title: String(row.title),

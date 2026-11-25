@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PM_REPORT_EVENT } from "@autopilot/contracts";
-import { LISTED_CLOSED_TICKETS, listedTickets, turnBrief } from "./planning-brief";
+import { turnBrief } from "./planning-brief";
 
 const reply = "Should the importer keep legacy ids? ".repeat(50);
 
@@ -93,13 +93,4 @@ test("the brief keeps the plan, instructions once and recent worker reports", ()
   assert.equal(brief.conventions, undefined, "instructions are not repeated");
   assert.deepEqual(brief.recentReports, ["Importer needs an answer"], "the conversation already carries user messages");
   assert.deepEqual(brief.memory, { memoryIds: ["mem_1"], note: "Relevant" });
-});
-
-test("a project read lists every open ticket and caps only settled history", () => {
-  const open = Array.from({ length: 250 }, (_, i) => ({ id: `o${i}`, status: i % 2 ? "backlog" : "planned" }));
-  const closed = Array.from({ length: 250 }, (_, i) => ({ id: `c${i}`, status: i % 2 ? "done" : "cancelled" }));
-  const listed = listedTickets([...closed.slice(0, 10), ...open, ...closed.slice(10)]);
-  assert.deepEqual(listed.slice(0, open.length).map((t) => t.id), open.map((t) => t.id), "open tickets come first, none dropped");
-  assert.equal(listed.length, open.length + LISTED_CLOSED_TICKETS);
-  assert.ok(listed.slice(open.length).every((t) => t.status === "done" || t.status === "cancelled"));
 });

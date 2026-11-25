@@ -183,6 +183,7 @@ Project memory is the project's durable store of reusable lessons. At the start 
 export const PLANNING_TOOLS = `Tools (JSON input can also be supplied with --input-file to avoid shell escaping):
   autopilot planning plan --input '{"body":"Deliver the agreed outcomes. Next: connect GitHub Issues. Open decision: repository scope.","expectedRevision":0,"summary":"Set the next project priorities"}'
   autopilot planning context
+  autopilot planning context --input '{"query":"<ticket id, tracker identifier such as COR-123, or words from its title, body or labels>"}'
   autopilot planning context --input '{"taskId":"<actual task id>"}'
   autopilot planning context --input '{"workstreamId":"<workstream id from context.workstreams>"}'
   autopilot planning focus --input '{"panel":"board","reason":"Compare the project priorities"}'
@@ -238,6 +239,7 @@ ${CHAT_DELIVERY_RULES}`;
 
 export const BREAKOUT_TOOLS = `Tools (JSON input can also be supplied with --input-file to avoid shell escaping):
   autopilot planning context
+  autopilot planning context --input '{"query":"<ticket id, tracker identifier such as COR-123, or words from its title, body or labels>"}'
   autopilot planning context --input '{"taskId":"<actual task id>"}'
   autopilot planning focus --input '{"panel":"task","taskId":"<actual task id>","reason":"Review the problem context"}'
   autopilot planning action --input '{"requestKey":"<stable descriptive key>","reason":"<why this is one outcome>","action":{"kind":"create_task","title":"...","objective":"...","status":"backlog","designDecision":"required","designReason":"<why design is or is not needed>"}}'
