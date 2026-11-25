@@ -37,6 +37,10 @@ pub const EDGE_REACH: f64 = 7.;
 pub const RESPONSE_GAP: f64 = 14.;
 /// How far a line's label sits from the line.
 const LABEL_OFFSET: f64 = 12.;
+/// How far a line runs straight out of a port before it bends.
+const CURVE_REACH: f64 = 60.;
+/// How many straight pieces a line's curve is drawn and hit-tested with.
+const CURVE_STEPS: usize = 32;
 
 const COLUMN_TRIGGER: f64 = 36.;
 const COLUMN_ENTRY: f64 = 320.;
@@ -95,17 +99,32 @@ pub enum EdgePart {
     Response,
 }
 
-/// One line in canvas coordinates, from where the event leaves to where it arrives.
+/// One line in canvas coordinates, from where the event leaves to where it
+/// arrives, as the points of a curve.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EdgePath {
     pub link: usize,
     pub part: EdgePart,
-    pub start: (f64, f64),
-    pub end: (f64, f64),
+    pub points: Vec<(f64, f64)>,
     pub label: Option<String>,
     /// Where the label's centre sits, beside the line.
     pub label_at: (f64, f64),
     pub accepted: bool,
+}
+
+impl EdgePath {
+    pub fn start(&self) -> (f64, f64) {
+        self.points[0]
+    }
+
+    pub fn end(&self) -> (f64, f64) {
+        self.points[self.points.len() - 1]
+    }
+
+    /// How far `point` is from the nearest part of the line.
+    pub fn distance(&self, point: (f64, f64)) -> f64 {
+        self.points.windows(2).map(|pair| segment_distance(point, pair[0], pair[1])).fold(f64::INFINITY, f64::min)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -438,37 +457,36 @@ impl WorkflowCanvas {
         Some((COLUMN_TRIGGER, top))
     }
 
-    /// Every line to draw. A link with a response draws two parallel lines:
-    /// the action towards the target and the response back beside it.
+    /// Every line to draw. An action always leaves the source's output port
+    /// and enters the target's input port, wherever the cards sit. A link
+    /// with a response also draws the response running back beside it.
     pub fn edge_paths(&self) -> Vec<EdgePath> {
         let mut paths = Vec::new();
         for edge in &self.edges {
             let (Some(from), Some(to)) = (self.node(&edge.from), self.node(&edge.to)) else {
                 continue;
             };
-            let (start, end) = (facing_side(from, to), facing_side(to, from));
-            let (nx, ny) = normal(start, end);
-            let shift = if edge.response.is_some() { RESPONSE_GAP / 2. } else { 0. };
-            let along = |point: (f64, f64), by: f64| (point.0 + nx * by, point.1 + ny * by);
-            let (a, b) = (along(start, -shift), along(end, -shift));
+            let curve = port_curve_with_normals(out_port(from), in_port(to));
+            let middle = curve.len() / 2;
+            let beside = |index: usize, by: f64| {
+                let ((x, y), (nx, ny)) = curve[index];
+                (x + nx * by, y + ny * by)
+            };
             paths.push(EdgePath {
                 link: edge.link,
                 part: EdgePart::Action,
-                start: a,
-                end: b,
+                points: curve.iter().map(|(point, _)| *point).collect(),
                 label: edge.action.clone(),
-                label_at: along(midpoint(a, b), -LABEL_OFFSET),
+                label_at: beside(middle, -LABEL_OFFSET),
                 accepted: edge.accepted,
             });
             if let Some(response) = &edge.response {
-                let (a, b) = (along(end, shift), along(start, shift));
                 paths.push(EdgePath {
                     link: edge.link,
                     part: EdgePart::Response,
-                    start: a,
-                    end: b,
+                    points: (0..curve.len()).rev().map(|index| beside(index, RESPONSE_GAP)).collect(),
                     label: Some(response.clone()),
-                    label_at: along(midpoint(a, b), LABEL_OFFSET),
+                    label_at: beside(middle, RESPONSE_GAP + LABEL_OFFSET),
                     accepted: edge.response_accepted,
                 });
             }
@@ -493,7 +511,7 @@ impl WorkflowCanvas {
         let nearest = self
             .edge_paths()
             .into_iter()
-            .map(|path| (segment_distance((x, y), path.start, path.end), path))
+            .map(|path| (path.distance((x, y)), path))
             .filter(|(distance, _)| *distance <= EDGE_REACH)
             .min_by(|left, right| left.0.total_cmp(&right.0));
         if let Some((_, path)) = nearest {
@@ -993,10 +1011,6 @@ fn capability_name(value: &str) -> bool {
         && parts.all(|part| !part.is_empty() && part.chars().all(|char| char.is_ascii_lowercase() || char.is_ascii_digit() || char == '_'))
 }
 
-fn midpoint(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
-    ((a.0 + b.0) / 2., (a.1 + b.1) / 2.)
-}
-
 /// The unit vector a quarter turn clockwise from `a`→`b` (down, for a line
 /// running right on screen).
 fn normal(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
@@ -1009,30 +1023,63 @@ fn normal(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     }
 }
 
+/// The curve a line takes from an output port at `start` to an input port at
+/// `end`: it leaves rightwards and arrives from the left, so it stays on the
+/// ports however the cards are placed. A target behind the source is reached
+/// by looping out of the output, across the gap between the cards (or below
+/// both when they share a row) and into the input, so the line never runs
+/// through either card.
+pub fn port_curve(start: (f64, f64), end: (f64, f64)) -> Vec<(f64, f64)> {
+    port_curve_with_normals(start, end).into_iter().map(|(point, _)| point).collect()
+}
+
+/// Each point of [`port_curve`] with the curve's normal there: a quarter
+/// turn clockwise from the way it runs, so level at both ports.
+fn port_curve_with_normals(start: (f64, f64), end: (f64, f64)) -> Vec<((f64, f64), (f64, f64))> {
+    let pieces = if end.0 >= start.0 {
+        let reach = ((end.0 - start.0) / 2.).max(CURVE_REACH);
+        vec![[start, (start.0 + reach, start.1), (end.0 - reach, end.1), end]]
+    } else {
+        let across = if (end.1 - start.1).abs() >= NODE_H + CURVE_REACH / 2. {
+            (start.1 + end.1) / 2.
+        } else {
+            start.1.max(end.1) + NODE_H / 2. + CURVE_REACH
+        };
+        let turn = ((start.0 + end.0) / 2., across);
+        vec![
+            [start, (start.0 + CURVE_REACH, start.1), (start.0 + CURVE_REACH, across), turn],
+            [turn, (end.0 - CURVE_REACH, across), (end.0 - CURVE_REACH, end.1), end],
+        ]
+    };
+    let mut points = Vec::new();
+    for (index, controls) in pieces.iter().enumerate() {
+        let mix = |weights: [f64; 4]| {
+            let x = (0..4).map(|at| weights[at] * controls[at].0).sum::<f64>();
+            let y = (0..4).map(|at| weights[at] * controls[at].1).sum::<f64>();
+            (x, y)
+        };
+        let steps = CURVE_STEPS / pieces.len();
+        // A later piece starts where the one before ended.
+        let first = if index == 0 { 0 } else { 1 };
+        points.extend((first..=steps).map(|step| {
+            let t = step as f64 / steps as f64;
+            let u = 1. - t;
+            let point = mix([u * u * u, 3. * u * u * t, 3. * u * t * t, t * t * t]);
+            // The curve's derivative, which points the way it runs.
+            let (a, b, c) = (3. * u * u, 6. * u * t, 3. * t * t);
+            let along = mix([-a, a - b, b - c, c]);
+            (point, normal((0., 0.), along))
+        }));
+    }
+    points
+}
+
 fn segment_distance(point: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let length = dx * dx + dy * dy;
     let t = if length < f64::EPSILON { 0. } else { (((point.0 - a.0) * dx + (point.1 - a.1) * dy) / length).clamp(0., 1.) };
     let (cx, cy) = (a.0 + t * dx, a.1 + t * dy);
     ((point.0 - cx).powi(2) + (point.1 - cy).powi(2)).sqrt()
-}
-
-fn centre(node: &CanvasNode) -> (f64, f64) {
-    (node.x + NODE_W / 2., node.y + NODE_H / 2.)
-}
-
-/// Where a line between two cards meets `node`: the middle of the side that
-/// faces `other`, so a line never runs underneath either card. Cards side
-/// by side use their left and right sides; cards above each other use
-/// their top and bottom.
-pub fn facing_side(node: &CanvasNode, other: &CanvasNode) -> (f64, f64) {
-    let ((x, y), (ox, oy)) = (centre(node), centre(other));
-    let (dx, dy) = (ox - x, oy - y);
-    if dx.abs() / NODE_W >= dy.abs() / NODE_H {
-        (x + NODE_W / 2. * dx.signum(), y)
-    } else {
-        (x, y + NODE_H / 2. * dy.signum())
-    }
 }
 
 pub fn node_rect(node: &CanvasNode) -> Rect {
@@ -1122,6 +1169,21 @@ mod tests {
     }
 
     #[test]
+    fn every_action_leaves_from_the_output_port_and_enters_the_input_port_wherever_nodes_are_dragged() {
+        let mut canvas = default_canvas();
+        let placements = [(900., 400.), (100., 400.), (500., 50.), (500., 800.), (330., 420.)];
+        for (x, y) in placements {
+            assert!(canvas.move_node("engineering", x, y));
+            for path in canvas.edge_paths().into_iter().filter(|path| path.part == EdgePart::Action) {
+                let link = &canvas.workflow().links[path.link];
+                let (from, to) = (canvas.node(&link.from).unwrap(), canvas.node(&link.to).unwrap());
+                assert_eq!(path.start(), out_port(from), "{} → {} with engineering at ({x}, {y})", link.from, link.to);
+                assert_eq!(path.end(), in_port(to), "{} → {} with engineering at ({x}, {y})", link.from, link.to);
+            }
+        }
+    }
+
+    #[test]
     fn a_response_is_a_return_line_parallel_to_its_action() {
         let canvas = default_canvas();
         let link = link_index(&canvas, "planning", "engineering");
@@ -1130,21 +1192,56 @@ mod tests {
         let (action, response) = (&paths[0], &paths[1]);
         assert_eq!((action.part, response.part), (EdgePart::Action, EdgePart::Response));
         assert_eq!(response.label.as_deref(), Some("work.reported"));
-        let direction = |path: &EdgePath| (path.end.0 - path.start.0, path.end.1 - path.start.1);
-        let (a, r) = (direction(action), direction(response));
-        assert!((a.0 * r.1 - a.1 * r.0).abs() < 1e-6, "the lines are parallel");
-        assert!(a.0 * r.0 + a.1 * r.1 < 0., "the response runs back");
-        assert!((segment_distance(response.start, action.start, action.end) - RESPONSE_GAP).abs() < 1e-6);
-        let mid = midpoint(response.start, response.end);
+        assert_eq!(action.points.len(), response.points.len());
+        for (index, point) in response.points.iter().rev().enumerate() {
+            let on = action.points[index];
+            let gap = ((point.0 - on.0).powi(2) + (point.1 - on.1).powi(2)).sqrt();
+            assert!((gap - RESPONSE_GAP).abs() < 1e-6, "the response runs back beside the action");
+        }
+        let (planning, engineering) = (canvas.node("planning").unwrap(), canvas.node("engineering").unwrap());
+        assert_eq!(response.start(), (in_port(engineering).0, in_port(engineering).1 + RESPONSE_GAP));
+        assert_eq!(response.end(), (out_port(planning).0, out_port(planning).1 + RESPONSE_GAP));
+        let mid = response.points[response.points.len() / 2];
         assert_eq!(canvas.hit(mid.0, mid.1), Hit::Edge(link, EdgePart::Response));
-        let mid = midpoint(action.start, action.end);
+        let mid = action.points[action.points.len() / 2];
         assert_eq!(canvas.hit(mid.0, mid.1), Hit::Edge(link, EdgePart::Action));
 
         let stacked = link_index(&canvas, "design", "engineering");
         let path = canvas.edge_paths().into_iter().find(|path| path.link == stacked).unwrap();
-        let (design, engineering) = (canvas.node("design").unwrap(), canvas.node("engineering").unwrap());
-        assert_eq!(path.start, (design.x + NODE_W / 2., design.y + NODE_H), "a card above another links from its bottom");
-        assert_eq!(path.end, (engineering.x + NODE_W / 2., engineering.y));
+        let design = canvas.node("design").unwrap();
+        assert_eq!(path.start(), out_port(design), "a card above another still links from its output");
+        assert_eq!(path.end(), in_port(engineering));
+    }
+
+    #[test]
+    fn a_line_leaves_its_port_level_and_loops_round_to_a_target_behind_it() {
+        let level = |from: (f64, f64), to: (f64, f64)| (to.0 - from.0).abs() > 4. * (to.1 - from.1).abs();
+        for (start, end) in [((500., 100.), (200., 300.)), ((500., 100.), (900., 300.)), ((500., 100.), (200., 120.))] {
+            let curve = port_curve(start, end);
+            assert_eq!((curve[0], curve[curve.len() - 1]), (start, end));
+            assert!(curve[1].0 > start.0 && level(curve[0], curve[1]), "it leaves rightwards");
+            let before = curve[curve.len() - 2];
+            assert!(before.0 < end.0 && level(before, end), "it arrives from the left");
+        }
+    }
+
+    #[test]
+    fn no_line_runs_through_the_cards_it_joins_wherever_they_are_dragged() {
+        let mut canvas = default_canvas();
+        let inside = |rect: Rect, (x, y): (f64, f64)| {
+            x > rect.min_x + 1. && x < rect.max_x - 1. && y > rect.min_y + 1. && y < rect.max_y - 1.
+        };
+        for (x, y) in [(620., 236.), (900., 400.), (100., 400.), (500., -100.), (500., 800.), (330., 420.), (100., 150.)] {
+            assert!(canvas.move_node("engineering", x, y));
+            for path in canvas.edge_paths() {
+                let link = &canvas.workflow().links[path.link];
+                for id in [&link.from, &link.to] {
+                    let rect = node_rect(canvas.node(id).unwrap());
+                    let through = path.points.iter().find(|point| inside(rect, **point));
+                    assert!(through.is_none(), "{} → {} runs through {id} at {through:?} with engineering at ({x}, {y})", link.from, link.to);
+                }
+            }
+        }
     }
 
     #[test]

@@ -11,7 +11,7 @@ use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::projects::workflow::default_project_workflow;
 use autopilot_shared::projects::workflow::ProjectWorkflowSource;
 use autopilot_shared::projects::workflow_editor::{
-    container_offers, node_rect, out_port, ActionChoice, CanvasNode, ContainerOffer, EdgePart, EdgePath, Hit,
+    container_offers, node_rect, out_port, port_curve, ActionChoice, CanvasNode, ContainerOffer, EdgePart, EdgePath, Hit,
     LinkDetails, MenuAction, MenuTarget, NodeDetails, NodeOption, NodeOptionKind, NodeRole, Selection, WorkflowCanvas,
     NODE_H, NODE_W,
 };
@@ -639,7 +639,7 @@ impl WorkflowScreen {
         };
         if let Some((from, end)) = pending {
             if let Some(node) = session.node(&from) {
-                lines.push(Line::provisional(out_port(node), end));
+                lines.push(Line::provisional(port_curve(out_port(node), end)));
             }
         }
         let paint = lines.clone();
@@ -651,21 +651,23 @@ impl WorkflowScreen {
                     point(bounds.origin.x + px(sx as f32), bounds.origin.y + px(sy as f32))
                 };
                 for line in &paint {
-                    let (start, end) = (at(line.start), at(line.end));
+                    let points: Vec<Point<Pixels>> = line.points.iter().copied().map(at).collect();
                     let ink = line.ink();
                     let width = px(if line.selected { 2.4 } else if line.provisional { 1.2 } else { 1.6 });
                     if line.dashed {
-                        paint_dashed(window, start, end, width, ink);
+                        paint_dashed(window, &points, width, ink);
                     } else {
                         let mut path = PathBuilder::stroke(width);
-                        path.move_to(start);
-                        path.line_to(end);
+                        path.move_to(points[0]);
+                        for point in &points[1..] {
+                            path.line_to(*point);
+                        }
                         if let Ok(path) = path.build() {
                             window.paint_path(path, ink);
                         }
                     }
                     if !line.provisional {
-                        paint_arrow(window, start, end, ink);
+                        paint_arrow(window, &points, ink);
                     }
                 }
             },
@@ -1054,8 +1056,7 @@ fn number_label(value: f64) -> String {
 /// One line as painted.
 #[derive(Clone)]
 struct Line {
-    start: (f64, f64),
-    end: (f64, f64),
+    points: Vec<(f64, f64)>,
     label: Option<String>,
     label_at: (f64, f64),
     dashed: bool,
@@ -1067,8 +1068,7 @@ struct Line {
 impl Line {
     fn from_path(path: EdgePath, selected: bool) -> Self {
         Self {
-            start: path.start,
-            end: path.end,
+            points: path.points,
             label: path.label,
             label_at: path.label_at,
             dashed: path.part == EdgePart::Response,
@@ -1078,8 +1078,9 @@ impl Line {
         }
     }
 
-    fn provisional(start: (f64, f64), end: (f64, f64)) -> Self {
-        Self { start, end, label: None, label_at: end, dashed: false, accepted: true, selected: false, provisional: true }
+    fn provisional(points: Vec<(f64, f64)>) -> Self {
+        let end = points[points.len() - 1];
+        Self { points, label: None, label_at: end, dashed: false, accepted: true, selected: false, provisional: true }
     }
 
     fn ink(&self) -> Hsla {
@@ -1100,34 +1101,59 @@ impl Line {
     }
 }
 
-fn paint_dashed(window: &mut Window, start: Point<Pixels>, end: Point<Pixels>, width: Pixels, ink: Hsla) {
-    let (x0, y0) = (f32::from(start.x), f32::from(start.y));
-    let (dx, dy) = (f32::from(end.x) - x0, f32::from(end.y) - y0);
-    let length = (dx * dx + dy * dy).sqrt();
-    if length < 1. {
-        return;
-    }
+/// Dashes along a line's points, carried round its bends.
+fn paint_dashed(window: &mut Window, points: &[Point<Pixels>], width: Pixels, ink: Hsla) {
     let mut path = PathBuilder::stroke(width);
-    let mut at = 0.;
-    while at < length {
-        let stop = (at + DASH).min(length);
-        path.move_to(point(px(x0 + dx * at / length), px(y0 + dy * at / length)));
-        path.line_to(point(px(x0 + dx * stop / length), px(y0 + dy * stop / length)));
-        at += DASH * 1.8;
+    // How far along the line the pen has come, where the next dash starts or
+    // stops, and whether the pen is down.
+    let (mut walked, mut next, mut drawing) = (0., 0., false);
+    for pair in points.windows(2) {
+        let (x0, y0) = (f32::from(pair[0].x), f32::from(pair[0].y));
+        let (dx, dy) = (f32::from(pair[1].x) - x0, f32::from(pair[1].y) - y0);
+        let length = (dx * dx + dy * dy).sqrt();
+        if length < f32::EPSILON {
+            continue;
+        }
+        let at = |distance: f32| point(px(x0 + dx * distance / length), px(y0 + dy * distance / length));
+        if drawing {
+            path.move_to(at(0.));
+        }
+        while next - walked <= length {
+            let here = at(next - walked);
+            if drawing {
+                path.line_to(here);
+                next += DASH * 0.8;
+            } else {
+                path.move_to(here);
+                next += DASH;
+            }
+            drawing = !drawing;
+        }
+        if drawing {
+            path.line_to(at(length));
+        }
+        walked += length;
     }
     if let Ok(path) = path.build() {
         window.paint_path(path, ink);
     }
 }
 
-/// A filled arrowhead at `end`, pointing along the line.
-fn paint_arrow(window: &mut Window, start: Point<Pixels>, end: Point<Pixels>, ink: Hsla) {
+/// A filled arrowhead at the line's end, pointing the way the line arrives.
+fn paint_arrow(window: &mut Window, points: &[Point<Pixels>], ink: Hsla) {
+    let Some(end) = points.last() else {
+        return;
+    };
     let (ex, ey) = (f32::from(end.x), f32::from(end.y));
+    let reach = |point: &&Point<Pixels>| {
+        let (dx, dy) = (ex - f32::from(point.x), ey - f32::from(point.y));
+        dx * dx + dy * dy >= ARROW * ARROW * 4.
+    };
+    let Some(start) = points.iter().rev().find(reach) else {
+        return;
+    };
     let (dx, dy) = (ex - f32::from(start.x), ey - f32::from(start.y));
     let length = (dx * dx + dy * dy).sqrt();
-    if length < ARROW * 2. {
-        return;
-    }
     let (ux, uy) = (dx / length, dy / length);
     let (bx, by) = (ex - ux * ARROW, ey - uy * ARROW);
     let mut path = PathBuilder::fill();
