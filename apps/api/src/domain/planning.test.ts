@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PLANNING_CONTEXT_MAX_LINE_LENGTH } from "@autopilot/contracts";
+import { PLANNING_CONTEXT_MAX_LINE_LENGTH, PLANNING_RULES } from "@autopilot/contracts";
+import { FINISHED_WORKSTREAM_NOTE } from "./planning-workstreams";
 import { configureAccount, openMemoryDb, seedAccounts } from "../db/testing";
 import { PlanningService } from "./planning";
 import { EventStore } from "./store";
@@ -586,6 +587,19 @@ test('the PM archives and replies in its project workstreams through the action 
  await t.test('an empty reply is refused',async()=>{
   await assert.rejects(f.service.tool(f.token,{tool:'action',input:{requestKey:'empty',reason:'x',action:{kind:'message_workstream',workstreamId:'ws-ask',text:''}}}));
  });
+});
+
+test('a PM message to a finished workstream only asks it a question',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.service.saveSettings('p1',{autonomy:'board',maxWorkers:1});
+ await f.db.rows(`insert into workstreams(id,project_id,project_task_id,title,branch,status) values('ws-merged','p1','task1','Step 1','agent/step-1','done'),('ws-open','p1','task1','Step 1 review','agent/step-1-review','ready_to_merge')`);
+ const delivered=async(id:string)=>(await f.db.rows<any>(`select payload from events where workstream_id=$1 and type='user.message' order by seq`,[id])).map(e=>String(e.payload.text));
+ const sent=await f.service.tool(f.token,action('step-2',{kind:'message_workstream',workstreamId:'ws-merged',text:'Now do step 2.'}));
+ assert.equal((sent.result as any).status,'applied',JSON.stringify(sent.result));
+ assert.deepEqual(await delivered('ws-merged'),[`${FINISHED_WORKSTREAM_NOTE}\n\nNow do step 2.`],'a merged workstream\'s worker is told to answer, not to take on the work');
+ await f.service.tool(f.token,action('open',{kind:'message_workstream',workstreamId:'ws-open',text:'Rename the flag.'}));
+ assert.deepEqual(await delivered('ws-open'),['Rename the flag.'],'an unfinished workstream gets the message as sent');
+ assert.match(PLANNING_RULES,/never send new work to a finished workstream/);
 });
 
 test('the PM reads a worker\'s whole reply and follows up with it in the same conversation',async t=>{
