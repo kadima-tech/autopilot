@@ -54,6 +54,16 @@ A canvas the user and the design agent edit together, with one toolset.
   and other tickets' canvases stay; the app then asks the new conversation
   for round 1. A canvas whose stored document no longer reads is reset the
   same way.
+- **Approving a proposal.** Choosing a proposal (`…/tickets/:ticketId/choose`)
+  only marks it; `POST /api/canvas/:projectId/tickets/:ticketId/approve`
+  commits it. It is refused, with what to change, when the project's
+  workflow does not carry `design.approved` from the Canvas node to an
+  engineering node (the default workflow links Canvas → Engineering), and
+  nothing is written, so the user can fix it and approve again. Otherwise
+  the proposal becomes the design ticket's approved spec (`approveDesignProposal`
+  in `apps/api/src/domain/design-review.ts`, the same pin as the studio's
+  G3): the feature ticket gets the pinned design, the design ticket is done,
+  and the ticket's canvas is closed to further choices and resets.
 - **Storage.** A plugin value is at most 256 KB; the document is kept in
   parts when larger, and history is a list of summaries with each version
   stored on its own (older single-list history still reads and moves over

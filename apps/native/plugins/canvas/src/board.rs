@@ -355,6 +355,7 @@ impl CanvasScreen {
     ) -> AnyElement {
         let base = theme().base;
         let isolated = matches!(doc, Board::Isolated { .. });
+        let approving = self.approving();
         let view = self.viewport;
         let zoom = view.zoom as f32;
         // Only what the canvas shows is built: zoomed in on a few screens,
@@ -733,8 +734,8 @@ impl CanvasScreen {
                 (!isolated).then_some(on_element),
             );
             // A view with design tickets waiting glows, with what waits under
-            // it; on an isolated canvas the chosen proposal is outlined, with
-            // its place and the choice under it.
+            // it; on an isolated canvas the chosen (or approved) proposal is
+            // outlined, with its place and its next step under it.
             let (highlighted, chosen, under) = match doc {
                 Board::App { tickets } => {
                     let waiting = tickets::on_view(tickets, &frame.id);
@@ -742,9 +743,10 @@ impl CanvasScreen {
                     (highlighted, false, Self::render_view_label(&waiting, &frame.id, zoom, cx))
                 }
                 Board::Isolated { ticket } => {
-                    let chosen = ticket.chosen.as_deref() == Some(frame.id.as_str());
+                    let choice = tickets::choice(ticket, &frame.id);
                     let label = tickets::label_of(canvas_doc, &frame.id);
-                    (false, chosen, Some(Self::render_proposal_choice(&frame.id, label, chosen, zoom, cx)))
+                    let under = Self::render_proposal_choice(&frame.id, label, choice, approving, zoom, cx);
+                    (false, choice.primary, Some(under))
                 }
             };
             let screen = div()

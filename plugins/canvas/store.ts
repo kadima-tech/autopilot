@@ -178,7 +178,7 @@ export class CanvasStore {
   async setLink(key: string, change: Partial<Omit<TicketLink, "pickedAt">>): Promise<TicketLink> {
     return this.serial(key, async () => {
       const before = await this.link(key);
-      const next: TicketLink = { view: before?.view ?? null, chosen: before?.chosen ?? null, pickedAt: before?.pickedAt || this.now(), ...change };
+      const next: TicketLink = { view: before?.view ?? null, chosen: before?.chosen ?? null, approved: before?.approved ?? null, pickedAt: before?.pickedAt || this.now(), ...change };
       await this.storage.put(TICKETS, key, next);
       this.changed(key);
       return next;

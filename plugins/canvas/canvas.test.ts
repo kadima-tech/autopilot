@@ -5,7 +5,7 @@ import { AGENT_INSTRUCTIONS, canvasTools, readable, type ScreenRenderer } from "
 import { agentAppliesDirectly, applyOps, type CanvasFrame, CanvasError, CanvasOp, describeOps, emptyCanvas, FRAME_GAP, FRAME_HEIGHT, FRAME_WIDTH, frameSize, nextSlot, roomStamp } from "./canvas";
 import { designRoot } from "./design";
 import { CanvasStore, StaleChangeError } from "./store";
-import { canvasProject, roundsOf, ticketCanvasKey, ticketView } from "./tickets";
+import { APPROVED_CLOSED, canvasProject, handoffBlocked, proposalSpec, roundsOf, ticketCanvasKey, ticketView } from "./tickets";
 import { AGENT_INSTRUCTIONS_MAX } from "../../apps/api/src/domain/tools";
 import Fastify from "fastify";
 import { openMemoryDb } from "../../apps/api/src/db/testing";
@@ -541,8 +541,8 @@ test("a design ticket's isolated canvas takes the agent's rounds at once and nev
 test("a ticket's view is the one it was picked up for, else the app frame its design context names", () => {
   const doc = applyOps(emptyCanvas("p1"), [...app, { op: "frame.add", id: "detail", room: "app", name: "Ticket detail" }], "user");
   const frames = doc.frames;
-  assert.equal(ticketView(frames, { view: "signin", chosen: null, pickedAt: "" }, ["Ticket detail"])?.id, "signin");
-  assert.equal(ticketView(frames, { view: "gone", chosen: null, pickedAt: "" }, ["/ticket-detail"])?.id, "detail");
+  assert.equal(ticketView(frames, { view: "signin", chosen: null, approved: null, pickedAt: "" }, ["Ticket detail"])?.id, "signin");
+  assert.equal(ticketView(frames, { view: "gone", chosen: null, approved: null, pickedAt: "" }, ["/ticket-detail"])?.id, "detail");
   assert.equal(ticketView(frames, null, ["Redesign the ticket detail page"])?.id, "detail");
   assert.equal(ticketView(frames, null, ["Billing"]), null);
 });
@@ -699,4 +699,83 @@ test("a design ticket's proposals are reset to zero and its agent starts over in
   await assert.rejects(store.read(key));
   assert.equal((await reset("task_e")).statusCode, 200);
   assert.deepEqual((await store.read(key)).rooms, []);
+});
+
+test("an approved proposal has somewhere to go, or the user is told what to connect", () => {
+  const nodes = [
+    { id: "planning", plugin: "autopilot.planning", title: "Planning" },
+    { id: "canvas", plugin: "autopilot.canvas", title: "Canvas" },
+  ];
+  assert.equal(handoffBlocked(nodes, "autopilot.canvas", () => true), null);
+  assert.match(String(handoffBlocked(nodes, "autopilot.canvas", () => false)), /Canvas node .* not connected to Engineering.*connect Canvas's Approved designs \(design\.approved\) to Engineering, then approve again/);
+  assert.match(String(handoffBlocked(nodes.slice(0, 1), "autopilot.canvas", () => true)), /has no Canvas node.*then approve again/);
+});
+
+test("a proposal becomes the spec engineering builds from: its page, or its elements written out", () => {
+  const frame = (over: Partial<CanvasFrame>) => applyOps(emptyCanvas("k"), [{ op: "room.add", id: "r", title: "Round 1", role: "proposal" }, { op: "frame.add", id: "f", room: "r", name: "Split", heading: "Inbox", ...over } as CanvasOp], "agent").frames[0]!;
+  const html = proposalSpec(frame({ kind: "html", html: "<h1>Split</h1>" }), "Design: Inbox", "P1 · r2");
+  assert.deepEqual([html.kind, html.format, html.body, html.title], ["spec", "html", "<h1>Split</h1>", "Design: Inbox · P1 · r2 Split"]);
+  assert.deepEqual(html.annotations, [{ id: "a1", target: "Heading", note: "Inbox" }]);
+  const design = proposalSpec(frame({ kind: "design", design: { type: "box", children: [{ type: "text", text: "Rows" }] } }), "Design: Inbox", "P2 · r1");
+  assert.equal(design.format, "markdown");
+  assert.match(design.body, /^# Split/);
+  assert.match(design.body, /- \*\*Heading:\*\* Inbox/);
+  assert.match(design.body, /"text": "Rows"/);
+});
+
+test("approving the chosen proposal pins it for engineering, and a workflow that cannot carry it is refused until fixed", async (t) => {
+  const db = await openMemoryDb();
+  const server = Fastify({ logger: false });
+  const store = new CanvasStore(memoryStorage());
+  let announced = 0;
+  registerCanvasRoutes(server, db, () => store, () => announced++);
+  server.post("/api/projects/:projectId/planning/canvas", async () => ({ ok: true, conversation: { id: "pconv_t" } }));
+  t.after(async () => { await server.close(); await db.close(); });
+  await db.rows(`insert into projects (id, name, slug) values ('p1', 'One', 'one')`);
+  await db.rows(`insert into project_tasks (id, project_id, title, kind, status) values ('task_f', 'p1', 'Ticket detail v2', 'feature', 'backlog')`);
+  await db.rows(`insert into project_tasks (id, project_id, title, kind, status, design_for_task_id) values ('task_d', 'p1', 'Redesign ticket detail', 'design', 'backlog', 'task_f')`);
+  await db.rows(`insert into design_reviews (id, project_id, project_task_id, design_for_task_id, context, title, brief, mode) values ('dr1', 'p1', 'task_d', 'task_f', '{}', 'Ticket detail', 'b', 'annotated-spec')`);
+  await store.apply("p1", app, "user");
+  const post = (action: string, payload: unknown = {}) => server.inject({ method: "POST", url: `/api/canvas/p1/tickets/task_d/${action}`, payload: payload as object });
+  await post("pickup");
+  await store.apply(ticketCanvasKey("p1", "task_d"), [{ op: "room.add", id: "round_1", title: "Round 1", role: "proposal" }, { op: "frame.add", id: "r1p1", room: "round_1", name: "Split", kind: "html", html: "<h1>Split</h1>" }], "agent", "Round 1", false, true);
+
+  assert.match((await post("approve")).json().error, /Choose a proposal before approving it/);
+  await post("choose", { frame: "r1p1" });
+
+  // The project saved a workflow whose Canvas node sends nothing on: refused, nothing written.
+  const unlinked = {
+    version: 1, name: "Mine", entry: "planning",
+    nodes: [
+      { id: "planning", title: "Planning", plugin: "autopilot.planning", view: "autopilot.planning/view", agent: "autopilot.planning/pm", order: 0, lead: true },
+      { id: "engineering", title: "Engineering", plugin: "autopilot.engineering", view: "autopilot.engineering/view", agent: "autopilot.engineering/agent", order: 1 },
+      { id: "canvas", title: "Canvas", plugin: "autopilot.canvas", view: "autopilot.canvas/view", agent: "autopilot.canvas/agent", order: 2 },
+    ],
+    links: [{ from: "planning", to: "engineering", trigger: "ticket.ready" }, { from: "planning", to: "canvas", trigger: "design.requested" }],
+  };
+  await db.rows(`update projects set configuration = $1::jsonb where id = 'p1'`, [JSON.stringify({ workflow: unlinked })]);
+  const refused = await post("approve");
+  assert.equal(refused.statusCode, 400);
+  assert.match(refused.json().error, /Canvas node in this project's workflow is not connected to Engineering.*then approve again/);
+  assert.equal((await db.one<{ status: string }>(`select status from design_reviews where id = 'dr1'`))?.status !== "handed_off", true);
+  assert.equal((await db.one<{ design_spec_version_id: string | null }>(`select design_spec_version_id from project_tasks where id = 'task_f'`))?.design_spec_version_id, null);
+  const waiting = (await server.inject({ method: "GET", url: "/api/canvas/p1/tickets/task_d" })).json().ticket;
+  assert.deepEqual([waiting.chosen, waiting.approved], ["r1p1", null], "the choice stays, ready to approve again");
+
+  // Connected, the same approval goes through.
+  unlinked.links.push({ from: "canvas", to: "engineering", trigger: "design.approved" });
+  await db.rows(`update projects set configuration = $1::jsonb where id = 'p1'`, [JSON.stringify({ workflow: unlinked })]);
+  const approved = await post("approve");
+  assert.equal(approved.statusCode, 200, approved.body);
+  assert.equal(approved.json().ticket.approved, "r1p1");
+  assert.equal(announced, 1, "the board is told the tickets changed");
+  const feature = await db.one<{ design_spec_version_id: string; objective: string }>(`select design_spec_version_id, objective from project_tasks where id = 'task_f'`);
+  const pinned = await db.one<{ stage: string; status: string; artifact: { format: string; body: string } }>(`select stage, status, artifact from design_versions where id = $1`, [feature!.design_spec_version_id]);
+  assert.deepEqual([pinned?.stage, pinned?.status, pinned?.artifact.format, pinned?.artifact.body], ["spec", "approved", "html", "<h1>Split</h1>"]);
+  assert.match(feature!.objective, /Pinned design spec/);
+  assert.equal((await db.one<{ status: string }>(`select status from design_reviews where id = 'dr1'`))?.status, "handed_off");
+  assert.equal((await db.one<{ status: string }>(`select status from project_tasks where id = 'task_d'`))?.status, "done");
+
+  // Approved, the choice is closed.
+  for (const action of ["choose", "approve", "reset"]) assert.equal((await post(action, { frame: "r1p1" })).json().error, APPROVED_CLOSED);
 });

@@ -4,7 +4,8 @@
 //! its isolated canvas instead of the application canvas: a banner saying the
 //! application canvas is unchanged, the rounds of proposals on the same board
 //! as the application canvas (pan, zoom, Fit and the HUD work the same; each
-//! proposal's choice is under it), and the ticket's design sub-agent's
+//! proposal's next step is under it: choose it, then approve it, which pins
+//! it for engineering), and the ticket's design sub-agent's
 //! composer docked under them, as the application canvas docks its agent's.
 //! The board keeps the application canvas's view while a ticket is open and
 //! returns to it on the way back. Wording and rules are in `tickets`.
@@ -39,6 +40,10 @@ pub(crate) struct OpenTicket {
     confirm_reset: bool,
     /// The reset is on its way.
     resetting: bool,
+    /// The chosen proposal's approval is on its way.
+    approving: bool,
+    /// Why the last approval failed, until it is retried or succeeds.
+    approve_error: Option<String>,
     /// The application canvas's view (and whether it was fitted), restored
     /// when the ticket closes.
     app_view: (Viewport, bool),
@@ -120,6 +125,8 @@ impl CanvasScreen {
             reads: Coalesced::default(),
             confirm_reset: false,
             resetting: false,
+            approving: false,
+            approve_error: None,
             app_view,
         });
         cx.emit(ScreenEvent::Changed);
@@ -260,7 +267,12 @@ impl CanvasScreen {
         );
     }
 
-    /// Choose a proposal; approval continues in the ticket's design gate.
+    /// Whether the open ticket's approval is on its way.
+    pub(super) fn approving(&self) -> bool {
+        self.ticket.as_ref().is_some_and(|open| open.approving)
+    }
+
+    /// Choose a proposal; approving it is the next step.
     fn choose(&mut self, frame: String, cx: &mut Context<Self>) {
         let (Some(project), Some(ticket)) = (self.project.clone(), self.ticket.as_ref()) else {
             return;
@@ -279,6 +291,41 @@ impl CanvasScreen {
                     this.error = Some(error.message());
                 }
                 this.load_ticket(cx);
+            },
+        );
+    }
+
+    /// Approve the chosen proposal: the server pins it as the design ticket's
+    /// spec on its feature ticket, for engineering. When it cannot (the
+    /// workflow has nowhere to send it, the design gate refuses it), the
+    /// reason stays over the canvas with a way to try again, and the choice
+    /// is kept.
+    fn approve(&mut self, cx: &mut Context<Self>) {
+        let (Some(project), Some(open)) = (self.project.clone(), self.ticket.as_mut()) else {
+            return;
+        };
+        if open.approving {
+            return;
+        }
+        open.approving = true;
+        open.approve_error = None;
+        let id = open.id.clone();
+        let url = format!("/api/canvas/{}/tickets/{}/approve", path(&project), path(&id));
+        cx.notify();
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.send_json("POST", &url, json!({})),
+            move |this, result, cx| {
+                let Some(open) = this.ticket.as_mut().filter(|open| open.id == id) else {
+                    return;
+                };
+                open.approving = false;
+                if let Err(error) = result {
+                    open.approve_error = Some(tickets::approve_failed(&error.message()));
+                }
+                this.load_ticket(cx);
+                cx.notify();
             },
         );
     }
@@ -345,11 +392,29 @@ impl CanvasScreen {
     }
 
     /// Over the isolated canvas: the reset question while it is asked, else
-    /// the banner saying the application canvas is unchanged.
+    /// why the last approval failed (to try again), else that the approved
+    /// proposal is committed, else that the application canvas is unchanged.
     fn render_ticket_banner(&self, ticket: &Ticket, cx: &mut Context<Self>) -> AnyElement {
         let open = self.ticket.as_ref();
         if !open.is_some_and(|open| open.confirm_reset) {
-            return Banner::warning(tickets::isolated_banner(ticket)).into_any_element();
+            if let Some(error) = open.and_then(|open| open.approve_error.clone()) {
+                let approving = open.is_some_and(|open| open.approving);
+                return Banner::error(error)
+                    .action(
+                        Button::new("canvas-ticket-approve-again", tickets::TRY_AGAIN)
+                            .pending(approving)
+                            .pending_label(tickets::APPROVING)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.approve(cx))),
+                    )
+                    .into_any_element();
+            }
+            let approved = open
+                .and_then(|open| open.page.as_ref())
+                .and_then(|page| tickets::approved_banner(&page.canvas, ticket));
+            return match approved {
+                Some(message) => Banner::neutral(message).into_any_element(),
+                None => Banner::warning(tickets::isolated_banner(ticket)).into_any_element(),
+            };
         }
         let resetting = open.is_some_and(|open| open.resetting);
         let question = open
@@ -549,7 +614,8 @@ impl CanvasScreen {
                             .disabled(
                                 self.ticket
                                     .as_ref()
-                                    .is_none_or(|open| open.page.is_none() || open.resetting),
+                                    .is_none_or(|open| open.page.is_none() || open.resetting)
+                                    || ticket.approved.is_some(),
                             )
                             .on_click(
                                 cx.listener(|this, _: &ClickEvent, _, cx| this.ask_reset(true, cx)),
@@ -625,17 +691,20 @@ impl CanvasScreen {
     }
 
     /// Under a proposal on the isolated canvas: its place in its round, and
-    /// the choice that continues in the ticket's design gate.
+    /// its next step: choose it, approve it once chosen, or that it is the
+    /// approved one.
     pub(super) fn render_proposal_choice(
         frame: &str,
         label: Option<String>,
-        chosen: bool,
+        choice: tickets::Choice,
+        approving: bool,
         zoom: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // Canvas chrome: it stays legible rather than growing with the screens.
         let chrome = zoom.clamp(0.6, 1.25);
         let id = frame.to_owned();
+        let step = choice.step;
         div()
             .mt(px(6. * chrome))
             .flex()
@@ -648,14 +717,17 @@ impl CanvasScreen {
                 div()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
-                        Button::new(
-                            SharedString::from(format!("canvas-use-{frame}")),
-                            if chosen { tickets::CHOSEN } else { tickets::USE_THIS },
-                        )
-                        .when(chosen, Button::primary)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.choose(id.clone(), cx)
-                        })),
+                        Button::new(SharedString::from(format!("canvas-use-{frame}")), choice.label)
+                            .when(choice.primary, Button::primary)
+                            .disabled(step == tickets::ChoiceStep::Closed)
+                            .when(step == tickets::ChoiceStep::Approve, |button| {
+                                button.pending(approving).pending_label(tickets::APPROVING)
+                            })
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| match step {
+                                tickets::ChoiceStep::Choose => this.choose(id.clone(), cx),
+                                tickets::ChoiceStep::Approve => this.approve(cx),
+                                tickets::ChoiceStep::Closed => {}
+                            })),
                     ),
             )
             .into_any_element()

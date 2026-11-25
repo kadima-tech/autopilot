@@ -30,8 +30,10 @@ export function canvasProject(key: string): string {
 export interface TicketLink {
   /** The app-room frame (view) the ticket was picked up for, if any. */
   view: string | null;
-  /** The proposal (frame) the user chose; approval continues in the design gate. */
+  /** The proposal (frame) the user chose, not yet approved. */
   chosen: string | null;
+  /** The proposal approved and handed to engineering; the choice is closed after it. */
+  approved: string | null;
   pickedAt: string;
 }
 
@@ -50,6 +52,8 @@ export interface CanvasTicket {
   rounds: number;
   proposals: number;
   chosen: string | null;
+  /** The proposal approved and pinned for engineering, once it is. */
+  approved: string | null;
   conversationId: string | null;
 }
 
@@ -122,6 +126,62 @@ export function readLink(value: unknown): TicketLink | null {
   return {
     view: typeof raw.view === "string" && raw.view ? raw.view : null,
     chosen: typeof raw.chosen === "string" && raw.chosen ? raw.chosen : null,
+    approved: typeof raw.approved === "string" && raw.approved ? raw.approved : null,
     pickedAt: typeof raw.pickedAt === "string" ? raw.pickedAt : "",
   };
+}
+
+/** Refused once a ticket's proposal is approved: its canvas is closed to choices and resets. */
+export const APPROVED_CLOSED = "A proposal on this ticket is already approved and handed to engineering.";
+
+/**
+ * Why an approved proposal would have nowhere to go in `workflow`, or null
+ * when it reaches engineering. `reaches` says whether `design.approved` from
+ * a node gets to an engineering node (`approvedDesignReachesEngineering`).
+ * The sentence says what to change, so the user can fix it and approve again.
+ */
+export function handoffBlocked(
+  nodes: readonly { id: string; plugin: string; title: string }[],
+  plugin: string,
+  reaches: (nodeId: string) => boolean,
+): string | null {
+  const canvas = nodes.filter((node) => node.plugin === plugin);
+  if (canvas.length === 0) {
+    return "This project's workflow has no Canvas node, so an approved proposal has nowhere to go. Add the Canvas node in Workflow, connect its Approved designs output to Engineering, then approve again.";
+  }
+  if (canvas.some((node) => reaches(node.id))) return null;
+  return `The ${canvas[0]!.title} node in this project's workflow is not connected to Engineering, so an approved proposal has nowhere to go. In Workflow, connect ${canvas[0]!.title}'s Approved designs (design.approved) to Engineering, then approve again.`;
+}
+
+const SPEC_IMAGE_MAX = 1_500_000;
+
+/**
+ * The spec an approved proposal becomes: the proposal as the design ticket's
+ * pinned artifact, which engineering builds from. An HTML proposal is its
+ * page; any other is written out, with its elements when it has them.
+ */
+export function proposalSpec(frame: CanvasFrame, ticketTitle: string, label: string) {
+  const title = `${ticketTitle} · ${label} ${frame.name}`.slice(0, 500);
+  const said = [
+    ["Heading", frame.heading],
+    ["Detail", frame.detail],
+    ["Primary action", frame.action],
+    ["Note", frame.note],
+  ].filter(([, text]) => text?.trim());
+  const meta = { source: "canvas", frame: frame.id, proposal: label };
+  if (frame.kind === "html" && frame.html.trim()) {
+    return {
+      kind: "spec" as const,
+      format: "html" as const,
+      title,
+      body: frame.html,
+      annotations: said.map(([target, note], index) => ({ id: `a${index + 1}`, target: target!, note: note! })),
+      meta,
+    };
+  }
+  const lines = [`# ${frame.name}`, "", `Approved proposal ${label} from the design ticket's canvas.`, ""];
+  for (const [target, note] of said) lines.push(`- **${target}:** ${note}`);
+  if (frame.kind === "image" && frame.image && frame.image.length <= SPEC_IMAGE_MAX) lines.push("", `![${frame.name}](${frame.image})`);
+  if (frame.design) lines.push("", "## Screen elements", "", "```json", JSON.stringify(frame.design, null, 2), "```");
+  return { kind: "spec" as const, format: "markdown" as const, title, body: lines.join("\n").trim(), meta };
 }
