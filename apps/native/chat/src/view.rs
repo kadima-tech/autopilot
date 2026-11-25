@@ -15,6 +15,7 @@ use autopilot_shared::chat::{
     running_calls, ChatEntry, ChatRef, ConfigurationRequestView, ConfigurationScope, PendingAction,
     PendingMessage, RoleLabels, StatusFacts,
 };
+use autopilot_shared::harness::RequestFields;
 use autopilot_shared::images::AttachmentRef;
 use autopilot_ui::attachments::{clipboard_images, picker_options, read_files, DraftImages};
 use autopilot_ui::markdown::LinkHandler;
@@ -219,6 +220,12 @@ impl<S: ChatSource> ChatView<S> {
     /// decision pending.
     pub fn write(&self) -> &WriteState {
         &self.write
+    }
+
+    /// What the composer has selected to run on, for work started from
+    /// beside the chat.
+    pub fn selected_harness(&self, cx: &App) -> Result<RequestFields, String> {
+        self.source.read(cx).selected_harness(cx)
     }
 
     pub fn focus_composer(&self, window: &mut Window, cx: &App) {

@@ -170,6 +170,22 @@ pub struct RequestFields {
     pub model: Option<String>,
 }
 
+impl RequestFields {
+    /// Adds the chosen harness, model and account to a `task.create`
+    /// payload; what is not chosen is left to routing.
+    pub fn insert_into(self, payload: &mut serde_json::Map<String, serde_json::Value>) {
+        if let Some(adapter) = self.adapter {
+            payload.insert("adapter".into(), adapter.into());
+        }
+        if let Some(model) = self.model {
+            payload.insert("model".into(), model.into());
+        }
+        if let Some(profile) = self.profile_id {
+            payload.insert("profileId".into(), profile.into());
+        }
+    }
+}
+
 /// The model half of the picker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelPart {

@@ -724,6 +724,14 @@ impl ChatSource for ApiChatSource {
         }
     }
 
+    fn selected_harness(&self, cx: &App) -> Result<RequestFields, String> {
+        if !self.touched {
+            return Ok(RequestFields::default());
+        }
+        self.with_context(cx, |ctx| self.selection.request(ctx))
+            .unwrap_or_else(|| Ok(RequestFields::default()))
+    }
+
     fn pick_model(&mut self, model: String, cx: &mut Context<Self>) {
         if self.backend.fixed_harness().is_none() && model != self.selection.model {
             self.selection.choose_model(&model);
@@ -742,13 +750,9 @@ impl ChatSource for ApiChatSource {
         // never quietly left to the default routing. Before the harness list
         // is in, nothing is named and the control plane applies the choice it
         // keeps for this chat.
-        let harness = match self.touched {
-            true => match self.with_context(cx, |ctx| self.selection.request(ctx)) {
-                Some(Ok(fields)) => fields,
-                Some(Err(message)) => return Task::ready(Err(message)),
-                None => RequestFields::default(),
-            },
-            false => RequestFields::default(),
+        let harness = match self.selected_harness(cx) {
+            Ok(fields) => fields,
+            Err(message) => return Task::ready(Err(message)),
         };
         let request = SendRequest {
             request_key: self.keys.for_draft(&text, &attachments, idempotency_key),

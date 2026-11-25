@@ -7,6 +7,7 @@
 //! half (`plugins/canvas/canvas.ts`); this is the lenient read side of it.
 
 use autopilot_shared::de;
+use autopilot_shared::harness::RequestFields;
 use autopilot_shared::viewport::{Rect, ZoomRange};
 use crate::design::Size;
 use serde::{Deserialize, Serialize};
@@ -639,16 +640,21 @@ pub fn draft_task_title(summary: &str) -> String {
 }
 
 /// `task.create` for a committed draft: the edits, so the workstream builds
-/// what the user changed on the canvas.
-pub fn draft_task(project_id: &str, summary: &str) -> Value {
-    json!({
+/// what the user changed on the canvas, on the harness and model the
+/// composer has selected.
+pub fn draft_task(project_id: &str, summary: &str, harness: RequestFields) -> Value {
+    let mut task = json!({
         "projectId": project_id,
         "title": draft_task_title(summary),
         "objective": format!(
             "The designed screens on the project's canvas were edited directly and the draft was committed.\n\nChanges: {summary}.\n\nRead the canvas for the committed screens and bring the app in line with them."
         ),
         "risk": "low",
-    })
+    });
+    if let Some(payload) = task.as_object_mut() {
+        harness.insert_into(payload);
+    }
+    task
 }
 
 /* Wording ------------------------------------------------------------------ */
@@ -895,7 +901,20 @@ mod tests {
         assert_eq!(ops_body(node_edit, None, true)["draft"], json!(true));
         assert!(ops_body(vec![], None, false).get("draft").is_none());
 
-        let task = draft_task("p1", "Removed Text from Home");
+        let task = draft_task("p1", "Removed Text from Home", RequestFields::default());
+        assert!(task.get("adapter").is_none() && task.get("model").is_none());
+        let chosen = draft_task(
+            "p1",
+            "x",
+            RequestFields {
+                adapter: Some("claude".into()),
+                profile_id: Some("acct".into()),
+                model: Some("claude-work".into()),
+            },
+        );
+        assert_eq!(chosen["adapter"], "claude");
+        assert_eq!(chosen["model"], "claude-work");
+        assert_eq!(chosen["profileId"], "acct");
         assert_eq!(task["projectId"], "p1");
         assert_eq!(task["title"], "Update designed screens: Removed Text from Home");
         assert!(task["objective"].as_str().unwrap().contains("Removed Text from Home"));

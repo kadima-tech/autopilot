@@ -22,7 +22,21 @@ impl CanvasScreen {
         let (Some(project), Some(draft)) = (self.project.clone(), self.draft()) else {
             return;
         };
-        let task = model::draft_task(&project, &draft.summary);
+        // The composer's choice, so the task runs on what the user picked
+        // and not on the project default.
+        let harness = match self.agent.as_ref() {
+            Some(agent) => agent.chat.read(cx).selected_harness(cx),
+            None => Ok(Default::default()),
+        };
+        let harness = match harness {
+            Ok(harness) => harness,
+            Err(message) => {
+                self.error = Some(message);
+                cx.notify();
+                return;
+            }
+        };
+        let task = model::draft_task(&project, &draft.summary, harness);
         self.write(
             move |client| {
                 autopilot_shared::api::run_command(
