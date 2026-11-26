@@ -751,6 +751,15 @@ fn unpushed_work_line(count: usize) -> String {
     format!("This checkout holds {} from an earlier run that never reached the remote. This run continues from that work and pushes it when it ends.", plural(count))
 }
 
+/// What a run says when uncommitted changes in its checkout could not be kept
+/// (for example a half-resolved merge) and are dropped.
+fn discarded_changes_line(count: usize) -> String {
+    format!(
+        "This checkout held {count} uncommitted change{} that could not be kept: the branch has moved on from it, or a merge was half done. They were discarded.",
+        if count == 1 { "" } else { "s" }
+    )
+}
+
 /// Where a turn starts when an earlier run left commits only on this
 /// computer (its push failed, or the run died before it): on those commits,
 /// so this turn's push carries them. Commits that do not continue what the
@@ -909,6 +918,14 @@ pub async fn prepare_git_worktree(
     if let (true, Some(keep)) = (checked_out, lease_keep(lease)) {
         if let Some(kept) = kept_head(&worktree, branch, &start, remote_has_branch, keep).await {
             start = kept;
+        }
+    }
+    if checked_out {
+        // Whatever is still uncommitted now could not be kept: the reset below
+        // drops it, so say so instead of discarding it silently.
+        let leftovers = git(&worktree, &["status", "--porcelain"]).await.map(|out| out.lines().filter(|line| !line.trim().is_empty()).count()).unwrap_or(0);
+        if leftovers > 0 {
+            on_progress(&discarded_changes_line(leftovers));
         }
     }
     let (start, unpushed) =

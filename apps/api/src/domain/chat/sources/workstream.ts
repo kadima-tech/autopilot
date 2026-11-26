@@ -618,8 +618,9 @@ export class WorkstreamTurnSource implements TurnSource {
 
   /**
    * The title of the workstream's previous attempt when it ended without
-   * finishing on its own terms — stalled (restart, expired lease) or failed —
-   * so its leftovers are worth keeping; null otherwise. A conflict fix is
+   * finishing on its own terms — stalled (restart, expired lease), failed or
+   * stopped by the user — so its leftovers are worth keeping; null otherwise.
+   * Stopping an agent never throws its uncommitted or untracked work away. A conflict fix is
    * excluded: its leftovers may be a half-resolved merge.
    */
   private async interruptedAttempt(workstreamId: string, runId: string): Promise<string | null> {
@@ -633,7 +634,7 @@ export class WorkstreamTurnSource implements TurnSource {
       [workstreamId, runId],
     );
     if (!previous || previous.mode === "conflict_fix") return null;
-    if (previous.status !== "stalled" && previous.status !== "failed") return null;
+    if (previous.status !== "stalled" && previous.status !== "failed" && previous.status !== "cancelled") return null;
     return String(previous.title ?? "previous attempt");
   }
 
@@ -787,7 +788,7 @@ export class WorkstreamTurnSource implements TurnSource {
         // (platform restart, lost worker, harness failure) keeps what it wrote:
         // its uncommitted work is committed onto the branch first, so a retry
         // or a resumed session continues from it rather than finding it gone.
-        // A deliberately cancelled attempt is still discarded.
+        // A stopped attempt keeps its work the same way.
         const interrupted = await this.interruptedAttempt(wsId, String(run.id));
         keep = recovered
           ? `Interrupted: ${String(run.task_title ?? "previous attempt")}`.slice(0, 120)
