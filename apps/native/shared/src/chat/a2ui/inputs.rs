@@ -1,7 +1,7 @@
 //! What the input components do with what the user does: pure rules the
 //! view calls, so they are tested without a window.
 
-use super::functions::Moment;
+use super::functions::{self, Moment};
 use serde_json::{json, Value};
 
 /// The slider value at `fraction` (0 to 1) along its track, snapped to
@@ -78,29 +78,72 @@ pub fn datetime_hint(date: bool, time: bool) -> &'static str {
 pub fn datetime_iso(text: &str, date: bool, time: bool) -> Result<String, String> {
     let text = text.trim();
     let moment = Moment::parse(text).ok_or_else(|| format!("Use {}", datetime_hint(date, time)))?;
+    if date && time && !text.contains([' ', 'T']) {
+        return Err(format!("Use {}", datetime_hint(date, time)));
+    }
+    Ok(datetime_value(&moment, date, time))
+}
+
+/// The ISO 8601 value of a `DateTimeInput` showing `moment`'s fields.
+pub fn datetime_value(moment: &Moment, date: bool, time: bool) -> String {
     let day = format!("{:04}-{:02}-{:02}", moment.year, moment.month, moment.day);
     let clock = format!("{:02}:{:02}:{:02}", moment.hour, moment.minute, moment.second);
-    if date && time {
-        if !text.contains([' ', 'T']) {
-            return Err(format!("Use {}", datetime_hint(date, time)));
-        }
-        Ok(format!("{day}T{clock}"))
-    } else if time {
-        Ok(clock)
-    } else {
-        Ok(day)
+    match (date, time) {
+        (true, true) => format!("{day}T{clock}"),
+        (false, true) => clock,
+        _ => day,
     }
+}
+
+/// What the picker starts from: the input's value, else `today` at 09:00.
+pub fn datetime_start(iso: &str, today: &Moment) -> Moment {
+    Moment::parse(iso).unwrap_or(Moment { hour: 9, ..Moment::date(today.year, today.month, today.day) })
+}
+
+/// `moment` with the clock moved by `minutes`, wrapping within its day.
+pub fn shift_clock(moment: &Moment, minutes: i64) -> Moment {
+    let now = i64::from(moment.hour) * 60 + i64::from(moment.minute);
+    let next = (now + minutes).rem_euclid(24 * 60);
+    Moment { hour: (next / 60) as u32, minute: (next % 60) as u32, second: 0, ..*moment }
+}
+
+/// The month `delta` months from `year`-`month`.
+pub fn shift_month(year: i64, month: u32, delta: i64) -> (i64, u32) {
+    let index = year * 12 + i64::from(month) - 1 + delta;
+    (index.div_euclid(12), (index.rem_euclid(12) + 1) as u32)
+}
+
+/// A month as calendar rows of seven days, the week starting on
+/// `first_weekday` (0 for Sunday); `None` pads before the 1st and after the
+/// last day.
+pub fn month_grid(year: i64, month: u32, first_weekday: usize) -> Vec<[Option<u32>; 7]> {
+    let lead = (Moment::date(year, month, 1).weekday() + 7 - first_weekday % 7) % 7;
+    let days = functions::days_in_month(year, month);
+    let cells: Vec<Option<u32>> = std::iter::repeat_n(None, lead).chain((1..=days).map(Some)).collect();
+    cells
+        .chunks(7)
+        .map(|week| std::array::from_fn(|ix| week.get(ix).copied().flatten()))
+        .collect()
+}
+
+/// Whether day `day` of `year`-`month` can be picked within `min` and `max`.
+pub fn day_in_range(year: i64, month: u32, day: u32, min: &str, max: &str) -> bool {
+    let key = |m: &Moment| (m.year, m.month, m.day);
+    let this = (year, month, day);
+    Moment::parse(min).is_none_or(|min| this >= key(&min)) && Moment::parse(max).is_none_or(|max| this <= key(&max))
 }
 
 /// How an ISO value reads in the field.
 pub fn datetime_display(iso: &str, date: bool, time: bool) -> String {
-    let Some(moment) = Moment::parse(iso) else {
+    let Some(m) = Moment::parse(iso) else {
         return iso.to_owned();
     };
+    let day = format!("{:04}-{:02}-{:02}", m.year, m.month, m.day);
+    let clock = format!("{:02}:{:02}", m.hour, m.minute);
     match (date, time) {
-        (true, true) => moment.format("yyyy-MM-dd HH:mm"),
-        (false, true) => moment.format("HH:mm"),
-        _ => moment.format("yyyy-MM-dd"),
+        (true, true) => format!("{day} {clock}"),
+        (false, true) => clock,
+        _ => day,
     }
 }
 
@@ -160,5 +203,27 @@ mod tests {
         assert!(datetime_in_range("2026-01-16", "2026-01-01", "2026-12-31"));
         assert!(!datetime_in_range("2027-01-16", "", "2026-12-31"));
         assert!(datetime_in_range("anything", "2026-01-01", ""));
+    }
+
+    #[test]
+    fn the_picker_moves_through_months_and_clocks() {
+        assert_eq!(shift_month(2026, 1, -1), (2025, 12));
+        assert_eq!(shift_month(2026, 12, 1), (2027, 1));
+        assert_eq!(shift_month(2026, 3, 14), (2027, 5));
+        // January 2026 starts on a Thursday.
+        let sunday_first = month_grid(2026, 1, 0);
+        assert_eq!(sunday_first[0], [None, None, None, None, Some(1), Some(2), Some(3)]);
+        assert_eq!(sunday_first.len(), 5);
+        assert_eq!(sunday_first[4], [Some(25), Some(26), Some(27), Some(28), Some(29), Some(30), Some(31)]);
+        let monday_first = month_grid(2026, 1, 1);
+        assert_eq!(monday_first[0][3], Some(1));
+        assert_eq!(month_grid(2026, 2, 0).iter().flatten().flatten().count(), 28);
+        let today = Moment::date(2026, 1, 16);
+        let start = datetime_start("", &today);
+        assert_eq!(datetime_value(&start, true, true), "2026-01-16T09:00:00");
+        assert_eq!(datetime_value(&shift_clock(&start, -10 * 60), true, true), "2026-01-16T23:00:00");
+        assert_eq!(datetime_value(&shift_clock(&datetime_start("08:59:30", &today), 1), false, true), "09:00:00");
+        assert!(day_in_range(2026, 1, 16, "2026-01-16", "2026-01-16T12:00"));
+        assert!(!day_in_range(2026, 1, 15, "2026-01-16", ""));
     }
 }
