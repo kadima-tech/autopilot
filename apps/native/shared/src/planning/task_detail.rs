@@ -10,7 +10,8 @@ use crate::planning::investigation;
 use crate::planning::board::{
     blocked_label, is_running, move_status, neighbour_column, tracker_label,
 };
-use crate::present::{plural, workstream_tone, Tone};
+use crate::ci::observed_mark;
+use crate::present::{age_words, now_seconds, plural, workstream_tone, Tone};
 
 /// Which designed state the view is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +86,37 @@ pub struct RunLine {
     pub harness: Option<String>,
 }
 
+/// A pull request a workstream opened, with what is known of its checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestLine {
+    /// "PR #312 · open".
+    pub label: String,
+    pub url: Option<String>,
+    /// "Checks · Passed"; "Checks unavailable" when CI was never read.
+    pub checks: String,
+    pub checks_tone: Tone,
+}
+
+/// One piece of work the ticket links to: its design, or one of its workstreams.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedWork {
+    pub title: String,
+    /// "Design" or the workstream's status in words.
+    pub status: String,
+    pub tone: Tone,
+    /// `None` is shown as "No PR yet": a workstream with no pull request.
+    pub pull_request: Option<PullRequestLine>,
+    /// Whether this is a workstream (and so says "No PR yet" without one).
+    pub is_workstream: bool,
+}
+
+/// A recent change on the ticket's work, newest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityLine {
+    pub age: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskDetail {
     pub title: String,
@@ -103,6 +135,111 @@ pub struct TaskDetail {
     pub actions: Vec<DetailAction>,
     /// Newest first; the view folds all but the first few.
     pub runs: Vec<RunLine>,
+    /// What happens next, in a sentence; `None` once the ticket is finished.
+    pub next: Option<String>,
+    /// Recommendations the engineering streams left at sign-off, newest first,
+    /// without repeats. Optional: empty means none were left, never a blocker.
+    pub follow_ups: Vec<String>,
+    /// The design and the workstreams, each with its pull request and checks.
+    pub linked: Vec<LinkedWork>,
+    /// The newest workstream updates.
+    pub activity: Vec<ActivityLine>,
+}
+
+/// Activity lines shown.
+const ACTIVITY_SHOWN: usize = 5;
+
+/// The pull request a workstream opened, read from what the board carries.
+fn pull_request_of(ws: &TaskWorkstream, now: i64) -> Option<PullRequestLine> {
+    let number = ws
+        .change_request
+        .as_ref()
+        .map(|cr| cr.number)
+        .filter(|n| *n > 0)
+        .or(ws.pr_number);
+    if number.is_none() && ws.pr_url.is_none() {
+        return None;
+    }
+    let state = match ws.change_request.as_ref() {
+        Some(cr) if cr.merged => "merged",
+        Some(cr) if cr.draft => "draft",
+        _ => "open",
+    };
+    let label = match number {
+        Some(n) => format!("PR #{n} · {state}"),
+        None => format!("Pull request · {state}"),
+    };
+    let url = ws
+        .pr_url
+        .clone()
+        .or_else(|| ws.change_request.as_ref().map(|cr| cr.url.clone()).filter(|u| !u.is_empty()));
+    let (checks, checks_tone) = match ws.ci.as_ref() {
+        Some(ci) => {
+            let mark = observed_mark(Some(ci), now);
+            (format!("Checks · {}", mark.label), mark.tone)
+        }
+        None => ("Checks unavailable".to_owned(), Tone::Faint),
+    };
+    Some(PullRequestLine { label, url, checks, checks_tone })
+}
+
+fn follow_ups(task: &ProjectTask) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in task.workstreams.iter().flat_map(|ws| ws.result_follow_ups.iter()) {
+        if !out.contains(item) {
+            out.push(item.clone());
+        }
+    }
+    out
+}
+
+fn linked_work(task: &ProjectTask, now: i64) -> Vec<LinkedWork> {
+    let mut list = Vec::new();
+    if let Some(title) = task.design_block.as_ref().map(|b| b.design_task_title.clone()).or_else(|| task.design_for_task_title.clone()) {
+        list.push(LinkedWork {
+            title,
+            status: "Design".into(),
+            tone: Tone::Faint,
+            pull_request: None,
+            is_workstream: false,
+        });
+    }
+    list.extend(task.workstreams.iter().map(|ws| LinkedWork {
+        title: ws.title.clone(),
+        status: ws.status.replace('_', " "),
+        tone: workstream_tone(&ws.status),
+        pull_request: pull_request_of(ws, now),
+        is_workstream: true,
+    }));
+    list
+}
+
+fn activity(task: &ProjectTask, now: i64) -> Vec<ActivityLine> {
+    let mut rows: Vec<&TaskWorkstream> = task.workstreams.iter().filter(|ws| !ws.updated_at.is_empty()).collect();
+    // ISO-8601 timestamps order as text.
+    rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    rows.into_iter()
+        .take(ACTIVITY_SHOWN)
+        .map(|ws| ActivityLine {
+            age: format!("{} ago", age_words(&ws.updated_at, now)),
+            text: format!("{} · {}", ws.title, ws.status.replace('_', " ")),
+        })
+        .collect()
+}
+
+fn next_line(task: &ProjectTask, state: DetailState, now: i64) -> Option<String> {
+    Some(match state {
+        DetailState::Backlog => "Next: you move it to Planned when it is ready.".to_owned(),
+        DetailState::Queued => "Next: a worker picks it up.".to_owned(),
+        DetailState::Running => "Next: the run finishes and reports back.".to_owned(),
+        DetailState::NeedsAction => "Next: you act on what is flagged above.".to_owned(),
+        DetailState::Failed => "Next: you retry the failed run, or ask the project manager.".to_owned(),
+        DetailState::InReview => match task.workstreams.iter().find_map(|ws| pull_request_of(ws, now)) {
+            Some(pr) => format!("Next: you review {}.", pr.label.split(" · ").next().unwrap_or("the pull request")),
+            None => "Next: you review the finished work.".to_owned(),
+        },
+        DetailState::Done | DetailState::Cancelled => return None,
+    })
 }
 
 /// The newest workstream in `status`, if any (workstreams arrive newest first).
@@ -253,8 +390,9 @@ fn now_line(task: &ProjectTask, state: DetailState) -> String {
     }
 }
 
-fn evidence(task: &ProjectTask, state: DetailState) -> Vec<EvidenceLine> {
+fn evidence(task: &ProjectTask, state: DetailState, now: i64) -> Vec<EvidenceLine> {
     let stats = &task.stats;
+    let pull_request = task.workstreams.iter().find_map(|ws| pull_request_of(ws, now));
     let visuals = task.result_visuals();
     let changed = stats.files_changed > 0;
     let mut lines = vec![
@@ -284,8 +422,8 @@ fn evidence(task: &ProjectTask, state: DetailState) -> Vec<EvidenceLine> {
                 Tone::Green
             },
         },
-        // The board's task summary carries no test results or pull request, so
-        // say so rather than imply either.
+        // The board's task summary carries no test results, so say so rather
+        // than imply them.
         EvidenceLine {
             label: "Tests",
             value: None,
@@ -293,8 +431,8 @@ fn evidence(task: &ProjectTask, state: DetailState) -> Vec<EvidenceLine> {
         },
         EvidenceLine {
             label: "Pull request",
-            value: None,
-            tone: Tone::Faint,
+            value: pull_request.map(|pr| pr.label),
+            tone: Tone::Accent,
         },
     ];
     if state == DetailState::Done && !changed {
@@ -337,8 +475,17 @@ fn actions(task: &ProjectTask) -> Vec<DetailAction> {
 }
 
 pub fn task_detail(task: &ProjectTask) -> TaskDetail {
+    task_detail_at(task, now_seconds())
+}
+
+/// [`task_detail`] with the current time given, so ages and CI reads are testable.
+pub fn task_detail_at(task: &ProjectTask, now: i64) -> TaskDetail {
     let state = detail_state(task);
     TaskDetail {
+        next: next_line(task, state, now),
+        follow_ups: follow_ups(task),
+        linked: linked_work(task, now),
+        activity: activity(task, now),
         title: task.title.clone(),
         state,
         headline: headline(task).unwrap_or_else(|| state.label().to_owned()),
@@ -360,7 +507,7 @@ pub fn task_detail(task: &ProjectTask) -> TaskDetail {
             }),
         now: now_line(task, state),
         blockers: blockers(task),
-        evidence: evidence(task, state),
+        evidence: evidence(task, state, now),
         actions: actions(task),
         runs: task
             .workstreams
@@ -402,6 +549,87 @@ mod tests {
             status: status.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn follow_ups_come_from_the_streams_newest_first_without_repeats() {
+        let mut t = task("in_review");
+        let mut newer = ws("ready_for_review");
+        newer.result_follow_ups = vec!["Share counters".into(), "Document 429s".into()];
+        let mut older = ws("done");
+        older.result_follow_ups = vec!["Document 429s".into(), "Add a limit dashboard".into()];
+        t.workstreams = vec![newer, older];
+        assert_eq!(
+            task_detail(&t).follow_ups,
+            ["Share counters", "Document 429s", "Add a limit dashboard"]
+        );
+    }
+
+    #[test]
+    fn no_follow_ups_left_means_an_empty_list_not_a_blocker() {
+        let mut t = task("in_review");
+        t.workstreams = vec![ws("ready_for_review")];
+        let d = task_detail(&t);
+        assert!(d.follow_ups.is_empty());
+        assert!(d.blockers.is_empty());
+    }
+
+    #[test]
+    fn linked_work_shows_each_streams_pull_request_and_its_observed_checks() {
+        use crate::api::ChangeRequest;
+        use crate::ci::CiObservation;
+        let mut t = task("in_review");
+        let mut with_pr = ws("ready_for_review");
+        with_pr.title = "Add limits".into();
+        with_pr.pr_url = Some("https://example.test/pull/312".into());
+        with_pr.pr_number = Some(312);
+        with_pr.change_request = Some(ChangeRequest { number: 312, ..Default::default() });
+        with_pr.ci = Some(CiObservation {
+            state: "ok".into(),
+            status: Some("passed".into()),
+            conclusion: None,
+            verified_at: None,
+        });
+        let mut unread = ws("ready_for_review");
+        unread.pr_number = Some(7);
+        let queued = ws("queued");
+        t.workstreams = vec![with_pr, unread, queued];
+        let d = task_detail(&t);
+        let first = d.linked[0].pull_request.as_ref().unwrap();
+        assert_eq!(first.label, "PR #312 · open");
+        assert_eq!(first.url.as_deref(), Some("https://example.test/pull/312"));
+        assert_eq!(first.checks, "Checks · Passed");
+        let second = d.linked[1].pull_request.as_ref().unwrap();
+        assert_eq!(second.checks, "Checks unavailable");
+        assert!(d.linked[2].pull_request.is_none() && d.linked[2].is_workstream);
+        assert_eq!(d.evidence.last().unwrap().value.as_deref(), Some("PR #312 · open"));
+        assert_eq!(d.next.as_deref(), Some("Next: you review PR #312."));
+    }
+
+    #[test]
+    fn a_merged_or_draft_pull_request_says_so() {
+        use crate::api::ChangeRequest;
+        let mut merged = ws("done");
+        merged.change_request = Some(ChangeRequest { number: 5, merged: true, ..Default::default() });
+        let mut draft = ws("running");
+        draft.change_request = Some(ChangeRequest { number: 6, draft: true, ..Default::default() });
+        assert_eq!(pull_request_of(&merged, 0).unwrap().label, "PR #5 · merged");
+        assert_eq!(pull_request_of(&draft, 0).unwrap().label, "PR #6 · draft");
+    }
+
+    #[test]
+    fn activity_lists_the_newest_updates_first() {
+        let mut t = task("in_progress");
+        let mut a = ws("done");
+        a.title = "First".into();
+        a.updated_at = "2026-11-20T10:00:00Z".into();
+        let mut b = ws("running");
+        b.title = "Second".into();
+        b.updated_at = "2026-11-21T10:00:00Z".into();
+        t.workstreams = vec![a, b];
+        let d = task_detail(&t);
+        assert!(d.activity[0].text.starts_with("Second"));
+        assert!(d.activity[1].text.starts_with("First"));
     }
 
     #[test]

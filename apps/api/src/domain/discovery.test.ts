@@ -530,3 +530,18 @@ test("a ticket that is not a bug hands off as before", async (t) => {
   const requested = (await f.store.forWorkstream("ws_1")).find((e) => e.type === "change.requested")?.payload as any;
   assert.equal(requested.body, "Records the checkout.");
 });
+
+test("follow-ups handed over with the pull request are recorded and cleaned", async (t) => {
+  const f = await bugFixture(t);
+  await f.db.rows(`update project_tasks set external_metadata = '{}'::jsonb where id = 'ptask_1'`);
+  await f.begin();
+  assert.equal((await f.record({ recommendation: "proceed", inspected })).ok, true);
+  const handed = await f.commands.requestChange({
+    token: "run-token",
+    title: "Move webhooks",
+    followUps: [" Share counters ", "", "Share counters", "Document 429s"],
+  });
+  assert.equal(handed.ok, true, handed.error);
+  const requested = (await f.store.forWorkstream("ws_1")).find((e) => e.type === "change.requested")?.payload as any;
+  assert.deepEqual(requested.followUps, ["Share counters", "Document 429s"]);
+});

@@ -53,7 +53,7 @@ import { ticketApplication } from "./applications";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { activeRunRefusal, countActiveRuns, type AppUpdater } from "./app-update";
-import { DISCOVERY_ACCESS_ACTION, isAccessApprovalAction, isInvestigateApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
+import { cleanFollowUps, DISCOVERY_ACCESS_ACTION, isAccessApprovalAction, isInvestigateApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
 import {
   authorizeWrite,
   completeWrite,
@@ -2026,6 +2026,8 @@ export class CommandService {
     description?: string;
     draft?: boolean;
     reproduced?: string;
+    /** Optional recommendations beyond this change; shown on the task, never blocking. */
+    followUps?: unknown;
   }): Promise<CommandResult> {
     const access = await this.activeRunForToken(
       input.token,
@@ -2077,6 +2079,7 @@ export class CommandService {
     const described = String(input.body ?? input.description ?? "").trim();
     const body = proof.section ? [described, proof.section].filter(Boolean).join("\n\n") : described;
     const draft = Boolean(input.draft);
+    const followUps = cleanFollowUps(input.followUps);
 
     await this.store.append(
       ws.id,
@@ -2086,14 +2089,14 @@ export class CommandService {
           payload: {
             runId: run.id,
             name: "open_pull_request",
-            args: { title, body, draft },
+            args: { title, body, draft, ...(followUps.length ? { followUps } : {}) },
             ok: true,
             output: "queued — the platform pushes the branch and opens it when the run finishes",
           },
         },
         {
           type: "change.requested",
-          payload: { runId: run.id, title, body, draft },
+          payload: { runId: run.id, title, body, draft, followUps },
         },
       ],
       "worker",
@@ -2106,6 +2109,7 @@ export class CommandService {
         provider: provider.id,
         title,
         draft,
+        followUps,
         message: "Pull request details recorded. The platform pushes the branch and opens it when the run finishes; if either fails, the next run is told why.",
       },
     };
@@ -4105,6 +4109,7 @@ export class CommandService {
     title?: string;
     body?: string;
     draft?: boolean;
+    followUps: string[];
   } | null> {
     const row = await this.db.one<Row>(
       `select payload from events
@@ -4118,6 +4123,7 @@ export class CommandService {
       title: typeof payload.title === "string" ? payload.title : undefined,
       body: typeof payload.body === "string" ? payload.body : undefined,
       draft: Boolean(payload.draft),
+      followUps: cleanFollowUps(payload.followUps),
     };
   }
 
@@ -7530,12 +7536,13 @@ export class CommandService {
       imageRows.map((row) => ({ type: String(row.type ?? ""), payload: row.payload })),
     );
     const { images, visualEvidence } = await this.completionVisuals(runId, published, changedPaths);
+    const followUps = (await this.requestedChange(runId))?.followUps ?? [];
 
     const events: EventInput[] = [];
     if (finalStatus === "completed") {
       events.push({
         type: "run.completed",
-        payload: { runId, summary: summary ?? "", diffstat, branchDiffstat, images, ...(visualEvidence ? { visualEvidence } : {}) },
+        payload: { runId, summary: summary ?? "", diffstat, branchDiffstat, images, ...(visualEvidence ? { visualEvidence } : {}), ...(followUps.length ? { followUps } : {}) },
       });
     } else if (pause) {
       events.push({ type: "run.paused", payload: { runId, ...pause.payload } });

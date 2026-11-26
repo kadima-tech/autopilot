@@ -11,6 +11,7 @@ export * from "./harnesses";
 export * from "./harness-settings";
 export * from "./accounts";
 export * from "./pr-skill";
+export * from "./follow-ups";
 export * from "./environments";
 import {
   ENVIRONMENT_KEY_MAX,
@@ -791,6 +792,8 @@ export const EventPayloads = {
      * Absent for runs without a repository diff (scratch or research runs).
      */
     visualEvidence: VisualEvidence.optional(),
+    /** Optional recommendations the engineer left at sign-off; not blockers. */
+    followUps: z.array(z.string()).optional(),
   }),
   "run.failed": z.object({ runId: Id, error: z.string() }),
   "run.stalled": z.object({ runId: Id, reason: z.string().default("lease expired") }),
@@ -922,6 +925,8 @@ export const EventPayloads = {
     title: z.string(),
     body: z.string().default(""),
     draft: z.boolean().default(false),
+    /** Optional recommendations beyond this change; shown on the task. */
+    followUps: z.array(z.string()).optional(),
   }),
   "change.opened": z.object({
     provider: z.string(),
@@ -2397,6 +2402,10 @@ export interface ProjectTaskWorkstreamView {
   /** That run's visual-evidence decision; null when it recorded none. */
   resultVisualEvidence: VisualEvidence | null;
   resultDiffstat: { files: number; additions: number; deletions: number } | null;
+  /** Optional recommendations the engineer left at sign-off; not blockers. */
+  resultFollowUps: string[];
+  /** The branch's CI as the control plane last observed it; null before any read. */
+  ci: CiObservation | null;
 }
 
 /** The design ticket linked from a feature ticket. */

@@ -565,10 +565,15 @@ impl PlanningScreen {
                 )
             });
 
+        let rail = self.render_detail_rail(&detail, cx);
+
         screen::tab_body("task-detail")
             .gap(px(16.))
             .child(div().flex().child(back))
             .child(identity)
+            .children(detail.next.clone().map(|next| {
+                div().text_color(color(base.dim)).child(next)
+            }))
             .children((task.kind == "feature").then(|| self.render_task_worker(task, cx)))
             .children(blockers)
             .children(design_gate)
@@ -582,7 +587,91 @@ impl PlanningScreen {
             .children(checks)
             .child(actions)
             .child(runs)
+            .children(rail)
             .into_any_element()
+    }
+
+    /// The rail the design settles: Follow-ups, Linked work, Recent activity.
+    /// A section with nothing to say is left out rather than shown empty.
+    fn render_detail_rail(&self, detail: &TaskDetail, cx: &mut Context<Self>) -> Vec<gpui::Div> {
+        let base = theme().base;
+        let tone = |t| color(theme().tone(t));
+        let mut rail = Vec::new();
+
+        if !detail.follow_ups.is_empty() {
+            rail.push(
+                section("Follow-ups")
+                    .children(detail.follow_ups.iter().map(|item| {
+                        div().text_color(color(base.text)).child(format!("• {item}"))
+                    }))
+                    .child(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.faint))
+                            .child("Recommendations from the engineer, not blockers. Ask the project manager to plan one."),
+                    ),
+            );
+        }
+
+        if !detail.linked.is_empty() {
+            rail.push(
+                section("Linked work").children(detail.linked.iter().enumerate().map(
+                    |(index, work)| {
+                        let mut entry = div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(StatusDot::new(work.tone.into()))
+                                    .child(div().min_w_0().flex_1().child(work.title.clone()))
+                                    .child(div().text_color(color(base.dim)).child(work.status.clone())),
+                            );
+                        match (&work.pull_request, work.is_workstream) {
+                            (Some(pr), _) => {
+                                let link = pr.url.clone().filter(|u| u.starts_with("https://") || u.starts_with("http://"));
+                                let label = if link.is_some() { format!("{} ↗", pr.label) } else { pr.label.clone() };
+                                let line = div()
+                                    .id(SharedString::from(format!("task-detail-pr-{index}")))
+                                    .pl(px(14.))
+                                    .text_color(color(base.accent))
+                                    .child(label);
+                                entry = entry.child(match link {
+                                    Some(url) => line.cursor_pointer().on_click(cx.listener(
+                                        move |_, _: &ClickEvent, _, cx| cx.open_url(&url),
+                                    )),
+                                    None => line,
+                                });
+                                entry = entry.child(
+                                    div().pl(px(14.)).text_color(tone(pr.checks_tone)).child(pr.checks.clone()),
+                                );
+                            }
+                            (None, true) => {
+                                entry = entry.child(
+                                    div().pl(px(14.)).text_color(color(base.faint)).child("No PR yet · Checks unavailable"),
+                                );
+                            }
+                            (None, false) => {}
+                        }
+                        entry
+                    },
+                )),
+            );
+        }
+
+        if !detail.activity.is_empty() {
+            rail.push(section("Recent activity").children(detail.activity.iter().map(|line| {
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(div().w(px(96.)).flex_none().text_color(color(base.dim)).child(line.age.clone()))
+                    .child(div().min_w_0().flex_1().child(line.text.clone()))
+            })));
+        }
+        rail
     }
 
     /// The moves on offer. A move that cannot run says why, in text.

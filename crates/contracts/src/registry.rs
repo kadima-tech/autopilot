@@ -328,6 +328,8 @@ constants! {
         .map(|(kind, limits)| (kind.to_string(), limits.iter().map(|(field, max)| (field.to_string(), *max)).collect::<indexmap::IndexMap<_, _>>()))
         .collect::<indexmap::IndexMap<_, _>>(),
     "FALLBACK" => routing::FALLBACK,
+    "FOLLOW_UP_MAX_COUNT" => follow_ups::FOLLOW_UP_MAX_COUNT,
+    "FOLLOW_UP_MAX_LENGTH" => follow_ups::FOLLOW_UP_MAX_LENGTH,
     "GITHUB_INTERCEPTS" => github_access::github_intercepts(),
     "MAX_MEMORY_EVIDENCE" => memory_content::MAX_MEMORY_EVIDENCE,
     "MAX_MEMORY_STATEMENT" => memory_content::MAX_MEMORY_STATEMENT,

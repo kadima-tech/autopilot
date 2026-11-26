@@ -295,7 +295,7 @@ pub struct TaskStats {
     pub deletions: i64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskWorkstream {
     #[serde(deserialize_with = "de::string")]
@@ -317,6 +317,20 @@ pub struct TaskWorkstream {
     /// The newest run on this workstream, for the harness/model it used.
     #[serde(deserialize_with = "de::opt")]
     pub latest_run: Option<TaskRun>,
+    /// The pull request this workstream opened, when it has one.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub pr_url: Option<String>,
+    #[serde(deserialize_with = "de::opt_number")]
+    pub pr_number: Option<i64>,
+    /// The forge's reading of that pull request (merged, draft).
+    #[serde(deserialize_with = "de::opt")]
+    pub change_request: Option<crate::api::ChangeRequest>,
+    /// The branch's CI as the control plane last observed it.
+    #[serde(deserialize_with = "de::opt")]
+    pub ci: Option<crate::ci::CiObservation>,
+    /// Recommendations the engineer left at sign-off; never blockers.
+    #[serde(deserialize_with = "de::vec")]
+    pub result_follow_ups: Vec<String>,
 }
 
 /// The newest run's harness/model, as the task page reads it.
