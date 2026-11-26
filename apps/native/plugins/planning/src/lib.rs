@@ -94,6 +94,7 @@ pub struct PlanningScreen {
     chat: Option<(PlanningConversation, Chat)>,
     creating: bool,
     _intents: Option<Subscription>,
+    _chat_events: Option<Subscription>,
     tab: PlanningTab,
     /// One focus handle per primary tab, so the strip is keyboard-navigable.
     /// The tab row, as the layout orders it.
@@ -233,6 +234,7 @@ impl PlanningScreen {
             remembered,
             want: None,
             chat: None,
+            _chat_events: None,
             creating: false,
             _intents: None,
             tab,
@@ -337,6 +339,7 @@ impl PlanningScreen {
             self.overview = None;
             self.chat = None;
             self._intents = None;
+            self._chat_events = None;
             self.error = None;
             self.write_error = None;
             self.history = Loaded::default();
@@ -504,6 +507,7 @@ impl PlanningScreen {
                     Ok(tasks) => {
                         this.tasks.value = Some(this.board.reconcile(&tasks, seq));
                         this.tasks.error = None;
+                        this.sync_references(cx);
                     }
                     Err(error) => this.tasks.error = Some(error.to_string()),
                 }
@@ -631,6 +635,7 @@ impl PlanningScreen {
         if tab != self.tab {
             self.tab = tab;
             self.sync_transcript(cx);
+            self.sync_references(cx);
             cx.emit(ScreenEvent::Changed);
         }
         self.load_tab(cx);

@@ -2,7 +2,7 @@
 //! breakout, and the autonomy policy.
 
 use super::{Busy, PlanningScreen};
-use autopilot_chat::{chat_view, ApiChatSource, ChatIntent};
+use autopilot_chat::{chat_view, ApiChatSource, ChatEvent, ChatIntent};
 use autopilot_kit::planning_chat::PlanningBackend;
 use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_shared::api::ApiResult;
@@ -65,7 +65,13 @@ impl PlanningScreen {
         if let Some(project) = &self.project {
             self.remembered.insert(project.clone(), id);
         }
+        self._chat_events = Some(cx.subscribe(&chat, |this, _, _: &ChatEvent, cx| {
+            // The message carried the references; they are spent.
+            this.board.selected.clear();
+            this.sync_references(cx);
+        }));
         self.chat = Some((conversation, chat));
+        self.sync_references(cx);
         self.write_error = None;
         self.sync_transcript(cx);
         self.load_tab(cx);

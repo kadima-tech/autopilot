@@ -628,6 +628,43 @@ pub fn tracker_label(task: &ProjectTask) -> String {
     }
 }
 
+/// A ticket as the composer's reference list shows it: its tracker key and
+/// title, or the title alone for a platform ticket.
+pub fn ticket_reference_label(task: &ProjectTask) -> String {
+    let key = task
+        .external_identifier
+        .clone()
+        .or_else(|| task.external_number.map(|n| format!("#{n}")));
+    match key {
+        Some(key) => format!("{key} · {}", task.title),
+        None => task.title.clone(),
+    }
+}
+
+/// The context block the project manager receives for the tickets selected
+/// on the board, ahead of the user's message. Empty for no tickets.
+pub fn ticket_reference_context(tasks: &[&ProjectTask]) -> Option<String> {
+    if tasks.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = tasks
+        .iter()
+        .map(|t| {
+            format!(
+                "- {} (task id {}, status {})",
+                ticket_reference_label(t),
+                t.id,
+                t.status
+            )
+        })
+        .collect();
+    Some(format!(
+        "Referenced board tickets ({}):\n{}",
+        tasks.len(),
+        lines.join("\n")
+    ))
+}
+
 /// Where a release over a card lands: its top half is before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DropPosition {
@@ -956,6 +993,20 @@ mod tests {
 
     fn ids(list: &[&ProjectTask]) -> Vec<String> {
         list.iter().map(|t| t.id.clone()).collect()
+    }
+
+    #[test]
+    fn selected_tickets_become_a_reference_block() {
+        let mut a = task("a", "backlog", 1.);
+        a.external_number = Some(124);
+        let b = task("b", "planned", 2.);
+        assert_eq!(ticket_reference_context(&[]), None);
+        assert_eq!(ticket_reference_label(&a), "#124 · Task a");
+        assert_eq!(ticket_reference_label(&b), "Task b");
+        assert_eq!(
+            ticket_reference_context(&[&a, &b]).unwrap(),
+            "Referenced board tickets (2):\n- #124 · Task a (task id a, status backlog)\n- Task b (task id b, status planned)"
+        );
     }
 
     #[test]
