@@ -96,6 +96,9 @@ pub struct Project {
 pub struct ProjectApplication {
     pub id: String,
     pub name: String,
+    /// The project repository its code lives in; `None` means the project's
+    /// only (or first) one.
+    pub repo_id: Option<String>,
 }
 
 impl Project {
@@ -109,12 +112,29 @@ impl Project {
             .filter_map(|row| {
                 let id = row.get("id")?.as_str()?.trim();
                 let name = row.get("name")?.as_str()?.trim();
+                let repo_id = row
+                    .get("repoId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|repo| !repo.is_empty())
+                    .map(str::to_owned);
                 (!id.is_empty() && !name.is_empty()).then(|| ProjectApplication {
                     id: id.to_owned(),
                     name: name.to_owned(),
+                    repo_id,
                 })
             })
             .collect()
+    }
+
+    /// The name of the repository `application` lives in, when it names one
+    /// the project still has.
+    pub fn application_repository(&self, application: &ProjectApplication) -> Option<&str> {
+        let repo_id = application.repo_id.as_deref()?;
+        self.repositories
+            .iter()
+            .find(|repo| repo.id == repo_id)
+            .map(|repo| repo.name.as_str())
     }
 
     /// The organisation as the web shows and filters it.

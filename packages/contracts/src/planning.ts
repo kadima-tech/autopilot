@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ProjectNoteStatus, ProjectNoteTicketLink } from "./index";
 import { DISCOVERY_PACKAGES_MAX, DiscoveryPackageSchema } from "./discovery";
+import { APPLICATION_NAME_MAX, applicationIdSchema } from "./applications";
 
 export const PlanningSettingsSchema = z.object({
   autonomy: z.enum(["review", "board", "delegate"]).default("review"),
@@ -93,8 +94,8 @@ export type RepositoryVisibility = z.infer<typeof RepositoryVisibilitySchema>;
 const WorkstreamTarget = { workstreamId: z.string().min(1), workstreamTitle: z.string().max(300).optional() };
 
 const PlanningActionBase = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("create_task"), title: z.string().trim().min(1).max(300), objective: z.string().max(30000).default(""), status: z.enum(["backlog", "planned"]).default("backlog"), designDecision: DesignDecisionSchema.optional(), designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional() }),
-  z.object({ kind: z.literal("update_task"), taskId: z.string().min(1), title: z.string().trim().min(1).max(300).optional(), objective: z.string().max(30000).optional(), status: z.enum(["backlog", "planned", "in_progress", "in_review", "done", "cancelled"]).optional(), designDecision: DesignDecisionSchema.optional(), designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional() }),
+  z.object({ kind: z.literal("create_task"), title: z.string().trim().min(1).max(300), objective: z.string().max(30000).default(""), status: z.enum(["backlog", "planned"]).default("backlog"), applicationId: applicationIdSchema().optional(), designDecision: DesignDecisionSchema.optional(), designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional() }),
+  z.object({ kind: z.literal("update_task"), taskId: z.string().min(1), title: z.string().trim().min(1).max(300).optional(), objective: z.string().max(30000).optional(), status: z.enum(["backlog", "planned", "in_progress", "in_review", "done", "cancelled"]).optional(), applicationId: applicationIdSchema().nullable().optional(), designDecision: DesignDecisionSchema.optional(), designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional() }),
   z.object({
     kind: z.literal("delegate"),
     taskId: z.string().min(1),
@@ -117,6 +118,22 @@ const PlanningActionBase = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("add_repository"), forge: z.string().trim().min(1).max(80), fullName: z.string().trim().min(1).max(200), name: z.string().trim().min(1).max(200).optional(), remoteUrl: z.string().trim().min(1).max(500).optional(), defaultBranch: z.string().trim().min(1).max(200).optional(), visibility: RepositoryVisibilitySchema.optional() }),
   /** Create a new repository on the connected forge account, then link it. */
   z.object({ kind: z.literal("create_repository"), forge: z.string().trim().min(1).max(80), owner: z.string().trim().min(1).max(100).optional(), name: z.string().trim().min(1).max(100), visibility: RepositoryVisibilitySchema, description: z.string().trim().min(1).max(350).optional() }),
+  /**
+   * Add, rename, relink or remove one of the project's applications. With no
+   * `applicationId`, `name` adds a new one; `repoId` names the project
+   * repository it lives in (null unlinks). Linking a repository or removing an
+   * application always waits for the user's approval. `applicationName` is
+   * filled by the control plane when it is proposed, so the card names it.
+   */
+  z.object({
+    kind: z.literal("save_application"),
+    applicationId: applicationIdSchema().optional(),
+    name: z.string().trim().min(1).max(APPLICATION_NAME_MAX).optional(),
+    repoId: z.string().trim().min(1).max(64).nullable().optional(),
+    remove: z.boolean().optional(),
+    applicationName: z.string().max(APPLICATION_NAME_MAX).optional(),
+    repoName: z.string().max(200).optional(),
+  }),
   /**
    * Archive one of the project's workstreams, as its header's Archive does.
    * Archiving is reversible and keeps the branch. `workstreamTitle` is filled

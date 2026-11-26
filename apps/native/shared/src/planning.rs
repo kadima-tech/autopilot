@@ -1209,6 +1209,7 @@ fn action_label(input: &Value, target: &str) -> String {
         }
         "refine_note" => format!("Create ticket from note: {target}"),
         "add_repository" => format!("Link repository {}", text_at(input, "fullName")),
+        "save_application" => application_label(input),
         "create_repository" => {
             let owner = text_at(input, "owner");
             let name = text_at(input, "name");
@@ -1217,6 +1218,30 @@ fn action_label(input: &Value, target: &str) -> String {
         }
         _ => "Project change".to_owned(),
     }
+}
+
+/// A `save_application` proposal as its card names it: what happens to which
+/// application, and the repository it is linked to.
+fn application_label(input: &Value) -> String {
+    let name = text_at(input, "applicationName");
+    let name = if name.is_empty() { text_at(input, "name") } else { name };
+    if input.get("remove").and_then(Value::as_bool) == Some(true) {
+        return format!("Remove application {name}");
+    }
+    let verb = if text_at(input, "applicationId").is_empty() {
+        "Add application"
+    } else {
+        "Update application"
+    };
+    let repo = match input.get("repoId") {
+        Some(Value::Null) => " · unlink its repository".to_owned(),
+        Some(Value::String(id)) => {
+            let repo = text_at(input, "repoName");
+            format!(" in repository {}", if repo.is_empty() { id.clone() } else { repo })
+        }
+        _ => String::new(),
+    };
+    format!("{verb} {name}{repo}")
 }
 
 /// What an action input does, naming its target ("Create task: Ship login").
@@ -1564,6 +1589,27 @@ impl ApiClient {
 mod tests {
     use super::*;
     use crate::chat::{ChatEntryKind, ChatWidgetData};
+
+    #[test]
+    fn an_application_proposal_names_the_application_and_its_repository() {
+        let label = |input: Value| action_operation(&input, &[]);
+        assert_eq!(
+            label(json!({"kind": "save_application", "name": "Autopilot web", "applicationName": "Autopilot web", "repoId": "repo_2", "repoName": "autopilot-web"})),
+            "Add application Autopilot web in repository autopilot-web"
+        );
+        assert_eq!(
+            label(json!({"kind": "save_application", "applicationId": "web", "applicationName": "Web", "name": "Website"})),
+            "Update application Web"
+        );
+        assert_eq!(
+            label(json!({"kind": "save_application", "applicationId": "web", "applicationName": "Web", "repoId": null})),
+            "Update application Web · unlink its repository"
+        );
+        assert_eq!(
+            label(json!({"kind": "save_application", "applicationId": "web", "applicationName": "Web", "remove": true})),
+            "Remove application Web"
+        );
+    }
 
     #[test]
     fn a_breakout_whose_refinement_completed_reads_as_closed() {

@@ -49,19 +49,23 @@ impl ProjectsScreen {
         let id = project.id.clone();
         let mut body = panel("Applications", None, Vec::new()).child(prose(
             "The products this project contains. Each is project-wide: the design canvas \
-             shows one at a time, and a project with none has a single implicit application.",
+             shows one at a time, and a project with none has a single implicit application. \
+             The Project Lead proposes a new one when work belongs in its own product, and \
+             links each to the repository it lives in once you approve.",
         ));
         if apps.is_empty() {
             body = body.child(empty("No applications yet. Add one to name the product."));
         }
         for app in apps {
             let (project_id, app_id) = (project.id.clone(), app.id.clone());
+            let repository = project.application_repository(&app).map(|repo| format!("in {repo}"));
             body = body.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
                     .child(div().flex_1().text_color(color(base.text)).child(app.name))
+                    .children(repository.map(|repo| div().text_color(color(base.dim)).child(repo)))
                     .child(
                         Button::new(SharedString::from(format!("application-remove-{}", app.id)), "Remove")
                             .danger()

@@ -46,9 +46,10 @@ import {
   type ReportedRunUsage,
   type RepositoryInput,
 } from "@autopilot/contracts";
-import { APPLICATIONS_MAX, newApplicationId, projectApplications, PERMISSION_WORKER_EXECUTE, projectAllowsHarness, repositoryNameFromRemote, unapprovedPermissions, type SealedBoxEnvelope } from "@autopilot/contracts";
+import { APPLICATIONS_MAX, newApplicationId, projectApplication, projectApplications, type ProjectApplication, PERMISSION_WORKER_EXECUTE, projectAllowsHarness, repositoryNameFromRemote, unapprovedPermissions, type SealedBoxEnvelope } from "@autopilot/contracts";
 import type { ExecCheckout, WorkspaceCheckout } from "@autopilot/contracts";
 import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/command-payload";
+import { ticketApplication } from "./applications";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { activeRunRefusal, countActiveRuns, type AppUpdater } from "./app-update";
@@ -2818,7 +2819,10 @@ export class CommandService {
     }
     const attachments = attachmentRefs(prepared);
 
-    const { repo, error: repoError } = await this.repoFor(projectId, payload.repoId);
+    // Work on a ticket that belongs to an application goes to that
+    // application's repository unless the start names one.
+    const applicationRepoId = !payload.repoId && linkedTask ? (await ticketApplication(this.db, String(linkedTask.id)))?.repo?.id : undefined;
+    const { repo, error: repoError } = await this.repoFor(projectId, payload.repoId ?? applicationRepoId);
     if (repoError || !repo) {
       return { ok: false, error: repoError ?? "Could not resolve a repository for this task" };
     }
@@ -5572,14 +5576,16 @@ export class CommandService {
     const assigneeId = payload.assigneeId?.trim() || null;
     const assigneeName = payload.assigneeName?.trim() || null;
     const assigneeEmail = payload.assigneeEmail?.trim() || null;
+    const applicationRefused = await this.applicationRefusal(payload.projectId, payload.applicationId);
+    if (applicationRefused) return { ok: false, error: applicationRefused };
 
     try {
       await this.db.rows(
         `insert into project_tasks
            (id, project_id, title, objective, status, sort_order, kind, external_source, external_id,
             external_identifier, external_number, external_url,
-            assignee_id, assignee_name, assignee_email)
-         values ($1,$2,$3,$4,$5,$6,'feature',$7,$8,$9,$10,$11,$12,$13,$14)`,
+            assignee_id, assignee_name, assignee_email, application_id)
+         values ($1,$2,$3,$4,$5,$6,'feature',$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
         [
           taskId,
           payload.projectId,
@@ -5595,6 +5601,7 @@ export class CommandService {
           assigneeId,
           assigneeName,
           assigneeEmail,
+          payload.applicationId ?? null,
         ],
       );
     } catch (err) {
@@ -5682,6 +5689,15 @@ export class CommandService {
     const assigneeEmail =
       payload.assigneeEmail === undefined ? task.assignee_email : payload.assigneeEmail?.trim() || null;
 
+    // An application is the project's own, so a ticket moved to another project loses it.
+    const applicationId = payload.applicationId === undefined
+      ? projectId === task.project_id ? task.application_id ?? null : null
+      : payload.applicationId;
+    if (payload.applicationId) {
+      const refused = await this.applicationRefusal(String(projectId), payload.applicationId);
+      if (refused) return { ok: false, error: refused };
+    }
+
     const kind = String(task.kind ?? "feature");
     const nextNeedsDesign =
       payload.needsDesign === undefined ? task.needs_design === true : payload.needsDesign === true;
@@ -5742,7 +5758,7 @@ export class CommandService {
                 external_source = $7, external_id = $8, external_url = $9,
                 external_identifier = $10, external_number = $11,
                 assignee_id = $12, assignee_name = $13, assignee_email = $14,
-                needs_design = $15, updated_at = now()
+                needs_design = $15, application_id = $16, updated_at = now()
           where id = $1`,
         [
           payload.taskId,
@@ -5760,6 +5776,7 @@ export class CommandService {
           assigneeName,
           assigneeEmail,
           nextNeedsDesign,
+          applicationId,
         ],
       );
     } catch (err) {
@@ -6377,31 +6394,61 @@ export class CommandService {
    * response only says whether a credential is now available. A `null` or
    * empty key revokes it without touching saved model choices.
    */
-  /** Add, rename or remove a project application; the list lives in the project configuration. */
+  /**
+   * Add, rename, relink or remove a project application; the list lives in the
+   * project configuration. `repoId` must name one of the project's
+   * repositories (null unlinks). Removing one clears it from the tickets that
+   * named it, so they fall back to the project's only application.
+   */
   private async saveProjectApplication(payload: CommandPayload<"project.application.save">): Promise<CommandResult> {
     const projectId = String(payload.projectId);
     const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [projectId]);
     if (!project) return { ok: false, error: "Unknown project" };
     const raw = parseJson(project.configuration);
     const configuration: Record<string, unknown> = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+    if (payload.repoId && !(await this.db.one(`select id from repos where id = $1 and project_id = $2`, [payload.repoId, projectId]))) {
+      return { ok: false, error: "That repository is not linked to this project. Link it to the project first." };
+    }
+    const withRepo = (app: ProjectApplication): ProjectApplication => {
+      if (payload.repoId === undefined) return app;
+      const { repoId: _previous, ...rest } = app;
+      return payload.repoId ? { ...rest, repoId: payload.repoId } : rest;
+    };
     let applications = projectApplications(configuration);
+    let removed: string | null = null;
     if (payload.applicationId) {
       const index = applications.findIndex((app) => app.id === payload.applicationId);
       if (index < 0) return { ok: false, error: "Unknown application" };
-      if (payload.remove) applications = applications.filter((_, i) => i !== index);
-      else if (payload.name) applications = applications.map((app, i) => i === index ? { ...app, name: payload.name! } : app);
+      if (payload.remove) {
+        removed = applications[index]!.id;
+        applications = applications.filter((_, i) => i !== index);
+      } else {
+        if (payload.name && applications.some((app, i) => i !== index && app.name.toLowerCase() === payload.name!.toLowerCase())) {
+          return { ok: false, error: "The project already has an application with that name." };
+        }
+        applications = applications.map((app, i) => i === index ? withRepo(payload.name ? { ...app, name: payload.name } : app) : app);
+      }
     } else {
       if (!payload.name) return { ok: false, error: "Name the application." };
       if (applications.length >= APPLICATIONS_MAX) return { ok: false, error: `A project holds at most ${APPLICATIONS_MAX} applications.` };
       if (applications.some((app) => app.name.toLowerCase() === payload.name!.toLowerCase())) return { ok: false, error: "The project already has an application with that name." };
-      applications = [...applications, { id: newApplicationId(payload.name, applications), name: payload.name }];
+      applications = [...applications, withRepo({ id: newApplicationId(payload.name, applications), name: payload.name })];
     }
     await this.db.rows(
       `update projects set configuration = $2::jsonb, updated_at = now() where id = $1`,
       [projectId, JSON.stringify({ ...configuration, applications })],
     );
+    if (removed) await this.db.rows(`update project_tasks set application_id = null where project_id = $1 and application_id = $2`, [projectId, removed]);
     this.projectsChanged();
     return { ok: true, result: { applications } };
+  }
+
+  /** Null when `applicationId` is absent or one of the project's applications; otherwise the refusal. */
+  private async applicationRefusal(projectId: string, applicationId: string | null | undefined): Promise<string | null> {
+    if (!applicationId) return null;
+    const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [projectId]);
+    if (projectApplication(parseJson(project?.configuration), applicationId)) return null;
+    return `"${applicationId}" is not one of this project's applications.`;
   }
 
   private async saveProjectRouting(payload: CommandPayload<"project.routing.save">): Promise<CommandResult> {

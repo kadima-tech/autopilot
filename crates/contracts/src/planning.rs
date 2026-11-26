@@ -137,6 +137,8 @@ pub struct CreateTaskAction {
     pub objective: String,
     #[contract(default = InitialTaskStatus::Backlog)]
     pub status: InitialTaskStatus,
+    #[contract(trim, min = 1, max = 64)]
+    pub application_id: Option<String>,
     pub design_decision: Option<DesignDecision>,
     #[contract(trim, min = 1, max = DESIGN_DECISION_MAX_REASON)]
     pub design_reason: Option<String>,
@@ -151,6 +153,8 @@ pub struct UpdateTaskAction {
     #[contract(max = 30000)]
     pub objective: Option<String>,
     pub status: Option<ProjectTaskStatus>,
+    #[contract(trim, min = 1, max = 64)]
+    pub application_id: Option<Option<String>>,
     pub design_decision: Option<DesignDecision>,
     #[contract(trim, min = 1, max = DESIGN_DECISION_MAX_REASON)]
     pub design_reason: Option<String>,
@@ -229,6 +233,24 @@ pub struct AddRepositoryAction {
     #[contract(trim, min = 1, max = 200)]
     pub default_branch: Option<String>,
     pub visibility: Option<RepositoryVisibility>,
+}
+
+/// Add, rename, relink or remove one of the project's applications. Linking a
+/// repository or removing an application always waits for approval;
+/// `application_name` and `repo_name` are filled when it is proposed.
+#[contract]
+pub struct SaveApplicationAction {
+    #[contract(trim, min = 1, max = 64)]
+    pub application_id: Option<String>,
+    #[contract(trim, min = 1, max = crate::applications::APPLICATION_NAME_MAX)]
+    pub name: Option<String>,
+    #[contract(trim, min = 1, max = 64)]
+    pub repo_id: Option<Option<String>>,
+    pub remove: Option<bool>,
+    #[contract(max = crate::applications::APPLICATION_NAME_MAX)]
+    pub application_name: Option<String>,
+    #[contract(max = 200)]
+    pub repo_name: Option<String>,
 }
 
 /// Create a new repository on the connected forge account, then link it.
@@ -313,6 +335,8 @@ pub enum PlanningActionInput {
     AddRepository(AddRepositoryAction),
     #[contract(rename = "create_repository")]
     CreateRepository(CreateRepositoryAction),
+    #[contract(rename = "save_application")]
+    SaveApplication(SaveApplicationAction),
     #[contract(rename = "archive_workstream")]
     ArchiveWorkstream(WorkstreamTargetAction),
     #[contract(rename = "unarchive_workstream")]
