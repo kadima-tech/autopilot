@@ -76,6 +76,7 @@ import {
   attachmentRefs,
   insertAttachments,
   attachmentDigest,
+  attachmentPayloads,
   linkAttachments,
   prepareAttachments,
   type PreparedAttachment,
@@ -3475,12 +3476,22 @@ export class CommandService {
       [workstreamId],
     );
     const imported = parseImportedSession(ws.imported_session);
+    // The images the source was given (pasted into its chat, or the ticket's)
+    // come along, within the limits a start accepts; the ticket's own are
+    // fetched again by createTask and are not added twice.
+    const sourceImages = await attachmentPayloads(
+      this.db,
+      (await this.db.rows<Row>(`select id from attachments where workstream_id = $1 order by created_at asc`, [workstreamId])).map(
+        (row) => String(row.id),
+      ),
+    );
 
     const transcript = [
       `# Continuing from "${ws.title}"`,
       "",
-      "The previous workstream was closed without a resumable harness session. This is",
-      "what happened there, so you do not have to rediscover it.",
+      `This continues workstream \`${workstreamId}\`${ws.pr_url ? ` (pull request ${ws.pr_url})` : ""}. It was closed`,
+      "without a resumable harness session. This is what happened there, so you do not have to",
+      "rediscover it.",
       "",
       "## Original objective",
       ws.objective || "(none recorded)",
@@ -3526,6 +3537,7 @@ export class CommandService {
         title,
         objective: transcript,
         risk: "low",
+        attachments: withTicketImages([], sourceImages.map(({ name, mimeType, data }) => ({ name, mimeType, data }))),
         adapter,
         model,
         // An account belongs to one harness, so the last run's only carries
