@@ -1424,6 +1424,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       description: typeof body.description === "string" ? body.description : undefined,
       draft: body.draft === true,
       reproduced: typeof body.reproduced === "string" ? body.reproduced : undefined,
+      followUps: body.followUps,
     });
     return { status: toolResultStatus(result), payload: result };
   };
@@ -1538,6 +1539,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
             title: { type: "string", description: "Concise pull request title." },
             body: { type: "string", description: "What changed and why." },
             draft: { type: "boolean", description: "Open as a draft PR." },
+            followUps: {
+              type: "array",
+              items: { type: "string" },
+              description:
+                "Optional recommendations beyond this change (not blockers). Shown on the task as Follow-ups.",
+            },
             reproduced: {
               type: "string",
               description:

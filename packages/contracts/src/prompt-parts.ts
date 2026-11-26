@@ -128,6 +128,8 @@ Run this once, as the final step:
 
     autopilot pr open --title "<concise title>" --body "<what changed and why>"
 
+Add --follow-up "<recommendation>" (repeatable) for work worth doing next that is not part of this change. Follow-ups are optional and never block the pull request; leave them out when there are none.
+
 The platform commits the work, pushes it and opens the pull request when this run finishes.
 If the push or the pull request fails, the next run is told why.
 Do not push, and do not create the pull request with gh/glab — the platform owns git.`;

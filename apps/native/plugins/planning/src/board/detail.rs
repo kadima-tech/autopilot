@@ -15,7 +15,10 @@ use autopilot_shared::planning::board::{
 };
 use autopilot_shared::planning::task_detail::{task_detail, TaskDetail};
 use autopilot_shared::present::now_seconds;
+use autopilot_shared::images::{gallery_visible, GalleryWindow};
 use autopilot_ui::harness_picker;
+use autopilot_ui::image_viewer::ImageViewer;
+use autopilot_ui::images::{self, thumbnail};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Banner, Button, EmptyNote, HarnessPicker, StatusDot, Tag};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, SharedString};
@@ -38,6 +41,7 @@ impl PlanningScreen {
         self.prime_worker(&id, cx);
         self.board.open = Some(id);
         self.board.runs_expanded = false;
+        self.board.gallery_first = 0;
         self.board.skip_open = false;
         self.board.skip_error = None;
         set_text(&self.board.skip_reason, "", cx);
@@ -565,10 +569,16 @@ impl PlanningScreen {
                 )
             });
 
+        let gallery = self.render_gallery(&detail, cx);
+        let rail = self.render_detail_rail(&detail, cx);
+
         screen::tab_body("task-detail")
             .gap(px(16.))
             .child(div().flex().child(back))
             .child(identity)
+            .children(detail.next.clone().map(|next| {
+                div().text_color(color(base.dim)).child(next)
+            }))
             .children((task.kind == "feature").then(|| self.render_task_worker(task, cx)))
             .children(blockers)
             .children(design_gate)
@@ -579,10 +589,243 @@ impl PlanningScreen {
                     .children(self.render_discovery(task, cx)),
             )
             .child(evidence)
+            .children(gallery)
             .children(checks)
             .child(actions)
             .child(runs)
+            .children(rail)
             .into_any_element()
+    }
+
+    /// The rail the design settles: Follow-ups, Linked work, Recent activity.
+    /// A section with nothing to say is left out rather than shown empty.
+    fn render_detail_rail(&self, detail: &TaskDetail, cx: &mut Context<Self>) -> Vec<gpui::Div> {
+        let base = theme().base;
+        let tone = |t| color(theme().tone(t));
+        let mut rail = Vec::new();
+
+        if !detail.follow_ups.is_empty() {
+            rail.push(
+                section("Follow-ups")
+                    .children(detail.follow_ups.iter().map(|item| {
+                        div().text_color(color(base.text)).child(format!("• {item}"))
+                    }))
+                    .child(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.faint))
+                            .child("Recommendations from the engineer, not blockers. Ask the project manager to plan one."),
+                    ),
+            );
+        }
+
+        if !detail.linked.is_empty() {
+            rail.push(
+                section("Linked work").children(detail.linked.iter().enumerate().map(
+                    |(index, work)| {
+                        let mut entry = div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(StatusDot::new(work.tone.into()))
+                                    .child(div().min_w_0().flex_1().child(work.title.clone()))
+                                    .child(div().text_color(color(base.dim)).child(work.status.clone())),
+                            );
+                        match (&work.pull_request, work.is_workstream) {
+                            (Some(pr), _) => {
+                                let link = pr.url.clone().filter(|u| u.starts_with("https://") || u.starts_with("http://"));
+                                let label = if link.is_some() { format!("{} ↗", pr.label) } else { pr.label.clone() };
+                                let line = div()
+                                    .id(SharedString::from(format!("task-detail-pr-{index}")))
+                                    .pl(px(14.))
+                                    .text_color(color(base.accent))
+                                    .child(label);
+                                entry = entry.child(match link {
+                                    Some(url) => line.cursor_pointer().on_click(cx.listener(
+                                        move |_, _: &ClickEvent, _, cx| cx.open_url(&url),
+                                    )),
+                                    None => line,
+                                });
+                                entry = entry.child(
+                                    div().pl(px(14.)).text_color(tone(pr.checks_tone)).child(pr.checks.clone()),
+                                );
+                            }
+                            (None, true) => {
+                                entry = entry.child(
+                                    div().pl(px(14.)).text_color(color(base.faint)).child("No PR yet · Checks unavailable"),
+                                );
+                            }
+                            (None, false) => {}
+                        }
+                        entry
+                    },
+                )),
+            );
+        }
+
+        if !detail.activity.is_empty() {
+            rail.push(section("Recent activity").children(detail.activity.iter().map(|line| {
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(div().w(px(96.)).flex_none().text_color(color(base.dim)).child(line.age.clone()))
+                    .child(div().min_w_0().flex_1().child(line.text.clone()))
+            })));
+        }
+        if detail.memory_link {
+            rail.push(
+                section("Memory").child(
+                    div()
+                        .id("task-detail-memory")
+                        .text_color(color(base.accent))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.set_tab(crate::PlanningTab::Memory, cx)
+                        }))
+                        .child("Open saved project memory ↗"),
+                ),
+            );
+        }
+        rail
+    }
+
+    /// The result's screenshots as a row of previews, as many as the width
+    /// holds, with a range and previous/next. Nothing attached means no
+    /// gallery at all; one image hides the controls.
+    fn render_gallery(&self, detail: &TaskDetail, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let shots = &detail.screenshots;
+        if shots.is_empty() {
+            return None;
+        }
+        let base = theme().base;
+        let visible = gallery_visible(self.board.viewport_width);
+        let window = GalleryWindow::new(self.board.gallery_first, shots.len(), visible);
+        let step = |cx: &mut Context<Self>, forward: bool, id: &'static str, glyph: &'static str, enabled: bool| {
+            let first = if forward {
+                window.start + 1
+            } else {
+                window.start.saturating_sub(1)
+            };
+            let el = div()
+                .id(id)
+                .size(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(color(base.line))
+                .child(glyph);
+            if enabled {
+                el.cursor_pointer()
+                    .text_color(color(base.text))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.board.gallery_first = first;
+                        cx.notify();
+                    }))
+            } else {
+                el.text_color(color(base.faint))
+            }
+        };
+        let previews = (window.start..window.end).map(|ix| {
+            let picture = images::attachment(&shots[ix].id, cx);
+            let (all, weak) = (shots.clone(), cx.entity().downgrade());
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(thumbnail(
+                    SharedString::from(format!("task-detail-shot-{ix}")),
+                    &picture,
+                    280.,
+                    180.,
+                    move |_: &ClickEvent, _, cx| {
+                        let _ = weak.update(cx, |this, cx| this.open_viewer(all.clone(), ix, cx));
+                    },
+                ))
+                .child(
+                    div()
+                        .max_w(px(280.))
+                        .text_size(text::small())
+                        .text_color(color(base.dim))
+                        .child(shots[ix].title().to_owned()),
+                )
+        });
+        Some(
+            section("Screenshots")
+                .child(div().flex().items_start().gap(px(8.)).children(previews))
+                .when(window.scrolls(), |el| {
+                    el.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(step(cx, false, "task-detail-shots-prev", "←", window.can_previous()))
+                            .child(div().text_color(color(base.dim)).child(window.range()))
+                            .child(step(cx, true, "task-detail-shots-next", "→", window.can_next())),
+                    )
+                }),
+        )
+    }
+
+    fn open_viewer(
+        &mut self,
+        images: Vec<autopilot_shared::images::AttachmentRef>,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if index < images.len() {
+            self.board.viewer = Some((images, index));
+            self.board.focus_viewer = true;
+            cx.notify();
+        }
+    }
+
+    fn close_viewer(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        self.board.viewer = None;
+        if let Some(back) = self.board.return_focus.take() {
+            window.focus(&back);
+        }
+        cx.notify();
+    }
+
+    /// The full-size viewer, rendered last; focus moves in on open and back
+    /// where it was on close, and the gallery keeps its scroll position.
+    pub(crate) fn render_viewer(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> Option<ImageViewer> {
+        let (images, index) = self.board.viewer.clone()?;
+        if std::mem::take(&mut self.board.focus_viewer)
+            && !self.board.viewer_focus.is_focused(window)
+        {
+            self.board.return_focus = window.focused(cx);
+            window.focus(&self.board.viewer_focus);
+        }
+        let weak = cx.entity().downgrade();
+        let (close, show) = (weak.clone(), weak);
+        Some(ImageViewer::new(
+            images,
+            index,
+            self.board.viewer_focus.clone(),
+            move |window, cx| {
+                let _ = close.update(cx, |this, cx| this.close_viewer(window, cx));
+            },
+            move |index, _, cx| {
+                let _ = show.update(cx, |this, cx| {
+                    if let Some((_, shown)) = this.board.viewer.as_mut() {
+                        *shown = index;
+                        cx.notify();
+                    }
+                });
+            },
+        ))
     }
 
     /// The moves on offer. A move that cannot run says why, in text.

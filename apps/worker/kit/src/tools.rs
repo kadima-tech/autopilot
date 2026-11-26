@@ -214,7 +214,7 @@ async fn set_mode(path: &Path, mode: u32) {
 const PLANNING_TOOLS: [&str; 8] = ["context", "focus", "action", "plan", "refine", "note", "config", "memory"];
 
 const USAGE: &str = "usage:
-  autopilot pr open --title \"...\" [--body \"...\"] [--body-file FILE] [--reproduced \"...\" | --reproduced-file FILE] [--draft]
+  autopilot pr open --title \"...\" [--body \"...\"] [--body-file FILE] [--reproduced \"...\" | --reproduced-file FILE] [--follow-up \"...\"]... [--draft]
   autopilot image add <file> [--caption \"...\"]
   autopilot image unavailable --reason \"...\"
   autopilot screenshot <file> [--caption \"...\"]
@@ -418,11 +418,13 @@ async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut 
     let (mut title, mut body, mut body_file, mut draft, mut as_json) = (None::<String>, String::new(), None::<String>, false, false);
     // When discovery reproduced the failure: the same reproduction's output now.
     let (mut reproduced, mut reproduced_file) = (None::<String>, None::<String>);
+    // Optional recommendations beyond this change; the task shows them, nothing blocks on them.
+    let mut follow_ups: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
         match arg {
-            "--title" | "-t" | "--body" | "-b" | "--description" | "-d" | "--body-file" | "-F" | "--reproduced" | "--reproduced-file" => {
+            "--title" | "-t" | "--body" | "-b" | "--description" | "-d" | "--body-file" | "-F" | "--reproduced" | "--reproduced-file" | "--follow-up" => {
                 let value = match take_value(args, i, arg) {
                     Ok(value) => value,
                     Err(outcome) => return outcome,
@@ -432,6 +434,7 @@ async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut 
                     "--body-file" | "-F" => body_file = Some(value),
                     "--reproduced" => reproduced = Some(value),
                     "--reproduced-file" => reproduced_file = Some(value),
+                    "--follow-up" => follow_ups.push(value),
                     _ => body = value,
                 }
                 i += 1;
@@ -461,6 +464,9 @@ async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut 
     let mut payload = json!({ "title": title, "body": body, "draft": draft });
     if let Some(reproduced) = reproduced {
         payload["reproduced"] = Value::String(reproduced);
+    }
+    if !follow_ups.is_empty() {
+        payload["followUps"] = json!(follow_ups);
     }
     match post(url, auth, &payload).await {
         Err(message) => ToolOutcome::fail(message),
@@ -1145,6 +1151,35 @@ mod tests {
         let request = server.join().unwrap();
         assert_eq!(outcome.code, 0, "{:?}", outcome.stderr);
         assert!(request.contains(r#""reproduced":"capture ok: 1 frame""#), "{request}");
+    }
+
+    #[tokio::test]
+    async fn pr_open_sends_each_follow_up_and_omits_the_field_when_there_are_none() {
+        use std::io::{Read as _, Write as _};
+        async fn send(extra: &[&str]) -> String {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/api/agent/tools/pr", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 8192];
+                let read = stream.read(&mut buf).unwrap();
+                let request = String::from_utf8_lossy(&buf[..read]).to_string();
+                let body = json!({ "ok": true, "result": { "message": "recorded" } }).to_string();
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                request
+            });
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join(CONFIG_FILE), json!({ "grants": { "pr.open": url }, "token": "t" }).to_string()).unwrap();
+            let mut args: Vec<String> = ["pr", "open", "--title", "Add limits"].map(String::from).to_vec();
+            args.extend(extra.iter().map(|a| a.to_string()));
+            let outcome = run_tool_command(args, Some(dir.path()), &mut std::io::empty()).await;
+            assert_eq!(outcome.code, 0, "{:?}", outcome.stderr);
+            server.join().unwrap()
+        }
+        let with = send(&["--follow-up", "Move counters to shared storage", "--follow-up", "Document 429s"]).await;
+        assert!(with.contains(r#""followUps":["Move counters to shared storage","Document 429s"]"#), "{with}");
+        let without = send(&[]).await;
+        assert!(!without.contains("followUps"), "{without}");
     }
 
     #[tokio::test]

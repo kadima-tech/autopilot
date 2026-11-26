@@ -750,7 +750,9 @@ impl PlanningScreen {
 }
 
 impl Render for PlanningScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.board.viewport_width = f32::from(window.viewport_size().width);
+        let viewer = self.render_viewer(window, cx);
         let body = if self.project.is_none() {
             self.render_all_work(cx)
         } else {
@@ -764,6 +766,6 @@ impl Render for PlanningScreen {
         };
         // Planning works on one project. The Head of Product, who
         // supervises every project, lives on the Projects screen.
-        div().flex_1().min_h_0().min_w_0().flex().child(body)
+        div().flex_1().min_h_0().min_w_0().flex().child(body).children(viewer)
     }
 }

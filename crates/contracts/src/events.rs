@@ -412,6 +412,8 @@ pub struct RunCompleted {
     pub images: Vec<ImageOutput>,
     /// Absent for runs without a repository diff.
     pub visual_evidence: Option<VisualEvidence>,
+    /// Optional recommendations the engineer left at sign-off; not blockers.
+    pub follow_ups: Option<Vec<String>>,
 }
 
 #[contract]
@@ -669,6 +671,8 @@ pub struct ChangeRequested {
     pub body: String,
     #[contract(default)]
     pub draft: bool,
+    /// Optional recommendations beyond this change; shown on the task.
+    pub follow_ups: Option<Vec<String>>,
 }
 
 #[contract]
