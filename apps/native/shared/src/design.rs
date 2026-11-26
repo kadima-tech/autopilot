@@ -98,6 +98,10 @@ pub struct ProjectTask {
     /// The worker harness/account/model this ticket starts on.
     #[serde(deserialize_with = "de::opt")]
     pub worker: Option<TaskWorkerChoice>,
+    /// The ticket's brief. The board list omits it; `GET /api/project-tasks/:id`
+    /// carries it, and the task page reads it there.
+    #[serde(deserialize_with = "de::string")]
+    pub objective: String,
 }
 
 /// The worker harness/account/model a ticket starts on (`ProjectTaskWorkerChoice`).
@@ -308,6 +312,13 @@ pub struct TaskWorkstream {
     /// review activity.
     #[serde(deserialize_with = "de::string")]
     pub updated_at: String,
+    /// What the last completed run said it did.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub result_summary: Option<String>,
+    #[serde(deserialize_with = "de::opt_number")]
+    pub pr_number: Option<i64>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub pr_url: Option<String>,
     /// Screenshots the last completed run attached.
     #[serde(deserialize_with = "visual_evidence::de_image_outputs")]
     pub result_images: Vec<AttachmentRef>,
@@ -1639,6 +1650,17 @@ impl ApiClient {
         }
         self.get_json::<Body>("/api/project-tasks")
             .map(|body| body.tasks)
+    }
+
+    /// One task with its brief, which the board list leaves out.
+    pub fn project_task(&self, id: &str) -> ApiResult<ProjectTask> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            task: ProjectTask,
+        }
+        self.get_json::<Body>(&format!("/api/project-tasks/{}", encode(id)))
+            .map(|body| body.task)
     }
 
     pub fn design_review(&self, id: &str) -> ApiResult<DesignReview> {

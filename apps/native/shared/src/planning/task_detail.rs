@@ -85,6 +85,67 @@ pub struct RunLine {
     pub harness: Option<String>,
 }
 
+/// The ticket's brief split the way the page shows it: the description, then
+/// the acceptance criteria as separate lines.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Brief {
+    pub description: String,
+    pub criteria: Vec<String>,
+}
+
+/// Split an objective at its "Acceptance criteria" heading. Without one the
+/// whole text is the description and there are no criteria to list.
+pub fn parse_brief(objective: &str) -> Brief {
+    let mut description = Vec::new();
+    let mut criteria = Vec::new();
+    let mut in_criteria = false;
+    for line in objective.lines() {
+        let bare = line.trim().trim_start_matches('#').trim().trim_end_matches(':').trim();
+        let bare = bare.trim_matches('*').trim();
+        if bare.eq_ignore_ascii_case("acceptance criteria") {
+            in_criteria = true;
+            continue;
+        }
+        if in_criteria {
+            let item = line
+                .trim()
+                .trim_start_matches(|c: char| matches!(c, '-' | '*' | '•' | '☐' | '☑'))
+                .trim()
+                .trim_start_matches("[ ]")
+                .trim_start_matches("[x]")
+                .trim();
+            if !item.is_empty() {
+                criteria.push(item.to_owned());
+            }
+        } else {
+            description.push(line);
+        }
+    }
+    Brief {
+        description: description.join("\n").trim().to_owned(),
+        criteria,
+    }
+}
+
+/// A piece of work tied to the ticket: a run's pull request, or the design.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedWork {
+    pub title: String,
+    pub status: String,
+    pub tone: Tone,
+    /// `PR #312`, when the run opened one.
+    pub pull_request: Option<String>,
+    pub pr_url: Option<String>,
+    pub workstream_id: String,
+}
+
+/// One dated line of the ticket's history, newest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityLine {
+    pub at: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskDetail {
     pub title: String,
@@ -103,6 +164,43 @@ pub struct TaskDetail {
     pub actions: Vec<DetailAction>,
     /// Newest first; the view folds all but the first few.
     pub runs: Vec<RunLine>,
+    pub brief: Brief,
+    /// What the newest finished run said it did.
+    pub result_summary: Option<String>,
+    pub linked: Vec<LinkedWork>,
+    pub activity: Vec<ActivityLine>,
+}
+
+fn linked_work(task: &ProjectTask) -> Vec<LinkedWork> {
+    task.workstreams
+        .iter()
+        .map(|ws| LinkedWork {
+            title: ws.title.clone(),
+            status: ws.status.replace('_', " "),
+            tone: workstream_tone(&ws.status),
+            pull_request: ws.pr_number.map(|n| format!("PR #{n}")),
+            pr_url: ws.pr_url.clone(),
+            workstream_id: ws.id.clone(),
+        })
+        .collect()
+}
+
+/// The runs' last updates, newest first, capped at a handful.
+fn activity(task: &ProjectTask) -> Vec<ActivityLine> {
+    let mut lines: Vec<&TaskWorkstream> = task
+        .workstreams
+        .iter()
+        .filter(|ws| !ws.updated_at.is_empty())
+        .collect();
+    lines.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    lines
+        .into_iter()
+        .take(3)
+        .map(|ws| ActivityLine {
+            at: ws.updated_at.clone(),
+            text: format!("{} · {}", ws.title, ws.status.replace('_', " ")),
+        })
+        .collect()
 }
 
 /// The newest workstream in `status`, if any (workstreams arrive newest first).
@@ -362,6 +460,13 @@ pub fn task_detail(task: &ProjectTask) -> TaskDetail {
         blockers: blockers(task),
         evidence: evidence(task, state),
         actions: actions(task),
+        brief: parse_brief(&task.objective),
+        result_summary: task
+            .workstreams
+            .iter()
+            .find_map(|ws| ws.result_summary.clone().filter(|s| !s.trim().is_empty())),
+        linked: linked_work(task),
+        activity: activity(task),
         runs: task
             .workstreams
             .iter()
@@ -402,6 +507,32 @@ mod tests {
             status: status.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_brief_splits_at_its_acceptance_criteria() {
+        let b = parse_brief("Protect the API.\n\n## Acceptance criteria\n- Returns 429\n* [ ] Isolated by account\n");
+        assert_eq!(b.description, "Protect the API.");
+        assert_eq!(b.criteria, ["Returns 429", "Isolated by account"]);
+        let plain = parse_brief("Just a sentence.");
+        assert_eq!(plain.description, "Just a sentence.");
+        assert!(plain.criteria.is_empty());
+    }
+
+    #[test]
+    fn linked_work_and_activity_read_the_workstreams() {
+        let mut t = task("in_review");
+        let mut a = ws("in_review");
+        a.pr_number = Some(312);
+        a.updated_at = "2026-11-26T10:42:00Z".into();
+        a.result_summary = Some("Limits added.".into());
+        let mut b = ws("done");
+        b.updated_at = "2026-11-25T10:00:00Z".into();
+        t.workstreams = vec![b, a];
+        let d = task_detail(&t);
+        assert_eq!(d.linked[1].pull_request.as_deref(), Some("PR #312"));
+        assert_eq!(d.activity[0].at, "2026-11-26T10:42:00Z");
+        assert_eq!(d.result_summary.as_deref(), Some("Limits added."));
     }
 
     #[test]

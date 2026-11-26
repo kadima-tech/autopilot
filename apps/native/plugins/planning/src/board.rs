@@ -83,6 +83,8 @@ pub struct BoardState {
     /// The task whose details page is open.
     open: Option<String>,
     runs_expanded: bool,
+    /// The open ticket's brief, read from its own endpoint (the board list omits it).
+    objective: Option<(String, String)>,
     /// The Skip design form on the open task: shown, its reason, and its write.
     skip_open: bool,
     skip_busy: bool,
@@ -158,6 +160,7 @@ impl BoardState {
             focused: None,
             open: None,
             runs_expanded: false,
+            objective: None,
             skip_open: false,
             skip_busy: false,
             skip_error: None,
