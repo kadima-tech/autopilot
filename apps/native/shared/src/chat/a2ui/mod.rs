@@ -26,6 +26,7 @@ pub mod catalog;
 pub mod data;
 pub mod functions;
 pub mod inputs;
+pub mod media;
 pub mod message;
 pub mod regex_dialect;
 pub mod session;

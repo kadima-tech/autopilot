@@ -9,6 +9,7 @@
 use super::catalog::function_spec;
 use super::data::{self, text};
 use super::regex_dialect::Pattern;
+use crate::locale::{self, Locale};
 use serde_json::{json, Map, Number, Value};
 use std::cell::RefCell;
 
@@ -261,21 +262,20 @@ fn call(name: &str, args: &dyn Args, cx: &Ctx) -> Eval {
             let value = to_number(&need(args, "value")?).unwrap_or(0.0);
             let decimals = opt_number(args, "decimals")?;
             let grouping = args.arg("grouping").transpose()?.is_none_or(|g| to_bool(&g));
-            Ok(Value::String(format_number(value, decimals, grouping, 3)))
+            Ok(Value::String(locale::current().number(value, decimals, grouping, 3)))
         }
         "formatCurrency" => {
             let value = to_number(&need(args, "value")?).unwrap_or(0.0);
             let code = string_arg(args, "currency")?.to_uppercase();
-            let default = if matches!(code.as_str(), "JPY" | "KRW" | "VND" | "CLP") { 0.0 } else { 2.0 };
-            let decimals = opt_number(args, "decimals")?.unwrap_or(default);
+            let decimals = opt_number(args, "decimals")?.unwrap_or_else(|| locale::currency_decimals(&code));
             let grouping = args.arg("grouping").transpose()?.is_none_or(|g| to_bool(&g));
-            Ok(Value::String(format_currency(value, &code, decimals, grouping)))
+            Ok(Value::String(locale::current().currency(value, &code, decimals, grouping)))
         }
         "formatDate" => {
             let value = need(args, "value")?;
             let pattern = string_arg(args, "format")?;
             let moment = Moment::from_value(&value).ok_or_else(|| expression("formatDate needs an ISO 8601 date or a timestamp"))?;
-            Ok(Value::String(moment.format(&pattern)))
+            Ok(Value::String(format_date(&moment, &pattern, &locale::current())))
         }
         "pluralize" => {
             let count = to_number(&need(args, "value")?).unwrap_or(0.0);
@@ -521,67 +521,12 @@ impl<'a> Expr<'a> {
     }
 }
 
-// ---- numbers ---------------------------------------------------------------------
-
-fn group(digits: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// en-US number formatting. `decimals` forces the fraction digits; without
-/// it, up to `max_fraction` digits with trailing zeros dropped.
-fn format_number(value: f64, decimals: Option<f64>, grouping: bool, max_fraction: usize) -> String {
-    if !value.is_finite() {
-        return value.to_string();
-    }
-    let forced = decimals.map(|d| d.clamp(0.0, 20.0) as usize);
-    let mut fixed = format!("{:.*}", forced.unwrap_or(max_fraction), value.abs());
-    if forced.is_none() && fixed.contains('.') {
-        fixed = fixed.trim_end_matches('0').trim_end_matches('.').to_owned();
-    }
-    let (whole, fraction) = fixed.split_once('.').map_or((fixed.as_str(), None), |(w, f)| (w, Some(f)));
-    let whole = if grouping { group(whole) } else { whole.to_owned() };
-    let negative = value < 0.0 && fixed.chars().any(|c| c.is_ascii_digit() && c != '0');
-    format!(
-        "{}{}{}",
-        if negative { "-" } else { "" },
-        whole,
-        fraction.map(|f| format!(".{f}")).unwrap_or_default()
-    )
-}
-
-fn format_currency(value: f64, code: &str, decimals: f64, grouping: bool) -> String {
-    let symbol = match code {
-        "USD" => "$",
-        "EUR" => "€",
-        "GBP" => "£",
-        "JPY" => "¥",
-        "CNY" => "CN¥",
-        "INR" => "₹",
-        "KRW" => "₩",
-        "CAD" => "CA$",
-        "AUD" => "A$",
-        _ => "",
-    };
-    let body = format_number(value.abs(), Some(decimals), grouping, 2);
-    let sign = if value < 0.0 && body.chars().any(|c| c.is_ascii_digit() && c != '0') { "-" } else { "" };
-    if symbol.is_empty() {
-        format!("{sign}{code}\u{a0}{body}")
-    } else {
-        format!("{sign}{symbol}{body}")
-    }
-}
-
 // ---- dates -----------------------------------------------------------------------
 
-/// A calendar moment: wall-clock fields, converted to UTC when the input
-/// carried an offset. There is no time zone database here.
+/// A calendar moment: the wall-clock fields as written, and the UTC offset
+/// they were written in when they name an instant (`Z`, `±HH:MM`, or a
+/// timestamp). Without an offset the fields are a local date and time that
+/// belongs to no particular zone.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Moment {
     pub year: i64,
@@ -590,6 +535,8 @@ pub struct Moment {
     pub hour: u32,
     pub minute: u32,
     pub second: u32,
+    /// Seconds east of UTC, when the moment is an instant.
+    pub offset: Option<i32>,
 }
 
 fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
@@ -614,7 +561,8 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
-fn days_in_month(y: i64, m: u32) -> u32 {
+/// The days in month `m` (1–12) of year `y`.
+pub fn days_in_month(y: i64, m: u32) -> u32 {
     match m {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
@@ -623,13 +571,12 @@ fn days_in_month(y: i64, m: u32) -> u32 {
     }
 }
 
-const MONTHS: [&str; 12] = [
-    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
-    "November", "December",
-];
-const WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
 impl Moment {
+    /// Midnight at the start of a calendar date, in no zone.
+    pub fn date(year: i64, month: u32, day: u32) -> Self {
+        Self { year, month, day, hour: 0, minute: 0, second: 0, offset: None }
+    }
+
     pub fn from_value(value: &Value) -> Option<Self> {
         match value {
             Value::Number(n) => Some(Self::from_millis(n.as_f64()? as i64)),
@@ -638,10 +585,17 @@ impl Moment {
         }
     }
 
+    /// The instant `ms` milliseconds after 1970, in UTC.
     pub fn from_millis(ms: i64) -> Self {
-        let secs = ms.div_euclid(1000);
-        let (year, month, day) = civil_from_days(secs.div_euclid(86400));
-        let rest = secs.rem_euclid(86400);
+        Self::at(ms.div_euclid(1000), 0)
+    }
+
+    /// The instant at Unix time `secs`, as the wall clock `offset` seconds
+    /// east of UTC shows it.
+    fn at(secs: i64, offset: i32) -> Self {
+        let local = secs + i64::from(offset);
+        let (year, month, day) = civil_from_days(local.div_euclid(86400));
+        let rest = local.rem_euclid(86400);
         Self {
             year,
             month,
@@ -649,13 +603,32 @@ impl Moment {
             hour: (rest / 3600) as u32,
             minute: (rest % 3600 / 60) as u32,
             second: (rest % 60) as u32,
+            offset: Some(offset),
         }
     }
 
-    /// `YYYY-MM-DD`, `YYYY-MM-DDTHH:mm[:ss[.fff]][Z|±HH:MM]` or `HH:mm[:ss]`.
+    /// The Unix time of an instant; `None` for a moment without an offset.
+    pub fn unix(&self) -> Option<i64> {
+        let wall = days_from_civil(self.year, self.month, self.day) * 86400
+            + i64::from(self.hour) * 3600
+            + i64::from(self.minute) * 60
+            + i64::from(self.second);
+        self.offset.map(|offset| wall - i64::from(offset))
+    }
+
+    /// The same instant on `locale`'s clock. A moment without an offset is
+    /// a local date and time already, and stays as written.
+    pub fn local(&self, locale: &Locale) -> Self {
+        match self.unix() {
+            Some(secs) => Self::at(secs, (locale.offset_at)(secs)),
+            None => *self,
+        }
+    }
+
+    /// `YYYY-MM-DD`, `YYYY-MM-DDTHH:mm[:ss[.fff]][Z|±HH[:MM]]` or `HH:mm[:ss]`.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
-        let (date, time) = match text.split_once(['T', ' ']) {
+        let (date, time) = match text.split_once(['T', 't', ' ']) {
             Some((d, t)) => (Some(d), Some(t)),
             None if text.contains(':') => (None, Some(text)),
             None => (Some(text), None),
@@ -673,14 +646,7 @@ impl Moment {
             }
             None => (1970, 1, 1),
         };
-        let mut moment = Self {
-            year,
-            month,
-            day,
-            hour: 0,
-            minute: 0,
-            second: 0,
-        };
+        let mut moment = Self::date(year, month, day);
         let Some(time) = time else {
             return Some(moment);
         };
@@ -688,9 +654,10 @@ impl Moment {
             (clock, Some(0))
         } else if let Some(at) = time.rfind(['+', '-']).filter(|at| *at > 0) {
             let sign = if time.as_bytes()[at] == b'-' { -1 } else { 1 };
-            let (h, m) = time[at + 1..].split_once(':').unwrap_or((&time[at + 1..], "0"));
-            let minutes = h.parse::<i64>().ok()? * 60 + m.parse::<i64>().ok()?;
-            (&time[..at], Some(sign * minutes))
+            let zone = &time[at + 1..];
+            let (h, m) = zone.split_once(':').unwrap_or(if zone.len() == 4 { zone.split_at(2) } else { (zone, "0") });
+            let (h, m) = (h.parse::<i32>().ok().filter(|h| *h < 24)?, m.parse::<i32>().ok().filter(|m| *m < 60)?);
+            (&time[..at], Some(sign * (h * 3600 + m * 60)))
         } else {
             (time, None)
         };
@@ -698,25 +665,21 @@ impl Moment {
         moment.hour = parts.next()?.parse().ok().filter(|h| *h < 24)?;
         moment.minute = parts.next()?.parse().ok().filter(|m| *m < 60)?;
         if let Some(seconds) = parts.next() {
-            moment.second = seconds.split('.').next()?.parse().ok().filter(|s| *s < 60)?;
+            moment.second = seconds.split(['.', ',']).next()?.parse().ok().filter(|s| *s < 60)?;
         }
-        if let Some(minutes) = offset {
-            let utc_secs = days_from_civil(moment.year, moment.month, moment.day) * 86400
-                + i64::from(moment.hour) * 3600
-                + i64::from(moment.minute) * 60
-                + i64::from(moment.second)
-                - minutes * 60;
-            moment = Self::from_millis(utc_secs * 1000);
-        }
+        moment.offset = offset;
         Some(moment)
     }
 
-    fn weekday(&self) -> usize {
+    /// 0 for Sunday through 6 for Saturday.
+    pub fn weekday(&self) -> usize {
         (days_from_civil(self.year, self.month, self.day) + 4).rem_euclid(7) as usize
     }
 
-    /// Format with a Unicode TR35 pattern (`yyyy-MM-dd`, `h:mm a`, `EEEE, d MMMM`, …).
-    pub fn format(&self, pattern: &str) -> String {
+    /// Format with a Unicode TR35 pattern (`yyyy-MM-dd`, `h:mm a`, `EEEE, d
+    /// MMMM`, …) in `locale`'s names, on the fields as they are (see
+    /// [`Moment::local`]).
+    pub fn format_in(&self, pattern: &str, locale: &Locale) -> String {
         let chars: Vec<char> = pattern.chars().collect();
         let mut out = String::new();
         let mut at = 0;
@@ -740,27 +703,55 @@ impl Moment {
             at += run;
             let pad = |n: i64| format!("{n:0>width$}", width = run.max(1));
             let hour12 = i64::from((self.hour + 11) % 12 + 1);
+            let month = self.month as usize - 1;
             out.push_str(&match c {
                 'y' if run == 2 => format!("{:02}", self.year.rem_euclid(100)),
                 'y' => pad(self.year),
-                'M' => match run {
+                'M' | 'L' => match run {
                     1 | 2 => pad(i64::from(self.month)),
-                    3 => MONTHS[self.month as usize - 1][..3].to_owned(),
-                    _ => MONTHS[self.month as usize - 1].to_owned(),
+                    3 => locale.short_months[month].clone(),
+                    _ => locale.months[month].clone(),
                 },
                 'd' => pad(i64::from(self.day)),
-                'E' if run <= 3 => WEEKDAYS[self.weekday()][..3].to_owned(),
-                'E' => WEEKDAYS[self.weekday()].to_owned(),
+                'E' | 'c' if run <= 3 => locale.short_weekdays[self.weekday()].clone(),
+                'E' | 'c' => locale.weekdays[self.weekday()].clone(),
                 'h' => pad(hour12),
                 'H' => pad(i64::from(self.hour)),
+                'K' => pad(i64::from(self.hour % 12)),
+                'k' => pad(i64::from((self.hour + 23) % 24 + 1)),
                 'm' => pad(i64::from(self.minute)),
                 's' => pad(i64::from(self.second)),
-                'a' => if self.hour < 12 { "AM" } else { "PM" }.to_owned(),
+                'a' => if self.hour < 12 { &locale.am } else { &locale.pm }.clone(),
+                'Z' | 'X' | 'x' | 'z' => match self.offset {
+                    Some(0) if c == 'X' => "Z".to_owned(),
+                    Some(offset) => {
+                        let sign = if offset < 0 { '-' } else { '+' };
+                        let (h, m) = (offset.abs() / 3600, offset.abs() % 3600 / 60);
+                        match (c, run) {
+                            ('z', _) => format!("GMT{sign}{h}{}", if m > 0 { format!(":{m:02}") } else { String::new() }),
+                            ('Z', 1..=3) | ('X' | 'x', 2) => format!("{sign}{h:02}{m:02}"),
+                            ('X' | 'x', 1) => format!("{sign}{h:02}"),
+                            _ => format!("{sign}{h:02}:{m:02}"),
+                        }
+                    }
+                    None => String::new(),
+                },
                 other => other.to_string().repeat(run),
             });
         }
         out
     }
+}
+
+/// `formatDate`: an instant is shown on the user's clock, in their locale's
+/// names; a date or time written without an offset is shown as written.
+/// The pattern `ISO` gives the instant in UTC as ISO 8601.
+fn format_date(moment: &Moment, pattern: &str, locale: &Locale) -> String {
+    if pattern == "ISO" {
+        let utc = moment.unix().map_or(*moment, |secs| Moment::at(secs, 0));
+        return utc.format_in("yyyy-MM-dd'T'HH:mm:ss'.000Z'", locale);
+    }
+    moment.local(locale).format_in(pattern, locale)
 }
 
 #[cfg(test)]
@@ -897,9 +888,32 @@ mod tests {
     #[test]
     fn dates_parse_and_format() {
         let m = Moment::parse("2026-02-28T23:59:07").unwrap();
-        assert_eq!(m.format("yy/M/d h:mm:ss a 'at' HH"), "26/2/28 11:59:07 PM at 23");
+        let en = Locale::en_us();
+        assert_eq!(m.format_in("yy/M/d h:mm:ss a 'at' HH", &en), "26/2/28 11:59:07 PM at 23");
         assert_eq!(Moment::parse("2026-02-30"), None);
-        assert_eq!(Moment::from_millis(0).format("yyyy-MM-dd"), "1970-01-01");
-        assert_eq!(Moment::parse("09:05").unwrap().format("HH:mm"), "09:05");
+        assert_eq!(Moment::from_millis(0).format_in("yyyy-MM-dd", &en), "1970-01-01");
+        assert_eq!(Moment::parse("09:05").unwrap().format_in("HH:mm", &en), "09:05");
+        assert_eq!(Moment::parse("2026-01-16T14:30:00+0530").unwrap().offset, Some(19800));
+        assert_eq!(Moment::parse("2026-01-16T14:30:00+25:00"), None);
+    }
+
+    #[test]
+    fn instants_show_on_the_users_clock_in_their_language() {
+        let mut dutch = Locale::en_us().with_fixed_offset("Europe/Amsterdam", 3600);
+        dutch.months[0] = "januari".into();
+        dutch.short_weekdays[5] = "vr".into();
+        let instant = Moment::parse("2026-01-16T14:30:00Z").unwrap();
+        assert_eq!(format_date(&instant, "EEE d MMMM HH:mm xxx", &dutch), "vr 16 januari 15:30 +01:00");
+        // Written with its own offset: still the same instant.
+        let written = Moment::parse("2026-01-16T16:30:00+02:00").unwrap();
+        assert_eq!(format_date(&written, "HH:mm", &dutch), "15:30");
+        // No offset: a wall-clock time that is shown as written.
+        let floating = Moment::parse("2026-01-16T14:30").unwrap();
+        assert_eq!(format_date(&floating, "HH:mm", &dutch), "14:30");
+        // A day boundary moves with the zone.
+        let late = Moment::parse("2026-12-31T23:30:00Z").unwrap();
+        assert_eq!(format_date(&late, "yyyy-MM-dd HH:mm", &dutch), "2027-01-01 00:30");
+        assert_eq!(format_date(&written, "ISO", &dutch), "2026-01-16T14:30:00.000Z");
+        assert_eq!(format_date(&Moment::from_millis(0), "HH:mm z", &dutch), "01:00 GMT+1");
     }
 }
