@@ -26,6 +26,7 @@ use autopilot_chat::{
 };
 use autopilot_shared::api::Project;
 use autopilot_shared::api::{run_command, ApiClient, ApiResult};
+use autopilot_shared::harness::RequestFields;
 use autopilot_chat::widgets::approval_command;
 use autopilot_shared::chat::{approval_ids, open_approvals, ChatRef, ChatSurface, ChatView as ChatPage, ComposerSpec};
 use autopilot_shared::design::questions::answer_entry;
@@ -134,18 +135,18 @@ impl ChatBackend for DesignBackend {
     }
 
     fn send(&self, client: &ApiClient, request: &SendRequest) -> Outcome {
-        let mut payload = message_payload(
-            &self.review_id,
-            &request.text,
-            request.harness.adapter.as_deref(),
-            request.harness.profile_id.as_deref(),
-            request.harness.model.as_deref(),
-        );
+        let mut payload = message_payload(&self.review_id, &request.text, &request.harness);
         payload["attachments"] = autopilot_shared::attachments::payload(&request.attachments);
         command(client, "design.message.send", payload)
     }
 
-    fn decide(&self, client: &ApiClient, target: &str, decision: &str) -> Outcome {
+    fn decide(
+        &self,
+        client: &ApiClient,
+        target: &str,
+        decision: &str,
+        harness: &RequestFields,
+    ) -> Outcome {
         let approval = self.approvals.lock().is_ok_and(|open| open.contains(target));
         if let Some(command) = approval.then(|| approval_command(target, decision)).flatten() {
             return command.run(client).map(|_| None);
@@ -153,7 +154,7 @@ impl ChatBackend for DesignBackend {
         let review = client
             .design_review(&self.review_id)
             .map_err(|error| error.message())?;
-        let (kind, payload) = step_command(&review, target)
+        let (kind, payload) = step_command(&review, target, harness)
             .ok_or_else(|| "This step is no longer available.".to_owned())?;
         command(client, kind, payload)
     }

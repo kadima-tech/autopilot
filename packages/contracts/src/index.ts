@@ -1823,6 +1823,8 @@ export const CommandPayloads = {
     harness: z.string().trim().min(1).optional(),
     /** Model for this stage; the harness default is used when omitted. */
     model: z.string().trim().max(200).optional(),
+    /** An imported account of `harness`; the project's assigned account when omitted. */
+    profileId: z.string().trim().min(1).max(200).optional(),
     notes: z.string().max(20000).default(""),
     count: z.number().int().min(1).max(8).optional(),
   }),
@@ -1876,6 +1878,11 @@ export const CommandPayloads = {
     /** Required for G2; must be an id declared by the directions version. */
     directionId: z.string().trim().min(1).optional(),
     note: z.string().max(4000).default(""),
+    /** The harness the stage this decision continues into runs on; routing decides when omitted. */
+    harness: z.string().trim().min(1).optional(),
+    model: z.string().trim().max(200).optional(),
+    /** An imported account of `harness`; the project's assigned account when omitted. */
+    profileId: z.string().trim().min(1).max(200).optional(),
   }),
   /**
    * Start (or continue) the design loop owned by a design ticket.

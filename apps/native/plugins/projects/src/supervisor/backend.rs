@@ -1,6 +1,7 @@
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
 use autopilot_shared::api::{ApiClient, ApiError, ApiResult};
 use autopilot_shared::chat::{ChatRef, ChatSurface, ChatView, ComposerSpec};
+use autopilot_shared::harness::RequestFields;
 use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::supervisor::{self, Routing};
 use std::sync::{Arc, Mutex};
@@ -67,7 +68,7 @@ impl ChatBackend for Backend {
             .map(|_| None)
             .map_err(|error| error.message())
     }
-    fn decide(&self, _: &ApiClient, _: &str, _: &str) -> Outcome {
+    fn decide(&self, _: &ApiClient, _: &str, _: &str, _: &RequestFields) -> Outcome {
         Err("Use the originating project's existing approval controls.".into())
     }
     fn local(&self, target: &str, decision: &str) -> bool {

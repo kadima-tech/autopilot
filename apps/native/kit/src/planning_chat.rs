@@ -7,6 +7,7 @@ use autopilot_chat::widgets::approval_command;
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
 use autopilot_shared::api::{run_command, ApiClient, ApiResult};
 use autopilot_shared::chat::DeliveryMode;
+use autopilot_shared::harness::RequestFields;
 use autopilot_shared::chat::{
     approval_ids, open_approvals, revoke_payload, save_payload, ChatRef, ChatView as ChatPage, ComposerSpec, ConfigurationScope,
 };
@@ -119,7 +120,13 @@ impl ChatBackend for PlanningBackend {
             .map_err(|error| error.message())
     }
 
-    fn decide(&self, client: &ApiClient, target: &str, decision: &str) -> Outcome {
+    fn decide(
+        &self,
+        client: &ApiClient,
+        target: &str,
+        decision: &str,
+        _: &RequestFields,
+    ) -> Outcome {
         // A PM's fetch or a canvas agent's command waits on an approval card, decided like a workstream's.
         if target.starts_with("apv_") {
             if let Some(command) = approval_command(target, decision) {

@@ -788,6 +788,8 @@ pub struct DesignStageRun {
     pub harness: Option<String>,
     #[contract(trim, max = 200)]
     pub model: Option<String>,
+    #[contract(trim, min = 1, max = 200)]
+    pub profile_id: Option<String>,
     #[contract(max = 20000, default)]
     pub notes: String,
     #[contract(min = 1, max = 8)]
@@ -843,6 +845,12 @@ pub struct DesignGateDecide {
     pub direction_id: Option<String>,
     #[contract(max = 4000, default)]
     pub note: String,
+    #[contract(trim, min = 1)]
+    pub harness: Option<String>,
+    #[contract(trim, max = 200)]
+    pub model: Option<String>,
+    #[contract(trim, min = 1, max = 200)]
+    pub profile_id: Option<String>,
 }
 
 #[contract]

@@ -1034,6 +1034,9 @@ export class CommandService {
             if (stage) {
               const continued = await runDesignStage(this.db, {
                 reviewId: review.id, stage,
+                ...(input.payload.harness ? { harness: input.payload.harness } : {}),
+                ...(input.payload.model ? { model: input.payload.model } : {}),
+                ...(input.payload.profileId ? { profileId: input.payload.profileId } : {}),
                 notes: input.payload.decision === "rejected" ? input.payload.note : "",
               }, this.designStageExecution());
               if (continued.ok) review = continued.review;
