@@ -10,9 +10,20 @@ import { z } from "zod";
 export const APPLICATION_NAME_MAX = 60;
 export const APPLICATIONS_MAX = 20;
 
+/**
+ * The schema of an application id, as tickets, canvas rooms and commands name
+ * one. A function so it is a building block, not a contract of its own.
+ */
+export const applicationIdSchema = () => z.string().trim().min(1).max(64);
+
 export const ProjectApplicationSchema = z.object({
-  id: z.string().trim().min(1).max(64),
+  id: applicationIdSchema(),
   name: z.string().trim().min(1).max(APPLICATION_NAME_MAX),
+  /**
+   * The project repository the application's code lives in. Absent means the
+   * project's only (or first) repository, so a single-app project needs none.
+   */
+  repoId: z.string().trim().min(1).max(64).optional(),
 });
 export type ProjectApplication = z.infer<typeof ProjectApplicationSchema>;
 
@@ -39,4 +50,10 @@ export function newApplicationId(name: string, taken: ProjectApplication[]): str
   let id = base;
   for (let n = 2; used.has(id); n++) id = `${base}-${n}`;
   return id;
+}
+
+/** The application with `id` in a project's configuration, or null. */
+export function projectApplication(configuration: unknown, id: string | null | undefined): ProjectApplication | null {
+  if (!id) return null;
+  return projectApplications(configuration).find((app) => app.id === id) ?? null;
 }

@@ -12,4 +12,8 @@ pub struct ProjectApplication {
     pub id: String,
     #[contract(trim, min = 1, max = APPLICATION_NAME_MAX)]
     pub name: String,
+    /// The project repository the application's code lives in; absent means
+    /// the project's only (or first) repository.
+    #[contract(trim, min = 1, max = 64)]
+    pub repo_id: Option<String>,
 }

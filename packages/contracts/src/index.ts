@@ -28,7 +28,7 @@ export * from "./github-access";
 export * from "./access-grants";
 export * from "./investigate";
 import { VisualEvidence } from "./visual-evidence";
-import { APPLICATION_NAME_MAX, type ProjectApplication } from "./applications";
+import { APPLICATION_NAME_MAX, applicationIdSchema, type ProjectApplication } from "./applications";
 import { DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
 export { DISCOVERY_ACCESS_ACTION } from "./discovery";
 import type { ProjectTaskInvestigation } from "./repeat-report";
@@ -1484,6 +1484,8 @@ export const CommandPayloads = {
      * and tests able to create one explicitly.
      */
     kind: ProjectTaskKind.default("feature"),
+    /** The project application the ticket's work belongs to; omitted means the project's only one. */
+    applicationId: applicationIdSchema().optional(),
     /** Default-off; setting it creates/links exactly one design ticket. */
     needsDesign: z.boolean().default(false),
     designIntent: DesignIntent.optional(),
@@ -1520,6 +1522,8 @@ export const CommandPayloads = {
     status: ProjectTaskStatus.optional(),
     /** The gesture that caused this write; recorded on a start, never trusted for eligibility. */
     trigger: BoardStartTrigger.default("board"),
+    /** The project application the ticket's work belongs to; null clears it. */
+    applicationId: applicationIdSchema().nullable().optional(),
     /**
      * Toggling this on a feature ticket creates or links one design ticket;
      * toggling it off before any stage work removes that ticket without an
@@ -1736,8 +1740,10 @@ export const CommandPayloads = {
    */
   "project.application.save": z.object({
     projectId: Id,
-    applicationId: z.string().trim().min(1).max(64).optional(),
+    applicationId: applicationIdSchema().optional(),
     name: z.string().trim().min(1).max(APPLICATION_NAME_MAX).optional(),
+    /** The project repository the application lives in; null unlinks it. */
+    repoId: z.string().trim().min(1).max(64).nullable().optional(),
     remove: z.boolean().optional(),
   }),
   "project.routing.save": z.object({
@@ -2589,6 +2595,11 @@ export interface ProjectTaskView {
   kind: ProjectTaskKind;
   /** Default-off flag on a feature ticket. It creates/link one design ticket. */
   needsDesign: boolean;
+  /**
+   * The project application the ticket's work belongs to (an id from the
+   * project's applications). Null means the project's only application.
+   */
+  applicationId: string | null;
   /** The feature/implementation ticket a design ticket serves. */
   designForTaskId: string | null;
   designForTaskTitle: string | null;

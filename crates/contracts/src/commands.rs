@@ -437,6 +437,9 @@ pub struct ProjectTaskCreate {
     pub status: ProjectTaskStatus,
     #[contract(default = ProjectTaskKind::Feature)]
     pub kind: ProjectTaskKind,
+    /// The project application the ticket's work belongs to.
+    #[contract(trim, min = 1, max = 64)]
+    pub application_id: Option<String>,
     #[contract(default)]
     pub needs_design: bool,
     pub design_intent: Option<DesignIntent>,
@@ -468,6 +471,9 @@ pub struct ProjectTaskUpdate {
     pub status: Option<ProjectTaskStatus>,
     #[contract(default)]
     pub trigger: BoardStartTrigger,
+    /// The project application the ticket's work belongs to; null clears it.
+    #[contract(trim, min = 1, max = 64)]
+    pub application_id: Option<Option<String>>,
     pub needs_design: Option<bool>,
     pub design_intent: Option<DesignIntent>,
     pub design_mode: Option<DesignOutputMode>,
@@ -709,6 +715,9 @@ pub struct ProjectApplicationSave {
     pub application_id: Option<String>,
     #[contract(trim, min = 1, max = crate::applications::APPLICATION_NAME_MAX)]
     pub name: Option<String>,
+    /// The project repository the application lives in; null unlinks it.
+    #[contract(trim, min = 1, max = 64)]
+    pub repo_id: Option<Option<String>>,
     pub remove: Option<bool>,
 }
 

@@ -1723,6 +1723,9 @@ export const MIGRATIONS: string[] = [
   `alter table project_tasks add column if not exists worker_adapter text`,
   `alter table project_tasks add column if not exists worker_model text`,
   `alter table project_tasks add column if not exists worker_profile_id text`,
+  // The project application (configuration.applications id) a ticket's work
+  // belongs to; null means the project's only application.
+  `alter table project_tasks add column if not exists application_id text`,
   `alter table project_tasks add column if not exists sync_state jsonb not null default '{}'::jsonb`,
   `alter table project_tasks add column if not exists last_synced_at timestamptz`,
   // Ignoring is display state, so it lives outside status and the sync

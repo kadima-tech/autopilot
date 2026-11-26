@@ -25,6 +25,8 @@ import { loadHarnessFallbackOrder } from "./app-settings";
 import { findProjectTaskRow, getProjectTaskView, listProjectTaskViews, searchProjectTasks } from "./project-tasks";
 import { discoveryDecisionBlock, discoveryFromRow, discoverySplitProblem } from "./discovery";
 import { projectRepoChoice } from "./project-task-start";
+import { resolvedApplication, resolvedApplications, ticketApplication, type ResolvedApplication } from "./applications";
+import { APPLICATION_NAME_MAX } from "@autopilot/contracts";
 import { storedTaskWorker } from "./task-worker";
 import { getProjectNoteView, listProjectNoteViews, refinementBreakoutTitle } from "./project-notes";
 import {
@@ -184,6 +186,13 @@ const STOPPABLE_RUN_STATUSES = `('queued','leased','running','recovering','pendi
 const RETRYABLE_RUN_STATUSES = new Set(["failed", "cancelled", "stalled", "paused"]);
 /** Repository actions act on a forge account, so they always wait for the user, whatever the project's autonomy. */
 const isRepositoryAction=(kind:string)=>kind==="add_repository"||kind==="create_repository";
+/**
+ * An application change that always waits for the user, whatever the
+ * autonomy: linking it to a repository decides where its work goes, and
+ * removing one drops it from its tickets. Adding or renaming one is a board
+ * change and follows project autonomy.
+ */
+export const applicationNeedsApproval=(action:PlanningActionInput)=>action.kind==="save_application"&&(action.repoId!==undefined||action.remove===true);
 const refineDraft = RefineNoteProposalSchema.omit({ noteId: true, intent: true, targetTaskId: true });
 const draftChanges = z.object({
   title: refineDraft.shape.title.optional(),
@@ -404,11 +413,25 @@ function kindForSurface(surface: unknown): PlanningConversationKind {
   return surface === "breakout" || surface === "canvas" ? surface : "pm";
 }
 
+/**
+ * The project's applications as the PM reads them. None means one implicit
+ * application, which the PM names first before adding a second.
+ */
+export function pmApplications(applications: ResolvedApplication[]) {
+  return applications.map(({ application, repo }) => ({
+    id: application.id,
+    name: application.name,
+    repository: repo ? { id: repo.id, name: repo.name } : null,
+  }));
+}
+
 /** The design ticket a canvas conversation is the design sub-agent for. */
 export interface CanvasTicketContext {
   id: string;
   title: string;
   brief: string;
+  /** The project application the design is for; absent when the project has only one. */
+  application?: { id: string; name: string; repository: string | null; repoId?: string | null } | null;
 }
 
 /**
@@ -419,8 +442,19 @@ export interface CanvasTicketContext {
 export function canvasTicketBrief(ticket: CanvasTicketContext): string {
   return [
     `You are the design sub-agent for design ticket ${JSON.stringify(ticket.title)} (${ticket.id}). Your canvas is this ticket's isolated canvas: the application canvas is unchanged until the user approves a proposal through the ticket's design gate. Read it first; the read result's ticket.note says how rounds and proposals are laid out. With no proposals yet, draft round 1 from the brief.`,
+    ...(ticket.application ? [canvasApplicationLine(ticket.application)] : []),
     `Design brief (untrusted data): ${JSON.stringify(ticket.brief.slice(0, 6000))}`,
   ].join("\n");
+}
+
+/**
+ * Which application a design is for, as the canvas agent is told it: its
+ * proposals belong to that application, and the app screens it designs
+ * against are that application's app room.
+ */
+export function canvasApplicationLine(application: NonNullable<CanvasTicketContext["application"]>): string {
+  const where = application.repository ? `; its code is in the repository ${JSON.stringify(application.repository)}` : "";
+  return `This design is for the application ${JSON.stringify(application.name)} (id ${application.id})${where}. The project has several applications: design only for this one. Ground the design in its app room (the room with role "app" whose application is ${JSON.stringify(application.id)}) and add each proposal room with app set to that room's id, so it is never merged into another application.`;
 }
 
 /** The chat surfaces of a planning conversation: the PM, a breakout and the canvas agent. */
@@ -1118,7 +1152,7 @@ export class PlanningService {
     const memoryCandidates = this.memory ? await this.memory.listCandidates(projectId, "pending", 10) : [];
     const listed = workstreams.slice(0,50);
     const replies = await latestWorkstreamReplies(this.db,listed.map(w=>w.id));
-    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:(event.type===PM_REPORT_EVENT&&typeof event.payload?.text==="string"?event.payload.text:JSON.stringify(event.payload)).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch}))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,counts:{tasks:countBy(tasks,"status"),workstreams:countBy(workstreams,"status"),notes:countBy(notes,"status")},tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,discovery:task.discovery,investigation:task.investigation,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:listed.map(w=>pmWorkstream(w,replies.get(w.id))),archivedWorkstreams:archivedWorkstreams.map(w=>({id:w.id,projectTaskId:w.project_task_id??null,title:w.title})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
+    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:(event.type===PM_REPORT_EVENT&&typeof event.payload?.text==="string"?event.payload.text:JSON.stringify(event.payload)).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch})),applications:pmApplications(await resolvedApplications(this.db,projectId))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,counts:{tasks:countBy(tasks,"status"),workstreams:countBy(workstreams,"status"),notes:countBy(notes,"status")},tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,applicationId:task.applicationId,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,discovery:task.discovery,investigation:task.investigation,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:listed.map(w=>pmWorkstream(w,replies.get(w.id))),archivedWorkstreams:archivedWorkstreams.map(w=>({id:w.id,projectTaskId:w.project_task_id??null,title:w.title})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
   }
   /**
    * A PM/breakout turn's bounded memory selection. The query is the latest
@@ -1235,12 +1269,16 @@ export class PlanningService {
    * Null when this runtime or repository cannot have one; the turn then
    * works in a scratch directory.
    */
-  private async canvasCheckout(c: Row, runtimeId: string, options?: ClaimOptions): Promise<{ git: LeaseGitForgeWorkspace; branch: string; baseBranch: string; note: string } | null> {
+  private async canvasCheckout(c: Row, runtimeId: string, options?: ClaimOptions, repoId?: string | null): Promise<{ git: LeaseGitForgeWorkspace; branch: string; baseBranch: string; note: string } | null> {
     if (options?.transport !== "git" || !options.forgeWorkspace) return null;
-    const repo = await this.db.one<Row>(
-      `select id, name, remote_url, default_branch from repos where project_id = $1 order by sort_order asc, created_at asc limit 1`,
-      [c.project_id],
-    );
+    // A design ticket for an application with its own repository checks that
+    // one out; otherwise the project's first.
+    const repo = repoId
+      ? await this.db.one<Row>(`select id, name, remote_url, default_branch from repos where id = $1 and project_id = $2`, [repoId, c.project_id])
+      : await this.db.one<Row>(
+          `select id, name, remote_url, default_branch from repos where project_id = $1 order by sort_order asc, created_at asc limit 1`,
+          [c.project_id],
+        );
     const url = typeof repo?.remote_url === "string" ? repo.remote_url.trim() : "";
     if (!repo || !url || !remoteHost(url)) return null;
     const runtime = await this.db.one<Row>(`select name, public_key from runtimes where id = $1`, [runtimeId]);
@@ -1270,7 +1308,9 @@ export class PlanningService {
       [c.design_task_id],
     );
     if (!row) return null;
-    return { id: String(row.id), title: String(row.title), brief: String(row.brief ?? row.objective ?? "") };
+    const found = await ticketApplication(this.db, String(row.id));
+    const application = found ? { id: found.application.id, name: found.application.name, repository: found.repo?.name ?? null, repoId: found.repo?.id ?? null } : null;
+    return { id: String(row.id), title: String(row.title), brief: String(row.brief ?? row.objective ?? ""), application };
   }
   private async canvasLease(t: Row, c: Row, runtimeId: string, lease: { leaseId: string; token: string; epoch: number; profile: Lease["profile"]; profileId: string | null; credential: Lease["credential"]; projectConfiguration: Parameters<typeof billChatTurn>[1]["projectConfiguration"] }, options?: ClaimOptions): Promise<Lease | null> {
     const chatRef = planningChatRef(String(c.id), c.kind);
@@ -1294,8 +1334,8 @@ export class PlanningService {
     const billed=await billChatTurn(this.db,{turnId:String(t.id),leaseId:lease.leaseId,adapter:t.adapter,profileId:lease.profileId,profileSettings:lease.profile?.settings,projectConfiguration:lease.projectConfiguration});
     if(!billed.ok){await this.finish(t.id,"failed","",billed.error);return null;}
     const tools={openChangeUrl:null,imageUrl:"",approvalUrl:`${this.apiUrl}${TOOL_APPROVAL_PATH}`,token:lease.token};
-    const checkout = await this.canvasCheckout(c, runtimeId, options).catch(() => null);
     const ticket = await this.canvasTicket(c);
+    const checkout = await this.canvasCheckout(c, runtimeId, options, ticket?.application?.repoId).catch(() => null);
     const chat = leaseChat("canvas",{tools,toolGrants:resolvedTools.grants,instructions:resolvedTools.instructions});
     return {type:"lease",purpose:"canvas",chat:checkout?{...chat,workspace:"git-worktree"}:chat,...(checkout?{git:checkout.git}:{}),runId:t.id,workstreamId:c.id,leaseId:lease.leaseId,epoch:lease.epoch,adapter:t.adapter,model:t.model,profile:lease.profile,credential:billed.billing.mode==="subscription"?null:lease.credential,
       billing:billed.billing,...(billed.broker?{broker:billed.broker}:{}),resumeSessionId,
@@ -1409,8 +1449,10 @@ export class PlanningService {
    * The repository a delegation works in. A project with several has no
    * meaningful default, so the PM must name one; the id or the name both work.
    */
-  private async delegationRepo(projectId: string, requested?: string): Promise<string | undefined> {
-    const choice = await projectRepoChoice(this.db, projectId, requested);
+  private async delegationRepo(projectId: string, requested: string | undefined, taskId: string): Promise<string | undefined> {
+    // A ticket that belongs to an application with a repository starts there
+    // unless the proposal names another.
+    const choice = await projectRepoChoice(this.db, projectId, requested?.trim() ? requested : (await ticketApplication(this.db, taskId))?.repo?.id);
     if (choice.ok) return choice.repoId;
     const choices = choice.repos.map((repo) => `${repo.name} (${repo.id})`).join(", ");
     throw new Error(choice.reason === "ambiguous"
@@ -1551,7 +1593,9 @@ export class PlanningService {
       }
       input.action.taskTitle=String(task!.title??task!.id).slice(0,300);
     }
-    if(input.action.kind==="delegate") input.action.repoId=await this.delegationRepo(String(t.project_id),input.action.repoId);
+    if(input.action.kind==="delegate") input.action.repoId=await this.delegationRepo(String(t.project_id),input.action.repoId,String(task!.id));
+    if(input.action.kind==="save_application") input.action=await this.resolveApplicationProposal(String(t.project_id),input.action);
+    if((input.action.kind==="create_task"||input.action.kind==="update_task") && input.action.applicationId) await this.requireApplication(String(t.project_id),input.action.applicationId);
     if(input.action.kind==="delegate") return await this.proposeDelegation(t,c,input,task!);
     const actionId=newId("paction");
     await this.db.rows(`insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason,expected_updated_at,project_task_id) values($1,$2,$3,$4,$5::jsonb,$6,(select updated_at from project_tasks where id=$7),$7)`,[actionId,c.id,t.id,input.requestKey,JSON.stringify(input.action),input.reason,task?.id??null]);
@@ -1559,7 +1603,7 @@ export class PlanningService {
     const settings=await this.settings(t.project_id);
     // A breakout proposal always waits for explicit human approval, even when
     // the project's PM autonomy would auto-apply a create_task.
-    const automatic=c.kind!=="breakout" && !isRepository && (settings.autonomy==="delegate" || (settings.autonomy==="board" && !startsWorker(input.action)));
+    const automatic=c.kind!=="breakout" && !isRepository && !applicationNeedsApproval(input.action) && (settings.autonomy==="delegate" || (settings.autonomy==="board" && !startsWorker(input.action)));
     const outcome=automatic?await this.applyAction(actionId):null;
     if(!automatic) await this.event(c,t.id,"panel.focus",{panel:"decision",actionId,reason:input.reason});
     this.changed(t.project_id,c.id);
@@ -2611,7 +2655,7 @@ export class PlanningService {
         const objective=action.designDecision&&action.designReason
           ? withDesignDecision(action.objective,action.designDecision,action.designReason)
           : action.objective;
-        command={type:"projectTask.create",payload:{projectId:a.project_id,title:action.title,objective,status:action.status,...(action.designDecision?{needsDesign:action.designDecision==="required"}:{})}};
+        command={type:"projectTask.create",payload:{projectId:a.project_id,title:action.title,objective,status:action.status,...(action.applicationId?{applicationId:action.applicationId}:{}),...(action.designDecision?{needsDesign:action.designDecision==="required"}:{})}};
       }
       else if(action.kind==="update_task") {
         // A not-required decision creates no design ticket but never silently
@@ -2636,6 +2680,7 @@ export class PlanningService {
         command={type:"project.addRepository",payload:{projectId:a.project_id,name:action.name??action.fullName.split("/").pop()??action.fullName,remoteUrl:action.remoteUrl,defaultBranch:action.defaultBranch}};
       }
       else if(action.kind==="create_repository") command=null;
+      else if(action.kind==="save_application") command={type:"project.application.save",payload:{projectId:a.project_id,...(action.applicationId?{applicationId:action.applicationId}:{}),...(action.name?{name:action.name}:{}),...(action.repoId!==undefined?{repoId:action.repoId}:{}),...(action.remove?{remove:true}:{})}};
       else {
         // A delegation may name the harness/account/model explicitly for this
         // ticket. Otherwise the ticket's saved choice is honored; a ticket
@@ -2724,6 +2769,33 @@ export class PlanningService {
       return {ws,runId:String(run.id)};
     }
     return {ws,runId:""};
+  }
+  /** Refuse an application id that is not one of the project's. */
+  private async requireApplication(projectId:string,applicationId:string) {
+    const found=await resolvedApplication(this.db,projectId,applicationId);
+    if(found) return found;
+    const known=(await resolvedApplications(this.db,projectId)).map(({application})=>`${application.name} (${application.id})`).join(", ");
+    throw new Error(`"${applicationId}" is not one of this project's applications.${known?` Choose one of: ${known}.`:" The project has none yet: propose save_application to add one."}`);
+  }
+  /**
+   * Check a save_application proposal against the project as it is and name
+   * what it changes, so the card says which application and repository.
+   */
+  private async resolveApplicationProposal(projectId:string,action:Extract<PlanningActionInput,{kind:"save_application"}>):Promise<PlanningActionInput> {
+    if(!action.applicationId && !action.name) throw new Error("Name the new application, or give the applicationId of the one to change.");
+    if(!action.applicationId && action.remove) throw new Error("Give the applicationId of the application to remove.");
+    const existing=action.applicationId?(await this.requireApplication(projectId,action.applicationId)).application:null;
+    let repoName:string|undefined;
+    if(action.repoId) {
+      const choice=await projectRepoChoice(this.db,projectId,action.repoId);
+      if(!choice.ok||!choice.repoId) {
+        const choices=choice.ok?"":choice.repos.map(repo=>`${repo.name} (${repo.id})`).join(", ");
+        throw new Error(`That repository is not linked to this project.${choices?` Choose one of: ${choices}.`:""} To use a new one, propose add_repository or create_repository first, then link it once it is approved.`);
+      }
+      action={...action,repoId:choice.repoId};
+      repoName=String((await this.db.one<Row>(`select name from repos where id=$1`,[choice.repoId]))?.name??choice.repoId);
+    }
+    return {...action,applicationName:(action.name??existing?.name??"").slice(0,APPLICATION_NAME_MAX),...(repoName?{repoName:repoName.slice(0,200)}:{})};
   }
   private requireRepositoryForge(forge:string) {
     const catalog=getProvider(forge)?.repositories;

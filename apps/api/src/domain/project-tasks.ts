@@ -531,6 +531,7 @@ function mapTask(
     sortOrder: Number(row.sort_order ?? 0),
     kind: (String(row.kind ?? "feature") === "design" ? "design" : "feature") as ProjectTaskKind,
     needsDesign: row.needs_design === true,
+    applicationId: row.application_id == null ? null : String(row.application_id),
     designForTaskId: row.design_for_task_id == null ? null : String(row.design_for_task_id),
     designForTaskTitle: feature ? String(feature.title) : null,
     designTicket: designTicketLink(designMeta, designTicket),
