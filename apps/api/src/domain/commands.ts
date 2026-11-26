@@ -3400,6 +3400,30 @@ export class CommandService {
   }
 
   /**
+   * Stop a run for a steering message, keeping the work it produced. Only the
+   * stop request is recorded here: the worker's completion (or
+   * `reconcileEndedRuns` after a restart) appends run.cancelled, so the
+   * timeline shows one cancellation with the real reason instead of two.
+   */
+  private async stopForSteering(workstreamId: string, runId: string, actorId: string): Promise<void> {
+    this.interrupted.add(runId);
+    this.hub?.cancelRun(runId);
+    await this.store.transact(workstreamId, actorId, async (tx, append) => {
+      const stopping = await tx.one<Row>(
+        `update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
+        [runId],
+      );
+      if (stopping) append([{ type: "run.stop.requested", payload: { runId } }]);
+    });
+  }
+
+  /** A steering message stops the running turn; the chat engine delivers the message when it ends. */
+  async interruptWorkstreamRun(workstreamId: string, runId: string, actorId: string): Promise<CommandResult> {
+    await this.stopForSteering(workstreamId, runId, actorId);
+    return { ok: true, result: { interrupted: true, workstreamId, runId } };
+  }
+
+  /**
    * Chat with an agent.
    *
    * Harness CLIs here are one-shot, so a message is not a keystroke: it is the
@@ -3587,15 +3611,7 @@ export class CommandService {
       // Only the stop request is recorded here: the worker's completion (or
       // `reconcileEndedRuns` after a restart) appends run.cancelled, so the
       // timeline shows one cancellation with the real reason instead of two.
-      this.interrupted.add(String(latest.id));
-      this.hub?.cancelRun(String(latest.id));
-      await this.store.transact(workstreamId, actorId, async (tx, append) => {
-        const stopping = await tx.one<Row>(
-          `update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
-          [latest.id],
-        );
-        if (stopping) append([{ type: "run.stop.requested", payload: { runId: String(latest.id) } }]);
-      });
+      await this.stopForSteering(workstreamId, String(latest.id), actorId);
       return {
         ok: true,
         result: { interrupted: true, workstreamId, runId: latest.id, attachmentCount: attachments.length },
@@ -7600,6 +7616,8 @@ export class CommandService {
     // Messages sent while the agent was working become the next turn, so a
     // steering comment is never silently dropped.
     await this.applyQueuedMessages(run);
+    // Messages the chat holds above the composer go next, or wait for the user after a failure.
+    await this.chat?.turnEnded({ surface: "workstream", id: String(run.workstream_id) }, finalStatus).catch(() => undefined);
   }
 
   /**

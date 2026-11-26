@@ -108,13 +108,17 @@ test("workstream: a follow-up starts a run, a busy turn queues the message, inte
 
   const queued = await f.engine.send(ref, { text: "Also docs", requestKey: "w2" });
   assert.equal(queued.queued, true);
+  assert.equal((await f.engine.view(ref)).pending.map((message) => message.text).join(), "Also docs", "the queued message waits above the composer");
+  assert.equal(await count(f.db, `select 1 from events where workstream_id = 'ws1' and type = 'user.message' and payload->>'text' = 'Also docs'`), 0, "and is not in the transcript yet");
   const interrupted = await f.engine.send(ref, { text: "Now", requestKey: "w3", interrupt: true });
-  assert.equal(interrupted.interrupted, true);
+  assert.equal(interrupted.queued, false, "a steer goes out as soon as the run it stopped is gone");
   assert.equal((await f.db.one(`select status from runs where id = $1`, [run!.id]))?.status, "cancelled");
+  assert.equal(await count(f.db, `select 1 from events where workstream_id = 'ws1' and type = 'user.message' and payload->>'text' = 'Now'`), 1);
+  assert.deepEqual((await f.engine.view(ref)).pending.map((message) => message.text), ["Also docs"], "the queued message still waits");
 
   const view = await f.engine.view(ref);
   assert.equal(view.spec.surface, "workstream");
-  assert.equal(view.turn?.id, run!.id);
+  assert.notEqual(view.turn?.id, run!.id, "the steer started the next run");
   assert.ok(view.entries.some((entry) => entry.text === "Add tests"));
 
   await assert.rejects(f.engine.send(ref, { text: "x", requestKey: "w4", adapter: "codex" }), /keeps its harness/);
