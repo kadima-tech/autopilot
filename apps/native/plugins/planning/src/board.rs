@@ -83,6 +83,15 @@ pub struct BoardState {
     /// The task whose details page is open.
     open: Option<String>,
     runs_expanded: bool,
+    /// The first screenshot the open ticket's gallery shows, and the
+    /// full-size viewer over it with the focus it takes and gives back.
+    gallery_first: usize,
+    viewer: Option<(Vec<autopilot_shared::images::AttachmentRef>, usize)>,
+    viewer_focus: gpui::FocusHandle,
+    focus_viewer: bool,
+    return_focus: Option<gpui::FocusHandle>,
+    /// The window's width, read at render, to size the gallery.
+    pub(crate) viewport_width: f32,
     /// The Skip design form on the open task: shown, its reason, and its write.
     skip_open: bool,
     skip_busy: bool,
@@ -158,6 +167,12 @@ impl BoardState {
             focused: None,
             open: None,
             runs_expanded: false,
+            gallery_first: 0,
+            viewer: None,
+            viewer_focus: cx.focus_handle(),
+            focus_viewer: false,
+            return_focus: None,
+            viewport_width: 900.,
             skip_open: false,
             skip_busy: false,
             skip_error: None,

@@ -11,6 +11,7 @@ use crate::planning::board::{
     blocked_label, is_running, move_status, neighbour_column, tracker_label,
 };
 use crate::ci::observed_mark;
+use crate::images::AttachmentRef;
 use crate::present::{age_words, now_seconds, plural, workstream_tone, Tone};
 
 /// Which designed state the view is in.
@@ -144,6 +145,12 @@ pub struct TaskDetail {
     pub linked: Vec<LinkedWork>,
     /// The newest workstream updates.
     pub activity: Vec<ActivityLine>,
+    /// The screenshots the newest result attached; empty means none, and the
+    /// view then omits the gallery rather than show an empty one.
+    pub screenshots: Vec<AttachmentRef>,
+    /// Whether to point at the project's saved memory: a finished ticket's
+    /// lessons are kept there, so it is the place to review what to remember.
+    pub memory_link: bool,
 }
 
 /// Activity lines shown.
@@ -486,6 +493,8 @@ pub fn task_detail_at(task: &ProjectTask, now: i64) -> TaskDetail {
         follow_ups: follow_ups(task),
         linked: linked_work(task, now),
         activity: activity(task, now),
+        screenshots: task.result_visuals().images,
+        memory_link: state == DetailState::Done,
         title: task.title.clone(),
         state,
         headline: headline(task).unwrap_or_else(|| state.label().to_owned()),
@@ -615,6 +624,19 @@ mod tests {
         draft.change_request = Some(ChangeRequest { number: 6, draft: true, ..Default::default() });
         assert_eq!(pull_request_of(&merged, 0).unwrap().label, "PR #5 · merged");
         assert_eq!(pull_request_of(&draft, 0).unwrap().label, "PR #6 · draft");
+    }
+
+    #[test]
+    fn screenshots_come_from_the_newest_result_and_memory_links_when_done() {
+        let mut t = task("done");
+        let mut w = ws("done");
+        w.result_images = vec![AttachmentRef::from_value(&serde_json::json!({"id": "a", "name": "a.png"})).unwrap()];
+        t.workstreams = vec![w];
+        let d = task_detail(&t);
+        assert_eq!(d.screenshots.len(), 1);
+        assert!(d.memory_link);
+        let open = task_detail(&task("in_progress"));
+        assert!(open.screenshots.is_empty() && !open.memory_link);
     }
 
     #[test]
