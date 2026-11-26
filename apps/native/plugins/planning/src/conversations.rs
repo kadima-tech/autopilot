@@ -67,8 +67,7 @@ impl PlanningScreen {
         }
         self._chat_events = Some(cx.subscribe(&chat, |this, _, _: &ChatEvent, cx| {
             // The message carried the references; they are spent.
-            this.board.selected.clear();
-            this.sync_references(cx);
+            this.clear_references(cx);
         }));
         self.chat = Some((conversation, chat));
         self.sync_references(cx);

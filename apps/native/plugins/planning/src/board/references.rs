@@ -25,7 +25,7 @@ impl PlanningScreen {
         self.sync_references(cx);
     }
 
-    pub(in crate::board) fn clear_references(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn clear_references(&mut self, cx: &mut Context<Self>) {
         self.board.selected.clear();
         self.sync_references(cx);
     }
