@@ -4,6 +4,7 @@
 use super::images::{attachment_row, mention_chip};
 use super::tone_line;
 use crate::registry::{kinds, ChatWidget, WidgetCx};
+use autopilot_shared::chat::a2ui::{self, Segment};
 use autopilot_shared::chat::{latest_thinking_line, ChatEntry};
 use autopilot_shared::images::{attachment_refs, prompt_layout, Inline, PromptBlock};
 use autopilot_shared::present::Tone;
@@ -124,7 +125,32 @@ impl ChatWidget for Answer {
         kinds::ANSWER
     }
 
-    fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, cx: &mut App) -> AnyElement {
+        // An answer without an A2UI block is one Markdown segment, rendered
+        // exactly as before; a block becomes its widget between the prose.
+        let segments = a2ui::split(entry.text());
+        let id = entry.markdown_id();
+        let mut parts: Vec<AnyElement> = Vec::new();
+        for (ix, segment) in segments.iter().enumerate() {
+            match segment {
+                Segment::Markdown(text) => parts.extend(markdown::render_message(
+                    text,
+                    &if ix == 0 { id.clone() } else { format!("{id}-{ix}") },
+                    &entry.key,
+                    ctx.links,
+                    ctx.selection,
+                )),
+                Segment::Widget(widget) => {
+                    let key = format!("{}#{ix}", entry.key);
+                    parts.push(
+                        ctx.actions
+                            .a2ui
+                            .view(&key, widget, &ctx.actions.reply, cx)
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
         let prose = div()
             .w_full()
             .min_w_0()
@@ -132,13 +158,7 @@ impl ChatWidget for Answer {
             .flex_col()
             .gap(px(8.))
             .line_height(px(19.))
-            .children(markdown::render_message(
-                entry.text(),
-                &entry.markdown_id(),
-                &entry.key,
-                ctx.links,
-                ctx.selection,
-            ));
+            .children(parts);
         labelled(entry, ctx).child(prose).into_any_element()
     }
 }
@@ -225,6 +245,8 @@ mod tests {
                 answer: Rc::new(|_, _, _| {}),
                 open_images: Rc::new(|_, _, _, _| {}),
                 begin_config: Rc::new(|_, _, _| {}),
+                reply: Rc::new(|_, _, _| {}),
+                a2ui: Default::default(),
                 chat: None,
             };
             let clocks = HashMap::new();
@@ -292,6 +314,8 @@ mod tests {
                 answer: Rc::new(|_, _, _| {}),
                 open_images: Rc::new(|_, _, _, _| {}),
                 begin_config: Rc::new(|_, _, _| {}),
+                reply: Rc::new(|_, _, _| {}),
+                a2ui: Default::default(),
                 chat: None,
             };
             let clocks = HashMap::new();
@@ -486,6 +510,8 @@ mod tests {
                     answer: Rc::new(|_, _, _| {}),
                     open_images: Rc::new(|_, _, _, _| {}),
                     begin_config: Rc::new(|_, _, _| {}),
+                    reply: Rc::new(|_, _, _| {}),
+                    a2ui: Default::default(),
                     chat: None,
                 },
                 clocks: HashMap::new(),

@@ -3,6 +3,7 @@
 //! request, a planning action…) live with their feature and are registered on
 //! top of [`builtins`].
 
+mod a2ui;
 mod activity;
 mod agent_stream;
 mod approval;
@@ -14,6 +15,7 @@ mod message;
 mod run_status;
 mod tool;
 
+pub use a2ui::{A2uiStore, A2uiView, Reply};
 pub use activity::Activity;
 pub use agent_stream::{GitCommit, RunProgress, TestResult};
 pub use tool::ToolCallRow;

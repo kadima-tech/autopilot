@@ -90,6 +90,8 @@ pub struct ChatView<S: ChatSource> {
     config: Option<ConfigurationRequestView>,
     config_secret: Entity<TextInput>,
     config_plain: Entity<TextInput>,
+    /// The A2UI widget views in the transcript.
+    a2ui: crate::widgets::A2uiStore,
     config_scope: ConfigurationScope,
     /// The pending message being edited in place, and its field.
     pending_edit: Option<String>,
@@ -203,6 +205,7 @@ impl<S: ChatSource> ChatView<S> {
             config: None,
             config_secret,
             config_plain,
+            a2ui: Default::default(),
             config_scope: ConfigurationScope::Project,
             pending_edit: None,
             pending_input,
@@ -978,7 +981,8 @@ impl<S: ChatSource> ChatView<S> {
 
     fn actions(&self, cx: &mut Context<Self>) -> ChatActions {
         let entity = cx.entity().downgrade();
-        let (decide, toggle, answer, open, config) = (
+        let (decide, toggle, answer, open, config, reply) = (
+            entity.clone(),
             entity.clone(),
             entity.clone(),
             entity.clone(),
@@ -1006,6 +1010,10 @@ impl<S: ChatSource> ChatView<S> {
             begin_config: Rc::new(move |request, window, cx| {
                 let _ = config.update(cx, |this, cx| this.begin_config(request, window, cx));
             }),
+            reply: Rc::new(move |text, _, cx| {
+                let _ = reply.update(cx, |this, cx| this.send_text(text, cx));
+            }),
+            a2ui: self.a2ui.clone(),
             chat: self.source.read(cx).draft_key(),
         }
     }
