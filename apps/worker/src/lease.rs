@@ -12,7 +12,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -39,7 +39,7 @@ use crate::state::Shared;
 use crate::vault::{credential_rejected_message, decrypt_lease_credential, looks_like_credential_rejection, Redactor};
 use crate::workspace::{
     control_url, expanded_git_env, lease_forge, local_only_head, materialise_design, prepare_git_worktree, prepare_shared_checkout, push_git_worktree, push_retryable,
-    rebase_control_url, rebase_tool_grants, rebase_tools, scratch_path, uncommit_turn, GitPushReport, PreparedGitWorktree, PushRefused,
+    rebase_control_url, rebase_tool_grants, rebase_tools, scratch_path, GitPushReport, PreparedGitWorktree, PushRefused,
 };
 
 /// Where one run's events, usage and logs go; every path is redacted.
@@ -296,11 +296,10 @@ fn push_failure_message(err: &anyhow::Error, computer: &str) -> String {
     format!("The work is committed on {computer} but was not pushed. {} {}", autopilot_worker_kit::error_text(err), kept_here(computer, push_refusal(err)))
 }
 
-/// Run one lease to its `complete` message. `keep_work` is set when the
-/// control plane cancelled to steer the turn: its unfinished work is kept.
-pub async fn run_chat_lease(shared: Arc<Shared>, lease: Lease, cancel: CancellationToken, keep_work: Arc<AtomicBool>) {
+/// Run one lease to its `complete` message.
+pub async fn run_chat_lease(shared: Arc<Shared>, lease: Lease, cancel: CancellationToken) {
     let harness = Registered(lease.adapter.clone());
-    run_lease_with(shared, lease, cancel, keep_work, &harness).await
+    run_lease_with(shared, lease, cancel, &harness).await
 }
 
 /// `run_chat_lease` with the harness given, so a test can stand in for one.
@@ -308,7 +307,6 @@ async fn run_lease_with(
     shared: Arc<Shared>,
     lease: Lease,
     cancel: CancellationToken,
-    keep_work: Arc<AtomicBool>,
     harness: &dyn TurnHarness,
 ) {
     let chat = chat_for_lease(lease.chat.as_ref(), lease.purpose, lease.conflict_fix.unwrap_or(false), tool_urls(&lease).as_ref());
@@ -363,10 +361,6 @@ async fn run_lease_with(
         }
         Err(failure) => {
             let aborted = cancel.is_cancelled();
-            // A forge push lands on the branch itself, so a cancelled turn's
-            // work is pushed only when the control plane asked to keep it.
-            let forge = matches!(lease.git, Some(LeaseGit::Forge(_)));
-            let dropped = aborted && forge && !keep_work.load(Ordering::SeqCst);
             let (mut message, report) = match failure {
                 Failure::Push(err) => (
                     push_failure_message(&err, &shared.name),
@@ -374,34 +368,34 @@ async fn run_lease_with(
                 ),
                 Failure::Turn(err) => {
                     let mut message = turn_failure_message(&err, &lease.adapter, git.harness_credential.as_ref());
-                    if dropped {
-                        if let Some(prepared) = git.prepared.as_ref() {
-                            uncommit_turn(prepared).await;
-                        }
-                        (message, GitPushReport { unpushed_head: unpushed_head(&lease, &git).await, ..Default::default() })
-                    } else {
-                        // Whatever the harness committed reaches the branch; the
-                        // control plane decides whether to integrate it.
-                        let keep = aborted.then(|| format!("Interrupted: {}", lease.task.title));
-                        let report = match push(&lease, &git, keep.as_deref()).await {
-                            Ok(report) => report,
-                            Err(push_error) => {
-                                let unpushed_head = unpushed_head(&lease, &git).await;
-                                let refused = push_refusal(&push_error);
-                                if unpushed_head.is_some() {
-                                    message = format!(
-                                        "{message}\nWhat this run committed was not pushed either. {} {}",
-                                        autopilot_worker_kit::error_text(&push_error),
-                                        kept_here(&shared.name, refused)
-                                    );
-                                }
-                                GitPushReport { unpushed_head, refused, ..Default::default() }
+                    // Everything the turn left, committed or not, reaches the
+                    // branch: the next run may land on another computer, and
+                    // work kept only on this one would be lost to it.
+                    let keep = format!("Interrupted: {}", lease.task.title);
+                    let report = match push(&lease, &git, Some(&keep)).await {
+                        Ok(report) => report,
+                        Err(push_error) => {
+                            let unpushed_head = unpushed_head(&lease, &git).await;
+                            let refused = push_refusal(&push_error);
+                            if unpushed_head.is_some() {
+                                message = format!(
+                                    "{message}\nWhat this run committed was not pushed either. {} {}",
+                                    autopilot_worker_kit::error_text(&push_error),
+                                    kept_here(&shared.name, refused)
+                                );
                             }
-                        };
-                        (message, report)
-                    }
+                            GitPushReport { unpushed_head, refused, ..Default::default() }
+                        }
+                    };
+                    (message, report)
                 }
             };
+            if shared.stopping.load(Ordering::SeqCst) {
+                // Not a cancellation: the control plane resumes the run, from the branch just pushed.
+                sink.log(&format!("stopped {} as the worker shuts down; its work is on the branch", lease.run_id));
+                heartbeat.abort();
+                return;
+            }
             message = redactor.text(&message);
             let mut fields = json!({ "status": if aborted { "cancelled" } else { "failed" }, "error": message, "usage": usage() });
             report_fields(&mut fields, report);
@@ -707,7 +701,7 @@ mod tests {
     use crate::workspace::testing::{accept_any_token, forge, forge_head, require_token};
     use crate::workspace::GitTransport;
     use autopilot_contracts::harness_credentials::{create_vault_key, encrypt_harness_credential};
-    use autopilot_worker_kit::git::commit_worktree_changes;
+    use autopilot_worker_kit::git::{commit_worktree_changes, git};
 
     const TOKEN: &str = "sk-ant-oat01-the-claude-token";
 
@@ -821,19 +815,24 @@ mod tests {
 
     /// Run the lease and return its `complete` message and every progress line.
     async fn run(runtime: &mut Runtime, lease: Lease, harness: &dyn TurnHarness) -> (Value, Vec<String>) {
-        run_lease_with(runtime.shared.clone(), lease, CancellationToken::new(), Arc::new(AtomicBool::new(false)), harness).await;
+        run_lease_with(runtime.shared.clone(), lease, CancellationToken::new(), harness).await;
+        sent(runtime).unwrap_or_else(|| panic!("the lease sent no complete message"))
+    }
+
+    /// The `complete` message the lease sent, if any, and every progress line before it.
+    fn sent(runtime: &mut Runtime) -> Option<(Value, Vec<String>)> {
         let mut progress = Vec::new();
         while let Ok(raw) = runtime.outbox.try_recv() {
             assert!(!raw.contains(TOKEN), "{raw}");
             let message: Value = serde_json::from_str(&raw).unwrap();
             if message.get("status").is_some() {
-                return (message, progress);
+                return Some((message, progress));
             }
             if message.pointer("/event/type").and_then(Value::as_str) == Some("run.progress") {
                 progress.push(message.pointer("/event/payload/message").and_then(Value::as_str).unwrap_or_default().to_owned());
             }
         }
-        panic!("the lease sent no complete message");
+        None
     }
 
     #[tokio::test]
@@ -870,5 +869,52 @@ mod tests {
         let told = idle.objective.lock().unwrap().clone();
         assert!(told.starts_with("Workspace note: this checkout already holds 1 commit from an earlier run of this workstream"), "{told}");
         assert!(told.ends_with("Do it"), "{told}");
+    }
+
+    /// A harness that leaves work uncommitted and is stopped mid-turn.
+    struct Stopped {
+        cancel: CancellationToken,
+        content: &'static str,
+    }
+
+    impl TurnHarness for Stopped {
+        fn run<'a>(&'a self, ctx: &'a AdapterContext) -> HarnessFuture<'a> {
+            Box::pin(async move {
+                tokio::fs::write(ctx.worktree.join("half.txt"), format!("{}\n", self.content)).await?;
+                self.cancel.cancel();
+                anyhow::bail!("stopped")
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stopped_turn_pushes_its_unfinished_work_and_a_shutdown_leaves_the_run_to_resume() {
+        let root = tempfile::tempdir().unwrap();
+        let (forge, url) = forge(root.path()).await;
+        let mut runtime = runtime(root.path());
+        let on_forge = |head: String| {
+            let forge = forge.clone();
+            async move { git(&forge, &["show", &format!("{head}:half.txt")]).await.ok() }
+        };
+
+        let cancel = CancellationToken::new();
+        run_lease_with(runtime.shared.clone(), lease(&runtime, "run_1", &url), cancel.clone(), &Stopped { cancel, content: "unfinished" }).await;
+        let (complete, _) = sent(&mut runtime).expect("a cancelled run reports itself");
+        assert_eq!(complete["status"], "cancelled", "{complete}");
+        let head = forge_head(&forge).await.expect("the unfinished work reached the branch");
+        assert_eq!(on_forge(head.clone()).await.as_deref(), Some("unfinished"));
+        assert_eq!(git(&forge, &["log", "-1", "--format=%s", &head]).await.unwrap(), "Interrupted: Add the feature");
+
+        runtime.shared.stopping.store(true, Ordering::SeqCst);
+        let cancel = CancellationToken::new();
+        let mut stopping = lease(&runtime, "run_2", &url);
+        if let Some(LeaseGit::Forge(forge)) = stopping.git.as_mut() {
+            forge.expected_head = Some(head.clone());
+        }
+        run_lease_with(runtime.shared.clone(), stopping, cancel.clone(), &Stopped { cancel, content: "more" }).await;
+        assert!(sent(&mut runtime).is_none(), "a shutdown is not a cancellation: the control plane resumes the run");
+        let after = forge_head(&forge).await.unwrap();
+        assert_ne!(after, head, "the second run's work was pushed too");
+        assert_eq!(on_forge(after).await.as_deref(), Some("more"));
     }
 }

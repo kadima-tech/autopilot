@@ -305,8 +305,6 @@ export class WorkstreamTurnSource implements TurnSource {
     try {
       const reported = msg.headSha?.trim();
       if (!reported || reported === git.headSha) return null;
-      // A plain cancel drops unfinished work, as in a shared worktree; a steering interrupt keeps it.
-      if (msg.status === "cancelled" && !this.commands.isInterrupted?.(msg.runId)) return null;
       const pushed = await this.repos.revParse(mirror, git.pushRef).catch(() => null);
       if (pushed !== reported) {
         return `The worker reported commit ${reported.slice(0, 12)}, but ${git.pushRef} is at ${pushed ? pushed.slice(0, 12) : "nothing"}; the run's work was not integrated.`;

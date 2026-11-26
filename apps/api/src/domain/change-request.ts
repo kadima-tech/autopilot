@@ -62,12 +62,3 @@ export function archivedChangeComment(workstreamTitle: string): string {
     "Restoring the workstream does not reopen this; reopen it here if the change is still wanted.",
   ].join("\n");
 }
-
-/** Why Autopilot closed the change request of a workstream that continues in a new one. */
-export function continuedChangeComment(nextTitle: string): string {
-  return [
-    `Closed by Autopilot: this work continues in the new workstream "${nextTitle}", which opens its own change when it is ready.`,
-    "",
-    "Reopen this here if it should still be reviewed on its own.",
-  ].join("\n");
-}
