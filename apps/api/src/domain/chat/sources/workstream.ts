@@ -629,6 +629,10 @@ export class WorkstreamTurnSource implements TurnSource {
          from runs r
          join tasks t on t.id = r.task_id
         where r.workstream_id = $1 and r.id <> $2 and r.status not in ('queued','leased','running')
+          -- A run that ended before any worker leased it (cancelled in the
+          -- queue) touched no checkout, so it must not hide the leftovers of
+          -- the attempt that did.
+          and (r.started_at is not null or r.runtime_id is not null or r.status = 'stalled')
         order by r.created_at desc
         limit 1`,
       [workstreamId, runId],
