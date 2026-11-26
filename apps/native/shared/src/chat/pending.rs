@@ -40,7 +40,7 @@ impl DeliveryMode {
     /// What switching to the other mode does, as its button says it.
     pub fn switch_label(self) -> &'static str {
         match self {
-            DeliveryMode::Queue => "Steer now",
+            DeliveryMode::Queue => "Send now",
             DeliveryMode::Steer => "Queue instead",
         }
     }
@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn queue_and_steer_read_differently_everywhere() {
         assert_ne!(DeliveryMode::Queue.label(), DeliveryMode::Steer.label());
-        assert_eq!(DeliveryMode::Queue.switch_label(), "Steer now");
+        assert_eq!(DeliveryMode::Queue.switch_label(), "Send now");
         assert_eq!(DeliveryMode::Steer.other(), DeliveryMode::Queue);
         assert!(message(DeliveryMode::Queue, "pending")
             .status_line()
