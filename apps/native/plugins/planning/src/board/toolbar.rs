@@ -99,6 +99,16 @@ impl PlanningScreen {
             )
             .child(div().flex_1())
             .child(
+                Chip::new("Select tickets")
+                    .active(self.board.selecting)
+                    .on_click(
+                        "board-select-tickets",
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.set_selecting(!this.board.selecting, cx)
+                        }),
+                    ),
+            )
+            .child(
                 Button::new("board-new-task", "+ New task")
                     .primary()
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {

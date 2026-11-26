@@ -11,6 +11,7 @@ mod detail;
 mod discovery;
 mod drag;
 mod investigation;
+mod references;
 mod new_task;
 mod toolbar;
 
@@ -29,7 +30,7 @@ use column::board_columns;
 use discovery::DiscoveryForm;
 use new_task::{NewTaskDialog, NewTaskEvent};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, SharedString, Subscription,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, KeyDownEvent, SharedString, Subscription,
     Window,
 };
 use std::cell::RefCell;
@@ -73,6 +74,10 @@ pub struct BoardState {
     drop_target: Option<(String, &'static str, DropPosition)>,
     error: Option<String>,
     notice: Option<String>,
+    /// The tickets selected as references for the composer, in the order
+    /// they were picked, and whether plain clicks select.
+    selected: Vec<String>,
+    selecting: bool,
     /// The card a task reference opened.
     focused: Option<String>,
     /// The task whose details page is open.
@@ -148,6 +153,8 @@ impl BoardState {
             drop_target: None,
             error: None,
             notice: None,
+            selected: Vec::new(),
+            selecting: false,
             focused: None,
             open: None,
             runs_expanded: false,
@@ -388,6 +395,11 @@ impl PlanningScreen {
             .min_w_0()
             .flex()
             .flex_col()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && this.board.selecting {
+                    this.set_selecting(false, cx);
+                }
+            }))
             .child(self.render_board_head(&view, &filters, cx))
             .child(self.render_scope_bar(&view, &filters, cx))
             .when(self.board.identity_open, |el| {
@@ -404,6 +416,7 @@ impl PlanningScreen {
                 el.child(self.render_empty(&view, &filters, cx))
             })
             .child(board_columns(columns))
+            .child(self.render_references(tasks, cx))
             .children(self.board.new_task.as_ref().map(|(dialog, _)| dialog.clone()))
             .into_any_element()
     }
