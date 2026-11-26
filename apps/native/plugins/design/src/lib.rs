@@ -18,6 +18,7 @@ mod widgets;
 
 pub use plugin::DesignPlugin;
 
+use autopilot_shared::harness::RequestFields;
 use autopilot_kit::screen::{self, header, list_column, list_note, ScreenEvent};
 use autopilot_kit::sidebar::{tools, Row, RowGroup};
 use autopilot_chat::{
@@ -31,7 +32,7 @@ use autopilot_shared::chat::{approval_ids, open_approvals, ChatRef, ChatSurface,
 use autopilot_shared::design::questions::answer_entry;
 use autopilot_shared::design::{
     design_composer, design_groups, design_tasks, empty_note, message_payload, next_step,
-    pick_command, row_meta, row_tone, stage_label, step_command, DesignGroup, DesignOption,
+    pick_command, with_selected_harness, row_meta, row_tone, stage_label, step_command, DesignGroup, DesignOption,
     DesignReview, DesignTab, ProjectTask, OPEN_OPTIONS,
 };
 use autopilot_shared::present::palette::{NEW_DESIGN, SEARCH_PLACEHOLDER};
@@ -145,7 +146,7 @@ impl ChatBackend for DesignBackend {
         command(client, "design.message.send", payload)
     }
 
-    fn decide(&self, client: &ApiClient, target: &str, decision: &str) -> Outcome {
+    fn decide(&self, client: &ApiClient, target: &str, decision: &str, harness: &RequestFields) -> Outcome {
         let approval = self.approvals.lock().is_ok_and(|open| open.contains(target));
         if let Some(command) = approval.then(|| approval_command(target, decision)).flatten() {
             return command.run(client).map(|_| None);
@@ -155,7 +156,7 @@ impl ChatBackend for DesignBackend {
             .map_err(|error| error.message())?;
         let (kind, payload) = step_command(&review, target)
             .ok_or_else(|| "This step is no longer available.".to_owned())?;
-        command(client, kind, payload)
+        command(client, kind, with_selected_harness(payload, harness))
     }
 
     fn changed(&self, message: &StreamMessage) -> bool {
@@ -590,7 +591,16 @@ impl DesignScreen {
         if self.picking.is_some() {
             return;
         }
+        let harness = match open.chat.read(cx).selected_harness(cx) {
+            Ok(harness) => harness,
+            Err(message) => {
+                self.pick_error = Some(message);
+                cx.notify();
+                return;
+            }
+        };
         let (kind, payload) = pick_command(&open.id, &option);
+        let payload = with_selected_harness(payload, &harness);
         let source = open.chat.read(cx).source().clone();
         self.picking = Some(option.id.clone());
         self.pick_error = None;

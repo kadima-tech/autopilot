@@ -154,6 +154,7 @@ import {
 import {
   decideDesignDirection,
   decideDesignGate,
+  designHarnessFields,
   pickDesignOption,
   runDesignPrototype,
   runDesignStage,
@@ -1034,6 +1035,7 @@ export class CommandService {
             if (stage) {
               const continued = await runDesignStage(this.db, {
                 reviewId: review.id, stage,
+                ...designHarnessFields(input.payload),
                 notes: input.payload.decision === "rejected" ? input.payload.note : "",
               }, this.designStageExecution());
               if (continued.ok) review = continued.review;

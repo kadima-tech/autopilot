@@ -9,7 +9,7 @@ use autopilot_kit::screen;
 use autopilot_chat::Outcome;
 use autopilot_shared::api::{run_command, ApiClient, ApiResult};
 use autopilot_shared::design::{
-    carried_forward_label, count_label, count_payload, prototype_payload, prototype_state_label,
+    carried_forward_label, count_label, count_payload, prototype_payload, prototype_state_label, with_selected_harness,
     prototype_tone, selection_payload, session_stage_label, DesignOption, DesignReview, DesignTab,
 };
 use autopilot_shared::present::{plural, Tone};
@@ -343,7 +343,15 @@ impl DesignScreen {
         if self.picking.is_some() {
             return;
         }
-        let payload = prototype_payload(&open.id, &option.id);
+        let harness = match open.chat.read(cx).selected_harness(cx) {
+            Ok(harness) => harness,
+            Err(message) => {
+                self.pick_error = Some(message);
+                cx.notify();
+                return;
+            }
+        };
+        let payload = with_selected_harness(prototype_payload(&open.id, &option.id), &harness);
         let source = open.chat.read(cx).source().clone();
         self.picking = Some(option.id.clone());
         self.pick_error = None;

@@ -1818,6 +1818,7 @@ export const CommandPayloads = {
     harness: z.string().trim().min(1).optional(),
     /** Model for this stage; the harness default is used when omitted. */
     model: z.string().trim().max(200).optional(),
+    profileId: z.string().trim().min(1).max(200).optional(),
     notes: z.string().max(20000).default(""),
     count: z.number().int().min(1).max(8).optional(),
   }),
@@ -1857,6 +1858,7 @@ export const CommandPayloads = {
     directionId: z.string().trim().min(1),
     harness: z.string().trim().min(1).optional(),
     model: z.string().trim().max(200).optional(),
+    profileId: z.string().trim().min(1).max(200).optional(),
     notes: z.string().max(20000).default(""),
   }),
   /**
@@ -1871,6 +1873,9 @@ export const CommandPayloads = {
     /** Required for G2; must be an id declared by the directions version. */
     directionId: z.string().trim().min(1).optional(),
     note: z.string().max(4000).default(""),
+    harness: z.string().trim().min(1).optional(),
+    model: z.string().trim().max(200).optional(),
+    profileId: z.string().trim().min(1).max(200).optional(),
   }),
   /**
    * Start (or continue) the design loop owned by a design ticket.
@@ -1916,6 +1921,9 @@ export const CommandPayloads = {
     reviewId: Id,
     optionId: z.string().trim().min(1),
     note: z.string().max(4000).default(""),
+    harness: z.string().trim().min(1).optional(),
+    model: z.string().trim().max(200).optional(),
+    profileId: z.string().trim().min(1).max(200).optional(),
   }),
   "app.settings.update": z.object({
     autoUpdate: z.boolean().optional(),

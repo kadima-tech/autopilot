@@ -11,6 +11,7 @@ use crate::chat::{
     WidgetKind,
 };
 use crate::de;
+use crate::harness::RequestFields;
 use crate::images::AttachmentRef;
 use crate::present::{plural, Tone};
 use crate::visual_evidence::{self, RunVisuals, VisualEvidenceView};
@@ -1614,7 +1615,23 @@ pub fn message_payload(
     profile_id: Option<&str>,
     model: Option<&str>,
 ) -> Value {
-    let mut payload = json!({ "reviewId": review_id, "text": text.trim() });
+    with_harness(
+        json!({ "reviewId": review_id, "text": text.trim() }),
+        harness,
+        profile_id,
+        model,
+    )
+}
+
+/// Adds the harness, account and model a design action should run on to its
+/// payload; a chosen harness carries the default model sentinel when no model
+/// is named. Nothing chosen leaves the payload as it is, so routing decides.
+pub fn with_harness(
+    mut payload: Value,
+    harness: Option<&str>,
+    profile_id: Option<&str>,
+    model: Option<&str>,
+) -> Value {
     let harness = harness.map(str::trim).filter(|h| !h.is_empty());
     let model = model.map(str::trim).filter(|m| !m.is_empty());
     if let Some(harness) = harness {
@@ -1627,6 +1644,16 @@ pub fn message_payload(
         payload["model"] = json!(model.unwrap_or(HARNESS_DEFAULT_MODEL));
     }
     payload
+}
+
+/// [`with_harness`] for what the composer has selected.
+pub fn with_selected_harness(payload: Value, fields: &RequestFields) -> Value {
+    with_harness(
+        payload,
+        fields.adapter.as_deref(),
+        fields.profile_id.as_deref(),
+        fields.model.as_deref(),
+    )
 }
 
 impl ApiClient {
@@ -1787,6 +1814,25 @@ mod tests {
             ],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_next_step_runs_on_the_selected_harness() {
+        let chosen = RequestFields {
+            adapter: Some("codex".into()),
+            profile_id: Some("prof_work".into()),
+            model: None,
+        };
+        let payload = with_selected_harness(json!({ "reviewId": "r1" }), &chosen);
+        assert_eq!(payload["harness"], "codex");
+        assert_eq!(payload["profileId"], "prof_work");
+        assert_eq!(payload["model"], json!(HARNESS_DEFAULT_MODEL));
+        let (_, step) = step_command(&review(Some("g1")), "gate:g1:b2").unwrap();
+        assert_eq!(with_selected_harness(step, &chosen)["harness"], "codex");
+        assert_eq!(
+            with_selected_harness(json!({ "reviewId": "r1" }), &RequestFields::default()),
+            json!({ "reviewId": "r1" })
+        );
     }
 
     #[test]
