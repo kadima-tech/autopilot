@@ -95,3 +95,12 @@ test("ticket images follow the user's attachments and never exceed the attachmen
   const prepared = prepareAttachments(merged);
   assert.equal(prepared.at(-1)?.name, "ticket");
 });
+
+test("a ticket image already attached under its name is not added again", () => {
+  const image = { name: "ticket", mimeType: "image/png", data: PNG.toString("base64") };
+  const carried = [{ ...image, data: `data:image/png;base64,${image.data}` }];
+  assert.deepEqual(
+    withTicketImages(carried, [image, { ...image, name: "other" }]).map((raw) => (raw as { name: string }).name),
+    ["ticket", "other"],
+  );
+});

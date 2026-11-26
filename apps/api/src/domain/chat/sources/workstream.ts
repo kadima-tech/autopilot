@@ -37,7 +37,7 @@ import { configuredAccounts } from "../../accounts";
 import { checkHarnessAccess, queuedWithoutAccount, OPENSHELL_UNAVAILABLE, openShellAvailable } from "../harness-resolver";
 import { resumeSessionId as resumeHarnessSession } from "../harness-session";
 import { HARNESS_SPECS } from "../specs";
-import { captureRunTaskSnapshot } from "../../run-task-snapshot";
+import { captureRunTaskSnapshot, ticketBriefPrompt } from "../../run-task-snapshot";
 import { captureRunContextSnapshot } from "../../run-context-snapshot";
 import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
 import { effectiveConfiguration } from "../../app-settings";
@@ -986,7 +986,7 @@ export class WorkstreamTurnSource implements TurnSource {
 
     // Captured before the design handoff, so a run stopped for a missing
     // design still records the ticket it was given.
-    await captureRunTaskSnapshot(this.db, {
+    const ticket = await captureRunTaskSnapshot(this.db, {
       runId: String(run.id),
       projectTaskId: run.ws_project_task_id ?? null,
       attachments: attachmentSnapshot,
@@ -1007,6 +1007,9 @@ export class WorkstreamTurnSource implements TurnSource {
       },
       { includeBody: Boolean(gitLease) },
     );
+    // The ticket itself, as captured for this run: the objective may only say
+    // to deliver it, or be a continued workstream's transcript.
+    task.objective += ticketBriefPrompt(ticket, task.objective);
     // The project's own instructions (toolchains, how to run, test and
     // screenshot it, and its rules) reach every engineering run.
     const playbook = projectPlaybook(projectConfiguration);
