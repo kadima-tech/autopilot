@@ -15,7 +15,7 @@ mod message;
 mod run_status;
 mod tool;
 
-pub use a2ui::{A2uiStore, A2uiView, Reply};
+pub use a2ui::{A2uiStore, Reply, SurfaceView};
 pub use activity::Activity;
 pub use agent_stream::{GitCommit, RunProgress, TestResult};
 pub use tool::ToolCallRow;
