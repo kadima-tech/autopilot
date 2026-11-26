@@ -330,6 +330,8 @@ impl PlanningScreen {
         };
         let screen_entity = cx.entity().downgrade();
         let focused = self.board.focused.as_deref() == Some(id.as_str());
+        let selected = self.board.selected.contains(&id);
+        let selecting = self.board.selecting;
         let (move_id, drop_id, can_drop_id) = (id.clone(), id.clone(), id.clone());
 
         div()
@@ -345,7 +347,12 @@ impl PlanningScreen {
             .pb(px(8.))
             .rounded(px(8.))
             .border_1()
-            .border_color(color(if focused { base.accent } else { base.line }))
+            .border_color(color(if focused || selected {
+                base.accent
+            } else {
+                base.line
+            }))
+            .when(selected, |el| el.bg(color(base.accent_dim)))
             .when(blocked.is_some() || ignored, |el| el.border_dashed())
             .bg(color(base.panel_2))
             .cursor_grab()
@@ -403,9 +410,17 @@ impl PlanningScreen {
                             .flex_1()
                             .min_w_0()
                             .cursor_pointer()
-                            .tooltip(tooltip("Open the task details"))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.open_task(open_id.clone(), cx)
+                            .tooltip(tooltip(if selecting {
+                                "Select or deselect this ticket"
+                            } else {
+                                "Open the task details (⌘-click to reference it)"
+                            }))
+                            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                if selecting || event.modifiers().secondary() {
+                                    this.toggle_reference(open_id.clone(), cx)
+                                } else {
+                                    this.open_task(open_id.clone(), cx)
+                                }
                             }))
                             .text_size(px(12.5))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -414,6 +429,15 @@ impl PlanningScreen {
                     )
                     .child(controls),
             )
+            .when(selected, |el| {
+                el.child(
+                    div()
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(base.accent))
+                        .child("✓ Selected"),
+                )
+            })
             .when_some(blocked, |el, (label, detail)| {
                 el.child(
                     div()

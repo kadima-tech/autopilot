@@ -24,7 +24,7 @@ use autopilot_ui::selection::TranscriptSelection;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, EmptyNote, ImageViewer, InputEvent, Segmented, TextInput};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Focusable,
+    div, prelude::*, px, AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     KeyDownEvent, ScrollHandle, SharedString, Task, WeakEntity, Window,
 };
 use std::collections::{HashMap, HashSet};
@@ -96,7 +96,18 @@ pub struct ChatView<S: ChatSource> {
     pending_input: Entity<TextInput>,
     /// A policy switch the host owns, shown in the composer.
     policy: Option<PolicyControl>,
+    /// Context the host shows beside the composer; the next message sent from
+    /// the composer carries it ahead of the user's text.
+    context: Option<String>,
 }
+
+/// What a chat tells its host.
+pub enum ChatEvent {
+    /// The composer's message was delivered; its context was consumed.
+    Sent,
+}
+
+impl<S: ChatSource> EventEmitter<ChatEvent> for ChatView<S> {}
 
 /// The write key for storing a value; one protected reply at a time.
 fn save_config_key(request_id: &str) -> String {
@@ -207,6 +218,7 @@ impl<S: ChatSource> ChatView<S> {
             pending_edit: None,
             pending_input,
             policy: None,
+            context: None,
         };
         view.source_changed(cx);
         view
@@ -230,6 +242,11 @@ impl<S: ChatSource> ChatView<S> {
 
     pub fn focus_composer(&self, window: &mut Window, cx: &App) {
         window.focus(&self.input.focus_handle(cx));
+    }
+
+    /// Context sent with the next composer message (`None` to drop it).
+    pub fn set_context(&mut self, context: Option<String>) {
+        self.context = context;
     }
 
     pub fn set_policy(&mut self, policy: Option<PolicyControl>, cx: &mut Context<Self>) {
@@ -727,9 +744,13 @@ impl<S: ChatSource> ChatView<S> {
             .clone()
             .filter(|_| draft)
             .map(|key| (key, text.clone()));
+        let wire = match self.context.as_deref().filter(|_| draft) {
+            Some(context) => format!("{context}\n\n{text}"),
+            None => text,
+        };
         let task = self
             .source
-            .update(cx, |source, cx| source.send(text, images, mode, cx));
+            .update(cx, |source, cx| source.send(wire, images, mode, cx));
         let task = match kept {
             Some((key, text)) => cx.spawn(async move |_, cx| {
                 let outcome = task.await;
@@ -748,6 +769,9 @@ impl<S: ChatSource> ChatView<S> {
         self.answering = None;
         self.images.clear();
         self.input.update(cx, |input, cx| input.clear(cx));
+        if self.context.take().is_some() {
+            cx.emit(ChatEvent::Sent);
+        }
     }
 
     fn pick_images(&mut self, cx: &mut Context<Self>) {
