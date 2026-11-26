@@ -1026,6 +1026,16 @@ fn player(kind: Player, title: &str, url: Option<&str>, poster: Option<&str>, su
     }
 }
 
+/// What the surface's frame holds. The frame is already a card, so a root
+/// `Card` (how agents usually start a surface) is that frame rather than a
+/// second border inside it.
+fn framed(root: &Node) -> &Node {
+    match &root.kind {
+        Kind::Card(child) if !root.accessibility.hidden => child,
+        _ => root,
+    }
+}
+
 impl Render for SurfaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let resolved = self
@@ -1046,7 +1056,7 @@ impl Render for SurfaceView {
         let Some(root) = resolved.root else {
             return div().into_any_element();
         };
-        let body = self.draw(&root, window, cx);
+        let body = self.draw(framed(&root), window, cx);
         let base = theme().base;
         div()
             .w_full()
@@ -1119,6 +1129,25 @@ mod tests {
 
     /// Media, icons and an open date picker draw, and the picker opens on
     /// the value's month.
+    /// One border around a surface whose root is a `Card`: the card's
+    /// content sits directly in the surface's frame.
+    #[test]
+    fn a_root_card_is_the_surface_frame() {
+        let root = |components: Value| {
+            let create = json!({"version": "1.0", "createSurface": {"surfaceId": "c", "catalogId": BASIC_CATALOG_ID,
+                "components": components}});
+            let text = format!("```a2ui\n{}\n```\n", Value::Array(vec![create]));
+            let mut session = Session::default();
+            session.sync([Entry { key: "a", text: &text }]);
+            session.surface("c").unwrap().resolve().root.unwrap()
+        };
+        let text = json!({"id": "t", "component": "Text", "text": "Hi"});
+        let card = root(json!([{"id": "root", "component": "Card", "child": "t"}, text.clone()]));
+        assert_eq!(framed(&card).id, "t");
+        let column = root(json!([{"id": "root", "component": "Column", "children": ["t"]}, text]));
+        assert_eq!(framed(&column).id, "root");
+    }
+
     #[gpui::test]
     fn media_icons_and_the_picker_draw(cx: &mut TestAppContext) {
         cx.update(autopilot_ui::init);
