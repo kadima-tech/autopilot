@@ -58,6 +58,49 @@ impl PlanningScreen {
         cx.notify();
     }
 
+    /// The strip under the board header while tickets are selected: how many,
+    /// and a way to drop the selection. Nothing when none are selected.
+    pub(super) fn render_selection_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let count = self.referenced().len();
+        if count == 0 {
+            return div().into_any_element();
+        }
+        let base = theme().base;
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .mx(px(20.))
+            .mb(px(8.))
+            .px(px(12.))
+            .py(px(6.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(color(base.line_soft))
+            .child(
+                div()
+                    .text_size(text::small())
+                    .text_color(color(base.text))
+                    .child(if count == 1 {
+                        "1 ticket selected".to_owned()
+                    } else {
+                        format!("{count} tickets selected")
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(text::small())
+                    .text_color(color(base.dim))
+                    .child("References stay with your draft"),
+            )
+            .child(Button::new("board-clear-selection", "Clear selection").on_click(
+                cx.listener(|this, _: &ClickEvent, _, cx| this.clear_references(cx)),
+            ))
+            .into_any_element()
+    }
+
     /// The reference list above the composer; nothing until tickets are
     /// being selected or are selected.
     pub(super) fn render_references(

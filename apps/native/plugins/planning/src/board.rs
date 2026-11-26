@@ -396,8 +396,14 @@ impl PlanningScreen {
             .flex()
             .flex_col()
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && this.board.selecting {
-                    this.set_selecting(false, cx);
+                match event.keystroke.key.as_str() {
+                    "escape" if this.board.selecting => this.set_selecting(false, cx),
+                    "space" if this.board.selecting => {
+                        if let Some(id) = this.board.focused.clone() {
+                            this.toggle_reference(id, cx);
+                        }
+                    }
+                    _ => {}
                 }
             }))
             .child(self.render_board_head(&view, &filters, cx))
@@ -415,6 +421,7 @@ impl PlanningScreen {
             .when(view.shown == 0, |el| {
                 el.child(self.render_empty(&view, &filters, cx))
             })
+            .child(self.render_selection_bar(cx))
             .child(board_columns(columns))
             .child(self.render_references(tasks, cx))
             .children(self.board.new_task.as_ref().map(|(dialog, _)| dialog.clone()))
