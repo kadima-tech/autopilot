@@ -27,20 +27,20 @@ paths:
               schema:
                 type: object
                 properties:
-                  canvas: { $ref: "#/components/schemas/DesignCanvasDoc" }
+                  canvas: { $ref: "#/components/schemas/CanvasDoc" }
                   preview:
                     description: The document with its pending change applied; null when nothing is pending or the change no longer applies.
                     oneOf:
-                      - $ref: "#/components/schemas/DesignCanvasDoc"
+                      - $ref: "#/components/schemas/CanvasDoc"
                       - type: "null"
-                  history: { type: array, items: { $ref: "#/components/schemas/DesignCanvasVersionSummary" } }
+                  history: { type: array, items: { $ref: "#/components/schemas/VersionSummary" } }
                   links:
                     type: object
                     properties:
                       conversationId: { type: [string, "null"], description: "The canvas design agent's conversation; null until it is first opened." }
                     required: [conversationId]
                   tokens: { $ref: "#/components/schemas/DesignTokens" }
-                  tickets: { type: array, description: The project's design tickets that are not done or cancelled., items: { $ref: "#/components/schemas/DesignCanvasTicket" } }
+                  tickets: { type: array, description: The project's design tickets that are not done or cancelled., items: { $ref: "#/components/schemas/CanvasTicket" } }
                 required: [canvas, preview, history, links, tokens, tickets]
               example:
                 canvas:
@@ -237,8 +237,8 @@ paths:
               schema:
                 type: object
                 properties:
-                  ticket: { $ref: "#/components/schemas/DesignCanvasTicket" }
-                  canvas: { $ref: "#/components/schemas/DesignCanvasDoc" }
+                  ticket: { $ref: "#/components/schemas/CanvasTicket" }
+                  canvas: { $ref: "#/components/schemas/CanvasDoc" }
                   tokens: { $ref: "#/components/schemas/DesignTokens" }
                 required: [ticket, canvas, tokens]
               example:
@@ -280,7 +280,7 @@ paths:
                 type: object
                 properties:
                   ok: { type: boolean, const: true }
-                  ticket: { $ref: "#/components/schemas/DesignCanvasTicket" }
+                  ticket: { $ref: "#/components/schemas/CanvasTicket" }
                 required: [ok, ticket]
               example:
                 ok: true
@@ -327,7 +327,7 @@ paths:
                 type: object
                 properties:
                   ok: { type: boolean, const: true }
-                  link: { $ref: "#/components/schemas/DesignCanvasTicketLink" }
+                  link: { $ref: "#/components/schemas/TicketLink" }
                 required: [ok, link]
               example: { ok: true, link: { view: null, chosen: p1, approved: null, pickedAt: "2026-11-27T10:00:00.000Z" } }
         "400":
@@ -448,7 +448,7 @@ paths:
                 properties:
                   ok: { type: boolean, const: true }
                   conversationId: { type: string, description: "The sub-agent's new conversation." }
-                  canvas: { $ref: "#/components/schemas/DesignCanvasDoc" }
+                  canvas: { $ref: "#/components/schemas/CanvasDoc" }
                 required: [ok, conversationId, canvas]
               example:
                 ok: true
@@ -485,7 +485,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  version: { $ref: "#/components/schemas/DesignCanvasVersion" }
+                  version: { $ref: "#/components/schemas/CanvasVersion" }
                 required: [version]
               example:
                 version:
@@ -656,7 +656,7 @@ components:
           minItems: 1
           maxItems: 200
           description: The operations, applied in order, whole or not at all. Each is checked against its operation's own fields.
-          items: { $ref: "#/components/schemas/DesignCanvasOp" }
+          items: { $ref: "#/components/schemas/CanvasOp" }
         title:
           type: string
           maxLength: 200
@@ -666,161 +666,9 @@ components:
           default: false
           description: Keep the batch as the pending change (the user's draft) instead of applying it.
       required: [ops]
-    DesignCanvasOp:
-      type: object
-      description: |
-        One canvas operation. `room.add|update|remove|current|merge` and
-        `rooms.combine` work on rooms, `frame.add|update|remove` on frames and
-        `node.add|update|move|remove` on the elements of a design frame. Their
-        fields are declared with `CanvasOp` in `plugins/canvas/canvas.ts`.
-      properties:
-        op:
-          type: string
-          enum: [room.add, room.update, room.remove, room.current, room.merge, rooms.combine, frame.add, frame.update, frame.remove, node.add, node.update, node.move, node.remove]
-      required: [op]
-      additionalProperties: true
     DesignCanvasAnswer:
       type: object
       properties:
         ok: { type: boolean, const: true }
-        canvas: { $ref: "#/components/schemas/DesignCanvasDoc" }
+        canvas: { $ref: "#/components/schemas/CanvasDoc" }
       required: [ok, canvas]
-    DesignCanvasDoc:
-      type: object
-      description: A canvas document. A design ticket's isolated canvas has the `projectId` `<project>:<ticket>`.
-      properties:
-        projectId: { type: string }
-        revision: { type: integer, minimum: 0, description: The version it is at; every change adds one. }
-        rooms: { type: array, items: { $ref: "#/components/schemas/DesignCanvasRoom" } }
-        frames: { type: array, items: { $ref: "#/components/schemas/DesignCanvasFrame" } }
-        pending:
-          description: The change waiting for review (the agent's proposal or the user's draft); null when there is none.
-          oneOf:
-            - $ref: "#/components/schemas/DesignCanvasPendingChange"
-            - type: "null"
-        updatedAt: { type: string, format: date-time }
-      required: [projectId, revision, rooms, frames, pending, updatedAt]
-    DesignCanvasRoom:
-      type: object
-      description: The `app` room is the product as it is; a `proposal` room is a direction for a feature (or, on a ticket's canvas, a round).
-      properties:
-        id: { type: string }
-        title: { type: string }
-        brief: { type: string, description: What the direction is about. }
-        role: { type: string, enum: [app, proposal] }
-        feature: { type: string, description: The feature a proposal is a direction for; empty for an app room. }
-        app: { type: string, description: The app room a proposal is for; absent for the project's first app. }
-        application: { type: string, description: The project application an app room shows; absent for the first. }
-        current: { type: boolean, description: The direction made current among its feature's alternatives. }
-        merged: { type: boolean, description: The direction has been added to the app room. }
-        author: { $ref: "#/components/schemas/DesignCanvasAuthor" }
-        stamp: { type: string, description: "How the app labels the room (\"App\", or the direction's letter). Sent only by the reads: the canvas, a ticket's canvas, a version and a reset." }
-      required: [id, title, brief, role, feature, current, merged, author]
-    DesignCanvasFrame:
-      type: object
-      description: One screen on the canvas.
-      properties:
-        id: { type: string }
-        room: { type: string }
-        name: { type: string, description: "The screen's name, on the frame's tag." }
-        heading: { type: string }
-        detail: { type: string }
-        action: { type: string, description: The primary action's label; its link is `next`. }
-        next: { type: [string, "null"], description: The frame the action leads to. }
-        x: { type: number }
-        y: { type: number }
-        note: { type: string }
-        proposal: { type: string, description: "On a ticket's canvas, the proposal the frame belongs to; empty when it is a proposal by itself." }
-        style: { type: string, enum: [project, local] }
-        kind: { type: string, enum: [screen, design, html, image] }
-        html: { type: string, description: "A full HTML page, for `kind: html`." }
-        image: { type: string, description: "An image URL or data URI, for `kind: image`." }
-        design:
-          type: [object, "null"]
-          description: "The screen as an element tree (`DesignNode` in `plugins/canvas/design.ts`), for `kind: design`."
-        author: { $ref: "#/components/schemas/DesignCanvasAuthor" }
-      required: [id, room, name, heading, detail, action, next, x, y, note, style, kind, html, image, design, author]
-    DesignCanvasPendingChange:
-      type: object
-      properties:
-        id: { type: string }
-        summary: { type: string }
-        ops: { type: array, items: { $ref: "#/components/schemas/DesignCanvasOp" } }
-        baseRevision: { type: integer, description: The revision it was made against; accepting it on a later one needs a refresh first. }
-        createdAt: { type: string, format: date-time }
-        author: { $ref: "#/components/schemas/DesignCanvasAuthor" }
-      required: [id, summary, ops, baseRevision, createdAt]
-    DesignCanvasVersionSummary:
-      type: object
-      description: One entry of the canvas's history (the last 80 versions).
-      properties:
-        revision: { type: integer }
-        title: { type: string }
-        author: { $ref: "#/components/schemas/DesignCanvasAuthor" }
-        at: { type: string, format: date-time }
-      required: [revision, title, author, at]
-    DesignCanvasVersion:
-      type: object
-      properties:
-        revision: { type: integer }
-        title: { type: string }
-        author: { $ref: "#/components/schemas/DesignCanvasAuthor" }
-        at: { type: string, format: date-time }
-        rooms: { type: array, items: { $ref: "#/components/schemas/DesignCanvasRoom" } }
-        frames: { type: array, items: { $ref: "#/components/schemas/DesignCanvasFrame" } }
-      required: [revision, title, author, at, rooms, frames]
-    DesignCanvasAuthor:
-      type: string
-      enum: [user, agent]
-    DesignCanvasTicket:
-      type: object
-      description: A design ticket as the Canvas view lists it.
-      properties:
-        id: { type: string }
-        title: { type: string }
-        status: { type: string }
-        feature: { type: string, description: "The title of the feature ticket the design serves; empty when none." }
-        view: { type: [string, "null"], description: The app-room frame the ticket is about, when one is known. }
-        viewName: { type: string }
-        picked: { type: boolean, description: Picked up from the canvas. }
-        rounds: { type: integer }
-        proposals: { type: integer }
-        chosen: { type: [string, "null"], description: The chosen proposal's key. }
-        approved: { type: [string, "null"], description: The approved proposal's key, once one is. }
-        conversationId: { type: [string, "null"], description: "The design sub-agent's conversation, once picked up." }
-      required: [id, title, status, feature, view, viewName, picked, rounds, proposals, chosen, approved, conversationId]
-    DesignCanvasTicketLink:
-      type: object
-      description: What is kept beside a ticket's isolated canvas.
-      properties:
-        view: { type: [string, "null"] }
-        chosen: { type: [string, "null"] }
-        approved: { type: [string, "null"] }
-        pickedAt: { type: string, format: date-time }
-      required: [view, chosen, approved, pickedAt]
-    DesignTokens:
-      type: object
-      description: The design system design frames use (`DESIGN_TOKENS` in `plugins/canvas/design.ts`).
-      properties:
-        colors: { type: object, description: Colour roles, as hex colours., additionalProperties: { type: string } }
-        type:
-          type: object
-          description: Each text style's size, line height and weight.
-          additionalProperties:
-            type: object
-            properties:
-              size: { type: number }
-              lineHeight: { type: number }
-              weight: { type: number }
-            required: [size, lineHeight, weight]
-        grid: { type: number, description: Spacing, padding and gaps sit on this grid. }
-        radius: { type: object, additionalProperties: { type: number } }
-        minTarget: { type: number, description: "The smallest a pointer target may be, in points." }
-        contrast:
-          type: object
-          description: WCAG AA contrast for body and large text.
-          properties:
-            body: { type: number }
-            large: { type: number }
-          required: [body, large]
-      required: [colors, type, grid, radius, minTarget, contrast]

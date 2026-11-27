@@ -65,7 +65,7 @@ paths:
           x-unverified-reason: Reads the repository's releases from GitHub, which needs a GitHub credential and network access.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/SystemDevBuildAnswer" }
+              schema: { $ref: "#/components/schemas/DevBuildAnswer" }
               example:
                 release:
                   tag: dev-412
@@ -611,32 +611,6 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { ok: false, error: No settings provided }
   schemas:
-    SystemDevBuildAnswer:
-      type: object
-      properties:
-        release:
-          description: The newest dev build; null when the repository has none this app can install.
-          oneOf:
-            - type: object
-              properties:
-                tag: { type: string, description: "The release tag, `dev-<build>`." }
-                version: { type: string }
-                build: { type: integer, minimum: 1, description: The build number; higher is newer. }
-                commit: { type: string, description: The commit the build was made from. }
-                publishedAt: { type: string, format: date-time }
-                url: { type: string, description: The release's page on GitHub. }
-                sha256: { type: string, pattern: "^[0-9a-f]{64}$", description: The bundle's SHA-256, to check the download against. }
-                asset:
-                  type: object
-                  description: The bundle; download it with `GET /api/app-releases/assets/{id}`.
-                  properties:
-                    id: { type: integer }
-                    name: { type: string }
-                    size: { type: integer, description: Bytes. }
-                  required: [id, name, size]
-              required: [tag, version, build, commit, publishedAt, url, sha256, asset]
-            - type: "null"
-      required: [release]
     SystemUpdateCheck:
       type: object
       properties:

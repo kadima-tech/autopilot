@@ -5,8 +5,8 @@
  * - a zod schema exported by `@autopilot/contracts` (`FooSchema` or `Foo`)
  *   becomes what that schema accepts (`io: "input"`), the shape of a request;
  * - otherwise an exported TypeScript interface or type alias named `Foo`, in
- *   the contracts or the API's `src/domain`, is read with the compiler's type
- *   checker. That is how read models (`ProjectView`, `WorkstreamView`, …)
+ *   the contracts, the API's `src/domain` or a built-in plugin, is read with
+ *   the compiler's type checker. That is how read models (`ProjectView`, `WorkstreamView`, …)
  *   reach the reference.
  *
  * Named types reached from a converted type become `$ref`s to components of
@@ -18,7 +18,8 @@ import * as contracts from "@autopilot/contracts";
 import { abs, walk } from "./repo";
 import { toJsonSchema, type JsonSchema } from "./schema";
 
-const TYPE_SOURCES = ["packages/contracts/src", "apps/api/src/domain"];
+/** Where named types are looked up, in order: a name in an earlier source wins. */
+const TYPE_SOURCES = ["packages/contracts/src", "apps/api/src/domain", "plugins"];
 
 let program: ts.Program | null = null;
 let checker: ts.TypeChecker;
@@ -44,7 +45,7 @@ function setup(): void {
   for (const file of files) {
     if (sourceRank(file.fileName) === Infinity || file.fileName.endsWith(".test.ts")) continue;
     for (const statement of file.statements) {
-      const isExported = (ts.getCombinedModifierFlags(statement as ts.Declaration) & ts.ModifierFlags.Export) !== 0;
+      const isExported = (ts.getCombinedModifierFlags(statement as unknown as ts.Declaration) & ts.ModifierFlags.Export) !== 0;
       if (!isExported) continue;
       if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) {
         const list = exported.get(statement.name.text);

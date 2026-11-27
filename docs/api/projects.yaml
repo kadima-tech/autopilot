@@ -625,26 +625,7 @@ paths:
           x-unverified-reason: Needs a device flow GitHub started, which needs a GitHub OAuth app and GitHub itself.
           content:
             application/json:
-              schema:
-                oneOf:
-                  - type: object
-                    properties:
-                      state: { type: string, const: pending }
-                      intervalSeconds: { type: integer, description: Seconds to wait before polling again (at least 5). }
-                      expiresAt: { type: string, format: date-time }
-                    required: [state, intervalSeconds, expiresAt]
-                  - type: object
-                    properties:
-                      state: { type: string, const: complete }
-                      login: { type: [string, "null"], description: The GitHub login that approved. }
-                      scopes: { type: array, items: { type: string } }
-                      integration: { $ref: "#/components/schemas/ProjectIntegrationView" }
-                    required: [state, login, scopes, integration]
-                  - type: object
-                    properties:
-                      state: { type: string, const: error }
-                      error: { type: string }
-                    required: [state, error]
+              schema: { $ref: "#/components/schemas/GithubOAuthPollView" }
               examples:
                 pending:
                   summary: Not approved yet
@@ -689,15 +670,7 @@ paths:
           x-unverified-reason: Needs a GitHub OAuth app (GITHUB_OAUTH_CLIENT_ID) and GitHub itself to issue a device code.
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  flowId: { type: string, description: The id to poll. }
-                  userCode: { type: string, description: The code the user enters at `verificationUri`. }
-                  verificationUri: { type: string, format: uri }
-                  expiresAt: { type: string, format: date-time }
-                  intervalSeconds: { type: integer, description: Seconds to wait between polls. }
-                required: [flowId, userCode, verificationUri, expiresAt, intervalSeconds]
+              schema: { $ref: "#/components/schemas/GithubOAuthStartView" }
               example:
                 flowId: ghflow_5c1e2a9b7d
                 userCode: WDJB-MJHT
@@ -742,25 +715,7 @@ paths:
           x-unverified-reason: Needs a GitHub credential and GitHub itself.
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  repositories:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        fullName: { type: string }
-                        owner: { type: string }
-                        name: { type: string }
-                        private: { type: boolean }
-                        defaultBranch: { type: [string, "null"] }
-                        description: { type: [string, "null"] }
-                        htmlUrl: { type: string, format: uri }
-                        pushedAt: { type: [string, "null"], format: date-time }
-                      required: [fullName, owner, name, private, defaultBranch, description, htmlUrl, pushedAt]
-                  truncated: { type: boolean, description: True when the page cap stopped the read before GitHub ran out. }
-                required: [repositories, truncated]
+              schema: { $ref: "#/components/schemas/GithubRepositoryList" }
               example:
                 repositories:
                   - fullName: octocat/notes-api
