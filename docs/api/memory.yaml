@@ -1,0 +1,430 @@
+# Memory: see docs/api/openapi.yaml for how this file is used.
+tag:
+  name: Memory
+  description: |
+    A project's durable memory: the small set of claims the PM assessed and
+    wrote, which later PM turns and worker runs are given. These routes search
+    and read it, correct and share a memory, list the candidate learnings
+    workers proposed, and show what was injected into a run. Memories are
+    written only by the PM's memory tool during a PM turn, never through these
+    routes.
+
+paths:
+  /api/projects/{projectId}/memories:
+    get:
+      summary: Search a project's memories
+      description: |
+        The memories the project can see, its own and those shared into it,
+        ranked. With `query`, a memory matches when any distinguishing word of
+        it is in the title, statement or tags; results are ordered by text rank,
+        then importance, then the newest change. Without one, by importance and
+        the newest change. Each item has a `score` (0 to 1.2) and the `reasons`
+        it ranked where it did. `state` tells an empty project (`empty`) from a
+        search that matched nothing (`no-match`).
+      parameters:
+        - $ref: "#/components/parameters/MemoryProjectId"
+        - name: query
+          in: query
+          description: Words to search for; at most 400 characters.
+          schema: { type: string, maxLength: 400 }
+        - name: tag
+          in: query
+          description: Only memories with this tag (compared in lower case); at most 80 characters.
+          schema: { type: string, maxLength: 80 }
+        - name: author
+          in: query
+          description: Only memories written by this author id; at most 120 characters.
+          schema: { type: string, maxLength: 120 }
+        - name: status
+          in: query
+          description: Only memories in this status; `all` for every status.
+          schema: { type: string, enum: [all, active, superseded, retired], default: active }
+        - name: limit
+          in: query
+          description: How many memories to return; 1 to 20.
+          schema: { type: integer, minimum: 1, maximum: 20, default: 10 }
+        - name: offset
+          in: query
+          description: How many ranked memories to skip, for the next page; 0 to 10000.
+          schema: { type: integer, minimum: 0, maximum: 10000, default: 0 }
+      responses:
+        "200":
+          description: The page of ranked memories, the total that matched and the index state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemorySearchResult" }
+              example:
+                ok: true
+                query: ""
+                items: []
+                total: 0
+                limit: 10
+                offset: 0
+                state: empty
+                index:
+                  status: ready
+                  indexedAt: null
+                  pending: 0
+                  error: null
+                  embedding: { status: unavailable, reason: No embedding model is configured in this install; search uses the local keyword index. }
+        "400":
+          description: A query parameter is out of range, such as a `limit` above 20 or an unknown `status`. The error is the first problem found.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "Too big: expected number to be <=20" }
+        "404":
+          $ref: "#/components/responses/MemoryProjectNotFound"
+
+  /api/projects/{projectId}/memories/{id}:
+    get:
+      summary: Read a memory
+      description: |
+        One memory the project can see, with every revision (newest first) and
+        the projects it has been shared with. A memory shared into the project
+        reads with `shared: true` and the owner in `sharedFromProjectId`.
+      parameters:
+        - $ref: "#/components/parameters/MemoryProjectId"
+        - $ref: "#/components/parameters/MemoryId"
+      responses:
+        "200":
+          $ref: "#/components/responses/MemoryDetailAnswer"
+        "404":
+          description: The project does not exist, or it cannot see a memory with that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Memory not found }
+    patch:
+      summary: Correct a memory
+      description: |
+        Writes a new revision of a memory the project owns from the fields
+        given; the others keep their value. `retire: true` retires it, so it no
+        longer reaches a PM or worker. The statement is checked the way the PM's
+        are (no secrets, no transcript). `expectedRevision` must be the revision
+        you read: a memory that changed since is refused, so a correction never
+        overwrites one you have not seen. A shared memory is corrected by its
+        owner only.
+      parameters:
+        - $ref: "#/components/parameters/MemoryProjectId"
+        - $ref: "#/components/parameters/MemoryId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MemoryCorrection" }
+            example: { expectedRevision: 1, statement: Exports are generated as Markdown files, never as PDF., reason: The PDF export was dropped. }
+      responses:
+        "200":
+          $ref: "#/components/responses/MemoryDetailAnswer"
+        "400":
+          description: |
+            The body is invalid (no `expectedRevision`, a statement shorter than
+            12 characters or one the content check refuses), or the memory
+            changed since `expectedRevision`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: This memory changed since you opened it. Refresh and review the current version before correcting it. }
+        "404":
+          description: The project does not exist, or it owns no memory with that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Memory not found in this project }
+
+  /api/projects/{projectId}/memories/{id}/share:
+    post:
+      summary: Share a memory with another project
+      description: |
+        Makes a memory the project owns visible to the project named in the
+        body, where it appears in searches and in what that project's PM and
+        workers are given. Sharing again is a no-op. Returns the memory with
+        its shares.
+      parameters:
+        - $ref: "#/components/parameters/MemoryProjectId"
+        - $ref: "#/components/parameters/MemoryId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: The `MemoryShareSchema` of the contracts.
+              properties:
+                projectId: { type: string, minLength: 1, maxLength: 80, description: The project to share the memory with. }
+              required: [projectId]
+            example: { projectId: proj_mobile }
+      responses:
+        "200":
+          $ref: "#/components/responses/MemoryDetailAnswer"
+        "400":
+          description: |
+            No `projectId` was given, it is the memory's own project, or this
+            project does not own a memory with that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: A memory is already visible to its project }
+        "404":
+          description: The project in the path or the one in the body does not exist.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Project not found }
+
+  /api/projects/{projectId}/memories/candidates:
+    get:
+      summary: List candidate learnings
+      description: |
+        Learnings workers proposed for the project during their runs, newest
+        first, at most 20. A candidate is never a memory: the PM accepts or
+        rejects it when it next assesses memory.
+      parameters:
+        - $ref: "#/components/parameters/MemoryProjectId"
+        - name: status
+          in: query
+          description: Only candidates in this status; `all` for every status.
+          schema: { type: string, enum: [pending, accepted, rejected, all], default: pending }
+      responses:
+        "200":
+          description: The candidates.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  candidates: { type: array, items: { $ref: "#/components/schemas/MemoryCandidate" } }
+                required: [ok, candidates]
+              example:
+                ok: true
+                candidates:
+                  - id: memcand_5d2c81f0aa
+                    projectId: proj_notes
+                    sessionKind: worker_run
+                    sessionId: run_397b836623
+                    taskId: task_e7ecc44370
+                    runId: run_397b836623
+                    author: { kind: worker, id: rt_local }
+                    statement: The note store keeps notes in memory only; restarting the API loses them.
+                    evidence: src/store.js uses a Map and nothing persists it.
+                    tags: [storage]
+                    status: pending
+                    memoryId: null
+                    assessedBy: null
+                    assessedAt: null
+                    createdAt: "2026-11-27T02:24:51.000Z"
+        "404":
+          $ref: "#/components/responses/MemoryProjectNotFound"
+
+  /api/projects/{projectId}/memories/rebuild-index:
+    post:
+      summary: Rebuild a project's memory index
+      description: |
+        Starts recomputing the search index of every memory the project owns,
+        in the background, and returns the index state at once. It reads
+        `building` until the rebuild lands; poll
+        `GET /api/projects/{projectId}/memories/status` to see it finish.
+      parameters:
+        - $ref: "#/components/parameters/MemoryProjectId"
+      responses:
+        "200":
+          $ref: "#/components/responses/MemoryIndexAnswer"
+        "404":
+          $ref: "#/components/responses/MemoryProjectNotFound"
+
+  /api/projects/{projectId}/memories/status:
+    get:
+      summary: Read a project's memory index state
+      description: |
+        Whether the project's search index is ready, when it was last rebuilt,
+        how many memories still await indexing (which makes it read
+        `building`), the error of a failed rebuild, and the embedding in use
+        (none is configured: search is keyword-based).
+      parameters:
+        - $ref: "#/components/parameters/MemoryProjectId"
+      responses:
+        "200":
+          $ref: "#/components/responses/MemoryIndexAnswer"
+        "404":
+          $ref: "#/components/responses/MemoryProjectNotFound"
+
+  /api/projects/{projectId}/memories/worker-contexts:
+    get:
+      summary: List the memory given to recent worker runs
+      description: |
+        The memory selections injected into the project's eight most recent
+        worker runs, newest first: which memories each run got, the exact note
+        added to its prompt, and the run, workstream and ticket it went to.
+      parameters:
+        - $ref: "#/components/parameters/MemoryProjectId"
+      responses:
+        "200":
+          description: The selections.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  contexts: { type: array, items: { $ref: "#/components/schemas/WorkerMemoryContext" } }
+                required: [ok, contexts]
+              example: { ok: true, contexts: [] }
+        "404":
+          $ref: "#/components/responses/MemoryProjectNotFound"
+
+  /api/workstreams/{id}/memory-context:
+    get:
+      summary: Read the memory given to a workstream's latest run
+      description: |
+        The memory selection injected into the workstream's most recent worker
+        run, or `null` when none was (no run started yet, or nothing was
+        relevant). An unknown workstream reads as `null` too.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The workstream's id (`ws_…`).
+          schema: { type: string }
+          example: ws_3e45322698
+      responses:
+        "200":
+          description: The selection, or `null`.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  context:
+                    oneOf:
+                      - $ref: "#/components/schemas/WorkerMemoryContext"
+                      - type: "null"
+                required: [ok, context]
+              example: { ok: true, context: null }
+
+components:
+  parameters:
+    MemoryProjectId:
+      name: projectId
+      in: path
+      required: true
+      description: The project whose memory is read or changed.
+      schema: { type: string }
+      example: proj_notes
+    MemoryId:
+      name: id
+      in: path
+      required: true
+      description: The memory's id (`mem_…`).
+      schema: { type: string }
+      example: mem_8c1f0e2b7d
+  responses:
+    MemoryProjectNotFound:
+      description: No project has that id.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: Project not found }
+    MemoryIndexAnswer:
+      description: The index state.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ok: { type: boolean, const: true }
+              index: { $ref: "#/components/schemas/MemoryIndexState" }
+            required: [ok, index]
+          example:
+            ok: true
+            index:
+              status: ready
+              indexedAt: "2026-11-27T02:20:00.000Z"
+              pending: 0
+              error: null
+              embedding: { status: unavailable, reason: No embedding model is configured in this install; search uses the local keyword index. }
+    MemoryDetailAnswer:
+      description: The memory, with its revisions and shares.
+      x-unverified: true
+      x-unverified-reason: Needs a stored memory, and only the PM's memory tool writes one, during a PM turn that a connected worker runs.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ok: { type: boolean, const: true }
+              memory: { $ref: "#/components/schemas/MemoryDetail" }
+            required: [ok, memory]
+          example:
+            ok: true
+            memory:
+              id: mem_8c1f0e2b7d
+              projectId: proj_notes
+              ownerProjectId: proj_notes
+              title: Export format
+              statement: Exports are generated as Markdown files, never as PDF.
+              tags: [export]
+              importance: 4
+              status: active
+              revision: 2
+              supersedesId: null
+              supersededById: null
+              source: { surface: planning, id: pturn_74d387212f }
+              author: { kind: pm, id: pm }
+              assessedBy: pm
+              assessedAt: "2026-11-20T10:00:00.000Z"
+              createdAt: "2026-11-20T10:00:00.000Z"
+              updatedAt: "2026-11-27T09:00:00.000Z"
+              retiredAt: null
+              retiredBy: null
+              shared: false
+              sharedFromProjectId: null
+              citation: mem_8c1f0e2b7d · v2 · pm · 2026-11-20
+              versions:
+                - id: memver_2b9e0c41aa
+                  memoryId: mem_8c1f0e2b7d
+                  projectId: proj_notes
+                  revision: 2
+                  title: Export format
+                  statement: Exports are generated as Markdown files, never as PDF.
+                  tags: [export]
+                  importance: 4
+                  status: active
+                  correctionReason: The PDF export was dropped.
+                  correctedBy: local-user
+                  createdAt: "2026-11-27T09:00:00.000Z"
+              shares: []
+  schemas:
+    MemoryShare:
+      type: object
+      description: |
+        One share of a memory into another project: the `MemoryShare`
+        interface of the contracts. Written here because the contracts also
+        export a zod `MemoryShareSchema` (the share request body), which would
+        otherwise take this name.
+      properties:
+        id: { type: string }
+        memoryId: { type: string }
+        fromProjectId: { type: string, description: The project that owns the memory. }
+        toProjectId: { type: string, description: The project it was shared with. }
+        sharedBy: { type: string }
+        createdAt: { type: string, format: date-time }
+      required: [id, memoryId, fromProjectId, toProjectId, sharedBy, createdAt]
+    MemorySearchResult:
+      type: object
+      description: "`MemorySearchResponse` of the contracts, with `ok`; each item carries its `score` and `reasons`."
+      properties:
+        ok: { type: boolean, const: true }
+        query: { type: string, description: "The query as searched (trimmed, at most 400 characters)." }
+        items: { type: array, items: { $ref: "#/components/schemas/MemoryItem" } }
+        total: { type: integer, description: "How many memories matched, across all pages." }
+        limit: { type: integer }
+        offset: { type: integer }
+        state:
+          type: string
+          enum: [ok, empty, no-match]
+          description: "`ok` when something matched, `empty` when the project can see no memory at all, `no-match` otherwise."
+        index: { $ref: "#/components/schemas/MemoryIndexState" }
+      required: [ok, query, items, total, limit, offset, state, index]
