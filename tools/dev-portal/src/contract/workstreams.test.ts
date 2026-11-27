@@ -1,9 +1,10 @@
 // The workstreams area (docs/api/workstreams.yaml) against the running API.
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { contract } from "./harness";
+import { connectWorker } from "./worker";
 
 test("workstream routes answer as documented", async (t) => {
   const api = await contract(t, ["workstreams"]);
@@ -57,8 +58,10 @@ test("workstream routes answer as documented", async (t) => {
   assert.equal((await ws("/terminals", { body: {} }, "post")).status, 400);
   assert.equal((await ws("/terminals", { ...unknown, body: {} }, "post")).status, 404);
   assert.equal((await ws("/terminals", unknown)).status, 404);
-  // A shared lease would place the checkout here; stand in for the worker that is not connected.
-  mkdirSync(path.join(api.api.dataDir, "worktrees", id, "home"), { recursive: true });
+  // A worker's lease puts the workstream's checkout on this machine.
+  const worker = await connectWorker(t, api, { capabilities: { adapters: ["scripted"], models: ["scripted/deterministic"], cwdWorktrees: true, protocol: 2 } });
+  await worker.lease(() => true, "the run's lease");
+  assert.ok(existsSync(path.join(api.api.dataDir, "worktrees", id, "home")), "the lease prepared the checkout");
   assert.equal((await ws("/verify-steps")).body.unavailable, null);
 
   // Step runs.
