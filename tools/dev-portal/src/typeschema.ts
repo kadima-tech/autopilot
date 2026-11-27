@@ -88,13 +88,25 @@ export interface TypeComponents {
   request(name: string): boolean;
 }
 
+function isZod(value: unknown): value is z.ZodType {
+  return Boolean(value && typeof value === "object" && "_zod" in (value as object));
+}
+
+/**
+ * The zod schema a `$ref` written in `docs/api` means by `name`, if any:
+ * a zod export of exactly that name, or `<name>Schema` when the type `name`
+ * is only its inferred alias. When `name` is also an interface of its own
+ * (`MemoryShare` beside `MemoryShareSchema`), the interface wins; the zod
+ * schema is then reached by its exact name.
+ */
 function zodSchemaNamed(name: string): z.ZodType | null {
   const table = contracts as Record<string, unknown>;
-  for (const candidate of [`${name}Schema`, name]) {
-    const value = table[candidate];
-    if (value && typeof value === "object" && "_zod" in (value as object)) return value as z.ZodType;
-  }
-  return null;
+  if (isZod(table[name])) return table[name];
+  const suffixed = table[`${name}Schema`];
+  if (!isZod(suffixed)) return null;
+  setup();
+  const declarations = exported.get(name) ?? [];
+  return declarations.some((declaration) => ts.isInterfaceDeclaration(declaration)) ? null : suffixed;
 }
 
 export function typeComponents(): TypeComponents {
@@ -104,7 +116,8 @@ export function typeComponents(): TypeComponents {
     if (depth > 20) return {};
     const named = top ? null : namedType(type);
     if (named) {
-      request(named);
+      // A type's own fields mean the types they name, never a zod input schema of that name.
+      request(named, true);
       return { $ref: `#/components/schemas/${named}` };
     }
     const flags = type.flags;
@@ -164,9 +177,9 @@ export function typeComponents(): TypeComponents {
     return {};
   };
 
-  const request = (name: string): boolean => {
+  const request = (name: string, fromType = false): boolean => {
     if (schemas.has(name)) return true;
-    const zodSchema = zodSchemaNamed(name);
+    const zodSchema = fromType ? null : zodSchemaNamed(name);
     if (zodSchema) {
       const schema = toJsonSchema(zodSchema);
       delete schema.$schema;

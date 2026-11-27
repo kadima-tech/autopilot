@@ -944,30 +944,6 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: Delivery could not be confirmed. Retry the original message with its original destination. }
   schemas:
-    PlanningAction:
-      type: object
-      description: |
-        One proposal in a conversation: the `PlanningAction` interface of the
-        contracts. Written here because the contracts also export a zod
-        `PlanningActionSchema` (the action itself), which would otherwise take
-        this name. A superseded proposal is kept for the record but can never
-        be applied.
-      properties:
-        id: { type: string }
-        conversationId: { type: string }
-        action: { $ref: "#/components/schemas/PlanningActionInput" }
-        reason: { type: string, description: Why it was proposed. }
-        status: { type: string, enum: [pending, applying, applied, failed, dismissed, superseded] }
-        result:
-          type: [object, "null"]
-          description: "What applying it returned (a `CommandResult`), or why it was superseded; null while pending."
-        createdAt: { type: string, format: date-time }
-        actor:
-          oneOf:
-            - $ref: "#/components/schemas/PlanningActor"
-            - type: "null"
-          description: The MCP client that proposed it; null for the PM's own.
-      required: [id, conversationId, action, reason, status, result, createdAt, actor]
     PlanningVoiceTurn:
       type: object
       description: One voice turn and how it was routed.

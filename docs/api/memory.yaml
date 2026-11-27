@@ -397,21 +397,6 @@ components:
                   createdAt: "2026-11-27T09:00:00.000Z"
               shares: []
   schemas:
-    MemoryShare:
-      type: object
-      description: |
-        One share of a memory into another project: the `MemoryShare`
-        interface of the contracts. Written here because the contracts also
-        export a zod `MemoryShareSchema` (the share request body), which would
-        otherwise take this name.
-      properties:
-        id: { type: string }
-        memoryId: { type: string }
-        fromProjectId: { type: string, description: The project that owns the memory. }
-        toProjectId: { type: string, description: The project it was shared with. }
-        sharedBy: { type: string }
-        createdAt: { type: string, format: date-time }
-      required: [id, memoryId, fromProjectId, toProjectId, sharedBy, createdAt]
     MemorySearchResult:
       type: object
       description: "`MemorySearchResponse` of the contracts, with `ok`; each item carries its `score` and `reasons`."
