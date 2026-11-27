@@ -12,6 +12,8 @@ import { fillRegions, regions } from "./markdown";
 import { formatProblem } from "./problem";
 import { readRoutes, routeShape } from "./routes";
 import { fieldRows } from "./schema";
+import { existsSync } from "node:fs";
+import { abs } from "./repo";
 
 const generation = generate();
 
@@ -23,7 +25,7 @@ test("generated reference pages and regions match the code (run `pnpm docs:gener
   assert.deepEqual(staleFiles(generation), []);
 });
 
-for (const check of ["routes", "components", "portal", "regions", "paths", "identifiers", "scripts", "manifests"]) {
+for (const check of ["openapi", "components", "portal", "regions", "paths", "identifiers", "scripts", "manifests"]) {
   test(`docs check: ${check}`, () => {
     assert.deepEqual(problemsOf(check), []);
   });
@@ -141,4 +143,11 @@ test("field rows flatten nested objects and state limits in words", () => {
       ["repository.remoteUrl", true, "Not empty."],
     ],
   );
+});
+
+test("every API area has a contract test holding it to the running API", () => {
+  const areas = [...new Set(generation.files.has("docs/portal/reference/openapi.json") ? JSON.parse(generation.files.get("docs/portal/reference/openapi.json")!).tags.map((tag: { "x-area": string }) => tag["x-area"]) : [])];
+  assert.ok(areas.length > 10);
+  const missing = areas.filter((area) => !existsSync(abs(`tools/dev-portal/src/contract/${area}.test.ts`)));
+  assert.deepEqual(missing, [], "add src/contract/<area>.test.ts for each");
 });

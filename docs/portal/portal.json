@@ -18,7 +18,7 @@
       "label": "API",
       "pages": [
         { "slug": "api", "file": "docs/portal/api.md", "label": "Using the API" },
-        { "slug": "api/routes", "file": "docs/portal/reference/api-routes.md" },
+        { "slug": "api/reference", "openapi": "docs/portal/reference/openapi.json", "label": "API reference" },
         { "slug": "api/commands", "file": "docs/portal/reference/commands.md" },
         { "slug": "api/rust-server", "file": "docs/server.md", "label": "The Rust control plane" }
       ]

@@ -4,17 +4,17 @@
  * hand-written pages, and the problems every check found.
  */
 import { readdirSync } from "node:fs";
-import { readApiReference, renderRoutesPage, renderRoutesRegion, ROUTES_PAGE } from "./api";
 import { PAGE_CHECKS } from "./checks";
 import { COMMANDS_PAGE, readCommands, renderCommandsPage } from "./commands";
 import { COMPONENTS_PAGE, readInventory, renderComponentsPage, renderComponentsRegion } from "./components";
 import { fillRegions, regions } from "./markdown";
+import { bundleOpenApi, OPENAPI_JSON, renderOpenApi, renderRoutesRegion } from "./openapi";
 import { MCP_TOOLS_PAGE, renderMcpScopesRegion, renderMcpToolsPage, renderMcpToolsRegion } from "./mcp";
 import { HOST_API_PAGE, MANIFEST_PAGE, renderHostApiPage, renderManifestPage } from "./plugins";
 import { checkPortal, portalPages, readPortal, PORTAL_FILE } from "./portal";
 import { tagged, type Problem } from "./problem";
 import { renderStreamRegion } from "./stream";
-import { abs, exists, read, setPendingFiles } from "./repo";
+import { abs, exists, existsOnDisk, read, setPendingFiles } from "./repo";
 
 export const REFERENCE_DIR = "docs/portal/reference";
 
@@ -27,11 +27,11 @@ export interface Generation {
 export function generate(): Generation {
   const problems: Problem[] = [];
   const files = new Map<string, string>();
-  const api = readApiReference();
+  const api = bundleOpenApi();
   const inventory = readInventory();
-  problems.push(...tagged("routes", api.problems), ...tagged("components", inventory.problems));
+  problems.push(...tagged("openapi", api.problems), ...tagged("components", inventory.problems));
 
-  files.set(ROUTES_PAGE, renderRoutesPage(api));
+  files.set(OPENAPI_JSON, renderOpenApi(api));
   files.set(COMMANDS_PAGE, renderCommandsPage(readCommands()));
   files.set(MCP_TOOLS_PAGE, renderMcpToolsPage());
   files.set(MANIFEST_PAGE, renderManifestPage());
@@ -46,7 +46,7 @@ export function generate(): Generation {
 
   // Generated regions in the hand-written pages.
   for (const page of pages) {
-    if (files.has(page.file) || !exists(page.file)) continue;
+    if (!page.file || files.has(page.file) || !exists(page.file)) continue;
     const original = read(page.file);
     if (regions(original).length === 0) continue;
     try {
@@ -67,7 +67,7 @@ export function generate(): Generation {
   }
 
   // Every generated page is a portal page, and nothing else lives in the reference folder.
-  const listed = new Set(pages.map((page) => page.file));
+  const listed = new Set(pages.map((page) => page.file ?? page.openapi));
   for (const file of files.keys()) {
     if (file.startsWith(REFERENCE_DIR) && !listed.has(file)) {
       problems.push({ file: PORTAL_FILE, message: `${file} is generated but no section lists it.`, check: "portal" });
@@ -82,7 +82,7 @@ export function generate(): Generation {
 
   // What each page says about the code, checked on the content it is about to have.
   for (const page of pages) {
-    if (!exists(page.file)) continue;
+    if (!page.file || !exists(page.file)) continue;
     const markdown = contents(page.file);
     for (const [check, run] of Object.entries(PAGE_CHECKS)) problems.push(...tagged(check, run(page.file, markdown)));
   }
@@ -91,5 +91,5 @@ export function generate(): Generation {
 
 /** Generated files whose content on disk differs from what the generator produces. */
 export function staleFiles(generation: Generation): string[] {
-  return [...generation.files].filter(([file, content]) => !exists(file) || read(file) !== content).map(([file]) => file);
+  return [...generation.files].filter(([file, content]) => !existsOnDisk(file) || read(file) !== content).map(([file]) => file);
 }

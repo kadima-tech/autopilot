@@ -1,3 +1,5 @@
+import path from "node:path";
+
 /**
  * Writing and reading the Markdown the portal is made of. Generated pages and
  * generated regions are built with these helpers so every table looks alike.
@@ -137,4 +139,14 @@ export function title(markdown: string): string | null {
   const first = markdown.split("\n").find((line) => line.trim() !== "" && !line.startsWith("<!--"));
   const match = first ? /^#\s+(.+?)\s*#*$/.exec(first) : null;
   return match ? match[1]! : null;
+}
+
+/** `file` relative to the folder of `fromPage`. */
+export function relativePath(fromPage: string, file: string): string {
+  return path.posix.relative(path.posix.dirname(fromPage), file);
+}
+
+/** A link from a generated page to a source file, relative so it works on GitHub too. */
+export function sourceLink(fromPage: string, file: string, label: string): string {
+  return `[${label}](${relativePath(fromPage, file)})`;
 }

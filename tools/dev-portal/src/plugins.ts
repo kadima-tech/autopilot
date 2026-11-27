@@ -23,8 +23,7 @@ import {
   manifestProblem,
 } from "@autopilot/contracts";
 import { PERMISSION_TASKS_WRITE } from "@autopilot/plugin-api";
-import { relativePath } from "./api";
-import { code, generatedBanner, table } from "./markdown";
+import { code, generatedBanner, table, relativePath } from "./markdown";
 import type { Problem } from "./problem";
 import { folders, exists, read } from "./repo";
 import { fieldRows, toJsonSchema } from "./schema";

@@ -42,7 +42,12 @@ export function setPendingFiles(files: Iterable<string>): void {
 }
 
 export function exists(relative: string): boolean {
-  return pending.has(relative) || existsSync(abs(relative));
+  return pending.has(relative) || existsOnDisk(relative);
+}
+
+/** Whether the file is on disk now, whatever the generator is about to write. */
+export function existsOnDisk(relative: string): boolean {
+  return existsSync(abs(relative));
 }
 
 export function isDirectory(relative: string): boolean {

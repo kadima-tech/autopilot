@@ -14,16 +14,16 @@ request as the code they describe.
 | --- | --- |
 | `docs/portal/portal.json` | The table of contents: every page's slug, file and sidebar label, in order. Any Markdown file in the repository can be a page. |
 | `docs/portal/*.md` | Pages written for the portal (this one, local setup, the API guide, plugin development, the system overview). |
-| `docs/portal/reference/*.md` | Generated pages. Never edit them; change the code or the catalog they come from and run `pnpm docs:generate`. |
-| `docs/portal/api-routes.json` | One summary per HTTP route, and the groups the route reference is divided into. |
+| `docs/api/*.yaml` | The HTTP API reference as OpenAPI 3.1, one file per area; `docs/api/openapi.yaml` holds what they share and lists them in order. |
+| `docs/portal/reference/*` | Generated: the reference pages and `openapi.json`, the bundled API reference. Never edit them; change the code or the files they come from and run `pnpm docs:generate`. |
 | `docs/portal/areas.json` | The areas the component inventory is grouped by. |
-| `tools/dev-portal` | The generator and the checks (`@autopilot/dev-portal`). |
+| `tools/dev-portal` | The generator, the checks and the API's contract tests (`@autopilot/dev-portal`). |
 
 ## What is generated, and from what
 
 | Page | Source |
 | --- | --- |
-| [HTTP routes](reference/api-routes.md) | The Fastify registrations in `apps/api/src` and `plugins/*`, the axum routes in `apps/server/src`, `isPublicRoute`, and the summaries in `docs/portal/api-routes.json` |
+| [API reference](../api/openapi.yaml) ([openapi.json](reference/openapi.json)) | The area files in `docs/api`, plus from the code: which routes exist (Fastify registrations in `apps/api/src` and `plugins/*`, axum routes in `apps/server/src`), who may call each (`isPublicRoute`), which process serves it, and every schema the area files name but do not define (the contracts' zod schemas and TypeScript types of that name) |
 | [Commands](reference/commands.md) | `CommandPayloads` in `packages/contracts/src/index.ts` (schemas and their JSDoc) and `PORTED` in `apps/server/src/domain/commands.rs` |
 | [MCP tool reference](reference/mcp-tools.md) | `MCP_TOOLS` in `apps/api/src/domain/mcp.ts` and the scopes in `packages/contracts/src/mcp.ts` |
 | [Plugin manifest](reference/plugin-manifest.md) | The manifest schemas in `packages/contracts/src/workspace.ts` and every `plugin.json` and example manifest |
@@ -52,8 +52,11 @@ one there improves the API, the editor tooltip and the portal at once.
 
 - **A generated file is stale**: the code changed and `pnpm docs:generate`
   was not run.
-- **A route has no summary** in `docs/portal/api-routes.json`, a summary names a
-  route that is gone, or a route matches no group.
+- **The API reference does not match the routes**: a registered route is not
+  documented, a documented one does not exist, an operation lacks a summary or
+  a response, a path parameter is undeclared, an example does not fit its
+  schema, a `$ref` names nothing, a public route does not say what credential
+  it takes, or an `x-unverified` response gives no reason.
 - **A component has no description** (`description` in its `Cargo.toml` or
   `package.json`) or belongs to no area in `docs/portal/areas.json`.
 - **A plugin manifest is invalid**: any `plugins/*/plugin.json`, any example's
@@ -74,13 +77,41 @@ Each problem is reported with its file, line and what to do about it. The same
 checks run as tests (`pnpm --filter @autopilot/dev-portal test`), which
 `pnpm test` includes.
 
+## The API reference is checked against the running API
+
+Written by hand, the reference could still say one thing while the API does
+another. The contract tests in `tools/dev-portal/src/contract`, one per area,
+start the real TypeScript API over a fresh data directory, send it requests,
+and fail when:
+
+- an answer's status is not documented for that route, or its body does not
+  match the documented schema, or carries a field the schema does not list
+  (schemas generated from the code's own types are as strict as those types);
+- the API accepted a request body the documented schema would reject;
+- a documented response was never seen by the test. A response no test can
+  produce yet (it needs a connected worker, a live lease or an outside service)
+  is marked `x-unverified: true` with an `x-unverified-reason`, and the
+  reference shows it as not yet verified. A response marked so that a test does
+  see must lose the mark, so the list only shrinks.
+
+The `401` of every route behind the operator token is added by the generator
+and checked for all of them at once (`auth.test.ts`). The routes the Rust
+server serves are held to the same answers by its parity test.
+
+To work on one area: `node --import tsx src/cli.ts area mcp` (in
+`tools/dev-portal`) prints that file's static problems, and
+`node --import tsx --test src/contract/mcp.test.ts` runs its contract test.
+
 ## Common fixes
 
 | The check says | Do this |
 | --- | --- |
 | `… is out of date with the code` | `pnpm docs:generate`, then commit the result. |
-| `GET /api/… has no summary` | Add `"GET /api/…": "<what it does>"` to `routes` in `docs/portal/api-routes.json`, then generate. |
-| `"POST /api/…" is described but no such route is registered` | The route was removed or renamed: delete or rename its entry. |
+| `GET /api/… is not documented` | Add the operation to its area's file in `docs/api`, and exercise its responses in that area's contract test. |
+| `GET /api/… is documented, but the API registers no such route` | The route was removed or renamed: delete or move its operation. |
+| `… answered 404, which docs/api/….yaml does not document` | The API can send a response the reference does not mention: document it (when it is meant), or report the bug. |
+| `… does not match docs/api/….yaml` | A field was added, removed or changed type: update the schema. A field missing from a schema generated from a contract type means the type is wrong. |
+| `documented but never seen` | Exercise the response in the area's contract test, or mark it `x-unverified` with a reason. |
 | `` `fooBar` does not occur anywhere in the code `` | The page names something that was renamed or removed. Update the page. |
 | `` `x/y.ts` names a path that does not exist `` | The file moved. Update the path. A path relative to a sub-folder (`src/proxy.rs` on the server's page) is not checked; a repository path must start at the root. |
 | A page has to mention a name from outside this repository | Declare it on the page: `<!-- docs-check: external github_repos -->`. Use this only for names that really are not ours. |

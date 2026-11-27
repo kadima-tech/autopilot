@@ -9,8 +9,17 @@ import { formatProblem } from "./problem";
 import { abs } from "./repo";
 
 const mode = process.argv[2];
+if (mode === "area") {
+  // `cli.ts area <id>`: the reference's problems in docs/api/<id>.yaml alone, without writing anything.
+  const { bundleOpenApi } = await import("./openapi");
+  const area = process.argv[3];
+  const problems = bundleOpenApi().problems.filter((problem) => problem.file === `docs/api/${area}.yaml` || (problem.file === "docs/api" && !/is not documented/.test(problem.message)));
+  for (const problem of problems) console.error(formatProblem(problem));
+  console.log(problems.length ? `${problems.length} problems in docs/api/${area}.yaml` : `docs/api/${area}.yaml: no problems`);
+  process.exit(problems.length ? 1 : 0);
+}
 if (mode !== "generate" && mode !== "check") {
-  console.error("usage: cli.ts generate|check");
+  console.error("usage: cli.ts generate|check|area <id>");
   process.exit(2);
 }
 

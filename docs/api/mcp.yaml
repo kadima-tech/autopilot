@@ -1,0 +1,379 @@
+# MCP: see docs/api/openapi.yaml for how this file is used.
+tag:
+  name: MCP
+  description: |
+    The external MCP endpoint, and the settings routes that create clients,
+    mint their tokens and grant them scopes on projects. How clients, scopes
+    and autonomy fit together is in [External MCP clients](../mcp.md); the
+    tools themselves are in the [MCP tool reference](../portal/reference/mcp-tools.md).
+
+paths:
+  /api/mcp:
+    get:
+      summary: Describe the MCP endpoint
+      description: |
+        A non-secret description of the endpoint: its transport, the protocol
+        versions it speaks, how to authenticate and the scopes a grant can hold.
+        Needs no credential. The tools are listed only to an authenticated
+        client, through `tools/list`.
+      security: []
+      responses:
+        "200":
+          description: The endpoint's description.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/McpEndpointDescription" }
+              example:
+                name: autopilot-mcp
+                transport: http-json-rpc
+                endpoint: /api/mcp
+                authentication: "Authorization: Bearer <client token>"
+                protocolVersions: ["2025-03-26", "2024-11-05"]
+                scopes: [project:read, ticket:read, note:create, note:read, work:propose, project:create]
+                discovery: POST /api/mcp with the initialize and tools/list methods
+
+    post:
+      summary: Call the MCP endpoint
+      description: |
+        JSON-RPC 2.0 over one POST (the stateless subset of MCP's Streamable
+        HTTP transport). The methods are `initialize`, `ping`, `tools/list`,
+        `tools/call` and the `notifications/initialized` and
+        `notifications/cancelled` notifications. A batch (an array) is answered
+        with an array in the same order, leaving out notifications.
+
+        The client token is checked before any method runs, `initialize`
+        included. A tool that refuses (a missing scope, an ineligible ticket)
+        is a successful exchange whose `result` has `isError: true`; it is not
+        a JSON-RPC error. The token never appears in an answer.
+      security:
+        - mcpClientToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/JsonRpcRequest"
+                - type: array
+                  items: { $ref: "#/components/schemas/JsonRpcRequest" }
+            examples:
+              listTools:
+                summary: List the tools
+                value: { jsonrpc: "2.0", id: 1, method: tools/list }
+              callTool:
+                summary: Call a tool
+                value: { jsonrpc: "2.0", id: 2, method: tools/call, params: { name: list_projects, arguments: {} } }
+      responses:
+        "200":
+          description: |
+            The answer to a request, or an array of answers to a batch. Each is a
+            JSON-RPC response carrying `result` or, for an unknown method or an
+            invalid request, `error`.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/JsonRpcResponse"
+                  - type: array
+                    items: { $ref: "#/components/schemas/JsonRpcResponse" }
+              examples:
+                initialize:
+                  summary: initialize
+                  value:
+                    jsonrpc: "2.0"
+                    id: 1
+                    result:
+                      protocolVersion: "2025-03-26"
+                      capabilities: { tools: { listChanged: false } }
+                      serverInfo: { name: autopilot, version: 0.1.0 }
+                      instructions: Autopilot exposes project-scoped tools to authenticated clients.
+                toolResult:
+                  summary: A tool's result
+                  value:
+                    jsonrpc: "2.0"
+                    id: 2
+                    result:
+                      content: [{ type: text, text: '{"projects":[{"id":"proj_notes","name":"Notes API"}]}' }]
+                      structuredContent: { projects: [{ id: proj_notes, name: Notes API }] }
+                      isError: false
+                refusal:
+                  summary: A tool that refused
+                  value:
+                    jsonrpc: "2.0"
+                    id: 3
+                    result:
+                      content: [{ type: text, text: This MCP client does not have the work:propose permission for that project. }]
+                      structuredContent: { ok: false, error: This MCP client does not have the work:propose permission for that project. }
+                      isError: true
+        "202":
+          description: Every message was a notification, so there is nothing to answer. No body.
+        "400":
+          description: |
+            The body is not JSON-RPC at all: an empty batch, or a body that is not
+            JSON (`-32700`). The `id` is `null`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JsonRpcResponse" }
+              example: { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request: empty batch." } }
+        "401":
+          description: |
+            No client token was sent, or it is unknown or revoked. Answered before
+            any method runs, with JSON-RPC error `-32001`.
+          headers:
+            www-authenticate: { description: Always `Bearer`., schema: { type: string, const: Bearer } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JsonRpcResponse" }
+              example:
+                jsonrpc: "2.0"
+                id: null
+                error: { code: -32001, message: "Authentication required: send an MCP client token as Authorization: Bearer <token>." }
+
+  /api/mcp/clients:
+    get:
+      summary: List MCP clients
+      description: |
+        Every MCP client, newest first, revoked ones included, each with its
+        live grants. Tokens are never returned; `tokenPrefix` is a display hint.
+      responses:
+        "200":
+          description: The clients.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  clients: { type: array, items: { $ref: "#/components/schemas/McpClientView" } }
+                required: [clients]
+    post:
+      summary: Create an MCP client
+      description: |
+        Creates a named client and mints its token, which is in this answer
+        and never again. With `projectId`, the client is also granted `scopes`
+        on that project (by default every scope except `project:create`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/McpClientCreateInput" }
+            example: { name: Claude Code, projectId: proj_notes }
+      responses:
+        "201":
+          description: The client and its token.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  client: { $ref: "#/components/schemas/McpClientView" }
+                  token: { type: string, description: "The client's bearer token (`apmcp_…`). Shown only this once." }
+                required: [ok, client, token]
+        "400":
+          description: The name is missing or too long, a scope is unknown, or `projectId` names no project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: A client name is required }
+
+  /api/mcp/clients/{id}/revoke:
+    post:
+      summary: Revoke an MCP client
+      description: Revokes the client and every grant it holds. Its token stops working at once.
+      parameters:
+        - $ref: "#/components/parameters/McpClientId"
+      responses:
+        "200":
+          description: Revoked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "404":
+          description: No live client has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown or already revoked MCP client. }
+
+  /api/mcp/clients/{id}/rotate:
+    post:
+      summary: Rotate an MCP client's token
+      description: Mints a new token for a live client and invalidates the old one at once. Grants are kept.
+      parameters:
+        - $ref: "#/components/parameters/McpClientId"
+      responses:
+        "200":
+          description: The client and its new token.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  client: { $ref: "#/components/schemas/McpClientView" }
+                  token: { type: string, description: The new bearer token. Shown only this once. }
+                required: [ok, client, token]
+        "404":
+          description: No live client has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown or revoked MCP client. }
+
+  /api/mcp/clients/{id}/grants/{projectId}:
+    put:
+      summary: Set a client's scopes on a project
+      description: |
+        Creates or replaces the client's grant on the project, restoring a
+        revoked grant. An empty `scopes` leaves a grant that allows nothing;
+        to remove access, delete the grant.
+      parameters:
+        - $ref: "#/components/parameters/McpClientId"
+        - $ref: "#/components/parameters/McpProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/McpGrantInput" }
+            example: { scopes: [project:read, ticket:read] }
+      responses:
+        "200":
+          description: The grant as saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  grant: { $ref: "#/components/schemas/McpGrantView" }
+                required: [ok, grant]
+        "400":
+          description: The client is unknown or revoked, the project is unknown, or a scope is not one of the MCP scopes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown or revoked MCP client }
+    delete:
+      summary: Remove a client's grant on a project
+      description: Revokes the client's live grant on the project. The client keeps its grants on other projects.
+      parameters:
+        - $ref: "#/components/parameters/McpClientId"
+        - $ref: "#/components/parameters/McpProjectId"
+      responses:
+        "200":
+          description: Removed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "404":
+          description: The client has no live grant on that project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: No live grant for that client and project. }
+
+  /api/mcp/calls:
+    get:
+      summary: List MCP tool calls
+      description: |
+        The audit log of authenticated tool calls, newest first: which client
+        called which tool on which project, with what outcome. Each is the
+        stored `mcp_calls` row, so its fields are in snake case (unlike
+        `McpCallView` in the contracts, which no route returns).
+      parameters:
+        - name: clientId
+          in: query
+          description: Only this client's calls.
+          schema: { type: string }
+        - name: projectId
+          in: query
+          description: Only calls on this project.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: How many calls to return; 1 to 200.
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "200":
+          description: The calls.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  calls: { type: array, items: { $ref: "#/components/schemas/McpCallRow" } }
+                required: [calls]
+
+components:
+  parameters:
+    McpClientId:
+      name: id
+      in: path
+      required: true
+      description: The client's id (`mcp_…`).
+      schema: { type: string }
+      example: mcp_82b62479ce
+    McpProjectId:
+      name: projectId
+      in: path
+      required: true
+      description: The project the grant is on.
+      schema: { type: string }
+      example: proj_notes
+  schemas:
+    Ok:
+      type: object
+      properties:
+        ok: { type: boolean, const: true }
+      required: [ok]
+    McpEndpointDescription:
+      type: object
+      properties:
+        name: { type: string, const: autopilot-mcp }
+        transport: { type: string, const: http-json-rpc }
+        endpoint: { type: string, const: /api/mcp }
+        authentication: { type: string }
+        protocolVersions: { type: array, items: { type: string } }
+        scopes: { type: array, items: { $ref: "#/components/schemas/McpScope" } }
+        discovery: { type: string }
+      required: [name, transport, endpoint, authentication, protocolVersions, scopes, discovery]
+    McpCallRow:
+      type: object
+      description: One authenticated tool call, as stored.
+      properties:
+        id: { type: string }
+        client_id: { type: string }
+        client_name: { type: string }
+        project_id: { type: [string, "null"], description: "The project the call was about; null for one that names none, such as `list_projects`." }
+        tool: { type: string }
+        request_key: { type: [string, "null"], description: "The caller's `requestKey`, for the tools that take one." }
+        outcome: { type: string, enum: [ok, refused, failed] }
+        detail: { type: object, description: "A bounded summary of the call, such as `{ \"count\": 1 }`; secrets are redacted." }
+        created_at: { type: string, format: date-time }
+      required: [id, client_id, client_name, project_id, tool, request_key, outcome, detail, created_at]
+    JsonRpcRequest:
+      type: object
+      description: A JSON-RPC 2.0 request; without `id` it is a notification and gets no answer.
+      properties:
+        jsonrpc: { type: string, const: "2.0" }
+        id: { type: [string, number, "null"] }
+        method:
+          type: string
+          enum: [initialize, ping, tools/list, tools/call, notifications/initialized, notifications/cancelled]
+        params: { type: object }
+      required: [method]
+    JsonRpcResponse:
+      type: object
+      properties:
+        jsonrpc: { type: string, const: "2.0" }
+        id: { type: [string, number, "null"] }
+        result:
+          type: object
+          description: The method's result. For `tools/call`, `content` holds the tool's answer as text, `structuredContent` as JSON, and `isError` says whether it refused.
+        error:
+          type: object
+          properties:
+            code: { type: integer, description: "`-32700` parse error, `-32600` invalid request, `-32601` unknown method, `-32001` authentication required." }
+            message: { type: string }
+          required: [code, message]
+      required: [jsonrpc, id]

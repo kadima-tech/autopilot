@@ -39,7 +39,7 @@ renders what the control plane says and changes it only through commands.
   ported so far and supervises the TypeScript API as a child process on a
   loopback port, forwarding every other request to it unchanged. Clients
   cannot tell which side answered. Which routes are where is in the
-  [route reference](reference/api-routes.md); how the move works is in
+  [API reference](../api/openapi.yaml); how the move works is in
   [The Rust control plane](../server.md).
 - **The worker** connects out to the control plane, so a computer behind NAT
   can be one. It reports which harnesses it finds, takes leases, prepares a

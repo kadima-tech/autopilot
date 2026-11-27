@@ -67,17 +67,17 @@ one step from a project's **Agents** tab, or with the settings endpoints:
 <!-- generated:routes /api/mcp -->
 | Route | What it does |
 | --- | --- |
-| `GET /api/mcp` | Describes the MCP endpoint without authentication: transport, supported protocol versions, the bearer-token scheme and the available scopes. Tools are discovered afterwards through `tools/list`. |
-| `POST /api/mcp` | Handles single or batched MCP JSON-RPC requests from an external client holding a bearer token. Supports `initialize`, `ping`, `tools/list` and `tools/call`, and answers 401 without a valid token. |
-| `GET /api/mcp/calls` | Lists recorded MCP tool calls, newest first, for reviewing attribution. Accepts optional `clientId`, `projectId` and `limit` (default 50, at most 200) query parameters. |
-| `GET /api/mcp/clients` | Lists all MCP clients, newest first, each with its live per-project grants. Tokens are never returned. |
-| `POST /api/mcp/clients` | Creates a named MCP client and returns its token, which is shown only this once. An optional `projectId` and `scopes` also grant the client access to that project in the same step. |
-| `PUT /api/mcp/clients/:id/grants/:projectId` | Creates or replaces a live client's grant on a project with the `scopes` in the body, restoring a revoked grant. An empty scope list means no access rather than deletion. |
-| `DELETE /api/mcp/clients/:id/grants/:projectId` | Revokes a client's live grant on a project. Returns 404 when there is no live grant for that pair. |
-| `POST /api/mcp/clients/:id/revoke` | Revokes an MCP client and all of its live grants, so its token stops working. Returns 404 for an unknown or already revoked client. |
-| `POST /api/mcp/clients/:id/rotate` | Mints a new token for a live MCP client and invalidates the old one, keeping its grants. Returns the client and the new token, shown only this once. |
+| `GET /api/mcp` | Describe the MCP endpoint |
+| `POST /api/mcp` | Call the MCP endpoint |
+| `GET /api/mcp/calls` | List MCP tool calls |
+| `GET /api/mcp/clients` | List MCP clients |
+| `POST /api/mcp/clients` | Create an MCP client |
+| `PUT /api/mcp/clients/{id}/grants/{projectId}` | Set a client's scopes on a project |
+| `DELETE /api/mcp/clients/{id}/grants/{projectId}` | Remove a client's grant on a project |
+| `POST /api/mcp/clients/{id}/revoke` | Revoke an MCP client |
+| `POST /api/mcp/clients/{id}/rotate` | Rotate an MCP client's token |
 
-Auth, the serving process and the source of each: [HTTP routes](portal/reference/api-routes.md).
+Parameters, request bodies and every response: [mcp.yaml](api/mcp.yaml) in the API reference.
 <!-- /generated:routes -->
 
 The settings endpoints use the existing single-user local API boundary. They do

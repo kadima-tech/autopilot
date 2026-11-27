@@ -124,8 +124,10 @@ The developer portal (`docs/portal/portal.json` lists its pages; the site is
 `autopilot-web/apps/docs`, in the kadima-tech/autopilot-web monorepo) is
 generated from and checked against this code.
 
-- Adding or removing an HTTP route: add or remove its summary in
-  `docs/portal/api-routes.json`. Adding a crate or package: give it a
+- Adding, changing or removing an HTTP route: document it in its area's
+  OpenAPI file in `docs/api` (parameters, body, every response) and exercise
+  every documented response in that area's contract test in
+  `tools/dev-portal/src/contract`. Adding a crate or package: give it a
   `description`. Adding a command, MCP tool or manifest field: document it with
   JSDoc where it is declared; that text is the reference.
 - Then run `pnpm docs:generate` and commit what it writes. `pnpm docs:check`

@@ -3,8 +3,7 @@
  * pnpm workspace package and every plugin, each with the description its own
  * manifest gives it, grouped by the areas in `docs/portal/areas.json`.
  */
-import { relativePath } from "./api";
-import { code, generatedBanner, table } from "./markdown";
+import { code, generatedBanner, table, relativePath } from "./markdown";
 import type { Problem } from "./problem";
 import { exists, folders, read, readJson } from "./repo";
 import { readPluginFolders } from "./plugins";

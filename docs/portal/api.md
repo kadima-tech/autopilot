@@ -11,8 +11,12 @@ same routes and the same commands.
   payload, validated by the contracts. A few areas (settings, routing, the
   tool library, MCP clients) also have their own `PUT`/`POST`/`DELETE` routes.
 
-The full list is in [HTTP routes](reference/api-routes.md) and
-[Commands](reference/commands.md); both are generated from the code.
+Every route, with its parameters, request body and every response, is in the
+[API reference](../api/openapi.yaml), also downloadable as
+[openapi.json](reference/openapi.json) (OpenAPI 3.1). The payload of every
+command is in [Commands](reference/commands.md). Both are held to the code:
+the route list and the command schemas are read from it, and contract tests
+check that the running API answers exactly as documented.
 
 ## Authentication
 
@@ -30,8 +34,8 @@ address without one (`assertSafeBind` in `apps/api/src/domain/auth.ts`).
 
 Which routes skip the operator token is one function, `isPublicRoute`, written
 once in TypeScript (`apps/api/src/domain/auth.ts`) and once in Rust
-(`apps/server/src/auth.rs`). The route reference reads it, so its *Auth*
-column is always the code's answer. A refused request is
+(`apps/server/src/auth.rs`). The API reference reads it, so the credential it
+shows for each route is always the code's answer. A refused request is
 `401 {"ok":false,"error":"authentication required"}`.
 
 ## Reading state
@@ -127,9 +131,14 @@ New routes go in the Rust server (`apps/server`). How to port a handler and
 hold it to the TypeScript one with the parity test is in
 [The Rust control plane](../server.md#moving-a-route). For the docs:
 
-1. Add the route's one-line summary to `docs/portal/api-routes.json`, keyed
-   `"METHOD /api/path"` with parameters written `:name`.
-2. Run `pnpm docs:generate` and commit the regenerated reference.
+1. Document the route in its area's file in `docs/api` (`docs/api/projects.yaml`
+   for a project route): a summary, its parameters, its request body (a `$ref`
+   to the zod schema it validates with, when it has one) and every response it
+   can send, with an example.
+2. Exercise every documented response in that area's contract test
+   (`tools/dev-portal/src/contract/projects.test.ts`).
+3. Run `pnpm docs:generate` and commit the regenerated `openapi.json`.
 
-`pnpm docs:check` fails until both are done, and fails again if a route is
-removed while its summary stays. See [Keeping the docs correct](contributing-docs.md).
+`pnpm docs:check` fails while a registered route is undocumented or a documented
+one is gone, and the contract test fails when the API answers anything the area
+file does not document. See [Keeping the docs correct](contributing-docs.md).

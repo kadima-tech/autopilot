@@ -1,0 +1,6806 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Autopilot control plane API",
+    "version": "1",
+    "summary": "Projects, workstreams, runs, plugins and settings of one Autopilot control plane.",
+    "description": "One HTTP API on one port serves the native app, workers, agent runs and\nexternal MCP clients. Reads are `GET` routes returning JSON; most writes\nare commands (`POST /api/commands`). Bodies are JSON and times are ISO 8601\nUTC strings.\n\nEvery route and every response here is checked against the code: the\nroute list is read from the code that registers each route, schemas named\nafter a contract type are generated from it, and the contract tests in\n`tools/dev-portal/src/contract` hold the running API to every documented\nresponse. A response marked unverified has no test exercising it yet.\n"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:3001",
+      "description": "A local stack (`pnpm dev`)"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "leaseToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A run's or chat turn's own token, given to it with its lease. Agents send\nit through the `autopilot` CLI inside the run.\n"
+      },
+      "mcpClientToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "An external MCP client's token (`apmcp_…`), minted once by `POST /api/mcp/clients`."
+      },
+      "operatorSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "autopilot_session",
+        "description": "The session cookie `POST /api/auth/login` sets from the operator token.\nA write carrying only the cookie must come from the same origin.\n"
+      },
+      "operatorToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The operator token (`AUTOPILOT_API_TOKEN`). Only enforced when it is set;\na local stack binds to 127.0.0.1 and asks for nothing.\n"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "description": "A refusal. Most routes also send `ok: false`.",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": false
+          },
+          "error": {
+            "type": "string",
+            "description": "A sentence saying what went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "FastifyError": {
+        "type": "object",
+        "description": "An error raised before or outside a handler (an unparseable body, an uncaught exception).",
+        "properties": {
+          "statusCode": {
+            "type": "integer"
+          },
+          "code": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "statusCode",
+          "error",
+          "message"
+        ]
+      },
+      "JsonRpcRequest": {
+        "type": "object",
+        "description": "A JSON-RPC 2.0 request; without `id` it is a notification and gets no answer.",
+        "properties": {
+          "jsonrpc": {
+            "type": "string",
+            "const": "2.0"
+          },
+          "id": {
+            "type": [
+              "string",
+              "number",
+              "null"
+            ]
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "initialize",
+              "ping",
+              "tools/list",
+              "tools/call",
+              "notifications/initialized",
+              "notifications/cancelled"
+            ]
+          },
+          "params": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "JsonRpcResponse": {
+        "type": "object",
+        "properties": {
+          "jsonrpc": {
+            "type": "string",
+            "const": "2.0"
+          },
+          "id": {
+            "type": [
+              "string",
+              "number",
+              "null"
+            ]
+          },
+          "result": {
+            "type": "object",
+            "description": "The method's result. For `tools/call`, `content` holds the tool's answer as text, `structuredContent` as JSON, and `isError` says whether it refused."
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "integer",
+                "description": "`-32700` parse error, `-32600` invalid request, `-32601` unknown method, `-32001` authentication required."
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "jsonrpc",
+          "id"
+        ]
+      },
+      "McpCallRow": {
+        "type": "object",
+        "description": "One authenticated tool call, as stored.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The project the call was about; null for one that names none, such as `list_projects`."
+          },
+          "tool": {
+            "type": "string"
+          },
+          "request_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The caller's `requestKey`, for the tools that take one."
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "refused",
+              "failed"
+            ]
+          },
+          "detail": {
+            "type": "object",
+            "description": "A bounded summary of the call, such as `{ \"count\": 1 }`; secrets are redacted."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "client_id",
+          "client_name",
+          "project_id",
+          "tool",
+          "request_key",
+          "outcome",
+          "detail",
+          "created_at"
+        ]
+      },
+      "McpClientCreateInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scopes": {
+            "maxItems": 6,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "project:read",
+                "ticket:read",
+                "note:create",
+                "note:read",
+                "work:propose",
+                "project:create"
+              ]
+            }
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "x-generated": "zod"
+      },
+      "McpClientView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "tokenPrefix": {
+            "type": "string",
+            "description": "A short, non-secret display hint; the full token is shown only on creation."
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "revokedAt": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpGrantView"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "tokenPrefix",
+          "createdAt",
+          "lastUsedAt",
+          "revokedAt",
+          "grants"
+        ],
+        "x-generated": "typescript"
+      },
+      "McpEndpointDescription": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "const": "autopilot-mcp"
+          },
+          "transport": {
+            "type": "string",
+            "const": "http-json-rpc"
+          },
+          "endpoint": {
+            "type": "string",
+            "const": "/api/mcp"
+          },
+          "authentication": {
+            "type": "string"
+          },
+          "protocolVersions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpScope"
+            }
+          },
+          "discovery": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "transport",
+          "endpoint",
+          "authentication",
+          "protocolVersions",
+          "scopes",
+          "discovery"
+        ]
+      },
+      "McpGrantInput": {
+        "type": "object",
+        "properties": {
+          "scopes": {
+            "maxItems": 6,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "project:read",
+                "ticket:read",
+                "note:create",
+                "note:read",
+                "work:propose",
+                "project:create"
+              ]
+            }
+          }
+        },
+        "required": [
+          "scopes"
+        ],
+        "x-generated": "zod"
+      },
+      "McpGrantView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "projectName": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "project:read",
+                "ticket:read",
+                "note:create",
+                "note:read",
+                "work:propose",
+                "project:create"
+              ]
+            }
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "revokedAt": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "clientId",
+          "projectId",
+          "projectName",
+          "scopes",
+          "createdAt",
+          "updatedAt",
+          "revokedAt"
+        ],
+        "x-generated": "typescript"
+      },
+      "McpScope": {
+        "type": "string",
+        "enum": [
+          "project:read",
+          "ticket:read",
+          "note:create",
+          "note:read",
+          "work:propose",
+          "project:create"
+        ],
+        "x-generated": "zod"
+      },
+      "Ok": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "The request is invalid; `error` names the first problem.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Nothing with that id.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "The operator token is required (`AUTOPILOT_API_TOKEN` is set) and the\nrequest carried neither it nor a valid session cookie.\n",
+        "headers": {
+          "x-autopilot-auth": {
+            "description": "Always `required`.",
+            "schema": {
+              "type": "string",
+              "const": "required"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "ok": false,
+              "error": "authentication required"
+            }
+          }
+        }
+      }
+    },
+    "parameters": {
+      "McpClientId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The client's id (`mcp_…`).",
+        "schema": {
+          "type": "string"
+        },
+        "example": "mcp_82b62479ce"
+      },
+      "McpProjectId": {
+        "name": "projectId",
+        "in": "path",
+        "required": true,
+        "description": "The project the grant is on.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "proj_notes"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "System and session",
+      "description": "Health, version and updates, signing in, install-wide settings, usage and diagnostics.",
+      "x-area": "system"
+    },
+    {
+      "name": "Commands, stream and snapshot",
+      "description": "The control plane's spine: most writes are commands (`POST /api/commands`, see [Commands](../portal/reference/commands.md)), and clients follow changes on the server-sent event stream after reading a snapshot. Chats, attachments, references and the plugin workspace are read here too; the worker holds its own WebSocket.",
+      "x-area": "core"
+    },
+    {
+      "name": "Projects",
+      "description": "Projects, their tickets and notes, tracker integrations, CI and environments, and importing work from elsewhere.",
+      "x-area": "projects"
+    },
+    {
+      "name": "Workstreams and runs",
+      "description": "A workstream is one piece of work on its own branch; runs are the agent turns inside it. Diffs, CI, terminals and verification steps hang off it.",
+      "x-area": "workstreams"
+    },
+    {
+      "name": "Planning, supervisor and voice",
+      "description": "The PM's planning conversations, breakouts and refinements, the supervisor and the voice agent.",
+      "x-area": "planning"
+    },
+    {
+      "name": "Design and canvas",
+      "description": "Design reviews and the design canvas (the `autopilot.canvas` plugin's routes, which answer 404 while it is off).",
+      "x-area": "design"
+    },
+    {
+      "name": "Memory",
+      "description": "Shared memory across agent sessions: search, corrections, sharing and the index.",
+      "x-area": "memory"
+    },
+    {
+      "name": "Computers, harnesses and accounts",
+      "description": "Worker runtimes and client devices waiting for approval, the harnesses they report, accounts and forges.",
+      "x-area": "computers"
+    },
+    {
+      "name": "Routing",
+      "description": "Which harness and model a piece of work runs on: routing policies, the catalog they choose from, and a project's selection.",
+      "x-area": "routing"
+    },
+    {
+      "name": "Credentials, access and investigations",
+      "description": "The credential broker and vault, environment access grants, and the investigation rules and targets that let agents look at running systems.",
+      "x-area": "access"
+    },
+    {
+      "name": "Tool library",
+      "description": "The tools agents may call and the roles they are granted to.",
+      "x-area": "tools"
+    },
+    {
+      "name": "Agent endpoints",
+      "description": "What a run or chat turn calls back with its own token, mostly through the `autopilot` CLI inside the run. None of these take the operator token.",
+      "x-area": "agent"
+    },
+    {
+      "name": "MCP",
+      "description": "The external MCP endpoint, and the settings routes that create clients,\nmint their tokens and grant them scopes on projects. How clients, scopes\nand autonomy fit together is in [External MCP clients](../mcp.md); the\ntools themselves are in the [MCP tool reference](../portal/reference/mcp-tools.md).\n",
+      "x-area": "mcp"
+    },
+    {
+      "name": "Git transport and webhooks",
+      "description": "Git smart HTTP for workers (authorised by a lease token) and signed forge webhooks.",
+      "x-area": "transport"
+    }
+  ],
+  "paths": {
+    "/api/access-grants": {
+      "get": {
+        "summary": "Lists one project's environment access grants. The `projectId` query parameter is required.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/access-grants/{id}/credential": {
+      "post": {
+        "summary": "Stores the issued credential for a grant as the native app's `ciphertext` under the vault key, marks its credential step done and audits it. The server never sees plaintext.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/access-grants/{id}/revoke": {
+      "post": {
+        "summary": "Revokes an access grant and deletes its credential ciphertext, so no later run can read through it.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/access-grants/{id}/steps/{stepId}/complete": {
+      "post": {
+        "summary": "Marks a manual setup step of a grant as done when the user performed it, such as a merged PR. The credential step cannot be completed this way.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "stepId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/access-inventory": {
+      "get": {
+        "summary": "Lists every environment access grant across projects, with pending requests and approved writes, for Settings › External access.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/accounts": {
+      "get": {
+        "summary": "Lists every account across harnesses for Settings, Accounts: each harness profile with the credential kind it runs with, plus connected broker subscriptions.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/agent/tools": {
+      "get": {
+        "summary": "Returns the manifest of run tools (name, description, endpoint and input schema) for pull requests, images, memory candidates, environment access, discovery and the playbook.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      },
+      "post": {
+        "summary": "Dispatches a run tool call by `tool` or `name` for clients that model tools as name and arguments. Image names go to the image tool, pull-request names (the default) to `open-change`.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/access/propose": {
+      "post": {
+        "summary": "Proposes an agent identity for an external environment from a run, with its lease token. Reuses a live grant for the same environment; otherwise asks the user to approve it.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/access/read": {
+      "post": {
+        "summary": "Reads through a retained, ready access grant by `grantId` or `environment` and returns its credential to the run. Otherwise it stops with the remaining setup step.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/access/write": {
+      "post": {
+        "summary": "Asks the user to approve one write to an environment, given `target` and `operation`, from a run with its lease token. Every write needs its own approval.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/access/write/{id}/authorize": {
+      "post": {
+        "summary": "Authorizes an approved environment write once, right before the run performs it; a second attempt needs a new approval.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/access/write/{id}/complete": {
+      "post": {
+        "summary": "Records the `result` of an authorized environment write in the run's activity.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/access/write/{id}/status": {
+      "post": {
+        "summary": "Returns whether the user approved, declined or has not yet decided a requested environment write. The run polls it with its lease token.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/approval": {
+      "post": {
+        "summary": "Asks whether a harness may run a tool call (`tool`, `input`), from the `autopilot approval hook` with a run or chat turn token. Answers allow or deny, or records a pending `tool` approval.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/approval/{id}": {
+      "get": {
+        "summary": "Returns the user's decision on a pending tool approval (allow, deny or pending) for the harness hook polling it.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/attach-image": {
+      "post": {
+        "summary": "Publishes a screenshot (`name`, `mimeType`, base64 `data`, `caption`) from a run as an `agent.image` event, or with `unavailable` records why none was captured. Called by `autopilot image`.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/call/{key}": {
+      "post": {
+        "summary": "Calls the plugin tool `key` with `input`, authorised by a run's or PM turn's token while its lease holds a live grant for that tool, and returns the plugin's result.",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/plugins/routes.ts"
+      }
+    },
+    "/api/agent/tools/discovery": {
+      "post": {
+        "summary": "Records an engineering run's discovery result on its ticket (`autopilot discovery record`). A blocked record opens an access request and answers pending with its `approvalId`.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/discovery/status": {
+      "post": {
+        "summary": "Returns the user's answer to a run's discovery access request by `approvalId`, for `autopilot discovery wait` while the run holds on it.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/forge-access": {
+      "post": {
+        "summary": "Returns a fresh forge git credential for the run's own repository, sealed to the leased runtime's key. The worker calls it with the lease token when the sealed one may have expired.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/image": {
+      "post": {
+        "summary": "Alias of `/api/agent/tools/attach-image`: publishes a run's screenshot or records why none was captured.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/investigate/{op}": {
+      "post": {
+        "summary": "Runs one `autopilot investigate` operation (targets, request, status, run, read, watch, output, stop, note) on the user's computers for a run, under the user's permission rules.",
+        "parameters": [
+          {
+            "name": "op",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/memory": {
+      "post": {
+        "summary": "Alias of `/api/agent/tools/memory-candidate`: records a run's candidate learning for the PM to assess.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/memory-routes.ts"
+      }
+    },
+    "/api/agent/tools/memory-candidate": {
+      "post": {
+        "summary": "Records a run's candidate learning (`statement`, `evidence`, `tags`) for the PM to assess, via `autopilot memory propose`. It never writes durable memory.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/memory-routes.ts"
+      }
+    },
+    "/api/agent/tools/open-change": {
+      "post": {
+        "summary": "Records the pull-request `title`, `body`, `draft`, `followUps` and `reproduced` a run supplies via `autopilot pr open`. The platform opens the change when the run completes.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/open-pr": {
+      "post": {
+        "summary": "Alias of `/api/agent/tools/open-change`: records the pull-request title and description for the run.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/open-pull-request": {
+      "post": {
+        "summary": "Alias of `/api/agent/tools/open-change`: records the pull-request title and description for the run.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/playbook": {
+      "post": {
+        "summary": "Records one entry (`field`, `command`, `note`) of the project's playbook from an engineering run (`autopilot playbook set`), marked as recorded by that run.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/pr": {
+      "post": {
+        "summary": "Alias of `/api/agent/tools/open-change`: records the pull-request title and description for the run.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/repo-switch": {
+      "post": {
+        "summary": "Records an engineering run's request to move its ticket to another repository of the project (`autopilot repo switch`). The switch is applied when the run ends.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/screenshot": {
+      "post": {
+        "summary": "Alias of `/api/agent/tools/attach-image`: publishes a run's screenshot or records why none was captured.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/agent/tools/status": {
+      "post": {
+        "summary": "Returns the run's own workstream state as the platform recorded it, for `autopilot status`.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/app-releases/assets/{id}": {
+      "get": {
+        "summary": "Streams one release asset of the Autopilot repository (a native dev build bundle) by numeric `id`, downloaded from GitHub with the control plane's credential.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/github/app-releases.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/app-releases/dev": {
+      "get": {
+        "summary": "Returns the newest native app dev build (`release`, or null) read from the repository's `dev-` prereleases on GitHub, with its version, build number, commit, `sha256` and asset.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/github/app-releases.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/attachments/{id}": {
+      "get": {
+        "summary": "Returns the stored bytes of one attachment, such as an image in the event log, with its MIME type and an immutable cache header.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Commands, stream and snapshot"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "summary": "Checks the operator token in `token` and, when it matches and the request is same-origin, sets the `autopilot_session` cookie. Answers `required: false` when auth is off.",
+        "responses": {},
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/auth.rs"
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "summary": "Clears the `autopilot_session` cookie.",
+        "responses": {},
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/auth.rs"
+      }
+    },
+    "/api/auth/session": {
+      "get": {
+        "summary": "Reports whether the control plane requires a token (`required`) and whether the caller's bearer token or session cookie is accepted (`authenticated`). Public.",
+        "responses": {},
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/auth.rs"
+      }
+    },
+    "/api/broker/accounts": {
+      "post": {
+        "summary": "Connects a Codex or Grok subscription account for the credential broker; the refresh token arrives as the native app's `ciphertext`. Connected runtimes are told the vault changed.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/broker/accounts/{id}/billing-evidence": {
+      "post": {
+        "summary": "Records that a live billing test passed for a subscription account, so the app labels its harness as subscription proven. Only this explicit operator action does so.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/broker/accounts/{id}/reconnect": {
+      "post": {
+        "summary": "Reconnects an existing subscription account with a new `ciphertext`, keeping its id and other fields unless given. Connected runtimes are told the vault changed.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/broker/accounts/{id}/revoke": {
+      "post": {
+        "summary": "Revokes a subscription account, destroys its token ciphertext and bumps its generation so earlier leases cannot mint. Connected runtimes are told the vault changed.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/broker/mint": {
+      "post": {
+        "summary": "Mints a short-lived subscription access token for a lease, authorised by the lease's broker capability (bearer or `token`), not the operator. Called by workers and harness helpers; `forceRefresh` refreshes.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
+    "/api/broker/settings": {
+      "get": {
+        "summary": "Returns the credential broker's settings: whether it is available, its public key, whether the vault key is sealed to it, and accounts and readiness per subscription harness. No tokens.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/broker/vault-key": {
+      "post": {
+        "summary": "Stores the install vault key sealed to the broker's public key (`envelope`, `fingerprint`), so the broker can open account ciphertext in memory.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/bug-reports": {
+      "post": {
+        "summary": "Files a bug report as a GitHub issue with the bug label, uploading an optional screenshot and linking earlier reports. Returns the issue number and URL with any warnings.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/github/bug-report-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/canvas/{projectId}": {
+      "get": {
+        "summary": "Returns the project's design canvas with its pending-change preview, version history, design agent conversation id, design tokens and open design tickets. The native app's Canvas view loads it.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Design and canvas"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/canvas/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/canvas/{projectId}/agent": {
+      "post": {
+        "summary": "Opens the project's canvas design agent conversation, creating it the first time through `POST /api/projects/:projectId/planning/canvas`, and returns its `conversationId`.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Design and canvas"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/canvas/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/canvas/{projectId}/ops": {
+      "post": {
+        "summary": "Applies the user's canvas operations (`ops`, optional `title`) as a new version, or keeps them as a pending draft when `draft` is true. Returns the updated canvas.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Design and canvas"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/canvas/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/canvas/{projectId}/pending/{decision}": {
+      "post": {
+        "summary": "Accepts, dismisses or refreshes the canvas's pending change; `decision` is `accept`, `dismiss` or `refresh`. Accepting a change made against an older revision returns 409.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "decision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Design and canvas"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/canvas/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/canvas/{projectId}/restore": {
+      "post": {
+        "summary": "Puts an earlier canvas version (`revision`, optional `title`) back as a new version; history is never rewritten.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Design and canvas"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/canvas/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/canvas/{projectId}/tickets/{ticketId}": {
+      "get": {
+        "summary": "Returns one design ticket as the canvas lists it, together with its isolated canvas of proposal rounds and the design tokens.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticketId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Design and canvas"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/canvas/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/canvas/{projectId}/tickets/{ticketId}/approve": {
+      "post": {
+        "summary": "Approves the chosen proposal on a design ticket canvas, pinning it as the feature ticket spec and closing the ticket. Refused if the workflow does not carry approved designs to engineering or the gate refuses it.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticketId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Design and canvas"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/canvas/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/canvas/{projectId}/tickets/{ticketId}/choose": {
+      "post": {
+        "summary": "Records which proposal (`frame`) is chosen on a picked-up design ticket's canvas, or clears it with null. Refused once the ticket is approved.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticketId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Design and canvas"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/canvas/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/canvas/{projectId}/tickets/{ticketId}/ops": {
+      "post": {
+        "summary": "Applies the user's canvas operations (`ops`, optional `title`) to a picked-up design ticket's isolated canvas; they never reach the app canvas.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticketId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Design and canvas"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/canvas/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/canvas/{projectId}/tickets/{ticketId}/pickup": {
+      "post": {
+        "summary": "Picks a design ticket up, opening its design sub-agent conversation and isolated canvas, optionally for an app-room `view`. Returns the `conversationId` and whether this was the first pickup.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticketId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Design and canvas"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/canvas/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/canvas/{projectId}/tickets/{ticketId}/reset": {
+      "post": {
+        "summary": "Starts a design ticket's proposals over: stops a running turn, gives the sub-agent a fresh conversation and empties the isolated canvas as a new version. Refused before pickup or after approval.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticketId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Design and canvas"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/canvas/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/canvas/{projectId}/versions/{revision}": {
+      "get": {
+        "summary": "Returns one stored canvas version by `revision`, with frame HTML and image bodies left out for comparison.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Design and canvas"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/canvas/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/chat/{surface}/{id}": {
+      "get": {
+        "summary": "Returns one page of any chat (workstream, planning, breakout, design, supervisor or canvas) as a chat view. Query `before` pages back; `limit` defaults to 200, at most 1000.",
+        "parameters": [
+          {
+            "name": "surface",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Commands, stream and snapshot"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/chat-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/client-devices": {
+      "get": {
+        "summary": "Lists client devices (native app installs that present a public key for the vault) with their approval state.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/client-devices/{id}/approve": {
+      "post": {
+        "summary": "Approves a client device, making it eligible for a sealed copy of the vault key, and returns the updated device list.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/client-devices/{id}/reject": {
+      "post": {
+        "summary": "Rejects a client device and returns the updated device list.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/client-devices/{id}/remove": {
+      "post": {
+        "summary": "Removes a client device and returns the updated device list.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/commands": {
+      "post": {
+        "summary": "Runs one command `{ type, payload }`, the path most writes take; an `x-idempotency-key` header replays a stored success. The Rust server runs the ported types and forwards the rest to the TypeScript API.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Commands, stream and snapshot"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/commands.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/debug/leases": {
+      "get": {
+        "summary": "Returns the 50 most recent lease rows, newest first, for debugging.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/debug/memory": {
+      "get": {
+        "summary": "Returns the API process's Node memory usage, its uptime in seconds and the number of listeners on the event bus, for diagnostics.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/debug/projection/{id}": {
+      "get": {
+        "summary": "Returns a workstream's projected view and the number of events in its log, for debugging.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/debug/runs/{id}": {
+      "get": {
+        "summary": "Returns one run with its recovery checkpoint, worktrees, workstream summary and full event log, the evidence a restart or lost lease left behind.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/design/capabilities": {
+      "get": {
+        "summary": "Returns the design review modes and reference packs a project can run, derived from harnesses on online runtimes and the project's harness policy. Requires the `projectId` query parameter.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Design and canvas"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/design/reviews": {
+      "get": {
+        "summary": "Lists design review summaries, filtered by the optional `projectId`, `projectTaskId` or `designForTaskId` query parameters.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Design and canvas"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/design/reviews/{id}": {
+      "get": {
+        "summary": "Returns one design review with every version, gate decision and pinned spec id.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Design and canvas"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/forges/repository-owners": {
+      "get": {
+        "summary": "Lists each forge that can create repositories with the owners its connected account can create one under, or the error reading them.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/git/{repo}/{path}": {
+      "get": {
+        "summary": "Serves git smart-HTTP ref advertisement (`info/refs`) for `<repoId>.git` mirrors to `git` transport workers, authorised by the lease token rather than the operator.",
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {},
+        "tags": [
+          "Git transport and webhooks"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/git-routes.ts"
+      },
+      "post": {
+        "summary": "Serves git smart-HTTP fetches and pushes (`git-upload-pack`, `git-receive-pack`) on `<repoId>.git` mirrors, authorised by the lease token. A push may only move the lease's own ref.",
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {},
+        "tags": [
+          "Git transport and webhooks"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/git-routes.ts"
+      }
+    },
+    "/api/harnesses": {
+      "get": {
+        "summary": "Lists the harness catalogue overlaid with what each runtime detected, so a harness that is not installed is reported rather than missing.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/health": {
+      "get": {
+        "summary": "Returns `ok: true` and the server time. Needs no credential.",
+        "responses": {},
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/health.rs"
+      }
+    },
+    "/api/hooks/ci": {
+      "post": {
+        "summary": "Receives a forge CI webhook (GitHub `workflow_run` or `check_suite`, GitLab pipeline), signed with `CI_RESPONDER_WEBHOOK_SECRET`, and publishes default-branch CI status for watched repositories.",
+        "responses": {},
+        "tags": [
+          "Git transport and webhooks"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/ci-responder/server.ts"
+      }
+    },
+    "/api/import/conductor": {
+      "get": {
+        "summary": "Detects a local Conductor database and returns its repositories as import candidates with counts, read fresh on every call.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/integrations/github/oauth/status": {
+      "get": {
+        "summary": "Reports whether this server can start GitHub's OAuth device flow, its default scope, and the install's already-authorized GitHub account (login and scopes, never the token).",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/github/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/investigations": {
+      "get": {
+        "summary": "Returns the investigation settings: active targets, permission rules, each project's mode and the approved computers a rule can name.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/investigations/mode": {
+      "post": {
+        "summary": "Sets a project's investigation `mode` (ask, acceptReads or bypass) for the given `projectId` and audits the change.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/investigations/rules": {
+      "post": {
+        "summary": "Adds an investigation permission rule: `level` (user, project or computer), `behavior` (allow, ask or deny) and a `pattern` such as `Run(git status)`.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/investigations/rules/{id}": {
+      "post": {
+        "summary": "Sets an investigation rule's `reach`: narrowed to the computer it was written for, or widened to every computer of its project.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/investigations/rules/{id}/revoke": {
+      "post": {
+        "summary": "Deletes an investigation permission rule and audits it.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/investigations/targets/{id}": {
+      "post": {
+        "summary": "Sets an investigation target's `reach` to computer or project and audits the change.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/investigations/targets/{id}/revoke": {
+      "post": {
+        "summary": "Revokes an investigation target, so the next read asks for approval again, even in a running run.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/investigations/watches/{id}/stop": {
+      "post": {
+        "summary": "Stops a running investigation watch on the user's behalf, from the watching bar.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/mcp": {
+      "get": {
+        "summary": "Describe the MCP endpoint",
+        "description": "A non-secret description of the endpoint: its transport, the protocol\nversions it speaks, how to authenticate and the scopes a grant can hold.\nNeeds no credential. The tools are listed only to an authenticated\nclient, through `tools/list`.\n",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The endpoint's description.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpEndpointDescription"
+                },
+                "example": {
+                  "name": "autopilot-mcp",
+                  "transport": "http-json-rpc",
+                  "endpoint": "/api/mcp",
+                  "authentication": "Authorization: Bearer <client token>",
+                  "protocolVersions": [
+                    "2025-03-26",
+                    "2024-11-05"
+                  ],
+                  "scopes": [
+                    "project:read",
+                    "ticket:read",
+                    "note:create",
+                    "note:read",
+                    "work:propose",
+                    "project:create"
+                  ],
+                  "discovery": "POST /api/mcp with the initialize and tools/list methods"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MCP"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/mcp.rs"
+      },
+      "post": {
+        "summary": "Call the MCP endpoint",
+        "description": "JSON-RPC 2.0 over one POST (the stateless subset of MCP's Streamable\nHTTP transport). The methods are `initialize`, `ping`, `tools/list`,\n`tools/call` and the `notifications/initialized` and\n`notifications/cancelled` notifications. A batch (an array) is answered\nwith an array in the same order, leaving out notifications.\n\nThe client token is checked before any method runs, `initialize`\nincluded. A tool that refuses (a missing scope, an ineligible ticket)\nis a successful exchange whose `result` has `isError: true`; it is not\na JSON-RPC error. The token never appears in an answer.\n",
+        "security": [
+          {
+            "mcpClientToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/JsonRpcRequest"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/JsonRpcRequest"
+                    }
+                  }
+                ]
+              },
+              "examples": {
+                "listTools": {
+                  "summary": "List the tools",
+                  "value": {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/list"
+                  }
+                },
+                "callTool": {
+                  "summary": "Call a tool",
+                  "value": {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {
+                      "name": "list_projects",
+                      "arguments": {}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer to a request, or an array of answers to a batch. Each is a\nJSON-RPC response carrying `result` or, for an unknown method or an\ninvalid request, `error`.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/JsonRpcResponse"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/JsonRpcResponse"
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "initialize": {
+                    "summary": "initialize",
+                    "value": {
+                      "jsonrpc": "2.0",
+                      "id": 1,
+                      "result": {
+                        "protocolVersion": "2025-03-26",
+                        "capabilities": {
+                          "tools": {
+                            "listChanged": false
+                          }
+                        },
+                        "serverInfo": {
+                          "name": "autopilot",
+                          "version": "0.1.0"
+                        },
+                        "instructions": "Autopilot exposes project-scoped tools to authenticated clients."
+                      }
+                    }
+                  },
+                  "toolResult": {
+                    "summary": "A tool's result",
+                    "value": {
+                      "jsonrpc": "2.0",
+                      "id": 2,
+                      "result": {
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "{\"projects\":[{\"id\":\"proj_notes\",\"name\":\"Notes API\"}]}"
+                          }
+                        ],
+                        "structuredContent": {
+                          "projects": [
+                            {
+                              "id": "proj_notes",
+                              "name": "Notes API"
+                            }
+                          ]
+                        },
+                        "isError": false
+                      }
+                    }
+                  },
+                  "refusal": {
+                    "summary": "A tool that refused",
+                    "value": {
+                      "jsonrpc": "2.0",
+                      "id": 3,
+                      "result": {
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "This MCP client does not have the work:propose permission for that project."
+                          }
+                        ],
+                        "structuredContent": {
+                          "ok": false,
+                          "error": "This MCP client does not have the work:propose permission for that project."
+                        },
+                        "isError": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Every message was a notification, so there is nothing to answer. No body."
+          },
+          "400": {
+            "description": "The body is not JSON-RPC at all: an empty batch, or a body that is not\nJSON (`-32700`). The `id` is `null`.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonRpcResponse"
+                },
+                "example": {
+                  "jsonrpc": "2.0",
+                  "id": null,
+                  "error": {
+                    "code": -32600,
+                    "message": "Invalid Request: empty batch."
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No client token was sent, or it is unknown or revoked. Answered before\nany method runs, with JSON-RPC error `-32001`.\n",
+            "headers": {
+              "www-authenticate": {
+                "description": "Always `Bearer`.",
+                "schema": {
+                  "type": "string",
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonRpcResponse"
+                },
+                "example": {
+                  "jsonrpc": "2.0",
+                  "id": null,
+                  "error": {
+                    "code": -32001,
+                    "message": "Authentication required: send an MCP client token as Authorization: Bearer <token>."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MCP"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/mcp-routes.ts"
+      }
+    },
+    "/api/mcp/calls": {
+      "get": {
+        "summary": "List MCP tool calls",
+        "description": "The audit log of authenticated tool calls, newest first: which client\ncalled which tool on which project, with what outcome. Each is the\nstored `mcp_calls` row, so its fields are in snake case (unlike\n`McpCallView` in the contracts, which no route returns).\n",
+        "parameters": [
+          {
+            "name": "clientId",
+            "in": "query",
+            "description": "Only this client's calls.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "query",
+            "description": "Only calls on this project.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many calls to return; 1 to 200.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The calls.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "calls": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/McpCallRow"
+                      }
+                    }
+                  },
+                  "required": [
+                    "calls"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "MCP"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/mcp.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/mcp/clients": {
+      "get": {
+        "summary": "List MCP clients",
+        "description": "Every MCP client, newest first, revoked ones included, each with its\nlive grants. Tokens are never returned; `tokenPrefix` is a display hint.\n",
+        "responses": {
+          "200": {
+            "description": "The clients.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "clients": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/McpClientView"
+                      }
+                    }
+                  },
+                  "required": [
+                    "clients"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "MCP"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/mcp.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Create an MCP client",
+        "description": "Creates a named client and mints its token, which is in this answer\nand never again. With `projectId`, the client is also granted `scopes`\non that project (by default every scope except `project:create`).\n",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpClientCreateInput"
+              },
+              "example": {
+                "name": "Claude Code",
+                "projectId": "proj_notes"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The client and its token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "client": {
+                      "$ref": "#/components/schemas/McpClientView"
+                    },
+                    "token": {
+                      "type": "string",
+                      "description": "The client's bearer token (`apmcp_…`). Shown only this once."
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "client",
+                    "token"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The name is missing or too long, a scope is unknown, or `projectId` names no project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "A client name is required"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "MCP"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/mcp.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/mcp/clients/{id}/grants/{projectId}": {
+      "put": {
+        "summary": "Set a client's scopes on a project",
+        "description": "Creates or replaces the client's grant on the project, restoring a\nrevoked grant. An empty `scopes` leaves a grant that allows nothing;\nto remove access, delete the grant.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/McpClientId"
+          },
+          {
+            "$ref": "#/components/parameters/McpProjectId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpGrantInput"
+              },
+              "example": {
+                "scopes": [
+                  "project:read",
+                  "ticket:read"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The grant as saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "grant": {
+                      "$ref": "#/components/schemas/McpGrantView"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "grant"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The client is unknown or revoked, the project is unknown, or a scope is not one of the MCP scopes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown or revoked MCP client"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "MCP"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/mcp.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Remove a client's grant on a project",
+        "description": "Revokes the client's live grant on the project. The client keeps its grants on other projects.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/McpClientId"
+          },
+          {
+            "$ref": "#/components/parameters/McpProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "The client has no live grant on that project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "No live grant for that client and project."
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MCP"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/mcp.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/mcp/clients/{id}/revoke": {
+      "post": {
+        "summary": "Revoke an MCP client",
+        "description": "Revokes the client and every grant it holds. Its token stops working at once.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/McpClientId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "No live client has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown or already revoked MCP client."
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MCP"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/mcp.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/mcp/clients/{id}/rotate": {
+      "post": {
+        "summary": "Rotate an MCP client's token",
+        "description": "Mints a new token for a live client and invalidates the old one at once. Grants are kept.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/McpClientId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The client and its new token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "client": {
+                      "$ref": "#/components/schemas/McpClientView"
+                    },
+                    "token": {
+                      "type": "string",
+                      "description": "The new bearer token. Shown only this once."
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "client",
+                    "token"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "No live client has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown or revoked MCP client."
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MCP"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/mcp.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/note-captures": {
+      "get": {
+        "summary": "Lists the global note capture tray: intake and routing records, the only note list not scoped to a project. Filed rows point at their project note.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/note-captures/{id}": {
+      "get": {
+        "summary": "Returns one note capture by id.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/planning/breakouts/{id}/return": {
+      "post": {
+        "summary": "Sends a breakout's reviewed `summary`, with selected `noteIds` and ticket proposal `actionIds`, back to its PM thread and marks it returned. Creates no ticket and changes no board state.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/planning-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/planning/conversations/{id}": {
+      "get": {
+        "summary": "Returns a planning conversation's detail: a page of its transcript (older pages via `before`), actions, refinement sessions, latest turn, plan, settings and linked breakouts.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/planning-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/planning/conversations/{id}/actions/{actionId}": {
+      "post": {
+        "summary": "Applies or dismisses one proposed action in the conversation, with `decision` set to `apply` or `dismiss`.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/planning-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/planning/conversations/{id}/breakouts": {
+      "post": {
+        "summary": "Opens a breakout conversation (`title`, `problem`) from a PM conversation and records the link in both transcripts. Breakouts cannot be opened from another breakout.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/planning-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/planning/conversations/{id}/messages": {
+      "post": {
+        "summary": "Alias of chat send for a PM or breakout conversation: starts a turn with the message `text`, `attachments`, `requestId` and optional harness, model, profile and delivery `mode`.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/planning-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/planning/conversations/{id}/refinements": {
+      "post": {
+        "summary": "Starts a refinement working session from a PM conversation: a breakout holding the given `noteIds` and their drafts, or returns the open session for the same notes. Creates no ticket.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/planning-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/planning/conversations/{id}/refinements/{sessionId}/decisions": {
+      "post": {
+        "summary": "Approves or rejects pending refinement proposals in one session, all or the listed `actionIds`, with `decision` `apply` or `dismiss`. Each approval creates exactly one ticket.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/planning-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/planning/conversations/{id}/refinements/{sessionId}/open": {
+      "post": {
+        "summary": "Opens an existing refinement session on its working surface, moving an inline PM session and its drafts into a new breakout; a session already in a breakout is returned as is.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/planning-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/planning/conversations/{id}/stop": {
+      "post": {
+        "summary": "Alias of chat stop: stops the running turn in a planning conversation.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/planning-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/planning/tools": {
+      "post": {
+        "summary": "Runs one PM or breakout tool (`tool`: context, focus, action, plan, refine, note, memory or config, with `input`), authorised by the running turn's bearer token. A breakout gets a narrower set.",
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/planning-routes.ts"
+      }
+    },
+    "/api/project-tasks": {
+      "get": {
+        "summary": "Lists project tasks for the board, optionally scoped by `projectId` or comma-separated `projectIds`; objectives are left out.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/project-tasks/{id}": {
+      "get": {
+        "summary": "Returns one project task with everything the detail view needs, including its objective.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects": {
+      "get": {
+        "summary": "Lists every project with its repositories.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}": {
+      "get": {
+        "summary": "Returns one project with its ordered repository collection and tracker integrations.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/ci": {
+      "get": {
+        "summary": "Returns the default branch CI status of each repository the project owns.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/environments": {
+      "get": {
+        "summary": "Returns the project's environment inventory and current state as providers report it, seeding a derived inventory when none was declared. Returns 503 when the inventory service is not available.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/integrations": {
+      "get": {
+        "summary": "Lists the project's tracker integrations, the same collection embedded in `GET /api/projects/:id`, so an integrations panel can refresh alone.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/integrations/{integrationId}/sync": {
+      "post": {
+        "summary": "Syncs one project integration with its tracker now through the `project.integration.sync` command, returning the sync result and the refreshed project.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "integrationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/integrations/github/oauth/{flowId}/poll": {
+      "post": {
+        "summary": "Asks GitHub whether a device-flow code was approved; on completion stores the token as the install's GitHub account and creates or updates the project's GitHub integration.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "flowId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/github/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/integrations/github/oauth/start": {
+      "post": {
+        "summary": "Starts GitHub's OAuth device flow for a project's connection (optional `integrationId`, `config`) and returns only the user code and verification URL.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/github/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/integrations/github/repositories": {
+      "get": {
+        "summary": "Lists repositories the connected GitHub account can link, using the project's integration or the install's shared account, filtered by the optional `query` and `integrationId`.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "plugins/github/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/vault": {
+      "get": {
+        "summary": "Returns the project's vault page: its vault files (metadata only) and its repositories' local checkouts.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/workflow": {
+      "get": {
+        "summary": "Returns the project's stored workflow, or the default when it never saved one.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/project_workflow.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "Validates and saves the project's workflow from `{ workflow }`; a refused workflow is a 400 with `error` and `issues`.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/project_workflow.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{projectId}/memories": {
+      "get": {
+        "summary": "Searches the memories a project can see, including ones shared into it, ranking each with a score and reasons. Accepts `query`, `tag`, `author`, `status` (default `active`), `limit` and `offset`.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Memory"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/memory.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{projectId}/memories/{id}": {
+      "get": {
+        "summary": "Returns one memory visible to the project with its full version history and the projects it has been shared with.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Memory"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/memory.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      },
+      "patch": {
+        "summary": "Corrects a memory the project owns, writing a new revision from `statement`, `title`, `tags`, `importance`, `reason` or `retire`. Requires `expectedRevision` and refuses if the memory changed since.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Memory"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/memory.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{projectId}/memories/{id}/share": {
+      "post": {
+        "summary": "Shares a memory the project owns with the project named by `projectId` in the body, so it appears in that project's searches. Returns the updated memory.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Memory"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/memory.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{projectId}/memories/candidates": {
+      "get": {
+        "summary": "Lists up to 20 candidate learnings that workers proposed for the project, newest first. The `status` query parameter filters them and defaults to `pending`; `all` returns every status.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Memory"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/memory.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{projectId}/memories/rebuild-index": {
+      "post": {
+        "summary": "Starts a background rebuild of the project's memory search index and returns the index state, which reads `building` until it finishes.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Memory"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/memory.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{projectId}/memories/status": {
+      "get": {
+        "summary": "Returns the project's memory index state: status, when it was last indexed, how many memories await indexing, any error and the embedding in use.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Memory"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/memory.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{projectId}/memories/worker-contexts": {
+      "get": {
+        "summary": "Lists the memory selections most recently injected into the project's worker runs, up to eight, with the run, workstream and task each went to.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Memory"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/memory.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{projectId}/notes": {
+      "get": {
+        "summary": "Lists a project's rough notes, filtered by `status` and search `q`; archived and dismissed notes are hidden unless `includeArchived` or `includeDismissed` is set.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{projectId}/notes/{noteId}": {
+      "get": {
+        "summary": "Returns one project note with its body and its project-move history.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "noteId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{projectId}/planning": {
+      "get": {
+        "summary": "Returns a project's planning workspace: its PM and breakout conversations, planning settings, plan and breakouts.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/planning-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Creates a new project-manager conversation for the project with an optional `title`.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/planning-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{projectId}/planning/canvas": {
+      "post": {
+        "summary": "Opens the project's canvas design agent conversation, or with `designTaskId` a design ticket's own, creating it the first time; `fresh` replaces a ticket's conversation. Called by the canvas plugin.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/planning-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{projectId}/planning/settings": {
+      "put": {
+        "summary": "Validates and saves the project's planning settings (autonomy, worker and PM harness and model, instructions, `autoContinue`) in its configuration.",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/planning-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/providers": {
+      "get": {
+        "summary": "Lists the repository providers (forges and the local mirror) with availability, account and capabilities. Results are cached briefly; `refresh=1` re-detects.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/references": {
+      "get": {
+        "summary": "Resolves up to 100 comma-separated reference ids in `ids` (`ws_`, `run_`, `paction_`, `pnote_`) to their kind, title and status, so the native app shows names in chat text.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Commands, stream and snapshot"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/references.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/routing/catalog": {
+      "get": {
+        "summary": "Returns the live model catalog aggregated from online runtimes, plus the project's allowed harnesses. Requires the `projectId` query parameter.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Routing"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/routing.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/routing/node-kinds": {
+      "get": {
+        "summary": "Lists the routing policy node kinds registered with the shared routing engine, which clients use to build policy graphs.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Routing"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/routing.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/routing/policies": {
+      "get": {
+        "summary": "Lists the project's unarchived routing policies in order, together with its current routing selection. Requires the `projectId` query parameter.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Routing"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/routing.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Creates a routing policy for `projectId` from a `policy` body or a flat payload, seeding starter nodes from the live catalog when none are given. Refuses a policy that fails validation, returning the report.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Routing"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/routing.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/routing/policies/{id}": {
+      "get": {
+        "summary": "Returns one unarchived routing policy. Returns 404 when it does not exist or is archived.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Routing"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/routing.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "Validates and saves a new version of a routing policy, keeping the stored name, description, account scope and position when they are omitted. Refuses an invalid policy with its validation report.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Routing"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/routing.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Archives a routing policy. Refuses while the policy is the project's selected route.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Routing"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/routing.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/routing/policies/dry-run": {
+      "post": {
+        "summary": "Runs a draft policy for `projectId` against a `sample` prompt and task without saving it, returning the route it would choose and why.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Routing"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/routing.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/routing/policies/validate": {
+      "post": {
+        "summary": "Validates a draft routing policy for `projectId` against the live catalog and the project's allowed harnesses without saving it, returning errors, warnings and the parsed policy.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Routing"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/routing.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/routing/selection": {
+      "get": {
+        "summary": "Returns how the project routes new work: automatic routing or a selected policy, with any account. Requires the `projectId` query parameter.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Routing"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/routing.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "Sets the project's routing to automatic or to one of its policies from `projectId` and `selection` (`mode`, `policyId`, optional `accountId`). Refuses a policy that is not the project's or does not validate.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Routing"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/routing.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/runs/{id}/diff": {
+      "get": {
+        "summary": "Returns the diff of one run between its base and branch: patch, file and line counts, numstat and commits. Forge workspaces are read from the forge's comparison.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/runtimes": {
+      "get": {
+        "summary": "Lists the runtimes (worker computers) with online status, capabilities, active runs, agent limit and approval state.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/runtimes/{id}/approve": {
+      "post": {
+        "summary": "Approves a runtime, recording the operator, lets the worker hub hand it leases, and returns the updated runtime list.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/runtimes/{id}/limit": {
+      "post": {
+        "summary": "Sets how many agents a runtime runs at once from `maxConcurrent` (a whole number up to the per-computer maximum, or null to follow the worker or default) and returns the runtime list.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/runtimes/{id}/reject": {
+      "post": {
+        "summary": "Rejects a runtime, closes its worker socket so it gets no further leases, and returns the updated runtime list.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/runtimes/{id}/remove": {
+      "post": {
+        "summary": "Removes a runtime, closes its worker socket, and returns the updated runtime list.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "summary": "Returns the app-wide settings view.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/settings.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Saves app settings from the body by running the `app.settings.update` command; the same handler as `PUT /api/settings`.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/settings.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "Saves app settings from the body by running the `app.settings.update` command and returns its result.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/settings.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/snapshot": {
+      "get": {
+        "summary": "Returns the current stream cursor with every project, workstream and runtime view and the server time.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Commands, stream and snapshot"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/step-runs/{id}": {
+      "get": {
+        "summary": "Returns a local step run's state and its output after byte offset `after`, with the offset to ask for next.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/verify-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Stops a local step run and returns its final state.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/verify-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/stream": {
+      "get": {
+        "summary": "Opens the server-sent event stream: replays events after `cursor` (or `Last-Event-ID`), sends a snapshot, then relays live events, chat rows and change hints. The native app holds it to stay current.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Commands, stream and snapshot"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/supervisor": {
+      "get": {
+        "summary": "Returns the supervisor overview: each project's conditions, PM reports, report coverage and active work, plus the attention count and recent delegations to PMs.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/supervisor-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/supervisor/messages": {
+      "post": {
+        "summary": "Sends the user's message (`text`, `requestKey`, optional `projectId` and `sourceSeq` for an escalation reply) to the supervisor chat.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/supervisor-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/supervisor/stop": {
+      "post": {
+        "summary": "Stops the supervisor chat's running turn.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/supervisor-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/terminals/{id}": {
+      "delete": {
+        "summary": "Closes a terminal and ends its shell.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/terminals/{id}/input": {
+      "post": {
+        "summary": "Writes keystrokes in `data` (up to 64,000 characters) to a terminal's shell.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/terminals/{id}/output": {
+      "get": {
+        "summary": "Streams a terminal's output as server-sent events, starting with a snapshot of its buffer and ending with an `exit` message when the shell exits.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/tools": {
+      "get": {
+        "summary": "Lists the unarchived tool definitions in the shared library with their versions and grants. An optional `projectId` makes `secretAvailable` reflect that project's secrets.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Tool library"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/tools.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Creates a tool definition at version 1 from `key`, `name`, `description`, `permission`, `parameters` and an optional `secretRef`. Refuses a key that already exists.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Tool library"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/tools.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/tools/{id}": {
+      "put": {
+        "summary": "Edits a tool definition by appending a new version; the key cannot change and existing grants stay pinned to their version. Returns the tool, the old and new version numbers and how many live grants are behind.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Tool library"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/tools.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/tools/{id}/grants": {
+      "post": {
+        "summary": "Grants a tool to a role or project from `scopeKind` and `scopeId`, pinned to `version` or the current version. Replaces and restores any earlier grant for that scope.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Tool library"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/tools.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/tools/{id}/grants/{grantId}": {
+      "delete": {
+        "summary": "Revokes a grant of the tool and returns it, so the tool drops out of the effective set on the next resolution.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "grantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Tool library"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/tools.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/tools/effective": {
+      "get": {
+        "summary": "Returns the tool grants that apply to an agent `role` in a project, each at its pinned version, with a project grant overriding a role grant for the same tool. Requires `projectId` and `role`.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Tool library"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/tools.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/tools/roles": {
+      "get": {
+        "summary": "Lists the agent roles a tool can be granted to.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Tool library"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/tools.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/tools/secrets": {
+      "get": {
+        "summary": "Lists the secret refs a tool definition may reference, from environment variables and, with `projectId`, that project's integrations, each with whether it is available. Never returns secret values.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Tool library"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/tools.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/updates": {
+      "get": {
+        "summary": "Checks origin `main` for newer commits than the running build and, when automatic updates are on and no run is active, applies the update. Returns the status, active runs and whether it applied.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/usage": {
+      "get": {
+        "summary": "Returns recorded run consumption for the status bar, optionally scoped by `projectId` and bounded by `since` (epoch milliseconds) or `period` (`week` or `month`).",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/vault": {
+      "get": {
+        "summary": "Returns the install vault's recovery wrap and wrapped-copy recipients, for the native app to display and restore it. No key, credential value or ciphertext.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/vault/rotation": {
+      "get": {
+        "summary": "Returns the ciphertext of every vaulted secret (credentials, broker accounts, access grants, project files) for the native app to re-encrypt when it rotates the vault key.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/vault/settings": {
+      "get": {
+        "summary": "Returns the Settings view of credential metadata, runtimes, client devices, the vault and its audit ledger. No credential value or ciphertext.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Credentials, access and investigations"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/version": {
+      "get": {
+        "summary": "Returns the running build's commit `sha`, branch and start time.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "System and session"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/voice/messages": {
+      "post": {
+        "summary": "Sends a spoken command or an app notice (`text`, `requestKey`, `origin`, `about`, `view`) to voice mode, which answers at once or queues the agent's turn.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/voice-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/voice/stop": {
+      "post": {
+        "summary": "Stops the running voice turn.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/voice-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/voice/tools/{key}": {
+      "post": {
+        "summary": "Runs one voice tool (`status`, `pending`, `show`, `instruct_pm`, `start_work`, `stop_work`, `decide`) with `input`, authorised only by a running voice turn's token.",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {},
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/voice-routes.ts"
+      }
+    },
+    "/api/voice/turns": {
+      "get": {
+        "summary": "Lists how the newest voice messages were routed (tier, intent, escalation, timings), newest first. `limit` defaults to 20, at most 100.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/voice-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/worker": {
+      "get": {
+        "summary": "Opens the worker WebSocket: a runtime sends `hello` with its id, enrollment token and public key, and the hub checks its approval, grants leases and receives run events and request results over it.",
+        "responses": {},
+        "tags": [
+          "Commands, stream and snapshot"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/domain/worker-hub.ts",
+        "x-websocket": true
+      }
+    },
+    "/api/workspace": {
+      "get": {
+        "summary": "Returns the workspace configuration, `{ plugins, layout, resolved, revision }`, with each plugin's server status. Writes go through `/api/commands`.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Commands, stream and snapshot"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/plugins/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams": {
+      "get": {
+        "summary": "Lists workstream views; `archived=1` or `archived=true` lists archived ones instead.",
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}": {
+      "get": {
+        "summary": "Returns one workstream's view.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/archive": {
+      "post": {
+        "summary": "Archives a workstream by running the `workstream.archive` command.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/change": {
+      "get": {
+        "summary": "Reads the workstream's live change request (pull or merge request) state, including mergeability, from its provider. The reading is cached and broadcast to every client.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/ci": {
+      "get": {
+        "summary": "Returns live CI for the workstream's repository through the provider its CI is assigned to. Read-only.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/ci-source": {
+      "put": {
+        "summary": "Assigns which CI `provider` and `target` the workstream's repository reads CI from (null clears) and returns the refreshed CI view.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/ci/runs/{runId}": {
+      "get": {
+        "summary": "Returns one CI run of the workstream's repository, read from its CI provider.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/diff": {
+      "get": {
+        "summary": "Returns the workstream's changes as patch, counts, numstat and commits with a `state` of changed, empty or unavailable, read from its checkout, mirror branch, forge or linked change request.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/events": {
+      "get": {
+        "summary": "Returns the latest page of a workstream's events in seq order with `hasMore`; `before` pages back from a seq and `limit` defaults to 500, at most 2000.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/investigations/watches": {
+      "get": {
+        "summary": "Lists the investigation watches running on a workstream now, with target, computer and stream, stopping any whose run has ended.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/memory-context": {
+      "get": {
+        "summary": "Returns the memory selection injected into the workstream's most recent worker run, or null when none was injected.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Memory"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/memory.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/task-snapshot": {
+      "get": {
+        "summary": "Returns the ticket and starting context captured for the workstream's latest run, and whether the live ticket has changed since.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/terminals": {
+      "get": {
+        "summary": "Lists the live terminals open in a workstream's checkout.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Opens a terminal in the workstream's checkout with optional `name`, `cols` and `rows`. Refused for forge workspaces, which have no local checkout.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/unarchive": {
+      "post": {
+        "summary": "Restores an archived workstream by running the `workstream.unarchive` command.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/verify-status": {
+      "get": {
+        "summary": "Returns what the reviewer's `workstream.verify` is doing for a workstream now: preparing a checkout, running, or nothing.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/verify-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/verify-steps": {
+      "get": {
+        "summary": "Lists a workstream's run, build and test steps from the project playbook and the worker's commands, with the checkout path or why local execution is unavailable.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/verify-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/verify-steps/{step}/run": {
+      "post": {
+        "summary": "Starts one verify step in the workstream's checkout on this machine, taking the command from the project playbook, never the request, and returns the step run.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "step",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/verify-routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    }
+  }
+}

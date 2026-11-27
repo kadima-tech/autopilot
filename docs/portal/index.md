@@ -11,7 +11,7 @@ build on Autopilot, extend it or work on it.
 | You want to | Read |
 | --- | --- |
 | Run the stack on your machine and change it | [Local setup](local-setup.md), then [Repository rules](../../AGENTS.md) |
-| Script Autopilot or build a client | [Using the API](api.md), the [HTTP routes](reference/api-routes.md) and the [commands](reference/commands.md) |
+| Script Autopilot or build a client | [Using the API](api.md), the [API reference](../api/openapi.yaml) and the [commands](reference/commands.md) |
 | Let an external agent read projects, file notes or propose work | [External MCP clients](../mcp.md) and the [MCP tool reference](reference/mcp-tools.md) |
 | Add tools, trackers, harnesses or views | [Plugin development](plugins.md), the [manifest](reference/plugin-manifest.md) and the [server plugin API](reference/plugin-host-api.md) |
 | Understand how the pieces fit | [System overview](architecture.md) and the [components](reference/components.md) |
@@ -41,9 +41,12 @@ every view in the native app.
 The portal is built from files in this repository and checked against the
 code on every change:
 
-- The reference pages (routes, commands, MCP tools, the plugin manifest, the
-  server plugin API, the component inventory) are **generated from the code**
-  by `pnpm docs:generate`.
+- The reference pages (commands, MCP tools, the plugin manifest, the server
+  plugin API, the component inventory) are **generated from the code** by
+  `pnpm docs:generate`.
+- The **API reference** is OpenAPI, written per area in `docs/api` and
+  **verified against the running API**: every route the code registers must be
+  documented, and contract tests fail on any answer it does not document.
 - The hand-written pages are **checked against the code** by
   `pnpm docs:check`: every path, script, identifier and example manifest they
   mention must exist and be valid.

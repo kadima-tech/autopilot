@@ -6,11 +6,10 @@
 import ts from "typescript";
 import type { z } from "zod";
 import { CommandPayloads } from "@autopilot/contracts";
-import { code, generatedBanner, table } from "./markdown";
+import { code, generatedBanner, table, relativePath } from "./markdown";
 import { fieldRows, toJsonSchema } from "./schema";
 import { constInitializer, fieldDocs, jsDoc, parse, propertyName, zodObjectLiteral } from "./tsdoc";
 import { read } from "./repo";
-import { relativePath } from "./api";
 
 export const COMMANDS_SOURCE = "packages/contracts/src/index.ts";
 export const PORTED_SOURCE = "apps/server/src/domain/commands.rs";

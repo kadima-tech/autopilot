@@ -39,7 +39,7 @@ export interface RouteProblem {
 export function routeShape(path: string): string {
   return path
     .split("/")
-    .map((segment) => (segment.startsWith(":") || /^\{[^}]+\}$/.test(segment) ? "{}" : segment))
+    .map((segment) => (segment.startsWith(":") || segment === "*" || /^\{[^}]+\}$/.test(segment) ? "{}" : segment))
     .join("/");
 }
 

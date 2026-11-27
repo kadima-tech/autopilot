@@ -4,8 +4,7 @@
  */
 import { MCP_DEFAULT_SCOPES, MCP_SCOPE_LABELS, MCP_SCOPES } from "@autopilot/contracts";
 import { MCP_TOOLS, type McpToolDefinition } from "../../../apps/api/src/domain/mcp";
-import { relativePath } from "./api";
-import { code, firstSentence, generatedBanner, table } from "./markdown";
+import { code, firstSentence, generatedBanner, table, relativePath } from "./markdown";
 import { fieldRows } from "./schema";
 
 export const MCP_TOOLS_SOURCE = "apps/api/src/domain/mcp.ts";
