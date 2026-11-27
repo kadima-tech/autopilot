@@ -1,0 +1,1083 @@
+# Projects: see docs/api/openapi.yaml for how this file is used.
+tag:
+  name: Projects
+  description: Projects, their tickets and notes, tracker integrations, CI and environments, and importing work from elsewhere.
+paths:
+  /api/import/conductor:
+    get:
+      summary: Detect a Conductor database to import from
+      description: |
+        Looks for a local Conductor database and lists its repositories as
+        import candidates, with counts and which are already imported. It is
+        read fresh on every call, so the user can keep working in Conductor
+        while Autopilot is open. Without a database, `available` is false and
+        `detail` names the paths it looked in. The import itself is the
+        `project.importConductor` command.
+      responses:
+        "200":
+          description: What was found, or why nothing was.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConductorImportStatus" }
+              example:
+                available: false
+                dbPath: null
+                detail: "No Conductor database found. Looked in /Users/me/Library/Application Support/com.conductor.app/conductor.db."
+                candidates: []
+                organizations: []
+                counts: { projects: 0, openProjects: 0, alreadyImported: 0 }
+                checkedAt: "2026-11-27T02:22:32.448Z"
+
+  /api/integrations/github/oauth/status:
+    get:
+      summary: Describe GitHub sign-in
+      description: |
+        Whether this server can start GitHub's OAuth device flow (it has a
+        `GITHUB_OAUTH_CLIENT_ID`), the scope it asks for, and the install's
+        already-authorized GitHub account, if any: its login and scopes, never
+        the token. A project without a connection reads this to go straight to
+        the repository picker instead of authorizing again.
+      responses:
+        "200":
+          description: The device flow's availability and the shared account.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  available: { type: boolean, description: Whether the device flow can be started. }
+                  scope: { type: [string, "null"], description: The scopes the flow asks for, space separated; null when it is not available. }
+                  account:
+                    description: The install's GitHub account, shared by every project without a token of its own; null when none is connected.
+                    oneOf:
+                      - type: "null"
+                      - type: object
+                        properties:
+                          login: { type: [string, "null"] }
+                          scopes: { type: array, items: { type: string }, description: The scopes GitHub granted. }
+                          missingScopes: { type: array, items: { type: string }, description: Scopes Autopilot asks for that this account was not granted; reconnecting adds them. }
+                        required: [login, scopes, missingScopes]
+                required: [available, scope, account]
+              examples:
+                unavailable:
+                  summary: No OAuth app configured, nobody connected
+                  value: { available: false, scope: null, account: null }
+                connected:
+                  summary: Available, with a shared account
+                  value:
+                    available: true
+                    scope: repo workflow read:packages
+                    account: { login: octocat, scopes: [repo, workflow, read:packages], missingScopes: [] }
+
+  /api/note-captures:
+    get:
+      summary: List note captures
+      description: |
+        The global capture tray, newest first, at most 30: notes captured
+        without a project (`note.capture`) and where the router filed them.
+        It is the only note list not scoped to a project; a filed capture
+        names its project note in `projectNoteId`.
+      responses:
+        "200":
+          description: The captures.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  captures: { type: array, maxItems: 30, items: { $ref: "#/components/schemas/NoteCaptureView" } }
+                required: [captures]
+              example:
+                captures:
+                  - id: ncap_d1b0c096a1
+                    title: ""
+                    body: Captured idea
+                    excerpt: Captured idea
+                    status: filed
+                    projectId: proj_notes
+                    projectName: Notes API
+                    projectNoteId: pnote_154b8bf53d
+                    routing: { basis: content, confidence: 1, shorthand: null }
+                    candidates: [{ projectId: proj_notes, projectName: Notes API, score: 1, reason: the only project }]
+                    reason: Only one project is available.
+                    error: null
+                    createdAt: "2026-11-27T02:23:09.532Z"
+                    updatedAt: "2026-11-27T02:23:09.538Z"
+                    filedAt: "2026-11-27T02:23:09.538Z"
+                    acknowledgedAt: null
+
+  /api/note-captures/{id}:
+    get:
+      summary: Get a note capture
+      description: One capture from the tray, with its routing.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The capture's id (`ncap_…`).
+          schema: { type: string }
+          example: ncap_d1b0c096a1
+      responses:
+        "200":
+          description: The capture.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  capture: { $ref: "#/components/schemas/NoteCaptureView" }
+                required: [capture]
+              example:
+                capture:
+                  id: ncap_d1b0c096a1
+                  title: ""
+                  body: Captured idea
+                  excerpt: Captured idea
+                  status: pending
+                  projectId: null
+                  projectName: null
+                  projectNoteId: null
+                  routing: null
+                  candidates: []
+                  reason: null
+                  error: null
+                  createdAt: "2026-11-27T02:23:09.532Z"
+                  updatedAt: "2026-11-27T02:23:09.532Z"
+                  filedAt: null
+                  acknowledgedAt: null
+        "404":
+          description: No capture has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown note capture }
+
+  /api/project-tasks:
+    get:
+      summary: List project tasks
+      description: |
+        The board: every project task (ticket), or only those of the projects
+        named by `projectId` and `projectIds` together. Objectives, design
+        specs and origin notes are left out; open a task with
+        `GET /api/project-tasks/{id}` for those. An unknown project id
+        matches nothing.
+      parameters:
+        - name: projectId
+          in: query
+          description: Only this project's tasks.
+          schema: { type: string }
+          example: proj_notes
+        - name: projectIds
+          in: query
+          description: Only these projects' tasks, comma separated. Combined with `projectId`.
+          schema: { type: string }
+          example: proj_notes,proj_site
+      responses:
+        "200":
+          description: The tasks.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tasks: { type: array, items: { $ref: "#/components/schemas/ProjectTaskSummary" } }
+                required: [tasks]
+              example:
+                tasks:
+                  - id: ptask_6365f400d2
+                    projectId: proj_notes
+                    title: Board ticket
+                    status: backlog
+                    sortOrder: 0
+                    kind: feature
+                    needsDesign: false
+                    applicationId: null
+                    designForTaskId: null
+                    designForTaskTitle: null
+                    designTicket: null
+                    designBlock: null
+                    designSkip: null
+                    discovery: null
+                    investigation: null
+                    ignored: false
+                    design: null
+                    worker:
+                      explicit: false
+                      adapter: null
+                      model: null
+                      profileId: null
+                      label: Project default · automatic routing
+                      blocking: null
+                      project: { adapter: null, model: null, profileId: null, label: automatic routing }
+                    externalSource: null
+                    externalId: null
+                    externalIdentifier: null
+                    externalNumber: null
+                    externalUrl: null
+                    externalState: null
+                    assignee: null
+                    sync: null
+                    delivery:
+                      source: platform
+                      label: Platform
+                      provider: null
+                      active: false
+                      reason: No issue tracker is configured; the Autopilot board is the source of truth.
+                      needsReauthorization: false
+                    createdAt: "2026-11-27T02:23:09.444Z"
+                    updatedAt: "2026-11-27T02:23:09.444Z"
+                    workstreams: []
+                    stats: { filesChanged: 0, additions: 0, deletions: 0, commits: 0, testsPassed: 0, testsFailed: 0 }
+                    progress: { total: 0, done: 0, running: 0, needsAction: 0 }
+                    designSpecSummary: null
+
+  /api/project-tasks/{id}:
+    get:
+      summary: Get a project task
+      description: One task with everything its detail view needs, including the objective, design spec and origin note the list leaves out.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The task's id (`ptask_…`).
+          schema: { type: string }
+          example: ptask_6365f400d2
+      responses:
+        "200":
+          description: The task.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task: { $ref: "#/components/schemas/ProjectTaskView" }
+                required: [task]
+              example:
+                task:
+                  id: ptask_6365f400d2
+                  projectId: proj_notes
+                  title: Board ticket
+                  objective: Let a note be pinned to the top of the list.
+                  status: backlog
+                  sortOrder: 0
+                  kind: feature
+                  needsDesign: false
+                  applicationId: null
+                  designForTaskId: null
+                  designForTaskTitle: null
+                  designTicket: null
+                  designBlock: null
+                  designSkip: null
+                  discovery: null
+                  investigation: null
+                  ignored: false
+                  design: null
+                  designSpec: null
+                  worker:
+                    explicit: false
+                    adapter: null
+                    model: null
+                    profileId: null
+                    label: Project default · automatic routing
+                    blocking: null
+                    project: { adapter: null, model: null, profileId: null, label: automatic routing }
+                  originNote: null
+                  externalSource: null
+                  externalId: null
+                  externalIdentifier: null
+                  externalNumber: null
+                  externalUrl: null
+                  externalState: null
+                  assignee: null
+                  sync: null
+                  delivery:
+                    source: platform
+                    label: Platform
+                    provider: null
+                    active: false
+                    reason: No issue tracker is configured; the Autopilot board is the source of truth.
+                    needsReauthorization: false
+                  createdAt: "2026-11-27T02:23:09.444Z"
+                  updatedAt: "2026-11-27T02:23:09.444Z"
+                  workstreams: []
+                  stats: { filesChanged: 0, additions: 0, deletions: 0, commits: 0, testsPassed: 0, testsFailed: 0 }
+                  progress: { total: 0, done: 0, running: 0, needsAction: 0 }
+        "404":
+          description: No task has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown task }
+
+  /api/projects:
+    get:
+      summary: List projects
+      description: Every project with its repositories, tracker integrations and counts, in the user's order.
+      responses:
+        "200":
+          description: The projects.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  projects: { type: array, items: { $ref: "#/components/schemas/ProjectView" } }
+                required: [projects]
+              example:
+                projects:
+                  - id: proj_notes
+                    name: Notes API
+                    slug: notes-api
+                    stage: active
+                    description: ""
+                    repositories:
+                      - id: repo_notes
+                        name: notes-api
+                        remoteUrl: git@github.com:octocat/notes-api.git
+                        hasRemote: true
+                        provider: github
+                        organization: octocat
+                        defaultBranch: main
+                        sortOrder: 0
+                        workstreamCount: 0
+                        activeWorkstreams: 0
+                        localSources: []
+                    repositoryCount: 1
+                    repoName: notes-api
+                    hasRemote: true
+                    provider: github
+                    organization: octocat
+                    sortOrder: 0
+                    source: null
+                    active: false
+                    activeWorkstreams: 0
+                    taskCount: 0
+                    configuration: {}
+                    applications: []
+                    effectiveConfiguration: {}
+                    configurationSources:
+                      allowedHarnesses: default
+                      defaultHarness: default
+                      harnessAccounts: default
+                      harnessModels: default
+                      autoRouteModels: default
+                      billingMode: default
+                      autoApproveTools: default
+                    routing:
+                      autoRouteModels: true
+                      jev: { configured: false, source: null, model: typesafe/jev-1.14, endpoint: "https://thejevai.com/v1/systemone", timeoutMs: 2500 }
+                    integrations: []
+                    openWorkspaces: 0
+                    totalWorkspaces: 0
+                    lastActiveAt: null
+                    createdAt: "2026-11-27T02:22:31.985Z"
+                    updatedAt: "2026-11-27T02:22:31.985Z"
+
+  /api/projects/{id}:
+    get:
+      summary: Get a project
+      description: |
+        One project with its ordered repository collection and tracker
+        integrations, so a client sees the whole project without a request per
+        repository.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsProjectId"
+      responses:
+        "200":
+          description: The project.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  project: { $ref: "#/components/schemas/ProjectView" }
+                required: [project]
+        "404":
+          description: No project has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+  /api/projects/{id}/ci:
+    get:
+      summary: Get a project's default-branch CI
+      description: |
+        The CI of each repository's default branch, read live through the
+        repository's CI source (the one assigned, else the code host's own).
+        A repository whose CI cannot be read is still listed: `state` says
+        why (`unconfigured`, `connection_required`, `denied`, `error`) and
+        `message` says it in a sentence. An unknown project has no
+        repositories, so it answers an empty list.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsProjectId"
+      responses:
+        "200":
+          description: One entry per repository, in the project's order.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  repositories: { type: array, items: { $ref: "#/components/schemas/DefaultBranchCiView" } }
+                required: [repositories]
+              example:
+                repositories:
+                  - repository: notes-api
+                    host: Local mirror
+                    verifiedAt: null
+                    state: unconfigured
+                    source: null
+                    message: CI is not configured for this repository. Choose a provider and target in CI source.
+                    repositoryId: repo_notes
+                    branch: main
+                    scope: null
+
+  /api/projects/{id}/environments:
+    get:
+      summary: Get a project's environments
+      description: |
+        The project's environment inventory, each environment's state as its
+        provider reports it, the production candidate and recent releases.
+        A project that never declared environments gets a derived inventory
+        (Production and Preview) saved on first read. State is never guessed:
+        with no provider to ask, an environment's health is `unknown`.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsProjectId"
+      responses:
+        "200":
+          description: The ledger.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ledger: { $ref: "#/components/schemas/EnvironmentLedger" }
+                required: [ledger]
+              example:
+                ledger:
+                  projectId: proj_notes
+                  environments:
+                    - id: env_3ffa13ca42
+                      projectId: proj_notes
+                      name: Preview
+                      kind: preview
+                      url: null
+                      provider: none
+                      protected: false
+                      derived: true
+                      sortOrder: 1
+                      requiredChecks: []
+                      requiredFlags: []
+                      state:
+                        health: unknown
+                        version: null
+                        commit: null
+                        deployedAt: null
+                        checkedAt: null
+                        source: unknown
+                        stale: false
+                        detail: No state provider is connected for this environment.
+                        checks: []
+                        flags: []
+                      blockers: []
+                      createdAt: "2026-11-27T02:22:32.437Z"
+                      updatedAt: "2026-11-27T02:22:32.437Z"
+                  production: null
+                  candidate: { version: null, commit: null, source: unknown, detectedAt: null, features: [] }
+                  releases: []
+        "404":
+          description: No project has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+        "503":
+          description: This API was started without the environment inventory service.
+          x-unverified: true
+          x-unverified-reason: The API server always starts the inventory service; only an embedding that leaves it out answers 503.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Environment inventory is not available. }
+
+  /api/projects/{id}/integrations:
+    get:
+      summary: List a project's integrations
+      description: |
+        The project's tracker connections, the same collection
+        `GET /api/projects/{id}` embeds, so an integrations panel can refresh
+        alone. Credentials are masked: `config` says whether a key is set,
+        never the key.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsProjectId"
+      responses:
+        "200":
+          description: The integrations.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  integrations: { type: array, items: { $ref: "#/components/schemas/ProjectIntegrationView" } }
+                required: [integrations]
+              example:
+                integrations:
+                  - id: int_a41ae7cc94
+                    projectId: proj_notes
+                    provider: linear
+                    name: Linear
+                    enabled: true
+                    config: { hasApiKey: false, teamId: "", teamKey: null, assigneeId: null, importIssues: true, exportTasks: true, autoStart: true, stateMap: {}, statusMap: {}, conflictPolicy: local }
+                    configured: false
+                    auth: { state: disconnected, message: null, reconnectable: false }
+                    status: { state: idle, message: null }
+                    lastSyncedAt: null
+                    createdAt: "2026-11-27T02:23:09.554Z"
+                    updatedAt: "2026-11-27T02:23:09.554Z"
+        "404":
+          description: No project has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+  /api/projects/{id}/integrations/{integrationId}/sync:
+    post:
+      summary: Sync an integration now
+      description: |
+        Runs one tracker connection now, the `project.integration.sync`
+        command with the route's ids. A tracker that fails (no credential, an
+        outage) does not fail the request: its message is in `errors` and on
+        the integration's `status`. Answers with the refreshed project.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsProjectId"
+        - name: integrationId
+          in: path
+          required: true
+          description: The integration's id (`int_…`).
+          schema: { type: string }
+          example: int_a41ae7cc94
+      responses:
+        "200":
+          description: The sync ran.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result:
+                    type: object
+                    properties:
+                      projectId: { type: string }
+                      integrations:
+                        type: array
+                        description: What each connection that synced did.
+                        items: { $ref: "#/components/schemas/IntegrationSyncSummary" }
+                      errors: { type: array, items: { type: string }, description: One sentence per connection that could not sync. }
+                      project:
+                        description: The project after the sync.
+                        oneOf:
+                          - $ref: "#/components/schemas/ProjectView"
+                          - type: "null"
+                    required: [projectId, integrations, errors, project]
+                required: [ok, result]
+              example:
+                ok: true
+                result:
+                  projectId: proj_notes
+                  integrations: []
+                  errors: ["Linear is not configured: add an API key to the project integration, or set LINEAR_API_KEY."]
+                  project: null
+        "400":
+          description: |
+            Nothing to sync: the project has no integration with that id (or no
+            enabled integration at all), or the ids are not valid ids.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: No enabled integration is configured for this project. }
+
+  /api/projects/{id}/integrations/github/oauth/{flowId}/poll:
+    post:
+      summary: Poll a GitHub device flow
+      description: |
+        Asks GitHub whether the user approved the code of a flow started with
+        `.../github/oauth/start`. The open integrations panel polls this every
+        `intervalSeconds` while `state` is `pending`; a closed panel leaves
+        nothing running. On `complete` the token is stored as the install's
+        GitHub account and the project's GitHub integration is created or
+        updated. A flow that expired, was cancelled or was refused ends in
+        `error` and is forgotten.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsProjectId"
+        - name: flowId
+          in: path
+          required: true
+          description: The flow's id (`ghflow_…`), from the start.
+          schema: { type: string }
+          example: ghflow_5c1e2a9b7d
+      responses:
+        "200":
+          description: Where the flow stands.
+          x-unverified: true
+          x-unverified-reason: Needs a device flow GitHub started, which needs a GitHub OAuth app and GitHub itself.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    properties:
+                      state: { type: string, const: pending }
+                      intervalSeconds: { type: integer, description: Seconds to wait before polling again (at least 5). }
+                      expiresAt: { type: string, format: date-time }
+                    required: [state, intervalSeconds, expiresAt]
+                  - type: object
+                    properties:
+                      state: { type: string, const: complete }
+                      login: { type: [string, "null"], description: The GitHub login that approved. }
+                      scopes: { type: array, items: { type: string } }
+                      integration: { $ref: "#/components/schemas/ProjectIntegrationView" }
+                    required: [state, login, scopes, integration]
+                  - type: object
+                    properties:
+                      state: { type: string, const: error }
+                      error: { type: string }
+                    required: [state, error]
+              examples:
+                pending:
+                  summary: Not approved yet
+                  value: { state: pending, intervalSeconds: 5, expiresAt: "2026-11-27T02:40:00.000Z" }
+                expired:
+                  summary: The code expired
+                  value: { state: error, error: The GitHub device code expired before it was approved. Start the connection again. }
+        "400":
+          description: No live flow has that id for this project, or GitHub could not be asked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown or expired GitHub OAuth flow }
+
+  /api/projects/{id}/integrations/github/oauth/start:
+    post:
+      summary: Start a GitHub device flow
+      description: |
+        Starts GitHub's OAuth device flow for the project's GitHub connection
+        and answers with only the user code and the verification URL to show;
+        the device code and the token never leave the server. With
+        `integrationId` the flow is bound to that connection, otherwise to the
+        project's first GitHub connection, or a new one. `config` holds the
+        connection form's current values: they are validated now and saved
+        with the token once the user approves. Then poll the flow.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsProjectId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                integrationId: { type: string, description: The project's GitHub integration to authorize. }
+                config: { type: object, description: The connection form's values (such as `repository`), merged over the integration's saved config. }
+            example: { integrationId: int_a41ae7cc94, config: { repository: octocat/notes-api } }
+      responses:
+        "200":
+          description: The code to show the user.
+          x-unverified: true
+          x-unverified-reason: Needs a GitHub OAuth app (GITHUB_OAUTH_CLIENT_ID) and GitHub itself to issue a device code.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  flowId: { type: string, description: The id to poll. }
+                  userCode: { type: string, description: The code the user enters at `verificationUri`. }
+                  verificationUri: { type: string, format: uri }
+                  expiresAt: { type: string, format: date-time }
+                  intervalSeconds: { type: integer, description: Seconds to wait between polls. }
+                required: [flowId, userCode, verificationUri, expiresAt, intervalSeconds]
+              example:
+                flowId: ghflow_5c1e2a9b7d
+                userCode: WDJB-MJHT
+                verificationUri: https://github.com/login/device
+                expiresAt: "2026-11-27T02:40:00.000Z"
+                intervalSeconds: 5
+        "400":
+          description: |
+            The project or integration is unknown, the integration is not a
+            GitHub one, `config` is invalid, the server has no GitHub OAuth app
+            configured, or GitHub refused to start the flow.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "GitHub OAuth is not configured: set GITHUB_OAUTH_CLIENT_ID to the client id of a GitHub OAuth App with device flow enabled." }
+
+  /api/projects/{id}/integrations/github/repositories:
+    get:
+      summary: List linkable GitHub repositories
+      description: |
+        The repositories the connected GitHub account can link, for the
+        repository picker, so the user never types an `owner/name`. It uses
+        the project's GitHub connection (or the one `integrationId` names),
+        else the install's shared GitHub account. At most 1000 are read;
+        `truncated` says when there were more.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsProjectId"
+        - name: integrationId
+          in: query
+          description: The project's GitHub integration whose credential to use.
+          schema: { type: string }
+          example: int_a41ae7cc94
+        - name: query
+          in: query
+          description: Only repositories whose name matches this text.
+          schema: { type: string }
+          example: notes
+      responses:
+        "200":
+          description: The repositories.
+          x-unverified: true
+          x-unverified-reason: Needs a GitHub credential and GitHub itself.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  repositories:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        fullName: { type: string }
+                        owner: { type: string }
+                        name: { type: string }
+                        private: { type: boolean }
+                        defaultBranch: { type: [string, "null"] }
+                        description: { type: [string, "null"] }
+                        htmlUrl: { type: string, format: uri }
+                        pushedAt: { type: [string, "null"], format: date-time }
+                      required: [fullName, owner, name, private, defaultBranch, description, htmlUrl, pushedAt]
+                  truncated: { type: boolean, description: True when the page cap stopped the read before GitHub ran out. }
+                required: [repositories, truncated]
+              example:
+                repositories:
+                  - fullName: octocat/notes-api
+                    owner: octocat
+                    name: notes-api
+                    private: true
+                    defaultBranch: main
+                    description: Notes service
+                    htmlUrl: https://github.com/octocat/notes-api
+                    pushedAt: "2026-11-20T10:00:00Z"
+                truncated: false
+        "400":
+          description: |
+            No GitHub credential is connected, the integration is unknown or not
+            a GitHub one, or GitHub refused the read.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Connect GitHub before choosing a repository. }
+
+  /api/projects/{id}/vault:
+    get:
+      summary: Get a project's vault
+      description: |
+        The project's vault page: its vault files (metadata only, never their
+        contents) and the local checkouts of its repositories. Files are
+        written with the `project.vault.file.save` command.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsProjectId"
+      responses:
+        "200":
+          description: The vault.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  vault: { $ref: "#/components/schemas/ProjectVaultView" }
+                required: [vault]
+              example: { vault: { files: [], checkouts: [] } }
+        "404":
+          description: No project has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+  /api/projects/{id}/workflow:
+    get:
+      summary: Get a project's workflow
+      description: |
+        The project's workflow: the nodes work moves through (Planning,
+        Engineering, Design, Canvas) and the links between them. `source` is
+        `saved` once the project saved one, `default` until then.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsProjectId"
+      responses:
+        "200":
+          description: The workflow.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectWorkflowView" }
+              example:
+                source: default
+                workflow:
+                  version: 1
+                  name: Default
+                  description: Planning leads the project and hands work to Engineering, Design and Canvas.
+                  entry: planning
+                  nodes:
+                    - { id: planning, title: Planning, plugin: autopilot.planning, view: autopilot.planning/view, agent: autopilot.planning/pm, order: 0, lead: true }
+                    - { id: engineering, title: Engineering, plugin: autopilot.engineering, view: autopilot.engineering/view, agent: autopilot.engineering/agent, order: 1, lead: false }
+                    - { id: design, title: Design, plugin: autopilot.design, view: autopilot.design/view, agent: autopilot.design/agent, order: 2, lead: false }
+                    - { id: canvas, title: Canvas, plugin: autopilot.canvas, view: autopilot.canvas/view, agent: autopilot.canvas/agent, order: 3, lead: false }
+                  links:
+                    - { from: planning, to: engineering, label: Engineering tickets, trigger: ticket.ready, response: work.reported }
+                    - { from: planning, to: design, label: Design tickets, trigger: design.requested }
+                    - { from: planning, to: canvas, label: Product directions, trigger: direction.proposed }
+                    - { from: design, to: engineering, label: Approved designs, trigger: design.approved }
+                    - { from: canvas, to: engineering, label: Approved designs, trigger: design.approved }
+        "404":
+          description: No project has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown project. }
+    put:
+      summary: Save a project's workflow
+      description: |
+        Validates and saves the workflow, `{ workflow }`, the document `GET`
+        answers with. The rest of the project's configuration is left as it
+        is, and open clients are told the project changed.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                workflow: { $ref: "#/components/schemas/ProjectWorkflow" }
+              required: [workflow]
+            example:
+              workflow:
+                version: 1
+                name: Lean
+                entry: planning
+                nodes:
+                  - { id: planning, title: Planning, plugin: autopilot.planning, view: autopilot.planning/view, agent: autopilot.planning/pm, order: 0, lead: true }
+                  - { id: engineering, title: Engineering, plugin: autopilot.engineering, view: autopilot.engineering/view, agent: autopilot.engineering/agent, order: 1, lead: false }
+                links:
+                  - { from: planning, to: engineering, label: Engineering tickets, trigger: ticket.ready, response: work.reported }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  workflow: { $ref: "#/components/schemas/ProjectWorkflow" }
+                  source: { type: string, const: saved }
+                required: [ok, workflow, source]
+              example:
+                ok: true
+                source: saved
+                workflow:
+                  version: 1
+                  name: Lean
+                  description: ""
+                  entry: planning
+                  nodes:
+                    - { id: planning, title: Planning, plugin: autopilot.planning, view: autopilot.planning/view, agent: autopilot.planning/pm, order: 0, lead: true }
+                    - { id: engineering, title: Engineering, plugin: autopilot.engineering, view: autopilot.engineering/view, agent: autopilot.engineering/agent, order: 1, lead: false }
+                  links:
+                    - { from: planning, to: engineering, label: Engineering tickets, trigger: ticket.ready, response: work.reported }
+        "400":
+          description: |
+            The body has no `workflow`, or the workflow is invalid: `error` is
+            the first problem and `issues` lists each with where it is.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: false }
+                  error: { type: string }
+                  issues:
+                    type: array
+                    description: Every problem, as zod reports it. Absent when there was no workflow to check.
+                    items:
+                      type: object
+                      properties:
+                        code: { type: string }
+                        path: { type: array, items: { type: [string, integer] } }
+                        message: { type: string }
+                      required: [code, path, message]
+                required: [ok, error]
+              examples:
+                invalid:
+                  summary: An invalid workflow
+                  value:
+                    ok: false
+                    error: "Invalid input: expected string, received undefined"
+                    issues:
+                      - { code: invalid_type, path: [name], message: "Invalid input: expected string, received undefined" }
+                missing:
+                  summary: No workflow in the body
+                  value: { ok: false, error: "Give the workflow to save as { workflow }." }
+        "404":
+          description: No project has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown project. }
+
+  /api/projects/{projectId}/notes:
+    get:
+      summary: List a project's notes
+      description: |
+        The project's rough notes, newest first, without their bodies. Search
+        and filters run on the server so a client never downloads every note.
+        Archived and dismissed notes are left out unless asked for, or unless
+        `status` names that status.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsNoteProjectId"
+        - name: status
+          in: query
+          description: Only notes with this status.
+          schema: { $ref: "#/components/schemas/ProjectNoteStatus" }
+          example: raw
+        - name: q
+          in: query
+          description: Only notes whose title or body contains this text.
+          schema: { type: string }
+          example: pinned
+        - name: includeArchived
+          in: query
+          description: "`1` or `true` to include archived notes."
+          schema: { type: string, enum: ["1", "true"] }
+        - name: includeDismissed
+          in: query
+          description: "`1` or `true` to include dismissed notes."
+          schema: { type: string, enum: ["1", "true"] }
+      responses:
+        "200":
+          description: The notes.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  notes: { type: array, items: { $ref: "#/components/schemas/ProjectNoteSummary" } }
+                required: [notes]
+              example:
+                notes:
+                  - id: pnote_2da2e9fbe5
+                    projectId: proj_notes
+                    title: A note
+                    excerpt: Pin notes to the top
+                    status: raw
+                    promotedTask: null
+                    producedTickets: []
+                    revision: 1
+                    createdAt: "2026-11-27T02:23:09.497Z"
+                    updatedAt: "2026-11-27T02:23:09.497Z"
+                    promotedAt: null
+                    archivedAt: null
+                    dismissedAt: null
+                    dismissedReason: null
+        "400":
+          description: "`status` is not a note status."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown note status }
+        "404":
+          description: No project has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown project }
+
+  /api/projects/{projectId}/notes/{noteId}:
+    get:
+      summary: Get a project note
+      description: One note with its body, who wrote it, how it was captured and the projects it moved between.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsNoteProjectId"
+        - name: noteId
+          in: path
+          required: true
+          description: The note's id (`pnote_…`).
+          schema: { type: string }
+          example: pnote_2da2e9fbe5
+      responses:
+        "200":
+          description: The note.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  note: { $ref: "#/components/schemas/ProjectNoteView" }
+                required: [note]
+              example:
+                note:
+                  id: pnote_2da2e9fbe5
+                  projectId: proj_notes
+                  title: A note
+                  excerpt: Pin notes to the top
+                  status: raw
+                  promotedTask: null
+                  producedTickets: []
+                  revision: 1
+                  createdAt: "2026-11-27T02:23:09.497Z"
+                  updatedAt: "2026-11-27T02:23:09.497Z"
+                  promotedAt: null
+                  archivedAt: null
+                  dismissedAt: null
+                  dismissedReason: null
+                  body: Pin notes to the top of the list.
+                  archivedFrom: null
+                  dismissedFrom: null
+                  createdBy: local-user
+                  updatedBy: local-user
+                  capturedVia: null
+                  routing: null
+                  transfers: []
+        "404":
+          description: The project is unknown, or it has no note with that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              examples:
+                project:
+                  summary: Unknown project
+                  value: { ok: false, error: Unknown project }
+                note:
+                  summary: Unknown note
+                  value: { ok: false, error: Unknown note }
+
+components:
+  parameters:
+    ProjectsProjectId:
+      name: id
+      in: path
+      required: true
+      description: The project's id.
+      schema: { type: string }
+      example: proj_notes
+    ProjectsNoteProjectId:
+      name: projectId
+      in: path
+      required: true
+      description: The project's id.
+      schema: { type: string }
+      example: proj_notes

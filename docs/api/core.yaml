@@ -1,0 +1,451 @@
+# Commands, stream and snapshot: see docs/api/openapi.yaml for how this file is used.
+tag:
+  name: Commands, stream and snapshot
+  description: "The control plane's spine: most writes are commands (`POST /api/commands`, see [Commands](../portal/reference/commands.md)), and clients follow changes on the server-sent event stream after reading a snapshot. Chats, attachments, references and the plugin workspace are read here too; the worker holds its own WebSocket."
+paths:
+  /api/attachments/{id}:
+    get:
+      summary: Download an attachment
+      description: |
+        The stored bytes of one attachment, such as an image attached to a
+        task, a message or a run's screenshot, served with its own image type.
+        Chat entries and events name attachments by id, so a client renders
+        them from here instead of holding the bytes. An attachment never
+        changes, so the answer may be cached for a year.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The attachment's id (`att_…`), from an event's or chat entry's `attachments`.
+          schema: { type: string }
+          example: att_aec9d573ca
+      responses:
+        "200":
+          description: |
+            The bytes, as the image type they were stored with (PNG, JPEG, GIF,
+            WebP or AVIF; SVG is never accepted). `application/octet-stream`
+            only for an old row stored without a type.
+          headers:
+            cache-control: { description: "Always `private, max-age=31536000, immutable`.", schema: { type: string } }
+            x-content-type-options: { description: Always `nosniff`., schema: { type: string, const: nosniff } }
+          content:
+            image/png: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/jpg: { schema: { type: string, format: binary } }
+            image/gif: { schema: { type: string, format: binary } }
+            image/webp: { schema: { type: string, format: binary } }
+            image/avif: { schema: { type: string, format: binary } }
+            application/octet-stream: { schema: { type: string, format: binary } }
+        "404":
+          description: No attachment has that id, or its bytes can no longer be read.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+  /api/chat/{surface}/{id}:
+    get:
+      summary: Read a chat
+      description: |
+        One page of any chat, newest last, as the chat view every surface
+        shares: the surface's spec (composer, widgets, tools), the current
+        turn, the entries, pending messages and the chosen harness. Without
+        `before` it is the latest page; pass the oldest entry's `seq` as
+        `before` to page back while `hasOlder` is true. Messages and
+        decisions are commands (`chat.send`, `chat.decide`, …).
+      parameters:
+        - name: surface
+          in: path
+          required: true
+          description: Which kind of chat.
+          schema: { $ref: "#/components/schemas/ChatSurface" }
+          example: workstream
+        - name: id
+          in: path
+          required: true
+          description: "The chat's id on that surface: a workstream id for `workstream`, a conversation id for `planning` and `breakout`, a design review id for `design`."
+          schema: { type: string }
+          example: ws_c73917b2d5
+        - name: before
+          in: query
+          description: Only entries older than this sequence number.
+          schema: { type: integer, minimum: 1 }
+          example: 120
+        - name: limit
+          in: query
+          description: The most entries to return.
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 200 }
+      responses:
+        "200":
+          description: The page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatView" }
+        "400":
+          description: "`before` or `limit` is not a number in range."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Too small: expected number to be >=1" }
+        "404":
+          description: The surface is not one of the chat surfaces, or it has no chat with that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              examples:
+                surface:
+                  summary: Unknown surface
+                  value: { error: unknown chat surface }
+                chat:
+                  summary: Unknown chat
+                  value: { error: Unknown workstream }
+
+  /api/commands:
+    post:
+      summary: Run a command
+      description: |
+        Runs one command, `{ type, payload }`: the path most writes take.
+        Each type's payload, what it does and its result are in the
+        [command reference](../portal/reference/commands.md). The Rust server
+        runs the types it has ported itself and forwards the rest, unchanged,
+        to the TypeScript API.
+
+        With an `x-idempotency-key` header, a command that succeeded is
+        recorded under the key, and a later request with the same key gets
+        that stored answer back without running anything, whatever its body.
+        A refusal is not recorded, so it can be retried under the same key.
+      parameters:
+        - name: x-idempotency-key
+          in: header
+          description: A key for this write, such as a UUID the client made. A repeat returns the first success instead of running the command again.
+          schema: { type: string }
+          example: 8d0f0c9e-2b7a-4c55-9a39-3c2f6f1d1a21
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                type:
+                  type: string
+                  description: The command type.
+                  enum:
+                  - task.create
+                  - task.retry
+                  - run.cancel
+                  - run.message
+                  - workstream.forkTranscript
+                  - workstream.message
+                  - approval.resolve
+                  - workstream.integrate
+                  - workstream.verify
+                  - workstream.markReady
+                  - workstream.fixConflicts
+                  - workstream.archive
+                  - workstream.unarchive
+                  - workstream.unpushed.discard
+                  - workstream.unpushed.retry
+                  - workstream.openChange
+                  - harness.profile.import
+                  - harness.profile.delete
+                  - harness.models.refresh
+                  - harness.install
+                  - harness.profile.create
+                  - harness.profile.update
+                  - harness.vault.save
+                  - harness.vault.rewrap
+                  - harness.credential.save
+                  - harness.vault.rotate
+                  - project.vault.file.save
+                  - project.vault.file.remove
+                  - project.repository.linkCheckout
+                  - forge.repository.create
+                  - device.register
+                  - project.create
+                  - project.update
+                  - project.addRepository
+                  - project.assignRepository
+                  - project.removeRepository
+                  - project.reorder
+                  - projectTask.create
+                  - projectTask.update
+                  - projectTask.worker
+                  - projectTask.assign
+                  - projectTask.ignore
+                  - projectTask.reorder
+                  - projectTask.delete
+                  - projectTask.skipDesign
+                  - projectTask.reenableDesign
+                  - projectTask.decideDiscovery
+                  - projectNote.create
+                  - projectNote.update
+                  - projectNote.shape
+                  - projectNote.archive
+                  - projectNote.restore
+                  - projectNote.promote
+                  - projectNote.refineCreate
+                  - projectNote.refineUpdate
+                  - project.integration.save
+                  - project.integration.delete
+                  - project.application.save
+                  - project.routing.save
+                  - config.value.save
+                  - config.value.revoke
+                  - project.integration.sync
+                  - project.importConductor
+                  - project.syncConductor
+                  - design.review.start
+                  - design.stage.run
+                  - design.count.set
+                  - design.direction.decide
+                  - design.prototype.run
+                  - design.gate.decide
+                  - design.ticket.start
+                  - design.message.send
+                  - design.design.pick
+                  - app.settings.update
+                  - app.update
+                  - plugin.install
+                  - plugin.enable
+                  - plugin.disable
+                  - plugin.uninstall
+                  - layout.save
+                  - layout.reset
+                  - sandbox.install
+                  - projectNote.transfer
+                  - note.capture
+                  - note.capture.resolve
+                  - note.capture.retry
+                  - note.capture.ack
+                  - chat.send
+                  - chat.stop
+                  - chat.harness.select
+                  - environment.declare
+                  - environment.release
+                  - chat.pending.update
+                  - chat.pending.remove
+                  - chat.pending.deliver
+                  - chat.decide
+                payload:
+                  type: object
+                  description: "The command's input, validated against that type's schema; see the [command reference](../portal/reference/commands.md). Omitted means `{}`."
+              required: [type]
+            example: { type: projectNote.create, payload: { projectId: proj_notes, title: Pinning, body: Pin notes to the top. } }
+      responses:
+        "200":
+          description: The command ran (or the key's stored answer was replayed). `result`, when present, depends on the type.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result: { type: object, description: "The command's result; see the command reference." }
+                required: [ok]
+              example:
+                ok: true
+                result: { noteId: pnote_2da2e9fbe5, projectId: proj_notes, note: { id: pnote_2da2e9fbe5, title: Pinning } }
+        "400":
+          description: |
+            The type is unknown, the payload is invalid (`error` is the first
+            problem), or the command refused. A refusal may carry a `result`
+            with what was found, such as a failed check's output. A body that
+            is not JSON at all is refused by the server before the handler, in
+            its own shape.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/CoreCommandRefusal"
+                  - $ref: "#/components/schemas/FastifyError"
+              examples:
+                unknown:
+                  summary: Unknown type
+                  value: { ok: false, error: "Unknown command: project.rename" }
+                invalid:
+                  summary: Invalid payload
+                  value: { ok: false, error: "Invalid input: expected string, received undefined" }
+                notJson:
+                  summary: A body that is not JSON
+                  value: { statusCode: 400, code: FST_ERR_CTP_INVALID_JSON_BODY, error: Bad Request, message: "Body is not valid JSON but content-type is set to 'application/json'" }
+
+  /api/references:
+    get:
+      summary: Resolve reference ids
+      description: |
+        The names behind ids that appear in chat text, so the app can show a
+        title and status instead of a bare id. Workstream (`ws_`), run
+        (`run_`), planning action (`paction_`) and note (`pnote_`) ids are
+        resolved; any other id, or one that names nothing, is left out.
+      parameters:
+        - name: ids
+          in: query
+          description: Up to 100 ids, comma separated. Blanks and repeats are ignored.
+          schema: { type: string }
+          example: ws_c73917b2d5,pnote_2da2e9fbe5
+      responses:
+        "200":
+          description: The ids that were found, in the order asked.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  references: { type: array, items: { $ref: "#/components/schemas/Reference" } }
+                required: [references]
+              example:
+                references:
+                  - { id: ws_c73917b2d5, kind: workstream, projectId: proj_notes, title: Pin notes, status: queued }
+                  - { id: pnote_2da2e9fbe5, kind: note, projectId: proj_notes, title: Pinning, status: raw }
+        "400":
+          description: More than 100 ids.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Ask for at most 100 references at once. }
+
+  /api/snapshot:
+    get:
+      summary: Get a snapshot
+      description: |
+        Everything a client shows at start: every project, workstream and
+        runtime view, the server's time, and `cursor`, the sequence number
+        of the newest event. Open `GET /api/stream` with that cursor to
+        follow changes from there without a gap.
+      responses:
+        "200":
+          description: The snapshot.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Snapshot" }
+              example: { cursor: 0, projects: [], workstreams: [], runtimes: [], now: "2026-11-27T02:23:09.600Z" }
+
+  /api/stream:
+    get:
+      summary: Follow changes
+      description: |
+        The server-sent event stream the native app holds open to stay
+        current. It replays every stored event after the cursor (`cursor`
+        or `Last-Event-ID`, whichever is later), then sends a
+        `{ "kind": "snapshot", "snapshot": … }` message, then relays live
+        messages. A reconnect with the last `id` it saw loses nothing.
+
+        Each message is one `data:` line of JSON (see
+        `CoreStreamMessage`). Stored rows (`kind: "event"` for
+        workstreams, `kind: "chat"` with an `event` for other chats) carry
+        an `id:` line, their sequence number. Every other kind is a hint
+        that something changed (`projects`, `board`, `notes`,
+        `workspace`, a workstream's new view, a chat's turn, …) and has no
+        `id`. The stream starts with `retry: 1000` and sends a `: ping`
+        comment every 20 seconds.
+      parameters:
+        - name: cursor
+          in: query
+          description: Replay events with a sequence number above this one; usually the snapshot's `cursor`.
+          schema: { type: integer, minimum: 0, default: 0 }
+          example: 4
+        - name: last-event-id
+          in: header
+          description: The last `id` received, which an EventSource sends itself when it reconnects.
+          schema: { type: integer, minimum: 0 }
+          example: 4
+      responses:
+        "200":
+          description: The stream. It stays open until the client hangs up.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Server-sent events; each `data:` line is a `CoreStreamMessage` as JSON.
+              x-message-schema: { $ref: "#/components/schemas/CoreStreamMessage" }
+              example: |
+                retry: 1000
+
+                id: 4
+                data: {"kind":"event","seq":4,"event":{"seq":4,"workstreamId":"ws_c73917b2d5","runId":"run_e0adf1c279","type":"run.queued","payload":{"attempt":1},"actorId":"system","createdAt":"2026-11-27T02:23:09.402Z"}}
+
+                data: {"kind":"snapshot","snapshot":{"cursor":4,"projects":[],"workstreams":[],"runtimes":[],"now":"2026-11-27T02:23:09.600Z"}}
+
+                data: {"kind":"board"}
+
+  /api/worker:
+    get:
+      summary: Connect a worker
+      description: |
+        The worker's WebSocket. A runtime (the `autopilot-worker` process on
+        a computer) upgrades this request and sends `hello` with its id, its
+        token and its public key. The hub checks the token (the enrollment
+        secret when the operator token is on, the runtime's stored token
+        otherwise) and the device's approval, then grants it leases and
+        receives run events and request results over the socket. A refused
+        hello gets an `error` message and the socket is closed with 4001
+        (bad credentials) or 4003 (device not approved).
+
+        The upgrade itself takes no HTTP credential: the hello carries it. A
+        plain `GET` that does not ask to upgrade is not served.
+      security: []
+      parameters:
+        - name: upgrade
+          in: header
+          description: "`websocket`, with the usual `Connection: Upgrade` and `Sec-WebSocket-*` headers, to open the socket. Without it the request is not served."
+          schema: { type: string, const: websocket }
+      responses:
+        "101":
+          description: Switching to the WebSocket protocol; the worker sends `hello` next.
+          x-unverified: true
+          x-unverified-reason: The contract harness speaks HTTP only; it has no WebSocket client to complete an upgrade.
+        "401":
+          description: |
+            A plain `GET` without an upgrade while the operator token is
+            required (`AUTOPILOT_API_TOKEN` is set) and the request carried
+            neither it nor a session cookie.
+          headers:
+            x-autopilot-auth: { description: Always `required`., schema: { type: string, const: required } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: authentication required }
+        "404":
+          description: A plain `GET` without an upgrade (with the operator token, when it is required). Only the WebSocket upgrade is served here.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FastifyError" }
+              example: { message: "Route GET:/api/worker not found", error: Not Found, statusCode: 404 }
+
+  /api/workspace:
+    get:
+      summary: Get the workspace
+      description: |
+        The plugin workspace the native app lays itself out from: the
+        installed plugins with how each one's server half is doing, the
+        layout as saved, the layout `resolved` against the plugins in
+        effect, and a `revision` every change bumps. Changes are commands
+        (`plugin.install`, `plugin.enable`, `layout.save`, …).
+      responses:
+        "200":
+          description: The workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkspaceConfig" }
+
+components:
+  schemas:
+    CoreCommandRefusal:
+      type: object
+      description: A command that did not run, or ran and refused.
+      properties:
+        ok: { type: boolean, const: false }
+        error: { type: string, description: A sentence saying what went wrong. }
+        result: { type: object, description: What the command found before it refused, for the few types that say (such as `workstream.verify`). }
+      required: [ok, error]
+    CoreStreamMessage:
+      description: One message on `GET /api/stream`.
+      oneOf:
+        - $ref: "#/components/schemas/StreamMessage"
+        - type: object
+          description: Sent once, after the replay.
+          properties:
+            kind: { type: string, const: snapshot }
+            snapshot: { $ref: "#/components/schemas/Snapshot" }
+          required: [kind, snapshot]
