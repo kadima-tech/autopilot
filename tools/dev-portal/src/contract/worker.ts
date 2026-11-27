@@ -22,6 +22,7 @@ export interface Lease {
   chat?: { surface: string } | null;
   tools?: { token: string } | null;
   broker?: { token: string } | null;
+  git?: { token: string; repoId: string; branch: string } | null;
   [key: string]: unknown;
 }
 
@@ -46,12 +47,19 @@ export interface WorkerOptions {
   approve?: boolean;
   /** The operator token, when the API was started with one. */
   token?: string;
+  /**
+   * Whether the worker sees the control plane's data directory (default
+   * true). When false it answers the workspace probe with another install's
+   * id, so its leases come over git: each carries `git.token`, the lease
+   * token `/api/git` accepts. Give it `workspaces: ["git"]` in `capabilities`.
+   */
+  sharesDataDir?: boolean;
 }
 
 export async function connectWorker(
   t: { after(fn: () => void | Promise<void>): void },
   api: Contract,
-  { capabilities, approve = true, token }: WorkerOptions,
+  { capabilities, approve = true, token, sharesDataDir = true }: WorkerOptions,
 ): Promise<StandInWorker> {
   const { publicKey: key } = generateKeyPairSync("x25519");
   const publicKey = `x25519:${key.export({ format: "jwk" }).x}`;
@@ -114,7 +122,7 @@ export async function connectWorker(
     await waitFor(() => messages.slice(seen).find((message) => message.type === "hello.ok" && message.approval?.state === "approved"), "the approved hello.ok");
   }
   const probe = [...messages].reverse().find((message) => message.type === "hello.ok")?.workspaceProbe ?? welcome.workspaceProbe;
-  if (probe) send({ type: "workspace.probe", installId: readFileSync(probe, "utf8").trim() });
+  if (probe) send({ type: "workspace.probe", installId: sharesDataDir ? readFileSync(probe, "utf8").trim() : "another-install" });
 
   return {
     publicKey,

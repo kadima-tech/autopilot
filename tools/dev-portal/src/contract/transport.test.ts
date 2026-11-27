@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
 import { contract } from "./harness";
+import { connectWorker } from "./worker";
 
 const SECRET = "contract-test-hook-secret";
 
@@ -23,6 +24,19 @@ test("git transport and CI webhook answer as documented", async (t) => {
   assert.equal((await git("get", "HEAD")).status, 404, "the dumb protocol is never served");
   assert.equal((await git("get", "info/refs", { query: { service: "git-annex" } })).status, 404);
   assert.equal((await git("post", "objects/info/packs", { body: "", headers: { "content-type": "application/octet-stream" } })).status, 404);
+
+  // With a run's lease over git, the token reads the repository.
+  const worker = await connectWorker(t, api, {
+    sharesDataDir: false,
+    capabilities: { adapters: ["scripted"], models: ["scripted/deterministic"], workspaces: ["git"], protocol: 2 },
+  });
+  await api.run("task.create", { projectId: "proj_notes", title: "Fetch over git", adapter: "scripted" });
+  const leaseToken = (await worker.lease((lease) => Boolean(lease.git), "a lease over git")).git!.token;
+  const advertised = await git("get", "info/refs", { ...refs, token: leaseToken });
+  assert.equal(advertised.status, 200);
+  assert.equal(advertised.headers.get("content-type"), "application/x-git-upload-pack-advertisement");
+  const fetched = await git("post", "git-upload-pack", { body: "0000", token: leaseToken, headers: { "content-type": "application/x-git-upload-pack-request" } });
+  assert.equal(fetched.status, 200);
 
   // The CI webhook: GitHub signs the raw body, GitLab sends the secret itself.
   const hook = (body: string, headers: Record<string, string>) => api.call("post", "/api/hooks/ci", { body, headers });

@@ -40,8 +40,6 @@ paths:
       responses:
         "200":
           description: The ref advertisement, in git's pkt-line format.
-          x-unverified: true
-          x-unverified-reason: Needs a live lease token for the repository, which only a connected worker receives.
           content:
             application/x-git-upload-pack-advertisement:
               schema: { type: string, format: binary }
@@ -87,8 +85,6 @@ paths:
       responses:
         "200":
           description: The service's answer in git's pkt-line format; for a push, a refused ref update is reported inside it.
-          x-unverified: true
-          x-unverified-reason: Needs a live lease token for the repository, which only a connected worker receives.
           content:
             application/x-git-upload-pack-result:
               schema: { type: string, format: binary }
