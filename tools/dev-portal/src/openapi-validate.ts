@@ -51,7 +51,7 @@ export function specValidator(spec: JsonSchema): SpecValidator {
       const prepared = JSON.stringify(isStrict ? strict(schema) : schema).replace(/"#\/components\//g, '"autopilot-openapi#/components/');
       let validate = compiled.get(`${isStrict}:${prepared}`) as ((value: unknown) => boolean) & { errors?: Array<{ instancePath: string; message?: string; params?: unknown }> };
       if (!validate) {
-        validate = ajv.compile(JSON.parse(prepared));
+        validate = ajv.compile(JSON.parse(prepared)) as unknown as typeof validate;
         compiled.set(`${isStrict}:${prepared}`, validate);
       }
       if (validate(instance)) return [];

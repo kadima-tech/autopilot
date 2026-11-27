@@ -47,22 +47,23 @@ export function generate(): Generation {
   // Generated regions in the hand-written pages.
   for (const page of pages) {
     if (!page.file || files.has(page.file) || !exists(page.file)) continue;
-    const original = read(page.file);
+    const file = page.file;
+    const original = read(file);
     if (regions(original).length === 0) continue;
     try {
       files.set(
-        page.file,
+        file,
         fillRegions(original, ({ name, argument }) => {
-          if (name === "mcp-tools") return renderMcpToolsRegion(page.file);
+          if (name === "mcp-tools") return renderMcpToolsRegion(file);
           if (name === "mcp-scopes") return renderMcpScopesRegion();
-          if (name === "routes") return renderRoutesRegion(api, argument, page.file);
+          if (name === "routes") return renderRoutesRegion(api, argument, file);
           if (name === "stream-messages") return renderStreamRegion();
-          if (name === "components") return renderComponentsRegion(inventory, argument, page.file);
+          if (name === "components") return renderComponentsRegion(inventory, argument, file);
           throw new Error(`Unknown generated region "${name}"`);
         }),
       );
     } catch (error) {
-      problems.push({ file: page.file, message: (error as Error).message, check: "regions" });
+      problems.push({ file, message: (error as Error).message, check: "regions" });
     }
   }
 
