@@ -1,5 +1,5 @@
 {
-  "$comment": "The developer portal's table of contents. kadima-tech/autopilot-web renders exactly these files, in this order; pnpm docs:check checks every one of them against the code. A page is any Markdown file in this repository that opens with a # Title.",
+  "$comment": "The developer portal's table of contents. The docs app in kadima-tech/autopilot-web (apps/docs) renders exactly these files, in this order; pnpm docs:check checks every one of them against the code. A page is any Markdown file in this repository that opens with a # Title.",
   "title": "Autopilot developers",
   "description": "Build on, extend and work on Autopilot: the API, the MCP endpoint, plugins and the system's architecture.",
   "repository": "https://github.com/kadima-tech/autopilot",

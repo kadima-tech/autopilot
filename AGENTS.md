@@ -121,7 +121,8 @@ version:
 ## Developer portal
 
 The developer portal (`docs/portal/portal.json` lists its pages; the site is
-kadima-tech/autopilot-web) is generated from and checked against this code.
+`autopilot-web/apps/docs`, in the kadima-tech/autopilot-web monorepo) is
+generated from and checked against this code.
 
 - Adding or removing an HTTP route: add or remove its summary in
   `docs/portal/api-routes.json`. Adding a crate or package: give it a

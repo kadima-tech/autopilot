@@ -28,7 +28,7 @@ jobs:
       - run: pnpm docs:check
       - run: pnpm --filter @autopilot/dev-portal test
 
-  # Tells the portal site (kadima-tech/autopilot-web) to rebuild from this
+  # Tells the portal site (apps/docs in kadima-tech/autopilot-web) to rebuild from this
   # commit. Needs the PORTAL_DISPATCH_TOKEN secret: a token allowed to create
   # repository dispatch events on that repository. Without it this is skipped.
   publish:

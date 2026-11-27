@@ -4,8 +4,9 @@
 
 The developer portal is built from Markdown in this repository and checked
 against the code by `pnpm docs:check`, which runs in CI on every pull request.
-The site itself (kadima-tech/autopilot-web) only renders these files: change
-the docs here, in the same pull request as the code they describe.
+The site itself (`autopilot-web/apps/docs`, in the kadima-tech/autopilot-web
+monorepo) only renders these files: change the docs here, in the same pull
+request as the code they describe.
 
 ## What is where
 

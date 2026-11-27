@@ -1,7 +1,7 @@
 /**
  * The portal's table of contents, `docs/portal/portal.json`: which files are
  * pages, under which slug, in which section. The portal site
- * (kadima-tech/autopilot-web) renders exactly these files.
+ * (`autopilot-web/apps/docs`) renders exactly these files.
  */
 import type { Problem } from "./problem";
 import { exists, read, readJson } from "./repo";
