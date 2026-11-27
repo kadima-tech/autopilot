@@ -7,16 +7,10 @@ test("design and canvas routes answer as documented", async (t) => {
   const api = await contract(t, ["design"]);
   const project = { projectId: "proj_notes" };
   // Commands set state up. They are sent raw: what they answer is the core area's to document, not this one's.
-  const command = async (type: string, payload: unknown) => {
-    const response = await fetch(`${api.api.base}/api/commands`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type, payload }) });
-    const body = await response.json();
-    assert.equal(body.ok, true, `${type}: ${body.error}`);
-    return body.result;
-  };
 
   // A feature ticket that needs design gets a design ticket and its review.
   const designTicket = async (title: string): Promise<string> => {
-    const created = await command("projectTask.create", { projectId: "proj_notes", title, needsDesign: true });
+    const created = await api.run("projectTask.create", { projectId: "proj_notes", title, needsDesign: true });
     return created.task.designTicket.id;
   };
   const ticketId = await designTicket("Search page");
@@ -95,7 +89,7 @@ test("design and canvas routes answer as documented", async (t) => {
   assert.equal((await ticket("reset", undefined, { ...project, ticketId: "ptask_nope" })).status, 404);
 
   // Turned off, the plugin's routes answer 404.
-  await command("plugin.disable", { pluginId: "autopilot.canvas" });
+  await api.run("plugin.disable", { pluginId: "autopilot.canvas" });
   const off = { ...project, ticketId, decision: "accept", revision: "1" };
   for (const [method, path, body] of [
     ["get", "/api/canvas/{projectId}"],

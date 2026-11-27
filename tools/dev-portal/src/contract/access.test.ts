@@ -20,7 +20,7 @@ test("Credentials, access and investigation routes answer as documented", async 
   const api = await contract(t, ["access"], { AUTOPILOT_BROKER_SECRET_KEY: base64url(32) });
 
   // Setup goes through routes of other areas, sent raw so only this area's answers are held to the reference.
-  const raw = async (method: string, path: string, body?: unknown, token?: string) => {
+  const raw = async (method: string, path: string, body?: unknown, token?: string): Promise<any> => {
     const headers: Record<string, string> = body === undefined ? {} : { "content-type": "application/json" };
     if (token) headers.authorization = `Bearer ${token}`;
     const response = await fetch(`${api.api.base}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -28,7 +28,7 @@ test("Credentials, access and investigation routes answer as documented", async 
     assert.equal(response.status, 200, `${method} ${path}: ${JSON.stringify(answer)}`);
     return answer;
   };
-  const command = (type: string, payload: unknown) => raw("POST", "/api/commands", { type, payload });
+  const command = (type: string, payload: unknown) => api.run(type, payload);
 
   // The vault, before and after the app creates it.
   assert.equal((await api.call("get", "/api/vault")).body.vault, null);

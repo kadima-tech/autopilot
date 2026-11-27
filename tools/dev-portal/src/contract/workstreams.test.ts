@@ -8,17 +8,9 @@ import { contract } from "./harness";
 test("workstream routes answer as documented", async (t) => {
   const api = await contract(t, ["workstreams"]);
   // Commands are the core area's route; sent raw so this test holds only its own area to the reference.
-  const command = async (type: string, payload: unknown) => {
-    const response = await fetch(`${api.api.base}/api/commands`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ type, payload }),
-    });
-    return { status: response.status, body: await response.json() };
-  };
 
   // A workstream without a worker: its run stays queued, which is enough for the reads.
-  const created = await command("task.create", { projectId: "proj_notes", title: "Add search" });
+  const created = await api.command("task.create", { projectId: "proj_notes", title: "Add search" });
   assert.equal(created.status, 200);
   const id: string = created.body.result.workstreamId;
   const runId: string = created.body.result.runId;
@@ -58,7 +50,7 @@ test("workstream routes answer as documented", async (t) => {
   assert.equal((await ws("/ci-source", { body: { provider: null } }, "put")).status, 200);
 
   // Verify steps and terminals need a checkout on this machine; there is none before a run is leased.
-  await command("project.update", { projectId: "proj_notes", configuration: { playbook: { test: "echo verified", build: "sleep 30" } } });
+  await api.command("project.update", { projectId: "proj_notes", configuration: { playbook: { test: "echo verified", build: "sleep 30" } } });
   assert.equal((await ws("/verify-steps", unknown)).status, 404);
   assert.equal((await ws("/verify-steps/{step}/run", { params: { step: "test" } }, "post")).status, 400);
   assert.equal((await ws("/verify-steps/{step}/run", { params: { id: "ws_nope", step: "test" } }, "post")).status, 404);

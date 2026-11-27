@@ -7,12 +7,6 @@ import { contract } from "./harness";
 test("computers, harnesses and accounts routes answer as documented", async (t) => {
   const api = await contract(t, ["computers"]);
   // Commands set state up. They are sent raw: what they answer is the core area's to document, not this one's.
-  const command = async (type: string, payload: unknown) => {
-    const response = await fetch(`${api.api.base}/api/commands`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type, payload }) });
-    const body = await response.json();
-    assert.equal(body.ok, true, `${type}: ${body.error}`);
-    return body.result;
-  };
 
   // Runtimes: the seeded local one.
   const runtimes = await api.call("get", "/api/runtimes");
@@ -35,7 +29,7 @@ test("computers, harnesses and accounts routes answer as documented", async (t) 
   }
 
   // Client devices register with a public key.
-  const registered = await command("device.register", { name: "Laptop", host: "laptop.local", os: "macos", arch: "arm64", publicKey: randomBytes(32).toString("base64url") });
+  const registered = await api.run("device.register", { name: "Laptop", host: "laptop.local", os: "macos", arch: "arm64", publicKey: randomBytes(32).toString("base64url") });
   const deviceId: string = registered.device.id;
   const devices = await api.call("get", "/api/client-devices");
   assert.equal(devices.status, 200);
@@ -47,7 +41,7 @@ test("computers, harnesses and accounts routes answer as documented", async (t) 
   }
 
   // Harnesses, accounts and forges.
-  await command("harness.profile.create", { harnessId: "opencode", name: "Work" });
+  await api.run("harness.profile.create", { harnessId: "opencode", name: "Work" });
   const accounts = await api.call("get", "/api/accounts");
   assert.equal(accounts.status, 200);
   assert.equal(accounts.body.accounts[0].status, "no_credential");

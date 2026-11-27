@@ -150,6 +150,8 @@ export interface Contract {
   call(method: string, template: string, options?: CallOptions): Promise<Answer>;
   /** `POST /api/commands`; returns the parsed answer, checked like any call. */
   command(type: string, payload: unknown, options?: Omit<CallOptions, "body">): Promise<Answer>;
+  /** Runs a command that must succeed, to set up state, and returns its `result`. */
+  run(type: string, payload: unknown, options?: Omit<CallOptions, "body">): Promise<any>;
   /** Fails unless every response documented for `areas` was seen or is marked `x-unverified`. */
   done(): void;
 }
@@ -174,7 +176,7 @@ export async function contract(t: { after(fn: () => Promise<void> | void): void 
       if (value === undefined) throw new Error(`${method} ${template}: no value for {${name}}`);
       return encodeURIComponent(value).replace(/%2F/g, "/");
     });
-    if (options.query) url += `?${new URLSearchParams(Object.entries(options.query).map(([k, v]) => [k, String(v)]))}`;
+    if (options.query) url += `?${new URLSearchParams(Object.entries(options.query).map(([k, v]): [string, string] => [k, String(v)]))}`;
     const headers: Record<string, string> = { ...options.headers };
     if (options.token) headers.authorization = `Bearer ${options.token}`;
     let body: string | undefined;
@@ -235,6 +237,11 @@ export async function contract(t: { after(fn: () => Promise<void> | void): void 
     api,
     call,
     command: (type, payload, options = {}) => call("post", "/api/commands", { ...options, body: { type, payload } }),
+    async run(type, payload, options = {}) {
+      const answer = await call("post", "/api/commands", { ...options, body: { type, payload } });
+      if (answer.status !== 200 || answer.body?.ok !== true) throw new Error(`${type} was refused: ${JSON.stringify(answer.body)}`);
+      return answer.body.result;
+    },
     done() {
       const missing: string[] = [];
       const stale: string[] = [];

@@ -47,13 +47,8 @@ test("system and session routes answer as documented", async (t) => {
   assert.equal((await call("put", "/api/settings", { body: { harnessFallbackOrder: "claude" } })).status, 400);
   assert.equal((await call("post", "/api/settings", { body: {} })).status, 400);
 
-  // A queued run to read back (made through the commands route, which is another area's).
-  const made = await fetch(`${api.api.base}/api/commands`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
-    body: JSON.stringify({ type: "task.create", payload: { projectId: "proj_notes", title: "Contract run", objective: "Read back" } }),
-  }).then((response) => response.json() as Promise<{ result: { runId: string; workstreamId: string } }>);
-  const { runId, workstreamId } = made.result;
+  // A queued run to read back.
+  const { runId, workstreamId } = await api.run("task.create", { projectId: "proj_notes", title: "Contract run", objective: "Read back" }, { token: TOKEN });
 
   const usage = await call("get", "/api/usage", { query: { projectId: "proj_notes", period: "week" } });
   assert.equal(usage.status, 200);

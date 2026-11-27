@@ -7,16 +7,6 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   const api = await contract(t, ["planning"]);
   const projectId = "proj_notes";
   /** Board state is created with commands, sent directly: commands are the core area's to check. */
-  const command = async (type: string, payload: unknown): Promise<any> => {
-    const response = await fetch(`${api.api.base}/api/commands`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ type, payload }),
-    });
-    const body = (await response.json()) as { ok: boolean; result: unknown; error?: string };
-    assert.ok(body.ok, `${type}: ${body.error}`);
-    return body.result;
-  };
 
   // The workspace and its PM conversations.
   assert.equal((await api.call("get", "/api/projects/{projectId}/planning", { params: { projectId } })).status, 200);
@@ -44,7 +34,7 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   // The design canvas's conversations: the project's own and a design ticket's.
   const canvas = (body: unknown, project = projectId) => api.call("post", "/api/projects/{projectId}/planning/canvas", { params: { projectId: project }, body });
   assert.equal((await canvas({})).status, 200);
-  const feature = await command("projectTask.create", { projectId, title: "Export screen", needsDesign: true });
+  const feature = await api.run("projectTask.create", { projectId, title: "Export screen", needsDesign: true });
   const designTaskId: string = feature.task.designTicket.id;
   const ticketCanvas = await canvas({ designTaskId, fresh: true });
   assert.equal(ticketCanvas.status, 200);
@@ -54,7 +44,7 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal((await canvas({}, "nope")).status, 404);
 
   // Proposals: an MCP client proposes starting a worker, which lands pending in the external-agents conversation.
-  const task = await command("projectTask.create", { projectId, title: "Add search", objective: "Search notes by title" });
+  const task = await api.run("projectTask.create", { projectId, title: "Add search", objective: "Search notes by title" });
   const client = await api.call("post", "/api/mcp/clients", { body: { name: "Contract test", projectId } });
   const propose = async (requestKey: string) => {
     const answer = await api.call("post", "/api/mcp", {
@@ -96,8 +86,8 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal((await giveBack("pbreakout_missing", { summary: "Lost" })).status, 404);
 
   // Refinement sessions over rough notes.
-  const exportNote = await command("projectNote.create", { projectId, title: "Export", body: "Users want to export notes as Markdown." });
-  const tagsNote = await command("projectNote.create", { projectId, title: "Tags", body: "Tag notes." });
+  const exportNote = await api.run("projectNote.create", { projectId, title: "Export", body: "Users want to export notes as Markdown." });
+  const tagsNote = await api.run("projectNote.create", { projectId, title: "Tags", body: "Tag notes." });
   const refine = (id: string, body: unknown) => api.call("post", "/api/planning/conversations/{id}/refinements", { params: { id }, body });
   const started = await refine(pm, { noteIds: [exportNote.noteId] });
   assert.equal(started.status, 200);

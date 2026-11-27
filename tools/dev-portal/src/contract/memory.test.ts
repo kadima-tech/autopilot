@@ -6,13 +6,8 @@ import { contract } from "./harness";
 test("memory routes answer as documented", async (t) => {
   const api = await contract(t, ["memory"]);
   const projectId = "proj_notes";
-  // A second project to share with. Created directly: commands are the core area's to check.
-  const created = await fetch(`${api.api.base}/api/commands`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ type: "project.create", payload: { name: "Mobile app" } }),
-  });
-  const otherId: string = ((await created.json()) as { result: { projectId: string } }).result.projectId;
+  // A second project to share with.
+  const otherId: string = (await api.run("project.create", { name: "Mobile app" })).projectId;
 
   // Search: an empty project, then the refusals.
   const search = await api.call("get", "/api/projects/{projectId}/memories", { params: { projectId }, query: { query: "export", status: "all", limit: 5 } });
