@@ -1,20 +1,12 @@
 // The credentials, access and investigations area (docs/api/access.yaml) against the running API.
 import assert from "node:assert/strict";
-import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import test from "node:test";
-import { runtimeFingerprint } from "@autopilot/contracts";
 import { contract } from "./harness";
+import { connectWorker } from "./worker";
 
 const base64url = (bytes: number) => randomBytes(bytes).toString("base64url");
 const ciphertext = () => ({ v: 1, alg: "xchacha20poly1305-ietf", nonce: base64url(24), ciphertext: base64url(40) });
-const until = async (done: () => boolean, what: string) => {
-  const deadline = Date.now() + 15_000;
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-};
 
 test("Credentials, access and investigation routes answer as documented", async (t) => {
   const api = await contract(t, ["access"], { AUTOPILOT_BROKER_SECRET_KEY: base64url(32) });
@@ -64,40 +56,11 @@ test("Credentials, access and investigation routes answer as documented", async 
 
   // Grants and investigation targets are proposed by an agent in a run, so a
   // stand-in worker connects, is approved, and takes a run's lease for its token.
-  const { publicKey } = generateKeyPairSync("x25519");
-  const spki = publicKey.export({ type: "spki", format: "der" });
-  const key = `x25519:${spki.subarray(spki.length - 32).toString("base64url")}`;
-  const received: any[] = [];
-  const socket = new WebSocket(`${api.api.base.replace("http", "ws")}/api/worker`);
-  t.after(() => socket.close());
-  socket.onmessage = (event) => received.push(JSON.parse(String(event.data)));
-  await new Promise((resolve, reject) => {
-    socket.onopen = resolve;
-    socket.onerror = reject;
-  });
-  const hello = {
-    type: "hello",
-    runtimeId: "rt_local",
-    token: "dev-local-token",
-    name: "local",
-    host: "localhost",
-    os: "linux",
-    arch: "x64",
-    publicKey: key,
-    fingerprint: runtimeFingerprint(key),
+  const worker = await connectWorker(t, api, {
     capabilities: { adapters: ["scripted"], models: ["scripted/deterministic"], cwdWorktrees: true, protocol: 2, investigate: true },
-  };
-  socket.send(JSON.stringify(hello));
-  await until(() => received.some((message) => message.type === "hello.ok"), "the hello");
-  await raw("POST", "/api/runtimes/rt_local/approve");
-  received.length = 0;
-  socket.send(JSON.stringify(hello));
-  await until(() => received.some((message) => message.type === "hello.ok" && message.approval?.state === "approved"), "the approved hello");
-  const probe = received.find((message) => message.type === "hello.ok").workspaceProbe as string;
-  socket.send(JSON.stringify({ type: "workspace.probe", installId: readFileSync(probe, "utf8").trim() }));
+  });
   await command("task.create", { projectId: "proj_notes", title: "Look into the staging errors", adapter: "scripted" });
-  await until(() => received.some((message) => message.type === "lease"), "a lease");
-  const runToken: string = received.find((message) => message.type === "lease").tools.token;
+  const runToken: string = (await worker.lease((lease) => Boolean(lease.tools), "a lease")).tools!.token;
   const tool = async (path: string, body: unknown) => (await raw("POST", `/api/agent/tools/${path}`, body, runToken)).result;
 
   // Access grants: proposed, identity approved, set up, revoked.

@@ -1,55 +1,8 @@
 // Routing (docs/api/routing.yaml) against the running API.
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
 import test from "node:test";
-import { RUNTIME_PUBLIC_KEY_PREFIX, runtimeFingerprint } from "@autopilot/contracts";
 import { contract } from "./harness";
-
-/**
- * The live catalog is what online runtimes report, and a policy can only name
- * a model in it. So the seeded runtime says hello over the worker socket, as a
- * worker would, reporting one harness with two models.
- */
-async function connectRuntime(base: string): Promise<WebSocket> {
-  const publicKey = RUNTIME_PUBLIC_KEY_PREFIX + randomBytes(32).toString("base64url");
-  const socket = new WebSocket(`${base.replace(/^http/, "ws")}/api/worker`);
-  await new Promise((resolve, reject) => {
-    socket.onopen = resolve;
-    socket.onerror = reject;
-  });
-  const ready = new Promise<void>((resolve, reject) => {
-    socket.onmessage = (event) => {
-      const message = JSON.parse(String(event.data));
-      if (message.type === "hello.ok") resolve();
-      else if (message.type === "error") reject(new Error(message.message));
-    };
-  });
-  socket.send(
-    JSON.stringify({
-      type: "hello",
-      runtimeId: "rt_local",
-      token: "dev-local-token",
-      name: "contract-runtime",
-      host: "localhost",
-      os: "linux",
-      arch: "x64",
-      publicKey,
-      fingerprint: runtimeFingerprint(publicKey),
-      capabilities: {
-        adapters: ["claude"],
-        harnesses: [
-          {
-            id: "claude",
-            adapter: "claude",
-            models: { status: "ok", models: [{ id: "sonnet", label: "Sonnet", default: true }, { id: "opus", label: "Opus" }] },
-          },
-        ],
-      },
-    }),
-  );
-  await ready;
-  return socket;
-}
+import { connectWorker } from "./worker";
 
 function graph(model: string) {
   return {
@@ -74,8 +27,15 @@ test("routing routes answer as documented", async (t) => {
   // With no runtime online the catalog is empty, so a starter policy has no model.
   assert.equal((await api.call("post", "/api/routing/policies", { body: { projectId, name: "Too early" } })).status, 400);
 
-  const runtime = await connectRuntime(api.api.base);
-  t.after(() => runtime.close());
+  // The live catalog is what online runtimes report, and a policy can only name a
+  // model in it, so a stand-in worker reports one harness with two models.
+  await connectWorker(t, api, {
+    approve: false,
+    capabilities: {
+      adapters: ["claude"],
+      harnesses: [{ id: "claude", adapter: "claude", models: { status: "ok", models: [{ id: "sonnet", label: "Sonnet", default: true }, { id: "opus", label: "Opus" }] } }],
+    },
+  });
 
   assert.equal((await api.call("get", "/api/routing/node-kinds")).status, 200);
   const catalog = await api.call("get", "/api/routing/catalog", { query: { projectId } });

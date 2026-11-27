@@ -152,6 +152,8 @@ export interface Contract {
   command(type: string, payload: unknown, options?: Omit<CallOptions, "body">): Promise<Answer>;
   /** Runs a command that must succeed, to set up state, and returns its `result`. */
   run(type: string, payload: unknown, options?: Omit<CallOptions, "body">): Promise<any>;
+  /** A documented call that must succeed, to set up state; returns its body. */
+  setup(method: string, template: string, options?: CallOptions): Promise<any>;
   /** Fails unless every response documented for `areas` was seen or is marked `x-unverified`. */
   done(): void;
 }
@@ -237,6 +239,11 @@ export async function contract(t: { after(fn: () => Promise<void> | void): void 
     api,
     call,
     command: (type, payload, options = {}) => call("post", "/api/commands", { ...options, body: { type, payload } }),
+    async setup(method, template, options = {}) {
+      const answer = await call(method, template, options);
+      if (answer.status >= 300) throw new Error(`${method.toUpperCase()} ${template} answered ${answer.status}: ${JSON.stringify(answer.body)}`);
+      return answer.body;
+    },
     async run(type, payload, options = {}) {
       const answer = await call("post", "/api/commands", { ...options, body: { type, payload } });
       if (answer.status !== 200 || answer.body?.ok !== true) throw new Error(`${type} was refused: ${JSON.stringify(answer.body)}`);
