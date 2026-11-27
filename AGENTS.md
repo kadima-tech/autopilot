@@ -118,6 +118,21 @@ version:
   correct base, and there are no merge conflicts. Record what you actually ran;
   an unrun check is not passing.
 
+## Developer portal
+
+The developer portal (`docs/portal/portal.json` lists its pages; the site is
+kadima-tech/autopilot-web) is generated from and checked against this code.
+
+- Adding or removing an HTTP route: add or remove its summary in
+  `docs/portal/api-routes.json`. Adding a crate or package: give it a
+  `description`. Adding a command, MCP tool or manifest field: document it with
+  JSDoc where it is declared; that text is the reference.
+- Then run `pnpm docs:generate` and commit what it writes. `pnpm docs:check`
+  (CI runs it on every pull request) fails on stale generated pages and on
+  portal pages that name a path, script or identifier that no longer exists.
+- Never edit `docs/portal/reference/*.md` by hand. How it all works:
+  `docs/portal/contributing-docs.md`.
+
 ## Development
 
 - Install: `pnpm install`
@@ -152,6 +167,8 @@ version:
   shows what the worker detects on this machine. `pnpm dev` builds the worker
   before it starts it. What the native app and the worker both need from the
   OS (secure store, machine id) is in `crates/platform`.
+- Docs: `pnpm docs:check`; after changing routes, commands, MCP tools, the
+  plugin API or the workspace members, `pnpm docs:generate`
 - Contracts (Rust): `pnpm contracts:test`, `pnpm contracts:clippy`; after a
   contract change, `pnpm --filter @autopilot/contracts fixtures`
 - Every Rust crate is in the root Cargo workspace (`Cargo.toml`); build output

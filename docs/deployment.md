@@ -68,7 +68,7 @@ Before this change the API was unauthenticated because it only listened on
   `POST /api/planning/tools`, `POST /api/mcp` client tokens, `/api/git/*` lease
   tokens).
 
-Tokens can be given as `NAME_FILE` pointing at a file (for Swarm secrets).
+Tokens can be given as `<NAME>_FILE` pointing at a file (for Swarm secrets).
 Each must be at least 24 characters.
 
 ### Workspace transports: shared disk or git
@@ -335,7 +335,7 @@ deploy/docker/smoke-test.sh $REG/autopilot-api:<sha> $REG/autopilot-worker:<sha>
 
 CI authenticates with the `home-network` workload identity provider, which must
 trust `kadima-tech/autopilot` (the `github_repos` Terraform variable in
-`home-network/terraform`), and reads the `GCP_*` repository variables.
+`home-network/terraform`)<!-- docs-check: external github_repos -->, and reads the `GCP_*` repository variables.
 
 To build by hand, use an Apple Silicon Mac (native arm64) or anywhere with buildx:
 

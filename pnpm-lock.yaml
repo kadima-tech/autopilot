@@ -230,6 +230,25 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  tools/dev-portal:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^22.13.0
+        version: 22.20.5
+
 packages:
 
   '@electric-sql/pglite@0.5.15':

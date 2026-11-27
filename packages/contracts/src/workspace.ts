@@ -42,8 +42,11 @@ const Kind = z
  */
 
 export const PluginContribution = z.looseObject({
+  /** Unique within the plugin; the contribution is referred to as `<plugin id>/<id>`. */
   id: LocalId,
+  /** What it is: one of the kinds below, or a later one this build keeps and ignores. */
   kind: Kind,
+  /** Its name in navigation, tabs and the palette. */
   title: z.string().trim().min(1).max(80),
   /** The slot a tab, panel or widget set fills, as `<plugin>/<slot>`. */
   slot: ContributionRef.optional(),
@@ -133,18 +136,27 @@ export const PluginManifest = z
   .looseObject({
     /** The manifest format; absent means 1. */
     manifestVersion: z.number().int().min(1).default(1),
+    /** The plugin's id, such as `acme.kanban`. It namespaces everything the plugin contributes. */
     id: PluginId,
+    /** The name people see in Settings → Plugins. */
     name: z.string().trim().min(1).max(80),
+    /** The plugin's own version, free-form. */
     version: z.string().trim().min(1).max(40),
+    /** One or two sentences on what the plugin does. */
     description: z.string().trim().max(400).default(""),
+    /** Where the code comes from: `builtin`, `git` (a url and revision) or `path` (a folder on the control plane). */
     source: PluginSource,
     /** What the plugin asks to be allowed to do, as `<area>:<action>` names. */
     permissions: z.array(z.string().trim().min(1).max(80)).max(64).default([]),
     /** Other plugins this one needs enabled, such as the owner of a slot it fills. */
     requires: z.array(PluginId).max(64).default([]),
+    /** The native half: a Rust crate built into the app on each computer that approves it. */
     client: PluginClient.optional(),
+    /** The control-plane half: the module whose default export has `setup(host)`. */
     server: PluginServer.optional(),
+    /** The worker half: code loaded into the worker process. Needs the `worker:execute` permission. */
     worker: PluginWorker.optional(),
+    /** What the plugin provides; each entry is named `<plugin id>/<contribution id>`. */
     contributes: z.array(PluginContribution).max(200).default([]),
   })
   .superRefine((manifest, ctx) => {
