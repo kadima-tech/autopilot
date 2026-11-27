@@ -1,0 +1,826 @@
+# Design and canvas: see docs/api/openapi.yaml for how this file is used.
+tag:
+  name: Design and canvas
+  description: |
+    Design reviews, and the design canvas the user and the design agent edit
+    together. The canvas routes belong to the built-in `autopilot.canvas`
+    plugin (`plugins/canvas/routes.ts`): while it is turned off every one of
+    them answers 404. How the canvas works is in `plugins/canvas/README.md`.
+
+paths:
+  /api/canvas/{projectId}:
+    get:
+      summary: Get a project's design canvas
+      description: |
+        Everything the Canvas view shows in one read: the canvas document (its
+        rooms carry their `stamp`), the document with its pending change
+        applied (`preview`, null when nothing is pending or it no longer
+        applies), the version history, the design agent's conversation, the
+        design tokens and the project's open design tickets.
+      parameters:
+        - $ref: "#/components/parameters/DesignCanvasProjectId"
+      responses:
+        "200":
+          description: The canvas.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  canvas: { $ref: "#/components/schemas/DesignCanvasDoc" }
+                  preview:
+                    description: The document with its pending change applied; null when nothing is pending or the change no longer applies.
+                    oneOf:
+                      - $ref: "#/components/schemas/DesignCanvasDoc"
+                      - type: "null"
+                  history: { type: array, items: { $ref: "#/components/schemas/DesignCanvasVersionSummary" } }
+                  links:
+                    type: object
+                    properties:
+                      conversationId: { type: [string, "null"], description: "The canvas design agent's conversation; null until it is first opened." }
+                    required: [conversationId]
+                  tokens: { $ref: "#/components/schemas/DesignTokens" }
+                  tickets: { type: array, description: The project's design tickets that are not done or cancelled., items: { $ref: "#/components/schemas/DesignCanvasTicket" } }
+                required: [canvas, preview, history, links, tokens, tickets]
+              example:
+                canvas:
+                  projectId: proj_notes
+                  revision: 1
+                  rooms: [{ id: app, title: App, brief: "", role: app, feature: "", current: true, merged: false, author: user, stamp: App }]
+                  frames:
+                    - { id: home, room: app, name: Home, heading: Home, detail: "", action: "", next: null, x: 60, y: 120, note: "", proposal: "", style: project, kind: screen, html: "", image: "", design: null, author: user }
+                  pending: null
+                  updatedAt: "2026-11-27T10:00:00.000Z"
+                preview: null
+                history:
+                  - { revision: 0, title: Empty canvas, author: user, at: "2026-11-27T10:00:00.000Z" }
+                  - { revision: 1, title: Added the app room · Added Home, author: user, at: "2026-11-27T10:00:00.000Z" }
+                links: { conversationId: pconv_e8015f0d09 }
+                tokens: &designTokens
+                  colors: { background: "#f6f7f9", surface: "#ffffff", surfaceAlt: "#eef1f5", text: "#141a24", muted: "#596273", border: "#d9dee6", primary: "#2f54d4", onPrimary: "#ffffff", accent: "#7a4ef0", danger: "#c4323a", success: "#1d8248", warning: "#a8670e" }
+                  type:
+                    display: { size: 40, lineHeight: 48, weight: 700 }
+                    title: { size: 28, lineHeight: 36, weight: 700 }
+                    heading: { size: 20, lineHeight: 28, weight: 600 }
+                    subheading: { size: 16, lineHeight: 24, weight: 600 }
+                    body: { size: 15, lineHeight: 22, weight: 400 }
+                    label: { size: 13, lineHeight: 18, weight: 500 }
+                    caption: { size: 12, lineHeight: 16, weight: 400 }
+                  grid: 4
+                  radius: { sm: 4, md: 8, lg: 12, full: 999 }
+                  minTarget: 24
+                  contrast: { body: 4.5, large: 3 }
+                tickets:
+                  - { id: ptask_bc838aa32c, title: "Design: Search page", status: backlog, feature: Search page, view: null, viewName: "", picked: false, rounds: 0, proposals: 0, chosen: null, approved: null, conversationId: null }
+        "404":
+          $ref: "#/components/responses/DesignCanvasNotFound"
+
+  /api/canvas/{projectId}/agent:
+    post:
+      summary: Open the canvas design agent's conversation
+      description: |
+        Returns the project's canvas design agent conversation, opening it the
+        first time through the core's `POST /api/projects/{projectId}/planning/canvas`
+        (kind `canvas`) and reusing it after. Its messages go through the chat
+        routes like any conversation's. Takes no body.
+      parameters:
+        - $ref: "#/components/parameters/DesignCanvasProjectId"
+      responses:
+        "200":
+          description: The conversation.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  conversationId: { type: string }
+                required: [ok, conversationId]
+              example: { ok: true, conversationId: pconv_e8015f0d09 }
+        "404":
+          $ref: "#/components/responses/DesignCanvasNotFound"
+
+  /api/canvas/{projectId}/ops:
+    post:
+      summary: Edit the canvas
+      description: |
+        Applies a batch of canvas operations as the user, whole or not at all,
+        as a new version. With `draft: true` the batch is kept as the pending
+        change instead (the user's draft), joining an earlier draft made on the
+        same revision; it is refused while the agent's change is waiting.
+      parameters:
+        - $ref: "#/components/parameters/DesignCanvasProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DesignCanvasOpsInput" }
+            example:
+              ops:
+                - { op: room.add, id: app, title: App, role: app }
+                - { op: frame.add, id: home, room: app, name: Home }
+      responses:
+        "200":
+          description: The canvas after the batch.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DesignCanvasAnswer" }
+              example:
+                ok: true
+                canvas:
+                  projectId: proj_notes
+                  revision: 1
+                  rooms: [{ id: app, title: App, brief: "", role: app, feature: "", current: true, merged: false, author: user }]
+                  frames:
+                    - { id: home, room: app, name: Home, heading: Home, detail: "", action: "", next: null, x: 60, y: 120, note: "", proposal: "", style: project, kind: screen, html: "", image: "", design: null, author: user }
+                  pending: null
+                  updatedAt: "2026-11-27T10:00:00.000Z"
+        "400":
+          $ref: "#/components/responses/DesignCanvasRefused"
+        "404":
+          $ref: "#/components/responses/DesignCanvasNotFound"
+
+  /api/canvas/{projectId}/pending/{decision}:
+    post:
+      summary: Decide the canvas's pending change
+      description: |
+        `accept` applies the pending change (the agent's proposal or the
+        user's draft) as a new version; `dismiss` drops it; `refresh` moves a
+        change made against an older revision onto the current one, when it
+        still applies. Does not check that the project exists: a canvas
+        nobody has edited has nothing pending. Takes no body.
+      parameters:
+        - $ref: "#/components/parameters/DesignCanvasProjectId"
+        - name: decision
+          in: path
+          required: true
+          description: What to do with the pending change.
+          schema: { type: string, enum: [accept, dismiss, refresh] }
+          example: accept
+      responses:
+        "200":
+          description: The canvas after the decision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DesignCanvasAnswer" }
+              example:
+                ok: true
+                canvas: { projectId: proj_notes, revision: 3, rooms: [], frames: [], pending: null, updatedAt: "2026-11-27T10:00:00.000Z" }
+        "400":
+          description: Nothing is pending, `decision` is not one of the three, or a refreshed change no longer applies.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: There is no agent change waiting for review. }
+        "404":
+          $ref: "#/components/responses/DesignCanvasNotFound"
+        "409":
+          description: "`accept` of a change made against an older revision: refresh it first."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: The canvas changed. Refresh the proposal before applying. }
+
+  /api/canvas/{projectId}/restore:
+    post:
+      summary: Restore an earlier canvas version
+      description: |
+        Puts an earlier version's rooms and frames back as a new version
+        (titled "Restored version N" unless `title` is given); history is never
+        rewritten. Undo and redo in the Canvas view are restores.
+      parameters:
+        - $ref: "#/components/parameters/DesignCanvasProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision: { type: integer, minimum: 0, description: The version to put back. }
+                title: { type: string, maxLength: 200, description: The new version's title in history. }
+              required: [revision]
+            example: { revision: 0 }
+      responses:
+        "200":
+          description: The canvas, now at a new revision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DesignCanvasAnswer" }
+              example:
+                ok: true
+                canvas: { projectId: proj_notes, revision: 4, rooms: [], frames: [], pending: null, updatedAt: "2026-11-27T10:00:00.000Z" }
+        "400":
+          description: The body is invalid, or that version is not kept (only the last 80 are; an unknown project has none).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Version 99 is no longer kept. }
+        "404":
+          $ref: "#/components/responses/DesignCanvasNotFound"
+
+  /api/canvas/{projectId}/tickets/{ticketId}:
+    get:
+      summary: Get a design ticket's canvas
+      description: |
+        One design ticket as the Canvas view lists it, with its isolated canvas
+        (its rounds of proposals) and the design tokens. Works for a ticket of
+        any status, done ones included.
+      parameters:
+        - $ref: "#/components/parameters/DesignCanvasProjectId"
+        - $ref: "#/components/parameters/DesignTicketId"
+      responses:
+        "200":
+          description: The ticket and its canvas.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ticket: { $ref: "#/components/schemas/DesignCanvasTicket" }
+                  canvas: { $ref: "#/components/schemas/DesignCanvasDoc" }
+                  tokens: { $ref: "#/components/schemas/DesignTokens" }
+                required: [ticket, canvas, tokens]
+              example:
+                ticket: { id: ptask_bc838aa32c, title: "Design: Search page", status: in_progress, feature: Search page, view: null, viewName: "", picked: true, rounds: 1, proposals: 1, chosen: null, approved: null, conversationId: pconv_067b776743 }
+                canvas:
+                  projectId: "proj_notes:ptask_bc838aa32c"
+                  revision: 1
+                  rooms: [{ id: r1, title: Round 1, brief: "", role: proposal, feature: Round 1, current: true, merged: false, author: agent, stamp: A }]
+                  frames:
+                    - { id: p1, room: r1, name: Search, heading: Search, detail: "", action: "", next: null, x: 60, y: 120, note: "", proposal: "", style: project, kind: screen, html: "", image: "", design: null, author: agent }
+                  pending: null
+                  updatedAt: "2026-11-27T10:00:00.000Z"
+                tokens: *designTokens
+        "404":
+          $ref: "#/components/responses/DesignTicketNotFound"
+
+  /api/canvas/{projectId}/tickets/{ticketId}/approve:
+    post:
+      summary: Approve a design ticket's chosen proposal
+      description: |
+        Hands the chosen proposal to engineering: it becomes the design
+        ticket's approved spec, pinned on its feature ticket (the design
+        gate's G3), and the design ticket is done. Refused, with nothing
+        written, when the project's workflow does not carry an approved design
+        from the Canvas node to an engineering node, or the gate refuses it.
+        Takes no body.
+
+        The `ticket` in the answer is read before the approval, so its
+        `status` is still the one it had then.
+      parameters:
+        - $ref: "#/components/parameters/DesignCanvasProjectId"
+        - $ref: "#/components/parameters/DesignTicketId"
+      responses:
+        "200":
+          description: Approved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  ticket: { $ref: "#/components/schemas/DesignCanvasTicket" }
+                required: [ok, ticket]
+              example:
+                ok: true
+                ticket: { id: ptask_bc838aa32c, title: "Design: Search page", status: backlog, feature: Search page, view: null, viewName: "", picked: true, rounds: 1, proposals: 1, chosen: p1, approved: p1, conversationId: pconv_067b776743 }
+        "400":
+          description: |
+            The ticket is not picked up, nothing is chosen, a proposal is
+            already approved, the chosen proposal is gone, or the workflow or
+            the design gate refuses the handoff.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Choose a proposal before approving it. }
+        "404":
+          $ref: "#/components/responses/DesignTicketNotFound"
+
+  /api/canvas/{projectId}/tickets/{ticketId}/choose:
+    post:
+      summary: Choose a proposal on a design ticket
+      description: |
+        Marks one proposal on a picked-up ticket's canvas as chosen, or clears
+        the choice with `frame: null`. A proposal is named by its key: the
+        frames' shared `proposal` id, or a single frame's own id. Approving is
+        the next step; once a proposal is approved the choice is closed.
+      parameters:
+        - $ref: "#/components/parameters/DesignCanvasProjectId"
+        - $ref: "#/components/parameters/DesignTicketId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                frame: { type: [string, "null"], minLength: 1, maxLength: 64, description: The proposal's key; null clears the choice. }
+              required: [frame]
+            example: { frame: p1 }
+      responses:
+        "200":
+          description: The ticket's link as saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  link: { $ref: "#/components/schemas/DesignCanvasTicketLink" }
+                required: [ok, link]
+              example: { ok: true, link: { view: null, chosen: p1, approved: null, pickedAt: "2026-11-27T10:00:00.000Z" } }
+        "400":
+          description: "`frame` is missing, the ticket is not picked up, a proposal is already approved, or no proposal has that key."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: That proposal is not on the ticket's canvas. }
+        "404":
+          $ref: "#/components/responses/DesignTicketNotFound"
+
+  /api/canvas/{projectId}/tickets/{ticketId}/ops:
+    post:
+      summary: Edit a design ticket's canvas
+      description: |
+        Applies a batch of canvas operations as the user to a picked-up
+        ticket's isolated canvas, at once and as a new version (`draft` is
+        ignored). It never reaches the app canvas: an app room and a merge are
+        refused.
+      parameters:
+        - $ref: "#/components/parameters/DesignCanvasProjectId"
+        - $ref: "#/components/parameters/DesignTicketId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DesignCanvasOpsInput" }
+            example:
+              ops:
+                - { op: room.add, id: r1, title: Round 1 }
+                - { op: frame.add, id: p1, room: r1, name: Search }
+      responses:
+        "200":
+          description: The ticket's canvas after the batch.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DesignCanvasAnswer" }
+              example:
+                ok: true
+                canvas:
+                  projectId: "proj_notes:ptask_bc838aa32c"
+                  revision: 1
+                  rooms: [{ id: r1, title: Round 1, brief: "", role: proposal, feature: Round 1, current: true, merged: false, author: user }]
+                  frames:
+                    - { id: p1, room: r1, name: Search, heading: Search, detail: "", action: "", next: null, x: 60, y: 120, note: "", proposal: "", style: project, kind: screen, html: "", image: "", design: null, author: user }
+                  pending: null
+                  updatedAt: "2026-11-27T10:00:00.000Z"
+        "400":
+          description: The ticket is not picked up, or the batch is invalid, does not apply, or names an app room or a merge.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Pick the ticket up before editing its canvas. }
+        "404":
+          $ref: "#/components/responses/DesignTicketNotFound"
+
+  /api/canvas/{projectId}/tickets/{ticketId}/pickup:
+    post:
+      summary: Pick up a design ticket
+      description: |
+        Opens the ticket's design sub-agent conversation and its isolated
+        canvas, for one view (a frame of the app room) when `view` is given.
+        Picking it up again keeps both and may change the view; `firstPickup`
+        says which this was. The body is optional.
+      parameters:
+        - $ref: "#/components/parameters/DesignCanvasProjectId"
+        - $ref: "#/components/parameters/DesignTicketId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                view: { type: [string, "null"], minLength: 1, maxLength: 64, description: "The app-room frame the ticket is about; null clears it, omitted keeps the current one." }
+            example: { view: home }
+      responses:
+        "200":
+          description: Picked up.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  conversationId: { type: string, description: "The design sub-agent's conversation." }
+                  firstPickup: { type: boolean, description: Whether this call picked the ticket up rather than picking it up again. }
+                required: [ok, conversationId, firstPickup]
+              example: { ok: true, conversationId: pconv_067b776743, firstPickup: true }
+        "400":
+          description: "`view` is invalid or names no frame in the app room."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Pick the ticket up for a view in the app room. }
+        "404":
+          $ref: "#/components/responses/DesignTicketNotFound"
+
+  /api/canvas/{projectId}/tickets/{ticketId}/reset:
+    post:
+      summary: Start a design ticket's proposals over
+      description: |
+        Stops the sub-agent's running turn, replaces its conversation with a
+        fresh one (no harness session or transcript carries over) and empties
+        the isolated canvas as a new version with nothing chosen. The brief,
+        the view and every other canvas are kept. The client then asks the new
+        conversation for round 1. Takes no body.
+      parameters:
+        - $ref: "#/components/parameters/DesignCanvasProjectId"
+        - $ref: "#/components/parameters/DesignTicketId"
+      responses:
+        "200":
+          description: The new conversation and the emptied canvas.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  conversationId: { type: string, description: "The sub-agent's new conversation." }
+                  canvas: { $ref: "#/components/schemas/DesignCanvasDoc" }
+                required: [ok, conversationId, canvas]
+              example:
+                ok: true
+                conversationId: pconv_cf32ca34c2
+                canvas: { projectId: "proj_notes:ptask_5911493e6a", revision: 1, rooms: [], frames: [], pending: null, updatedAt: "2026-11-27T10:00:00.000Z" }
+        "400":
+          description: The ticket is not picked up, or a proposal on it is already approved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Pick the ticket up before resetting its proposals. }
+        "404":
+          $ref: "#/components/responses/DesignTicketNotFound"
+
+  /api/canvas/{projectId}/versions/{revision}:
+    get:
+      summary: Get one canvas version
+      description: |
+        One kept version of the canvas, for comparing: frame `html` and `image`
+        bodies are sent empty (the frame's `kind` says what was there).
+      parameters:
+        - $ref: "#/components/parameters/DesignCanvasProjectId"
+        - name: revision
+          in: path
+          required: true
+          description: The version's revision number.
+          schema: { type: integer, minimum: 0 }
+          example: 1
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version: { $ref: "#/components/schemas/DesignCanvasVersion" }
+                required: [version]
+              example:
+                version:
+                  revision: 1
+                  title: Added the app room · Added Home
+                  author: user
+                  at: "2026-11-27T10:00:00.000Z"
+                  rooms: [{ id: app, title: App, brief: "", role: app, feature: "", current: true, merged: false, author: user, stamp: App }]
+                  frames:
+                    - { id: home, room: app, name: Home, heading: Home, detail: "", action: "", next: null, x: 60, y: 120, note: "", proposal: "", style: project, kind: screen, html: "", image: "", design: null, author: user }
+        "404":
+          description: No version with that revision is kept (or `revision` is not a number), or the `autopilot.canvas` plugin is turned off.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Version not found }
+
+  /api/design/capabilities:
+    get:
+      summary: Get a project's design capabilities
+      description: |
+        What a design review can run for this project: each output mode and
+        reference pack, available or not with a reason, and each harness with
+        the modes it can produce. Derived from the harnesses detected on online
+        runtimes and the project's harness policy; an unavailable mode stays
+        listed with what to change.
+      parameters:
+        - name: projectId
+          in: query
+          required: true
+          description: The project.
+          schema: { type: string }
+          example: proj_notes
+      responses:
+        "200":
+          description: The capabilities.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  capabilities: { $ref: "#/components/schemas/DesignCapabilityView" }
+                required: [capabilities]
+        "400":
+          description: "`projectId` is missing or blank."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: projectId is required }
+        "404":
+          description: No project has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: unknown project }
+
+  /api/design/reviews:
+    get:
+      summary: List design reviews
+      description: |
+        Design review summaries, most recently updated first. The filters
+        combine; with none, every review is listed.
+      parameters:
+        - name: projectId
+          in: query
+          description: Only this project's reviews.
+          schema: { type: string }
+          example: proj_notes
+        - name: projectTaskId
+          in: query
+          description: Only the review of this design ticket, or of the design ticket serving this feature ticket.
+          schema: { type: string }
+        - name: designForTaskId
+          in: query
+          description: Only reviews serving this feature ticket.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The reviews.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reviews: { type: array, items: { $ref: "#/components/schemas/DesignReviewSummary" } }
+                required: [reviews]
+
+  /api/design/reviews/{id}:
+    get:
+      summary: Get a design review
+      description: One design review with every version, gate decision, stage execution and its pinned spec.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The review's id (`dreview_…`).
+          schema: { type: string }
+          example: dreview_282320229e
+      responses:
+        "200":
+          description: The review.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  review: { $ref: "#/components/schemas/DesignReviewView" }
+                required: [review]
+        "404":
+          description: No review has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: unknown design review }
+
+components:
+  parameters:
+    DesignCanvasProjectId:
+      name: projectId
+      in: path
+      required: true
+      description: The project whose canvas this is.
+      schema: { type: string }
+      example: proj_notes
+    DesignTicketId:
+      name: ticketId
+      in: path
+      required: true
+      description: The design ticket (a project ticket of kind `design`).
+      schema: { type: string }
+      example: ptask_bc838aa32c
+
+  responses:
+    DesignCanvasNotFound:
+      description: No project has that id, or the `autopilot.canvas` plugin is turned off.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          examples:
+            project:
+              summary: Unknown project
+              value: { ok: false, error: Project not found }
+            pluginOff:
+              summary: The plugin is turned off
+              value: { ok: false, error: The plugin that serves this is turned off. }
+    DesignTicketNotFound:
+      description: |
+        No project has that id, the project has no design ticket with that id
+        (a feature ticket is not one), or the `autopilot.canvas` plugin is
+        turned off.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: Design ticket not found }
+    DesignCanvasRefused:
+      description: The body or the batch is invalid, or the batch does not apply to the canvas; `error` says why.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: There is no frame "zzz" on the canvas. }
+
+  schemas:
+    DesignCanvasOpsInput:
+      type: object
+      properties:
+        ops:
+          type: array
+          minItems: 1
+          maxItems: 200
+          description: The operations, applied in order, whole or not at all. Each is checked against its operation's own fields.
+          items: { $ref: "#/components/schemas/DesignCanvasOp" }
+        title:
+          type: string
+          maxLength: 200
+          description: The version's title in history; described from the operations when omitted.
+        draft:
+          type: boolean
+          default: false
+          description: Keep the batch as the pending change (the user's draft) instead of applying it.
+      required: [ops]
+    DesignCanvasOp:
+      type: object
+      description: |
+        One canvas operation. `room.add|update|remove|current|merge` and
+        `rooms.combine` work on rooms, `frame.add|update|remove` on frames and
+        `node.add|update|move|remove` on the elements of a design frame. Their
+        fields are declared with `CanvasOp` in `plugins/canvas/canvas.ts`.
+      properties:
+        op:
+          type: string
+          enum: [room.add, room.update, room.remove, room.current, room.merge, rooms.combine, frame.add, frame.update, frame.remove, node.add, node.update, node.move, node.remove]
+      required: [op]
+      additionalProperties: true
+    DesignCanvasAnswer:
+      type: object
+      properties:
+        ok: { type: boolean, const: true }
+        canvas: { $ref: "#/components/schemas/DesignCanvasDoc" }
+      required: [ok, canvas]
+    DesignCanvasDoc:
+      type: object
+      description: A canvas document. A design ticket's isolated canvas has the `projectId` `<project>:<ticket>`.
+      properties:
+        projectId: { type: string }
+        revision: { type: integer, minimum: 0, description: The version it is at; every change adds one. }
+        rooms: { type: array, items: { $ref: "#/components/schemas/DesignCanvasRoom" } }
+        frames: { type: array, items: { $ref: "#/components/schemas/DesignCanvasFrame" } }
+        pending:
+          description: The change waiting for review (the agent's proposal or the user's draft); null when there is none.
+          oneOf:
+            - $ref: "#/components/schemas/DesignCanvasPendingChange"
+            - type: "null"
+        updatedAt: { type: string, format: date-time }
+      required: [projectId, revision, rooms, frames, pending, updatedAt]
+    DesignCanvasRoom:
+      type: object
+      description: The `app` room is the product as it is; a `proposal` room is a direction for a feature (or, on a ticket's canvas, a round).
+      properties:
+        id: { type: string }
+        title: { type: string }
+        brief: { type: string, description: What the direction is about. }
+        role: { type: string, enum: [app, proposal] }
+        feature: { type: string, description: The feature a proposal is a direction for; empty for an app room. }
+        app: { type: string, description: The app room a proposal is for; absent for the project's first app. }
+        application: { type: string, description: The project application an app room shows; absent for the first. }
+        current: { type: boolean, description: The direction made current among its feature's alternatives. }
+        merged: { type: boolean, description: The direction has been added to the app room. }
+        author: { $ref: "#/components/schemas/DesignCanvasAuthor" }
+        stamp: { type: string, description: "How the app labels the room (\"App\", or the direction's letter). Sent only by the reads: the canvas, a ticket's canvas, a version and a reset." }
+      required: [id, title, brief, role, feature, current, merged, author]
+    DesignCanvasFrame:
+      type: object
+      description: One screen on the canvas.
+      properties:
+        id: { type: string }
+        room: { type: string }
+        name: { type: string, description: "The screen's name, on the frame's tag." }
+        heading: { type: string }
+        detail: { type: string }
+        action: { type: string, description: The primary action's label; its link is `next`. }
+        next: { type: [string, "null"], description: The frame the action leads to. }
+        x: { type: number }
+        y: { type: number }
+        note: { type: string }
+        proposal: { type: string, description: "On a ticket's canvas, the proposal the frame belongs to; empty when it is a proposal by itself." }
+        style: { type: string, enum: [project, local] }
+        kind: { type: string, enum: [screen, design, html, image] }
+        html: { type: string, description: "A full HTML page, for `kind: html`." }
+        image: { type: string, description: "An image URL or data URI, for `kind: image`." }
+        design:
+          type: [object, "null"]
+          description: "The screen as an element tree (`DesignNode` in `plugins/canvas/design.ts`), for `kind: design`."
+        author: { $ref: "#/components/schemas/DesignCanvasAuthor" }
+      required: [id, room, name, heading, detail, action, next, x, y, note, style, kind, html, image, design, author]
+    DesignCanvasPendingChange:
+      type: object
+      properties:
+        id: { type: string }
+        summary: { type: string }
+        ops: { type: array, items: { $ref: "#/components/schemas/DesignCanvasOp" } }
+        baseRevision: { type: integer, description: The revision it was made against; accepting it on a later one needs a refresh first. }
+        createdAt: { type: string, format: date-time }
+        author: { $ref: "#/components/schemas/DesignCanvasAuthor" }
+      required: [id, summary, ops, baseRevision, createdAt]
+    DesignCanvasVersionSummary:
+      type: object
+      description: One entry of the canvas's history (the last 80 versions).
+      properties:
+        revision: { type: integer }
+        title: { type: string }
+        author: { $ref: "#/components/schemas/DesignCanvasAuthor" }
+        at: { type: string, format: date-time }
+      required: [revision, title, author, at]
+    DesignCanvasVersion:
+      type: object
+      properties:
+        revision: { type: integer }
+        title: { type: string }
+        author: { $ref: "#/components/schemas/DesignCanvasAuthor" }
+        at: { type: string, format: date-time }
+        rooms: { type: array, items: { $ref: "#/components/schemas/DesignCanvasRoom" } }
+        frames: { type: array, items: { $ref: "#/components/schemas/DesignCanvasFrame" } }
+      required: [revision, title, author, at, rooms, frames]
+    DesignCanvasAuthor:
+      type: string
+      enum: [user, agent]
+    DesignCanvasTicket:
+      type: object
+      description: A design ticket as the Canvas view lists it.
+      properties:
+        id: { type: string }
+        title: { type: string }
+        status: { type: string }
+        feature: { type: string, description: "The title of the feature ticket the design serves; empty when none." }
+        view: { type: [string, "null"], description: The app-room frame the ticket is about, when one is known. }
+        viewName: { type: string }
+        picked: { type: boolean, description: Picked up from the canvas. }
+        rounds: { type: integer }
+        proposals: { type: integer }
+        chosen: { type: [string, "null"], description: The chosen proposal's key. }
+        approved: { type: [string, "null"], description: The approved proposal's key, once one is. }
+        conversationId: { type: [string, "null"], description: "The design sub-agent's conversation, once picked up." }
+      required: [id, title, status, feature, view, viewName, picked, rounds, proposals, chosen, approved, conversationId]
+    DesignCanvasTicketLink:
+      type: object
+      description: What is kept beside a ticket's isolated canvas.
+      properties:
+        view: { type: [string, "null"] }
+        chosen: { type: [string, "null"] }
+        approved: { type: [string, "null"] }
+        pickedAt: { type: string, format: date-time }
+      required: [view, chosen, approved, pickedAt]
+    DesignTokens:
+      type: object
+      description: The design system design frames use (`DESIGN_TOKENS` in `plugins/canvas/design.ts`).
+      properties:
+        colors: { type: object, description: Colour roles, as hex colours., additionalProperties: { type: string } }
+        type:
+          type: object
+          description: Each text style's size, line height and weight.
+          additionalProperties:
+            type: object
+            properties:
+              size: { type: number }
+              lineHeight: { type: number }
+              weight: { type: number }
+            required: [size, lineHeight, weight]
+        grid: { type: number, description: Spacing, padding and gaps sit on this grid. }
+        radius: { type: object, additionalProperties: { type: number } }
+        minTarget: { type: number, description: "The smallest a pointer target may be, in points." }
+        contrast:
+          type: object
+          description: WCAG AA contrast for body and large text.
+          properties:
+            body: { type: number }
+            large: { type: number }
+          required: [body, large]
+      required: [colors, type, grid, radius, minTarget, contrast]
