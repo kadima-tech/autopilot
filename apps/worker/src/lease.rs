@@ -557,9 +557,11 @@ async fn turn(
     };
     // Images travel with the lease and are written into the workspace; the
     // prompt names their absolute paths.
+    let mut images = String::new();
     if let Some(attachments) = lease.task.attachments.as_ref().filter(|list| !list.is_empty()) {
         let (files, section) = prepare_attachments(&worktree, attachments).await?;
         task.objective = [task.objective.as_str(), section.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n\n");
+        images = section;
         for attachment in &mut task.attachments {
             attachment.path = files.iter().find(|file| file.id == attachment.data.attachment.id).map(|file| file.path.clone());
         }
@@ -581,7 +583,7 @@ async fn turn(
         // long lines are wrapped here too.
         let path = worktree.join(&context.file);
         write_private(&path, &wrap_planning_context(&task.objective, PLANNING_CONTEXT_MAX_LINE_LENGTH)).await?;
-        task.objective = context_file_objective(context, &path, lease.task.message.as_deref());
+        task.objective = context_file_objective(context, &path, lease.task.message.as_deref(), &images);
     }
 
     let worktree_text = worktree.display().to_string();
@@ -666,12 +668,12 @@ fn unpushed_work_note(count: usize, branch: &str) -> String {
 /// What the harness is told when the objective went to a context file: read
 /// the file, then the turn's new messages inline. Without them a resumed
 /// session gets the same words as its last turn and answers that nothing is new.
-fn context_file_objective(context: &LeaseContextFile, path: &Path, message: Option<&str>) -> String {
+/// The prompt of a turn whose brief is in a file: the instruction to read it,
+/// then what is new this turn inline (the user's message and the images they
+/// attached), since a resumed session answers without reopening the file.
+fn context_file_objective(context: &LeaseContextFile, path: &Path, message: Option<&str>, images: &str) -> String {
     let read = context.objective.replace("{path}", &path.display().to_string());
-    match message.map(str::trim).filter(|message| !message.is_empty()) {
-        Some(message) => format!("{read}\n\n{message}"),
-        None => read,
-    }
+    [read.as_str(), message.unwrap_or_default().trim(), images.trim()].iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join("\n\n")
 }
 
 async fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
@@ -744,14 +746,14 @@ mod tests {
         let path = Path::new("/scratch/breakout/pconv_1/session/project-context.txt");
         let said = "New in this conversation since your last turn:\n[{\"type\":\"user.message\",\"text\":\"Review bots: amend the existing ticket\"}]";
 
-        let told = context_file_objective(context, path, Some(said));
+        let told = context_file_objective(context, path, Some(said), "");
         assert!(told.starts_with(&format!("Read {} for the breakout problem", path.display())), "{told}");
         assert!(told.ends_with(said), "the agent is given what the user said, not only told to read a file: {told}");
         // Two turns with different messages are no longer the same prompt.
-        assert_ne!(told, context_file_objective(context, path, Some("[{\"type\":\"user.message\",\"text\":\"Roadmapping\"}]")));
+        assert_ne!(told, context_file_objective(context, path, Some("[{\"type\":\"user.message\",\"text\":\"Roadmapping\"}]"), ""));
         // An older control plane sends no message: the prompt is the file instruction alone.
-        assert_eq!(context_file_objective(context, path, None), context.objective.replace("{path}", &path.display().to_string()));
-        assert_eq!(context_file_objective(context, path, Some("  \n")), context_file_objective(context, path, None));
+        assert_eq!(context_file_objective(context, path, None, ""), context.objective.replace("{path}", &path.display().to_string()));
+        assert_eq!(context_file_objective(context, path, Some("  \n"), ""), context_file_objective(context, path, None, ""));
     }
 
     /// A harness that commits one file per name it is given, and records the objective it was handed.
@@ -871,6 +873,21 @@ mod tests {
         assert!(told.ends_with("Do it"), "{told}");
     }
 
+    /// A harness that records the prompt it was handed and changes nothing.
+    #[derive(Default)]
+    struct Listening {
+        prompt: Mutex<String>,
+    }
+
+    impl TurnHarness for Listening {
+        fn run<'a>(&'a self, ctx: &'a AdapterContext) -> HarnessFuture<'a> {
+            Box::pin(async move {
+                *self.prompt.lock().unwrap() = ctx.prompt.task.clone();
+                Ok(AdapterResult { summary: "done".into(), reply: None })
+            })
+        }
+    }
+
     /// A harness that leaves work uncommitted and is stopped mid-turn.
     struct Stopped {
         cancel: CancellationToken,
@@ -885,6 +902,39 @@ mod tests {
                 anyhow::bail!("stopped")
             })
         }
+    }
+
+    /// #704: a PM turn reads its brief from a file, and a resumed session
+    /// answers the inline message without opening it again. The images the
+    /// user attached must be in the prompt itself, not only in that file.
+    #[tokio::test]
+    async fn a_pm_turn_names_the_attached_images_in_its_prompt() {
+        use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions};
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = runtime(root.path());
+        let chat = lease_chat(ChatSurface::Planning, &LeaseChatOptions::default());
+        use base64::Engine;
+        let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nimage");
+        let message = "New in this conversation since your last turn:\n[{\"type\":\"user.message\",\"text\":\"I mean these tickets\"}]";
+        let lease: Lease = serde_json::from_value(json!({
+            "leaseId": "lease_pm", "epoch": 1, "runId": "turn_pm", "workstreamId": "pconv_1", "adapter": "scripted", "model": "default",
+            "purpose": "planning", "chat": chat, "resumeSessionId": "sess_1",
+            "task": { "title": "Project manager: Autopilot", "objective": "Project brief", "risk": "low", "message": message,
+                      "attachments": [{ "id": "att_1", "name": "Board tickets.png", "mimeType": "image/png", "size": 13, "data": png }] },
+            "profile": null, "credential": null,
+            "workspace": { "path": "", "transport": "git", "branch": "", "baseRef": "", "baseBranch": "", "repoPath": "" }
+        }))
+        .unwrap();
+        let listening = Listening::default();
+        let (complete, _) = run(&mut runtime, lease, &listening).await;
+        assert_eq!(complete["status"], "completed", "{complete}");
+        let prompt = listening.prompt.lock().unwrap().clone();
+        let image = root.path().join("data").join("scratch");
+        let written = prompt.lines().find(|line| line.contains("01-board-tickets.png")).unwrap_or_else(|| panic!("the prompt names no attached image:\n{prompt}"));
+        let path = written.split('`').nth(1).expect("the image path is quoted");
+        assert!(Path::new(path).starts_with(&image), "{path}");
+        assert_eq!(std::fs::read(path).unwrap(), b"\x89PNG\r\n\x1a\nimage");
+        assert!(prompt.contains("I mean these tickets"), "{prompt}");
     }
 
     #[tokio::test]
