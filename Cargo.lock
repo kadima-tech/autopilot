@@ -790,7 +790,9 @@ dependencies = [
  "autopilot-shared",
  "block2",
  "core-graphics 0.24.0",
+ "futures",
  "gpui",
+ "gpui_http_client",
  "image",
  "metal",
  "objc",
@@ -801,6 +803,7 @@ dependencies = [
  "raw-window-handle",
  "serde_json",
  "unicode-segmentation",
+ "ureq",
 ]
 
 [[package]]

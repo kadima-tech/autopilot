@@ -745,6 +745,7 @@ impl PlanningScreen {
                 },
             )
             .children(self.render_breakout_dialog(cx))
+            .children(self.render_follow_up_sheet(cx))
             .into_any_element()
     }
 }

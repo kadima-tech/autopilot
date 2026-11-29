@@ -385,8 +385,6 @@ pub struct PreparedGitWorktree {
     pub forge_head: Option<String>,
     /// Where the fetched base branch is in the cache.
     pub base_ref: String,
-    /// The commit the worktree started this turn at.
-    pub start: String,
     /// Commits an earlier run left only on this computer, which this turn builds on.
     pub unpushed: usize,
     /// The ref that records the last head the remote took from this workstream.
@@ -952,7 +950,6 @@ pub async fn prepare_git_worktree(
         repo,
         forge_head,
         base_ref,
-        start,
         unpushed,
         settled_ref: settled_ref(workstream_id),
         base_sha,
@@ -1056,17 +1053,6 @@ pub async fn local_only_head(prepared: &PreparedGitWorktree, lease: &LeaseGit) -
     args.extend(git(worktree, &["rev-parse", "-q", "--verify", &format!("{}^{{commit}}", prepared.base_ref)]).await.ok());
     let count = git(worktree, &args).await.ok()?.parse::<usize>().ok()?;
     (count > 0).then_some(head)
-}
-
-/// Take back the commits a turn made, leaving their changes in the checkout:
-/// a cancelled turn whose work the control plane did not ask to keep must not
-/// come back as unpushed commits. Commits kept from an earlier run stay.
-pub async fn uncommit_turn(prepared: &PreparedGitWorktree) {
-    let worktree = &prepared.path;
-    let Ok(head) = git(worktree, &["rev-parse", "HEAD"]).await else { return };
-    if head != prepared.start && is_ancestor(worktree, &prepared.start, &head).await {
-        let _ = git(worktree, &["reset", "--quiet", "--soft", &prepared.start]).await;
-    }
 }
 
 /// Push the worktree's HEAD to where the lease's commits go and report it: a
@@ -1705,29 +1691,6 @@ mod tests {
         let backup = git(&third.repo, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/autopilot/unpushed"]).await.unwrap();
         assert!(backup.ends_with(&local), "{backup}");
         assert!(line.contains(backup.split(' ').next().unwrap()), "{line}");
-    }
-
-    #[tokio::test]
-    async fn a_dropped_turn_takes_its_commits_back_and_keeps_an_earlier_runs() {
-        let root = tempfile::tempdir().unwrap();
-        let (forge, url) = forge(root.path()).await;
-        let config = GitTransport { data_dir: root.path().join("data"), control_base: "http://127.0.0.1:1".into() };
-        let lease = forge_lease(&url, None);
-        let (first, _) = prepare_saying(&config, &lease).await;
-        commit(&first.path, "kept.txt", "k\n").await;
-        let kept = git(&first.path, &["rev-parse", "HEAD"]).await.unwrap();
-
-        let (second, _) = prepare_saying(&config, &lease).await;
-        assert_eq!(second.start, kept);
-        commit(&second.path, "dropped.txt", "d\n").await;
-        uncommit_turn(&second).await;
-        assert_eq!(git(&second.path, &["rev-parse", "HEAD"]).await.unwrap(), kept);
-        assert_eq!(local_only_head(&second, &lease).await.as_deref(), Some(kept.as_str()));
-
-        let (third, _) = prepare_saying(&config, &lease).await;
-        assert_eq!(git(&third.path, &["rev-parse", "HEAD"]).await.unwrap(), kept);
-        assert!(!third.path.join("dropped.txt").exists());
-        assert_eq!(forge_head(&forge).await, None);
     }
 
     #[tokio::test]

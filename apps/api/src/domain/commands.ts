@@ -76,6 +76,7 @@ import {
   attachmentRefs,
   insertAttachments,
   attachmentDigest,
+  attachmentPayloads,
   linkAttachments,
   prepareAttachments,
   type PreparedAttachment,
@@ -88,7 +89,7 @@ import {
   syncConductorWorkspaces,
 } from "./conductor";
 import { approvalGatesRun, continuationRequiresApproval, requiresExecutionApproval } from "./approvals";
-import { archivedChangeComment, continuedChangeComment, resolveChangeRequest, type ChangeRequestSource } from "./change-request";
+import { archivedChangeComment, resolveChangeRequest, type ChangeRequestSource } from "./change-request";
 import { closeSupersededChangeRequest } from "./change-sync";
 import { withDesignReference } from "./design-handoff";
 import { runSuppliedDesign } from "./run-task-snapshot";
@@ -2713,7 +2714,7 @@ export class CommandService {
     return openShellAvailable(runtimes) ? null : OPENSHELL_UNAVAILABLE;
   }
 
-  private async createTask(payload: CommandPayloadInput<"task.create">, actorId: string): Promise<CommandResult> {
+  private async createTask(payload: CommandPayloadInput<"task.create">, actorId: string, continuing?: Continuing): Promise<CommandResult> {
     let projectId = String(payload.projectId);
     let title = String(payload.title ?? "");
     let objective = String(payload.objective ?? "");
@@ -2841,7 +2842,7 @@ export class CommandService {
     const link = linkedTask ? taskTracker?.workLink?.(linkedTask, title, workstreamId) : null;
     const workLink: (TrackerWorkLink & { provider: string }) | null =
       taskTracker && link ? { ...link, provider: taskTracker.provider } : null;
-    const branch = workLink?.branch ?? `agent/${slugify(title)}-${workstreamId.slice(-5)}`;
+    const branch = continuing?.branch ?? workLink?.branch ?? `agent/${slugify(title)}-${workstreamId.slice(-5)}`;
     const baseBranch = repo?.default_branch ?? "main";
     // Apply the selected policy through the same harness resolver automatic
     // routing uses: this re-checks that the routed harness is online, still
@@ -3004,6 +3005,7 @@ export class CommandService {
         type: "workstream.created",
         payload: { projectId, title, goal: objective, branch, baseBranch, repoId: repo?.id ?? "" },
       },
+      ...(continuing?.change ? [{ type: "change.opened" as const, payload: continuing.change }] : []),
       {
         type: "task.created",
         payload: {
@@ -3358,7 +3360,7 @@ export class CommandService {
     }
     const due = await this.db.rows<Row>(
       `select r.id, r.workstream_id, r.continues, w.project_id from runs r join workstreams w on w.id = r.workstream_id
-        where r.status = 'paused' and r.paused_until is not null and r.paused_until <= $1`,
+        where r.status = 'paused' and r.paused_until is not null and r.paused_until <= $1 and not w.archived`,
       [now.toISOString()],
     );
     let continued = 0;
@@ -3392,7 +3394,7 @@ export class CommandService {
     return continued;
   }
 
-  private async cancelRun(runId: string, actorId: string): Promise<CommandResult> {
+  private async cancelRun(runId: string, actorId: string, reason = "cancelled by user"): Promise<CommandResult> {
     const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
     if (!run) return { ok: false, error: "Unknown run" };
     await this.store.transact(String(run.workstream_id), actorId, async (tx, append) => {
@@ -3400,7 +3402,7 @@ export class CommandService {
         `update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
         [runId],
       );
-      if (cancelling) append([{ type: "run.cancelled", payload: { runId, reason: "cancelled by user" } }]);
+      if (cancelling) append([{ type: "run.cancelled", payload: { runId, reason } }]);
     });
     this.hub?.cancelRun(runId);
     return { ok: true };
@@ -3475,12 +3477,22 @@ export class CommandService {
       [workstreamId],
     );
     const imported = parseImportedSession(ws.imported_session);
+    // The images the source was given (pasted into its chat, or the ticket's)
+    // come along, within the limits a start accepts; the ticket's own are
+    // fetched again by createTask and are not added twice.
+    const sourceImages = await attachmentPayloads(
+      this.db,
+      (await this.db.rows<Row>(`select id from attachments where workstream_id = $1 order by created_at asc`, [workstreamId])).map(
+        (row) => String(row.id),
+      ),
+    );
 
     const transcript = [
       `# Continuing from "${ws.title}"`,
       "",
-      "The previous workstream was closed without a resumable harness session. This is",
-      "what happened there, so you do not have to rediscover it.",
+      `This continues workstream \`${workstreamId}\`${ws.pr_url ? ` (pull request ${ws.pr_url})` : ""}. It was closed`,
+      "without a resumable harness session. This is what happened there, so you do not have to",
+      "rediscover it.",
       "",
       "## Original objective",
       ws.objective || "(none recorded)",
@@ -3494,7 +3506,7 @@ export class CommandService {
       commits.length ? "## Commits on the branch" : "",
       ...commits.slice(-20).map((line) => `- ${line}`),
       "",
-      `The previous branch was \`${ws.branch}\`, targeting \`${ws.base_branch}\`.`,
+      `This workstream continues on the same branch, \`${ws.branch}\` (targeting \`${ws.base_branch}\`): your checkout starts from everything pushed there${ws.pr_url ? `, and its pull request (${ws.pr_url}) stays this workstream's` : ""}.`,
       "Continue the work from here.",
     ]
       .filter((line) => line !== "")
@@ -3526,6 +3538,7 @@ export class CommandService {
         title,
         objective: transcript,
         risk: "low",
+        attachments: withTicketImages([], sourceImages.map(({ name, mimeType, data }) => ({ name, mimeType, data }))),
         adapter,
         model,
         // An account belongs to one harness, so the last run's only carries
@@ -3533,11 +3546,13 @@ export class CommandService {
         profileId: payload.profileId ?? (adapter === lastRun?.adapter ? lastRun?.profile_id : undefined) ?? undefined,
       },
       actorId,
+      // The work is on the branch, not in the transcript: continue there, with its pull request.
+      archiveSource ? continuationOf(ws) : undefined,
     );
     if (!created.ok) return created;
 
     if (archiveSource) {
-      await this.setArchived(workstreamId, true, actorId, "archived by user", continuedChangeComment(title));
+      await this.setArchived(workstreamId, true, actorId, "archived by user", undefined, false);
     }
 
     return {
@@ -4028,10 +4043,19 @@ export class CommandService {
     actorId: string,
     archiveReason = "archived by user",
     closeComment?: string,
+    closeChange = true,
   ): Promise<CommandResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
-    if (archived) await this.releaseCheckouts(ws);
+    if (archived) {
+      // Nothing of an archived workstream runs on: not a queued run, and not a paused one continuing by itself.
+      const unfinished = await this.db.rows<Row>(
+        `select id from runs where workstream_id = $1 and status not in ('completed','failed','cancelled')`,
+        [workstreamId],
+      );
+      for (const run of unfinished) await this.cancelRun(String(run.id), actorId, `the workstream was ${archiveReason}`);
+      await this.releaseCheckouts(ws);
+    }
 
     await this.store.append(
       workstreamId,
@@ -4043,7 +4067,7 @@ export class CommandService {
       ],
       actorId,
     );
-    const closedChange = archived
+    const closedChange = archived && closeChange
       ? await this.closeArchivedChange(ws, closeComment ?? archivedChangeComment(String(ws.title ?? workstreamId)), actorId)
       : null;
 
@@ -7826,4 +7850,18 @@ export class CommandService {
   async touch(iso: unknown): Promise<string | null> {
     return toIso(iso);
   }
+}
+
+/** A new workstream that carries on another's branch and pull request. */
+interface Continuing {
+  branch: string;
+  change: { provider: string; number: number; url: string; head: string; base: string } | null;
+}
+
+function continuationOf(ws: Row): Continuing {
+  const change =
+    ws.pr_number != null && ws.pr_url
+      ? { provider: String(ws.pr_provider ?? "github"), number: Number(ws.pr_number), url: String(ws.pr_url), head: String(ws.branch), base: String(ws.base_branch) }
+      : null;
+  return { branch: String(ws.branch), change };
 }

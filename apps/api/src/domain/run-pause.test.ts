@@ -65,6 +65,17 @@ test("a usage limit pauses the run, says which limit and when, then continues it
   assert.equal(continued.automatic, true);
 });
 
+test("archiving a workstream cancels its paused run, which never continues by itself", async (t) => {
+  const f = await fixture(t);
+  await f.commands.completeRun("run_1", "failed", "", LIMIT);
+  assert.equal((await f.run("run_1"))!.status, "paused");
+  assert.equal((await f.commands.execute({ type: "workstream.archive", payload: { workstreamId: "ws_1" } } as any)).ok, true);
+  assert.equal((await f.run("run_1"))!.status, "cancelled");
+  assert.match((await f.events("run.cancelled"))[0].reason, /archived/);
+  assert.equal(await f.commands.continuePausedRuns(later(48)), 0);
+  assert.equal((await f.events("run.continued")).length, 0);
+});
+
 test("with automatic continue off the run stays paused and offers a manual resume", async (t) => {
   const f = await fixture(t, { autoContinue: false });
   await f.commands.completeRun("run_1", "failed", "", LIMIT);
