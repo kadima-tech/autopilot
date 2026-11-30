@@ -257,6 +257,7 @@ constants! {
     "VIEW_PLACEMENTS" => workspace::VIEW_PLACEMENTS,
     "WORKER_PLUGIN_API_VERSION" => workspace::WORKER_PLUGIN_API_VERSION,
     "WORKFLOW_EVENT_TYPES" => workflow_events::WORKFLOW_EVENT_TYPES,
+    "A2UI_PROMPT" => prompt_parts::a2ui_prompt(),
     "AEAD_NONCE_BYTES" => harness_credentials::AEAD_NONCE_BYTES,
     "AUTOMATIC_ROUTING" => routing::automatic_routing(),
     "AUTOPILOT_RULES" => prompt_parts::autopilot_rules(),

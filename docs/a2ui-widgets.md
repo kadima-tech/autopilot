@@ -5,8 +5,29 @@ An agent can draw interactive UI inside its answer with **A2UI v1.0**
 native chat renders it from its own controls; the user's input goes back to the
 agent as A2UI messages. Code: pure logic in
 `apps/native/shared/src/chat/a2ui/`, the view in
-`apps/native/chat/src/widgets/a2ui.rs`. What an agent needs to be told is
-`AGENT_INSTRUCTIONS` in `transport.rs`.
+`apps/native/chat/src/widgets/a2ui.rs`. What an agent is told is the `ui.a2ui`
+prompt part (below).
+
+## How agents learn A2UI
+
+The instructions are the prompt part `ui.a2ui`: its text is `A2UI_PROMPT` in
+`packages/contracts/src/prompt-parts.ts` (Rust reads it from the generated
+constants, `prompt_parts::a2ui_prompt`). The injection point is prompt
+assembly, `composePrompt` / `compose_prompt`, which every harness gets its
+prompt from on every turn, so it applies the same way to all of them: the text
+follows the rules in `system` (Claude's system-prompt channel) and ends
+`combined` (Codex, dsh, Grok, OpenCode, Antigravity).
+
+A surface gets the part only when its node container grants it
+(`packages/contracts/src/node-containers.json`), and it grants it only when its
+transcript is the native chat, which renders A2UI and sends the user's actions
+back: workstream, planning, breakout, canvas and supervisor. Surfaces where
+A2UI is unavailable do not get it: design (its output is a JSON artifact),
+review and discovery (a JSON file, no conversation), and voice turns (the reply
+is spoken; a voice turn's parts are replaced with `role.voice`). A plugin
+container adds `"ui.a2ui"` to its `prompt` when its conversation is drawn by
+the chat view. The renderer's tests check that the example in the instructions
+renders.
 
 ## Transport binding
 
@@ -24,7 +45,7 @@ A2UI is transport-agnostic, so this app defines how it rides on chat text
   `a2uiRendererDataModel` (also attached to messages typed in the composer).
   The transcript shows the action's `userMessage`, not the JSON.
 - **Capabilities** are session-level: one catalog, the basic catalog
-  (`transport::capabilities`, `AGENT_INSTRUCTIONS`).
+  (`transport::capabilities`, `A2UI_PROMPT`).
 - Errors and function responses are sent automatically once the agent's turn
   ends, and only if the user has not spoken since (stale ones are dropped).
 

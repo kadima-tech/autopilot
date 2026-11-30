@@ -27,7 +27,8 @@ export type PromptPartId =
   | "tool.planning.pm"
   | "tool.planning.breakout"
   | "design.handoff"
-  | "context.file";
+  | "context.file"
+  | "ui.a2ui";
 
 /**
  * The rules every Autopilot agent is given before it starts work.
@@ -120,6 +121,35 @@ Report a screenshot as unavailable only at a genuine dead end, after attempts ac
     autopilot image unavailable --reason "What was tried, how it failed, and what the stack lacks"
 
 The completion report then states that the visual evidence is missing. Documentation, tests and backend-only changes need no screenshot. A screenshot is evidence of the result, not a substitute for tests.`;
+
+/**
+ * How an agent draws interactive UI in a conversation the native chat renders
+ * (docs/a2ui-widgets.md). Granted as `ui.a2ui` only to surfaces whose
+ * transcript renders A2UI and returns the user's actions to the agent.
+ */
+export const A2UI_PROMPT = `## Interactive UI in this conversation (A2UI)
+
+You can show interactive UI in this conversation with A2UI v1.0 (https://a2ui.org). Use it when the user should pick an option, make a decision or fill in a form; answer everything else in plain Markdown. Put the messages in a fenced block whose info string is \`a2ui\`, as a JSON array (or one message per line); prose around the block stays Markdown.
+
+- The renderer supports exactly one catalog: https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json (Text, Image, Icon, Video, AudioPlayer, Row, Column, List, Card, Tabs, Modal, Divider, Button, TextField, CheckBox, ChoicePicker, Slider, DateTimeInput, and the catalog's functions). Set that \`catalogId\` in \`createSurface\`; there is no fallback.
+- Every \`surfaceId\` must be new for the whole conversation. One component must have the ID \`root\`.
+- Each component is drawn once, under one parent: a Button's label is its \`child\` and is not also listed in a \`children\` array.
+- Use \`updateComponents\` / \`updateDataModel\` / \`deleteSurface\` in later messages to change a surface.
+- When the user presses a Button with an \`event\` action, their next message contains an \`a2ui\` block with an \`action\` message (name, surfaceId, sourceComponentId, timestamp, context). If a surface sets \`sendDataModel\`, an \`a2ui-metadata\` block carries its data model. Problems with your messages come back as \`error\` messages.
+- After you show a surface, end your turn and wait for the user's action; do not answer on their behalf.
+
+Example:
+
+\`\`\`a2ui
+[{"version":"1.0","createSurface":{"surfaceId":"review_timing","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","components":[
+ {"id":"root","component":"Card","child":"col"},
+ {"id":"col","component":"Column","children":["q","pick","go"]},
+ {"id":"q","component":"Text","text":"When should we review the first rollout?"},
+ {"id":"pick","component":"ChoicePicker","options":[{"label":"Friday review","value":"fri"},{"label":"Next-week review","value":"next"}],"value":{"@path":"/when"}},
+ {"id":"go_label","component":"Text","text":"Send choice"},
+ {"id":"go","component":"Button","variant":"primary","child":"go_label","action":{"event":{"name":"choose_review","userMessage":"Chose a review time","context":{"when":{"@path":"/when"}}}},"@checks":[{"condition":{"@call":"required","args":{"value":{"@path":"/when"}}},"message":"Choose one"}]}
+],"dataModel":{"when":[]}}}]
+\`\`\``;
 
 /** The `autopilot pr open` hand-off, advertised in the task prompt when the repository has a review remote. */
 export const PULL_REQUEST_TOOL_PROMPT = `## Open the pull request
@@ -316,6 +346,7 @@ export const PROMPT_PARTS: Readonly<Record<Exclude<PromptPartId, "design.handoff
   "role.discovery": DISCOVERY_RULES,
   "tool.planning.pm": PLANNING_TOOLS,
   "tool.planning.breakout": BREAKOUT_TOOLS,
+  "ui.a2ui": A2UI_PROMPT,
 };
 
 export interface PromptContext {
@@ -359,6 +390,8 @@ export interface ComposedPrompt {
  */
 export function composePrompt(parts: readonly PromptPartId[], ctx: PromptContext = {}): ComposedPrompt {
   const has = (part: PromptPartId) => parts.includes(part);
+  // A2UI is a capability of the conversation, so it travels with the rules.
+  const withA2ui = (rules: string) => (has("ui.a2ui") ? `${rules}\n\n${A2UI_PROMPT}` : rules);
   const title = ctx.task?.title;
   const objective = ctx.task?.objective;
 
@@ -383,7 +416,7 @@ export function composePrompt(parts: readonly PromptPartId[], ctx: PromptContext
                   : null;
   if (role) {
     const tools = role === "role.pm" ? "tool.planning.pm" : role === "role.breakout" ? "tool.planning.breakout" : null;
-    const rules = PROMPT_PARTS[role];
+    const rules = withA2ui(PROMPT_PARTS[role]);
     const task = [...(tools && has(tools) ? [PROMPT_PARTS[tools]] : []), ...(plugins ? [plugins] : []), title, objective].join("\n\n");
     return { system: rules, task, combined: [rules, task].join("\n\n") };
   }
@@ -393,7 +426,7 @@ export function composePrompt(parts: readonly PromptPartId[], ctx: PromptContext
   const design = has("design.handoff") ? ctx.task?.design ?? null : null;
   const handoff = designHandoffSection(design);
 
-  const system = conflictFix ? `${AUTOPILOT_RULES}\n\n${CONFLICT_FIX_RULES}` : AUTOPILOT_RULES;
+  const system = withA2ui(conflictFix ? `${AUTOPILOT_RULES}\n\n${CONFLICT_FIX_RULES}` : AUTOPILOT_RULES);
   const task = [
     title,
     "",
@@ -425,6 +458,7 @@ export function composePrompt(parts: readonly PromptPartId[], ctx: PromptContext
     ...(image ? ["", IMAGE_TOOL_PROMPT] : []),
     ...(has("tool.memory") && ctx.tools?.memoryUrl ? ["", MEMORY_CANDIDATE_PROMPT] : []),
     ...(plugins ? ["", plugins] : []),
+    ...(has("ui.a2ui") ? ["", A2UI_PROMPT] : []),
   ].join("\n");
   return { system, task, combined };
 }

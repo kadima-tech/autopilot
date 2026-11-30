@@ -75,8 +75,8 @@ test("the voice lease swaps the supervisor's role for the voice role and lists i
   assert.deepEqual(chat.promptParts, ["role.voice"]);
   assert.equal(chat.contextFile, undefined, "the context is inline in the objective");
   assert.equal(leaseChat("supervisor", {}).contextFile?.file, "portfolio-context.txt");
-  assert.deepEqual(leaseChat("supervisor", {}).promptParts, ["role.supervisor"]);
-  assert.deepEqual(leaseChat("planning", { voice: true }).promptParts, ["role.pm", "tool.planning.pm"]);
+  assert.deepEqual(leaseChat("supervisor", {}).promptParts, ["role.supervisor", "ui.a2ui"]);
+  assert.deepEqual(leaseChat("planning", { voice: true }).promptParts, ["role.pm", "tool.planning.pm", "ui.a2ui"]);
   const prompt = composePrompt(chat.promptParts, { task: { title: "Voice", objective: "Answer" }, pluginTools: grants });
   assert.match(prompt.system, /^You are the voice of Autopilot/);
   assert.doesNotMatch(prompt.system, /Head of Product|Voice is out of scope/);

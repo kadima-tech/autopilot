@@ -400,10 +400,10 @@ mod tests {
     fn surfaces_get_their_parts_and_tools() {
         let parts = |surface, conflict_fix| lease_chat(surface, &LeaseChatOptions { conflict_fix, ..Default::default() }).prompt_parts;
         use PromptPartId as P;
-        assert_eq!(parts(ChatSurface::Workstream, false), vec![P::RulesWorktree, P::DesignHandoff, P::ToolPr, P::ToolImage]);
+        assert_eq!(parts(ChatSurface::Workstream, false), vec![P::RulesWorktree, P::DesignHandoff, P::ToolPr, P::ToolImage, P::UiA2ui]);
         assert_eq!(
             parts(ChatSurface::Workstream, true),
-            vec![P::RulesWorktree, P::RulesConflictFix, P::DesignHandoff, P::ToolPr, P::ToolImage]
+            vec![P::RulesWorktree, P::RulesConflictFix, P::DesignHandoff, P::ToolPr, P::ToolImage, P::UiA2ui]
         );
         let tools = LeaseToolUrls {
             open_change_url: Some(None),

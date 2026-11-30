@@ -1,7 +1,11 @@
 //! A planning conversation with A2UI v1.0 surfaces in the agent's answers: a
 //! decision card, a choice, a form and the rest of the basic catalog.
 //!
-//!   cargo run -p autopilot-chat --example a2ui [-- --capture out.png] [--picker]
+//!   cargo run -p autopilot-chat --example a2ui [-- --capture out.png] [--picker] [--transcript conversation.json]
+//!
+//! `--transcript conversation.json` draws a recorded conversation instead: a
+//! JSON array of `{"role": "user" | "agent", "text": "…"}`, such as a real
+//! agent's answers to the `ui.a2ui` instructions.
 
 use autopilot_shared::chat::a2ui::BASIC_CATALOG_ID;
 use serde_json::{json, Value};
@@ -268,9 +272,29 @@ fn model() -> ChatViewModel {
     }
 }
 
+/// A recorded conversation, from `--transcript`.
+fn transcript(path: &str) -> ChatViewModel {
+    let raw = std::fs::read_to_string(path).unwrap_or_else(|error| panic!("could not read {path}: {error}"));
+    let messages: Vec<Value> = serde_json::from_str(&raw).unwrap_or_else(|error| panic!("{path} is not a JSON array: {error}"));
+    let entries = messages
+        .iter()
+        .enumerate()
+        .map(|(index, message)| {
+            let role = if message["role"] == "user" { ChatRole::User } else { ChatRole::Agent };
+            entry(&format!("t{index}"), role, message["text"].as_str().unwrap_or_default().to_owned())
+        })
+        .collect();
+    ChatViewModel { entries, ..Default::default() }
+}
+
 fn main() {
     let mut picker = false;
-    let capture = harness::fixture_flags(|arg, _| picker |= arg == "--picker");
+    let mut recorded: Option<String> = None;
+    let capture = harness::fixture_flags(|arg, next| match arg {
+        "--picker" => picker = true,
+        "--transcript" => recorded = next(),
+        _ => {}
+    });
     autopilot_ui::locale::init();
     Application::new()
         .with_assets(autopilot_ui::icons::Assets)
@@ -299,7 +323,7 @@ fn main() {
                     cx.new(|_| Padded(view.into())).into()
                 } else {
                     let source = cx.new(|_| Fixed {
-                        view: model(),
+                        view: recorded.as_deref().map_or_else(model, transcript),
                         composer: planning_composer(),
                     });
                     chat_view(source, Rc::new(widgets::builtins()), LinkHandler::new(|_, _| {}), cx).into()

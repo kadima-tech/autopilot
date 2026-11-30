@@ -456,3 +456,39 @@ mod tests {
         );
     }
 }
+
+/// A reply a real agent wrote from the `ui.a2ui` instructions (OpenCode, PM
+/// prompt, asked for a choice card), and the way back: the user picks, presses
+/// the button, and the chat sends the agent an `action`.
+#[cfg(test)]
+mod agent_reply {
+    use super::*;
+    use serde_json::json;
+
+    const REPLY: &str = include_str!("fixtures/agent-reply.md");
+
+    #[test]
+    fn a_real_agent_reply_renders_and_its_action_goes_back() {
+        let mut session = Session::default();
+        let changed = session.sync([Entry { key: "a1", text: REPLY }]);
+        assert_eq!(changed.len(), 1, "one surface is created");
+        assert!(!session.has_outbound(), "nothing to report: {:?}", session.drain_outbound(|_| true));
+        let id = changed[0].clone();
+        assert!(matches!(transport::layout(REPLY).as_slice(), [transport::Piece::Surface(s)] if *s == id));
+
+        let surface = session.surface_mut(&id).unwrap();
+        let resolved = surface.resolve();
+        assert!(resolved.root.is_some() && resolved.errors.is_empty(), "{:?}", resolved.errors);
+
+        // Pressing before choosing is held back by the button's check.
+        let button = "go";
+        assert!(surface.activate(button, &[], &[], 0).message.is_none());
+        surface.write(&["priority".to_string()], json!(["search"]));
+        let activation = surface.activate(button, &[], &[], 0);
+        let action = activation.message.expect("the button sends an action");
+        assert_eq!(action["action"]["context"]["priority"], json!(["search"]));
+
+        let text = transport::outbound("", &[action.clone()], None);
+        assert_eq!(transport::visible_user_text(&text).as_deref(), action["action"]["userMessage"].as_str());
+    }
+}
