@@ -389,6 +389,8 @@ pub struct ProjectTaskDiscovery {
     pub decision: Option<ProjectTaskDiscoveryDecision>,
     pub workstream_id: Option<String>,
     pub updated_at: String,
+    /// The discovery step itself failed (its turn could not run), rather than asking a person.
+    pub failed: bool,
     pub label: String,
     pub open: bool,
 }

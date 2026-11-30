@@ -466,12 +466,11 @@ fn blockers(task: &ProjectTask) -> Vec<Blocker> {
     if let Some(discovery) = discovery_of(task).filter(|d| d.open) {
         list.push(Blocker {
             title: discovery.label.clone(),
-            needed: if discovery.status == "blocked" {
-                "The run waits for the access named below. Answer its request in the run: give the access, or tell the agent what to do instead. Nothing is implemented until discovery can inspect."
-            } else {
-                "Decide how to proceed under Discovery recommendation. Nothing is implemented until you do."
-            }
-            .to_owned(),
+            needed: match discovery.status.as_str() {
+                "blocked" => "The run waits for the access named below. Answer its request in the run: give the access, or tell the agent what to do instead. Nothing is implemented until discovery can inspect.".to_owned(),
+                "needs_human" => "Proceed anyway, or start the ticket again to re-run discovery, under Discovery recommendation. Nothing is implemented until you do.".to_owned(),
+                _ => "Decide how to proceed under Discovery recommendation. Nothing is implemented until you do.".to_owned(),
+            },
             tone: Tone::Amber,
         });
     }

@@ -91,7 +91,7 @@ test("an engineering run starts in discovery and tells the agent not to implemen
 test("PM, design and other non-engineering tickets get no discovery step", async (t) => {
   const f = await fixture(t, "design");
 
-  assert.deepEqual(await f.begin(), { prompt: "", supersededWorkstreamId: null });
+  assert.deepEqual(await f.begin(), { prompt: "", supersededWorkstreamId: null, attention: null });
   assert.equal(await f.stored(), null);
   const refused = await f.record({ recommendation: "proceed", inspected });
   assert.equal(refused.ok, false);
@@ -218,6 +218,7 @@ test("a split recommendation pauses everything until the user decides, and the a
   // A later run is told to do nothing either.
   const prompt = (await f.begin()).prompt;
   assert.match(prompt, /waiting on the user/);
+  assert.match(prompt, /Discovery needs a decision/, "the brief names the item the workstream shows");
   assert.equal((await f.stored())?.status, "split_proposed");
 });
 
@@ -544,4 +545,59 @@ test("follow-ups handed over with the pull request are recorded and cleaned", as
   assert.equal(handed.ok, true, handed.error);
   const requested = (await f.store.forWorkstream("ws_1")).find((e) => e.type === "change.requested")?.payload as any;
   assert.deepEqual(requested.followUps, ["Share counters", "Document 429s"]);
+});
+
+/** The ticket's discovery as the workflow's discovery node leaves it: no run, no workstream of its own. */
+async function recordFromNode(f: Awaited<ReturnType<typeof fixture>>, discovery: Record<string, unknown>) {
+  await f.db.rows(`update project_tasks set discovery = $1::jsonb where id = 'ptask_1'`, [
+    JSON.stringify({ inspected: [], couldNotInspect: [], risks: [], summary: "", asked: [], packages: [], workstreamId: null, updatedAt: new Date().toISOString(), ...discovery }),
+  ]);
+}
+
+test("a run told that a split waits on the user shows that decision on its workstream, and deciding clears it", async (t) => {
+  const f = await fixture(t);
+  await recordFromNode(f, { status: "split_proposed", recommendation: "split", summary: "Two independent risks.", packages });
+  assert.equal((await f.projection()).attentions.length, 0, "the node's split reached no workstream");
+
+  const prepared = await f.begin();
+  assert.match(prepared.prompt, /Discovery is open/);
+  assert.match(prepared.prompt, /Discovery needs a decision/);
+  assert.match(prepared.prompt, /Make webhook delivery idempotent/);
+  assert.equal(prepared.attention?.status, "split_proposed");
+  // What the workstream source appends with the brief.
+  await f.store.append("ws_1", [{ type: "discovery.recorded", payload: { ...prepared.attention } }], "system");
+  const shown = await f.projection();
+  assert.equal(shown.status, "needs_action");
+  assert.deepEqual(shown.attentions.map((item) => item.title), ["Discovery needs a decision"]);
+
+  await f.db.rows(`update runs set status = 'completed' where id = 'run_1'`);
+  const decided = await f.decide({ decision: "split" });
+  assert.equal(decided.ok, true, decided.error);
+  assert.equal((await f.projection()).attentions.length, 0, "the decision clears it on every workstream of the ticket");
+});
+
+test("discovery that needs a person is never briefed as waiting: a run re-discovers, and the person may proceed anyway", async (t) => {
+  const f = await fixture(t);
+  await recordFromNode(f, { status: "needs_human", summary: "Which repository should this target?", unrequestable: "Which repository should this target?" });
+  assert.equal((await f.stored())?.open, true);
+  assert.equal((await f.stored())?.failed, false);
+
+  // The person proceeds anyway: there is no split to record, but the risk can be accepted.
+  const split = await f.decide({ decision: "split" });
+  assert.equal(split.ok, false);
+  assert.match(split.error ?? "", /no split/);
+  const proceeded = await f.decide({ decision: "accept_risk" });
+  assert.equal(proceeded.ok, true, proceeded.error);
+  assert.equal((await f.stored())?.status, "risk_accepted");
+  const accepted = (await f.begin()).prompt;
+  assert.match(accepted, /could not settle this ticket on its own/);
+  assert.doesNotMatch(accepted, /recommended splitting/);
+
+  // Left undecided, the next run discovers again instead of being told a decision waits.
+  await recordFromNode(f, { status: "needs_human", failed: true, summary: "Claude Code is not assigned to this project." });
+  const again = await f.begin();
+  assert.doesNotMatch(again.prompt, /Discovery is open/);
+  assert.match(again.prompt, /Discovery comes first/);
+  assert.equal(again.attention, null);
+  assert.equal((await f.stored())?.status, "discovering");
 });

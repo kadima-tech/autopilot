@@ -2,6 +2,7 @@ import {
   DISCOVERY_OPEN_STATUSES,
   DiscoveryRecordSchema,
   REPRODUCTION_HOWS,
+  discoveryAttention,
   discoveryMessage,
   recordedReproduction,
   reproductionAfterProblem,
@@ -114,6 +115,7 @@ export function discoveryFromRow(row: Row): ProjectTaskDiscovery | null {
     decision: asDecision(raw.decision),
     workstreamId: raw.workstreamId ? String(raw.workstreamId) : null,
     updatedAt: String(raw.updatedAt ?? ""),
+    failed: raw.failed === true,
     label: DISCOVERY_STATE_LABELS[status],
     open: DISCOVERY_OPEN_STATUSES.includes(status),
   };
@@ -148,6 +150,7 @@ function fresh(status: DiscoveryStatus, workstreamId: string | null, bug: boolea
     decision: null,
     workstreamId,
     updatedAt: new Date().toISOString(),
+    failed: false,
     label: DISCOVERY_STATE_LABELS[status],
     open: DISCOVERY_OPEN_STATUSES.includes(status),
   };
@@ -158,7 +161,8 @@ function fresh(status: DiscoveryStatus, workstreamId: string | null, bug: boolea
  *
  * A split waiting on the user, or already recorded, never starts a worker: the
  * packages are the work. A blocked discovery may start again, which is how the
- * agent retries once the access it named is supplied.
+ * agent retries once the access it named is supplied, and so may one that
+ * needs a person: starting it runs discovery again.
  */
 export function discoveryStartBlock(row: Row): string | null {
   const discovery = discoveryFromRow(row);
@@ -169,9 +173,8 @@ export function discoveryStartBlock(row: Row): string | null {
   if (discovery.status === "split_recorded") {
     return "This ticket was split into work packages. Start one of the packages instead.";
   }
-  if (discovery.status === "needs_human") {
-    return "Discovery needs a person to decide before this ticket can start. Answer the question on the ticket, then start it again.";
-  }
+  // A ticket discovery could not settle starts again: the start re-runs
+  // discovery, which is how a person retries a failed or unanswered one.
   return null;
 }
 
@@ -221,16 +224,40 @@ export function discoveryPrompt(bug: boolean): string {
 
 function acceptedPrompt(discovery: ProjectTaskDiscovery): string {
   const accepted = discovery.decision?.accepted ?? [];
+  const why =
+    discovery.recommendation === "split"
+      ? "Discovery recommended splitting this ticket. The user reviewed it and accepted the risk"
+      : "Discovery could not settle this ticket on its own. The user reviewed it and chose to proceed";
   return `## Discovery is done
 
-Discovery recommended splitting this ticket. The user reviewed it and accepted the risk, so implement the ticket as specified. Do not run discovery again and do not record a recommendation.${
+${why}, so implement the ticket as specified. Do not run discovery again and do not record a recommendation.${
     accepted.length ? `\n\nRisks accepted:\n${accepted.map((risk) => `- ${risk}`).join("\n")}` : ""
   }`;
 }
 
-const OPEN_PROMPT = `## Discovery is open
+/**
+ * What a run is told while a split decision waits on the user. It names the
+ * same item the run's workstream shows (`discoveryAttention`), so the agent
+ * and the app describe one state.
+ */
+function openPrompt(discovery: ProjectTaskDiscovery): string {
+  const attention = discoveryAttention(discovery.status)!;
+  const packages = discovery.packages.map((pkg, index) => `${index + 1}. ${pkg.title}`).join("\n");
+  return `## Discovery is open
 
-A discovery decision on this ticket is waiting on the user. Do not implement anything. Say that it is waiting, then stop.`;
+${attention.title}: ${attention.detail}${discovery.summary ? `\n\nDiscovery found: ${discovery.summary}` : ""}${
+    packages ? `\n\nProposed packages:\n${packages}` : ""
+  }
+
+The decision is waiting on the user, and this workstream shows it as an action for them. Do not implement anything. Say that it is waiting and where the user decides, then stop.`;
+}
+
+/** The `discovery.recorded` payload that puts an open discovery on the run's workstream. */
+export interface DiscoveryAttentionEvent {
+  projectTaskId: string;
+  status: DiscoveryStatus;
+  message: string;
+}
 
 /**
  * What a run on this ticket is told about discovery, and the record it starts.
@@ -243,23 +270,36 @@ export async function prepareDiscoveryRun(
   db: Db,
   projectTaskId: string | null | undefined,
   workstreamId: string,
-): Promise<{ prompt: string; supersededWorkstreamId: string | null }> {
-  const none = { prompt: "", supersededWorkstreamId: null };
+): Promise<{ prompt: string; supersededWorkstreamId: string | null; attention: DiscoveryAttentionEvent | null }> {
+  const none = { prompt: "", supersededWorkstreamId: null, attention: null };
   if (!projectTaskId) return none;
   const task = await db.one<Row>(`select * from project_tasks where id = $1`, [projectTaskId]);
   if (!discoveryApplies(task)) return none;
   const current = discoveryFromRow(task!);
   if (current?.status === "risk_accepted") return { ...none, prompt: `\n\n${acceptedPrompt(current)}` };
-  if (current?.status === "split_proposed" || current?.status === "needs_human") return { ...none, prompt: `\n\n${OPEN_PROMPT}` };
-  if (current && !["discovering", "blocked"].includes(current.status)) return none;
+  // Only a split is a decision a run waits on, and the run's workstream then
+  // carries it as a needs-you item: the brief never says more than the app shows.
+  if (current?.status === "split_proposed") {
+    return {
+      ...none,
+      prompt: `\n\n${openPrompt(current)}`,
+      attention: { projectTaskId, status: current.status, message: discoveryMessage(current) },
+    };
+  }
+  if (current && !["discovering", "blocked", "needs_human"].includes(current.status)) return none;
   // First run, a retry, or a re-run after access was supplied: discover again.
-  // A block raised by an earlier run is superseded by this one.
+  // A block raised by an earlier run is superseded by this one. So is a
+  // discovery that needed a person (often a turn that failed, such as an
+  // unassigned harness): this run is the retry, and inspects for itself.
   const bug = taskIsBug(task!);
   await save(db, projectTaskId, fresh("discovering", workstreamId, bug));
   return {
+    ...none,
     prompt: `\n\n${discoveryPrompt(bug)}`,
     supersededWorkstreamId:
-      current?.status === "blocked" && current.workstreamId && current.workstreamId !== workstreamId ? current.workstreamId : null,
+      (current?.status === "blocked" || current?.status === "needs_human") && current.workstreamId && current.workstreamId !== workstreamId
+        ? current.workstreamId
+        : null,
   };
 }
 
@@ -429,16 +469,23 @@ export type DiscoveryDecisionResult =
 /**
  * Why an open discovery cannot be decided, or null when it can.
  *
- * Only a split waiting on the user is a decision; a block is answered by
- * supplying the access, and a settled discovery is already recorded.
+ * A split waiting on the user is a decision, and so is a discovery that needs
+ * a person: they may proceed anyway (accept the risk), though there is no
+ * split to record. A block is answered by supplying the access, and a settled
+ * discovery is already recorded.
  */
-export function discoveryDecisionBlock(discovery: ProjectTaskDiscovery | null): string | null {
+export function discoveryDecisionBlock(
+  discovery: ProjectTaskDiscovery | null,
+  decision: DiscoveryDecisionKind = "accept_risk",
+): string | null {
   if (!discovery) return "This ticket has no discovery to decide.";
   if (discovery.status === "blocked") {
     return "Discovery is blocked on missing access, so there is nothing to decide yet. Supply the access and start the ticket again.";
   }
   if (discovery.status === "needs_human") {
-    return "Discovery is waiting on a person, so there is no split to accept or reject. Answer the question on the ticket.";
+    return decision === "split"
+      ? "Discovery proposed no split on this ticket. Proceed anyway (accept the risk), or start the ticket again to re-run discovery."
+      : null;
   }
   if (discovery.status !== "split_proposed") {
     return `There is no split decision open on this ticket (${discovery.label}).`;
@@ -468,7 +515,7 @@ export async function decideDiscovery(
   const task = await db.one<Row>(`select * from project_tasks where id = $1`, [input.taskId]);
   if (!task) return { ok: false, error: "Unknown planning task" };
   const current = discoveryFromRow(task);
-  const blocked = discoveryDecisionBlock(current);
+  const blocked = discoveryDecisionBlock(current, input.decision);
   if (blocked) return { ok: false, error: blocked };
   const discovery = current!;
   const decidedAt = new Date().toISOString();

@@ -2004,10 +2004,26 @@ export class CommandService {
         await this.setArchived(decided.workstreamId, true, actorId, "closed after its discovery decision");
       }
     }
+    // Any other workstream on the ticket that showed the open decision (a run
+    // briefed while it waited) no longer needs the user for it.
+    const others = await this.db.rows<Row>(`select id from workstreams where project_task_id = $1 and id <> $2`, [
+      payload.taskId,
+      decided.workstreamId ?? "",
+    ]);
+    for (const other of others) {
+      await this.store.append(
+        String(other.id),
+        [{ type: "attention.resolved", payload: { dedupeKey: `discovery:${payload.taskId}` } }],
+        actorId,
+      );
+    }
     this.boardChanged();
     this.projectsChanged();
     if (decided.kind === "split") return { ok: true, result: { taskId: payload.taskId } };
-    const start = await this.startProjectTask(payload.taskId, actorId, "discovery");
+    // The person decided on discovery's result: the start goes straight to
+    // engineering rather than offering the ticket to discovery again, which
+    // would replace the decision with a fresh judgement.
+    const start = await this.startProjectTask(payload.taskId, actorId, "discovery", { fromWorkflow: true });
     return {
       ok: true,
       result: { taskId: payload.taskId, ...(start.ok ? start.result : { startError: start.error }) },

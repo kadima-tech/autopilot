@@ -12,8 +12,8 @@ use autopilot_shared::api::command_outcome;
 use autopilot_shared::design::{ProjectTask, TaskDiscovery};
 use autopilot_shared::planning::board::move_outcome;
 use autopilot_shared::planning::discovery::{
-    accept_payload, accept_summary, can_decide, discovery_of, drafts, evidence, receipt,
-    split_payload, PackageDraft, DECIDE_FAILED,
+    accept_payload, accept_summary, can_decide, can_proceed_anyway, discovery_of, drafts,
+    evidence, needs_person_line, receipt, split_payload, PackageDraft, DECIDE_FAILED,
 };
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, TextInput};
@@ -275,20 +275,27 @@ impl PlanningScreen {
                         })),
                 )
                 .child(self.render_evidence(discovery, cx)),
-            "needs_human" => div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(
+            "needs_human" => {
+                let block = div().flex().flex_col().gap(px(10.)).child(
                     panel(base.amber)
                         .child(heading(&discovery.label, base.amber))
-                        .child(dim(if discovery.summary.is_empty() {
-                            "A person has to decide before engineering starts. Nothing is implemented until then.".to_owned()
-                        } else {
-                            format!("{} Nothing is implemented until then.", discovery.summary)
-                        })),
-                )
-                .child(self.render_evidence(discovery, cx)),
+                        .child(dim(needs_person_line(discovery))),
+                );
+                let block = match self.board.discovery.step {
+                    Some(DiscoveryStep::Accept) => {
+                        block.child(self.render_accept(&id, discovery, cx))
+                    }
+                    _ => block
+                        .child(self.render_evidence(discovery, cx))
+                        .child(self.render_proceed_anyway(discovery, cx)),
+                };
+                block.children(self.board.discovery.error.clone().map(|error| {
+                    div()
+                        .text_size(text::small())
+                        .text_color(color(base.red))
+                        .child(error)
+                }))
+            }
             "risk_accepted" | "split_recorded" => {
                 let accepted = discovery.status == "risk_accepted";
                 let recorded: Vec<PackageDraft> = discovery
@@ -408,6 +415,26 @@ impl PlanningScreen {
                         this.set_discovery_step(Some(DiscoveryStep::Accept), cx)
                     }),
                 ),
+            )
+            .into_any_element()
+    }
+
+    /// The way out of a discovery that needs a person: proceed without it.
+    /// Starting the ticket again (the board's own start) re-runs discovery.
+    fn render_proceed_anyway(&self, discovery: &TaskDiscovery, cx: &mut Context<Self>) -> AnyElement {
+        if !can_proceed_anyway(discovery) {
+            return div().into_any_element();
+        }
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .child(
+                Button::new("task-detail-discovery-proceed", "Proceed anyway")
+                    .primary()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.set_discovery_step(Some(DiscoveryStep::Accept), cx)
+                    })),
             )
             .into_any_element()
     }

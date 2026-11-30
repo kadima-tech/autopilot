@@ -50,6 +50,25 @@ pub fn can_decide(discovery: &TaskDiscovery) -> bool {
     discovery.status == "split_proposed"
 }
 
+/// Whether the user can proceed without a split: discovery needs a person
+/// (it asked something, or could not run). Starting the ticket again re-runs it.
+pub fn can_proceed_anyway(discovery: &TaskDiscovery) -> bool {
+    discovery.status == "needs_human"
+}
+
+/// What a discovery that needs a person says on the ticket, and the two ways
+/// out the user has: proceed anyway, or start the ticket again.
+pub fn needs_person_line(discovery: &TaskDiscovery) -> String {
+    let summary = discovery.summary.trim();
+    let what = match (discovery.failed, summary.is_empty()) {
+        (true, true) => "Discovery could not run on this ticket.".to_owned(),
+        (true, false) => format!("Discovery could not run: {summary}"),
+        (false, true) => "Discovery could not settle this ticket on its own.".to_owned(),
+        (false, false) => summary.to_owned(),
+    };
+    format!("{what} Nothing is implemented until you proceed anyway, or start the ticket again to re-run discovery.")
+}
+
 /// One package as the adjust form edits it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PackageDraft {
@@ -95,7 +114,9 @@ pub fn accept_payload(task_id: &str) -> Value {
 /// The risks the user would be accepting, in one sentence for the confirm step.
 pub fn accept_summary(discovery: &TaskDiscovery) -> String {
     let risks = accepted_risks(discovery);
-    if risks.is_empty() {
+    if risks.is_empty() && can_proceed_anyway(discovery) {
+        "Continue this ticket without waiting for discovery to settle it.".to_owned()
+    } else if risks.is_empty() {
         "Continue this ticket without splitting it.".to_owned()
     } else {
         format!(
@@ -190,6 +211,29 @@ mod tests {
             ],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn discovery_that_needs_a_person_offers_both_ways_out() {
+        let failed = TaskDiscovery {
+            status: "needs_human".into(),
+            open: true,
+            failed: true,
+            summary: "Claude Code is not assigned to this project.".into(),
+            ..Default::default()
+        };
+        assert!(can_proceed_anyway(&failed));
+        assert!(!can_decide(&failed));
+        let line = needs_person_line(&failed);
+        assert!(line.starts_with("Discovery could not run: Claude Code is not assigned"));
+        assert!(line.contains("proceed anyway") && line.contains("start the ticket again"));
+        let question = TaskDiscovery {
+            failed: false,
+            summary: "Which repository should this target?".into(),
+            ..failed
+        };
+        assert!(needs_person_line(&question).starts_with("Which repository should this target?"));
+        assert!(!can_proceed_anyway(&split()));
     }
 
     fn task(discovery: Option<TaskDiscovery>, status: &str) -> ProjectTask {

@@ -109,6 +109,9 @@ impl View for PlanningView {
                 intents::TASK_OPEN => {
                     if let Some(id) = intent.text("id") {
                         screen.focus_task(id.to_owned(), cx);
+                        if intent.args.get(intents::TASK_PAGE).and_then(|v| v.as_bool()) == Some(true) {
+                            screen.open_task(id.to_owned(), cx);
+                        }
                     }
                 }
                 intents::NOTES_OPEN => {
