@@ -526,12 +526,12 @@ impl ProjectsScreen {
             Some(project.repositories.len()),
             vec![Button::new("project-manage-repos", "+ Manage repositories")
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.show_dialog(Some(manage.clone()), window, cx)
+                    this.show_dialog(super::DialogMode::Repositories(manage.clone()), window, cx)
                 }))
                 .into_any_element()],
         );
         list = if project.repositories.is_empty() {
-            list.child(empty("This project has no checkout yet. Add one or assign a repository from another project in project settings."))
+            list.child(empty("This project has no checkout yet. Add one, or assign a repository from another project, with Manage repositories."))
         } else {
             list.child(div().flex().flex_col().gap(px(5.)).children(
                 project.repositories.iter().map(|repo| {

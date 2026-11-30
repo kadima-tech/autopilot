@@ -148,8 +148,8 @@ impl ProjectsScreen {
     }
 
     /// The project's own details and its place in the list. Name,
-    /// description and stage are edited in the project dialog, the one
-    /// editor for them.
+    /// description and stage are edited in the project details dialog, the
+    /// one editor for them.
     fn general_page(&mut self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let order: Vec<&str> = self.projects.iter().map(|p| p.id.as_str()).collect();
         let position = order.iter().position(|id| *id == project.id).unwrap_or(0);
@@ -160,7 +160,7 @@ impl ProjectsScreen {
             None,
             vec![Button::new("project-edit-details", "Edit details")
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.show_dialog(Some(edit.clone()), window, cx)
+                    this.show_dialog(super::DialogMode::Details(edit.clone()), window, cx)
                 }))
                 .into_any_element()],
         )
