@@ -13,7 +13,9 @@ import {
   resolveLeaseToolGrants,
   resolveToolSecret,
   revokeToolGrant,
+  builtinToolSeed,
   seedToolCatalog,
+  SEED_VERSION,
   setToolGrant,
   toolSecretRefs,
   updateToolDefinition,
@@ -320,6 +322,52 @@ test("an upgrade adds a grant the old seed never had without reviving a revoked 
     0,
     "an upgrade never recreates a grant the user revoked",
   );
+});
+
+test("the built-in tools are pinned to the seed version that installs them", () => {
+  assert.deepEqual(
+    { version: SEED_VERSION, tools: builtinToolSeed() },
+    {
+      version: 11,
+      tools: [
+        "discovery.record:engineering",
+        "image.add:engineering",
+        "investigate:engineering",
+        "memory.propose:engineering",
+        "planning.action:breakout,pm",
+        "planning.config:pm",
+        "planning.context:breakout,pm",
+        "planning.focus:breakout,pm",
+        "planning.initiative:pm",
+        "planning.memory:breakout,pm",
+        "planning.note:breakout,pm",
+        "planning.plan:pm",
+        "planning.refine:breakout,pm",
+        "playbook.record:engineering",
+        "pr.open:engineering",
+        "repo.switch:engineering",
+        "workstream.status:engineering",
+      ],
+    },
+    "The built-in tools changed: bump SEED_VERSION in tools.ts and update this list, or existing installs never receive the change.",
+  );
+});
+
+test("an install seeded before the initiative tool existed gains it for the PM", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+
+  // As an install seeded at version 10, before planning.initiative was a built-in.
+  const initiative = byKey(await listToolDefinitions(f.db), "planning.initiative");
+  await f.db.rows(`delete from tool_grants where tool_id = $1`, [initiative.id]);
+  await f.db.rows(`delete from tool_versions where tool_id = $1`, [initiative.id]);
+  await f.db.rows(`delete from tool_definitions where id = $1`, [initiative.id]);
+  await f.db.rows(`update app_settings set value = '10'::jsonb where key = 'toolCatalogSeedVersion'`);
+
+  await seedToolCatalog(f.db);
+
+  const seeded = byKey(await listToolDefinitions(f.db), "planning.initiative");
+  assert.ok(seeded.grants.some((grant) => grant.scopeId === "pm" && !grant.revokedAt));
 });
 
 test("secrets are referenced, resolve from the existing store and never appear in a view", async (t) => {

@@ -315,13 +315,20 @@ const BUILTIN_TOOLS: BuildinTool[] = [
 ];
 
 /**
- * Bump when a built-in tool's role list grows.
+ * Bump when a built-in tool is added or its role list grows: an existing
+ * install re-runs the seed only when this rises. `builtinToolSeed` is pinned to
+ * it in tools.test.ts, so a change without a bump fails there.
  *
  * The seed is additive: it inserts a grant only when that tool/scope has no row
  * at all. A revoked grant keeps its row, so an upgrade never resurrects it; a
  * grant that was never seeded has no row, so an upgrade can add it.
  */
-const SEED_VERSION = 10;
+export const SEED_VERSION = 11;
+
+/** Each built-in tool as `key:role,role`, sorted: what a seed version installs. */
+export function builtinToolSeed(): string[] {
+  return BUILTIN_TOOLS.map((tool) => `${tool.key}:${[...tool.roles].sort().join(",")}`).sort();
+}
 const SEED_KEY = "toolCatalogSeedVersion";
 
 function asRecord(value: unknown): Record<string, unknown> {
