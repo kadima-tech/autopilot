@@ -11,7 +11,7 @@ use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
 
 impl PlanningScreen {
     pub(super) fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let conversation = self.chat.as_ref().map(|(c, _)| c);
+        let conversation = self.shown().map(|(c, _)| c);
         let breakout = conversation.and_then(|conversation| {
             self.overview
                 .iter()
@@ -27,11 +27,11 @@ impl PlanningScreen {
         let is_pm = conversation.is_none_or(|c| !c.is_breakout() && !c.is_external());
 
         let mut actions = Vec::new();
-        if let Some(parent) = breakout.as_ref().map(|b| b.parent_conversation_id.clone()) {
+        if breakout.is_some() {
             actions.push(
-                Button::new("planning-back", "← PM thread")
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.open_conversation(parent.clone(), cx)
+                Button::new("planning-back", "← All breakouts")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.back_to_breakouts(cx)
                     }))
                     .into_any_element(),
             );

@@ -994,6 +994,9 @@ test("a workstream's CI newly read as failed is handed to the branch listener; a
     async one() {
       return { ci_status: stored };
     },
+    async rows() {
+      return [];
+    },
   } as unknown as Db;
   const events = {
     async append(_id: string, appended: Array<{ payload: unknown }>) {

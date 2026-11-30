@@ -1,6 +1,7 @@
 import type { CiObservation } from "@autopilot/contracts";
 import type { Db } from "../db";
-import type { RepositoryCi } from "./repository-ci";
+import { SUMMARY_LIMIT, type RepositoryCi } from "./repository-ci";
+import { recordRepositoryReading } from "./repository-freshness";
 import type { EventStore } from "./store";
 
 type Row = Record<string, any>;
@@ -22,14 +23,21 @@ export function setBranchCiFailedListener(listener: BranchFailedListener | null)
   branchFailed = listener;
 }
 
+/** CI states that mean the provider did not answer, so nothing was confirmed. */
+const UNANSWERED_STATES = new Set(["error", "denied", "connection_required"]);
+
 /**
  * Records a CI reading as `ci.observed` when it differs from the last one.
  * A failed read (`error`) is not recorded: a hiccup must not wipe the last
- * known CI from the header and the sidebar. A reading that newly went red is
- * passed to the branch-failure listener.
+ * known CI from the header and the sidebar. Every reading, failed or not, is
+ * recorded as an attempt (`repository_readings`), so how fresh the stored CI
+ * is stays visible even while it does not change. A reading that newly went
+ * red is passed to the branch-failure listener.
  */
 export function ciObserver(db: Db, events: EventStore) {
-  return async (workstreamId: string, reading: CiObservation): Promise<void> => {
+  return async (workstreamId: string, reading: CiObservation, message?: string | null): Promise<void> => {
+    const unanswered = UNANSWERED_STATES.has(reading.state);
+    await recordRepositoryReading(db, workstreamId, "ci", unanswered ? (message || `CI could not be read (${reading.state})`) : null);
     if (reading.state === "error") return;
     const row = await db.one<Row>(`select ci_status from workstreams where id = $1`, [workstreamId]);
     const before = typeof row?.ci_status === "string" ? JSON.parse(row.ci_status) : (row?.ci_status ?? null);
@@ -42,8 +50,10 @@ export function ciObserver(db: Db, events: EventStore) {
 }
 
 /**
- * Reads the CI of every workstream awaiting review once a minute, so its
- * presentation follows CI without a client asking.
+ * Reads the CI of every open workstream with a branch once a minute, so its
+ * presentation and the PM follow CI without a client asking. A workstream
+ * still being worked on is included: a push made while it runs (by the
+ * worker or by hand) has CI the PM should see as soon as it reports.
  */
 export class CiWatch {
   private timer: NodeJS.Timeout | null = null;
@@ -68,9 +78,14 @@ export class CiWatch {
   async tick(): Promise<void> {
     const rows = await this.db.rows<Row>(
       `select id from workstreams
-        where not archived and status in ('ready_for_review', 'ready_to_merge') and coalesce(branch, '') <> '' and repo_id is not null
+        where not archived and status not in ('done', 'cancelled', 'backlog') and coalesce(branch, '') <> '' and repo_id is not null
         order by updated_at desc`,
     );
-    if (rows.length) await this.ci.summaries(rows.map((row) => String(row.id)));
+    // One summary read covers at most SUMMARY_LIMIT; read the rest in further
+    // batches so the oldest open workstreams are never silently left out.
+    const ids = rows.map((row) => String(row.id));
+    for (let start = 0; start < ids.length; start += SUMMARY_LIMIT) {
+      await this.ci.summaries(ids.slice(start, start + SUMMARY_LIMIT));
+    }
   }
 }

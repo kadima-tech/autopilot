@@ -563,8 +563,8 @@ detail panel.
   last open in that project.
   - Conversation is the chat (see the chat module); Breakouts lists the PM
     threads (+ New conversation) and the project's breakouts, and opens a new
-    breakout from the PM thread (`POST …/:id/breakouts`, then switches to
-    it); Board is the web's `ProjectTaskBoard` for the project
+    breakout from the PM thread (`POST …/:id/breakouts`, then opens it);
+    Board is the web's `ProjectTaskBoard` for the project
     (`planning/board.rs` and `planning/board/`, rules in
     `autopilot_shared::planning::board`); Notes lists the project's open notes
     (writing and refining stay in web); Memory is the project-memory page
@@ -579,8 +579,10 @@ detail panel.
     that selected one of the three restores Conversation instead of a blank
     pane. The current plan body and the History event lines have no other
     native surface; their records are untouched.
-  - Breakout cards, the Breakouts tab and the header's "+ Breakout" switch
-    conversations in place; a breakout's header has "← PM thread". With no
+  - An open breakout is a subview of the Breakouts tab: its conversation and
+    composer replace the list there, and its header has "← All breakouts".
+    Every other tab, Conversation included, keeps the PM thread's header and
+    composer. Breakout cards and "+ Breakout" open a breakout on that tab. With no
     conversation yet, "Start a PM conversation" creates one. An MCP
     conversation is locked with the web's sentence.
   - Board: the six columns from `/api/project-tasks`, filtered like the

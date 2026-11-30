@@ -436,6 +436,7 @@ test("an agent that never asked for access cannot record a block, and is told ho
   assert.match(assumed.error ?? "", /You have not asked for this access/);
   assert.match(assumed.error ?? "", /autopilot investigate request/);
   assert.match(assumed.error ?? "", /also when the computer is offline/);
+  assert.match(assumed.error ?? "", /autopilot investigate propose --environment/, "an environment without a grant can be asked for too");
   assert.equal((await f.stored())?.status, "discovering", "nothing is recorded");
   assert.equal((await f.projection()).attentions.length, 0, "the user is not asked for access the agent never requested");
 

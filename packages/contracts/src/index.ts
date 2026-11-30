@@ -389,7 +389,14 @@ export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", 
 
 /** A browser-supplied image: base64 (optionally a data URL), not yet stored. */
 /** A chat reference in a command; mirrors `ChatRef` in chat.ts, which imports this module. */
-const ChatRefInput = z.object({ surface: z.enum(["workstream", "planning", "breakout", "design", "canvas"]), id: Id });
+const COMMAND_CHAT_SURFACES = ["workstream", "planning", "breakout", "design", "canvas"] as const;
+const ChatRefInput = z.object({ surface: z.enum(COMMAND_CHAT_SURFACES), id: Id });
+/**
+ * The chat a harness choice is kept for. The supervisor (Head of Product)
+ * sends and stops through its own routes, but its harness picker is chosen
+ * here like every other chat's.
+ */
+const ChatChoiceRefInput = z.object({ surface: z.enum([...COMMAND_CHAT_SURFACES, "supervisor"]), id: Id });
 
 /** Widgets a person can decide through `chat.decide`. */
 /**
@@ -2033,7 +2040,7 @@ export const CommandPayloads = {
    * sent without one. No `adapter` returns the chat to its default routing.
    */
   "chat.harness.select": z.object({
-    ref: ChatRefInput,
+    ref: ChatChoiceRefInput,
     adapter: z.string().trim().min(1).max(80).nullable().optional(),
     model: z.string().trim().max(200).nullable().optional(),
     profileId: z.string().trim().min(1).max(200).nullable().optional(),
