@@ -3,10 +3,15 @@
   "id": "autopilot.ci-responder",
   "name": "CI fix",
   "version": "1.1.0",
-  "description": "CI triggers for a project's workflow. Main branch CI starts one fixer when a merge breaks the default branch; Ticket branch CI sends a ticket's failing checks back to the engineer who owns it. Nothing happens until the project's workflow lists the trigger and links it on. No node has a screen of its own.",
-  "source": { "kind": "builtin" },
+  "description": "CI for a project's workflow. Main branch CI is a trigger: with CI fix after it, a merge that breaks the default branch gets one fixer. It also reads ticket branches' CI so Engineering can send ci.failed, which a workflow loops back to the engineer. Nothing happens until the project's workflow lists the trigger or links ci.failed on. No node has a screen of its own.",
+  "source": {
+    "kind": "builtin"
+  },
   "permissions": [],
-  "server": { "entry": "server.ts", "api": 1 },
+  "server": {
+    "entry": "server.ts",
+    "api": 1
+  },
   "contributes": [
     {
       "id": "main",
@@ -14,25 +19,8 @@
       "title": "Main branch CI",
       "capability": "ci.main",
       "subscribes": [],
-      "emits": ["ci.status_changed"]
-    },
-    {
-      "id": "branch",
-      "kind": "node",
-      "title": "Ticket branch CI",
-      "capability": "ci.branch",
-      "subscribes": [],
-      "emits": ["ci.branch_failed"],
-      "options": [
-        {
-          "id": "attempts",
-          "title": "Attempts per ticket",
-          "kind": "number",
-          "help": "How many times a ticket's failing CI goes back to its engineer before it waits for you.",
-          "default": 2,
-          "min": 1,
-          "max": 5
-        }
+      "emits": [
+        "ci.status_changed"
       ]
     },
     {
@@ -40,8 +28,12 @@
       "kind": "node",
       "title": "CI fix",
       "capability": "ci",
-      "subscribes": ["ci.status_changed"],
-      "emits": ["ticket.ready"],
+      "subscribes": [
+        "ci.status_changed"
+      ],
+      "emits": [
+        "ticket.ready"
+      ],
       "options": [
         {
           "id": "attribution",
@@ -50,8 +42,14 @@
           "help": "A red default branch is fixed only when a merged pull request made it red; anything else is reported to you.",
           "default": "merge",
           "choices": [
-            { "value": "merge", "title": "A merge that broke it" },
-            { "value": "any", "title": "Any red default branch" }
+            {
+              "value": "merge",
+              "title": "A merge that broke it"
+            },
+            {
+              "value": "any",
+              "title": "Any red default branch"
+            }
           ]
         }
       ]

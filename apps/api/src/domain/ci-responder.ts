@@ -3,11 +3,12 @@
  * ticket's branch.
  *
  * Detection, deduplication and dispatch only. The workflow decides whether
- * anything happens: the CI plugin contributes two trigger nodes, Main branch
- * CI (`ci.status_changed`) and Ticket branch CI (`ci.branch_failed`), and an
- * event is published only for a project whose workflow lists the trigger. A
- * link from the trigger carries it on (to CI fix, or to Engineering); with no
- * link nothing starts.
+ * anything happens. A red default branch is published from the Main branch
+ * CI trigger (`ci.status_changed`), only for a project whose workflow lists
+ * it; a link carries it on to CI fix. A red ticket branch is an output of
+ * the Engineering node that owns the ticket (`ci.failed`), published only
+ * when a link carries it out of that node: looped back to Engineering, the
+ * engineer works on it again. With no link nothing starts.
  *
  * One broken default branch has one fix in flight. A second failing run is
  * not a second engineer. When the branch is green again the fix is closed.
@@ -20,17 +21,26 @@
  * project's autonomy approval is not waited on: a start that comes back
  * parked is released immediately.
  *
- * A red ticket branch goes back to the engineer that owns the ticket, once
- * per failing commit and at most the Ticket branch CI node's attempts, then
- * to a person.
+ * A red ticket branch is sent on once per failing commit and at most the
+ * Engineering node's `ci-attempts` times, then to a person.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { builtinNodeContainers, nodeConfig, parseCommand, projectWorkflow, type CommandInput } from "@autopilot/contracts";
+import {
+  builtinNodeContainers,
+  linkTrigger,
+  nodeAgentRef,
+  nodeConfig,
+  parseCommand,
+  projectWorkflow,
+  type CommandInput,
+  type ProjectWorkflow,
+  type ProjectWorkflowNode,
+} from "@autopilot/contracts";
 import type { Db } from "../db";
 import type { CommandResult } from "./commands";
 import { parseRepoSlug, providerForRemote, type CiCheck, type CiRunDetail, type CiScope } from "./providers";
-import { deliverWorkflowEvent, workflowContainers } from "./workflow-dispatch";
+import { deliverWorkflowEvent } from "./workflow-dispatch";
 import { registerWorkflowHandler } from "./workflow-hooks";
 
 export interface FailingRun {
@@ -136,11 +146,11 @@ export const CI_PLUGIN_ID = "autopilot.ci-responder";
 export const CI_AGENT = `${CI_PLUGIN_ID}/fix`;
 /** The trigger a project lists to have its default branch's CI published (`ci.status_changed`). */
 export const CI_MAIN_TRIGGER = `${CI_PLUGIN_ID}/main`;
-/** The trigger a project lists to have a ticket branch's failing CI published (`ci.branch_failed`). */
-export const CI_BRANCH_TRIGGER = `${CI_PLUGIN_ID}/branch`;
-/** A ticket's branch went red. Engineering subscribes to it. */
-export const BRANCH_FAILED_EVENT = "ci.branch_failed";
-/** How often a ticket's failing CI goes back to its engineer when the trigger does not say. */
+/** Engineering's output when a ticket's branch goes red. Engineering also accepts it, so a link can loop it back. */
+export const CI_FAILED_EVENT = "ci.failed";
+/** The Engineering option that bounds how often `ci.failed` is sent for one ticket. */
+export const CI_ATTEMPTS_OPTION = "ci-attempts";
+/** How often a ticket's failing CI is sent on when the node does not say. */
 export const BRANCH_ATTEMPTS = 2;
 /** `ci-responder` is not a capability name: the contract allows a word, or words joined by dots. */
 export const CI_CAPABILITY = "ci";
@@ -817,7 +827,7 @@ export function ensureEngineeringHandler(): void {
   registerWorkflowHandler({
     agent: ENGINEERING_AGENT,
     capability: "engineering",
-    event: BRANCH_FAILED_EVENT,
+    event: CI_FAILED_EVENT,
     handle: (ctx) => handleBranchFailed(ctx),
   });
 }
@@ -1009,16 +1019,16 @@ export async function pollLinkedDefaultBranches(input: {
 
 /* ── A ticket's branch ─────────────────────────────────────────────────── */
 
-/** A workstream whose branch CI went red, in a project whose workflow lists Ticket branch CI. */
+/** A workstream whose branch CI went red, in a project whose workflow links `ci.failed` out of its Engineering node. */
 export interface BranchFailure {
   projectId: string;
   workstreamId: string;
   repositoryId: string;
   branch: string;
   title: string;
-  /** The Ticket branch CI trigger it is published from. */
+  /** The Engineering node it is published from. */
   nodeId: string;
-  /** How many times it goes back to the engineer (the trigger's `attempts`). */
+  /** How many times it is sent on (the node's `ci-attempts`). */
   attempts: number;
 }
 
@@ -1092,7 +1102,7 @@ export function branchEscalationBrief(input: { title: string; branch: string; sh
 export interface BranchPorts {
   read(failure: BranchFailure): Promise<CiSignal | null>;
   logs(failure: BranchFailure, runs: FailingRun[]): Promise<FailingRun[]>;
-  /** Publish `ci.branch_failed` from the trigger. True when an engineer took it. */
+  /** Publish `ci.failed` from the Engineering node. True when an engineer took it. */
   send(failure: BranchFailure, payload: Record<string, unknown>): Promise<boolean>;
   record(work: { projectId: string; title: string; objective: string }): Promise<{ taskId: string | null }>;
   storage: WatchStore;
@@ -1128,7 +1138,7 @@ export function respondToBranchFailure(ports: BranchPorts, failure: BranchFailur
     });
     if (!sent) {
       action = "ignore";
-      ports.log(`${failure.branch}: CI is red and no link carries ci.branch_failed to an engineer`);
+      ports.log(`${failure.branch}: CI is red and nothing along ci.failed took it`);
       return;
     }
     ports.log(`${failure.branch}: CI is red at ${signal.sha.slice(0, 12)}; sent back to its engineer (${attempt}/${failure.attempts})`);
@@ -1138,8 +1148,8 @@ export function respondToBranchFailure(ports: BranchPorts, failure: BranchFailur
 
 /**
  * The failure to act on for a workstream whose CI read red, or null when
- * its project's workflow does not list Ticket branch CI or its engineer has
- * not handed the branch on.
+ * no link in its project's workflow carries `ci.failed` out of an
+ * Engineering node, or its engineer has not handed the branch on.
  */
 export async function branchFailureFor(db: Db, workstreamId: string): Promise<BranchFailure | null> {
   const ws = await db.one<RepoRow>(
@@ -1150,10 +1160,10 @@ export async function branchFailureFor(db: Db, workstreamId: string): Promise<Br
   if (!ws || ws.archived === true || !ws.repo_id || !ws.branch || !HANDED_ON.has(String(ws.status ?? ""))) return null;
   const view = projectWorkflow(ws.configuration);
   if (view.source !== "saved") return null;
-  const node = view.workflow.nodes.find((entry) => entry.agent === CI_BRANCH_TRIGGER);
+  const node = ciFailedSource(view.workflow);
   if (!node) return null;
-  const container = (await workflowContainers(db)).find((entry) => entry.id === CI_BRANCH_TRIGGER);
-  const attempts = nodeConfig(node, container).attempts;
+  const container = builtinNodeContainers().find((entry) => entry.id === ENGINEERING_AGENT);
+  const attempts = nodeConfig(node, container)[CI_ATTEMPTS_OPTION];
   return {
     projectId: String(ws.project_id),
     workstreamId: String(ws.id),
@@ -1165,6 +1175,16 @@ export async function branchFailureFor(db: Db, workstreamId: string): Promise<Br
   };
 }
 
+/**
+ * The Engineering node `ci.failed` leaves from: one a link carries it out of.
+ * Null when no link does, so a workflow that never drew one sends nothing
+ * (and nothing falls through to the Project Lead).
+ */
+export function ciFailedSource(workflow: ProjectWorkflow): ProjectWorkflowNode | null {
+  const engineering = workflow.nodes.filter((node) => nodeAgentRef(node) === ENGINEERING_AGENT);
+  return engineering.find((node) => workflow.links.some((link) => link.from === node.id && linkTrigger(link) === CI_FAILED_EVENT)) ?? null;
+}
+
 /** The production ports: read the branch through its CI provider and publish through the workflow. */
 export function branchPorts(db: Db, storage: WatchStore, log: (message: string) => void): BranchPorts {
   return {
@@ -1173,7 +1193,7 @@ export function branchPorts(db: Db, storage: WatchStore, log: (message: string) 
     async send(failure, payload) {
       const delivered = await deliverWorkflowEvent(db, {
         projectId: failure.projectId,
-        type: BRANCH_FAILED_EVENT,
+        type: CI_FAILED_EVENT,
         sourceNodeId: failure.nodeId,
         payload,
       });
@@ -1186,7 +1206,7 @@ export function branchPorts(db: Db, storage: WatchStore, log: (message: string) 
 }
 
 /**
- * The engineering container's handler for `ci.branch_failed`: tell the
+ * The engineering container's handler for `ci.failed`: tell the
  * engineer that owns the ticket, in its own workstream, so it runs again on
  * the same branch. Returns `{ sent }`.
  */

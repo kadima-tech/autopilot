@@ -18,7 +18,7 @@ const CATALOG_JSON: &str = include_str!("../../../packages/contracts/src/node-co
 /// Event types the platform itself emits. A plugin event with the same shape is delivered the same way.
 pub const WORKFLOW_EVENT_TYPES: &[&str] = &[
     "ci.status_changed",
-    "ci.branch_failed",
+    "ci.failed",
     "pr.opened",
     "pr.updated",
     "work.state_changed",

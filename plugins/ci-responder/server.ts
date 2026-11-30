@@ -124,7 +124,7 @@ export default defineTrustedPlugin({
       handle: ({ projectId, payload, delivery, log }) =>
         onCiStatus(db, host.storage, log, projectId, payload, delivery?.to.id, delivery?.config),
     });
-    // A ticket's branch read red: only a workflow that lists Ticket branch CI acts on it.
+    // A ticket's branch read red: only a workflow that links ci.failed out of Engineering acts on it.
     setBranchCiFailedListener(async (workstreamId) => {
       if (!(await pluginEnabled(db))) return;
       const failure = await branchFailureFor(db, workstreamId);
