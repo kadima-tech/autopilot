@@ -1179,6 +1179,18 @@ create table if not exists pm_report_cursor (
  id text primary key,
  seq bigint not null
 );
+-- When each workstream's forge state was last read (domain/repository-freshness.ts):
+-- the last attempt, the last successful read and why the last attempt failed.
+-- Bookkeeping for the pollers, not a projection: the readings themselves are
+-- events (change.observed, ci.observed).
+create table if not exists repository_readings (
+ workstream_id text not null references workstreams(id) on delete cascade,
+ kind text not null,
+ attempted_at timestamptz not null,
+ checked_at timestamptz,
+ error text,
+ primary key (workstream_id, kind)
+);
 
 -- Initiatives: the PM's living account of one outcome above its tickets
 -- (domain/initiatives.ts). Ticket status stays on project_tasks; an
@@ -2578,6 +2590,15 @@ export const MIGRATIONS: string[] = [
  updated_at timestamptz not null default now(),
  unique (project_id, name),
  check (transport in ('stdio','http'))
+);`,
+  // When each workstream's change request and CI were last read (repository-freshness.ts).
+  `create table if not exists repository_readings (
+ workstream_id text not null references workstreams(id) on delete cascade,
+ kind text not null,
+ attempted_at timestamptz not null,
+ checked_at timestamptz,
+ error text,
+ primary key (workstream_id, kind)
 );`,
 ];
 

@@ -126,6 +126,7 @@ insert into note_refinement_revisions (id, session_id, action_id, kind, reason) 
 insert into pm_reports (dedupe_key, project_id, conversation_id, workstream_id, source_seq, kind, disposition) values
   ('pmr_1', 'proj_1', 'pconv_1', 'ws_1', 1, 'run_completed', 'noted');
 insert into pm_report_cursor (id, seq) values ('default', 1);
+insert into repository_readings (workstream_id, kind, attempted_at, checked_at, error) values ('ws_1', 'ci', now(), now(), null);
 insert into design_reviews (id, project_id, title, brief, mode) values ('dreview_1', 'proj_1', 'Look', 'Make it nice', 'full');
 insert into design_versions (id, review_id, stage, version, artifact, mode, harness, harness_reason) values
   ('dver_1', 'dreview_1', 'spec', 1, '{"html": "<p>hi</p>"}', 'full', 'claude', 'default');
