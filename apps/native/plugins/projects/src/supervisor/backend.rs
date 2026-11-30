@@ -1,7 +1,7 @@
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
-use autopilot_shared::harness::RequestFields;
 use autopilot_shared::api::{ApiClient, ApiError, ApiResult};
 use autopilot_shared::chat::{ChatRef, ChatSurface, ChatView, ComposerSpec};
+use autopilot_shared::harness::RequestFields;
 use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::supervisor::{self, Routing};
 use std::sync::{Arc, Mutex};

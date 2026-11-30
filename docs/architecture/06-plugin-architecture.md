@@ -370,7 +370,7 @@ installed and where its code is.
    whose code this build lacks; `pnpm native:plugins approve <id>` does the
    same from a terminal. The approval is for that plugin from that source at
    that revision (`autopilot_shared::local_plugins`), kept in
-   `plugins/approved.json` in the app's support folder, so a plugin that
+   `<support folder>/plugins/approved.json` (the app's support folder), so a plugin that
    moves to other code is asked about again.
 3. **The build.** `scripts/plugins.mjs sync` reads the control plane's plugin
    list, fetches each approved plugin's source (a `git` source into the

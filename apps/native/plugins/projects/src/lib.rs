@@ -47,7 +47,7 @@ use autopilot_shared::projects::{DetailTab, Stage};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::theme::{color, theme};
 use autopilot_ui::TextInput;
-use dialog::{DialogEvent, ProjectDialog};
+use dialog::{DialogEvent, DialogMode, ProjectDialog};
 use environments::EnvironmentDialog;
 use autopilot_chat::WidgetRegistry;
 use autopilot_ui::markdown::LinkHandler;
@@ -391,15 +391,15 @@ impl ProjectsScreen {
         });
     }
 
-    /// The project dialog: `None` creates, `Some(id)` manages that project.
+    /// The project dialog: create a project, or edit one's details or repositories.
     fn show_dialog(
         &mut self,
-        managing: Option<String>,
+        mode: DialogMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let (client, projects) = (self.client.clone(), self.projects.clone());
-        let dialog = cx.new(|cx| ProjectDialog::new(client, projects, managing, window, cx));
+        let dialog = cx.new(|cx| ProjectDialog::new(client, projects, mode, window, cx));
         let subscription = cx.subscribe(&dialog, |this, _, event: &DialogEvent, cx| match event {
             DialogEvent::Close => {
                 this.dialog = None;
@@ -538,7 +538,7 @@ impl ProjectsScreen {
                     .primary()
                     .full_width()
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.show_dialog(None, window, cx)
+                        this.show_dialog(DialogMode::Create, window, cx)
                     })),
             )
             .into_any_element();

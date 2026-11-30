@@ -9,6 +9,7 @@
 //! The control plane projects every chat's entries (`/api/chat/:surface/:id`),
 //! so there is no projector here.
 
+pub mod a2ui;
 pub mod activity;
 pub mod config;
 pub mod drafts;

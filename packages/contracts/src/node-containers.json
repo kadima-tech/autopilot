@@ -9,8 +9,8 @@
       "capability": "planning",
       "subscribes": ["work.reported", "work.state_changed"],
       "emits": ["design.requested", "ticket.ready", "direction.proposed"],
-      "prompt": ["role.pm", "tool.planning.pm"],
-      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory"],
+      "prompt": ["role.pm", "tool.planning.pm", "ui.a2ui"],
+      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative"],
       "widgets": ["planning.action", "planning.refinement", "planning.breakout", "planning.focus", "config.request", "pm.report", "approval", "run.progress", "tool.call", "error"],
       "composer": {
         "attachments": true,
@@ -42,7 +42,7 @@
       "capability": "planning",
       "subscribes": [],
       "emits": [],
-      "prompt": ["role.breakout", "tool.planning.breakout"],
+      "prompt": ["role.breakout", "tool.planning.breakout", "ui.a2ui"],
       "tools": ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note", "planning.memory"],
       "widgets": ["planning.action", "planning.breakout", "planning.focus", "approval", "run.progress", "tool.call", "error"],
       "composer": {
@@ -76,7 +76,7 @@
       "capability": "engineering",
       "subscribes": ["ticket.ready", "design.approved", "ci.status_changed", "pr.opened", "work.state_changed"],
       "emits": ["work.reported", "work.state_changed", "pr.opened", "pr.updated"],
-      "prompt": ["rules.worktree", "design.handoff", "tool.pr", "tool.image"],
+      "prompt": ["rules.worktree", "design.handoff", "tool.pr", "tool.image", "ui.a2ui"],
       "tools": ["pr.open", "image.add", "memory.propose"],
       "widgets": ["approval", "run.status", "run.progress", "tool.call", "diff", "file.changed", "git.commit", "test.result", "image", "change", "error"],
       "composer": {
@@ -152,7 +152,7 @@
       "capability": "canvas",
       "subscribes": ["direction.proposed", "design.requested"],
       "emits": ["design.approved"],
-      "prompt": ["role.canvas"],
+      "prompt": ["role.canvas", "ui.a2ui"],
       "tools": [],
       "widgets": ["approval", "run.progress", "tool.call", "image", "error"],
       "composer": {
@@ -185,7 +185,7 @@
       "capability": "supervisor",
       "subscribes": [],
       "emits": [],
-      "prompt": ["role.supervisor"],
+      "prompt": ["role.supervisor", "ui.a2ui"],
       "tools": [],
       "widgets": ["pm.report"],
       "composer": {

@@ -1,0 +1,977 @@
+# Planning, supervisor and voice: see docs/api/openapi.yaml for how this file is used.
+tag:
+  name: Planning, supervisor and voice
+  description: |
+    A project's planning workspace: its project-manager (PM) conversations,
+    the breakouts opened from them, the refinement sessions that turn rough
+    notes into tickets, and the proposals the PM (or an external MCP client)
+    makes and the user applies or dismisses. Also the supervisor (the Head of
+    Product chat across every project) and voice mode, which runs on the
+    supervisor surface.
+
+    A PM, breakout or supervisor turn runs on a connected worker; these routes
+    queue it and return at once. The agents' own tool calls go to
+    `POST /api/planning/tools` and `POST /api/voice/tools/{key}` with their
+    turn's token; they are documented with the other agent endpoints.
+
+    A refusal here is `{ ok: false, error }`. Where the body failed validation,
+    `error` is the list of problems as JSON text.
+
+paths:
+  /api/projects/{projectId}/planning:
+    get:
+      summary: Read a project's planning workspace
+      description: |
+        The project's PM conversations (first), its breakout conversations and
+        the "External agents" conversation that holds MCP clients' proposals,
+        each newest first; its planning settings; the PM's plan, or `null`
+        before the PM wrote one; and every breakout, newest activity first.
+        The design canvas's conversations are not listed.
+      parameters:
+        - $ref: "#/components/parameters/PlanningProjectId"
+      responses:
+        "200":
+          description: The workspace.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  conversations: { type: array, items: { $ref: "#/components/schemas/PlanningConversation" } }
+                  settings: { $ref: "#/components/schemas/PlanningSettings" }
+                  plan:
+                    oneOf:
+                      - $ref: "#/components/schemas/PlanningPlan"
+                      - type: "null"
+                  breakouts: { type: array, items: { $ref: "#/components/schemas/PlanningBreakout" } }
+                required: [conversations, settings, plan, breakouts]
+              example:
+                conversations:
+                  - { id: pconv_c692105db0, projectId: proj_notes, title: Project manager, updatedAt: "2026-11-27T02:24:51.427Z", kind: pm }
+                  - { id: pconv_73001dfbea, projectId: proj_notes, title: External agents, updatedAt: "2026-11-27T02:24:51.370Z", kind: mcp }
+                settings: { autonomy: review, maxWorkers: 2, autoContinue: true }
+                plan: null
+                breakouts: []
+        "404":
+          $ref: "#/components/responses/PlanningProjectNotFound"
+    post:
+      summary: Start a PM conversation
+      description: |
+        Creates a new, empty project-manager conversation in the project. A
+        project may have several; send it a message to start the PM.
+      parameters:
+        - $ref: "#/components/parameters/PlanningProjectId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, minLength: 1, maxLength: 160, default: Project manager, description: "The conversation's title, trimmed." }
+            example: { title: Q1 roadmap }
+      responses:
+        "200":
+          description: The new conversation.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  conversation:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      projectId: { type: string }
+                      title: { type: string }
+                      updatedAt: { type: string, format: date-time }
+                    required: [id, projectId, title, updatedAt]
+                required: [ok, conversation]
+              example:
+                ok: true
+                conversation: { id: pconv_970ee36e53, projectId: proj_notes, title: Q1 roadmap, updatedAt: "2026-11-27T02:23:29.443Z" }
+        "400":
+          description: The title is empty or longer than 160 characters.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          $ref: "#/components/responses/PlanningProjectNotFound"
+
+  /api/projects/{projectId}/planning/canvas:
+    post:
+      summary: Open a design canvas agent conversation
+      description: |
+        The design canvas's agent conversation: one for the project, or with
+        `designTaskId` one for that design ticket, created the first time and
+        returned after. `fresh: true` deletes a ticket's conversation and its
+        turns and starts a new one, so the agent starts over. Called by the
+        canvas plugin; these conversations are not listed in the planning
+        workspace.
+      parameters:
+        - $ref: "#/components/parameters/PlanningProjectId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, minLength: 1, maxLength: 160, default: Design canvas, description: The title a new conversation gets. }
+                designTaskId: { type: string, minLength: 1, maxLength: 64, description: A design ticket of this project; its own conversation is opened. }
+                fresh: { type: boolean, description: Replace the design ticket's conversation with a new one. Needs `designTaskId`. }
+            example: { designTaskId: ptask_5588bfbafd, fresh: true }
+      responses:
+        "200":
+          description: The conversation.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  conversation:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      projectId: { type: string }
+                      title: { type: string }
+                      updatedAt: { type: string, format: date-time }
+                      kind: { type: string, const: canvas }
+                      designTaskId: { type: [string, "null"], description: The design ticket it belongs to; null for the project's own. }
+                    required: [id, projectId, title, updatedAt, kind, designTaskId]
+                required: [ok, conversation]
+              example:
+                ok: true
+                conversation: { id: pconv_af7a67c875, projectId: proj_notes, title: Design canvas, updatedAt: "2026-11-27T02:23:29.520Z", kind: canvas, designTaskId: null }
+        "400":
+          description: The body is invalid, or `fresh` was sent without `designTaskId`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Only a design ticket's agent conversation can be started fresh. }
+        "404":
+          description: The project does not exist, or `designTaskId` is not a design ticket of it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Design ticket not found }
+
+  /api/projects/{projectId}/planning/settings:
+    put:
+      summary: Save a project's planning settings
+      description: |
+        Replaces the project's planning settings: the autonomy the PM works
+        with (`review` waits for the user on every proposal, `board` applies
+        board changes itself, `delegate` may also start workers), the harness
+        and model of the PM and of the workers it starts, standing
+        instructions, and whether a run paused on a usage limit continues when
+        the limit resets. Fields left out take their defaults.
+      parameters:
+        - $ref: "#/components/parameters/PlanningProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PlanningSettings" }
+            example: { autonomy: board, autoContinue: false }
+      responses:
+        "200":
+          description: The settings as saved, defaults filled in.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  settings: { $ref: "#/components/schemas/PlanningSettings" }
+                required: [ok, settings]
+              example: { ok: true, settings: { autonomy: board, maxWorkers: 2, autoContinue: false } }
+        "400":
+          description: A setting is invalid, such as an unknown autonomy.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          $ref: "#/components/responses/PlanningProjectNotFound"
+
+  /api/planning/conversations/{id}:
+    get:
+      summary: Read a planning conversation
+      description: |
+        A PM, breakout, canvas or external-agents conversation: a page of its
+        transcript (at most 100 events and about 1 MB, oldest first, with one
+        agent message per turn), its proposals (pending first, at most 300),
+        refinement sessions, latest turn, the project's plan and settings, and
+        its breakout links: `breakout` for a breakout, `breakouts` for a PM
+        thread. Reading it also retires worker-start proposals that are no
+        longer live (the ticket started elsewhere, or a newer one exists).
+      parameters:
+        - $ref: "#/components/parameters/PlanningConversationId"
+        - name: before
+          in: query
+          description: Return the events before this sequence number, for the page before the one you hold (`hasMoreEvents`).
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The conversation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlanningDetail" }
+              example:
+                plan: null
+                hasMoreEvents: false
+                conversation: { id: pconv_73001dfbea, projectId: proj_notes, title: External agents, updatedAt: "2026-11-27T02:24:51.201Z", kind: mcp }
+                events:
+                  - seq: 1
+                    turnId: pturn_a9f9a65aff
+                    type: action.proposed
+                    payload:
+                      actionId: paction_721dccd2da
+                      reason: ship it
+                      action: { kind: delegate, risk: low, taskId: ptask_5588bfbafd, objective: Search notes by title }
+                      actor: { kind: mcp, id: mcp_c3bba795ad, name: Claude Code }
+                    createdAt: "2026-11-27T02:24:51.198Z"
+                actions:
+                  - id: paction_721dccd2da
+                    conversationId: pconv_73001dfbea
+                    action: { kind: delegate, risk: low, taskId: ptask_5588bfbafd, objective: Search notes by title }
+                    reason: ship it
+                    status: pending
+                    result: null
+                    createdAt: "2026-11-27T02:24:51.196Z"
+                    actor: { kind: mcp, id: mcp_c3bba795ad, name: Claude Code }
+                refinements: []
+                turn: { id: pturn_a9f9a65aff, status: completed, adapter: mcp, model: mcp, error: null }
+                settings: { autonomy: review, maxWorkers: 2, autoContinue: true }
+                breakout: null
+                breakouts: []
+        "400":
+          description: "`before` is not a positive integer."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          $ref: "#/components/responses/PlanningConversationNotFound"
+
+  /api/planning/conversations/{id}/messages:
+    post:
+      summary: Send a message to a PM or breakout
+      description: |
+        Starts a PM or breakout turn with the message, the same as sending in
+        the chat. With no turn running it is queued for a worker at once
+        (`turnId`); while one runs, it waits as a pending message (`queue`
+        after the turn, or `steer`, which stops the running turn) and is
+        delivered in order. `requestId` makes a retry safe: a repeated id
+        returns the first send's result. `adapter`, `model` and `profileId`
+        choose the harness for this turn only; a harness that cannot run is
+        refused rather than routed elsewhere.
+      parameters:
+        - $ref: "#/components/parameters/PlanningConversationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text: { type: string, maxLength: 30000, default: "", description: The message. It may be empty only when it carries an image. }
+                attachments: { type: array, maxItems: 6, default: [], items: { $ref: "#/components/schemas/ImageAttachmentInput" }, description: Images sent with the message. }
+                requestId: { type: string, minLength: 1, maxLength: 120, description: The caller's key for this send. }
+                adapter: { type: string, minLength: 1, maxLength: 80, description: The harness to run this turn on. }
+                model: { type: string, minLength: 1, maxLength: 160 }
+                profileId: { type: string, minLength: 1, maxLength: 200, description: "An account of `adapter`; the project's assigned account when left out." }
+                mode: { type: string, enum: [queue, steer], description: "How a message sent while a turn runs is delivered; `queue` by default." }
+              required: [requestId]
+            example: { text: Plan the export feature, requestId: 6f1c2a9e-msg-1 }
+      responses:
+        "200":
+          description: |
+            The turn was queued (`turnId`, `queued: false`), or the message
+            waits behind the running turn (`pendingId`, `queued: true`).
+          x-unverified: true
+          x-unverified-reason: A turn is queued only when a connected runtime offers a PM harness with an account, which the test does not have.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  turnId: { type: string, description: The PM turn that runs the message. }
+                  pendingId: { type: string, description: "The pending message, when it waited." }
+                  queued: { type: boolean, description: True while the message waits for the running turn to end. }
+                  mode: { type: string, enum: [queue, steer] }
+                  pending: { $ref: "#/components/schemas/ChatPendingMessage" }
+                required: [ok]
+              example: { ok: true, turnId: pturn_3d8e6b1f20, queued: false }
+        "400":
+          description: |
+            The body is invalid (no `requestId`, no text and no image), the
+            conversation is the external-agents one, which hosts no turn, or no
+            usable PM harness is available.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings." }
+        "404":
+          $ref: "#/components/responses/PlanningConversationNotFound"
+        "409":
+          description: Another request with the same `requestId` is still being sent.
+          x-unverified: true
+          x-unverified-reason: Needs two sends with one request id in flight at once, timing the test cannot arrange.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: This message is still being sent. Try again in a moment. }
+
+  /api/planning/conversations/{id}/stop:
+    post:
+      summary: Stop a planning conversation's turn
+      description: Stops the running turn of a PM, breakout or canvas conversation, if there is one, and frees its worker.
+      parameters:
+        - $ref: "#/components/parameters/PlanningConversationId"
+      responses:
+        "200":
+          description: Stopped, or nothing was running.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+              example: { ok: true }
+        "404":
+          $ref: "#/components/responses/PlanningConversationNotFound"
+
+  /api/planning/conversations/{id}/actions/{actionId}:
+    post:
+      summary: Apply or dismiss a proposal
+      description: |
+        Decides one proposal in the conversation, made by the PM or an MCP
+        client. `apply` runs it through the same command the matching manual
+        control uses (create or update a ticket, start a worker, …); `dismiss`
+        retires it. A worker-start proposal is checked again first: a ticket
+        that changed since, already has a live worker, or a full agent capacity
+        refuses it.
+      parameters:
+        - $ref: "#/components/parameters/PlanningConversationId"
+        - name: actionId
+          in: path
+          required: true
+          description: The proposal's id (`paction_…`).
+          schema: { type: string }
+          example: paction_885258fbfc
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                decision: { type: string, enum: [apply, dismiss] }
+              required: [decision]
+            example: { decision: apply }
+      responses:
+        "200":
+          description: |
+            Dismissed (`{ ok: true }`), or applied: the result of the command it
+            ran. A command that refused answers 200 too, with `ok: false` and its
+            `error`; the proposal is then marked failed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommandResult" }
+              example:
+                ok: true
+                result:
+                  workstreamId: ws_3e45322698
+                  taskId: task_e7ecc44370
+                  runId: run_397b836623
+                  projectTaskId: ptask_5588bfbafd
+                  repoId: repo_notes
+                  requiresApproval: false
+                  branch: agent/add-search-22698
+                  adapter: scripted
+                  model: scripted/deterministic
+                  profileId: null
+        "400":
+          description: |
+            `decision` is invalid, or the proposal is no longer live (already
+            applied, dismissed, superseded or failed), or a check refused it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "This worker-start proposal was already applied, so it cannot start another worker." }
+        "404":
+          description: The conversation does not exist, or the proposal is not in it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Action not found in this conversation }
+
+  /api/planning/conversations/{id}/breakouts:
+    post:
+      summary: Open a breakout
+      description: |
+        Opens a breakout from a PM conversation: a focused conversation of its
+        own, with its own agent, on one problem. The link is recorded in both
+        transcripts. A breakout cannot be opened from another breakout.
+      parameters:
+        - $ref: "#/components/parameters/PlanningConversationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BreakoutOpen" }
+            example: { title: Login, problem: Work out how users sign in before we plan the account tickets. }
+      responses:
+        "200":
+          $ref: "#/components/responses/PlanningBreakoutAnswer"
+        "400":
+          description: The title or problem is missing or too long, or the conversation is not a PM conversation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: A breakout can only start from a project-manager conversation. }
+        "404":
+          $ref: "#/components/responses/PlanningConversationNotFound"
+
+  /api/planning/breakouts/{id}/return:
+    post:
+      summary: Return a breakout's findings
+      description: |
+        Sends the reviewed `summary` back to the breakout's PM thread, with the
+        notes and new-ticket proposals selected in the return dialog, and marks
+        the breakout returned. Nothing is applied: proposals stay pending for
+        an explicit approval, and no ticket or board state changes.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The breakout's id (`pbreakout_…`).
+          schema: { type: string }
+          example: pbreakout_47d6a418b7
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BreakoutReturn" }
+            example: { summary: Sign-in is email links only; two tickets are proposed., noteIds: [pnote_a633468e6b] }
+      responses:
+        "200":
+          $ref: "#/components/responses/PlanningBreakoutAnswer"
+        "400":
+          description: |
+            The summary is missing, the breakout already returned, a note is not
+            in the project, or an action is not a new-ticket proposal from this
+            breakout.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: This breakout has already returned its findings. }
+        "404":
+          description: No breakout has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Breakout not found }
+
+  /api/planning/conversations/{id}/refinements:
+    post:
+      summary: Start a refinement session
+      description: |
+        Starts refining rough notes into tickets from a PM conversation: a
+        breakout under it that holds the notes and their drafts, where the
+        user and the breakout agent discuss each ticket. Without `noteIds`, it
+        takes the project's unrefined notes. Starting again for the same notes
+        returns the open session; notes already in another open session are
+        refused. Nothing is proposed or created by starting.
+      parameters:
+        - $ref: "#/components/parameters/PlanningConversationId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                noteIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items: { type: string, minLength: 1, maxLength: 120 }
+                  description: The notes to refine; the project's unrefined notes when left out.
+            example: { noteIds: [pnote_a633468e6b] }
+      responses:
+        "200":
+          $ref: "#/components/responses/PlanningRefinementAnswer"
+        "400":
+          description: |
+            The conversation is not a PM conversation, a note is unknown, there
+            are no unrefined notes, or some of the notes are in another open
+            session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Some of those notes are already in an open refinement session. Open that session instead of starting another one. }
+        "404":
+          $ref: "#/components/responses/PlanningConversationNotFound"
+
+  /api/planning/conversations/{id}/refinements/{sessionId}/open:
+    post:
+      summary: Open a refinement session
+      description: |
+        Opens an existing refinement session on its working surface. A session
+        already in a breakout is returned as it is; a session the PM held
+        inline in its own conversation is moved, with every pending draft and
+        its history, into a new breakout under that PM thread.
+      parameters:
+        - $ref: "#/components/parameters/PlanningConversationId"
+        - $ref: "#/components/parameters/PlanningSessionId"
+      responses:
+        "200":
+          $ref: "#/components/responses/PlanningRefinementAnswer"
+        "400":
+          description: |
+            The project has no such session, or it belongs to another PM
+            conversation or to the external-agents conversation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown refinement session for this project. }
+        "404":
+          $ref: "#/components/responses/PlanningConversationNotFound"
+
+  /api/planning/conversations/{id}/refinements/{sessionId}/decisions:
+    post:
+      summary: Decide a refinement session's drafts
+      description: |
+        Approves (`apply`) or rejects (`dismiss`) the pending ticket drafts of
+        one refinement session: all of them, or the ones in `actionIds`. It
+        decides each the way a single proposal is, so each approval creates
+        exactly one ticket. `{id}` is the conversation that holds the session,
+        normally its breakout. One draft that fails does not stop the others;
+        each has its own result.
+      parameters:
+        - $ref: "#/components/parameters/PlanningConversationId"
+        - $ref: "#/components/parameters/PlanningSessionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                decision: { type: string, enum: [apply, dismiss] }
+                actionIds:
+                  type: array
+                  minItems: 1
+                  items: { type: string, minLength: 1 }
+                  description: Only these drafts; every pending one when left out.
+              required: [decision]
+            example: { decision: apply, actionIds: [paction_2e7b9c1d04] }
+      responses:
+        "200":
+          description: Each draft's result, and the session after the decision.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessionId: { type: string }
+                  decision: { type: string, enum: [approve, reject] }
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        actionId: { type: string }
+                        ok: { type: boolean }
+                        error: { type: string, description: Why this draft was not decided. }
+                        result: { $ref: "#/components/schemas/CommandResult" }
+                      required: [actionId, ok]
+                  session:
+                    oneOf:
+                      - $ref: "#/components/schemas/NoteRefinementSession"
+                      - type: "null"
+                required: [sessionId, decision, results, session]
+              example:
+                sessionId: nref_58d9b05a6e
+                decision: reject
+                results: []
+                session:
+                  id: nref_58d9b05a6e
+                  projectId: proj_notes
+                  conversationId: pconv_918498000a
+                  status: open
+                  notes:
+                    - { noteId: pnote_a633468e6b, title: Export, noteStatus: raw, state: proposed, reason: "", producedTickets: [], proposals: [] }
+                  createdAt: "2026-11-27T02:24:51.434Z"
+                  updatedAt: "2026-11-27T02:24:51.494Z"
+        "400":
+          description: "`decision` is invalid, or a listed draft is not pending in this session."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Every selected proposal must still be pending in this refinement session. }
+        "404":
+          description: The conversation does not exist, or the session is not in it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Refinement session not found in this conversation }
+
+  /api/supervisor:
+    get:
+      summary: Read the supervisor overview
+      description: |
+        The portfolio as the supervisor sees it: each project's conditions
+        (blocked, needs a decision, at risk, healthy or unknown), the latest PM
+        reports per workstream, how current those reports are, and how much
+        work is running or queued; how many projects need attention; and the
+        newest instructions delegated to PMs with their state.
+      responses:
+        "200":
+          description: The overview.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SupervisorOverview" }
+              example:
+                readAt: "2026-11-27T02:23:29.606Z"
+                limits: I consolidate PM reports and route your instructions to a named project manager. I do not do engineering, approve requests, merge, deploy or change project autonomy. A queued instruction is not a completed outcome.
+                projects:
+                  - { id: proj_notes, name: Notes API, stage: active, conversationId: pconv_970ee36e53, conditions: [unknown], reports: [], activeWork: 0, sourceAt: null, coverage: missing }
+                attentionCount: 0
+                delegations: []
+
+  /api/supervisor/messages:
+    post:
+      summary: Send a message to the supervisor
+      description: |
+        Sends the user's message to the supervisor chat. Without `projectId`
+        the supervisor agent answers, in a turn a connected worker runs; when
+        no supervisor agent can run, the sourced portfolio report is written as
+        the answer at once and the body is `{}`. With `projectId` the message
+        is delivered to that project's PM as an instruction (with `sourceSeq`,
+        as the reply to that PM report's escalation). `requestKey` makes a
+        retry safe: a repeated key returns the first result with
+        `duplicate: true`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SupervisorMessage" }
+            example: { text: Ask the Notes API PM to prioritise export., requestKey: 7a0c-sup-1, projectId: proj_notes }
+      responses:
+        "200":
+          $ref: "#/components/responses/PlanningSendAnswer"
+        "400":
+          description: The body is invalid, such as empty text or a `sourceSeq` without `projectId`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Too small: expected string to have >=1 characters" }
+        "404":
+          description: "`projectId` names no project."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Project is no longer available }
+        "409":
+          description: The escalation `sourceSeq` names is no longer unresolved, or the supervisor is busy routing another message.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: This escalation has changed. Refresh its source report before replying. }
+        "500":
+          $ref: "#/components/responses/PlanningDeliveryUnconfirmed"
+
+  /api/supervisor/stop:
+    post:
+      summary: Stop the supervisor's turn
+      description: Stops the supervisor chat's running turn, if there is one.
+      responses:
+        "200":
+          $ref: "#/components/responses/PlanningStopAnswer"
+
+  /api/voice/messages:
+    post:
+      summary: Send a message to voice mode
+      description: |
+        Sends a transcribed command, or a notice the app raises about an item
+        (`origin: system`), to voice mode. Only text crosses this boundary.
+        `about` names the item the message is about and `view` what the app
+        was showing. A fast tier answers at once when it can (a yes or no to a
+        pending confirmation, or one action Jev chooses); otherwise the voice
+        agent's turn is queued for a connected worker. When no agent can run,
+        the sourced portfolio report is written as the answer and the body is
+        `{}`. `requestKey` makes a retry safe.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VoiceMessage" }
+            example: { text: What needs me?, requestKey: 3b9d-voice-1, view: { screen: planning, projectId: proj_notes } }
+      responses:
+        "200":
+          $ref: "#/components/responses/PlanningSendAnswer"
+        "400":
+          description: The body is invalid, such as empty text or an `about` target missing a field its kind requires.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Too small: expected string to have >=1 characters" }
+        "404":
+          description: The item `about` names does not exist (an unknown project, ticket, workstream or view).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Project not found }
+        "409":
+          description: Another voice turn is still running.
+          x-unverified: true
+          x-unverified-reason: Needs a voice agent turn in progress, which only a connected worker with a harness runs.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          $ref: "#/components/responses/PlanningDeliveryUnconfirmedVoice"
+
+  /api/voice/stop:
+    post:
+      summary: Stop the voice turn
+      description: Stops the running voice turn, if there is one.
+      responses:
+        "200":
+          $ref: "#/components/responses/PlanningStopAnswer"
+
+  /api/voice/turns:
+    get:
+      summary: List how voice messages were routed
+      description: |
+        The newest voice turns, newest first, with how each was answered: the
+        tier (0 without a model, 1 through one Jev decision, 2 through the
+        agent), the intent chosen, Jev's confidence, why it went to the agent
+        and the timings. For working out why a message reached the agent. No
+        confirmation key or token leaves a turn here.
+      parameters:
+        - name: limit
+          in: query
+          description: How many turns to return; 1 to 100. Anything that is not a number reads as 20.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: The turns.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  turns: { type: array, items: { $ref: "#/components/schemas/PlanningVoiceTurn" } }
+                required: [turns]
+              example:
+                turns:
+                  - id: sturn_4f0a1c2b3d
+                    text: What needs me?
+                    origin: user
+                    status: completed
+                    error: null
+                    tier: 2
+                    intent: agent
+                    confidence: null
+                    jev: null
+                    escalated: no_key
+                    route: { reason: no_key }
+                    timings: { fast: 3 }
+                    agent: { adapter: claude, model: claude-sonnet-4-5, profileId: null }
+                    createdAt: "2026-11-27T02:30:00.000Z"
+                    finishedAt: "2026-11-27T02:30:09.000Z"
+
+components:
+  parameters:
+    PlanningProjectId:
+      name: projectId
+      in: path
+      required: true
+      description: The project.
+      schema: { type: string }
+      example: proj_notes
+    PlanningConversationId:
+      name: id
+      in: path
+      required: true
+      description: The planning conversation's id (`pconv_…`).
+      schema: { type: string }
+      example: pconv_c692105db0
+    PlanningSessionId:
+      name: sessionId
+      in: path
+      required: true
+      description: The refinement session's id (`nref_…`).
+      schema: { type: string }
+      example: nref_58d9b05a6e
+  responses:
+    PlanningProjectNotFound:
+      description: No project has that id.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: Project not found }
+    PlanningConversationNotFound:
+      description: No planning conversation has that id.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: Conversation not found }
+    PlanningBreakoutAnswer:
+      description: The breakout.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ok: { type: boolean, const: true }
+              breakout: { $ref: "#/components/schemas/PlanningBreakout" }
+            required: [ok, breakout]
+          example:
+            ok: true
+            breakout:
+              id: pbreakout_47d6a418b7
+              projectId: proj_notes
+              parentConversationId: pconv_970ee36e53
+              parentConversationTitle: Q1 roadmap
+              conversationId: pconv_caa82622e4
+              title: Login
+              problem: Work out how users sign in before we plan the account tickets.
+              status: open
+              summary: null
+              noteIds: []
+              actionIds: []
+              createdAt: "2026-11-27T02:23:29.539Z"
+              updatedAt: "2026-11-27T02:23:29.539Z"
+              returnedAt: null
+    PlanningRefinementAnswer:
+      description: The session and the breakout it is worked in.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ok: { type: boolean, const: true }
+              breakout: { $ref: "#/components/schemas/PlanningBreakout" }
+              session: { $ref: "#/components/schemas/NoteRefinementSession" }
+            required: [ok, breakout, session]
+          example:
+            ok: true
+            breakout:
+              id: pbreakout_ca9288cb6d
+              projectId: proj_notes
+              parentConversationId: pconv_c692105db0
+              parentConversationTitle: Project manager
+              conversationId: pconv_918498000a
+              title: "Refine: Export"
+              problem: Refine this rough note into tickets by discussion, one ticket at a time. Nothing is created until the user decides.
+              status: open
+              summary: null
+              noteIds: []
+              actionIds: []
+              createdAt: "2026-11-27T02:24:51.427Z"
+              updatedAt: "2026-11-27T02:24:51.427Z"
+              returnedAt: null
+            session:
+              id: nref_58d9b05a6e
+              projectId: proj_notes
+              conversationId: pconv_918498000a
+              status: open
+              notes:
+                - { noteId: pnote_a633468e6b, title: Export, noteStatus: raw, state: proposed, reason: "", producedTickets: [], proposals: [] }
+              createdAt: "2026-11-27T02:24:51.434Z"
+              updatedAt: "2026-11-27T02:24:51.434Z"
+    PlanningSendAnswer:
+      description: |
+        Accepted. `turnId` is the turn that answers, or the PM turn that runs
+        a delegated instruction; a delegated instruction that waits behind the
+        PM's running turn has `pendingId` instead. `{}` when no agent could
+        run and the portfolio report was written as the answer.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              turnId: { type: string }
+              pendingId: { type: string }
+              queued: { type: boolean }
+              mode: { type: string, enum: [queue, steer] }
+              pending: { $ref: "#/components/schemas/ChatPendingMessage" }
+              duplicate: { type: boolean, const: true, description: The request key was used before; this is that send's result. }
+          examples:
+            queued:
+              summary: The agent's turn was queued
+              value: { turnId: sturn_9a1b2c3d4e }
+            fallback:
+              summary: No agent could run
+              value: {}
+            duplicate:
+              summary: A repeated request key
+              value: { duplicate: true }
+    PlanningStopAnswer:
+      description: "Stopped (`stopped: true` with the turn), or nothing was running."
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              stopped: { type: boolean }
+              turnId: { type: string, description: The turn that was stopped. }
+            required: [stopped]
+          example: { stopped: false }
+    PlanningDeliveryUnconfirmed:
+      description: |
+        Delivering an instruction to the PM failed for an unexpected reason,
+        such as a PM conversation that cannot start a turn because no PM
+        harness is available. It is not a 4xx because the PM may have accepted
+        the instruction already: retry with the same `requestKey` and
+        destination, which cannot start a second turn.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: Delivery could not be confirmed. Retry the original message with its original destination. }
+    PlanningDeliveryUnconfirmedVoice:
+      description: |
+        The message failed for an unexpected reason after the engine took it.
+        Retry with the same `requestKey`.
+      x-unverified: true
+      x-unverified-reason: Only an unexpected failure inside the turn's start produces it; voice mode never delegates to a PM, so the test has no way to cause one.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: Delivery could not be confirmed. Retry the original message with its original destination. }
+  schemas:
+    PlanningVoiceTurn:
+      type: object
+      description: One voice turn and how it was routed.
+      properties:
+        id: { type: string }
+        text: { type: string, description: What was said. }
+        origin: { type: string, enum: [user, system] }
+        status: { type: string, description: "The turn's status: `queued`, `running`, `completed`, `failed` or `cancelled`." }
+        error: { type: [string, "null"] }
+        tier: { type: [integer, "null"], enum: [0, 1, 2, null], description: The tier that answered. }
+        intent: { type: [string, "null"], description: "The fast tier's choice (`confirm:yes:start_work`, an action id), or `agent`." }
+        confidence: { type: [number, "null"], description: How sure Jev was of a tier 1 choice. }
+        jev: { type: [object, "null"], description: "What Jev was offered and chose, with its time in `ms`, or its failure `code`." }
+        escalated: { type: [string, "null"], description: "Why it went to the agent: `no_key`, `jev_failed`, `escalate`, `low_confidence` or `system_notice`." }
+        route:
+          oneOf:
+            - $ref: "#/components/schemas/VoiceRoute"
+            - type: "null"
+          description: The routing facts of a tier 2 turn.
+        timings: { type: [object, "null"], description: "Milliseconds spent per step (`fast`, `jev`, `total`)." }
+        agent:
+          type: [object, "null"]
+          description: The harness a tier 2 turn ran on.
+          properties:
+            adapter: { type: string }
+            model: { type: string }
+            profileId: { type: [string, "null"] }
+          required: [adapter, model, profileId]
+        createdAt: { type: [string, "null"], format: date-time }
+        finishedAt: { type: [string, "null"], format: date-time }
+      required: [id, text, origin, status, error, tier, intent, confidence, jev, escalated, route, timings, agent, createdAt, finishedAt]

@@ -9,7 +9,7 @@
     "dev:api:typescript": "pnpm --filter @autopilot/api dev",
     "dev:worker": "cargo run -p autopilot-worker",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @autopilot/contracts test && pnpm --filter @autopilot/api test && pnpm --filter @autopilot/plugin-linear test && pnpm --filter @autopilot/plugin-github test && pnpm --filter @autopilot/plugin-gitlab test && pnpm --filter @autopilot/plugin-canvas test && pnpm --filter @autopilot/plugin-review test && pnpm --filter @autopilot/plugin-discovery test",
+    "test": "pnpm --filter @autopilot/contracts test && pnpm --filter @autopilot/api test && pnpm --filter @autopilot/plugin-linear test && pnpm --filter @autopilot/plugin-github test && pnpm --filter @autopilot/plugin-gitlab test && pnpm --filter @autopilot/plugin-canvas test && pnpm --filter @autopilot/plugin-review test && pnpm --filter @autopilot/plugin-discovery test && pnpm --filter @autopilot/dev-portal test",
     "native": "node scripts/native.mjs",
     "native:plugins": "node scripts/plugins.mjs",
     "native:build": "cargo build -p autopilot-engineering",
@@ -25,7 +25,9 @@
     "worker:check-windows": "node scripts/worker-windows-check.mjs",
     "reset": "node scripts/reset.mjs",
     "harnesses": "cargo run -q -p autopilot-worker -- harnesses",
-    "design:self-review": "pnpm --filter @autopilot/api design:self-review"
+    "design:self-review": "pnpm --filter @autopilot/api design:self-review",
+    "docs:generate": "pnpm --filter @autopilot/dev-portal generate",
+    "docs:check": "pnpm --filter @autopilot/dev-portal check"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",

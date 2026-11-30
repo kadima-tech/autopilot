@@ -1,6 +1,5 @@
-//! Create a project, or manage an existing one: name, description, stage
-//! and its repositories (add, remove, assign from another project), with the
-//! web's `ProjectDialog` commands and wording.
+//! Create a project, edit an existing one's name, description and stage, or
+//! manage its repositories (add, remove, assign from another project).
 
 use super::vault::{candidate_list, store_files, ticked_paths};
 use super::WriteStatus;
@@ -12,7 +11,6 @@ use autopilot_shared::projects::checkout::{
     inspect, local_path_here, open_forge_git_access, push_branches, push_failed_message, summary,
     unpushed_note, Checkout, CheckoutError,
 };
-use autopilot_shared::present::plural;
 use autopilot_shared::projects::form::{
     add_repository_payload, assign_note, assign_repository_payload, assignable, assignable_label,
     removable, remove_repository_payload, LocalCheckout, ProjectForm, RepoDraft,
@@ -33,6 +31,27 @@ use gpui::{
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+
+/// What the dialog edits. Details and repositories are separate dialogs, so
+/// saving one never stands in for the other.
+#[derive(Clone)]
+pub enum DialogMode {
+    /// A new project and, optionally, its first repository.
+    Create,
+    /// An existing project's name, description and stage.
+    Details(String),
+    /// An existing project's repositories.
+    Repositories(String),
+}
+
+impl DialogMode {
+    fn project(&self) -> Option<&str> {
+        match self {
+            DialogMode::Create => None,
+            DialogMode::Details(id) | DialogMode::Repositories(id) => Some(id),
+        }
+    }
+}
 
 pub enum DialogEvent {
     Close,
@@ -60,6 +79,8 @@ struct Found {
     ticked: Vec<bool>,
     machine_id: Option<String>,
 }
+
+const REMOTE_HINT: &str = "The repository is fetched from its remote by the computer that runs the work. A folder is read on this computer: its remote is what gets added, and the folder only speeds up this computer's first download.";
 
 const NO_REMOTE: &str = "This folder has no remote, so it was not added: the computers that run the work fetch a repository from its remote. Create a private repository for it here, or add a remote yourself and choose the folder again.";
 
@@ -208,7 +229,7 @@ fn create_and_push(
 pub struct ProjectDialog {
     client: ApiClient,
     projects: Vec<Project>,
-    managing: Option<String>,
+    mode: DialogMode,
     name: Entity<TextInput>,
     description: Entity<TextInput>,
     stage: Stage,
@@ -229,13 +250,13 @@ impl ProjectDialog {
     pub fn new(
         client: ApiClient,
         projects: Vec<Project>,
-        managing: Option<String>,
+        mode: DialogMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let existing = managing
-            .as_ref()
-            .and_then(|id| projects.iter().find(|p| &p.id == id));
+        let existing = mode
+            .project()
+            .and_then(|id| projects.iter().find(|p| p.id == id));
         let form = existing.map(ProjectForm::editing).unwrap_or_default();
         let name = cx.new(|cx| {
             let mut input = TextInput::new("Checkout", cx);
@@ -251,15 +272,18 @@ impl ProjectDialog {
             input.set_text(form.description.clone(), cx);
             input
         });
-        window.focus(&name.focus_handle(cx));
         let submit = cx.subscribe(&name, |this, _, _: &InputEvent, cx| this.submit(cx));
         let repo = RepoInputs::new(cx);
         let remote = repo.remote.read(cx).input().clone();
+        match mode {
+            DialogMode::Repositories(_) => window.focus(&remote.focus_handle(cx)),
+            _ => window.focus(&name.focus_handle(cx)),
+        }
         let edited = cx.observe(&remote, |this, _, cx| this.remote_edited(cx));
         Self {
             client,
             projects,
-            managing,
+            mode,
             name,
             description,
             stage: form.stage,
@@ -278,8 +302,8 @@ impl ProjectDialog {
     }
 
     fn managed(&self) -> Option<&Project> {
-        let id = self.managing.as_ref()?;
-        self.projects.iter().find(|p| &p.id == id)
+        let id = self.mode.project()?;
+        self.projects.iter().find(|p| p.id == id)
     }
 
     fn form(&self, first_repo: RepoDraft, cx: &App) -> ProjectForm {
@@ -425,8 +449,12 @@ impl ProjectDialog {
         if let Some(id) = self.created.clone() {
             return cx.emit(DialogEvent::Created(id));
         }
-        match self.managing.clone() {
-            Some(id) => match self.form(RepoDraft::default(), cx).update_payload(&id) {
+        match self.mode.clone() {
+            DialogMode::Repositories(_) if self.repo.remote_text(cx).trim().is_empty() => {
+                cx.emit(DialogEvent::Close)
+            }
+            DialogMode::Repositories(_) => self.add_repository(cx),
+            DialogMode::Details(id) => match self.form(RepoDraft::default(), cx).update_payload(&id) {
                 Ok(payload) => self.send(
                     "project.update",
                     payload,
@@ -436,7 +464,7 @@ impl ProjectDialog {
                 ),
                 Err(error) => self.refuse(error, cx),
             },
-            None => {
+            DialogMode::Create => {
                 let payload = self
                     .repo
                     .draft(cx)
@@ -531,7 +559,7 @@ impl ProjectDialog {
     }
 
     fn add_repository(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.managing.clone() else {
+        let Some(id) = self.mode.project().map(str::to_owned) else {
             return;
         };
         let payload = self
@@ -600,10 +628,10 @@ impl ProjectDialog {
                             .child(Field::new("Default branch", self.repo.branch.clone())),
                     ),
             )
-            .child(Field::new(
-                "Remote URL or local checkout",
-                self.repo.remote.clone(),
-            ))
+            .child(
+                Field::new("Remote URL or local checkout", self.repo.remote.clone())
+                    .hint(REMOTE_HINT),
+            )
             .children(self.render_source(cx))
             .into_any_element()
     }
@@ -714,39 +742,7 @@ impl ProjectDialog {
         let base = theme().base;
         let busy = self.status.busy;
         let repositories = &project.repositories;
-        let active: i64 = repositories.iter().map(|r| r.active_workstreams).sum();
-        let tasks = project.task_count.unwrap_or(0).max(0) as usize;
-        let stat = |value: String, label: String| {
-            div()
-                .flex()
-                .gap(px(4.))
-                .child(div().text_color(color(base.text)).child(value))
-                .child(label)
-        };
-        let mut out = vec![div()
-            .flex()
-            .gap(px(14.))
-            .text_size(text::small())
-            .text_color(color(base.faint))
-            .child(stat(
-                repositories.len().to_string(),
-                if repositories.len() == 1 {
-                    "repository"
-                } else {
-                    "repositories"
-                }
-                .to_owned(),
-            ))
-            .child(stat(
-                tasks.to_string(),
-                format!("planning task{}", plural(tasks)),
-            ))
-            .child(stat(
-                active.to_string(),
-                format!("active workstream{}", plural(active as usize)),
-            ))
-            .into_any_element()];
-
+        let mut out = Vec::new();
         out.push(
             div()
                 .flex()
@@ -887,11 +883,10 @@ impl ProjectDialog {
         out.push(
             div()
                 .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(div().flex_1().child(hint_text("The repository is fetched from its remote by the computer that runs the work. A folder is read on this computer: its remote is what gets added, and the folder only speeds up this computer's first download.")))
+                .justify_end()
                 .child(
                     Button::new("repo-add-go", "+ Add repository")
+                        .primary()
                         .disabled(busy)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.add_repository(cx)
@@ -926,73 +921,85 @@ fn store_ticked(
     )
 }
 
+impl ProjectDialog {
+    fn details_fields(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let stage_ix = Stage::ALL.iter().position(|s| *s == self.stage);
+        vec![
+            Field::new("Name", self.name.clone()).into_any_element(),
+            Field::new("Description", self.description.clone()).into_any_element(),
+            Field::new(
+                "Stage",
+                Select::new("project-stage")
+                    .options(Stage::ALL.iter().map(|s| s.label()))
+                    .selected(stage_ix)
+                    .on_select(cx.listener(|this, ix: &usize, _, cx| {
+                        if let Some(stage) = Stage::ALL.get(*ix) {
+                            this.stage = *stage;
+                            cx.notify();
+                        }
+                    })),
+            )
+            .hint("Stage describes the project itself; planning tasks and workstreams keep their own execution state.")
+            .into_any_element(),
+        ]
+    }
+}
+
 impl Render for ProjectDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.status.busy;
         let managed = self.managed().cloned();
-        let title = match (&self.managing, &managed) {
-            (Some(_), Some(p)) => format!("Project settings · {}", p.name),
-            (Some(_), None) => "Project settings".to_owned(),
-            (None, _) => "New project".to_owned(),
+        let named = |title: &str| match &managed {
+            Some(project) => format!("{title} · {}", project.name),
+            None => title.to_owned(),
         };
-        let stage_ix = Stage::ALL.iter().position(|s| *s == self.stage);
+        let title = match &self.mode {
+            DialogMode::Create => "New project".to_owned(),
+            DialogMode::Details(_) => named("Project details"),
+            DialogMode::Repositories(_) => named("Repositories"),
+        };
         let mut dialog = Dialog::new("project-dialog", title)
             .wide()
-            .children(self.status.banners())
-            .child(Field::new("Name", self.name.clone()))
-            .child(Field::new("Description", self.description.clone()))
-            .child(
-                Field::new(
-                    "Stage",
-                    Select::new("project-stage")
-                        .options(Stage::ALL.iter().map(|s| s.label()))
-                        .selected(stage_ix)
-                        .on_select(cx.listener(|this, ix: &usize, _, cx| {
-                            if let Some(stage) = Stage::ALL.get(*ix) {
-                                this.stage = *stage;
-                                cx.notify();
-                            }
-                        })),
-                )
-                .hint("Stage describes the project itself; planning tasks and workstreams keep their own execution state."),
-            );
+            .children(self.status.banners());
         if !busy {
             dialog = dialog.on_close(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)));
         }
-        dialog = match &managed {
-            Some(project) => dialog.children(self.render_manage(project, cx)),
-            None => dialog
-                .child(section_title("First repository"))
-                .child(hint_text(
-                    "Optional — you can add repositories later from the project settings.",
-                ))
-                .child(self.render_repo("repo-first", cx)),
+        let (cancel, submit, pending) = match &self.mode {
+            DialogMode::Create => {
+                dialog = dialog
+                    .children(self.details_fields(cx))
+                    .child(section_title("First repository"))
+                    .child(hint_text(
+                        "Optional — you can add repositories later from the project's Repositories tab.",
+                    ))
+                    .child(self.render_repo("repo-first", cx));
+                let submit = if self.created.is_some() { "Open project" } else { "Create project" };
+                (Some("Cancel"), submit, "Creating…")
+            }
+            DialogMode::Details(_) => {
+                dialog = dialog.children(self.details_fields(cx));
+                (Some("Close"), "Save project", "Saving…")
+            }
+            DialogMode::Repositories(_) => {
+                if let Some(project) = &managed {
+                    dialog = dialog.children(self.render_manage(project, cx));
+                }
+                (None, "Done", "Working…")
+            }
         };
-        let editing = self.managing.is_some();
-        dialog
-            .footer(
-                Button::new(
-                    "project-dialog-cancel",
-                    if editing { "Close" } else { "Cancel" },
-                )
-                .disabled(busy)
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
-            )
-            .footer(
-                Button::new(
-                    "project-dialog-submit",
-                    if editing {
-                        "Save project"
-                    } else if self.created.is_some() {
-                        "Open project"
-                    } else {
-                        "Create project"
-                    },
-                )
+        if let Some(cancel) = cancel {
+            dialog = dialog.footer(
+                Button::new("project-dialog-cancel", cancel)
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
+            );
+        }
+        dialog.footer(
+            Button::new("project-dialog-submit", submit)
                 .primary()
                 .pending(busy)
-                .pending_label(if editing { "Saving…" } else { "Creating…" })
+                .pending_label(pending)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit(cx))),
-            )
+        )
     }
 }

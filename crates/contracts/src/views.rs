@@ -314,6 +314,10 @@ pub struct ProjectTaskWorkstreamView {
     pub result_images: Vec<ImageOutput>,
     pub result_visual_evidence: Option<VisualEvidence>,
     pub result_diffstat: Option<Diffstat>,
+    /// Optional recommendations the engineer left at sign-off; not blockers.
+    pub result_follow_ups: Vec<String>,
+    /// The branch's CI as last observed; null before any read.
+    pub ci: Option<CiObservation>,
 }
 
 /* ------------------------------------------------------------------ */

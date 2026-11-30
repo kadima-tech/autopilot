@@ -10,6 +10,7 @@ mod board;
 mod breakouts;
 mod conversations;
 mod header;
+mod in_flight;
 mod memory;
 mod note;
 mod plugin;
@@ -20,6 +21,7 @@ mod widgets;
 pub use plugin::PlanningPlugin;
 
 pub use widgets::breakout_card;
+pub use in_flight::{AskPm, InFlightEvent, InFlightPanel};
 
 use autopilot_chat::{
     ApiChatSource, ChatSource, ChatView, PolicyControl, Transcript, WidgetRegistry,
@@ -155,6 +157,8 @@ pub struct PlanningScreen {
     project_record: Option<Project>,
     /// Run the tests, run the app and take a screenshot from a ticket.
     verify: Entity<VerifyPanel>,
+    /// The initiatives beside the PM conversation.
+    in_flight: Entity<InFlightPanel>,
 }
 
 impl EventEmitter<ScreenEvent> for PlanningScreen {}
@@ -220,7 +224,21 @@ impl PlanningScreen {
         let tab_focus = tabs.iter().map(|_| cx.focus_handle()).collect();
         let tabs_scroll = gpui::ScrollHandle::new();
         let verify = cx.new(|_| VerifyPanel::new(client.clone()));
+        let in_flight = cx.new(|_| InFlightPanel::new());
+        let screen = cx.entity().downgrade();
+        in_flight.update(cx, |panel, _| {
+            panel.on_ask(Rc::new(move |draft, window, cx| {
+                let _ = screen.update(cx, |screen, cx| screen.ask_pm(draft, window, cx));
+            }))
+        });
+        cx.subscribe(&in_flight, |this, _, event: &InFlightEvent, cx| match event {
+            InFlightEvent::SignOff(id) => this.sign_off_initiative(id.clone(), cx),
+            InFlightEvent::OpenTask(id) => this.focus_task(id.clone(), cx),
+            InFlightEvent::Retry => this.load(cx),
+        })
+        .detach();
         Self {
+            in_flight,
             project_record: None,
             verify,
             client,
@@ -337,6 +355,7 @@ impl PlanningScreen {
         if project != self.project {
             self.project = project;
             self.overview = None;
+            self.in_flight.update(cx, |panel, cx| panel.set_loading(cx));
             self.chat = None;
             self._intents = None;
             self._chat_events = None;
@@ -388,6 +407,8 @@ impl PlanningScreen {
                 if self.tasks.value.is_some() || self.tab == PlanningTab::Board {
                     self.load_tasks(cx);
                 }
+                // A ticket's status is what its initiative items show.
+                self.load(cx);
             }
             StreamMessage::Other(kind) if kind == "notes" && self.tab == PlanningTab::Notes => {
                 self.load_notes(cx);
@@ -428,6 +449,9 @@ impl PlanningScreen {
                 match result {
                     Ok(overview) => {
                         this.error = None;
+                        let initiatives = overview.initiatives.clone();
+                        this.in_flight
+                            .update(cx, |panel, cx| panel.set_initiatives(initiatives, cx));
                         this.overview = Some(overview);
                         this.sync_transcript(cx);
                         let open = this.chat.as_ref().map(|(c, _)| c.id.clone());
@@ -447,8 +471,38 @@ impl PlanningScreen {
                             None => this.chat = None,
                         }
                     }
-                    Err(error) => this.error = Some(error.to_string()),
+                    Err(error) => {
+                        this.in_flight.update(cx, |panel, cx| panel.set_failed(cx));
+                        this.error = Some(error.to_string());
+                    }
                 }
+            },
+        );
+    }
+
+    /// "Ask PM": the outcome goes into the PM composer, in the conversation.
+    fn ask_pm(&mut self, draft: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab != PlanningTab::Conversation {
+            self.set_tab(PlanningTab::Conversation, cx);
+        }
+        if let Some((_, chat)) = &self.chat {
+            chat.update(cx, |chat, cx| chat.set_draft(draft, window, cx));
+        }
+    }
+
+    /// A person signs an initiative off; a refusal says what is still open.
+    fn sign_off_initiative(&mut self, initiative: String, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.sign_off_initiative(&project, &initiative),
+            |this, result, cx| {
+                let refusal = result.err().map(|error| error.to_string());
+                this.in_flight.update(cx, |panel, cx| panel.signed(refusal, cx));
+                this.load(cx);
             },
         );
     }
@@ -741,16 +795,22 @@ impl PlanningScreen {
                     // A refinement session has its own arrangement: notes,
                     // conversation and drafts together.
                     Some(session) => el.child(self.render_refinement(session, chat, cx)),
+                    None if self.tab == PlanningTab::Conversation => {
+                        el.child(self.render_with_in_flight(chat))
+                    }
                     None => el.child(chat),
                 },
             )
             .children(self.render_breakout_dialog(cx))
+            .children(self.render_follow_up_sheet(cx))
             .into_any_element()
     }
 }
 
 impl Render for PlanningScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.board.viewport_width = f32::from(window.viewport_size().width);
+        let viewer = self.render_viewer(window, cx);
         let body = if self.project.is_none() {
             self.render_all_work(cx)
         } else {
@@ -764,6 +824,6 @@ impl Render for PlanningScreen {
         };
         // Planning works on one project. The Head of Product, who
         // supervises every project, lives on the Projects screen.
-        div().flex_1().min_h_0().min_w_0().flex().child(body)
+        div().flex_1().min_h_0().min_w_0().flex().child(body).children(viewer)
     }
 }

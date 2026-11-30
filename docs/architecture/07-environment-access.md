@@ -23,7 +23,7 @@ Two approvals, never one (`apps/api/src/domain/access-grants.ts`):
 - The credential is the native app's ciphertext under the install vault key
   (`access_grants.ciphertext`). It reaches a run only through
   `read_environment_access`, behind the same runtime gate as every vault entry
-  (`runtimeCannotOpenVault`). It rotates with the vault (`accessGrants` in
+  (`runtimeVaultAccess`). It rotates with the vault (`accessGrants` in
   `harness.vault.rotate`) and is deleted on revoke. When no ready grant exists
   the run stops with the exact remaining step; the user's own login is never a
   fallback.

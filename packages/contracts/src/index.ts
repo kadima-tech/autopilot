@@ -11,6 +11,7 @@ export * from "./harnesses";
 export * from "./harness-settings";
 export * from "./accounts";
 export * from "./pr-skill";
+export * from "./follow-ups";
 export * from "./environments";
 import {
   ENVIRONMENT_KEY_MAX,
@@ -45,6 +46,7 @@ import {
   DesignStage,
 } from "./design-review";
 import { DESIGN_DECISION_MAX_REASON, DesignDecisionSchema } from "./planning";
+import { InitiativeOperationSchema } from "./initiatives";
 import { ConfigurationScope, MAX_CONFIGURATION_VALUE } from "./configuration";
 import type { ChatSurface } from "./chat";
 import type { LeasePurpose } from "./worker-protocol";
@@ -791,6 +793,8 @@ export const EventPayloads = {
      * Absent for runs without a repository diff (scratch or research runs).
      */
     visualEvidence: VisualEvidence.optional(),
+    /** Optional recommendations the engineer left at sign-off; not blockers. */
+    followUps: z.array(z.string()).optional(),
   }),
   "run.failed": z.object({ runId: Id, error: z.string() }),
   "run.stalled": z.object({ runId: Id, reason: z.string().default("lease expired") }),
@@ -922,6 +926,8 @@ export const EventPayloads = {
     title: z.string(),
     body: z.string().default(""),
     draft: z.boolean().default(false),
+    /** Optional recommendations beyond this change; shown on the task. */
+    followUps: z.array(z.string()).optional(),
   }),
   "change.opened": z.object({
     provider: z.string(),
@@ -1645,6 +1651,12 @@ export const CommandPayloads = {
     /** Optimistic-concurrency guard; a stale value is a conflict, not a save. */
     expectedRevision: z.number().int().positive().optional(),
   }),
+  /**
+   * A person edits an initiative: rename it, change an owner, add or remove an
+   * item, complete or reopen with linked evidence, or sign it off. The same
+   * rules as the PM's `initiative` tool decide it; only a person signs off.
+   */
+  "initiative.edit": z.object({ projectId: Id, change: InitiativeOperationSchema }),
   "projectNote.shape": z.object({
     projectId: Id,
     noteId: Id,
@@ -1818,6 +1830,7 @@ export const CommandPayloads = {
     harness: z.string().trim().min(1).optional(),
     /** Model for this stage; the harness default is used when omitted. */
     model: z.string().trim().max(200).optional(),
+    /** An imported account of `harness`; the project's assigned account when omitted. */
     profileId: z.string().trim().min(1).max(200).optional(),
     notes: z.string().max(20000).default(""),
     count: z.number().int().min(1).max(8).optional(),
@@ -1873,8 +1886,10 @@ export const CommandPayloads = {
     /** Required for G2; must be an id declared by the directions version. */
     directionId: z.string().trim().min(1).optional(),
     note: z.string().max(4000).default(""),
+    /** The harness the stage this decision continues into runs on; routing decides when omitted. */
     harness: z.string().trim().min(1).optional(),
     model: z.string().trim().max(200).optional(),
+    /** An imported account of `harness`; the project's assigned account when omitted. */
     profileId: z.string().trim().min(1).max(200).optional(),
   }),
   /**
@@ -2405,6 +2420,10 @@ export interface ProjectTaskWorkstreamView {
   /** That run's visual-evidence decision; null when it recorded none. */
   resultVisualEvidence: VisualEvidence | null;
   resultDiffstat: { files: number; additions: number; deletions: number } | null;
+  /** Optional recommendations the engineer left at sign-off; not blockers. */
+  resultFollowUps: string[];
+  /** The branch's CI as the control plane last observed it; null before any read. */
+  ci: CiObservation | null;
 }
 
 /** The design ticket linked from a feature ticket. */
@@ -4635,6 +4654,7 @@ export * from "./planning";
 
 export * from "./configuration";
 
+export * from "./initiatives";
 export * from "./memory";
 export * from "./memory-content";
 export * from "./stream";

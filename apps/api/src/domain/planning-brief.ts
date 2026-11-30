@@ -13,7 +13,8 @@
  * - the inbox: notes still waiting to be shaped;
  * - what the PM can use: ready harnesses with their default model and only the
  *   account limits that matter;
- * - recent worker reports.
+ * - recent worker reports;
+ * - the initiatives in flight, each with its phases, items and evidence.
  *
  * Settled history is reduced to counts. Nothing is cut mid-collection by
  * recency: an item is either relevant and kept whole, or settled and counted.
@@ -110,6 +111,8 @@ export function turnBrief(context: Row): Row {
     instructions,
     settings,
     plan: context.plan,
+    // The living account of each outcome; the PM's summary must agree with it.
+    initiatives: context.initiatives,
     needsDecision: compact({
       proposals: list(context.pendingActions).map(proposal),
       workstreams: decisions.map(decisionWorkstream),

@@ -1,0 +1,513 @@
+# Routing: see docs/api/openapi.yaml for how this file is used.
+tag:
+  name: Routing
+  description: |
+    Which harness and model a piece of work runs on. A project routes new work
+    automatically or through one of its routing policies: a graph of nodes
+    (an input, conditions, selectors and model targets) joined by edges, which
+    the shared routing engine validates and evaluates. Every validation and
+    dry run here goes through that engine, against the live model catalog the
+    online runtimes report and the harnesses the project allows.
+
+paths:
+  /api/routing/catalog:
+    get:
+      summary: Read the live model catalog
+      description: |
+        The models each harness on an online runtime reports, one entry per
+        harness (the best report wins when several runtimes have it), and the
+        harnesses the project may use. A policy can only name a model of a
+        harness in this catalog.
+      parameters:
+        - $ref: "#/components/parameters/RoutingProjectIdQuery"
+      responses:
+        "200":
+          description: The catalog and the project's allowed harnesses.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  catalog: { type: array, items: { $ref: "#/components/schemas/RoutingCatalogEntry" } }
+                  allowedHarnesses:
+                    type: [array, "null"]
+                    items: { type: string }
+                    description: The harnesses the project may run; null when it may run any.
+                required: [catalog, allowedHarnesses]
+              example:
+                catalog:
+                  - adapter: claude
+                    status: ok
+                    models: [{ id: sonnet, label: Sonnet, default: true }, { id: opus, label: Opus }]
+                    detail: null
+                allowedHarnesses: null
+        "400":
+          $ref: "#/components/responses/RoutingProjectIdRequired"
+        "404":
+          $ref: "#/components/responses/RoutingUnknownProject"
+
+  /api/routing/node-kinds:
+    get:
+      summary: List routing node kinds
+      description: |
+        Every node kind registered with the routing engine: its ports, its
+        config fields and whether it starts a policy or ends one. Clients build
+        their policy editors from this list rather than knowing the kinds.
+      responses:
+        "200":
+          description: The node kinds.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nodeKinds: { type: array, items: { $ref: "#/components/schemas/RoutingNodeKindDescriptor" } }
+                required: [nodeKinds]
+              example:
+                nodeKinds:
+                  - id: model.fallback
+                    label: Fallback
+                    description: A model the policy can always fall back to. Every policy needs one.
+                    category: target
+                    start: false
+                    terminal: true
+                    inputs: [{ id: in, label: Context, type: context }]
+                    outputs: []
+                    config: [{ key: model, label: Fallback model, kind: models, required: true, help: Must be in the live catalog. }]
+
+  /api/routing/policies:
+    get:
+      summary: List a project's routing policies
+      description: |
+        The project's unarchived policies in their order (`position`, then age),
+        with the project's current selection.
+      parameters:
+        - $ref: "#/components/parameters/RoutingProjectIdQuery"
+      responses:
+        "200":
+          description: The policies and the selection.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  policies: { type: array, items: { $ref: "#/components/schemas/RoutingPolicy" } }
+                  selection: { $ref: "#/components/schemas/RoutingSelection" }
+                required: [policies, selection]
+        "400":
+          $ref: "#/components/responses/RoutingProjectIdRequired"
+        "404":
+          $ref: "#/components/responses/RoutingUnknownProject"
+    post:
+      summary: Create a routing policy
+      description: |
+        Saves a new policy, at version 1, for `projectId`. The policy is either
+        under `policy` or given flat beside `projectId`. Without nodes it starts
+        from a working graph, an input joined to a fallback on the first model
+        the live catalog offers; without a `position` it goes last. A policy
+        that does not validate is refused with the validation report.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RoutingPolicyWrite" }
+            examples:
+              starter:
+                summary: A new policy from the starter graph
+                value: { projectId: proj_notes, name: Risky work }
+              graph:
+                summary: A full graph
+                value:
+                  projectId: proj_notes
+                  policy:
+                    name: Risky work
+                    nodes:
+                      - { id: in, kind: input.context, label: Context, config: {}, position: { x: 40, y: 60 } }
+                      - { id: fb, kind: model.fallback, label: Fallback, config: { model: claude/sonnet }, position: { x: 380, y: 60 } }
+                    edges:
+                      - { id: e1, fromNode: in, fromPort: next, toNode: fb, toPort: in }
+      responses:
+        "200":
+          description: The policy as saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RoutingPolicySaved" }
+              example:
+                ok: true
+                policy:
+                  id: rpol_d58c2ea511
+                  projectId: proj_notes
+                  version: 1
+                  name: Risky work
+                  description: ""
+                  scopeAccountId: null
+                  position: 0
+                  nodes:
+                    - { id: rnode_8042d70aec, kind: input.context, label: Context / input, config: {}, position: { x: 40, y: 60 } }
+                    - { id: rnode_a55145ff74, kind: model.fallback, label: Fallback, config: { model: claude/sonnet }, position: { x: 380, y: 60 } }
+                  edges:
+                    - { id: redge_46bb304988, fromNode: rnode_8042d70aec, fromPort: next, toNode: rnode_a55145ff74, toPort: in }
+                  createdAt: "2026-11-27T10:00:00.000Z"
+                  updatedAt: "2026-11-27T10:00:00.000Z"
+        "400":
+          description: |
+            `projectId` is missing or names no project (no `report`), or the
+            policy does not validate: `error` joins the errors' messages and
+            `report` holds them. With no harness in the live catalog, the
+            starter graph's fallback has no model, so it is refused this way too.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RoutingPolicyRefusal" }
+              example:
+                ok: false
+                error: "Fallback: A fallback needs a model."
+                report:
+                  ok: false
+                  errors: [{ code: node-config, message: "Fallback: A fallback needs a model.", nodeId: rnode_d93b006563 }]
+                  warnings: []
+
+  /api/routing/policies/{id}:
+    get:
+      summary: Read a routing policy
+      parameters:
+        - $ref: "#/components/parameters/RoutingPolicyId"
+      responses:
+        "200":
+          description: The policy.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  policy: { $ref: "#/components/schemas/RoutingPolicy" }
+                required: [policy]
+        "404":
+          description: No unarchived policy has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown routing policy. }
+    put:
+      summary: Save a new version of a routing policy
+      description: |
+        Validates the policy (under `policy`, or flat) and saves it as the next
+        version. An omitted or empty name, description or account scope keeps
+        the stored one, and an omitted `position` keeps the stored order; the
+        nodes and edges are replaced. A policy that does not validate is
+        refused with the report, and the stored version is kept.
+      parameters:
+        - $ref: "#/components/parameters/RoutingPolicyId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RoutingPolicyUpdate" }
+            example:
+              policy:
+                name: Risky work
+                nodes:
+                  - { id: in, kind: input.context, label: Context, config: {}, position: { x: 40, y: 60 } }
+                  - { id: fb, kind: model.fallback, label: Fallback, config: { model: claude/opus }, position: { x: 380, y: 60 } }
+                edges:
+                  - { id: e1, fromNode: in, fromPort: next, toNode: fb, toPort: in }
+      responses:
+        "200":
+          description: The policy at its new version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RoutingPolicySaved" }
+        "400":
+          description: |
+            No unarchived policy has that id (a 400 here, unlike the read), or
+            the policy does not validate, with its `report`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RoutingPolicyRefusal" }
+              example: { ok: false, error: Unknown routing policy. }
+    delete:
+      summary: Archive a routing policy
+      description: |
+        Archives the policy, which drops it from the project's list. The policy
+        the project has selected cannot be archived: select automatic routing
+        or another policy first.
+      parameters:
+        - $ref: "#/components/parameters/RoutingPolicyId"
+      responses:
+        "200":
+          description: Archived.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400":
+          description: No unarchived policy has that id, or it is the project's selected route.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                ok: false
+                error: This policy is the project's selected route. Select automatic routing or another policy first.
+
+  /api/routing/policies/dry-run:
+    post:
+      summary: Dry-run a draft routing policy
+      description: |
+        Evaluates a draft policy against a sample prompt and task, without
+        saving anything, and returns the model it would choose, the path it
+        took and why each node was or was not taken. A draft without a name is
+        called "Draft policy". For a `projectId` that names no project the draft
+        runs against an empty catalog, so it reaches no model.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RoutingDryRunRequest" }
+            example:
+              projectId: proj_notes
+              policy:
+                nodes:
+                  - { id: in, kind: input.context, label: Context, config: {}, position: { x: 40, y: 60 } }
+                  - { id: fb, kind: model.fallback, label: Fallback, config: { model: claude/sonnet }, position: { x: 380, y: 60 } }
+                edges:
+                  - { id: e1, fromNode: in, fromPort: next, toNode: fb, toPort: in }
+              sample: { prompt: Fix the login bug, task: { title: Login, objective: Users can sign in, risk: high } }
+      responses:
+        "200":
+          description: The route the draft would choose. `ok` is false when it reaches no model.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RoutingDryRun" }
+              example:
+                ok: true
+                policyId: draft
+                policyName: Draft policy
+                policyVersion: 1
+                adapter: claude
+                model: sonnet
+                qualifiedModel: claude/sonnet
+                modelLabel: Sonnet
+                unverified: false
+                path:
+                  - { nodeId: in, kind: input.context, label: Context, port: next, portLabel: Context, detail: Loaded the prompt and task attributes. }
+                  - { nodeId: fb, kind: model.fallback, label: Fallback, port: null, portLabel: null, detail: Resolved to claude/sonnet. }
+                nodes:
+                  - { nodeId: in, label: Context, state: taken, detail: Evaluated for this sample. }
+                  - { nodeId: fb, label: Fallback, state: taken, detail: Evaluated for this sample. }
+                errors: []
+                warnings: []
+        "400":
+          $ref: "#/components/responses/RoutingProjectIdRequired"
+
+  /api/routing/policies/validate:
+    post:
+      summary: Validate a draft routing policy
+      description: |
+        Checks a draft policy (under `policy`, or flat) against the routing
+        engine, the live catalog and the project's allowed harnesses without
+        saving it, and returns the report with the draft as the engine read it.
+        An unknown project is reported as an error in the report, not refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RoutingPolicyWrite" }
+            example:
+              projectId: proj_notes
+              policy:
+                name: Risky work
+                nodes:
+                  - { id: in, kind: input.context, label: Context, config: {}, position: { x: 40, y: 60 } }
+                edges: []
+      responses:
+        "200":
+          description: The report and the parsed draft. `ok` is true when there are no errors; warnings do not block saving.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  errors: { type: array, items: { $ref: "#/components/schemas/RoutingIssue" } }
+                  warnings: { type: array, items: { $ref: "#/components/schemas/RoutingIssue" } }
+                  policy: { $ref: "#/components/schemas/RoutingPolicyDefinition" }
+                required: [ok, errors, warnings, policy]
+              example:
+                ok: false
+                errors: [{ code: fallback-missing, message: A policy needs a Fallback node so it can always choose a model. }]
+                warnings: []
+                policy:
+                  name: Risky work
+                  description: ""
+                  scopeAccountId: null
+                  position: 0
+                  nodes: [{ id: in, kind: input.context, label: Context, config: {}, position: { x: 40, y: 60 } }]
+                  edges: []
+        "400":
+          $ref: "#/components/responses/RoutingProjectIdRequired"
+
+  /api/routing/selection:
+    get:
+      summary: Read a project's routing selection
+      description: How the project routes new work, automatically or through one of its policies, and any account the route is pinned to.
+      parameters:
+        - $ref: "#/components/parameters/RoutingProjectIdQuery"
+      responses:
+        "200":
+          description: The selection.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  selection: { $ref: "#/components/schemas/RoutingSelection" }
+                required: [selection]
+              example: { selection: { mode: automatic, policyId: null } }
+        "400":
+          $ref: "#/components/responses/RoutingProjectIdRequired"
+        "404":
+          $ref: "#/components/responses/RoutingUnknownProject"
+    put:
+      summary: Set a project's routing selection
+      description: |
+        Routes the project's new work automatically, or through one of its
+        policies (`mode: policy` with `policyId`), optionally pinned to an
+        account. Any `mode` other than `policy` means automatic. The policy
+        must belong to the project and validate against the live catalog now.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId: { type: string, description: The project. }
+                selection: { $ref: "#/components/schemas/RoutingSelectionInput" }
+              required: [projectId]
+            example: { projectId: proj_notes, selection: { mode: policy, policyId: rpol_d58c2ea511 } }
+      responses:
+        "200":
+          description: The selection as saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  selection: { $ref: "#/components/schemas/RoutingSelection" }
+                required: [ok, selection]
+              example: { ok: true, selection: { mode: policy, policyId: rpol_d58c2ea511 } }
+        "400":
+          description: |
+            `projectId` is missing or names no project, `mode` is `policy`
+            without a `policyId`, the policy is not one of the project's, or it
+            does not validate now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Choose a policy or select automatic routing. }
+
+components:
+  parameters:
+    RoutingProjectIdQuery:
+      name: projectId
+      in: query
+      required: true
+      description: The project. Surrounding spaces are ignored.
+      schema: { type: string }
+      example: proj_notes
+    RoutingPolicyId:
+      name: id
+      in: path
+      required: true
+      description: The policy's id (`rpol_…`).
+      schema: { type: string }
+      example: rpol_d58c2ea511
+  responses:
+    RoutingProjectIdRequired:
+      description: "`projectId` is missing or blank."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: projectId is required }
+    RoutingUnknownProject:
+      description: No project has that id.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: Unknown project. }
+  schemas:
+    RoutingPolicyDraft:
+      type: object
+      description: |
+        A policy as a client writes it. The server coerces it leniently: a node
+        or edge missing an id, kind or port is dropped, texts are trimmed and
+        cut to their limits (name 120, description 2000), at most 200 nodes and
+        400 edges are kept, and an unknown node kind is left for validation to
+        report.
+      properties:
+        name: { type: string, maxLength: 120 }
+        description: { type: string, maxLength: 2000 }
+        scopeAccountId: { type: [string, "null"], description: An account the policy's route is pinned to. }
+        position: { type: number, description: The policy's place in the project's order. }
+        nodes: { type: array, items: { $ref: "#/components/schemas/RoutingNode" } }
+        edges: { type: array, items: { $ref: "#/components/schemas/RoutingEdge" } }
+      additionalProperties: true
+    RoutingPolicyWrite:
+      description: "A policy for a project: `{ projectId, policy }`, or the policy's fields flat beside `projectId`."
+      allOf:
+        - $ref: "#/components/schemas/RoutingPolicyDraft"
+      type: object
+      properties:
+        projectId: { type: string, description: The project the policy belongs to. }
+        policy: { $ref: "#/components/schemas/RoutingPolicyDraft" }
+      required: [projectId]
+    RoutingPolicyUpdate:
+      description: "`{ policy }`, or the policy's fields flat."
+      allOf:
+        - $ref: "#/components/schemas/RoutingPolicyDraft"
+      type: object
+      properties:
+        policy: { $ref: "#/components/schemas/RoutingPolicyDraft" }
+    RoutingDryRunRequest:
+      description: |
+        A draft policy for a project, as for validation, with a sample to route.
+        The draft may carry `id` and `version`, which only label the answer.
+      allOf:
+        - $ref: "#/components/schemas/RoutingPolicyDraft"
+      type: object
+      properties:
+        projectId: { type: string, description: The project whose catalog and allowed harnesses apply. }
+        policy: { $ref: "#/components/schemas/RoutingPolicyDraft" }
+        sample: { $ref: "#/components/schemas/RoutingDryRunSample" }
+      required: [projectId]
+    RoutingDryRunSample:
+      type: object
+      description: What to route. Every field is optional; a value of the wrong type is read as empty.
+      properties:
+        prompt: { type: string, default: "" }
+        task:
+          type: object
+          properties:
+            title: { type: string, default: "" }
+            objective: { type: string, default: "" }
+            risk: { type: string, default: low, description: "The task's risk, such as `low`, `high` or `critical`." }
+            projectId: { type: string }
+            tags: { type: array, items: { type: string }, description: Entries that are not strings are dropped. }
+    RoutingSelectionInput:
+      type: object
+      properties:
+        mode: { type: string, enum: [automatic, policy], default: automatic }
+        policyId: { type: [string, "null"], description: "The policy to route through; required with `mode: policy`." }
+        accountId: { type: string, description: An account to pin the route to. }
+    RoutingPolicySaved:
+      type: object
+      properties:
+        ok: { type: boolean, const: true }
+        policy: { $ref: "#/components/schemas/RoutingPolicy" }
+      required: [ok, policy]
+    RoutingPolicyRefusal:
+      type: object
+      properties:
+        ok: { type: boolean, const: false }
+        error: { type: string, description: What went wrong; for an invalid policy, its errors' messages joined. }
+        report: { $ref: "#/components/schemas/RoutingValidationReport" }
+      required: [ok, error]

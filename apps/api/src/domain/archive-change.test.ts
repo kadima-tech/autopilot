@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import type { ChangeRequestStatus } from "@autopilot/contracts";
 import { openMemoryDb, seedAccounts } from "../db/testing";
 import type { AppUpdater } from "./app-update";
-import { archivedChangeComment, continuedChangeComment } from "./change-request";
+import { archivedChangeComment } from "./change-request";
 import { CommandService } from "./commands";
 import { setForges, type CloseChangeRequestInput, type RepoProvider } from "./providers";
 import { RepoManager } from "./repo-manager";
@@ -157,7 +157,7 @@ test("restoring an archived workstream does not reopen its pull request", async 
   assert.equal(calls.reads, 1);
 });
 
-test("continuing in a new workstream closes the old pull request and names the new workstream", async (t) => {
+test("continuing in a new workstream keeps its branch and pull request instead of closing them", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-continue-close-"));
   const repoPath = path.join(root, "repo");
   const db = await seedAccounts(await openMemoryDb());
@@ -192,6 +192,11 @@ test("continuing in a new workstream closes the old pull request and names the n
 
   assert.equal(result.ok, true, result.error);
   assert.equal(result.result?.archivedSource, true);
-  assert.equal(calls.closes.length, 1);
-  assert.equal(calls.closes[0]?.comment, continuedChangeComment("Continue: Ship checkout"));
+  assert.equal(calls.closes.length, 0, "the pull request carries on with the new workstream");
+  const next = await db.one<Record<string, any>>(`select branch, pr_number, pr_url, archived from workstreams where id = $1`, [result.result?.workstreamId]);
+  assert.deepEqual(
+    { branch: next?.branch, pr: Number(next?.pr_number), url: next?.pr_url, archived: next?.archived },
+    { branch: "agent/feature", pr: 7, url: "https://fake.test/acme/app/pull/7", archived: false },
+  );
+  assert.equal((await db.one<Record<string, any>>(`select archived from workstreams where id = 'ws_1'`))?.archived, true);
 });

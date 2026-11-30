@@ -7,6 +7,7 @@
 //! shows up instead of vanishing.
 
 use crate::clock::ActivityClock;
+pub use crate::widgets::{A2uiStore, Reply};
 use crate::write::WriteState;
 use autopilot_shared::chat::{
     ChatEntry, ChatEntryKind, ChatRef, ChatRole, ConfigurationRequestView, RoleLabels,
@@ -61,6 +62,10 @@ pub struct ChatActions {
     /// Open the protected reply for one configuration request. Only an
     /// explicit click takes this path; a new request never changes the input.
     pub begin_config: BeginConfig,
+    /// Send text as the user's message: how an A2UI widget returns input.
+    pub reply: Reply,
+    /// The A2UI widget views, kept across renders.
+    pub a2ui: A2uiStore,
     /// The chat this is, so a failed call can be reported with where it
     /// happened. `None` for a fixture.
     pub chat: Option<ChatRef>,

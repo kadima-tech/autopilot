@@ -1,6 +1,7 @@
 {
   "name": "@autopilot/api",
   "version": "0.0.0",
+  "description": "The TypeScript control plane (Fastify): the routes and commands not yet ported to apps/server, the event store, the worker hub and the plugin runtime",
   "private": true,
   "type": "module",
   "scripts": {

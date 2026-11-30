@@ -23,6 +23,7 @@ import type {
 } from "@autopilot/contracts";
 import {
   PROJECT_TASK_STATUSES,
+  cleanFollowUps,
   effectiveProjectConfiguration,
   parseImageOutputs,
   parseVisualEvidence,
@@ -67,6 +68,7 @@ interface RunResult {
   images: ImageOutput[];
   visualEvidence: VisualEvidence | null;
   diffstat: { files: number; additions: number; deletions: number } | null;
+  followUps: string[];
 }
 
 function parseRunResult(payload: unknown): RunResult {
@@ -85,7 +87,13 @@ function parseRunResult(payload: unknown): RunResult {
       diffstat = { files: stats.files, additions: stats.additions, deletions: stats.deletions };
     }
   }
-  return { summary: summary || null, images, visualEvidence: parseVisualEvidence(value.visualEvidence), diffstat };
+  return {
+    summary: summary || null,
+    images,
+    visualEvidence: parseVisualEvidence(value.visualEvidence),
+    diffstat,
+    followUps: cleanFollowUps(value.followUps),
+  };
 }
 
 /**
@@ -130,6 +138,8 @@ function mapWorkstream(ws: WorkstreamView, result?: RunResult): ProjectTaskWorks
     resultImages: result?.images ?? [],
     resultVisualEvidence: result?.visualEvidence ?? null,
     resultDiffstat: result?.diffstat ?? null,
+    resultFollowUps: result?.followUps ?? [],
+    ci: ws.ci ?? null,
   };
 }
 

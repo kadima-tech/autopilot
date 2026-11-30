@@ -27,7 +27,8 @@ export type PromptPartId =
   | "tool.planning.pm"
   | "tool.planning.breakout"
   | "design.handoff"
-  | "context.file";
+  | "context.file"
+  | "ui.a2ui";
 
 /**
  * The rules every Autopilot agent is given before it starts work.
@@ -121,12 +122,43 @@ Report a screenshot as unavailable only at a genuine dead end, after attempts ac
 
 The completion report then states that the visual evidence is missing. Documentation, tests and backend-only changes need no screenshot. A screenshot is evidence of the result, not a substitute for tests.`;
 
+/**
+ * How an agent draws interactive UI in a conversation the native chat renders
+ * (docs/a2ui-widgets.md). Granted as `ui.a2ui` only to surfaces whose
+ * transcript renders A2UI and returns the user's actions to the agent.
+ */
+export const A2UI_PROMPT = `## Interactive UI in this conversation (A2UI)
+
+You can show interactive UI in this conversation with A2UI v1.0 (https://a2ui.org). Use it when the user should pick an option, make a decision or fill in a form; answer everything else in plain Markdown. Put the messages in a fenced block whose info string is \`a2ui\`, as a JSON array (or one message per line); prose around the block stays Markdown.
+
+- The renderer supports exactly one catalog: https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json (Text, Image, Icon, Video, AudioPlayer, Row, Column, List, Card, Tabs, Modal, Divider, Button, TextField, CheckBox, ChoicePicker, Slider, DateTimeInput, and the catalog's functions). Set that \`catalogId\` in \`createSurface\`; there is no fallback.
+- Every \`surfaceId\` must be new for the whole conversation. One component must have the ID \`root\`.
+- Each component is drawn once, under one parent: a Button's label is its \`child\` and is not also listed in a \`children\` array.
+- Use \`updateComponents\` / \`updateDataModel\` / \`deleteSurface\` in later messages to change a surface.
+- When the user presses a Button with an \`event\` action, their next message contains an \`a2ui\` block with an \`action\` message (name, surfaceId, sourceComponentId, timestamp, context). If a surface sets \`sendDataModel\`, an \`a2ui-metadata\` block carries its data model. Problems with your messages come back as \`error\` messages.
+- After you show a surface, end your turn and wait for the user's action; do not answer on their behalf.
+
+Example:
+
+\`\`\`a2ui
+[{"version":"1.0","createSurface":{"surfaceId":"review_timing","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","components":[
+ {"id":"root","component":"Card","child":"col"},
+ {"id":"col","component":"Column","children":["q","pick","go"]},
+ {"id":"q","component":"Text","text":"When should we review the first rollout?"},
+ {"id":"pick","component":"ChoicePicker","options":[{"label":"Friday review","value":"fri"},{"label":"Next-week review","value":"next"}],"value":{"@path":"/when"}},
+ {"id":"go_label","component":"Text","text":"Send choice"},
+ {"id":"go","component":"Button","variant":"primary","child":"go_label","action":{"event":{"name":"choose_review","userMessage":"Chose a review time","context":{"when":{"@path":"/when"}}}},"@checks":[{"condition":{"@call":"required","args":{"value":{"@path":"/when"}}},"message":"Choose one"}]}
+],"dataModel":{"when":[]}}}]
+\`\`\``;
+
 /** The `autopilot pr open` hand-off, advertised in the task prompt when the repository has a review remote. */
 export const PULL_REQUEST_TOOL_PROMPT = `## Open the pull request
 When the work is ready, the pull request title and description are yours to write.
 Run this once, as the final step:
 
     autopilot pr open --title "<concise title>" --body "<what changed and why>"
+
+Add --follow-up "<recommendation>" (repeatable) for work worth doing next that is not part of this change. Follow-ups are optional and never block the pull request; leave them out when there are none.
 
 The platform commits the work, pushes it and opens the pull request when this run finishes.
 If the push or the pull request fails, the next run is told why.
@@ -215,6 +247,12 @@ export const PLANNING_TOOLS = `Tools (JSON input can also be supplied with --inp
   autopilot planning config --input '{"requestKey":"<stable storage key>","name":"<what the value is called>","purpose":"<what it is for>","destination":"<where it is used>","scope":"project","secret":true,"required":true}'
   autopilot planning memory --input '{"operation":"search","query":"<words>","tag":"<optional>","status":"active"}'
   autopilot planning memory --input '{"operation":"assess","summary":"<what this session settled>","learnings":[{"statement":"<one durable claim>","tags":["<tag>"],"importance":3,"supersedesId":"<optional mem id>"}],"candidateIds":["<optional candidate id>"]}'
+  autopilot planning initiative --input '{"operation":"create","requestKey":"<stable descriptive key>","title":"<the outcome>","owner":"<team or person>","items":[{"kind":"ticket","taskId":"<task id>"},{"kind":"check","title":"<what must be verified>","owner":"QA"},{"kind":"watch","title":"<metric and when it is reviewed>"},{"kind":"flag","title":"<flag name>","state":"active"},{"kind":"cleanup","title":"<what to remove afterwards>"}]}'
+  autopilot planning initiative --input '{"operation":"add_item","initiativeId":"<id from context.initiatives>","item":{"kind":"follow_up","taskId":"<task id>"}}'
+  autopilot planning initiative --input '{"operation":"complete","initiativeId":"...","itemId":"<item id>","evidence":[{"kind":"run","ref":"<run id>","note":"<what it shows>"}]}'
+  autopilot planning initiative --input '{"operation":"complete","initiativeId":"...","phase":"implementation","evidence":[{"kind":"pr","ref":"<workstream id with the merged PR>","note":"..."}]}'
+  autopilot planning initiative --input '{"operation":"reopen","initiativeId":"...","phase":"verification","reason":"<what regressed>"}'
+  Initiatives are the project's living account of each outcome above its tickets (context.initiatives, shared by every conversation): its tickets, follow-ups, checks, watched metrics, active flags and cleanup items, through implementation, verification, observation and cleanup. Keep it current from evidence, and make your summaries agree with it. Complete an item or phase only with evidence the server can verify: run (a completed run id), pr (a workstream whose PR merged), check (a workstream whose CI passed), brief (a workstream with a completed worker report) or ticket (a Done ticket). A claim without that evidence is refused; say what is still missing instead. A phase stays open while any of its items is open, and implementation stays open until every linked ticket is Done. Ticket and follow-up items show their ticket's status; the initiative never changes a ticket. Only the user signs off an initiative.
   Memory search is the local keyword index: no model call, no tokens. It returns bounded ranked results with a score, match reasons and a citation for each. Memory assess is the only durable write path and is accepted only from a PM turn, once per session; it stores what you assessed, the session and the time. Workers can only propose candidates. Never store transcripts, ticket text, repository contents, code or secrets; the server rejects them. Breakouts cannot write memory.
   Note create writes raw notes into the existing notes store. A #shorthand in the body routes through the shipped capture rules; without one, the conversation project is the destination. The result message names each filed note and project; relay it. Never use note create to make tickets or start work.
   Config asks the user for one named value. It renders as a protected reply in the conversation; the value is written to the existing credential store and never returned to you. Reuse requestKey when retrying the identical request. The result gives you requestId, configured, scope and status only. If configured is already true, do not ask for the value again; the user can replace or revoke it from the same card.
@@ -314,6 +352,7 @@ export const PROMPT_PARTS: Readonly<Record<Exclude<PromptPartId, "design.handoff
   "role.discovery": DISCOVERY_RULES,
   "tool.planning.pm": PLANNING_TOOLS,
   "tool.planning.breakout": BREAKOUT_TOOLS,
+  "ui.a2ui": A2UI_PROMPT,
 };
 
 export interface PromptContext {
@@ -357,6 +396,8 @@ export interface ComposedPrompt {
  */
 export function composePrompt(parts: readonly PromptPartId[], ctx: PromptContext = {}): ComposedPrompt {
   const has = (part: PromptPartId) => parts.includes(part);
+  // A2UI is a capability of the conversation, so it travels with the rules.
+  const withA2ui = (rules: string) => (has("ui.a2ui") ? `${rules}\n\n${A2UI_PROMPT}` : rules);
   const title = ctx.task?.title;
   const objective = ctx.task?.objective;
 
@@ -381,7 +422,7 @@ export function composePrompt(parts: readonly PromptPartId[], ctx: PromptContext
                   : null;
   if (role) {
     const tools = role === "role.pm" ? "tool.planning.pm" : role === "role.breakout" ? "tool.planning.breakout" : null;
-    const rules = PROMPT_PARTS[role];
+    const rules = withA2ui(PROMPT_PARTS[role]);
     const task = [...(tools && has(tools) ? [PROMPT_PARTS[tools]] : []), ...(plugins ? [plugins] : []), title, objective].join("\n\n");
     return { system: rules, task, combined: [rules, task].join("\n\n") };
   }
@@ -391,7 +432,7 @@ export function composePrompt(parts: readonly PromptPartId[], ctx: PromptContext
   const design = has("design.handoff") ? ctx.task?.design ?? null : null;
   const handoff = designHandoffSection(design);
 
-  const system = conflictFix ? `${AUTOPILOT_RULES}\n\n${CONFLICT_FIX_RULES}` : AUTOPILOT_RULES;
+  const system = withA2ui(conflictFix ? `${AUTOPILOT_RULES}\n\n${CONFLICT_FIX_RULES}` : AUTOPILOT_RULES);
   const task = [
     title,
     "",
@@ -423,6 +464,7 @@ export function composePrompt(parts: readonly PromptPartId[], ctx: PromptContext
     ...(image ? ["", IMAGE_TOOL_PROMPT] : []),
     ...(has("tool.memory") && ctx.tools?.memoryUrl ? ["", MEMORY_CANDIDATE_PROMPT] : []),
     ...(plugins ? ["", plugins] : []),
+    ...(has("ui.a2ui") ? ["", A2UI_PROMPT] : []),
   ].join("\n");
   return { system, task, combined };
 }

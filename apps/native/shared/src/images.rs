@@ -392,6 +392,57 @@ pub fn previous_index(index: usize, count: usize) -> usize {
     }
 }
 
+/// Previews a result gallery shows at once for the content width: 2 at 900px,
+/// 3 at 1320px, 4 at 1600px and wider.
+pub fn gallery_visible(width: f32) -> usize {
+    if width >= 1600. {
+        4
+    } else if width >= 1320. {
+        3
+    } else {
+        2
+    }
+}
+
+/// The range of previews a gallery shows: the window starting at `first`,
+/// clamped so it never runs past the end. A single image shows no controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GalleryWindow {
+    pub start: usize,
+    pub end: usize,
+    pub total: usize,
+}
+
+impl GalleryWindow {
+    pub fn new(first: usize, total: usize, visible: usize) -> Self {
+        let visible = visible.max(1);
+        let start = first.min(total.saturating_sub(visible));
+        Self { start, end: (start + visible).min(total), total }
+    }
+
+    /// Whether to show the arrows and the range at all.
+    pub fn scrolls(&self) -> bool {
+        self.total > 1 && self.total > self.end - self.start
+    }
+
+    pub fn can_previous(&self) -> bool {
+        self.start > 0
+    }
+
+    pub fn can_next(&self) -> bool {
+        self.end < self.total
+    }
+
+    /// "1–2 of 6", or "1 of 2" for a single preview.
+    pub fn range(&self) -> String {
+        if self.end - self.start <= 1 {
+            format!("{} of {}", self.start + 1, self.total)
+        } else {
+            format!("{}–{} of {}", self.start + 1, self.end, self.total)
+        }
+    }
+}
+
 /// The pixel size of a PNG, GIF, JPEG or WebP, from its header.
 pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     let be16 = |at: usize| Some(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as u32);
@@ -456,6 +507,26 @@ pub fn fit_within(size: (u32, u32), max_w: f32, max_h: f32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_gallery_shows_more_previews_as_the_width_grows() {
+        assert_eq!(gallery_visible(900.), 2);
+        assert_eq!(gallery_visible(1320.), 3);
+        assert_eq!(gallery_visible(1600.), 4);
+    }
+
+    #[test]
+    fn the_gallery_window_clamps_and_disables_the_ends() {
+        let first = GalleryWindow::new(0, 6, 2);
+        assert_eq!(first.range(), "1–2 of 6");
+        assert!(!first.can_previous() && first.can_next() && first.scrolls());
+        let last = GalleryWindow::new(9, 6, 2);
+        assert_eq!(last.range(), "5–6 of 6");
+        assert!(last.can_previous() && !last.can_next());
+        let one = GalleryWindow::new(0, 1, 2);
+        assert!(!one.scrolls());
+        assert!(!GalleryWindow::new(0, 2, 2).scrolls());
+    }
     use serde_json::json;
 
     fn image(id: &str, name: &str) -> AttachmentRef {

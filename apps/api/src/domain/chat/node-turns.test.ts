@@ -109,3 +109,24 @@ test("a plugin node queues a turn, the worker's JSON comes back, and the session
     await db.close();
   }
 });
+
+test("a node turn can name the ticket it judges, and only a ticket of its own project", async () => {
+  const db = await openMemoryDb();
+  try {
+    await db.rows(`insert into projects (id, name, slug) values ('proj_1', 'One', 'one'), ('proj_2', 'Two', 'two')`);
+    await db.rows(
+      `insert into project_tasks (id, project_id, title) values ('pt_1', 'proj_1', 'Limit bursts'), ('pt_2', 'proj_2', 'Elsewhere')`,
+    );
+    const turn = { agent: "example.plugin/agent", projectId: "proj_1", adapter: "scripted", title: "Discovery", objective: "Inspect." };
+    const queued = await enqueueNodeTurn(db, { ...turn, projectTaskId: "pt_1" });
+    const row = await db.one<{ project_task_id: string | null; workstream_id: string | null }>(
+      `select project_task_id, workstream_id from node_turns where id = $1`,
+      [queued.id],
+    );
+    assert.equal(row?.project_task_id, "pt_1");
+    assert.equal(row?.workstream_id, null);
+    await assert.rejects(enqueueNodeTurn(db, { ...turn, projectTaskId: "pt_2" }), /not in this project/);
+  } finally {
+    await db.close();
+  }
+});

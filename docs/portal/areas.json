@@ -1,0 +1,47 @@
+{
+  "$comment": "The areas the component inventory (docs/portal/reference/components.md) is grouped by. Each component's own description comes from its Cargo.toml, package.json or plugin manifest; pnpm docs:check fails when a component belongs to no area or an area has none.",
+  "areas": [
+    {
+      "id": "control-plane",
+      "title": "Control plane",
+      "description": "The API every client, worker and MCP client talks to. `autopilot-server` (Rust) owns the port and the database and answers the routes ported so far; it supervises the TypeScript API and forwards everything else to it. See [The Rust control plane](../../server.md).",
+      "match": ["apps/server", "apps/api"]
+    },
+    {
+      "id": "worker",
+      "title": "Worker",
+      "description": "The process that connects a computer to the control plane, leases work and drives a harness through it. Each harness's worker half is a crate under `apps/worker/plugins`, written against the kit.",
+      "match": ["apps/worker"]
+    },
+    {
+      "id": "native",
+      "title": "Native app",
+      "description": "The only client: a GPUI app in Rust. The host window knows no view by type; every view is a plugin crate under `apps/native/plugins` that shares code only through `autopilot-kit`.",
+      "match": ["apps/native"]
+    },
+    {
+      "id": "contracts",
+      "title": "Contracts and shared libraries",
+      "description": "The wire contract in two languages (`packages/contracts` and `crates/contracts`, held together by generated fixtures), the server plugin API, and what the native app and the worker share from the operating system.",
+      "match": ["packages", "crates"]
+    },
+    {
+      "id": "plugins",
+      "title": "Built-in server plugins",
+      "description": "Integrations, harnesses and agents shipped with the control plane. Each runs in the API process through the same plugin interface an installed plugin uses; the control plane reaches them only through registries.",
+      "match": ["plugins"]
+    },
+    {
+      "id": "examples",
+      "title": "Example plugins",
+      "description": "Installable plugins to start from. Install one from a `path` source while developing; see [Plugin development](../plugins.md).",
+      "match": ["examples/plugins"]
+    },
+    {
+      "id": "tools",
+      "title": "Developer tools",
+      "description": "Tooling for working on Autopilot itself.",
+      "match": ["tools"]
+    }
+  ]
+}

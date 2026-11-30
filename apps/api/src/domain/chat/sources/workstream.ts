@@ -37,7 +37,7 @@ import { configuredAccounts } from "../../accounts";
 import { checkHarnessAccess, queuedWithoutAccount, OPENSHELL_UNAVAILABLE, openShellAvailable } from "../harness-resolver";
 import { resumeSessionId as resumeHarnessSession } from "../harness-session";
 import { HARNESS_SPECS } from "../specs";
-import { captureRunTaskSnapshot } from "../../run-task-snapshot";
+import { captureRunTaskSnapshot, ticketBriefPrompt } from "../../run-task-snapshot";
 import { captureRunContextSnapshot } from "../../run-context-snapshot";
 import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
 import { effectiveConfiguration } from "../../app-settings";
@@ -305,8 +305,6 @@ export class WorkstreamTurnSource implements TurnSource {
     try {
       const reported = msg.headSha?.trim();
       if (!reported || reported === git.headSha) return null;
-      // A plain cancel drops unfinished work, as in a shared worktree; a steering interrupt keeps it.
-      if (msg.status === "cancelled" && !this.commands.isInterrupted?.(msg.runId)) return null;
       const pushed = await this.repos.revParse(mirror, git.pushRef).catch(() => null);
       if (pushed !== reported) {
         return `The worker reported commit ${reported.slice(0, 12)}, but ${git.pushRef} is at ${pushed ? pushed.slice(0, 12) : "nothing"}; the run's work was not integrated.`;
@@ -618,8 +616,9 @@ export class WorkstreamTurnSource implements TurnSource {
 
   /**
    * The title of the workstream's previous attempt when it ended without
-   * finishing on its own terms — stalled (restart, expired lease) or failed —
-   * so its leftovers are worth keeping; null otherwise. A conflict fix is
+   * finishing on its own terms — stalled (restart, expired lease), failed or
+   * stopped by the user — so its leftovers are worth keeping; null otherwise.
+   * Stopping an agent never throws its uncommitted or untracked work away. A conflict fix is
    * excluded: its leftovers may be a half-resolved merge.
    */
   private async interruptedAttempt(workstreamId: string, runId: string): Promise<string | null> {
@@ -628,12 +627,16 @@ export class WorkstreamTurnSource implements TurnSource {
          from runs r
          join tasks t on t.id = r.task_id
         where r.workstream_id = $1 and r.id <> $2 and r.status not in ('queued','leased','running')
+          -- A run that ended before any worker leased it (cancelled in the
+          -- queue) touched no checkout, so it must not hide the leftovers of
+          -- the attempt that did.
+          and (r.started_at is not null or r.runtime_id is not null or r.status = 'stalled')
         order by r.created_at desc
         limit 1`,
       [workstreamId, runId],
     );
     if (!previous || previous.mode === "conflict_fix") return null;
-    if (previous.status !== "stalled" && previous.status !== "failed") return null;
+    if (previous.status !== "stalled" && previous.status !== "failed" && previous.status !== "cancelled") return null;
     return String(previous.title ?? "previous attempt");
   }
 
@@ -787,7 +790,7 @@ export class WorkstreamTurnSource implements TurnSource {
         // (platform restart, lost worker, harness failure) keeps what it wrote:
         // its uncommitted work is committed onto the branch first, so a retry
         // or a resumed session continues from it rather than finding it gone.
-        // A deliberately cancelled attempt is still discarded.
+        // A stopped attempt keeps its work the same way.
         const interrupted = await this.interruptedAttempt(wsId, String(run.id));
         keep = recovered
           ? `Interrupted: ${String(run.task_title ?? "previous attempt")}`.slice(0, 120)
@@ -985,7 +988,7 @@ export class WorkstreamTurnSource implements TurnSource {
 
     // Captured before the design handoff, so a run stopped for a missing
     // design still records the ticket it was given.
-    await captureRunTaskSnapshot(this.db, {
+    const ticket = await captureRunTaskSnapshot(this.db, {
       runId: String(run.id),
       projectTaskId: run.ws_project_task_id ?? null,
       attachments: attachmentSnapshot,
@@ -1006,6 +1009,9 @@ export class WorkstreamTurnSource implements TurnSource {
       },
       { includeBody: Boolean(gitLease) },
     );
+    // The ticket itself, as captured for this run: the objective may only say
+    // to deliver it, or be a continued workstream's transcript.
+    task.objective += ticketBriefPrompt(ticket, task.objective);
     // The project's own instructions (toolchains, how to run, test and
     // screenshot it, and its rules) reach every engineering run.
     const playbook = projectPlaybook(projectConfiguration);

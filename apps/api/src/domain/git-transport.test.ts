@@ -534,13 +534,20 @@ test("a reclaimed run keeps the work it left in the shared worktree", async (t) 
   assert.equal((await f.db.rows(`select id from runs where workstream_id = 'ws_run_i'`)).length, 1);
   assert.equal((await f.db.rows(`select id from worktrees where run_id = $1`, [first.runId])).length, 1);
 
-  // A deliberate cancellation of the resumed turn still discards its work.
+  // Stopping the resumed turn keeps its work too: the next run commits it.
   complete(worker, retry, { status: "cancelled" });
   await until(() => f.completed.some((entry) => entry.runId === first.runId));
-  await writeFile(path.join(home, "stray.txt"), "dropped\n");
+  await writeFile(path.join(home, "stray.txt"), "kept\n");
+  // A follow-up cancelled in the queue never touched the checkout, so it does
+  // not hide what the stopped turn left.
+  await f.db.rows(`insert into tasks (id, workstream_id, title) values ('task_i1', 'ws_run_i', 'Queued')`);
+  await f.db.rows(`insert into runs (id, task_id, workstream_id, adapter, status) values ('run_i1', 'task_i1', 'ws_run_i', 'scripted', 'cancelled')`);
   await queueRetry(f, "run_i", "run_i2");
   await worker.nextLease();
-  assert.equal(await f.repos.revParse(f.mirror, "refs/heads/ws/one"), tip);
+  const stopped = await f.repos.revParse(f.mirror, "refs/heads/ws/one");
+  assert.notEqual(stopped, tip);
+  assert.equal(await git(f.mirror, "rev-parse", `${stopped}^`), tip);
+  assert.equal(await git(f.mirror, "show", `${stopped}:stray.txt`), "kept");
   assert.equal(await git(home, "status", "--porcelain"), "");
 });
 

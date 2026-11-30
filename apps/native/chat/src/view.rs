@@ -11,8 +11,9 @@ use crate::source::ChatSource;
 use crate::timeline::{self, StatusClock, StatusFace};
 use crate::write::{decide_key, Outcome, WriteState};
 use autopilot_shared::attachments::Attachment;
+use autopilot_shared::chat::a2ui;
 use autopilot_shared::chat::{
-    activity_ticking, running_calls, ChatEntry, ChatRef, ConfigurationRequestView, ConfigurationScope, PendingAction,
+    activity_ticking, running_calls, ChatEntry, ChatRef, ChatRole, ConfigurationRequestView, ConfigurationScope, PendingAction,
     PendingMessage, RoleLabels, StatusFacts,
 };
 use autopilot_shared::harness::RequestFields;
@@ -90,6 +91,8 @@ pub struct ChatView<S: ChatSource> {
     config: Option<ConfigurationRequestView>,
     config_secret: Entity<TextInput>,
     config_plain: Entity<TextInput>,
+    /// The A2UI widget views in the transcript.
+    a2ui: crate::widgets::A2uiStore,
     config_scope: ConfigurationScope,
     /// The pending message being edited in place, and its field.
     pending_edit: Option<String>,
@@ -214,12 +217,17 @@ impl<S: ChatSource> ChatView<S> {
             config: None,
             config_secret,
             config_plain,
+            a2ui: Default::default(),
             config_scope: ConfigurationScope::Project,
             pending_edit: None,
             pending_input,
             policy: None,
             context: None,
         };
+        let weak = cx.entity().downgrade();
+        view.a2ui.on_owed(move |cx| {
+            let _ = weak.update(cx, |this, cx| this.flush_a2ui(cx));
+        });
         view.source_changed(cx);
         view
     }
@@ -325,7 +333,47 @@ impl<S: ChatSource> ChatView<S> {
         }
         self.shown = count;
         self.sync_clocks(cx);
+        self.sync_a2ui(cx);
         cx.notify();
+    }
+
+    /// Apply the A2UI messages in the agent's answers, then send what the
+    /// renderer owes the agent for them.
+    fn sync_a2ui(&mut self, cx: &mut Context<Self>) {
+        let answers: Vec<(String, String)> = self
+            .source
+            .read(cx)
+            .view()
+            .entries
+            .iter()
+            .filter(|entry| entry.role == ChatRole::Agent && entry.text().contains("```a2ui"))
+            .map(|entry| (entry.key.clone(), entry.text().to_owned()))
+            .collect();
+        let entries = answers.iter().map(|(key, text)| a2ui::Entry { key, text });
+        self.a2ui.sync(entries, cx);
+        self.flush_a2ui(cx);
+    }
+
+    /// Send the errors and function responses a2ui owes the agent, once the
+    /// turn that produced them is over and only if nothing has been said
+    /// since (a report that was already sent, or is stale, is dropped).
+    fn flush_a2ui(&mut self, cx: &mut Context<Self>) {
+        let source = self.source.read(cx);
+        let view = source.view();
+        if view.running() || self.write.busy() {
+            return;
+        }
+        let last_user = view.entries.iter().rposition(|entry| entry.role == ChatRole::User);
+        let fresh: HashSet<String> = view
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(ix, _)| last_user.is_none_or(|user| *ix > user))
+            .map(|(_, entry)| entry.key.clone())
+            .collect();
+        if let Some(text) = self.a2ui.owed(|entry| fresh.contains(entry)) {
+            self.send_text(text, cx);
+        }
     }
 
     /// Keep one clock per activity entry and per running tool call, following
@@ -744,9 +792,15 @@ impl<S: ChatSource> ChatView<S> {
             .clone()
             .filter(|_| draft)
             .map(|key| (key, text.clone()));
-        let wire = match self.context.as_deref().filter(|_| draft) {
+        let text = match self.context.as_deref().filter(|_| draft) {
             Some(context) => format!("{context}\n\n{text}"),
             None => text,
+        };
+        // A surface that asked for its data model gets it with what the user
+        // types, as the protocol's transport metadata.
+        let wire = match self.a2ui.data_model_metadata() {
+            Some(metadata) if draft => a2ui::transport::outbound(&text, &[], Some(&metadata)),
+            _ => text,
         };
         let task = self
             .source
@@ -1002,7 +1056,8 @@ impl<S: ChatSource> ChatView<S> {
 
     fn actions(&self, cx: &mut Context<Self>) -> ChatActions {
         let entity = cx.entity().downgrade();
-        let (decide, toggle, answer, open, config) = (
+        let (decide, toggle, answer, open, config, reply) = (
+            entity.clone(),
             entity.clone(),
             entity.clone(),
             entity.clone(),
@@ -1030,6 +1085,10 @@ impl<S: ChatSource> ChatView<S> {
             begin_config: Rc::new(move |request, window, cx| {
                 let _ = config.update(cx, |this, cx| this.begin_config(request, window, cx));
             }),
+            reply: Rc::new(move |text, _, cx| {
+                let _ = reply.update(cx, |this, cx| this.send_text(text, cx));
+            }),
+            a2ui: self.a2ui.clone(),
             chat: self.source.read(cx).draft_key(),
         }
     }

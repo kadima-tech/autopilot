@@ -1,8 +1,8 @@
 //! The worker's configuration, read once from its environment.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use autopilot_worker_kit::env::{raw_var, var};
+use autopilot_worker_kit::env::{raw_var, var, INSIDE_RUN_ENV};
 use autopilot_worker_kit::paths::home_dir;
 
 pub struct Config {
@@ -31,10 +31,13 @@ impl Config {
             None => raw_var("RUNTIME_TOKEN").unwrap_or_else(|| "dev-local-token".into()),
         };
         let max_concurrent = raw_var("AUTOPILOT_MAX_CONCURRENT_RUNS").and_then(|v| v.trim().parse::<f64>().ok()).map(|v| v.floor() as i64).unwrap_or(0);
-        let data_dir = var("AUTOPILOT_WORKER_DATA_DIR")
-            .map(PathBuf::from)
-            .or_else(|| var("DATA_DIR").map(|dir| PathBuf::from(dir).join("runtimes").join(&runtime_id)))
-            .unwrap_or_else(|| home_dir().join(".autopilot").join("runtimes").join(&runtime_id));
+        let data_dir = data_dir(
+            var("AUTOPILOT_WORKER_DATA_DIR"),
+            var("DATA_DIR"),
+            var(INSIDE_RUN_ENV).is_some(),
+            &runtime_id,
+            &home_dir(),
+        )?;
         let data_dir = if data_dir.is_absolute() { data_dir } else { std::env::current_dir()?.join(data_dir) };
         Ok(Self {
             control_url,
@@ -45,5 +48,46 @@ impl Config {
             data_dir,
             force_git: var("AUTOPILOT_WORKER_TRANSPORT").as_deref() == Some("git"),
         })
+    }
+}
+
+/// `AUTOPILOT_WORKER_DATA_DIR`, else `<DATA_DIR>/runtimes/<id>`, else
+/// `~/.autopilot/runtimes/<id>`, the fallback a worker inside a run may not take.
+fn data_dir(worker_dir: Option<String>, data_dir: Option<String>, inside_run: bool, runtime_id: &str, home: &Path) -> anyhow::Result<PathBuf> {
+    if let Some(dir) = worker_dir {
+        return Ok(PathBuf::from(dir));
+    }
+    if let Some(dir) = data_dir {
+        return Ok(PathBuf::from(dir).join("runtimes").join(runtime_id));
+    }
+    if inside_run {
+        anyhow::bail!(
+            "this worker was started inside an Autopilot run, so it will not use this computer's own runtime directory ({}). \
+             Give it its own DATA_DIR (or AUTOPILOT_WORKER_DATA_DIR) and RUNTIME_ID.",
+            home.join(".autopilot").join("runtimes").join(runtime_id).display()
+        );
+    }
+    Ok(home.join(".autopilot").join("runtimes").join(runtime_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_data_directory_comes_from_the_environment_in_order() {
+        let home = Path::new("/home/me");
+        let explicit = data_dir(Some("/w".into()), Some("/d".into()), true, "rt_x", home).unwrap();
+        assert_eq!(explicit, PathBuf::from("/w"));
+        let shared = data_dir(None, Some("/d".into()), true, "rt_x", home).unwrap();
+        assert_eq!(shared, PathBuf::from("/d/runtimes/rt_x"));
+        let own = data_dir(None, None, false, "rt_local", home).unwrap();
+        assert_eq!(own, PathBuf::from("/home/me/.autopilot/runtimes/rt_local"));
+    }
+
+    #[test]
+    fn a_worker_started_inside_a_run_does_not_take_this_computers_runtime_directory() {
+        let refused = data_dir(None, None, true, "rt_local", Path::new("/home/me")).unwrap_err();
+        assert!(refused.to_string().contains("inside an Autopilot run"), "{refused}");
     }
 }

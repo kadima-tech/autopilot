@@ -1,0 +1,24 @@
+{
+  "name": "@autopilot/dev-portal",
+  "version": "0.0.0",
+  "description": "Generates the developer portal reference from the code and checks that the portal pages still match it (pnpm docs:generate, pnpm docs:check)",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "node --import tsx src/cli.ts generate",
+    "check": "node --import tsx src/cli.ts check",
+    "test": "node --import tsx --test --test-concurrency=4 src/*.test.ts src/contract/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@autopilot/contracts": "workspace:*",
+    "@autopilot/plugin-api": "workspace:*",
+    "typescript": "^5.7.3",
+    "zod": "^4.6.7",
+    "ajv": "8.20.0",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0"
+  }
+}

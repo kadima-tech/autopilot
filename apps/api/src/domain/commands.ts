@@ -53,7 +53,7 @@ import { ticketApplication } from "./applications";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { activeRunRefusal, countActiveRuns, type AppUpdater } from "./app-update";
-import { DISCOVERY_ACCESS_ACTION, isAccessApprovalAction, isInvestigateApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
+import { cleanFollowUps, DISCOVERY_ACCESS_ACTION, isAccessApprovalAction, isInvestigateApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
 import {
   authorizeWrite,
   completeWrite,
@@ -76,6 +76,7 @@ import {
   attachmentRefs,
   insertAttachments,
   attachmentDigest,
+  attachmentPayloads,
   linkAttachments,
   prepareAttachments,
   type PreparedAttachment,
@@ -88,7 +89,7 @@ import {
   syncConductorWorkspaces,
 } from "./conductor";
 import { approvalGatesRun, continuationRequiresApproval, requiresExecutionApproval } from "./approvals";
-import { archivedChangeComment, continuedChangeComment, resolveChangeRequest, type ChangeRequestSource } from "./change-request";
+import { archivedChangeComment, resolveChangeRequest, type ChangeRequestSource } from "./change-request";
 import { closeSupersededChangeRequest } from "./change-sync";
 import { withDesignReference } from "./design-handoff";
 import { runSuppliedDesign } from "./run-task-snapshot";
@@ -115,6 +116,7 @@ import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { resolvePolicyRoute } from "./routing";
 import type { ChatEngine } from "./chat/engine";
 import { newId } from "./ids";
+import { InitiativeRefusal, applyInitiativeOperation } from "./initiatives";
 import {
   autoContinueEnabled,
   decideRunPause,
@@ -814,6 +816,23 @@ export class CommandService {
           return await this.assignProjectTask(input.payload);
         case "projectTask.ignore":
           return await this.setProjectTaskIgnored(input.payload);
+        case "initiative.edit": {
+          // A person edits the same record the PM keeps, under the same rules.
+          try {
+            const projectId = String(input.payload.projectId);
+            const result = await applyInitiativeOperation(this.db, projectId, input.payload.change, {
+              kind: "user",
+              id: actorId,
+              // A single-user install: the person at this app is "You".
+              name: actorId === "local-user" ? "You" : actorId,
+            });
+            this.store.bus.emit("message", { kind: "planning", projectId, conversationId: "" });
+            return { ok: true, result: { message: result.message, initiative: result.initiative } };
+          } catch (err) {
+            if (err instanceof InitiativeRefusal) return { ok: false, error: err.message };
+            throw err;
+          }
+        }
         case "projectNote.create": {
           const result = await this.createProjectNote(input.payload);
           if (result.ok) this.notesChanged(String(input.payload.projectId));
@@ -2028,6 +2047,8 @@ export class CommandService {
     description?: string;
     draft?: boolean;
     reproduced?: string;
+    /** Optional recommendations beyond this change; shown on the task, never blocking. */
+    followUps?: unknown;
   }): Promise<CommandResult> {
     const access = await this.activeRunForToken(
       input.token,
@@ -2079,6 +2100,7 @@ export class CommandService {
     const described = String(input.body ?? input.description ?? "").trim();
     const body = proof.section ? [described, proof.section].filter(Boolean).join("\n\n") : described;
     const draft = Boolean(input.draft);
+    const followUps = cleanFollowUps(input.followUps);
 
     await this.store.append(
       ws.id,
@@ -2088,14 +2110,14 @@ export class CommandService {
           payload: {
             runId: run.id,
             name: "open_pull_request",
-            args: { title, body, draft },
+            args: { title, body, draft, ...(followUps.length ? { followUps } : {}) },
             ok: true,
             output: "queued — the platform pushes the branch and opens it when the run finishes",
           },
         },
         {
           type: "change.requested",
-          payload: { runId: run.id, title, body, draft },
+          payload: { runId: run.id, title, body, draft, followUps },
         },
       ],
       "worker",
@@ -2108,6 +2130,7 @@ export class CommandService {
         provider: provider.id,
         title,
         draft,
+        followUps,
         message: "Pull request details recorded. The platform pushes the branch and opens it when the run finishes; if either fails, the next run is told why.",
       },
     };
@@ -2708,7 +2731,7 @@ export class CommandService {
     return openShellAvailable(runtimes) ? null : OPENSHELL_UNAVAILABLE;
   }
 
-  private async createTask(payload: CommandPayloadInput<"task.create">, actorId: string): Promise<CommandResult> {
+  private async createTask(payload: CommandPayloadInput<"task.create">, actorId: string, continuing?: Continuing): Promise<CommandResult> {
     let projectId = String(payload.projectId);
     let title = String(payload.title ?? "");
     let objective = String(payload.objective ?? "");
@@ -2836,7 +2859,7 @@ export class CommandService {
     const link = linkedTask ? taskTracker?.workLink?.(linkedTask, title, workstreamId) : null;
     const workLink: (TrackerWorkLink & { provider: string }) | null =
       taskTracker && link ? { ...link, provider: taskTracker.provider } : null;
-    const branch = workLink?.branch ?? `agent/${slugify(title)}-${workstreamId.slice(-5)}`;
+    const branch = continuing?.branch ?? workLink?.branch ?? `agent/${slugify(title)}-${workstreamId.slice(-5)}`;
     const baseBranch = repo?.default_branch ?? "main";
     // Apply the selected policy through the same harness resolver automatic
     // routing uses: this re-checks that the routed harness is online, still
@@ -2999,6 +3022,7 @@ export class CommandService {
         type: "workstream.created",
         payload: { projectId, title, goal: objective, branch, baseBranch, repoId: repo?.id ?? "" },
       },
+      ...(continuing?.change ? [{ type: "change.opened" as const, payload: continuing.change }] : []),
       {
         type: "task.created",
         payload: {
@@ -3353,7 +3377,7 @@ export class CommandService {
     }
     const due = await this.db.rows<Row>(
       `select r.id, r.workstream_id, r.continues, w.project_id from runs r join workstreams w on w.id = r.workstream_id
-        where r.status = 'paused' and r.paused_until is not null and r.paused_until <= $1`,
+        where r.status = 'paused' and r.paused_until is not null and r.paused_until <= $1 and not w.archived`,
       [now.toISOString()],
     );
     let continued = 0;
@@ -3387,7 +3411,7 @@ export class CommandService {
     return continued;
   }
 
-  private async cancelRun(runId: string, actorId: string): Promise<CommandResult> {
+  private async cancelRun(runId: string, actorId: string, reason = "cancelled by user"): Promise<CommandResult> {
     const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
     if (!run) return { ok: false, error: "Unknown run" };
     await this.store.transact(String(run.workstream_id), actorId, async (tx, append) => {
@@ -3395,10 +3419,34 @@ export class CommandService {
         `update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
         [runId],
       );
-      if (cancelling) append([{ type: "run.cancelled", payload: { runId, reason: "cancelled by user" } }]);
+      if (cancelling) append([{ type: "run.cancelled", payload: { runId, reason } }]);
     });
     this.hub?.cancelRun(runId);
     return { ok: true };
+  }
+
+  /**
+   * Stop a run for a steering message, keeping the work it produced. Only the
+   * stop request is recorded here: the worker's completion (or
+   * `reconcileEndedRuns` after a restart) appends run.cancelled, so the
+   * timeline shows one cancellation with the real reason instead of two.
+   */
+  private async stopForSteering(workstreamId: string, runId: string, actorId: string): Promise<void> {
+    this.interrupted.add(runId);
+    this.hub?.cancelRun(runId);
+    await this.store.transact(workstreamId, actorId, async (tx, append) => {
+      const stopping = await tx.one<Row>(
+        `update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
+        [runId],
+      );
+      if (stopping) append([{ type: "run.stop.requested", payload: { runId } }]);
+    });
+  }
+
+  /** A steering message stops the running turn; the chat engine delivers the message when it ends. */
+  async interruptWorkstreamRun(workstreamId: string, runId: string, actorId: string): Promise<CommandResult> {
+    await this.stopForSteering(workstreamId, runId, actorId);
+    return { ok: true, result: { interrupted: true, workstreamId, runId } };
   }
 
   /**
@@ -3446,12 +3494,22 @@ export class CommandService {
       [workstreamId],
     );
     const imported = parseImportedSession(ws.imported_session);
+    // The images the source was given (pasted into its chat, or the ticket's)
+    // come along, within the limits a start accepts; the ticket's own are
+    // fetched again by createTask and are not added twice.
+    const sourceImages = await attachmentPayloads(
+      this.db,
+      (await this.db.rows<Row>(`select id from attachments where workstream_id = $1 order by created_at asc`, [workstreamId])).map(
+        (row) => String(row.id),
+      ),
+    );
 
     const transcript = [
       `# Continuing from "${ws.title}"`,
       "",
-      "The previous workstream was closed without a resumable harness session. This is",
-      "what happened there, so you do not have to rediscover it.",
+      `This continues workstream \`${workstreamId}\`${ws.pr_url ? ` (pull request ${ws.pr_url})` : ""}. It was closed`,
+      "without a resumable harness session. This is what happened there, so you do not have to",
+      "rediscover it.",
       "",
       "## Original objective",
       ws.objective || "(none recorded)",
@@ -3465,7 +3523,7 @@ export class CommandService {
       commits.length ? "## Commits on the branch" : "",
       ...commits.slice(-20).map((line) => `- ${line}`),
       "",
-      `The previous branch was \`${ws.branch}\`, targeting \`${ws.base_branch}\`.`,
+      `This workstream continues on the same branch, \`${ws.branch}\` (targeting \`${ws.base_branch}\`): your checkout starts from everything pushed there${ws.pr_url ? `, and its pull request (${ws.pr_url}) stays this workstream's` : ""}.`,
       "Continue the work from here.",
     ]
       .filter((line) => line !== "")
@@ -3497,6 +3555,7 @@ export class CommandService {
         title,
         objective: transcript,
         risk: "low",
+        attachments: withTicketImages([], sourceImages.map(({ name, mimeType, data }) => ({ name, mimeType, data }))),
         adapter,
         model,
         // An account belongs to one harness, so the last run's only carries
@@ -3504,11 +3563,13 @@ export class CommandService {
         profileId: payload.profileId ?? (adapter === lastRun?.adapter ? lastRun?.profile_id : undefined) ?? undefined,
       },
       actorId,
+      // The work is on the branch, not in the transcript: continue there, with its pull request.
+      archiveSource ? continuationOf(ws) : undefined,
     );
     if (!created.ok) return created;
 
     if (archiveSource) {
-      await this.setArchived(workstreamId, true, actorId, "archived by user", continuedChangeComment(title));
+      await this.setArchived(workstreamId, true, actorId, "archived by user", undefined, false);
     }
 
     return {
@@ -3589,15 +3650,7 @@ export class CommandService {
       // Only the stop request is recorded here: the worker's completion (or
       // `reconcileEndedRuns` after a restart) appends run.cancelled, so the
       // timeline shows one cancellation with the real reason instead of two.
-      this.interrupted.add(String(latest.id));
-      this.hub?.cancelRun(String(latest.id));
-      await this.store.transact(workstreamId, actorId, async (tx, append) => {
-        const stopping = await tx.one<Row>(
-          `update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
-          [latest.id],
-        );
-        if (stopping) append([{ type: "run.stop.requested", payload: { runId: String(latest.id) } }]);
-      });
+      await this.stopForSteering(workstreamId, String(latest.id), actorId);
       return {
         ok: true,
         result: { interrupted: true, workstreamId, runId: latest.id, attachmentCount: attachments.length },
@@ -4007,10 +4060,19 @@ export class CommandService {
     actorId: string,
     archiveReason = "archived by user",
     closeComment?: string,
+    closeChange = true,
   ): Promise<CommandResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
-    if (archived) await this.releaseCheckouts(ws);
+    if (archived) {
+      // Nothing of an archived workstream runs on: not a queued run, and not a paused one continuing by itself.
+      const unfinished = await this.db.rows<Row>(
+        `select id from runs where workstream_id = $1 and status not in ('completed','failed','cancelled')`,
+        [workstreamId],
+      );
+      for (const run of unfinished) await this.cancelRun(String(run.id), actorId, `the workstream was ${archiveReason}`);
+      await this.releaseCheckouts(ws);
+    }
 
     await this.store.append(
       workstreamId,
@@ -4022,7 +4084,7 @@ export class CommandService {
       ],
       actorId,
     );
-    const closedChange = archived
+    const closedChange = archived && closeChange
       ? await this.closeArchivedChange(ws, closeComment ?? archivedChangeComment(String(ws.title ?? workstreamId)), actorId)
       : null;
 
@@ -4107,6 +4169,7 @@ export class CommandService {
     title?: string;
     body?: string;
     draft?: boolean;
+    followUps: string[];
   } | null> {
     const row = await this.db.one<Row>(
       `select payload from events
@@ -4120,6 +4183,7 @@ export class CommandService {
       title: typeof payload.title === "string" ? payload.title : undefined,
       body: typeof payload.body === "string" ? payload.body : undefined,
       draft: Boolean(payload.draft),
+      followUps: cleanFollowUps(payload.followUps),
     };
   }
 
@@ -7532,12 +7596,13 @@ export class CommandService {
       imageRows.map((row) => ({ type: String(row.type ?? ""), payload: row.payload })),
     );
     const { images, visualEvidence } = await this.completionVisuals(runId, published, changedPaths);
+    const followUps = (await this.requestedChange(runId))?.followUps ?? [];
 
     const events: EventInput[] = [];
     if (finalStatus === "completed") {
       events.push({
         type: "run.completed",
-        payload: { runId, summary: summary ?? "", diffstat, branchDiffstat, images, ...(visualEvidence ? { visualEvidence } : {}) },
+        payload: { runId, summary: summary ?? "", diffstat, branchDiffstat, images, ...(visualEvidence ? { visualEvidence } : {}), ...(followUps.length ? { followUps } : {}) },
       });
     } else if (pause) {
       events.push({ type: "run.paused", payload: { runId, ...pause.payload } });
@@ -7602,6 +7667,8 @@ export class CommandService {
     // Messages sent while the agent was working become the next turn, so a
     // steering comment is never silently dropped.
     await this.applyQueuedMessages(run);
+    // Messages the chat holds above the composer go next, or wait for the user after a failure.
+    await this.chat?.turnEnded({ surface: "workstream", id: String(run.workstream_id) }, finalStatus).catch(() => undefined);
   }
 
   /**
@@ -7800,4 +7867,18 @@ export class CommandService {
   async touch(iso: unknown): Promise<string | null> {
     return toIso(iso);
   }
+}
+
+/** A new workstream that carries on another's branch and pull request. */
+interface Continuing {
+  branch: string;
+  change: { provider: string; number: number; url: string; head: string; base: string } | null;
+}
+
+function continuationOf(ws: Row): Continuing {
+  const change =
+    ws.pr_number != null && ws.pr_url
+      ? { provider: String(ws.pr_provider ?? "github"), number: Number(ws.pr_number), url: String(ws.pr_url), head: String(ws.branch), base: String(ws.base_branch) }
+      : null;
+  return { branch: String(ws.branch), change };
 }

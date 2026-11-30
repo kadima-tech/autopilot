@@ -17,6 +17,7 @@ mod forge_access;
 mod git_progress;
 mod identity;
 mod install;
+mod instance_lock;
 mod instances;
 mod lease;
 mod logfile;
@@ -115,9 +116,24 @@ async fn harnesses(as_json: bool) -> i32 {
 }
 
 /// Stop every run, release what the worker holds and exit with `code`.
+/// How long a shutdown waits for stopped runs to push what they have.
+const SHUTDOWN_PUSH_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 async fn shut_down(shared: &Arc<state::Shared>, code: i32) {
+    shared.stopping.store(true, std::sync::atomic::Ordering::SeqCst);
     for run in shared.active.lock().unwrap_or_else(|p| p.into_inner()).values() {
         run.cancel.cancel();
+    }
+    // Each stopped run commits and pushes its work before it leaves `active`, so
+    // the run resumes from the branch on whichever computer takes it next.
+    let pushed = tokio::time::timeout(SHUTDOWN_PUSH_LIMIT, async {
+        while shared.active_count() > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+    })
+    .await;
+    if pushed.is_err() {
+        shared.log(&format!("{} run(s) did not finish pushing within {}s; their work stays in this computer's checkouts", shared.active_count(), SHUTDOWN_PUSH_LIMIT.as_secs()));
     }
     shared.sleep.stop();
     // A sandbox left behind keeps a container and its credentials around.
@@ -162,6 +178,14 @@ async fn serve() -> i32 {
         Ok(()) => log(&format!("logging to {}", log_path.display())),
         Err(err) => log(&format!("could not open {}: {err}; logging to stdout only", log_path.display())),
     }
+    // Held until the process exits, which is how `shut_down` ends.
+    let _instance = match instance_lock::acquire(&config.data_dir) {
+        Ok(lock) => lock,
+        Err(err) => {
+            log(&format!("{err:#}"));
+            return 1;
+        }
+    };
     let identity = match identity::runtime_secret_store().and_then(|store| identity::load_or_create_runtime_identity(&config.runtime_id, store.as_ref())) {
         Ok(identity) => identity,
         Err(err) => {

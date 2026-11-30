@@ -239,6 +239,9 @@ pub struct PlanningOverview {
     pub settings: Value,
     #[serde(deserialize_with = "de::opt")]
     pub plan: Option<PlanningPlan>,
+    /// The PM's initiatives, for the In flight panel: open ones first.
+    #[serde(deserialize_with = "de::vec")]
+    pub initiatives: Vec<crate::initiatives::Initiative>,
 }
 
 /// The project's current plan (`PlanningPlan`), kept up to date by the PM.
@@ -1501,6 +1504,17 @@ impl ApiClient {
                 message,
             }
         })
+    }
+
+    /// Sign off an initiative (`initiative.edit`); the server refuses one
+    /// that is not ready, with what is still open.
+    pub fn sign_off_initiative(&self, project_id: &str, initiative_id: &str) -> ApiResult<()> {
+        self.note_command(
+            "initiative.edit",
+            crate::initiatives::sign_off_payload(project_id, initiative_id),
+            "the initiative could not be signed off",
+        )
+        .map(|_| ())
     }
 
     pub fn planning(&self, project_id: &str) -> ApiResult<PlanningOverview> {

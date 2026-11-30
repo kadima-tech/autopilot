@@ -217,6 +217,21 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     roles: ["pm", "breakout"],
   },
   {
+    key: "planning.initiative",
+    name: "Keep an initiative's account",
+    description:
+      "Create and update the project's initiatives: one outcome with its tickets, follow-ups, checks, watched metrics, flags and cleanup items. A phase or item is only completed with linked evidence the control plane verifies (a completed run, a merged PR, passing CI, a worker's completed report or a Done ticket); an unsupported done claim is refused. Ticket status is never written. Only a person signs off.",
+    permission: "planning:write",
+    parameters: [
+      param("operation", "string", "create, update, add_item, update_item, remove_item, complete, reopen.", true),
+      param("initiativeId", "string", "The initiative to change (from context.initiatives)."),
+      param("itemId", "string", "The item to change, complete or reopen."),
+      param("phase", "string", "implementation, verification, observation or cleanup, to complete or reopen a phase."),
+      param("evidence", "array", "For complete: [{kind: run|pr|check|brief|ticket, ref, note}]."),
+    ],
+    roles: ["pm"],
+  },
+  {
     key: "memory.propose",
     name: "Propose project learning",
     description:

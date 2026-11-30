@@ -224,6 +224,7 @@ export async function handleTicketReady(
   await turns.enqueue({
     agent: DISCOVERY_AGENT,
     projectId,
+    projectTaskId: taskId,
     adapter: harness.adapter,
     ...(harness.model ? { model: harness.model } : {}),
     profileId: harness.profileId,

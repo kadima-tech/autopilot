@@ -603,9 +603,12 @@ client contract is `docs/voice.md`.
   diffstat, visual-evidence paths and conflict verdict from that report;
   `openChangeFor`, `integrate` and `reconcileMergedChange` ask the provider
   (`RepoProvider.compare`, the change request's mergeability) instead of the
-  mirror. `cancel` carries `keepWork` for a steering interrupt, because the
-  worker's push is the integration: without it a cancelled turn pushes
-  nothing. Covered by `apps/api/src/domain/forge-workspace.test.ts`, which
+  mirror. A turn that ends unfinished (failed, cancelled or stopped by a
+  worker shutdown) commits what it left as `Interrupted: <title>` and pushes
+  it, so the next run starts from it on any computer; a worker that is
+  shutting down waits for that push and does not report the run cancelled, so
+  it resumes. `cancel` still carries `keepWork` for older workers, which drop a
+  cancelled turn's work without it. Covered by `apps/api/src/domain/forge-workspace.test.ts`, which
   runs with a repository manager that throws on every git call.
 - The tool shim is table-driven: each verb and alias names one grant and the
   lease's `toolGrants` give its URL. A verb without a grant is refused locally

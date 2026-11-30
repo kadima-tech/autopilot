@@ -138,7 +138,7 @@ test("a supervisor-capable runtime answers portfolio questions without project t
   const lease = await f.supervisor.agent.claimNext("runtime",["codex"]);
   assert.ok(lease);
   assert.equal(lease.purpose,"supervisor");
-  assert.deepEqual(lease.chat!.promptParts,["role.supervisor"]);
+  assert.deepEqual(lease.chat!.promptParts,["role.supervisor", "ui.a2ui"]);
   assert.deepEqual(lease.chat!.toolGrants,[]);
   assert.equal(lease.tools,null);
   assert.equal(lease.workspace.repoPath,"");

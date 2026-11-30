@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { RunTaskSnapshot } from "@autopilot/contracts";
 import { openMemoryDb } from "../db/testing";
-import { captureRunTaskSnapshot, workstreamTaskSnapshot } from "./run-task-snapshot";
+import { captureRunTaskSnapshot, TICKET_BRIEF_MAX_CHARS, ticketBriefPrompt, workstreamTaskSnapshot } from "./run-task-snapshot";
 
 async function fixture(t: test.TestContext) {
   const db = await openMemoryDb();
@@ -76,4 +77,42 @@ test("a deleted ticket still shows its snapshot and is flagged as changed", asyn
   assert.equal(gone.snapshot?.title, "Fix login");
   assert.equal(gone.current, null);
   assert.equal(gone.changed, true);
+});
+
+test("a run is briefed with its ticket unless the objective already carries it", () => {
+  const ticket: RunTaskSnapshot = {
+    taskId: "ptask_1",
+    title: "Fix login",
+    description: "Users cannot sign in.",
+    kind: "feature",
+    identifier: "#42",
+    url: "https://forge.test/issues/42",
+    state: null,
+    designSpec: null,
+    designTicket: null,
+    designFor: null,
+    attachments: [],
+    fingerprint: "f",
+    capturedAt: "2026-01-01T00:00:00.000Z",
+  };
+  const brief = ticketBriefPrompt(ticket, "Deliver the ticket (#42).");
+  assert.match(brief, /## The ticket\nThis run delivers ticket #42 "Fix login" \(https:\/\/forge\.test\/issues\/42\)/);
+  assert.match(brief, /Users cannot sign in\.$/);
+  assert.equal(ticketBriefPrompt(ticket, "Fix login\n\nUsers cannot sign in."), "");
+  assert.equal(ticketBriefPrompt(null, "anything"), "");
+  assert.equal(ticketBriefPrompt({ ...ticket, description: "  " }, ""), "");
+
+  const long = ticketBriefPrompt({ ...ticket, description: "x".repeat(TICKET_BRIEF_MAX_CHARS + 50) }, "");
+  assert.ok(long.length < TICKET_BRIEF_MAX_CHARS + 400);
+  assert.match(long, /cut at 12000 characters; read the rest at https:\/\/forge\.test\/issues\/42/);
+});
+
+test("the capture returns what the run is recorded with, the first capture on a retry", async (t) => {
+  const db = await fixture(t);
+  const first = await captureRunTaskSnapshot(db, { runId: "run_1", projectTaskId: "ptask_1", attachments: [] });
+  assert.match(String(first?.description), /Users cannot sign in/);
+  await db.rows(`update project_tasks set objective = 'Edited later.' where id = 'ptask_1'`);
+  const again = await captureRunTaskSnapshot(db, { runId: "run_1", projectTaskId: "ptask_1", attachments: [] });
+  assert.equal(again?.description, first?.description);
+  assert.equal(await captureRunTaskSnapshot(db, { runId: "run_1", projectTaskId: null, attachments: [] }), null);
 });

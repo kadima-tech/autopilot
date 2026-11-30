@@ -280,6 +280,23 @@ fn container_for_surface(surface: &str) -> Option<CatalogContainer> {
         .or_else(|| extra_containers().into_iter().find(|container| container.surface.as_deref() == Some(surface) || container.id == surface))
 }
 
+/// The capability of the container `agent` names (`autopilot.discovery/agent`
+/// is `discovery`), built in or put in effect by a plugin.
+pub fn container_capability(agent: &str) -> Option<String> {
+    container_by_id(agent).map(|container| container.capability)
+}
+
+/// The capabilities of the containers a workflow's nodes name, once each.
+pub fn workflow_capabilities(workflow: &ProjectWorkflow) -> Vec<String> {
+    let mut capabilities: Vec<String> = Vec::new();
+    for capability in workflow.nodes.iter().filter_map(|node| node_agent(node).and_then(container_capability)) {
+        if !capabilities.contains(&capability) {
+            capabilities.push(capability);
+        }
+    }
+    capabilities
+}
+
 /// Replace the plugin containers a lease can address. Built-in ids are ignored.
 /// Each pair is a plugin id and one contribution object, the same JSON
 /// `containerFromContribution` reads.
@@ -559,6 +576,18 @@ mod tests {
             }),
         )]);
         let fields = lease_fields("example.plugin/agent").expect("the plugin container is registered");
+        assert_eq!(container_capability("example.plugin/agent").as_deref(), Some("example"));
+        assert_eq!(container_capability("autopilot.engineering/agent").as_deref(), Some("engineering"));
+        assert_eq!(container_capability("gone.plugin/agent"), None);
+        let mut workflow = default_project_workflow().clone();
+        let mut node = workflow.nodes.iter().find(|node| node.id == "engineering").unwrap().clone();
+        node.id = "example".into();
+        node.agent = Some("example.plugin/agent".into());
+        node.view = None;
+        workflow.nodes.push(node);
+        let capabilities = workflow_capabilities(&workflow);
+        assert!(capabilities.contains(&"example".to_string()) && capabilities.contains(&"engineering".to_string()));
+        assert_eq!(capabilities.iter().filter(|capability| *capability == "engineering").count(), 1);
         assert_eq!(fields.surface, "example.plugin/agent");
         assert_eq!(fields.prompt, vec![crate::prompt_parts::PromptPartId::RoleReview]);
         assert!(fields.tools.is_empty(), "an unknown tool is dropped");

@@ -28,33 +28,96 @@ it.
 Each tool declares the scope it needs in its `_meta.autopilot.requiredScopes`
 field, so discovery returns the permission before a call is made.
 
-| Tool | Scope | Behaviour |
+<!-- generated:mcp-tools -->
+| Tool | Scope | Writes | What it does |
+| --- | --- | --- | --- |
+| [`list_projects`](portal/reference/mcp-tools.md#list_projects) | `project:read` | no | List the projects this client may read. |
+| [`read_project`](portal/reference/mcp-tools.md#read_project) | `project:read` | no | Read one project's identity, ticket summaries, active workstreams and pending approvals. |
+| [`list_tickets`](portal/reference/mcp-tools.md#list_tickets) | `ticket:read` | no | List a project's tickets with status, progress and delivery links. |
+| [`read_ticket`](portal/reference/mcp-tools.md#read_ticket) | `ticket:read` | no | Read one ticket, including its objective, acceptance criteria, workstreams and latest result. |
+| [`list_notes`](portal/reference/mcp-tools.md#list_notes) | `note:read` | no | List a project's rough notes with id, title, status, a short excerpt and updated time. |
+| [`read_note`](portal/reference/mcp-tools.md#read_note) | `note:read` | no | Read one note's full body and state. |
+| [`create_note`](portal/reference/mcp-tools.md#create_note) | `note:create` | yes | File one raw note in a project. |
+| [`propose_work`](portal/reference/mcp-tools.md#propose_work) | `work:propose` | yes | Ask Autopilot to start work on an eligible ticket. |
+| [`create_project`](portal/reference/mcp-tools.md#create_project) | `project:create` | yes | Create a new project with a name and optional description, optionally attaching one repository by its remote URL. |
+
+The full descriptions and input schemas are in the [MCP tool reference](portal/reference/mcp-tools.md).
+<!-- /generated:mcp-tools -->
+
+The scopes a grant can hold:
+
+<!-- generated:mcp-scopes -->
+| Scope | Shown as | In a new grant |
 | --- | --- | --- |
-| `list_projects` | `project:read` | Lists only projects this client has an active grant for. |
-| `read_project` | `project:read` | Project identity, bounded ticket summaries, active work and pending proposals. |
-| `list_tickets` | `ticket:read` | Bounded ticket summaries for one granted project. |
-| `read_ticket` | `ticket:read` | One ticket with objective, acceptance criteria, workstreams and result. |
-| `list_notes` | `note:read` | Bounded note summaries (id, title, status, excerpt, updated time). Only unrefined (raw/shaping) notes unless `includePromoted` / `includeDismissed` is set; promoted notes list the tickets they produced, dismissed notes their reason. |
-| `read_note` | `note:read` | One note in full, with its state, produced tickets and dismissal reason. Reads any state when the id is named. |
-| `create_note` | `note:create` | Writes one raw `project_notes` row, attributed to the client. Never creates a ticket or worker. |
-| `propose_work` | `work:propose` | Creates the same delegation proposal the PM uses. Delegate autonomy may start it; Review and Board leave it for a human. |
+| `project:read` | Read project state | yes |
+| `ticket:read` | Read ticket state | yes |
+| `note:create` | Create project notes | yes |
+| `note:read` | Read project notes | yes |
+| `work:propose` | Propose or start eligible work | yes |
+| `project:create` | Create new projects | no: turned on per client |
+<!-- /generated:mcp-scopes -->
+
+`project:create` reaches beyond the project it is granted on (the new project
+gets the same scopes as the grant that allowed the call), so a new client never
+has it: a person turns it on for one client on purpose.
 
 A grant is per client and per project. A client can be created and granted in
 one step from a project's **Agents** tab, or with the settings endpoints:
 
-```text
-GET    /api/mcp/clients
-POST   /api/mcp/clients                    { name, projectId?, scopes? }
-POST   /api/mcp/clients/:id/revoke
-POST   /api/mcp/clients/:id/rotate
-PUT    /api/mcp/clients/:id/grants/:projectId   { scopes }
-DELETE /api/mcp/clients/:id/grants/:projectId
-GET    /api/mcp/calls?projectId=…
-```
+<!-- generated:routes /api/mcp -->
+| Route | What it does |
+| --- | --- |
+| `GET /api/mcp` | Describe the MCP endpoint |
+| `POST /api/mcp` | Call the MCP endpoint |
+| `GET /api/mcp/calls` | List MCP tool calls |
+| `GET /api/mcp/clients` | List MCP clients |
+| `POST /api/mcp/clients` | Create an MCP client |
+| `PUT /api/mcp/clients/{id}/grants/{projectId}` | Set a client's scopes on a project |
+| `DELETE /api/mcp/clients/{id}/grants/{projectId}` | Remove a client's grant on a project |
+| `POST /api/mcp/clients/{id}/revoke` | Revoke an MCP client |
+| `POST /api/mcp/clients/{id}/rotate` | Rotate an MCP client's token |
+
+Parameters, request bodies and every response: [mcp.yaml](api/mcp.yaml) in the API reference.
+<!-- /generated:routes -->
 
 The settings endpoints use the existing single-user local API boundary. They do
 not change the project's autonomy, worker limit, harness assignment or tracker
 configuration.
+
+## Connect a client
+
+1. Create a client and its token, either in a project's **Agents** tab or
+   with the settings route. The token (`apmcp_…`) is in the answer once and
+   never again:
+
+   ```sh
+   curl -s -X POST http://127.0.0.1:3001/api/mcp/clients \
+     -H 'content-type: application/json' \
+     -d '{"name":"Claude Code","projectId":"proj_notes"}'
+   # {"ok":true,"client":{"id":"mcp_…","tokenPrefix":"apmcp_…","grants":[…]},"token":"apmcp_…"}
+   ```
+
+   With `AUTOPILOT_API_TOKEN` set, this call needs the operator token like any
+   other settings route; the MCP endpoint itself takes only client tokens.
+
+2. Point the client at `POST /api/mcp` with the token as a bearer header. For
+   Claude Code:
+
+   ```sh
+   claude mcp add --transport http autopilot http://127.0.0.1:3001/api/mcp \
+     --header "Authorization: Bearer apmcp_…"
+   ```
+
+   Any client that speaks MCP over HTTP works the same way. To try it by hand:
+
+   ```sh
+   curl -s -X POST http://127.0.0.1:3001/api/mcp \
+     -H "authorization: Bearer apmcp_…" -H 'content-type: application/json' \
+     -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_projects","arguments":{}}}'
+   ```
+
+A tool the client may not use answers with `isError: true` and a sentence
+saying why; a missing or revoked token is `401` before any method runs.
 
 ## Autonomy and eligibility
 

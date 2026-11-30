@@ -95,8 +95,9 @@ pub trait ChatBackend: Send + Sync + 'static {
         Err("This chat cannot be stopped.".to_owned())
     }
 
-    /// `harness` is what the composer has selected, for a decision that
-    /// starts an agent run; a surface whose decisions start none ignores it.
+    /// Decide `target`. `harness` is what the composer has selected, for a
+    /// decision that starts a run (a next-step button); one that does not
+    /// ignores it.
     fn decide(
         &self,
         client: &ApiClient,
@@ -814,12 +815,13 @@ impl ChatSource for ApiChatSource {
             });
             return Task::ready(Ok(None));
         }
-        let (target, decision) = (target.to_owned(), decision.to_owned());
-        // As a send: an explicit choice is used as chosen or the press is refused.
+        // A button that starts a run uses the harness the composer shows, as
+        // a send does, or is refused.
         let harness = match self.selected_harness(cx) {
             Ok(fields) => fields,
             Err(message) => return Task::ready(Err(message)),
         };
+        let (target, decision) = (target.to_owned(), decision.to_owned());
         self.write(
             cx,
             move |backend, client| backend.decide(client, &target, &decision, &harness),

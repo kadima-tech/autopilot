@@ -42,6 +42,8 @@ pub enum PromptPartId {
     DesignHandoff,
     #[contract(rename = "context.file")]
     ContextFile,
+    #[contract(rename = "ui.a2ui")]
+    UiA2ui,
 }
 
 pub fn autopilot_rules() -> &'static str {
@@ -92,6 +94,11 @@ pub fn supervisor_rules() -> &'static str {
 
 pub fn voice_rules() -> &'static str {
     constants::text("VOICE_RULES")
+}
+
+/// How an agent draws A2UI in a conversation the native chat renders.
+pub fn a2ui_prompt() -> &'static str {
+    constants::text("A2UI_PROMPT")
 }
 
 /// Static prompt text by part; `design.handoff` is rendered from the pinned
@@ -167,6 +174,8 @@ pub struct ComposedPrompt {
 pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPrompt {
     use PromptPartId as P;
     let has = |part: PromptPartId| parts.contains(&part);
+    // A2UI is a capability of the conversation, so it travels with the rules.
+    let with_a2ui = |rules: String| if has(P::UiA2ui) { format!("{rules}\n\n{}", a2ui_prompt()) } else { rules };
     let title = ctx.task.as_ref().and_then(|task| task.title);
     let objective = ctx.task.as_ref().and_then(|task| task.objective);
     // Plugins' instructions come before their tools, so a tool list reads as what they refer to.
@@ -199,7 +208,7 @@ pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPr
             P::RoleBreakout => Some(P::ToolPlanningBreakout),
             _ => None,
         };
-        let rules = prompt_part(role).unwrap_or_default().to_string();
+        let rules = with_a2ui(prompt_part(role).unwrap_or_default().to_string());
         // `[...].join("\n\n")` renders a missing title or objective as "".
         let mut pieces: Vec<&str> = Vec::new();
         if let Some(tools) = tools.filter(|part| has(*part)) {
@@ -220,7 +229,7 @@ pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPr
     let design = if has(P::DesignHandoff) { ctx.task.as_ref().and_then(|task| task.design) } else { None };
     let handoff = design_handoff_section(design);
 
-    let system = if conflict_fix { format!("{}\n\n{}", autopilot_rules(), conflict_fix_rules()) } else { autopilot_rules().to_string() };
+    let system = with_a2ui(if conflict_fix { format!("{}\n\n{}", autopilot_rules(), conflict_fix_rules()) } else { autopilot_rules().to_string() });
     let mut task: Vec<String> = vec![
         title.unwrap_or_default().to_string(),
         String::new(),
@@ -271,6 +280,9 @@ pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPr
     }
     if !plugins.is_empty() {
         combined.extend([String::new(), plugins]);
+    }
+    if has(P::UiA2ui) {
+        combined.extend([String::new(), a2ui_prompt().to_string()]);
     }
     ComposedPrompt { system, task: task.join("\n"), combined: combined.join("\n") }
 }

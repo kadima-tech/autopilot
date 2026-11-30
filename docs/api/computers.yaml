@@ -1,0 +1,386 @@
+# Computers, harnesses and accounts: see docs/api/openapi.yaml for how this file is used.
+tag:
+  name: Computers, harnesses and accounts
+  description: |
+    The computers Autopilot works with: runtimes (computers running a worker,
+    which take leases) and client devices (native app installs, which never
+    do). Each presents an X25519 public key and must be approved before it
+    gets leases or a sealed copy of the vault key; the native app is the only
+    place these decisions are made. Also the harnesses runtimes detect, the
+    accounts runs use, and the forges changes go to.
+
+paths:
+  /api/accounts:
+    get:
+      summary: List accounts
+      description: |
+        Every account across harnesses, for Settings → Accounts: each harness
+        profile with the credential it runs with (a vault token or key, a
+        broker subscription, or none), plus subscriptions connected before
+        accounts were profiles. Revoked subscriptions stay listed for seven
+        days.
+      responses:
+        "200":
+          description: The accounts, ordered by harness and name.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accounts: { type: array, items: { $ref: "#/components/schemas/AccountView" } }
+                required: [accounts]
+              example:
+                accounts:
+                  - profileId: prof_a0b12224b6
+                    harnessId: opencode
+                    harnessName: OpenCode
+                    name: Work
+                    methodId: null
+                    methodLabel: null
+                    billing: null
+                    kind: local
+                    status: no_credential
+                    detail: No credential yet, so nothing runs on it. Add one so every computer can use it.
+                    plan: null
+                    brokerAccountId: null
+                    sourcePath: null
+
+  /api/client-devices:
+    get:
+      summary: List client devices
+      description: |
+        Every client device, oldest first: native app installs that presented
+        a public key with the `device.register` command, with their approval
+        state. Removed devices stay listed. `online` and `wrapped` are always
+        false here.
+      responses:
+        "200":
+          description: The devices.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  devices: { type: array, items: { $ref: "#/components/schemas/VaultDeviceView" } }
+                required: [devices]
+              example:
+                devices:
+                  - &device
+                    kind: device
+                    id: cdev_5afedac6ee2a2ec06298
+                    name: Laptop
+                    host: laptop.local
+                    os: macos
+                    arch: arm64
+                    machineId: null
+                    publicKey: "x25519:BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+                    fingerprint: rtfp-5AFE-DAC6-EE2A-2EC0-6298
+                    approvalState: pending
+                    approvedBy: null
+                    approvedAt: null
+                    removedAt: null
+                    online: false
+                    lastSeen: "2026-11-27T10:00:00.000Z"
+                    createdAt: "2026-11-27T10:00:00.000Z"
+                    wrapped: false
+
+  /api/client-devices/{id}/approve:
+    post:
+      summary: Approve a client device
+      description: |
+        Approves the device, recording who and when, which makes it eligible
+        for a sealed copy of the vault key. Approving a rejected or removed
+        device is allowed. Takes no body.
+      parameters:
+        - $ref: "#/components/parameters/ComputersDeviceId"
+      responses:
+        "200":
+          $ref: "#/components/responses/ComputersDevicesChanged"
+        "404":
+          $ref: "#/components/responses/ComputersUnknownDevice"
+
+  /api/client-devices/{id}/reject:
+    post:
+      summary: Reject a client device
+      description: |
+        Rejects the device: it gets nothing, and re-registering the same key
+        keeps it rejected until it is approved. Takes no body.
+      parameters:
+        - $ref: "#/components/parameters/ComputersDeviceId"
+      responses:
+        "200":
+          $ref: "#/components/responses/ComputersDevicesChanged"
+        "404":
+          $ref: "#/components/responses/ComputersUnknownDevice"
+
+  /api/client-devices/{id}/remove:
+    post:
+      summary: Remove a client device
+      description: |
+        Removes the device. It stays listed as removed; registering the same
+        key again makes it a new pending request. Takes no body.
+      parameters:
+        - $ref: "#/components/parameters/ComputersDeviceId"
+      responses:
+        "200":
+          $ref: "#/components/responses/ComputersDevicesChanged"
+        "404":
+          $ref: "#/components/responses/ComputersUnknownDevice"
+
+  /api/forges/repository-owners:
+    get:
+      summary: List where repositories can be created
+      description: |
+        Each forge that can create repositories, with the owners (the user and
+        their organisations) its connected account can create one under. A
+        forge whose owners cannot be read (no connection, re-authorisation
+        needed) is still listed, with `error` saying why.
+      responses:
+        "200":
+          description: The forges.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RepositoryOwnersView" }
+              example:
+                forges:
+                  - { forge: github, label: GitHub, owners: [], error: Connect GitHub before choosing or creating a repository. }
+
+  /api/harnesses:
+    get:
+      summary: List harnesses
+      description: |
+        The harness catalogue overlaid with what each runtime detected: a
+        harness nothing has installed is listed as `missing` rather than left
+        out, and of several reports the healthiest wins. Each carries its
+        profiles, the instances runtimes reported, its settings fields and its
+        model list. An offline runtime's last report is kept, marked stale.
+      responses:
+        "200":
+          description: The harnesses.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  harnesses: { type: array, items: { $ref: "#/components/schemas/HarnessView" } }
+                required: [harnesses]
+
+  /api/providers:
+    get:
+      summary: List repository providers
+      description: |
+        Where changes can go: each forge and the local mirror, with whether it
+        is available, the authenticated account or what is missing, and what
+        it can do. A missing credential is reported, not hidden. The answer is
+        cached briefly.
+      parameters:
+        - name: refresh
+          in: query
+          description: "`1` detects again instead of answering from the cache."
+          schema: { type: string, enum: ["1"] }
+      responses:
+        "200":
+          description: The providers.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  providers: { type: array, items: { $ref: "#/components/schemas/ProviderStatus" } }
+                required: [providers]
+              example:
+                providers:
+                  - id: github
+                    label: GitHub
+                    host: github.com
+                    capabilities: { push: true, changeRequests: true }
+                    available: false
+                    account: null
+                    detail: "no credentials — connect GitHub in Settings, set GITHUB_TOKEN, or run `gh auth login`"
+                  - id: local
+                    label: Local mirror
+                    available: true
+                    account: null
+                    host: null
+                    detail: integrates by fast-forward; no remote or review step
+                    capabilities: { push: false, changeRequests: false }
+
+  /api/runtimes:
+    get:
+      summary: List runtimes
+      description: |
+        Every runtime (a computer running a worker), oldest first, with its
+        online status, what it reported it can run, its active runs, how many
+        agents it runs at once and its approval state. Removed runtimes stay
+        listed.
+      responses:
+        "200":
+          description: The runtimes.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runtimes: { type: array, items: { $ref: "#/components/schemas/RuntimeView" } }
+                required: [runtimes]
+              example:
+                runtimes:
+                  - &runtime
+                    id: rt_local
+                    name: local-runtime
+                    host: localhost
+                    machineId: null
+                    os: linux
+                    arch: x64
+                    status: offline
+                    lastSeen: null
+                    createdAt: "2026-11-27T10:00:00.000Z"
+                    capabilities: { models: [scripted/deterministic], adapters: [scripted, opencode], cwdWorktrees: true }
+                    activeRuns: 0
+                    maxConcurrent: 4
+                    maxConcurrentSetting: null
+                    publicKey: null
+                    fingerprint: null
+                    approvalState: pending
+                    approvedBy: null
+                    approvedAt: null
+                    keyChangedAt: null
+                    rejectedAt: null
+                    removedAt: null
+
+  /api/runtimes/{id}/approve:
+    post:
+      summary: Approve a runtime
+      description: |
+        Approves the runtime, recording who and when and clearing an earlier
+        rejection, removal or key change, and tells the worker hub, which then
+        hands it leases. Takes no body.
+      parameters:
+        - $ref: "#/components/parameters/ComputersRuntimeId"
+      responses:
+        "200":
+          $ref: "#/components/responses/ComputersRuntimesChanged"
+        "404":
+          $ref: "#/components/responses/ComputersUnknownRuntime"
+
+  /api/runtimes/{id}/limit:
+    post:
+      summary: Set how many agents a runtime runs at once
+      description: |
+        Sets the runtime's agent limit (runs, PM turns and design stages
+        together) and tells the worker hub. `null`, or no body, clears the
+        setting so the runtime follows its worker's own setting or the default.
+      parameters:
+        - $ref: "#/components/parameters/ComputersRuntimeId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                maxConcurrent:
+                  type: [integer, "null"]
+                  minimum: 1
+                  maximum: 64
+                  description: "A whole number from 1 to 64 (`MAX_AGENTS_PER_COMPUTER`); a numeric string is read as its number. Null or absent clears the setting."
+            example: { maxConcurrent: 2 }
+      responses:
+        "200":
+          $ref: "#/components/responses/ComputersRuntimesChanged"
+        "400":
+          description: "`maxConcurrent` is not a whole number from 1 to 64."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Choose a whole number from 1 to 64. }
+        "404":
+          $ref: "#/components/responses/ComputersUnknownRuntime"
+
+  /api/runtimes/{id}/reject:
+    post:
+      summary: Reject a runtime
+      description: |
+        Rejects the runtime, drops it from the vault key's recipients and
+        closes its worker socket (code 4003), so it gets no further leases.
+        Takes no body.
+      parameters:
+        - $ref: "#/components/parameters/ComputersRuntimeId"
+      responses:
+        "200":
+          $ref: "#/components/responses/ComputersRuntimesChanged"
+        "404":
+          $ref: "#/components/responses/ComputersUnknownRuntime"
+
+  /api/runtimes/{id}/remove:
+    post:
+      summary: Remove a runtime
+      description: |
+        Removes the runtime, drops it from the vault key's recipients and
+        closes its worker socket (code 4004). It stays listed as removed.
+        Takes no body.
+      parameters:
+        - $ref: "#/components/parameters/ComputersRuntimeId"
+      responses:
+        "200":
+          $ref: "#/components/responses/ComputersRuntimesChanged"
+        "404":
+          $ref: "#/components/responses/ComputersUnknownRuntime"
+
+components:
+  parameters:
+    ComputersRuntimeId:
+      name: id
+      in: path
+      required: true
+      description: The runtime's id.
+      schema: { type: string }
+      example: rt_local
+    ComputersDeviceId:
+      name: id
+      in: path
+      required: true
+      description: The client device's id (`cdev_…`, derived from its key's fingerprint).
+      schema: { type: string }
+      example: cdev_5afedac6ee2a2ec06298
+
+  responses:
+    ComputersRuntimesChanged:
+      description: Done; every runtime as it is now.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ok: { type: boolean, const: true }
+              runtimes: { type: array, items: { $ref: "#/components/schemas/RuntimeView" } }
+            required: [ok, runtimes]
+          example:
+            ok: true
+            runtimes: [*runtime]
+    ComputersUnknownRuntime:
+      description: No runtime has that id.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: Unknown runtime }
+    ComputersDevicesChanged:
+      description: Done; every client device as it is now.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ok: { type: boolean, const: true }
+              devices: { type: array, items: { $ref: "#/components/schemas/VaultDeviceView" } }
+            required: [ok, devices]
+          example:
+            ok: true
+            devices: [*device]
+    ComputersUnknownDevice:
+      description: No client device has that id.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: Unknown client device }
+
