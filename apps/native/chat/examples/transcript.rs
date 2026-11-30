@@ -22,6 +22,8 @@
 //! and `investigate-write` for one write to a live system through it.
 //! `discovery-access` pins the access a blocked discovery asks for while its
 //! run waits, and `discovery-answer` shows the composer answering it.
+//! `discovery-choice` pins discovery's choice of approach: the options it
+//! found, each with what it leaves by hand, while the run waits for the user.
 
 use autopilot_chat::ChatView;
 use autopilot_chat::{
@@ -482,6 +484,55 @@ fn discovery_access() -> ChatEntry {
     }
 }
 
+/// The choice discovery opens when it found materially different approaches:
+/// every option inline, one breaking the user's constraint, while the run waits.
+fn discovery_choice() -> ChatEntry {
+    ChatEntry {
+        key: "apv_choice".into(),
+        turn_id: Some(TURN.into()),
+        created_at: ago(5),
+        role: ChatRole::System,
+        kind: ChatEntryKind::Widget,
+        widget: Some(ChatWidgetData {
+            kind: WidgetKind::Approval,
+            data: json!({
+                "approvalId": "apv_choice",
+                "action": "discovery_choice",
+                "title": "Choose how to solve this ticket",
+                "detail": "Deploys of iam-service fail with P3009: a migration failed on dev and Prisma refuses to apply newer ones.\nThe run waits for you: choose an approach, or write your own.",
+                "scope": {
+                    "projectTaskId": "ptask_1",
+                    "answerLabel": "Write your own",
+                    "approveLabel": "Choose",
+                    "declineLabel": null,
+                    "constraints": ["No database operations by hand"],
+                    "options": [
+                        {
+                            "number": 1, "title": "No-op migration plus a runbook", "size": "Small",
+                            "changes": "Changes: Replaces the failed migration with an empty one and documents the recovery in docs/runbooks/p3009.md.",
+                            "manual": "You would still do by hand: Run `prisma migrate resolve --applied 20261101_p3009` against the dev database; Re-run the deploy pipeline",
+                            "hasManualSteps": true,
+                            "repositories": "Repositories: iam-service",
+                            "risk": null,
+                            "breaks": "Breaks your constraint: \"No database operations by hand\""
+                        },
+                        {
+                            "number": 2, "title": "Resolve mode in the migration runner", "size": "Medium",
+                            "changes": "Changes: Adds a resolve mode the deploy runs before migrating, so a failed migration is settled automatically.",
+                            "manual": "No manual steps: nothing is left for a person to do by hand.",
+                            "hasManualSteps": false,
+                            "repositories": "Repositories: iam-service, migration-runner, deploy-config",
+                            "risk": "Risk: Touches the shared migration runner every service deploys with.",
+                            "breaks": null
+                        }
+                    ]
+                }
+            }),
+        }),
+        ..Default::default()
+    }
+}
+
 /// A one-line approval, pinned beside a taller card.
 fn short_approval() -> ChatEntry {
     ChatEntry {
@@ -508,7 +559,7 @@ fn model(state: &str) -> ChatViewModel {
     }
     let (status, newest) = match state {
         "queued" => ("queued", 12),
-        "discovery-access" | "discovery-answer" => ("running", 12),
+        "discovery-access" | "discovery-answer" | "discovery-choice" => ("running", 12),
         "waiting" | "access" | "github" | "investigate" | "investigate-crowded" | "investigate-target" | "investigate-login" | "investigate-write" => ("pending_approval", 12),
         "completed" => ("completed", 0),
         "failed" => ("failed", 0),
@@ -577,6 +628,8 @@ fn model(state: &str) -> ChatViewModel {
         (vec![write_approval()], ["apv_write".to_owned()].into_iter().collect())
     } else if state == "github" {
         (vec![github_approval()], ["apv_github".to_owned()].into_iter().collect())
+    } else if state == "discovery-choice" {
+        (vec![discovery_choice()], ["apv_choice".to_owned()].into_iter().collect())
     } else if state.starts_with("discovery") {
         (vec![discovery_access()], ["apv_access".to_owned()].into_iter().collect())
     } else if state.starts_with("investigate") {

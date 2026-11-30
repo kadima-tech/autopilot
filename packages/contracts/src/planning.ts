@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ProjectNoteStatus, ProjectNoteTicketLink } from "./index";
-import { DISCOVERY_PACKAGES_MAX, DiscoveryPackageSchema } from "./discovery";
+import { DISCOVERY_PACKAGES_MAX, DiscoveryPackageSchema, UserConstraintsSchema } from "./discovery";
 import { APPLICATION_NAME_MAX, applicationIdSchema } from "./applications";
 
 export const PlanningSettingsSchema = z.object({
@@ -100,6 +100,13 @@ const PlanningActionBase = z.discriminatedUnion("kind", [
     kind: z.literal("delegate"),
     taskId: z.string().min(1),
     objective: z.string().trim().min(1).max(30000),
+    /**
+     * Constraints the user stated in the conversation (for example "no
+     * database operations by hand"), each quoted exactly as they said it.
+     * They are carried verbatim into the worker's brief, and discovery marks
+     * an approach that breaks one.
+     */
+    constraints: UserConstraintsSchema.default([]),
     repoId: z.string().optional(),
     risk: z.enum(["low", "medium", "high", "critical"]).default("low"),
     /**

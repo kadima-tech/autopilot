@@ -12,12 +12,13 @@
 //! autopilot image unavailable … image.add: say why a screenshot could not be captured
 //! autopilot memory propose …    memory.propose: surface a candidate learning
 //! autopilot discovery record …  discovery.record: record what discovery found on an engineering ticket
-//! autopilot discovery wait <id> discovery.record: keep waiting for the user's answer to an access request
+//! autopilot discovery wait <id> discovery.record: keep waiting for the user's answer to an access request or choice
 //! autopilot playbook set …      playbook.record: record how to run, test or screenshot the project
 //! autopilot repo switch …       repo.switch: move the ticket to another repository of the project
 //! autopilot status [--json]     workstream.status: read the work's state as the platform recorded it
 //! autopilot planning <tool> …   planning.<tool>: PM and breakout project tools
-//! autopilot investigate …       investigate: look at a computer, an app on it or a live system, under the user's permission rules
+//! autopilot investigate …       investigate: look at a computer, an app on it or a live system, under the user's permission rules,
+//!                               and propose an agent identity for an environment the run has no access to yet
 //! autopilot desktop …           desktop: drive the run's virtual desktop (projects that turned it on)
 //! autopilot tool <key> …        a tool a plugin provides (files it returns are written to .autopilot/tool-files)
 //! autopilot approval hook       Claude Code's PreToolUse hook
@@ -232,6 +233,7 @@ const USAGE: &str = "usage:
   autopilot investigate request --kind system --target \"<name>\" --grant <grant id|environment> [--env VAR] --scope \"<what and why>\"
   autopilot investigate request --kind control-plane --scope \"<why>\"   (then read runtimes|checkouts|tool-errors)
   autopilot investigate request --kind login --login <gcloud|aws|…> [--computer <c>] --scope \"<why>\"
+  autopilot investigate propose --environment \"<name>\" --kind \"<what it is>\" --identity \"<agent identity>\" --setup manual|pull_request|both [--step \"<owner>: <step>\"]... [--found \"...\"]
   autopilot investigate read --target <name> [--computer <c>] [--lines N] <path|url>
   autopilot investigate run --target <name> [--computer <c>] -- <command>
   autopilot investigate watch --target <name> [--computer <c>] [--label \"...\"] [--for SECONDS] (--log PATH | -- <command>)
@@ -660,8 +662,9 @@ async fn workstream_status(args: &[String], url: &str, auth: &Auth) -> ToolOutco
 }
 
 /// `autopilot discovery record`: what discovery found, written to the ticket.
-/// A block asks the user for the access it names; the command then waits for
-/// their answer, so the run stays open and the agent continues with it.
+/// A block asks the user for the access it names, and options ask them to
+/// choose an approach; the command then waits for their answer, so the run
+/// stays open and the agent continues with it.
 async fn discovery_record(args: &[String], url: &str, auth: &Auth, config: &ToolConfig) -> ToolOutcome {
     let input = match json_input(args) {
         Ok(input) => input,

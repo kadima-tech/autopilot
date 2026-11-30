@@ -31,8 +31,8 @@ export * from "./investigate";
 export * from "./virtual-desktop";
 import { VisualEvidence } from "./visual-evidence";
 import { APPLICATION_NAME_MAX, applicationIdSchema, type ProjectApplication } from "./applications";
-import { DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
-export { DISCOVERY_ACCESS_ACTION } from "./discovery";
+import { DISCOVERY_OPTIONS_MAX, DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
+export { DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION } from "./discovery";
 import type { ProjectTaskInvestigation } from "./repeat-report";
 import type { VirtualDesktopKind, VirtualDesktopOp } from "./virtual-desktop";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
@@ -391,7 +391,14 @@ export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", 
 
 /** A browser-supplied image: base64 (optionally a data URL), not yet stored. */
 /** A chat reference in a command; mirrors `ChatRef` in chat.ts, which imports this module. */
-const ChatRefInput = z.object({ surface: z.enum(["workstream", "planning", "breakout", "design", "canvas"]), id: Id });
+const COMMAND_CHAT_SURFACES = ["workstream", "planning", "breakout", "design", "canvas"] as const;
+const ChatRefInput = z.object({ surface: z.enum(COMMAND_CHAT_SURFACES), id: Id });
+/**
+ * The chat a harness choice is kept for. The supervisor (Head of Product)
+ * sends and stops through its own routes, but its harness picker is chosen
+ * here like every other chat's.
+ */
+const ChatChoiceRefInput = z.object({ surface: z.enum([...COMMAND_CHAT_SURFACES, "supervisor"]), id: Id });
 
 /** Widgets a person can decide through `chat.decide`. */
 /**
@@ -682,6 +689,8 @@ export const EventPayloads = {
     note: z.string().optional(),
     /** The "always allow" rule stored with this decision. */
     rule: z.string().optional(),
+    /** The approach chosen on a discovery choice (1-based). */
+    option: z.number().int().min(1).optional(),
   }),
   "session.started": z.object({
     runId: Id,
@@ -1235,6 +1244,11 @@ export const CommandPayloads = {
      * with `remember` it is where the "don't ask again" rule applies.
      */
     reach: z.enum(["computer", "project"]).optional(),
+    /**
+     * A discovery choice: the number (1-based) of the approach the user
+     * chose. Leave it out and give `note` to choose your own approach.
+     */
+    option: z.number().int().min(1).max(DISCOVERY_OPTIONS_MAX).optional(),
   }),
   "workstream.integrate": z.object({ workstreamId: Id }),
   /**
@@ -2035,7 +2049,7 @@ export const CommandPayloads = {
    * sent without one. No `adapter` returns the chat to its default routing.
    */
   "chat.harness.select": z.object({
-    ref: ChatRefInput,
+    ref: ChatChoiceRefInput,
     adapter: z.string().trim().min(1).max(80).nullable().optional(),
     model: z.string().trim().max(200).nullable().optional(),
     profileId: z.string().trim().min(1).max(200).nullable().optional(),

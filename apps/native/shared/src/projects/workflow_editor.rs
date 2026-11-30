@@ -174,6 +174,23 @@ pub struct ContainerOffer {
     pub harness_choice: bool,
 }
 
+impl ContainerOffer {
+    /// A trigger: it accepts nothing and sends what happened outside the
+    /// graph into it, such as Main branch CI.
+    pub fn is_trigger(&self) -> bool {
+        self.subscribes.is_empty() && !self.emits.is_empty()
+    }
+
+    /// The line under its title: what a trigger sends, else its capability.
+    pub fn subtitle(&self) -> String {
+        if self.is_trigger() {
+            format!("sends {}", self.emits.join(", "))
+        } else {
+            self.capability.clone()
+        }
+    }
+}
+
 /// Built-in containers whose plugin is not switched off, then node
 /// contributions those plugins declared that are not already in the catalog.
 pub fn container_offers(plugins: &[InstalledPlugin]) -> Vec<ContainerOffer> {
@@ -296,7 +313,7 @@ impl EditError {
         match self {
             Self::NodeLimit => "This workflow already has as many nodes as it can hold.".into(),
             Self::LinkLimit => "This workflow already has as many links as it can hold.".into(),
-            Self::SelfLink => "A node cannot connect to itself.".into(),
+            Self::SelfLink => "A node connects to itself only to loop back an action it both sends and accepts.".into(),
             Self::DuplicateLink => "Those nodes are already connected.".into(),
             Self::MissingNode => "That node is no longer on the canvas.".into(),
             Self::MissingLink => "That line is no longer on the canvas.".into(),
@@ -418,20 +435,23 @@ impl WorkflowCanvas {
         &self.edges
     }
 
-    /// Containers Add node can place. Given a node a line was dragged from,
-    /// only those that accept one of its actions.
+    /// Containers Add node can place, triggers first. Given a node a line
+    /// was dragged from, only those that accept one of its actions.
     pub fn catalog(&self, from: Option<&str>) -> Vec<AddableNode> {
         let sends = from.and_then(|from| self.offer_for(from)).map(|offer| offer.emits.clone());
-        self.offers
+        let mut listed: Vec<AddableNode> = self
+            .offers
             .iter()
             .filter(|offer| sends.as_ref().is_none_or(|sends| sends.iter().any(|event| offer.subscribes.contains(event))))
             .map(|offer| AddableNode {
                 id: offer.id.clone(),
                 title: offer.title.clone(),
-                subtitle: offer.capability.clone(),
-                role: NodeRole::Step,
+                subtitle: offer.subtitle(),
+                role: if offer.is_trigger() { NodeRole::Trigger } else { NodeRole::Step },
             })
-            .collect()
+            .collect();
+        listed.sort_by_key(|node| node.role != NodeRole::Trigger);
+        listed
     }
 
     pub fn selection(&self) -> Option<&Selection> {
@@ -657,10 +677,19 @@ impl WorkflowCanvas {
         true
     }
 
+    /// Whether a line from `node` dropped back on it makes a loop: it sends
+    /// something it accepts. Anywhere else a drop on itself is no edit.
+    pub fn can_loop(&self, node: &str) -> bool {
+        self.choices(node, node).iter().any(|choice| choice.accepted)
+    }
+
     /// Link two nodes with the first action the source sends that the target
     /// accepts, and the first response the target sends that the source accepts.
+    /// A node links to itself only to loop back something it both sends and
+    /// accepts (Engineering's `ci.failed`); a loop carries no response.
     pub fn connect(&mut self, from: &str, to: &str) -> Result<(), EditError> {
-        if from == to {
+        let looped = from == to;
+        if looped && !self.can_loop(from) {
             return Err(EditError::SelfLink);
         }
         if self.workflow.nodes.iter().all(|node| node.id != from) || self.workflow.nodes.iter().all(|node| node.id != to) {
@@ -691,7 +720,7 @@ impl WorkflowCanvas {
         let response = self
             .offer_for(from)
             .zip(self.offer_for(to))
-            .filter(|_| !into_lead)
+            .filter(|_| !into_lead && !looped)
             .and_then(|(source, target)| target.emits.iter().find(|event| source.subscribes.contains(event) && !answered_already(event)).cloned());
         self.workflow.links.push(ProjectWorkflowLink {
             from: from.to_owned(),
@@ -843,7 +872,8 @@ impl WorkflowCanvas {
         let node = self.workflow.nodes.iter().find(|node| node.id == id)?;
         let offer = self.offer_for(id);
         let stored = node.config.as_ref();
-        let lead = self.lead_id().filter(|lead| lead != id);
+        // A trigger only sends what happened outside the graph: it has nothing to report.
+        let lead = self.lead_id().filter(|lead| lead != id && !offer.is_some_and(ContainerOffer::is_trigger));
         Some(NodeDetails {
             reports_to: lead.as_deref().map(|lead| self.title(lead)),
             report: self.report(id),
@@ -960,15 +990,16 @@ impl WorkflowCanvas {
             .iter()
             .map(|node| {
                 let stored = read_position(&node.rest);
+                let offer = offer_of(&self.offers, node);
                 let role = if entry.as_deref() == Some(node.id.as_str()) {
                     NodeRole::Entry
-                } else if !incoming.iter().any(|target| target == &node.id) {
+                } else if offer.is_some_and(ContainerOffer::is_trigger) || !incoming.iter().any(|target| target == &node.id) {
                     NodeRole::Trigger
                 } else {
                     NodeRole::Step
                 };
                 let (x, y) = stored.unwrap_or((0., 0.));
-                let subtitle = offer_of(&self.offers, node).map(|offer| offer.capability.clone()).unwrap_or_else(|| node.plugin.clone());
+                let subtitle = offer.map(ContainerOffer::subtitle).unwrap_or_else(|| node.plugin.clone());
                 (CanvasNode { id: node.id.clone(), title: node.title.clone(), subtitle, role, x, y }, stored.is_some())
             })
             .collect();
@@ -1478,6 +1509,46 @@ mod tests {
         assert!(design.iter().any(|entry| entry.action == MenuAction::Delete && entry.enabled));
         let line = canvas.menu(&MenuTarget::Edge(0, EdgePart::Action));
         assert_eq!(line.iter().map(|entry| entry.label.as_str()).collect::<Vec<_>>(), ["Edit action", "Delete line"]);
+    }
+
+    /// The built-in CI plugin as the control plane lists it, from its own manifest.
+    fn ci_canvas() -> WorkflowCanvas {
+        let manifest: Value = serde_json::from_str(include_str!("../../../../../plugins/ci-responder/plugin.json")).unwrap();
+        let ci: InstalledPlugin = serde_json::from_value(json!({ "manifest": manifest, "enabled": true, "builtin": true })).unwrap();
+        let plugins = vec![installed("autopilot.planning", true, vec![]), installed("autopilot.engineering", true, vec![]), ci];
+        WorkflowCanvas::showing(default_project_workflow().clone(), container_offers(&plugins))
+    }
+
+    #[test]
+    fn ci_goes_through_engineering_from_a_trigger_and_a_loop() {
+        let mut canvas = ci_canvas();
+        let listed = canvas.catalog(None);
+        assert_eq!(listed[0].title, "Main branch CI", "the trigger leads the Add node menu");
+        assert_eq!(listed[0].role, NodeRole::Trigger);
+        assert_eq!(listed[0].subtitle, "sends ci.status_changed");
+        assert!(listed.iter().all(|node| node.title != "CI fix"), "no separate fix node: Engineering takes it");
+
+        // A merge that breaks main: an external event into the same Engineering flow as a ticket.
+        let main = canvas.add_node("autopilot.ci-responder/main", (0., 300.), None).unwrap();
+        canvas.connect(&main, "engineering").unwrap();
+        assert_eq!(canvas.workflow().links[link_index(&canvas, &main, "engineering")].trigger.as_deref(), Some("ci.status_changed"));
+        assert_eq!(canvas.node_details(&main).unwrap().options[0].0.id, "attribution");
+
+        // A ticket's red branch: Engineering's ci.failed, looped back to Engineering.
+        canvas.connect("engineering", "engineering").unwrap();
+        let looped = &canvas.workflow().links[link_index(&canvas, "engineering", "engineering")];
+        assert_eq!(looped.trigger.as_deref(), Some("ci.failed"));
+        assert_eq!(looped.response, None, "a loop carries no response");
+        let options = canvas.node_details("engineering").unwrap().options;
+        assert!(options.iter().any(|(option, value)| option.id == "ci-attempts" && value == &json!(2)));
+        assert!(canvas.edge_paths().iter().any(|path| path.label.as_deref() == Some("ci.failed")), "the loop is drawn");
+
+        // Triggers stay triggers; a loop needs something the node sends and accepts.
+        assert_eq!(canvas.node(&main).unwrap().role, NodeRole::Trigger);
+        assert!(matches!(canvas.connect("planning", &main), Err(EditError::NothingAccepted { .. })));
+        assert!(canvas.can_loop("engineering") && !canvas.can_loop("design"));
+        assert_eq!(canvas.connect("design", "design"), Err(EditError::SelfLink));
+        round_trips(&canvas);
     }
 
     #[test]

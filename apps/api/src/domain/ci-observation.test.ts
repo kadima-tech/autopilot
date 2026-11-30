@@ -59,7 +59,7 @@ test("a CI reading is recorded once when it changes, and the view presents it", 
   assert.equal(view?.presentation.active, true);
 });
 
-test("the CI watch reads only workstreams awaiting review", async (t) => {
+test("the CI watch reads open workstreams with a branch, not finished ones", async (t) => {
   const { db } = await seeded(t);
   const asked: string[][] = [];
   await new CiWatch(db, { summaries: async (ids: string[]) => (asked.push(ids), []) }, 0).tick();

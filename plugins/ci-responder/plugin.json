@@ -1,20 +1,46 @@
 {
   "manifestVersion": 1,
   "id": "autopilot.ci-responder",
-  "name": "CI fix",
-  "version": "1.0.0",
-  "description": "When a project's default branch goes red, start one engineer to fix it. Opt in by adding this node to the project's workflow. It has no screen of its own.",
-  "source": { "kind": "builtin" },
+  "name": "CI",
+  "version": "1.2.0",
+  "description": "CI events for a project's workflow. Main branch CI is a trigger: linked to Engineering, a merge that breaks the default branch gets one fix run. It also reads ticket branches' CI so Engineering can send ci.failed, which a workflow loops back to the engineer. Nothing happens until the project's workflow links them. No node has a screen of its own.",
+  "source": {
+    "kind": "builtin"
+  },
   "permissions": [],
-  "server": { "entry": "server.ts", "api": 1 },
+  "server": {
+    "entry": "server.ts",
+    "api": 1
+  },
   "contributes": [
     {
-      "id": "fix",
+      "id": "main",
       "kind": "node",
-      "title": "CI fix",
-      "capability": "ci",
-      "subscribes": ["ci.status_changed"],
-      "emits": ["ticket.ready"]
+      "title": "Main branch CI",
+      "capability": "ci.main",
+      "subscribes": [],
+      "emits": [
+        "ci.status_changed"
+      ],
+      "options": [
+        {
+          "id": "attribution",
+          "title": "Start a fix for",
+          "kind": "choice",
+          "help": "A red default branch is sent to Engineering only when a merged pull request made it red; anything else is reported to you.",
+          "default": "merge",
+          "choices": [
+            {
+              "value": "merge",
+              "title": "A merge that broke it"
+            },
+            {
+              "value": "any",
+              "title": "Any red default branch"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

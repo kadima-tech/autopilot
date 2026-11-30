@@ -93,10 +93,15 @@ pub struct PlanningScreen {
     remembered: BTreeMap<String, String>,
     /// A conversation to open once the overview has it (a new breakout).
     want: Option<String>,
+    /// The project manager's conversation (or the external agents' one):
+    /// what every tab's header and composer speak to. Never a breakout.
     chat: Option<(PlanningConversation, Chat)>,
+    _chat_subs: Vec<Subscription>,
+    /// The breakout open as a thread inside `chat`. Only the Conversation
+    /// tab shows it; every other tab keeps the PM thread.
+    thread: Option<(PlanningConversation, Chat)>,
+    _thread_subs: Vec<Subscription>,
     creating: bool,
-    _intents: Option<Subscription>,
-    _chat_events: Option<Subscription>,
     tab: PlanningTab,
     /// One focus handle per primary tab, so the strip is keyboard-navigable.
     /// The tab row, as the layout orders it.
@@ -166,8 +171,18 @@ impl EventEmitter<ScreenEvent> for PlanningScreen {}
 impl PlanningScreen {
     /// The open conversation's last turn, for the status bar.
     pub fn chat_turn(&self, cx: &gpui::App) -> Option<autopilot_shared::chat::ChatTurnState> {
-        let (_, chat) = self.chat.as_ref()?;
+        let (_, chat) = self.shown()?;
         chat.read(cx).source().read(cx).view().turn.clone()
+    }
+
+    /// The conversation the open tab shows and its composer sends to: the
+    /// open breakout on the Breakouts tab, where it is a subview in place of
+    /// the list, and the PM thread everywhere else.
+    fn shown(&self) -> Option<&(PlanningConversation, Chat)> {
+        match self.tab {
+            PlanningTab::Breakouts => self.thread.as_ref().or(self.chat.as_ref()),
+            _ => self.chat.as_ref(),
+        }
     }
 
     pub fn new(
@@ -252,9 +267,10 @@ impl PlanningScreen {
             remembered,
             want: None,
             chat: None,
-            _chat_events: None,
+            _chat_subs: Vec::new(),
+            thread: None,
+            _thread_subs: Vec::new(),
             creating: false,
-            _intents: None,
             tab,
             tabs,
             tab_focus,
@@ -357,8 +373,8 @@ impl PlanningScreen {
             self.overview = None;
             self.in_flight.update(cx, |panel, cx| panel.set_loading(cx));
             self.chat = None;
-            self._intents = None;
-            self._chat_events = None;
+            self._chat_subs.clear();
+            self.close_thread();
             self.error = None;
             self.write_error = None;
             self.history = Loaded::default();
@@ -389,7 +405,7 @@ impl PlanningScreen {
 
     pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
         self.others.on_stream(message, cx);
-        if let Some((_, chat)) = &self.chat {
+        for (_, chat) in self.chat.iter().chain(&self.thread) {
             let source = chat.read(cx).source().clone();
             source.update(cx, |source, cx| source.on_stream(message, cx));
         }
@@ -454,7 +470,11 @@ impl PlanningScreen {
                             .update(cx, |panel, cx| panel.set_initiatives(initiatives, cx));
                         this.overview = Some(overview);
                         this.sync_transcript(cx);
-                        let open = this.chat.as_ref().map(|(c, _)| c.id.clone());
+                        let open = this
+                            .thread
+                            .as_ref()
+                            .or(this.chat.as_ref())
+                            .map(|(c, _)| c.id.clone());
                         let wanted = this
                             .want
                             .clone()
@@ -468,7 +488,10 @@ impl PlanningScreen {
                         }
                         match wanted {
                             Some(id) => this.select(id, cx),
-                            None => this.chat = None,
+                            None => {
+                                this.chat = None;
+                                this.close_thread();
+                            }
                         }
                     }
                     Err(error) => {
@@ -751,7 +774,7 @@ impl PlanningScreen {
     }
 
     fn render_main(&self, cx: &mut Context<Self>) -> AnyElement {
-        let chat = self.chat.as_ref().map(|(_, chat)| chat.clone());
+        let chat = self.shown().map(|(_, chat)| chat.clone());
         let other = self.others.element();
         let refinement = self.refinement_session(cx).map(|(session, _)| session);
         let on_own_tab = other.is_none();
@@ -761,6 +784,8 @@ impl PlanningScreen {
                 chat.is_none().then(|| self.render_no_conversation(cx))
             }
             PlanningTab::History => Some(self.render_history(cx)),
+            // An open breakout is the tab's subview, in place of the list.
+            PlanningTab::Breakouts if self.thread.is_some() => None,
             PlanningTab::Breakouts => Some(self.render_breakouts(cx)),
             PlanningTab::Notes => Some(self.render_notes(cx)),
             PlanningTab::Memory => Some(self.render_memory(cx)),
@@ -791,7 +816,7 @@ impl PlanningScreen {
             .children(body)
             .when_some(
                 chat.filter(|_| on_own_tab && self.tab.keeps_composer()),
-                |el, chat| match refinement.filter(|_| self.tab == PlanningTab::Conversation) {
+                |el, chat| match refinement.filter(|_| self.tab == PlanningTab::Breakouts) {
                     // A refinement session has its own arrangement: notes,
                     // conversation and drafts together.
                     Some(session) => el.child(self.render_refinement(session, chat, cx)),

@@ -13,6 +13,7 @@ use super::{detail, tone_line, AttentionCard};
 use crate::registry::{ChatWidget, WidgetCx};
 use crate::write::decide_key;
 use autopilot_shared::actions::Command;
+use autopilot_shared::chat::choice::{choose_decision, choose_label, chosen_option, ChoiceOption, DiscoveryChoice};
 use autopilot_shared::chat::{approval_answer, approval_answer_question, ChatEntry, ChatWidgetData};
 use autopilot_shared::investigate::{
     behavior_pill, decline_question, dont_ask_again_label, reach_at, reach_key, reach_options, InvestigationApproval,
@@ -32,11 +33,16 @@ pub const AUTO_APPROVE: &str = "auto";
 /// Test selectors for an investigation card and its row of decisions.
 pub const INVESTIGATION_CARD: &str = "investigation-card";
 pub const INVESTIGATION_ACTIONS: &str = "investigation-actions";
+/// Test selector for a discovery choice card.
+pub const CHOICE_CARD: &str = "discovery-choice-card";
 
 /// The command a decision on an approval card sends. Every chat that shows
 /// approval cards (a workstream's, a design review's) decides them with it;
 /// `None` for a decision that is not an approval's.
 pub fn approval_command(approval_id: &str, decision: &str) -> Option<Command> {
+    if let Some(number) = chosen_option(decision) {
+        return Some(Command::choose_option(approval_id, number));
+    }
     if let Some(answer) = approval_answer(decision) {
         return Some(Command::answer_approval(approval_id, answer));
     }
@@ -182,6 +188,98 @@ impl Approval {
     }
 }
 
+impl Approval {
+    /// Discovery's choice of approach: every option inline with what it
+    /// changes, what is left by hand, the repositories it touches and its
+    /// size, a Choose button on each, and "Write your own".
+    fn choice(ctx: &WidgetCx, approval: &str, choice: DiscoveryChoice) -> AnyElement {
+        let base = theme().base;
+        let answer = ctx.actions.answer.clone();
+        let question = approval_answer_question(approval);
+        let own = Button::new(SharedString::from(format!("{approval}:own")), choice.own_label.clone())
+            .disabled(ctx.write.busy())
+            .on_click(move |_: &ClickEvent, window, cx| answer(&question, window, cx));
+        let body = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .p(px(12.))
+            .text_size(text::control())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(15.)).child(choice.title.clone()))
+                    .child(Pill::new("needs_action", "Needs your choice")),
+            )
+            .when(!choice.detail.is_empty(), |el| el.child(div().text_color(color(base.dim)).child(choice.detail.clone())))
+            .when_some(choice.constraints_line(), |el, line| {
+                el.child(div().text_size(text::small()).text_color(color(base.amber)).child(line))
+            })
+            .children(choice.options.iter().map(|option| Self::option(ctx, approval, option)))
+            .child(div().flex().items_center().gap(px(8.)).pt(px(2.)).child(own).child(
+                div().text_size(text::small()).text_color(color(base.dim)).child("Describe another approach; the agent continues with it."),
+            ));
+        div()
+            .id(SharedString::from(format!("choice-{approval}")))
+            .debug_selector(|| CHOICE_CARD.to_owned())
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .rounded(px(6.))
+            .overflow_hidden()
+            .bg(color(base.panel))
+            .border_1()
+            .border_color(color(base.line))
+            .child(div().w(px(2.)).flex_none().bg(color(base.amber)))
+            .child(body)
+            .into_any_element()
+    }
+
+    /// One option: its title, size and tags, the facts, and its Choose button.
+    fn option(ctx: &WidgetCx, approval: &str, option: &ChoiceOption) -> AnyElement {
+        let base = theme().base;
+        let choose = Self::button(ctx, approval, &choose_decision(option.number), choose_label(option));
+        let choose = if option.breaks.is_some() { choose } else { choose.primary() };
+        div()
+            .flex()
+            .gap(px(10.))
+            .p(px(10.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(color(base.line))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{}. {}", option.number, option.title)))
+                            .child(Pill::new("backlog", option.size.clone()))
+                            .children(option.tags().into_iter().map(|(status, label)| Pill::new(status, label))),
+                    )
+                    .children(option.facts().into_iter().map(|fact| {
+                        div().text_size(text::small()).text_color(color(base.dim)).child(fact.to_owned())
+                    }))
+                    .when_some(option.breaks.clone(), |el, breaks| {
+                        el.child(div().text_size(text::small()).text_color(color(base.red)).child(breaks))
+                    }),
+            )
+            .child(div().flex_none().child(choose))
+            .into_any_element()
+    }
+}
+
 impl ChatWidget for Approval {
     fn kind(&self) -> &'static str {
         "approval"
@@ -204,6 +302,9 @@ impl ChatWidget for Approval {
         }
         if let Some(card) = InvestigationApproval::from_data(&data) {
             return Self::investigation(ctx, &approval, card);
+        }
+        if let Some(choice) = DiscoveryChoice::from_data(&data) {
+            return Self::choice(ctx, &approval, choice);
         }
         let labels = data.approval_labels();
         let detail_text = match (data.text("detail"), data.always_asks()) {

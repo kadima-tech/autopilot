@@ -1488,7 +1488,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(toolResultStatus(result)).send(result);
   });
 
-  /** `autopilot discovery wait`: the user's answer to the run's access request, while the run holds on it. */
+  /** `autopilot discovery wait`: the user's answer to the run's access request or choice of approach, while the run holds on it. */
   app.post("/api/agent/tools/discovery/status", async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const result = await commands.discoveryAccessStatus({
@@ -1647,14 +1647,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       {
         name: "record_discovery",
         description:
-          "Record what discovery found on an engineering ticket before implementing: what was inspected and what could not be, the risks, and a recommendation (proceed, split or blocked on missing access). The agent never splits a ticket itself.",
+          "Record what discovery found on an engineering ticket before implementing: what was inspected and what could not be, the risks, and a recommendation (proceed, split, options when approaches differ materially, or blocked on missing access). The agent never splits a ticket or chooses among options itself.",
         method: "POST",
         endpoint: "/api/agent/tools/discovery",
         input: {
           type: "object",
           required: ["recommendation"],
           properties: {
-            recommendation: { type: "string", enum: ["proceed", "split", "blocked"] },
+            recommendation: { type: "string", enum: ["proceed", "split", "options", "blocked"] },
             summary: { type: "string", description: "What was found." },
             inspected: { type: "array", items: { type: "string" }, description: "What was inspected." },
             couldNotInspect: { type: "array", items: { type: "string" }, description: "What could not be inspected." },
@@ -1664,6 +1664,23 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
               type: "array",
               description: "For split: at least two work packages and the risk each removes.",
               items: { type: "object", properties: { title: { type: "string" }, risk: { type: "string" } } },
+            },
+            options: {
+              type: "array",
+              description:
+                "For options: two or more materially different approaches. Each says what it changes, every manual step left for a person, the repositories it touches, its size (small, medium, large), its risk, and the user's constraints it breaks, quoted exactly.",
+              items: {
+                type: "object",
+                properties: {
+                  title: { type: "string" },
+                  changes: { type: "string" },
+                  manualSteps: { type: "array", items: { type: "string" } },
+                  repositories: { type: "array", items: { type: "string" } },
+                  size: { type: "string", enum: ["small", "medium", "large"] },
+                  risk: { type: "string" },
+                  violates: { type: "array", items: { type: "string" } },
+                },
+              },
             },
             reproduction: {
               type: "object",

@@ -65,6 +65,26 @@ pub struct ChatRefInput {
     pub id: String,
 }
 
+/// The chats a harness choice may be kept for: the command surfaces and the
+/// supervisor, which sends through its own route but picks its harness here.
+#[contract]
+pub enum ChatChoiceSurface {
+    Workstream,
+    Planning,
+    Breakout,
+    Design,
+    Canvas,
+    Supervisor,
+}
+
+/// The chat a harness choice is kept for.
+#[contract]
+pub struct ChatChoiceRefInput {
+    pub surface: ChatChoiceSurface,
+    #[contract(id)]
+    pub id: String,
+}
+
 /// The gesture that caused a board write.
 #[contract(derive(Default))]
 pub enum BoardStartTrigger {
@@ -152,6 +172,10 @@ pub struct ApprovalResolve {
     /// An investigation approval's reach: the computer it was asked for, or
     /// every computer the project uses.
     pub reach: Option<ApprovalReach>,
+    /// A discovery choice: the number (1-based) of the approach the user
+    /// chose. Left out with a `note`, the user chose their own approach.
+    #[contract(min = 1, max = crate::discovery::DISCOVERY_OPTIONS_MAX)]
+    pub option: Option<i64>,
 }
 
 /// Where an investigation approval applies.
@@ -1037,7 +1061,7 @@ pub struct ChatStop {
 /// kept until changed and applied to every turn sent without one.
 #[contract]
 pub struct ChatHarnessSelect {
-    pub r#ref: ChatRefInput,
+    pub r#ref: ChatChoiceRefInput,
     /// Null or omitted returns the chat to its default routing.
     #[contract(trim, min = 1, max = 80, nullish)]
     pub adapter: Option<String>,
