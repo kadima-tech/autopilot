@@ -21,7 +21,7 @@ import {
   type WorkspaceCheckout,
   type WorkspaceTransport,
 } from "@autopilot/contracts";
-import { WORKER_PROTOCOL_VERSION, agentsPerComputer, readLeaseMessage, type WorkerPluginPackage } from "@autopilot/contracts";
+import { WORKER_PROTOCOL_VERSION, agentsPerComputer, readLeaseMessage, type VirtualDesktopOp, type WorkerPluginPackage } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { type AuthConfig, workerAuthorized } from "./auth";
 import { claimRuntimeIdentity } from "./runtime-identity";
@@ -155,6 +155,8 @@ interface SocketEntry {
   investigate: boolean;
   /** Opens grant credentials for live-system investigation commands. */
   investigateLive: boolean;
+  /** It advertised `capabilities.desktop`: it runs `desktop.exec`. */
+  desktop: boolean;
   protocol: number;
   /** The worker process behind this socket; a restart gets a new id. */
   incarnation: string | null;
@@ -605,6 +607,49 @@ export class WorkerHub {
     });
   }
 
+  /**
+   * One operation on a run's virtual desktop, on the computer the run is on.
+   * Never sent elsewhere: a desktop must not start on another computer, and
+   * never on the user's own screen.
+   */
+  desktopExec(input: {
+    runtimeId: string;
+    runId: string;
+    op: VirtualDesktopOp;
+    image: string;
+    args: Record<string, unknown>;
+    timeoutMs: number;
+  }): Promise<RuntimeRequestResult> {
+    const entry = this.sockets.get(input.runtimeId);
+    if (!entry || entry.ws.readyState !== WebSocket.OPEN) {
+      return Promise.resolve({ ok: false, detail: `The computer ${input.runtimeId} this run is on is not connected, so no virtual desktop can start.` });
+    }
+    if (!entry.desktop) {
+      return Promise.resolve({
+        ok: false,
+        detail: `The worker on ${input.runtimeId} is too old to run a virtual desktop; it updates itself to the latest main, or the user updates it. Nothing was started on the user's own screen.`,
+      });
+    }
+    const seconds = Math.max(1, Math.round(input.timeoutMs / 1000));
+    return this.requestRuntime({
+      runtimeId: input.runtimeId,
+      doing: `running desktop ${input.op}`,
+      nobody: "No runtime is online.",
+      // A little longer than the worker's own limit, so its answer arrives first.
+      timeoutMs: input.timeoutMs + 15_000,
+      timeoutDetail: `The computer did not answer desktop ${input.op} within ${seconds} seconds.`,
+      message: (requestId) => ({
+        type: "desktop.exec",
+        requestId,
+        runId: input.runId,
+        op: input.op,
+        image: input.image,
+        args: input.args,
+        timeoutMs: input.timeoutMs,
+      }),
+    });
+  }
+
   /** End a running `investigateExec`; its result arrives with the output so far. */
   stopInvestigation(runtimeId: string, requestId: string): boolean {
     const entry = this.sockets.get(runtimeId);
@@ -779,6 +824,7 @@ export class WorkerHub {
             checkoutOnDemand: msg.capabilities?.checkoutOnDemand === true,
             investigate: msg.capabilities?.investigate === true,
             investigateLive: msg.capabilities?.investigateLive === true,
+            desktop: msg.capabilities?.desktop === true,
             protocol,
             incarnation:
               typeof msg.incarnation === "string" && msg.incarnation.trim()

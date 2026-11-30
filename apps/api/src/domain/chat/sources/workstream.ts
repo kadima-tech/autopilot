@@ -6,6 +6,7 @@ import {
   profileBillingMode,
   projectBillingMode,
   projectHarnessPolicy,
+  projectVirtualDesktop,
 } from "@autopilot/contracts";
 import type { Db } from "../../../db";
 import { attachmentMetadata, attachmentPayloads, runInputAttachmentIds } from "../../attachments";
@@ -46,6 +47,7 @@ import { prepareDiscoveryRun } from "../../discovery";
 import { prepareInvestigationRun } from "../../repeat-report";
 import { projectRepos, repoSwitchOffered, repoSwitchPrompt } from "../../repo-switch";
 import { investigatePrompt } from "../../investigate";
+import { desktopPrompt } from "../../virtual-desktop";
 import {
   MAX_RUN_RECOVERIES,
   markRunResumed,
@@ -883,6 +885,12 @@ export class WorkstreamTurnSource implements TurnSource {
       approvalUrl: `${this.apiBaseUrl}${TOOL_APPROVAL_PATH}`,
       token: toolToken,
     };
+    // The project's settings decide which tools apply (the virtual desktop) and how the run is billed.
+    const projectConfigRow = await this.db.one<Row>(
+      `select p.configuration from workstreams w join projects p on p.id = w.project_id where w.id = $1`,
+      [wsId],
+    );
+    const projectConfiguration = await effectiveConfiguration(this.db, projectConfigRow?.configuration);
     // A project with another repository lets the agent move there when this
     // checkout turns out to be the wrong one; a conflict-fix run repairs this
     // branch and never moves.
@@ -904,6 +912,8 @@ export class WorkstreamTurnSource implements TurnSource {
         "repo.switch": switchable ? `${this.apiBaseUrl}/api/agent/tools/repo-switch` : null,
         investigate: `${this.apiBaseUrl}/api/agent/tools/investigate`,
         "workstream.status": `${this.apiBaseUrl}/api/agent/tools/status`,
+        // Opt-in per project: without it the run has no desktop tool and tests as before.
+        desktop: projectVirtualDesktop(projectConfiguration).enabled ? `${this.apiBaseUrl}/api/agent/tools/desktop` : null,
       },
     });
     // The prompt is built from the advertised URLs, so a revoked tool must not
@@ -929,11 +939,6 @@ export class WorkstreamTurnSource implements TurnSource {
     // run states whether it draws on the subscription or API credits. A
     // subscription choice with no healthy broker account fails here; it never
     // falls back to credits.
-    const projectConfigRow = await this.db.one<Row>(
-      `select p.configuration from workstreams w join projects p on p.id = w.project_id where w.id = $1`,
-      [wsId],
-    );
-    const projectConfiguration = await effectiveConfiguration(this.db, projectConfigRow?.configuration);
     const resolvedBilling = await resolveBilling(this.db, {
       adapter: run.adapter,
       profileId: run.profile_id ? String(run.profile_id) : null,
@@ -1022,6 +1027,7 @@ export class WorkstreamTurnSource implements TurnSource {
     if (granted.has("playbook.record")) task.objective += playbookRecordPrompt(playbook);
     if (granted.has("repo.switch")) task.objective += repoSwitchPrompt(projectRepoList, project?.repo_id);
     if (granted.has("investigate")) task.objective += investigatePrompt();
+    if (granted.has("desktop")) task.objective += desktopPrompt();
     // A second report of the same failure starts with an investigation run,
     // which needs the investigate tool; the run after it is briefed with the
     // note. Without the tool the ticket runs as any other.

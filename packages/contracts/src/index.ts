@@ -28,11 +28,13 @@ export * from "./tool-approval";
 export * from "./github-access";
 export * from "./access-grants";
 export * from "./investigate";
+export * from "./virtual-desktop";
 import { VisualEvidence } from "./visual-evidence";
 import { APPLICATION_NAME_MAX, applicationIdSchema, type ProjectApplication } from "./applications";
 import { DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
 export { DISCOVERY_ACCESS_ACTION } from "./discovery";
 import type { ProjectTaskInvestigation } from "./repeat-report";
+import type { VirtualDesktopOp } from "./virtual-desktop";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
 import type { AccountState } from "./accounts";
 import { AttachmentRef, Id, ImageOutput, MAX_ATTACHMENTS, type AttachmentData } from "./attachments";
@@ -4183,6 +4185,8 @@ export type WorkerHello = {
     investigate?: boolean;
     /** Opens `investigate.exec` grant credentials into the command's environment; older workers must not receive one. */
     investigateLive?: boolean;
+    /** Runs `desktop.exec`: it can start a virtual desktop for a run; older workers must not receive one. */
+    desktop?: boolean;
     /** The commit the worker was built from, when its supervisor knows it. */
     commit?: string;
     /** Why its supervisor cannot update it to the latest main (local changes, another branch, a failed build). */
@@ -4637,6 +4641,24 @@ export type ControlToWorker =
       /** Stop a running `investigate.exec`; it answers with its result so far. */
       type: "investigate.stop";
       requestId: string;
+    }
+  | {
+      /**
+       * One operation on a run's virtual desktop (`autopilot desktop <op>`),
+       * answered with `workspace.exec.result`: `output` says what happened and
+       * a screenshot travels as `screenshot`. The worker owns the desktop and
+       * deletes it when the run ends. Sent only to a runtime that advertised
+       * `desktop`, and only for a run in a project that turned it on.
+       */
+      type: "desktop.exec";
+      requestId: string;
+      runId: string;
+      op: VirtualDesktopOp;
+      /** The guest image `start` boots. */
+      image: string;
+      /** The operation's arguments: `x`/`y`/`button`/`double` (click), `text` (type), `key`, `command` (exec), `path` (open). */
+      args: Record<string, unknown>;
+      timeoutMs: number;
     }
   | {
       /** The answer to `broker.token`: a short-lived access token, or why there is none. */

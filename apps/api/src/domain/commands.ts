@@ -66,6 +66,7 @@ import {
   type AccessRun,
 } from "./access-grants";
 import { effectiveConfiguration, loadHarnessFallbackOrder, saveAppSettings } from "./app-settings";
+import { desktopTool, type DesktopHub } from "./virtual-desktop";
 import { configuredAccounts, noteCredentialOutcome } from "./accounts";
 import {
   revokeConfigurationValue,
@@ -1597,6 +1598,26 @@ export class CommandService {
     if (!result.ok) return { ok: false, error: result.error, ...(result.needsYou ? { needsYou: result.needsYou } : {}) };
     const { ok: _ok, ...rest } = result;
     return { ok: true, result: rest };
+  }
+
+  /**
+   * `autopilot desktop <op>`: the run's virtual desktop, on the computer the
+   * run is on. Offered only when the project turned it on (opt-in, off by default).
+   */
+  async desktopTool(input: { token?: string; op: string; body: Record<string, unknown> }): Promise<AccessToolResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished; its virtual desktop was deleted with it");
+    if (!access.ok) return access;
+    const { lease, run, ws } = access;
+    const denied = await this.verifyRunToolAccess(lease, "desktop", String(ws.project_id));
+    if (denied) return denied;
+    const hub = this.hub as (RuntimeSink & Partial<DesktopHub>) | null;
+    return desktopTool(
+      this.db,
+      hub && typeof hub.desktopExec === "function" ? (hub as unknown as DesktopHub) : null,
+      { projectId: String(ws.project_id), runId: String(run.id), runtimeId: lease.runtime_id ? String(lease.runtime_id) : null },
+      input.op,
+      input.body,
+    );
   }
 
   /**

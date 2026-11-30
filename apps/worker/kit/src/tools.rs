@@ -18,6 +18,7 @@
 //! autopilot status [--json]     workstream.status: read the work's state as the platform recorded it
 //! autopilot planning <tool> …   planning.<tool>: PM and breakout project tools
 //! autopilot investigate …       investigate: look at a computer, an app on it or a live system, under the user's permission rules
+//! autopilot desktop …           desktop: drive the run's virtual desktop (projects that turned it on)
 //! autopilot tool <key> …        a tool a plugin provides (files it returns are written to .autopilot/tool-files)
 //! autopilot approval hook       Claude Code's PreToolUse hook
 //! ```
@@ -40,6 +41,7 @@ use crate::env::Env;
 use crate::homes::run_dir;
 use crate::process::APPROVAL_WAIT_MS;
 
+mod desktop;
 mod investigate;
 
 /// The file beside the wrapper holding the run's grants and token.
@@ -236,6 +238,13 @@ const USAGE: &str = "usage:
   autopilot investigate output <watchId> [--since N]
   autopilot investigate stop <watchId>
   autopilot investigate note (--why \"<why the earlier fixes didn't hold>\" [--evidence \"...\"]... | --missing-access \"<access>\")
+  autopilot desktop start|status|stop
+  autopilot desktop screenshot [--out FILE]
+  autopilot desktop click <x> <y> [--right|--middle] [--double]
+  autopilot desktop type <text>
+  autopilot desktop key <key, e.g. return or cmd+q>
+  autopilot desktop exec [--timeout SECONDS] -- <command>
+  autopilot desktop open <path in this checkout> [-- <app arguments>]
   autopilot tool <key> [JSON | --input-file FILE]";
 
 /// How the command ended: what to print and the exit code.
@@ -325,6 +334,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             (format!("planning.{tool}"), rest, Verb::Planning)
         }
         ["investigate", rest @ ..] => ("investigate".into(), rest, Verb::Investigate),
+        ["desktop", rest @ ..] => ("desktop".into(), rest, Verb::Desktop),
         ["status", rest @ ..] => ("workstream.status".into(), rest, Verb::Status),
         ["tool", rest @ ..] => {
             let Some(key) = rest.first() else { return ToolOutcome::usage("tool needs the tool's key") };
@@ -341,6 +351,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             Verb::Planning => format!("planning {} is not available on this run", rest[0]),
             Verb::Plugin => format!("the tool {} is not available on this run", rest[0]),
             Verb::Investigate => "investigate is not available on this run".to_owned(),
+            Verb::Desktop => "desktop is not available on this run: the project has not turned the virtual desktop on".to_owned(),
             Verb::Status => "status is not available on this run".to_owned(),
             _ => "this command is not available on this run".to_owned(),
         };
@@ -363,6 +374,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         Verb::Planning => planning_tool(&rest, url, &auth).await,
         Verb::Plugin => plugin_tool(&rest[1..], url, &auth).await,
         Verb::Investigate => investigate::run(&rest, url, &auth, &config).await,
+        Verb::Desktop => desktop::run(&rest, url, &auth).await,
         Verb::Status => workstream_status(&rest, url, &auth).await,
     }
 }
@@ -379,6 +391,7 @@ enum Verb {
     Planning,
     Plugin,
     Investigate,
+    Desktop,
     Status,
 }
 

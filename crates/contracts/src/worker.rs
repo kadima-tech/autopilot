@@ -77,6 +77,9 @@ pub struct WorkerCapabilities {
     /// command's environment; an older worker must not be sent one.
     #[contract(optional)]
     pub investigate_live: Option<bool>,
+    /// Runs `desktop.exec`: it can start a virtual desktop for a run; an older worker must not be sent one.
+    #[contract(optional)]
+    pub desktop: Option<bool>,
     /// The commit the worker was built from, when its supervisor knows it.
     #[contract(optional)]
     pub commit: Option<String>,
@@ -600,6 +603,20 @@ pub struct InvestigateCredential {
     pub ciphertext: crate::harness_credentials::CredentialCiphertext,
 }
 
+/// One operation on a run's virtual desktop (`autopilot desktop <op>`),
+/// answered by `workspace.exec.result`; a screenshot travels as `screenshot`.
+#[view]
+pub struct DesktopExec {
+    pub request_id: String,
+    pub run_id: String,
+    pub op: String,
+    /// The guest image `start` boots.
+    pub image: String,
+    /// The operation's arguments (`x`, `y`, `button`, `double`, `text`, `key`, `command`, `path`).
+    pub args: serde_json::Map<String, serde_json::Value>,
+    pub timeout_ms: i64,
+}
+
 /// Stop a running `investigate.exec`; it answers with its result so far.
 #[view]
 pub struct InvestigateStop {
@@ -646,6 +663,8 @@ pub enum ControlToWorker {
     InvestigateExec(InvestigateExec),
     #[serde(rename = "investigate.stop")]
     InvestigateStop(InvestigateStop),
+    #[serde(rename = "desktop.exec")]
+    DesktopExec(DesktopExec),
     #[serde(rename = "broker.token.result")]
     BrokerTokenResult(BrokerTokenResult),
     #[serde(rename = "error")]
@@ -685,6 +704,25 @@ mod tests {
         let ControlToWorker::BrokerTokenResult(token) = token else { panic!("broker.token.result") };
         assert_eq!(token.access_token.as_deref(), Some("t"));
         assert_eq!(token.account_id, Some(Some("a".into())));
+    }
+
+    #[test]
+    fn a_desktop_request_reads_as_the_control_plane_sends_it() {
+        let message: ControlToWorker = serde_json::from_value(json!({
+            "type": "desktop.exec",
+            "requestId": "q1",
+            "runId": "run_1",
+            "op": "click",
+            "image": "ghcr.io/cirruslabs/macos-sequoia-vanilla:latest",
+            "args": { "x": 10, "y": 20, "double": true },
+            "timeoutMs": 120000
+        }))
+        .unwrap();
+        let ControlToWorker::DesktopExec(request) = message else { panic!("desktop.exec") };
+        assert_eq!((request.run_id.as_str(), request.op.as_str(), request.timeout_ms), ("run_1", "click", 120_000));
+        assert_eq!(request.args.get("double"), Some(&json!(true)));
+        let capabilities: WorkerCapabilities = serde_json::from_value(json!({ "adapters": [], "models": [], "cwdWorktrees": true, "desktop": true })).unwrap();
+        assert_eq!(capabilities.desktop, Some(true));
     }
 
     #[test]
