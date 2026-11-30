@@ -17,6 +17,21 @@ so there is no second key store. An approved device unlocks at start with no
 prompt. What a worker can read at runtime is unchanged; archiving a workstream
 still deletes its worktree (`releaseGitWorktrees`, inside the volume).
 
+## One worker per data directory
+
+Two workers on one data directory would share this mount, and the first to stop
+would unmount it under the other's running agents. So a worker holds an OS lock
+on `<dataDir>/worker.lock` (`apps/worker/src/instance_lock.rs`) for its whole
+life; a second worker on the same data directory logs why and exits before it
+touches the volume. A worker that finds the volume already mounted (left by a
+worker that crashed, or one too old to take the lock) uses it and leaves it
+mounted when it stops: it only unmounts a volume it mounted itself.
+
+Agent runs carry `AUTOPILOT_INSIDE_RUN=1`. A worker started inside a run (an
+agent testing the worker) refuses to fall back to `~/.autopilot/runtimes/<id>`,
+this computer's own runtime, and needs its own `DATA_DIR` or
+`AUTOPILOT_WORKER_DATA_DIR`.
+
 ## Modes (`AUTOPILOT_WORKSPACE_ENCRYPTION`)
 
 - `auto` (default): a fresh data directory is encrypted. A worker that already

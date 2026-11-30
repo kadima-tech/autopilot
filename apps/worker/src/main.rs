@@ -17,6 +17,7 @@ mod forge_access;
 mod git_progress;
 mod identity;
 mod install;
+mod instance_lock;
 mod instances;
 mod lease;
 mod logfile;
@@ -177,6 +178,14 @@ async fn serve() -> i32 {
         Ok(()) => log(&format!("logging to {}", log_path.display())),
         Err(err) => log(&format!("could not open {}: {err}; logging to stdout only", log_path.display())),
     }
+    // Held until the process exits, which is how `shut_down` ends.
+    let _instance = match instance_lock::acquire(&config.data_dir) {
+        Ok(lock) => lock,
+        Err(err) => {
+            log(&format!("{err:#}"));
+            return 1;
+        }
+    };
     let identity = match identity::runtime_secret_store().and_then(|store| identity::load_or_create_runtime_identity(&config.runtime_id, store.as_ref())) {
         Ok(identity) => identity,
         Err(err) => {

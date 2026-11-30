@@ -11,6 +11,11 @@ use std::collections::BTreeMap;
 /// A complete environment for a child process.
 pub type Env = BTreeMap<String, String>;
 
+/// Set in every agent run's environment. A worker started from inside a run
+/// (an agent testing the worker) must not fall back to this computer's own
+/// runtime and data directory.
+pub const INSIDE_RUN_ENV: &str = "AUTOPILOT_INSIDE_RUN";
+
 /// What a child takes from the worker's environment: the operating system's
 /// basics, locale and terminal, proxy and certificate settings, and where
 /// developer toolchains live. Nothing else passes. The worker's own

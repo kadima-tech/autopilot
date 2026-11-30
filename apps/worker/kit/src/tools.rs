@@ -157,6 +157,7 @@ pub async fn agent_tool_env(ctx: &AdapterContext) -> anyhow::Result<Env> {
         .map(|(_, path)| path.clone())
         .unwrap_or_else(|| toolchain_path(&std::env::var("PATH").unwrap_or_default(), &crate::paths::home_dir()));
     let mut env = Env::new();
+    env.insert(crate::env::INSIDE_RUN_ENV.to_owned(), "1".to_owned());
     if let Some((home, _)) = toolchain.as_ref() {
         env.insert(TOOLCHAIN_HOME_ENV.to_owned(), home.display().to_string());
     }
@@ -940,6 +941,13 @@ fn urlencode(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn every_run_is_marked_as_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = agent_tool_env(&crate::testing::context(dir.path())).await.unwrap();
+        assert_eq!(env.get(crate::env::INSIDE_RUN_ENV).map(String::as_str), Some("1"));
+    }
 
     #[tokio::test]
     async fn ungranted_verbs_are_refused_before_anything_is_sent() {
