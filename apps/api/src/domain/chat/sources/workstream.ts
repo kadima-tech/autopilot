@@ -1050,7 +1050,8 @@ export class WorkstreamTurnSource implements TurnSource {
     // revoked is not offered, and the ticket then gets no discovery step.
     // The investigation run has none: it changes nothing.
     if (granted.has("discovery.record") && investigation.kind !== "investigate") {
-      const discovery = await prepareDiscoveryRun(this.db, run.ws_project_task_id ?? null, String(wsId));
+      // The brief carries the user's constraints, which discovery's options are marked against.
+      const discovery = await prepareDiscoveryRun(this.db, run.ws_project_task_id ?? null, String(wsId), String(task.objective ?? ""));
       task.objective += discovery.prompt;
       // A run told that a decision waits shows it on its workstream too.
       if (discovery.attention) {

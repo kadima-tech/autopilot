@@ -12,6 +12,17 @@ export const CI_WATCH_INTERVAL_MS = 60_000;
 const sameReading = (a: Partial<CiObservation> | null, b: CiObservation) =>
   !!a && a.state === b.state && (a.status ?? null) === b.status && (a.conclusion ?? null) === b.conclusion;
 
+type BranchFailedListener = (workstreamId: string) => Promise<void>;
+let branchFailed: BranchFailedListener | null = null;
+
+/**
+ * Told when a workstream's branch CI is newly read as failed. The CI plugin
+ * sets it; it decides whether the project's workflow does anything.
+ */
+export function setBranchCiFailedListener(listener: BranchFailedListener | null): void {
+  branchFailed = listener;
+}
+
 /** CI states that mean the provider did not answer, so nothing was confirmed. */
 const UNANSWERED_STATES = new Set(["error", "denied", "connection_required"]);
 
@@ -20,7 +31,8 @@ const UNANSWERED_STATES = new Set(["error", "denied", "connection_required"]);
  * A failed read (`error`) is not recorded: a hiccup must not wipe the last
  * known CI from the header and the sidebar. Every reading, failed or not, is
  * recorded as an attempt (`repository_readings`), so how fresh the stored CI
- * is stays visible even while it does not change.
+ * is stays visible even while it does not change. A reading that newly went
+ * red is passed to the branch-failure listener.
  */
 export function ciObserver(db: Db, events: EventStore) {
   return async (workstreamId: string, reading: CiObservation, message?: string | null): Promise<void> => {
@@ -31,6 +43,9 @@ export function ciObserver(db: Db, events: EventStore) {
     const before = typeof row?.ci_status === "string" ? JSON.parse(row.ci_status) : (row?.ci_status ?? null);
     if (sameReading(before, reading)) return;
     await events.append(workstreamId, [{ type: "ci.observed", payload: { ...reading } }], "system");
+    if (reading.state === "ok" && reading.status === "failed" && branchFailed) {
+      await branchFailed(workstreamId).catch(() => undefined);
+    }
   };
 }
 

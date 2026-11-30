@@ -217,6 +217,9 @@ pub struct ApprovalResolved {
     pub note: Option<String>,
     /// The "always allow" rule stored with this decision.
     pub rule: Option<String>,
+    /// The approach chosen on a discovery choice (1-based).
+    #[contract(min = 1)]
+    pub option: Option<i64>,
 }
 
 #[contract]

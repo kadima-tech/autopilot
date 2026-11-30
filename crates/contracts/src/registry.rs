@@ -200,6 +200,7 @@ use crate::*;
 
 constants! {
     "DISCOVERY_ACCESS_ACTION" => discovery::DISCOVERY_ACCESS_ACTION,
+    "DISCOVERY_CHOICE_ACTION" => discovery::DISCOVERY_CHOICE_ACTION,
     "INVESTIGATE_APPROVAL_ACTIONS" => investigate::INVESTIGATE_APPROVAL_ACTIONS,
     "ACTIVE_WORKSTREAM_STATUSES" => workstream_presentation::ACTIVE_WORKSTREAM_STATUSES,
     "SIDEBAR_GROUPS" => workstream_presentation::SidebarGroup::WIRE,

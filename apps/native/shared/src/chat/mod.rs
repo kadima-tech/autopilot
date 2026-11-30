@@ -11,6 +11,7 @@
 
 pub mod a2ui;
 pub mod activity;
+pub mod choice;
 pub mod config;
 pub mod drafts;
 pub mod labels;

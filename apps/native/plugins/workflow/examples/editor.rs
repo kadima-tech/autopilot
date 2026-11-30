@@ -9,6 +9,11 @@
 //!                               a workflow with the Review and Discovery plugin steps,
 //!                               on a project whose worker default is that harness · opus;
 //!                               Review has no choice, so it shows the default it runs on
+//!   … --ci                 CI through Engineering: Main branch CI → Engineering, and
+//!                               Engineering's ci.failed looped back to Engineering
+//!   … --ci --menu          the Add node menu, the CI trigger first
+//!   … --ci --node engineering   Engineering's CI retries option
+//!   … --ci --node main     Main branch CI's attribution option
 //!   … --steps --fleet-harness <id> --node discovery
 //!                               Discovery's saved choice (`--discovery-harness`, default
 //!                               `unavailable`, which the fleet does not offer)
@@ -62,6 +67,26 @@ fn with_steps(discovery_harness: &str) -> ProjectWorkflow {
     serde_json::from_value(workflow).expect("a workflow")
 }
 
+/// The default workflow with CI going through Engineering: Main branch CI
+/// sends a red main into it, and its own `ci.failed` loops back to it.
+fn with_ci() -> ProjectWorkflow {
+    let mut workflow = serde_json::to_value(default_project_workflow()).expect("workflow serialises");
+    let nodes = workflow["nodes"].as_array_mut().expect("nodes");
+    nodes.push(json!({ "id": "main", "title": "Main branch CI", "plugin": "autopilot.ci-responder", "agent": "autopilot.ci-responder/main", "order": 5, "lead": false, "position": { "x": 320., "y": 400. } }));
+    let links = workflow["links"].as_array_mut().expect("links");
+    links.push(json!({ "from": "main", "to": "engineering", "trigger": "ci.status_changed" }));
+    links.push(json!({ "from": "engineering", "to": "engineering", "trigger": "ci.failed" }));
+    serde_json::from_value(workflow).expect("a workflow")
+}
+
+fn ci_fixture() -> PreviewFixture {
+    PreviewFixture {
+        plugins: vec![plugin(include_str!("../../../../../plugins/ci-responder/plugin.json"))],
+        workflow: Some(with_ci()),
+        project: None,
+    }
+}
+
 fn steps_fixture(fleet_harness: &str, discovery_harness: &str) -> PreviewFixture {
     PreviewFixture {
         plugins: vec![
@@ -97,10 +122,12 @@ fn fleet(id: &str) -> Vec<Harness> {
 fn main() {
     let mut state = PreviewState::Plain;
     let mut steps = false;
+    let mut ci = false;
     let mut fleet_harness = "fixture".to_owned();
     let mut discovery_harness = "unavailable".to_owned();
     let capture = harness::fixture_flags(|arg, value| match arg {
         "--steps" => steps = true,
+        "--ci" => ci = true,
         "--fleet-harness" => fleet_harness = value().unwrap_or_default(),
         "--discovery-harness" => discovery_harness = value().unwrap_or_default(),
         "--menu" => state = PreviewState::Menu,
@@ -115,7 +142,13 @@ fn main() {
         // Nothing listens on this port: the catalog shows the fixture's harnesses.
         let catalog = harness_picker::init(ApiClient::new("http://127.0.0.1:9"), cx);
         catalog.update(cx, |catalog, cx| catalog.show(fleet(&fleet_harness), Vec::new(), cx));
-        let fixture = if steps { steps_fixture(&fleet_harness, &discovery_harness) } else { PreviewFixture::default() };
+        let fixture = if ci {
+            ci_fixture()
+        } else if steps {
+            steps_fixture(&fleet_harness, &discovery_harness)
+        } else {
+            PreviewFixture::default()
+        };
         let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

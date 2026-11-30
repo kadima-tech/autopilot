@@ -5,7 +5,7 @@ import test from "node:test";
 import { parseCommand } from "@autopilot/contracts";
 import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
-import { discoveryFromRow, prepareDiscoveryRun } from "./discovery";
+import { discoveryFromRow, discoveryStartBlock, prepareDiscoveryRun } from "./discovery";
 import { getProjectTaskView } from "./project-tasks";
 import { project } from "./projector";
 import { setForges, type RepoProvider } from "./providers";
@@ -601,4 +601,166 @@ test("discovery that needs a person is never briefed as waiting: a run re-discov
   assert.match(again.prompt, /Discovery comes first/);
   assert.equal(again.attention, null);
   assert.equal((await f.stored())?.status, "discovering");
+});
+
+/* Options: materially different approaches wait for the user's choice */
+
+const NO_HAND_OPS = "No database operations by hand";
+const approaches = [
+  {
+    title: "No-op migration plus a runbook",
+    changes: "Marks P3009 as applied with an empty migration and documents the fix.",
+    manualSteps: ["Run `prisma migrate resolve --applied 20261101_p3009` against dev", "Re-run the deploy pipeline"],
+    repositories: ["iam-service"],
+    size: "small",
+    violates: [NO_HAND_OPS],
+  },
+  {
+    title: "Resolve mode in the migration runner",
+    changes: "Adds a resolve mode the deploy runs before migrating, so a failed migration is settled automatically.",
+    repositories: ["iam-service", "migration-runner", "deploy-config"],
+    size: "medium",
+    risk: "Touches the shared migration runner used by every service.",
+  },
+];
+const brief = `Fix the P3009 deploy block.\n\n## Constraints you stated\n\nThe user stated these. They hold for every approach; an approach that breaks one is the user's call, never yours.\n\n- "${NO_HAND_OPS}"`;
+
+test("materially different approaches are recorded as options, and the run waits on the user's choice in the workstream", async (t) => {
+  const f = await fixture(t);
+  const { prompt } = await prepareDiscoveryRun(f.db, "ptask_1", "ws_1", brief);
+  // The run is told about options and about the constraint it marks them against.
+  assert.match(prompt, /`options`: there are materially different ways/);
+  assert.match(prompt, /A single clear approach is `proceed`/);
+  assert.ok(prompt.includes(`- "${NO_HAND_OPS}"`), prompt);
+  assert.deepEqual((await f.stored())?.constraints, [NO_HAND_OPS]);
+
+  const recorded = await f.record({ recommendation: "options", summary: "P3009 blocks deploys.", inspected, options: approaches });
+  assert.equal(recorded.ok, true, recorded.error);
+  const result = recorded.result as Record<string, any>;
+  assert.equal(result.status, "options_proposed");
+  assert.equal(result.decision, "pending", "the agent waits instead of stopping");
+  assert.match(String(result.message), /autopilot discovery wait apv_/);
+
+  const discovery = await f.stored();
+  assert.equal(discovery?.open, true);
+  assert.equal(discovery?.label, "Needs you · Choose an approach");
+  assert.deepEqual(discovery?.options[0]?.violates, [NO_HAND_OPS]);
+  assert.deepEqual(discovery?.options[1]?.manualSteps, []);
+
+  // One needs-you item: the choice itself, carrying every option inline.
+  const attentions = (await f.projection()).attentions;
+  assert.equal(attentions.length, 1);
+  assert.equal(attentions[0]!.approvalId, result.approvalId);
+  const approval = await f.db.one<Row>(`select action, scope from approvals where id = $1`, [result.approvalId]);
+  assert.equal(approval?.action, "discovery_choice");
+  assert.equal(approval?.scope.options.length, 2);
+  assert.deepEqual(approval?.scope.constraints, [NO_HAND_OPS]);
+
+  // The conversation says what each option leaves by hand, and which breaks the constraint.
+  const said = (await f.store.forWorkstream("ws_1")).find((event) => event.type === "discovery.recorded");
+  const message = String((said?.payload as any)?.message);
+  assert.match(message, /You would still do by hand: Run `prisma migrate resolve/);
+  assert.match(message, /No manual steps/);
+  assert.match(message, /Breaks your constraint: "No database operations by hand"/);
+  assert.match(message, /Repositories: iam-service, migration-runner, deploy-config/);
+
+  // Nobody has chosen yet: the agent keeps waiting, and a worker may not start a second run on it.
+  const waiting = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: result.approvalId });
+  assert.equal((waiting.result as any).decision, "pending");
+  assert.match(String((waiting.result as any).message), /Nobody has chosen/);
+  const pr = await f.commands.requestChange({ token: "run-token", title: "Fix" });
+  assert.equal(pr.ok, false, "nothing is delivered while the choice is open");
+  assert.match(pr.error ?? "", /Choose an approach/);
+
+  // The user chooses option 2 on the card; the run is open, so the choice goes to the agent.
+  const chose = await f.commands.execute(
+    parseCommand({ type: "approval.resolve", payload: { approvalId: result.approvalId, decision: "approved", option: 2 } } as any),
+    "Sjaak Meulen",
+  );
+  assert.equal(chose.ok, true, chose.error);
+  const status = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: result.approvalId });
+  assert.equal((status.result as any).decision, "allow");
+  assert.match(String((status.result as any).message), /The user chose option 2:\n2\. Resolve mode in the migration runner/);
+  assert.match(String((status.result as any).message), /Implement this approach/);
+
+  const chosen = await f.stored();
+  assert.equal(chosen?.status, "option_chosen");
+  assert.equal(chosen?.open, false);
+  assert.equal(chosen?.choice?.option, 2);
+  assert.equal(chosen?.choice?.decidedBy, "Sjaak Meulen");
+  assert.equal((await f.projection()).attentions.length, 0);
+  // Discovery is settled: the agent does not record it again.
+  assert.equal((await f.record({ recommendation: "proceed", inspected })).ok, false);
+});
+
+test("options need two approaches, and a constraint an option breaks must be one the user stated", async (t) => {
+  const f = await fixture(t);
+  await prepareDiscoveryRun(f.db, "ptask_1", "ws_1", brief);
+
+  const one = await f.record({ recommendation: "options", inspected, options: [approaches[1]] });
+  assert.equal(one.ok, false);
+  assert.match(one.error ?? "", /record proceed/);
+  const invented = await f.record({
+    recommendation: "options",
+    inspected,
+    options: [{ ...approaches[0], violates: ["No downtime"] }, approaches[1]],
+  });
+  assert.equal(invented.ok, false);
+  assert.match(invented.error ?? "", /not one of the user's constraints.*"No database operations by hand"/);
+  const unverified = await f.record({ recommendation: "options", inspected, couldNotInspect: ["Dev database"], options: approaches });
+  assert.equal(unverified.ok, false, "options are never offered on an unverified picture");
+  // Quoting the constraint with different case still names the one the user stated.
+  const quoted = await f.record({
+    recommendation: "options",
+    inspected,
+    options: [{ ...approaches[0], violates: ["no database operations by hand"] }, approaches[1]],
+  });
+  assert.equal(quoted.ok, true, quoted.error);
+  assert.deepEqual((await f.stored())?.options[0]?.violates, [NO_HAND_OPS]);
+});
+
+test("the user writes their own approach; a choice made after the run ended continues the work on it", async (t) => {
+  const f = await fixture(t);
+  await seedAccounts(f.db);
+  await prepareDiscoveryRun(f.db, "ptask_1", "ws_1", brief);
+  const result = (await f.record({ recommendation: "options", inspected, options: approaches })).result as Record<string, any>;
+  // Starting the ticket again while the choice is open is refused with where to choose.
+  const row = await f.db.one<Row>(`select * from project_tasks where id = 'ptask_1'`);
+  assert.match(discoveryStartBlock(row!) ?? "", /waiting for your choice\. Choose one in its workstream/);
+
+  await f.db.rows(`update runs set status = 'completed', finished_at = now() where id = 'run_1'`);
+  await f.store.append("ws_1", [{ type: "run.completed", payload: { runId: "run_1", summary: "Waiting on a choice", images: [] } }], "worker");
+  assert.equal((await f.projection()).attentions.some((item) => item.approvalId === result.approvalId), true, "still choosable");
+
+  // An option that does not exist, or a choice with nothing chosen, is refused.
+  for (const payload of [{ option: 3 }, {}]) {
+    const refused = await f.commands.execute(
+      parseCommand({ type: "approval.resolve", payload: { approvalId: result.approvalId, decision: "approved", ...payload } } as any),
+      "Sjaak Meulen",
+    );
+    assert.equal(refused.ok, false, JSON.stringify(payload));
+  }
+  const own = await f.commands.execute(
+    parseCommand({
+      type: "approval.resolve",
+      payload: { approvalId: result.approvalId, decision: "approved", note: "Add the resolve step to the deploy job only, behind a flag." },
+    } as any),
+    "Sjaak Meulen",
+  );
+  assert.equal(own.ok, true, own.error);
+  const chosen = await f.stored();
+  assert.equal(chosen?.choice?.option, null);
+  assert.equal(chosen?.choice?.title, "Your own approach");
+
+  const message = (await f.store.forWorkstream("ws_1")).filter((event) => event.type === "user.message").at(-1);
+  assert.match(String((message?.payload as any)?.text), /wrote their own approach:\nAdd the resolve step/);
+  assert.match(String((message?.payload as any)?.text), /constraints still hold: "No database operations by hand"/);
+  const queued = await f.db.one<Row>(`select count(*)::int as n from runs where workstream_id = 'ws_1' and status = 'queued'`);
+  assert.equal(queued?.n, 1, "the choice starts the work again");
+
+  // The next run is briefed with the choice, not sent back into discovery.
+  const { prompt } = await f.begin();
+  assert.match(prompt, /## Discovery is done/);
+  assert.match(prompt, /Add the resolve step to the deploy job only/);
+  assert.equal((await f.stored())?.status, "option_chosen");
 });

@@ -209,6 +209,7 @@ Served by the TypeScript API.
 | `remember` | boolean |  |  | Also allow matching tool calls in this project from now on. |
 | `autoApprove` | boolean |  |  | Approve this tool call and switch the project to auto-approve: every later tool call, and every one already waiting, is allowed. |
 | `reach` | "computer" \| "project" |  |  | An investigation approval's reach: the computer it was asked for, or every computer the project uses. For a target it is the grant's reach; with `remember` it is where the "don't ask again" rule applies. |
+| `option` | integer |  |  | A discovery choice: the number (1-based) of the approach the user chose. Leave it out and give `note` to choose your own approach. 1–6. |
 
 ## harness
 
@@ -1338,7 +1339,7 @@ Served by the TypeScript API.
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `ref` | object | yes |  |  |
-| `ref.surface` | "workstream" \| "planning" \| "breakout" \| "design" \| "canvas" | yes |  |  |
+| `ref.surface` | "workstream" \| "planning" \| "breakout" \| "design" \| "canvas" \| "supervisor" | yes |  |  |
 | `ref.id` | string | yes |  | Not empty. |
 | `adapter` | string \| null |  |  |  |
 | `model` | string \| null |  |  |  |
