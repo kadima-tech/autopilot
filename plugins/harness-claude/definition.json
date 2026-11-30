@@ -6,6 +6,7 @@
     "claude"
   ],
   "adapter": "claude",
+  "mcpServers": true,
   "homepage": "https://claude.com/claude-code",
   "npmPackage": "@anthropic-ai/claude-code",
   "versionArgs": [

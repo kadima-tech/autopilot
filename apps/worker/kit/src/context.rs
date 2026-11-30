@@ -80,6 +80,9 @@ pub struct AdapterContext {
     pub resume_session_id: Option<String>,
     /// Imported harness configuration to apply, if the task selected one.
     pub profile: Option<LeaseProfile>,
+    /// The project's MCP servers granted to this run's agent, opened. `None`
+    /// when the project manages none: the harness keeps its own configuration.
+    pub mcp: Option<crate::mcp::RunMcp>,
     /// The profile's vault credential, decrypted for this run only. Adapters
     /// put `env_var=value` in the harness child's environment and must not
     /// link an ambient login when it is present.

@@ -8575,6 +8575,10 @@
             "type": "number",
             "description": "Position in the default chat fallback order; lower first. Absent: catalog order after ranked ones."
           },
+          "mcpServers": {
+            "type": "boolean",
+            "description": "Its worker half can give a run the project's MCP servers, so a project can grant them to it."
+          },
           "id": {
             "type": "string"
           },
@@ -13139,6 +13143,96 @@
                   "boundaries",
                   "acceptanceCriteria",
                   "status"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "transport": {
+                    "type": "string",
+                    "enum": [
+                      "stdio",
+                      "http"
+                    ]
+                  },
+                  "args": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "credentials": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "envVar": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "envVar",
+                        "label"
+                      ]
+                    }
+                  },
+                  "access": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The agents that may use it: harness ids, and `pm` for the project manager."
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "save_mcp"
+                  },
+                  "command": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "mcpId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "description",
+                  "transport",
+                  "args",
+                  "credentials",
+                  "access",
+                  "kind"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "remove_mcp"
+                  },
+                  "mcpId": {
+                    "type": "string"
+                  },
+                  "mcpName": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "mcpId"
                 ]
               }
             ]
@@ -36342,6 +36436,145 @@
         ],
         "x-served-by": "typescript",
         "x-source": "plugins/github/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/mcps": {
+      "get": {
+        "summary": "List a project's MCP servers",
+        "description": "The project's own MCP servers for its MCPs tab: each one's state\n(`configured`, `missing_credentials` or `unavailable`), which of its\ncredentials are stored (never a value) and the agents granted it,\nplus the agents the project can grant. Writes are the\n`project.mcp.save`, `project.mcp.remove` and `project.mcp.credential`\ncommands; an agent started in the project is leased only the servers\ngranted to it.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectsProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The agents that can be granted a server, and the servers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "projectId": {
+                      "type": "string"
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "key": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "key",
+                          "label"
+                        ]
+                      }
+                    },
+                    "servers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "transport": {
+                            "type": "string",
+                            "enum": [
+                              "stdio",
+                              "http"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "configured",
+                              "missing_credentials",
+                              "unavailable"
+                            ]
+                          },
+                          "credentials": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "envVar": {
+                                  "type": "string"
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "stored": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "envVar",
+                                "label",
+                                "stored"
+                              ]
+                            }
+                          },
+                          "access": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "transport",
+                          "status",
+                          "credentials",
+                          "access"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "projectId",
+                    "agents",
+                    "servers"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "No project has that id."
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
         "security": [
           {
             "operatorToken": []

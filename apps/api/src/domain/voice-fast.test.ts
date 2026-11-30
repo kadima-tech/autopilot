@@ -694,7 +694,7 @@ test("the new target kinds are checked and named like the others", async (t) => 
   await assert.rejects(call("show", { target: { kind: "view" }, reason: "x" }), /A view target requires screen/);
   await assert.rejects(f.voice.message({ text: "x", requestKey: "bad-view", about: { kind: "view", screen: "calendar" } }), (error: any) => error.status === 404);
   assert.deepEqual(voiceContext(lease.task.objective).views.find((entry: any) => entry.id === "planning"),
-    { id: "planning", title: "Planning", tabs: ["conversation", "breakouts", "board", "notes", "memory"] });
+    { id: "planning", title: "Planning", tabs: ["conversation", "breakouts", "board", "notes", "memory", "mcps"] });
   assert.deepEqual((await call("show", { target: { kind: "notes", projectId: "atlas" }, reason: "Your notes" })).target, { kind: "notes", projectId: "atlas" });
   assert.deepEqual((await call("show", { target: { kind: "head-of-product", projectId: "atlas" }, reason: "x" })).target, { kind: "head-of-product" });
   assert.deepEqual((await call("show", { target: { kind: "settings-section", section: "accounts" }, reason: "x" })).target, { kind: "settings-section", section: "accounts" });

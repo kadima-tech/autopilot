@@ -54,6 +54,7 @@ pub mod payloads;
 pub mod planning;
 pub mod pm_reports;
 pub mod pr_skill;
+pub mod project_mcps;
 pub mod project_vault;
 pub mod project_workflow;
 pub mod node_turns;

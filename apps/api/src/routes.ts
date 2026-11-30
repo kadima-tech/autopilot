@@ -27,6 +27,7 @@ import type { WorkerHub } from "./domain/worker-hub";
 import { approveRuntime, rejectRuntime, removeRuntime, setRuntimeLimit } from "./domain/runtime-identity";
 import { getVault } from "./domain/harness-credentials";
 import { completeSetupStep, revokeAccess, storeAccessCredential } from "./domain/access-grants";
+import { listProjectMcps } from "./domain/project-mcps";
 import { listGrants } from "./domain/access-grant-store";
 import { listAccessInventory } from "./domain/access-inventory";
 import { getVaultRotation, getVaultSettings } from "./domain/vault-settings";
@@ -273,6 +274,17 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.put("/api/projects/:id/workflow", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
     const answer = await saveProjectWorkflow({ db, store }, req.params.id, req.body);
     return reply.code(answer.status).send(answer.body);
+  });
+
+  /**
+   * The project's MCP servers for its MCPs tab: each one's state, which of its
+   * credentials are stored (never a value) and the agents granted it, plus the
+   * agents the project can grant. Writes are the `project.mcp.*` commands.
+   */
+  app.get("/api/projects/:id/mcps", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const view = await listProjectMcps(db, req.params.id);
+    if (!view) return reply.code(404).send({ ok: false, error: "Unknown project" });
+    return view;
   });
 
   app.get("/api/forges/repository-owners", async () => repositoryOwners());

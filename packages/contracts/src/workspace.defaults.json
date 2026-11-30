@@ -211,6 +211,12 @@
           "kind": "tab",
           "title": "Memory",
           "slot": "autopilot.planning/tabs"
+        },
+        {
+          "id": "mcps",
+          "kind": "tab",
+          "title": "MCPs",
+          "slot": "autopilot.planning/tabs"
         }
       ]
     },
@@ -462,7 +468,8 @@
         "autopilot.planning/breakouts",
         "autopilot.planning/board",
         "autopilot.planning/notes",
-        "autopilot.planning/memory"
+        "autopilot.planning/memory",
+        "autopilot.planning/mcps"
       ],
       "autopilot.projects/detail": [
         "autopilot.projects/overview",

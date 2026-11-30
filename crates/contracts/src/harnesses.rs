@@ -214,6 +214,9 @@ pub struct HarnessDefinition {
     /// Position in the default chat fallback order; lower first.
     #[contract(optional)]
     pub fallback_rank: Option<f64>,
+    /// Its worker half can give a run the project's MCP servers.
+    #[contract(optional)]
+    pub mcp_servers: Option<bool>,
 }
 
 impl HarnessDefinition {
@@ -227,6 +230,11 @@ impl HarnessDefinition {
 
     pub fn aliases(&self) -> &[String] {
         self.aliases.as_deref().unwrap_or(&[])
+    }
+
+    /// Whether a project can grant this harness its MCP servers.
+    pub fn takes_mcp_servers(&self) -> bool {
+        self.mcp_servers == Some(true)
     }
 }
 

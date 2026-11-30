@@ -47,6 +47,8 @@ import { prepareDiscoveryRun } from "../../discovery";
 import { prepareInvestigationRun } from "../../repeat-report";
 import { projectRepos, repoSwitchOffered, repoSwitchPrompt } from "../../repo-switch";
 import { investigatePrompt } from "../../investigate";
+import { leaseProjectMcp, mcpReportsFrom, recordProjectMcpReport } from "../../project-mcps";
+import { projectMcpAgent } from "@autopilot/contracts";
 import { desktopPrompt } from "../../virtual-desktop";
 import {
   MAX_RUN_RECOVERIES,
@@ -256,6 +258,13 @@ export class WorkstreamTurnSource implements TurnSource {
       const baseSha = typeof raw.baseSha === "string" ? raw.baseSha.trim() : "";
       if (/^[0-9a-f]{40,64}$/i.test(baseSha)) {
         await this.db.rows(`update runs set base_sha = $2 where id = $1 and status in ('leased','running')`, [msg.runId, baseSha]);
+      }
+    }
+    const mcpReports = reported.type === "run.progress" ? mcpReportsFrom(reported.payload) : null;
+    if (mcpReports) {
+      const ws = await this.db.one<Row>(`select project_id from workstreams where id = $1`, [lease.workstreamId]);
+      if (ws?.project_id && (await recordProjectMcpReport(this.db, String(ws.project_id), mcpReports))) {
+        this.store.bus.emit("message", { kind: "projects" });
       }
     }
     const [stored] = await this.store.append(lease.workstreamId, [event as EventInput], "worker");
@@ -867,6 +876,13 @@ export class WorkstreamTurnSource implements TurnSource {
         : null;
     // Only a worker with its own checkout restores them and guards its push; `claimNext` checked it can open the vault.
     const projectFiles = gitLease && repoRow ? await leaseProjectFiles(this.db, String(repoRow.id)) : [];
+    const mcpRuntime = await this.db.one<Row>(`select public_key from runtimes where id = $1`, [runtimeId]);
+    const mcp = await leaseProjectMcp(
+      this.db,
+      project?.project_id ? String(project.project_id) : null,
+      projectMcpAgent("workstream", String(run.adapter)),
+      mcpRuntime?.public_key ? String(mcpRuntime.public_key) : null,
+    );
 
     // A run-scoped tool token authorises exactly this lease. The image tool is
     // always available — a local repository can still produce a screenshot —
@@ -1244,6 +1260,7 @@ export class WorkstreamTurnSource implements TurnSource {
       ...(brokerCapability ? { broker: brokerCapability } : {}),
       ...(gitLease ? { git: gitLease } : {}),
       ...(projectFiles.length ? { projectFiles } : {}),
+      ...(mcp ? { mcp } : {}),
       workspace: {
         path: worktreePath ?? "",
         ...(options.transport === "git" ? { transport: "git" as const } : {}),

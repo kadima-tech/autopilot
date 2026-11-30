@@ -2569,6 +2569,28 @@ export const MIGRATIONS: string[] = [
 );`,
   // A node turn can name the ticket it judges (Discovery runs before any workstream).
   `alter table node_turns add column if not exists project_task_id text references project_tasks(id) on delete set null`,
+  // A project's own MCP servers (project-mcps.ts): what each one is, the
+  // credentials it reads by variable name (values live in the project
+  // credential store), the agents granted it, and what the last run that
+  // loaded it reported. Never a credential value.
+  `create table if not exists project_mcp_servers (
+ id text primary key,
+ project_id text not null references projects(id) on delete cascade,
+ name text not null,
+ description text not null default '',
+ transport text not null default 'stdio',
+ command text,
+ args jsonb not null default '[]'::jsonb,
+ url text,
+ credentials jsonb not null default '[]'::jsonb,
+ access jsonb not null default '[]'::jsonb,
+ last_error text,
+ last_checked_at timestamptz,
+ created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now(),
+ unique (project_id, name),
+ check (transport in ('stdio','http'))
+);`,
   // When each workstream's change request and CI were last read (repository-freshness.ts).
   `create table if not exists repository_readings (
  workstream_id text not null references workstreams(id) on delete cascade,
