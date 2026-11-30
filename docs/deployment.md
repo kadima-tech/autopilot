@@ -613,6 +613,7 @@ vendor billing.
 | `RUNTIME_TOKEN` / `RUNTIME_TOKEN_FILE` | worker | the worker token |
 | `AUTOPILOT_MAX_CONCURRENT_RUNS` | worker | agents this runtime runs at once (default 4; the stack file sets 1). The limit set for the computer in Settings → Computers overrides it |
 | `AUTOPILOT_WORKER_DATA_DIR` | worker | clones and scratch directories for git mode, and `worker.log` (everything the worker logs, timestamped; moved to `worker.log.1` at 10 MB) |
+| `AUTOPILOT_MAX_COMMIT_FILES` | worker | files one run commits without asking (default 1000). Package caches (`node_modules`, `.cargo`, …) never count. A larger change waits in Needs Action for you to approve it ("Commit all N files") or decline it, which fails the run and leaves the worktree as it is |
 | `AUTOPILOT_WORKER_TRANSPORT=git` | worker | use git mode even when the API's data directory is visible |
 | `AUTOPILOT_REMOTE_URL` | `pnpm dev` | start this machine's worker against a remote control plane |
 | `AUTOPILOT_REMOTE_WORKER=1` | `pnpm dev` | enroll this machine's worker against a remote control plane |

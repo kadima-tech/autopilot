@@ -195,6 +195,7 @@ constants! {
     "DISCOVERY_ACCESS_ACTION" => discovery::DISCOVERY_ACCESS_ACTION,
     "INVESTIGATE_APPROVAL_ACTIONS" => investigate::INVESTIGATE_APPROVAL_ACTIONS,
     "ACTIVE_WORKSTREAM_STATUSES" => workstream_presentation::ACTIVE_WORKSTREAM_STATUSES,
+    "LARGE_COMMIT_TOOL" => tool_approval::LARGE_COMMIT_TOOL,
     "SIDEBAR_GROUPS" => workstream_presentation::SidebarGroup::WIRE,
     "WORKSTREAM_STATES" => workstream_presentation::WorkstreamState::WIRE,
     "WORKSTREAM_STATE_LABELS" => workstream_presentation::workstream_state_labels(),

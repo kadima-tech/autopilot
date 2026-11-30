@@ -2046,6 +2046,7 @@
     "declined": "Declined",
     "revoked": "Revoked"
   },
+  "LARGE_COMMIT_TOOL": "autopilot.commit",
   "LEGACY_LINK_TRIGGERS": {
     "Engineering tickets": "ticket.ready",
     "Design tickets": "design.requested",
