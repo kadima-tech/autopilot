@@ -431,6 +431,16 @@ async fn turn(
         git_state.harness_credential = Some(credential);
     }
 
+    // The project's MCP servers for this agent, opened with this runtime's key.
+    // A server whose credentials cannot be opened is left out, never started
+    // without them; every value is redacted from what leaves the run.
+    let mcp = lease.mcp.as_ref().map(|leased| autopilot_worker_kit::mcp::RunMcp::open(leased, &shared.identity.secret_key));
+    if let Some(mcp) = mcp.as_ref() {
+        for secret in mcp.secrets() {
+            sink.redact(secret);
+        }
+    }
+
     let transport = lease.workspace.transport.unwrap_or(WorkspaceTransport::Shared);
     let mut worktree = PathBuf::from(&lease.workspace.path);
     let mut design = lease.task.design.clone();
@@ -607,6 +617,7 @@ async fn turn(
         tool_grants: grants,
         resume_session_id: lease.resume_session_id.clone().flatten(),
         profile: lease.profile.clone(),
+        mcp,
         credential: git_state.harness_credential.clone(),
         git_env,
         git_config,

@@ -142,4 +142,6 @@ export interface HarnessDefinition extends HarnessSpec {
   design?: HarnessDesignCapability;
   /** Position in the default chat fallback order; lower first. Absent: catalog order after ranked ones. */
   fallbackRank?: number;
+  /** Its worker half can give a run the project's MCP servers, so a project can grant them to it. */
+  mcpServers?: boolean;
 }

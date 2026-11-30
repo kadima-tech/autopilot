@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ProjectNoteStatus, ProjectNoteTicketLink } from "./index";
 import { DISCOVERY_PACKAGES_MAX, DiscoveryPackageSchema } from "./discovery";
 import { APPLICATION_NAME_MAX, applicationIdSchema } from "./applications";
+import { PROJECT_MCP_NAME_MAX, ProjectMcpFieldsSchema } from "./project-mcps";
 
 export const PlanningSettingsSchema = z.object({
   autonomy: z.enum(["review", "board", "delegate"]).default("review"),
@@ -213,6 +214,15 @@ const PlanningActionBase = z.discriminatedUnion("kind", [
     designDecision: DesignDecisionSchema.optional(),
     designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional(),
   }),
+  /**
+   * Add (no `mcpId`) or change one of the project's MCP servers and which
+   * agents may use it: the same configuration the MCPs tab saves. Credentials
+   * are never part of it; once applied, each missing one is asked for through
+   * the protected reply in this conversation.
+   */
+  z.object({ kind: z.literal("save_mcp"), mcpId: z.string().min(1).optional(), ...ProjectMcpFieldsSchema.shape }),
+  /** Remove one of the project's MCP servers. `mcpName` is filled when it is proposed. */
+  z.object({ kind: z.literal("remove_mcp"), mcpId: z.string().min(1), mcpName: z.string().max(PROJECT_MCP_NAME_MAX).optional() }),
 ]);
 export const PlanningActionSchema = PlanningActionBase.superRefine((value, ctx) => {
   if ("designDecision" in value) validateDesignDecision(value, ctx);

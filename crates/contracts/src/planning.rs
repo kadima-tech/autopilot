@@ -355,6 +355,29 @@ pub enum PlanningActionInput {
     DecideDiscovery(DecideDiscoveryAction),
     #[contract(rename = "refine_note")]
     RefineNote(RefineNoteAction),
+    #[contract(rename = "save_mcp")]
+    SaveMcp(SaveMcpAction),
+    #[contract(rename = "remove_mcp")]
+    RemoveMcp(RemoveMcpAction),
+}
+
+/// Add (no `mcp_id`) or change one of the project's MCP servers: the same
+/// configuration the MCPs tab saves. Credentials are never part of it.
+#[contract]
+pub struct SaveMcpAction {
+    #[contract(min = 1)]
+    pub mcp_id: Option<String>,
+    #[contract(flatten)]
+    pub fields: crate::project_mcps::ProjectMcpFields,
+}
+
+/// Remove one of the project's MCP servers; `mcp_name` is filled when it is proposed.
+#[contract]
+pub struct RemoveMcpAction {
+    #[contract(min = 1)]
+    pub mcp_id: String,
+    #[contract(max = crate::project_mcps::PROJECT_MCP_NAME_MAX)]
+    pub mcp_name: Option<String>,
 }
 
 /// The note fields a PM proposes as one high-level ticket.

@@ -48,6 +48,7 @@ import {
 import { DESIGN_DECISION_MAX_REASON, DesignDecisionSchema } from "./planning";
 import { InitiativeOperationSchema } from "./initiatives";
 import { ConfigurationScope, MAX_CONFIGURATION_VALUE } from "./configuration";
+import { ProjectMcpCredentialCommand, ProjectMcpRemoveCommand, ProjectMcpSaveCommand } from "./project-mcps";
 import type { ChatSurface } from "./chat";
 import type { LeasePurpose } from "./worker-protocol";
 import type { LeaseChat, LeaseGit, LeaseGitForge, WorkspaceDiffStat, WorkspaceTransport } from "./worker-protocol";
@@ -1778,6 +1779,20 @@ export const CommandPayloads = {
   "config.value.revoke": z.object({
     requestId: Id,
   }),
+  /**
+   * Add (no `mcpId`) or change one of the project's MCP servers, including
+   * which agents may use it. The PM's `save_mcp` proposal applies this same
+   * command once the project's autonomy allows it.
+   */
+  "project.mcp.save": ProjectMcpSaveCommand,
+  /** Remove one of the project's MCP servers and its stored credentials. */
+  "project.mcp.remove": ProjectMcpRemoveCommand,
+  /**
+   * Ask for one of a server's credentials through the protected reply. The
+   * answer is the configuration request to fill with `config.value.save`;
+   * no value is ever returned.
+   */
+  "project.mcp.credential": ProjectMcpCredentialCommand,
   /** Run one integration, or every enabled integration on the project. */
   "project.integration.sync": z.object({
     projectId: Id,
@@ -4546,6 +4561,11 @@ export type ControlToWorker =
        * Ciphertext only, opened with the same vault key as `credential`.
        */
       projectFiles?: LeaseProjectFile[];
+      /**
+       * The project's MCP servers granted to this run's agent. Absent when the
+       * project manages none, so the harness keeps its own configuration.
+       */
+      mcp?: import("./project-mcps").LeaseMcp;
       /** Sent only with `workspace.transport: "git"`. */
       git?: LeaseGit;
       /** The playbook's command that installs dependencies in a fresh checkout; without it the worker works one out from the lockfile. */
@@ -4662,6 +4682,7 @@ export * from "./stream";
 export * from "./design-review";
 
 export * from "./mcp";
+export * from "./project-mcps";
 export * from "./workstream-presentation";
 
 export * from "./bug-report";

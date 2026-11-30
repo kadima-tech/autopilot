@@ -206,6 +206,7 @@ import { getProjectNoteView, projectNoteTitle } from "./project-notes";
 import { transferProjectNote } from "./note-transfer";
 import type { NoteCaptureService } from "./note-capture";
 import { getProjectTaskView, listProjectTaskViews, mergeColumnOrder } from "./project-tasks";
+import { removeProjectMcp, requestProjectMcpCredential, saveProjectMcp } from "./project-mcps";
 import {
   activeProjectTaskWork,
   boardStartRequiresApproval,
@@ -978,6 +979,12 @@ export class CommandService {
           return await this.storeConfigurationValue(input.payload.requestId, input.payload.value, input.payload.scope, actorId);
         case "config.value.revoke":
           return await this.revokeConfigurationValue(input.payload.requestId);
+        case "project.mcp.save":
+          return await this.saveProjectMcp(input.payload);
+        case "project.mcp.remove":
+          return await this.removeProjectMcp(input.payload);
+        case "project.mcp.credential":
+          return await this.requestProjectMcpCredential(input.payload);
         case "project.importConductor":
           return await this.importConductorProjects(input.payload);
         case "project.syncConductor":
@@ -6586,6 +6593,33 @@ export class CommandService {
     if (!revoked.ok) return revoked;
     await this.publishConfigurationUpdate(revoked.request);
     return { ok: true, result: { request: revoked.request } };
+  }
+
+  /**
+   * Add or change one of the project's MCP servers, exactly as an applied PM
+   * `save_mcp` does. A new server's missing credentials are not asked for
+   * here: the tab asks for each through the protected reply itself.
+   */
+  private async saveProjectMcp(payload: CommandPayload<"project.mcp.save">): Promise<CommandResult> {
+    const { projectId, mcpId, ...fields } = payload;
+    const saved = await saveProjectMcp(this.db, String(projectId), mcpId ? String(mcpId) : undefined, fields);
+    if (!saved.ok) return saved;
+    this.projectsChanged();
+    return { ok: true, result: { mcp: saved.mcp, created: saved.created } };
+  }
+
+  private async removeProjectMcp(payload: CommandPayload<"project.mcp.remove">): Promise<CommandResult> {
+    const removed = await removeProjectMcp(this.db, String(payload.projectId), String(payload.mcpId));
+    if (!removed.ok) return removed;
+    this.projectsChanged();
+    return { ok: true, result: { mcpId: payload.mcpId, name: removed.name } };
+  }
+
+  /** The configuration request the protected reply fills; never a value. */
+  private async requestProjectMcpCredential(payload: CommandPayload<"project.mcp.credential">): Promise<CommandResult> {
+    const requested = await requestProjectMcpCredential(this.db, String(payload.projectId), String(payload.mcpId), payload.envVar);
+    if (!requested.ok) return requested;
+    return { ok: true, result: { request: requested.request } };
   }
 
   /** One event per write, so an open card and its transcript fold the latest state. */

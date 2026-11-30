@@ -47,6 +47,8 @@ import {
 import { listHarnessViews, loadProjectView, listWorkstreamViews, loadWorkstreamView } from "./views";
 import { createPmNotes } from "./pm-notes";
 import { createConfigurationRequest } from "./configuration";
+import { leaseProjectMcp, listProjectMcps, loadProjectMcp, mcpReportsFrom, recordProjectMcpReport, requestProjectMcpCredential } from "./project-mcps";
+import { projectMcpAgent, projectMcpProblem, type ProjectMcpView, type ProjectMcpsView } from "@autopilot/contracts";
 import type { MemoryService } from "./memory";
 import { InitiativeOperationSchema, MemoryToolSchema, type MemorySelection } from "@autopilot/contracts";
 import { applyInitiativeOperation, initiativesForContext, listInitiatives } from "./initiatives";
@@ -447,6 +449,26 @@ export function pmApplications(applications: ResolvedApplication[]) {
     name: application.name,
     repository: repo ? { id: repo.id, name: repo.name } : null,
   }));
+}
+
+/**
+ * The project's MCP servers as the PM reads them: presence of each credential,
+ * never a value, and the agents it may grant them to.
+ */
+export function pmMcps(view: ProjectMcpsView | null) {
+  if (!view) return {};
+  return {
+    mcpAgents: view.agents,
+    mcps: view.servers.map((mcp) => ({
+      id: mcp.id,
+      name: mcp.name,
+      description: mcp.description,
+      transport: mcp.transport,
+      status: mcp.status,
+      credentials: mcp.credentials.map((credential) => ({ envVar: credential.envVar, label: credential.label, stored: credential.stored })),
+      access: mcp.access,
+    })),
+  };
 }
 
 /** The design ticket a canvas conversation is the design sub-agent for. */
@@ -1177,7 +1199,7 @@ export class PlanningService {
     const listed = workstreams.slice(0,50);
     const replies = await latestWorkstreamReplies(this.db,listed.map(w=>w.id));
     const initiatives = initiativesForContext(await listInitiatives(this.db,projectId));
-    return {plan:await this.plan(projectId),initiatives,recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:(event.type===PM_REPORT_EVENT&&typeof event.payload?.text==="string"?event.payload.text:JSON.stringify(event.payload)).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch})),applications:pmApplications(await resolvedApplications(this.db,projectId))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,counts:{tasks:countBy(tasks,"status"),workstreams:countBy(workstreams,"status"),notes:countBy(notes,"status")},tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,applicationId:task.applicationId,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,discovery:task.discovery,investigation:task.investigation,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:listed.map(w=>pmWorkstream(w,replies.get(w.id))),archivedWorkstreams:archivedWorkstreams.map(w=>({id:w.id,projectTaskId:w.project_task_id??null,title:w.title})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
+    return {plan:await this.plan(projectId),initiatives,recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:(event.type===PM_REPORT_EVENT&&typeof event.payload?.text==="string"?event.payload.text:JSON.stringify(event.payload)).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch})),applications:pmApplications(await resolvedApplications(this.db,projectId)),...pmMcps(await listProjectMcps(this.db,projectId))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,counts:{tasks:countBy(tasks,"status"),workstreams:countBy(workstreams,"status"),notes:countBy(notes,"status")},tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,applicationId:task.applicationId,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,discovery:task.discovery,investigation:task.investigation,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:listed.map(w=>pmWorkstream(w,replies.get(w.id))),archivedWorkstreams:archivedWorkstreams.map(w=>({id:w.id,projectTaskId:w.project_task_id??null,title:w.title})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
   }
   /**
    * A PM/breakout turn's bounded memory selection. The query is the latest
@@ -1270,7 +1292,9 @@ export class PlanningService {
         const objective = object(t.data).continuation === "approval" ? `${input}\n\n${CONTINUATION_NOTE}` : input;
         const throughSeq = events.reduce((max,event)=>Math.max(max,Number(event.seq)),session.mode==="resume"?session.throughSeq:0);
         await this.db.rows(`update chat_turns set data=data||jsonb_build_object('session',$2::jsonb) where id=$1`,[t.id,JSON.stringify(startedSession(session,{chars:objective.length,throughSeq,profileId:profileId??null}))]);
-        return {type:"lease",purpose:breakout?"breakout":"planning",chat:leaseChat(breakout?"breakout":"planning",{tools,toolGrants:resolvedTools.grants,instructions:resolvedTools.instructions}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,credential:billed.billing.mode==="subscription"?null:delivered.credential,
+        const runtimeKey=await this.db.one<Row>(`select public_key from runtimes where id=$1`,[runtimeId]);
+        const mcp=await leaseProjectMcp(this.db,String(c.project_id),projectMcpAgent(leaseSurface,t.adapter),runtimeKey?.public_key?String(runtimeKey.public_key):null);
+        return {type:"lease",purpose:breakout?"breakout":"planning",...(mcp?{mcp}:{}),chat:leaseChat(breakout?"breakout":"planning",{tools,toolGrants:resolvedTools.grants,instructions:resolvedTools.instructions}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,credential:billed.billing.mode==="subscription"?null:delivered.credential,
           billing:billed.billing,...(billed.broker?{broker:billed.broker}:{}),resumeSessionId:session.mode==="resume"?session.sessionId:null,
           tools,
           task:{title:breakout?`Breakout: ${breakout.title}`:`Project manager: ${snapshot.project.name}`,risk:"low",objective,...withMessage(turnMessage(unseen,session.mode!=="resume")),attachments},
@@ -1389,7 +1413,10 @@ export class PlanningService {
         await this.recordHarnessSession(String(t.id),{sessionId:payload.sessionId,resumed:payload.resumed===true});
       }
       for (const row of agentStreamRows(msg.event.type,payload)) await this.event(chat,t.id,row.type,row.payload);
-      this.changed((await this.conversation(t.conversation_id)).project_id,t.conversation_id);
+      const projectId=(await this.conversation(t.conversation_id)).project_id;
+      const mcpReports=msg.event.type==="run.progress"?mcpReportsFrom(payload):null;
+      if (mcpReports && await recordProjectMcpReport(this.db,String(projectId),mcpReports)) this.store.bus.emit("message",{kind:"projects"});
+      this.changed(projectId,t.conversation_id);
     }
     return false;
   }
@@ -1622,6 +1649,16 @@ export class PlanningService {
     }
     if(input.action.kind==="delegate") input.action.repoId=await this.delegationRepo(String(t.project_id),input.action.repoId,String(task!.id));
     if(input.action.kind==="save_application") input.action=await this.resolveApplicationProposal(String(t.project_id),input.action);
+    if(input.action.kind==="save_mcp") {
+      const problem=projectMcpProblem(input.action);
+      if(problem) throw new Error(problem);
+      if(input.action.mcpId && !(await loadProjectMcp(this.db,String(t.project_id),input.action.mcpId))) throw new Error("That MCP server is not one of this project's. Use an id from context.project.mcps.");
+    }
+    if(input.action.kind==="remove_mcp") {
+      const mcp=await loadProjectMcp(this.db,String(t.project_id),input.action.mcpId);
+      if(!mcp) throw new Error("That MCP server is not one of this project's. Use an id from context.project.mcps.");
+      input.action.mcpName=mcp.name;
+    }
     if((input.action.kind==="create_task"||input.action.kind==="update_task") && input.action.applicationId) await this.requireApplication(String(t.project_id),input.action.applicationId);
     if(input.action.kind==="delegate") return await this.proposeDelegation(t,c,input,task!);
     const actionId=newId("paction");
@@ -2729,6 +2766,11 @@ export class PlanningService {
         command={type:"project.addRepository",payload:{projectId:a.project_id,name:action.name??action.fullName.split("/").pop()??action.fullName,remoteUrl:action.remoteUrl,defaultBranch:action.defaultBranch}};
       }
       else if(action.kind==="create_repository") command=null;
+      else if(action.kind==="save_mcp") {
+        const {kind:_kind,mcpId,...fields}=action;
+        command={type:"project.mcp.save",payload:{projectId:a.project_id,...(mcpId?{mcpId}:{}),...fields}};
+      }
+      else if(action.kind==="remove_mcp") command={type:"project.mcp.remove",payload:{projectId:a.project_id,mcpId:action.mcpId}};
       else if(action.kind==="save_application") command={type:"project.application.save",payload:{projectId:a.project_id,...(action.applicationId?{applicationId:action.applicationId}:{}),...(action.name?{name:action.name}:{}),...(action.repoId!==undefined?{repoId:action.repoId}:{}),...(action.remove?{remove:true}:{})}};
       else {
         // A delegation may name the harness/account/model explicitly for this
@@ -2776,10 +2818,23 @@ export class PlanningService {
         await markNotePromotedInRefinements(this.db, action.noteId);
         await refreshRefinementSessionState(this.db, action.sessionId);
       }
+      if(action.kind==="save_mcp" && result.ok) await this.askForMcpCredentials(c,a.turn_id,a.project_id,(result.result as {mcp?:ProjectMcpView})?.mcp);
       this.changed(a.project_id,c.id);
       if(c.kind==="breakout" && result.ok) await this.continueQuietly(String(c.id));
       return result;
     } finally {this.actionBusy.delete(id);}
+  }
+  /**
+   * After a PM's MCP server is saved, ask for each credential it still lacks
+   * through the protected reply, in the PM conversation: the card is the only
+   * place the value is entered, and the PM only ever learns presence.
+   */
+  private async askForMcpCredentials(c:Row,turnId:string|null,projectId:string,mcp:ProjectMcpView|undefined) {
+    if(!mcp || c.kind!=="pm") return;
+    for(const credential of mcp.credentials.filter(item=>!item.stored)) {
+      const requested=await requestProjectMcpCredential(this.db,projectId,mcp.id,credential.envVar,turnId);
+      if(requested.ok && requested.created) await this.event(c,turnId,"config.requested",{request:requested.request});
+    }
   }
   /**
    * The workstream a PM workstream action names, and the run a stop or retry

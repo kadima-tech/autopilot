@@ -1,0 +1,172 @@
+import { z } from "zod";
+import { Id } from "./attachments";
+
+/**
+ * A project's own MCP servers: the external tools its agents may call.
+ *
+ * This is not Autopilot's MCP endpoint (`mcp.ts`, the clients that call
+ * Autopilot). A project lists servers here, each with the credentials it
+ * needs and the agents that may use it, and a run receives exactly the servers
+ * granted to its agent. Credential values never appear in these types: they
+ * are configuration requests (`configuration.ts`) stored in the project's
+ * credential store, and a view only says whether each one is stored.
+ */
+
+export const PROJECT_MCP_TRANSPORTS = ["stdio", "http"] as const;
+export const ProjectMcpTransport = z.enum(PROJECT_MCP_TRANSPORTS);
+export type ProjectMcpTransport = z.infer<typeof ProjectMcpTransport>;
+
+export const PROJECT_MCP_STATUSES = ["configured", "missing_credentials", "unavailable"] as const;
+export type ProjectMcpStatus = (typeof PROJECT_MCP_STATUSES)[number];
+
+/** The agent key for the project manager and its breakouts; every other agent is a harness id. */
+export const PROJECT_MCP_PM_AGENT = "pm";
+
+export const PROJECT_MCP_NAME_MAX = 80;
+export const PROJECT_MCP_DESCRIPTION_MAX = 200;
+export const PROJECT_MCP_COMMAND_MAX = 500;
+export const PROJECT_MCP_URL_MAX = 1000;
+export const PROJECT_MCP_ARGS_MAX = 40;
+export const PROJECT_MCP_CREDENTIALS_MAX = 8;
+export const PROJECT_MCP_ACCESS_MAX = 20;
+
+/** One credential a server needs, by the variable it reads. Never its value. */
+export const ProjectMcpCredentialSchema = z.object({
+  envVar: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "Use a variable name: letters, digits and underscores"),
+  label: z.string().trim().min(1).max(80),
+});
+export type ProjectMcpCredential = z.infer<typeof ProjectMcpCredentialSchema>;
+
+/**
+ * What a server is: one shape for the tab's form and the PM's proposal, so
+ * both routes end in the same configuration. A `stdio` server needs
+ * `command`; an `http` one needs `url` (checked by `projectMcpProblem`).
+ */
+export const ProjectMcpFieldsSchema = z.object({
+  name: z.string().trim().min(1).max(PROJECT_MCP_NAME_MAX),
+  description: z.string().trim().max(PROJECT_MCP_DESCRIPTION_MAX).default(""),
+  transport: ProjectMcpTransport,
+  command: z.string().trim().max(PROJECT_MCP_COMMAND_MAX).optional(),
+  args: z.array(z.string().max(PROJECT_MCP_COMMAND_MAX)).max(PROJECT_MCP_ARGS_MAX).default([]),
+  url: z.string().trim().max(PROJECT_MCP_URL_MAX).optional(),
+  credentials: z.array(ProjectMcpCredentialSchema).max(PROJECT_MCP_CREDENTIALS_MAX).default([]),
+  /** The agents that may use it: harness ids, and `pm` for the project manager. */
+  access: z.array(z.string().trim().min(1).max(80)).max(PROJECT_MCP_ACCESS_MAX).default([]),
+});
+export type ProjectMcpFields = z.infer<typeof ProjectMcpFieldsSchema>;
+
+/** Why these fields cannot be saved, or null. */
+export function projectMcpProblem(fields: Pick<ProjectMcpFields, "transport" | "command" | "url" | "credentials">): string | null {
+  if (fields.transport === "stdio" && !fields.command?.trim()) return "A stdio MCP server needs the command that starts it.";
+  if (fields.transport === "http") {
+    const url = fields.url?.trim() ?? "";
+    if (!/^https?:\/\/\S+$/i.test(url)) return "An HTTP MCP server needs its http:// or https:// URL.";
+  }
+  const seen = new Set<string>();
+  for (const credential of fields.credentials) {
+    if (seen.has(credential.envVar)) return `${credential.envVar} is listed twice.`;
+    seen.add(credential.envVar);
+  }
+  return null;
+}
+
+/** The credential store key for one of a server's credentials. */
+export function projectMcpCredentialKey(mcpId: string, envVar: string): string {
+  return `mcp:${mcpId}:${envVar}`;
+}
+
+/** Which agent a run is for this list: the PM for its conversations, else the run's harness. */
+export function projectMcpAgent(purpose: string | null | undefined, adapter: string): string {
+  return purpose === "planning" || purpose === "breakout" ? PROJECT_MCP_PM_AGENT : adapter;
+}
+
+/**
+ * A server's state. Missing credentials come first, since nothing can use it
+ * until they are entered; a server the last run could not reach is unavailable.
+ */
+export function projectMcpStatus(input: { missingCredentials: number; lastError: string | null }): ProjectMcpStatus {
+  if (input.missingCredentials > 0) return "missing_credentials";
+  if (input.lastError) return "unavailable";
+  return "configured";
+}
+
+export const ProjectMcpSaveCommand = z.object({
+  projectId: Id,
+  /** Omitted adds a new server. */
+  mcpId: Id.optional(),
+  ...ProjectMcpFieldsSchema.shape,
+});
+
+export const ProjectMcpRemoveCommand = z.object({ projectId: Id, mcpId: Id });
+
+/** Ask for one credential through the protected reply; answers the request, never a value. */
+export const ProjectMcpCredentialCommand = z.object({
+  projectId: Id,
+  mcpId: Id,
+  envVar: ProjectMcpCredentialSchema.shape.envVar,
+});
+
+export interface ProjectMcpCredentialView extends ProjectMcpCredential {
+  stored: boolean;
+}
+
+export interface ProjectMcpView {
+  id: string;
+  projectId: string;
+  name: string;
+  description: string;
+  transport: ProjectMcpTransport;
+  command: string | null;
+  args: string[];
+  url: string | null;
+  credentials: ProjectMcpCredentialView[];
+  access: string[];
+  status: ProjectMcpStatus;
+  /** Why it is unavailable, as the last run that loaded it reported. */
+  lastError: string | null;
+  lastCheckedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** One agent a server can be granted to. */
+export interface ProjectMcpAgentView {
+  key: string;
+  label: string;
+}
+
+export interface ProjectMcpsView {
+  projectId: string;
+  /** The agents the access switches offer, in order. */
+  agents: ProjectMcpAgentView[];
+  servers: ProjectMcpView[];
+}
+
+/**
+ * One server a run may start. `env` names the variables the server reads and,
+ * for each, the variable in the sealed `LeaseMcp.secrets` that holds its value.
+ */
+export interface LeaseMcpServer {
+  id: string;
+  name: string;
+  transport: ProjectMcpTransport;
+  command?: string;
+  args: string[];
+  url?: string;
+  env: { name: string; secret: string }[];
+}
+
+/**
+ * The project's MCP servers for this run, present only when the project
+ * manages MCP servers: the harness then sees these and no others.
+ */
+export interface LeaseMcp {
+  servers: LeaseMcpServer[];
+  /** `{ [secret]: value }` as JSON, sealed to the claiming runtime's key. */
+  secrets?: import("./harness-credentials").SealedBoxEnvelope;
+}

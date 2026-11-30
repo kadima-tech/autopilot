@@ -461,6 +461,9 @@ pub struct Lease {
     /// The repository's project vault files; ciphertext only.
     #[contract(optional)]
     pub project_files: Option<Vec<LeaseProjectFile>>,
+    /// The project's MCP servers granted to this run's agent; absent when the project manages none.
+    #[contract(optional)]
+    pub mcp: Option<crate::project_mcps::LeaseMcp>,
     #[contract(optional)]
     pub git: Option<LeaseGit>,
     /// The playbook's command that installs dependencies in a fresh checkout;
