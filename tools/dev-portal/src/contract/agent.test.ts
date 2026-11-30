@@ -118,6 +118,7 @@ test("agent endpoints answer as documented", async (t) => {
     assert.equal((await api.call("post", `/api/agent/tools/access/write/{id}/${route}`, { params: { id: "apv_unknown" }, body: {} })).status, 401);
   }
   assert.equal((await api.call("post", "/api/agent/tools/investigate/{op}", { params: { op: "targets" }, body: {} })).status, 401);
+  assert.equal((await api.call("post", "/api/agent/tools/desktop/{op}", { params: { op: "status" }, body: {} })).status, 401);
   assert.equal((await api.call("get", "/api/agent/tools/approval/{id}", { params: { id: "apv_unknown" } })).status, 401);
   const searchTool = "autopilot.github.repository.search";
   assert.equal((await api.call("post", "/api/agent/tools/call/{key}", { params: { key: searchTool }, body: { input: {} } })).status, 401);
@@ -133,7 +134,7 @@ test("agent endpoints answer as documented", async (t) => {
   await api.run("project.addRepository", { projectId: "proj_notes", name: "billing", sourcePath: secondRepo });
 
   const worker = await connectWorker(t, api, {
-    capabilities: { adapters: ["scripted", "codex"], models: [], cwdWorktrees: true, maxConcurrent: 4, protocol: 2, supervisorChat: true, voiceChat: true },
+    capabilities: { adapters: ["scripted", "codex"], models: [], cwdWorktrees: true, maxConcurrent: 4, protocol: 2, supervisorChat: true, voiceChat: true, desktop: true, desktopKinds: ["container", "microvm", "macos"] },
   });
 
   // The vault, and a Codex subscription account in it.
@@ -152,6 +153,8 @@ test("agent endpoints answer as documented", async (t) => {
   } });
 
   // An engineering run on a ticket (so discovery applies), a PM turn and a voice turn.
+  // The project tests apps in a virtual desktop (opt-in), so the run gets the desktop tool.
+  await api.run("project.update", { projectId: "proj_notes", configuration: { virtualDesktop: { enabled: true } } });
   const ticket = await api.run("projectTask.create", { projectId: "proj_notes", title: "Add note tags" });
   const ticketId: string = ticket.taskId;
   const started = await api.run("task.create", { projectId: "proj_notes", title: "Add note tags", adapter: "scripted", projectTaskId: ticketId });
@@ -196,6 +199,14 @@ test("agent endpoints answer as documented", async (t) => {
   assert.equal((await api.call("post", "/api/agent/tools/discovery/status", { token, body: { approvalId: "apv_unknown" } })).status, 400);
   assert.equal((await api.call("post", "/api/agent/tools/investigate/{op}", { params: { op: "targets" }, token, body: {} })).status, 200);
   assert.equal((await api.call("post", "/api/agent/tools/investigate/{op}", { params: { op: "teleport" }, token, body: {} })).status, 400);
+  // The desktop operation reaches the run's computer, which answers it.
+  const desktopCall = api.call("post", "/api/agent/tools/desktop/{op}", { params: { op: "status" }, token, body: {} });
+  const desktopRequest = await worker.waitFor(() => worker.messages.find((message) => message.type === "desktop.exec"), "the desktop.exec request");
+  assert.equal(desktopRequest.runId, run.runId);
+  assert.equal(desktopRequest.kind, "container", "the project's kind, the lightest by default");
+  worker.send({ type: "workspace.exec.result", requestId: desktopRequest.requestId, ok: true, detail: "No desktop is running for this run.", output: "No desktop is running for this run." });
+  assert.equal((await desktopCall).status, 200);
+  assert.equal((await api.call("post", "/api/agent/tools/desktop/{op}", { params: { op: "reboot" }, token, body: {} })).status, 400);
   assert.equal((await api.call("post", "/api/agent/tools/forge-access", { token })).status, 409, "the seeded repository is a local path with no forge credential");
 
   // Tool approvals.

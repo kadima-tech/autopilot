@@ -51,6 +51,7 @@ export const CORE_TOOL_HANDLERS = [
   "repo.switch",
   "investigate",
   "workstream.status",
+  "desktop",
 ] as const;
 
 /** Environment variables a tool definition may reference as `env:NAME`. */

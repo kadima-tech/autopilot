@@ -20,6 +20,7 @@ pub mod playbook;
 pub mod sections;
 pub mod tools;
 pub mod vault;
+pub mod virtual_desktop;
 pub mod vault_scan;
 pub mod workflow;
 pub mod workflow_editor;

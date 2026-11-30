@@ -1731,6 +1731,13 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(toolResultStatus(result)).send(result);
   });
 
+  // `autopilot desktop <op>`: the run's virtual desktop, when the project turned it on.
+  app.post("/api/agent/tools/desktop/:op", async (req: FastifyRequest<{ Params: { op: string } }>, reply: FastifyReply) => {
+    const body = { ...((req.body ?? {}) as Record<string, unknown>) };
+    const result = await commands.desktopTool({ token: runToken(req.headers as Record<string, unknown>, body), op: req.params.op, body });
+    return reply.code(toolResultStatus(result)).send(result);
+  });
+
   // Settings › Access: investigation targets and rules, and the run's watching bar.
   const investigations = commands.investigations;
   const answer = (reply: FastifyReply, result: { ok: boolean; error?: string } & Record<string, unknown>) =>

@@ -26905,6 +26905,148 @@
         "x-source": "apps/api/src/plugins/routes.ts"
       }
     },
+    "/api/agent/tools/desktop/{op}": {
+      "post": {
+        "summary": "Drive the run's virtual desktop",
+        "description": "One `autopilot desktop` operation on the run's virtual desktop: a\nthrowaway sandbox on the computer the run is on, where the agent\nlaunches, sees and drives the app under test instead of the user's\nscreen. Offered only when the project turned it on\n(`configuration.virtualDesktop.enabled`; off by default). The project\npicks the kind (`configuration.virtualDesktop.kind`): `container` (a\nLinux desktop under Docker, the default and lightest), `microvm` (the\nsame Linux desktop in its own lightweight virtual machine under\nApple's `container`) or `macos` (a macOS virtual machine under Tart;\nat most two per Mac). The control plane relays the operation to that\ncomputer's worker (`desktop.exec`), which owns the desktop and deletes\nit when the run ends. `start` boots it (or says why it cannot: its\nruntime missing or stopped, the image still being prepared, or the Mac\nalready running its two macOS guests), `status`, `screenshot` (a PNG\nin `result.screenshot`), `click` (`x`, `y`, `button`, `double`),\n`type` (`text`), `key` (`key`, such as `cmd+q` or `ctrl+q`), `exec`\n(`command`, `timeoutSeconds`), `open` (`path` in the run's checkout,\n`args`) and `stop`. An operation never falls back to the user's own\nscreen.\n",
+        "security": [
+          {
+            "leaseToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "op",
+            "in": "path",
+            "required": true,
+            "description": "The operation.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "start",
+                "status",
+                "screenshot",
+                "click",
+                "type",
+                "key",
+                "exec",
+                "open",
+                "stop"
+              ]
+            },
+            "example": "status"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "The operation's arguments; `token` may carry the run token.",
+                "additionalProperties": true
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What the desktop did.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "detail": {
+                          "type": "string",
+                          "description": "What happened",
+                          "in one sentence.": null
+                        },
+                        "output": {
+                          "type": "string",
+                          "description": "What to show the agent: for `exec`, what the command printed."
+                        },
+                        "screenshot": {
+                          "type": "object",
+                          "description": "The desktop's screen, for `screenshot`.",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "mimeType": {
+                              "type": "string",
+                              "const": "image/png"
+                            },
+                            "data": {
+                              "type": "string",
+                              "description": "The PNG",
+                              "base64.": null
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "mimeType",
+                            "data"
+                          ]
+                        },
+                        "exitCode": {
+                          "type": "integer",
+                          "description": "For `exec`: the command's exit status."
+                        }
+                      },
+                      "required": [
+                        "detail",
+                        "output"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "result"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "result": {
+                    "detail": "No desktop is running for this run. The guest image is ready.",
+                    "output": "No desktop is running for this run. The guest image is ready."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The operation is unknown, the project has the virtual desktop turned off, the tool is not granted to this run, the run has finished, or the desktop could not do it (the message says why; nothing ran on the user's screen).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentToolError"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown desktop operation: reboot. Use start, status, screenshot, click, type, key, exec, open, stop."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentRunTokenRefused"
+          }
+        },
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
+      }
+    },
     "/api/agent/tools/discovery": {
       "post": {
         "summary": "Record a run's discovery",
