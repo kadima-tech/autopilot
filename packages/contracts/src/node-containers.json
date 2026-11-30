@@ -74,8 +74,19 @@
       "view": "autopilot.engineering/view",
       "surface": "workstream",
       "capability": "engineering",
-      "subscribes": ["ticket.ready", "design.approved", "ci.status_changed", "pr.opened", "work.state_changed"],
-      "emits": ["work.reported", "work.state_changed", "pr.opened", "pr.updated"],
+      "subscribes": ["ticket.ready", "design.approved", "ci.status_changed", "ci.failed", "pr.opened", "work.state_changed"],
+      "emits": ["ci.failed", "work.reported", "work.state_changed", "pr.opened", "pr.updated"],
+      "options": [
+        {
+          "id": "ci-attempts",
+          "title": "CI retries per ticket",
+          "kind": "number",
+          "help": "How many times a ticket's failing CI is sent on along ci.failed before it waits for you.",
+          "default": 2,
+          "min": 1,
+          "max": 5
+        }
+      ],
       "prompt": ["rules.worktree", "design.handoff", "tool.pr", "tool.image", "ui.a2ui"],
       "tools": ["pr.open", "image.add", "memory.propose"],
       "widgets": ["approval", "run.status", "run.progress", "tool.call", "diff", "file.changed", "git.commit", "test.result", "image", "change", "error"],

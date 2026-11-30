@@ -5,23 +5,31 @@ import {
   CI_AGENT,
   CI_CAPABILITY,
   CI_PLUGIN_ID,
+  ENGINEERING_AGENT,
   ciPollIntervalMs,
   CiResponder,
   acceptHook,
   attachFailingLogs,
+  attributionFrom,
+  branchFailureFor,
+  branchPorts,
   ciDispatch,
   engineerThroughWorkflow,
   ensureEngineeringHandler,
+  findMergeCulprit,
   pollLinkedDefaultBranches,
   publishCiStatus,
   readDefaultBranch,
+  respondToBranchFailure,
   signalFromStatusPayload,
   watchedRepositories,
   type CiTarget,
   type HookNotice,
 } from "../../apps/api/src/domain/ci-responder";
 import type { Db } from "../../apps/api/src/db";
+import type { WorkflowDelivery } from "@autopilot/contracts";
 import { listPlugins } from "../../apps/api/src/domain/workspace";
+import { setBranchCiFailedListener } from "../../apps/api/src/domain/ci-observation";
 
 let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -30,14 +38,23 @@ function stopTimer(): void {
   timer = null;
 }
 
-function responder(db: Db, storage: PluginStorage, log: (message: string) => void): CiResponder {
+/**
+ * `direct` when the status arrived at Engineering: it opens the fix itself,
+ * like any ticket it starts. A CI fix node saved before that still hands the
+ * fix on along its own `ticket.ready` link.
+ */
+function responder(db: Db, storage: PluginStorage, log: (message: string) => void, direct: boolean): CiResponder {
   const dispatch = ciDispatch(db);
   return new CiResponder({
     targets: () => watchedRepositories(db),
     read: (target) => readDefaultBranch(db, target.repositoryId),
     logs: (target, runs) => attachFailingLogs(db, target.repositoryId, runs),
     workstream: (id) => dispatch?.workstream(id) ?? Promise.resolve(null),
-    open: (work) => engineerThroughWorkflow(db, work.projectId, work.nodeId ?? null, work),
+    culprit: (target, sha) => findMergeCulprit(db, target.repositoryId, sha),
+    open: (work) =>
+      direct
+        ? dispatch?.open(work) ?? Promise.resolve({ taskId: null, workstreamId: null, state: "refused" as const, message: "Engineering dispatch is not available." })
+        : engineerThroughWorkflow(db, work.projectId, work.nodeId ?? null, work),
     record: (work) => dispatch?.record(work) ?? Promise.resolve({ taskId: null }),
     close: async (work) => {
       await dispatch?.close(work);
@@ -47,14 +64,14 @@ function responder(db: Db, storage: PluginStorage, log: (message: string) => voi
   });
 }
 
-/** One delivered `ci.status_changed`: decide, then ask engineering through `ticket.ready`. */
+/** One delivered `ci.status_changed`: decide, then open (or hand on) one fix. */
 export async function onCiStatus(
   db: Db,
   storage: PluginStorage,
   log: (message: string) => void,
   projectId: string,
   payload: Record<string, unknown>,
-  nodeId: string | undefined,
+  delivery: WorkflowDelivery | undefined,
 ): Promise<void> {
   const repositoryId = typeof payload.repositoryId === "string" ? payload.repositoryId : "";
   if (!repositoryId) return;
@@ -65,9 +82,11 @@ export async function onCiStatus(
     repositoryName: typeof payload.repositoryName === "string" ? payload.repositoryName : repositoryId,
     slug: typeof payload.slug === "string" ? payload.slug : null,
     branch: typeof payload.branch === "string" ? payload.branch : "main",
-    nodeId,
+    nodeId: delivery?.to.id,
+    attribution: attributionFrom(delivery?.from?.config, delivery?.config),
   };
-  await responder(db, storage, log).receive(target, signalFromStatusPayload(payload));
+  const direct = delivery?.agent === ENGINEERING_AGENT;
+  await responder(db, storage, log, direct).receive(target, signalFromStatusPayload(payload));
 }
 
 async function publishHook(db: Db, notice: HookNotice): Promise<void> {
@@ -85,9 +104,13 @@ async function publishHook(db: Db, notice: HookNotice): Promise<void> {
   }
 }
 
-async function poll(db: Db, storage: PluginStorage): Promise<void> {
+async function pluginEnabled(db: Db): Promise<boolean> {
   const plugins = await listPlugins(db);
-  const enabled = plugins.some((plugin) => plugin.manifest.id === CI_PLUGIN_ID && plugin.enabled);
+  return plugins.some((plugin) => plugin.manifest.id === CI_PLUGIN_ID && plugin.enabled);
+}
+
+async function poll(db: Db, storage: PluginStorage): Promise<void> {
+  const enabled = await pluginEnabled(db);
   await pollLinkedDefaultBranches({
     enabled,
     targets: enabled ? await watchedRepositories(db) : [],
@@ -104,12 +127,23 @@ export default defineTrustedPlugin({
     stopTimer();
     ensureEngineeringHandler();
     const db = host.core.db;
-    host.workflow?.handle({
-      agent: CI_AGENT,
-      capability: CI_CAPABILITY,
-      event: "ci.status_changed",
-      handle: ({ projectId, payload, delivery, log }) =>
-        onCiStatus(db, host.storage, log, projectId, payload, delivery?.to.id),
+    // Main branch CI → Engineering is the flow; CI fix is a node saved before it.
+    for (const [agent, capability] of [
+      [ENGINEERING_AGENT, "engineering"],
+      [CI_AGENT, CI_CAPABILITY],
+    ] as const) {
+      host.workflow?.handle({
+        agent,
+        capability,
+        event: "ci.status_changed",
+        handle: ({ projectId, payload, delivery, log }) => onCiStatus(db, host.storage, log, projectId, payload, delivery),
+      });
+    }
+    // A ticket's branch read red: only a workflow that links ci.failed out of Engineering acts on it.
+    setBranchCiFailedListener(async (workstreamId) => {
+      if (!(await pluginEnabled(db))) return;
+      const failure = await branchFailureFor(db, workstreamId);
+      if (failure) await respondToBranchFailure(branchPorts(db, host.storage, host.log), failure);
     });
     const interval = ciPollIntervalMs();
     if (interval > 0) {
