@@ -1029,6 +1029,7 @@ Served by the TypeScript API.
 | `directionId` | string | yes |  | Not empty. |
 | `harness` | string |  |  | Not empty. |
 | `model` | string |  |  | At most 200 characters. |
+| `profileId` | string |  |  | 1–200 characters. |
 | `notes` | string |  | `""` | At most 20000 characters. |
 
 ### design.gate.decide
@@ -1096,6 +1097,9 @@ Served by the TypeScript API.
 | `reviewId` | string | yes |  | Not empty. |
 | `optionId` | string | yes |  | Not empty. |
 | `note` | string |  | `""` | At most 4000 characters. |
+| `harness` | string |  |  | Not empty. |
+| `model` | string |  |  | At most 200 characters. |
+| `profileId` | string |  |  | 1–200 characters. |
 
 ## app
 
