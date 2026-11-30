@@ -68,6 +68,13 @@ export interface PluginTool {
   parameters?: ToolParameter[];
   /** The agent roles granted the tool when it is first registered. A grant revoked later stays revoked. */
   roles: ToolRole[];
+  /**
+   * Whether a project can use the tool now, such as whether it has the
+   * connection the tool works through. A run or turn in a project where it
+   * answers false is not offered the tool. Omitted means always. Only a
+   * built-in plugin's answer is asked; an installed plugin's tool is always offered.
+   */
+  available?(context: { projectId: string }): Promise<boolean>;
   handler(input: unknown, context: ToolCallContext): Promise<unknown>;
 }
 

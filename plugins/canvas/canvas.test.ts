@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PluginStorage } from "@autopilot/plugin-api";
+import { memoryStorage } from "../../apps/api/src/plugins/testing";
 import { AGENT_INSTRUCTIONS, canvasTools, readable, type ScreenRenderer } from "./agent";
 import { agentAppliesDirectly, applyOps, type CanvasFrame, CanvasError, CanvasOp, describeOps, emptyCanvas, FRAME_GAP, FRAME_HEIGHT, FRAME_WIDTH, frameSize, nextSlot, roomStamp } from "./canvas";
 import { designRoot } from "./design";
@@ -10,30 +11,6 @@ import { AGENT_INSTRUCTIONS_MAX } from "../../apps/api/src/domain/tools";
 import Fastify from "fastify";
 import { openMemoryDb } from "../../apps/api/src/db/testing";
 import { canvasTarget, registerCanvasRoutes } from "./routes";
-import { STORAGE_NAME } from "../../apps/api/src/plugins/storage";
-
-function memoryStorage(): PluginStorage {
-  const data = new Map<string, unknown>();
-  // Names are checked as the host checks them.
-  const key = (collection: string, id: string) => {
-    for (const name of [collection, id]) if (!STORAGE_NAME.test(name)) throw new Error(`Not a storage name: ${name}`);
-    return `${collection}/${id}`;
-  };
-  return {
-    async get(collection, id) {
-      return structuredClone(data.get(key(collection, id)) ?? null);
-    },
-    async put(collection, id, value) {
-      data.set(key(collection, id), structuredClone(value));
-    },
-    async delete(collection, id) {
-      data.delete(key(collection, id));
-    },
-    async list(collection) {
-      return [...data].filter(([k]) => k.startsWith(`${collection}/`)).map(([k, value]) => ({ key: k.slice(collection.length + 1), value }));
-    },
-  };
-}
 
 /** Storage that refuses what the host refuses: a value over 256 KB. */
 function limitedStorage(): PluginStorage & { keys(): string[] } {
