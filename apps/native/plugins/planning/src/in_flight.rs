@@ -47,6 +47,8 @@ pub struct InFlightPanel {
     /// The initiative whose details are open.
     open: Option<String>,
     show_signed_off: bool,
+    /// Finished items of the open initiative are collapsed until asked for.
+    show_done_items: bool,
     signing: Option<String>,
     refusal: Option<String>,
     ask: Option<AskPm>,
@@ -67,6 +69,7 @@ impl InFlightPanel {
             load: Load::Loading,
             open: None,
             show_signed_off: false,
+            show_done_items: false,
             signing: None,
             refusal: None,
             ask: None,
@@ -118,6 +121,11 @@ impl InFlightPanel {
         cx.notify();
     }
 
+    pub fn set_show_done_items(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.show_done_items = show;
+        cx.notify();
+    }
+
     /// How a sign-off ended: a refusal is shown with the server's reason.
     pub fn signed(&mut self, refusal: Option<String>, cx: &mut Context<Self>) {
         self.signing = None;
@@ -137,6 +145,7 @@ impl InFlightPanel {
             let id = id.clone();
             move |this: &mut Self, cx: &mut Context<Self>| {
                 this.open = Some(id.clone());
+                this.show_done_items = false;
                 this.refusal = None;
                 cx.notify();
             }
@@ -287,9 +296,29 @@ impl InFlightPanel {
                         .map(|event| hint(format!("{} · {}", day_caption(&event.at, now), event.summary))),
                 );
         } else {
+            let (finished, active): (Vec<&InitiativeItem>, Vec<&InitiativeItem>) =
+                initiative.items.iter().partition(|item| item.is_closed());
             body = body
                 .child(dim(initiative.headline.clone()))
-                .children(initiative.items.iter().map(|item| self.render_item(item, cx)));
+                .children(active.iter().map(|item| self.render_item(item, cx)));
+            if !finished.is_empty() {
+                let showing = self.show_done_items;
+                let marker = if showing { "▾" } else { "▸" };
+                body = body.child(
+                    link(
+                        "in-flight-done-items",
+                        format!("{marker} {}", model::done_items_label(finished.len())),
+                    )
+                    .tab_index(0)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.show_done_items = !showing;
+                        cx.notify();
+                    })),
+                );
+                if showing {
+                    body = body.children(finished.iter().map(|item| self.render_item(item, cx)));
+                }
+            }
             if let Some(latest) = &initiative.latest {
                 body = body
                     .child(hint(LATEST_PM_UPDATE))

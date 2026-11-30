@@ -3,7 +3,7 @@
 //! one, loading and the load error).
 //!
 //!   cargo run -p autopilot-plugin-planning --example in_flight -- \
-//!     --state list|detail|signed-off|empty|loading|error \
+//!     --state list|detail|detail-done|signed-off|empty|loading|error \
 //!     --capture out.png --exit-after-capture --capture-hidden
 
 use autopilot_plugin_planning::InFlightPanel;
@@ -47,6 +47,7 @@ fn initiatives() -> Vec<Initiative> {
         item("i3", "flag", "Flag", "notes_rate_limit", "SRE", "active", "Active", "info"),
         item("i4", "cleanup", "Cleanup", "Remove rollout fallback", "Platform", "open", "Open", "attention"),
         item("i5", "ticket", "Ticket", "Rate-limit the public API", "Platform", "done", "Done", "good"),
+        item("i6", "ticket", "Ticket", "Seam derivation core", "Platform", "done", "Done", "good"),
     ]);
     rate["latest"] = json!({"actorKind":"pm","actorName":"Project manager","summary":"Completed implementation",
         "evidence":[{"kind":"pr","label":"PR #184 · API checks passed"}],"at":today("09:42")});
@@ -103,6 +104,10 @@ fn main() {
                             panel.set_initiatives(initiatives(), cx);
                             match other {
                                 "detail" => panel.open(Some("init_rate".into()), cx),
+                                "detail-done" => {
+                                    panel.open(Some("init_rate".into()), cx);
+                                    panel.set_show_done_items(true, cx);
+                                }
                                 "signed-off" => panel.open(Some("init_signed".into()), cx),
                                 _ => panel.set_show_signed_off(true, cx),
                             }
