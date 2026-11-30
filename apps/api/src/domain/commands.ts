@@ -1571,6 +1571,10 @@ export class CommandService {
         result = await inv.request(who, body);
         if (ws.project_task_id) await noteAccessRequest(this.db, String(ws.project_task_id), who.workstreamId, accessRequestLine(body, result));
         break;
+      case "propose":
+        result = await inv.propose(who, body);
+        if (ws.project_task_id) await noteAccessRequest(this.db, String(ws.project_task_id), who.workstreamId, accessRequestLine({ ...body, kind: "identity" }, result));
+        break;
       case "status":
         result = await inv.status(who, String(body.approvalId ?? ""));
         break;

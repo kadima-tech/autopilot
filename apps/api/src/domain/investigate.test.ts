@@ -290,6 +290,45 @@ test("an agent with an approved grant queries the project's database read-only w
   assert.equal(revoked.ok, false);
 });
 
+test("a run with no grant for a live system proposes an agent identity instead of working around it", async (t) => {
+  const f = await fixture(t);
+  const tool = await f.startRun();
+  // No grant yet: the refusal names the command that asks for one.
+  const missing = await f.commands.investigateTool({ token: "token-1", op: "request", body: { kind: "system", name: "Staging database", grant: "Acme / staging", scope: "Which jobs failed" } });
+  assert.equal(missing.ok, false);
+  assert.match(missing.error ?? "", /autopilot investigate propose --environment/);
+  assert.doesNotMatch(missing.error ?? "", /propose_environment_access/, "the run is not sent to a tool it does not have");
+
+  const proposed = await tool("propose", {
+    environment: "Acme / staging",
+    kind: "a Postgres database",
+    identity: "autopilot-reader",
+    setupMode: "manual",
+    steps: [{ owner: "DBA", text: "Create a read-only role" }],
+    discovery: "Roles are managed by the DBA",
+  });
+  assert.equal(proposed.grantState, "awaiting_identity");
+  assert.equal(proposed.state, undefined, "the command does not wait for setup, which may take a person's time");
+  assert.match(proposed.message, /Asked the user to approve autopilot-reader for Acme \/ staging/);
+  assert.match(proposed.message, new RegExp(`--grant ${proposed.grantId}`));
+  const approval = await f.db.one<any>(`select action, run_id, scope from approvals where id = $1`, [proposed.proposalId]);
+  assert.equal(approval.action, "access_identity");
+  assert.equal(approval.run_id, "run_1");
+  assert.equal(approval.scope.environment, "Acme / staging");
+
+  // Proposing again reuses the open grant and asks nothing new.
+  const again = await tool("propose", { environment: "Acme / staging", kind: "a Postgres database", identity: "autopilot-reader", setupMode: "manual" });
+  assert.equal(again.grantId, proposed.grantId);
+  assert.equal(again.proposalId, undefined);
+  assert.match(again.message, /^Already proposed:/);
+  assert.equal((await f.db.rows(`select id from approvals`)).length, 1);
+
+  // Until the grant is set up, requesting the system says what remains.
+  const pending = await f.commands.investigateTool({ token: "token-1", op: "request", body: { kind: "system", name: "Staging database", grant: proposed.grantId, scope: "Which jobs failed" } });
+  assert.equal(pending.ok, false);
+  assert.ok(pending.needsYou);
+});
+
 test("a write through the grant always asks, whatever the rules or mode, and its approval is used once", async (t) => {
   const f = await fixture(t);
   await readyGrant(f);
