@@ -43,6 +43,7 @@ impl Plugin for PlanningPlugin {
                     cx,
                 )
                 .with_board_filters(saved.board, cx)
+                .with_open_mcp(saved.mcp)
                 .with_other_tabs(others)
             });
             Box::new(PlanningView {
@@ -98,6 +99,7 @@ impl View for PlanningView {
         serde_json::to_value(PlanningState {
             conversations: screen.remembered().clone(),
             tab: Some(screen.tab().key().to_owned()),
+            mcp: screen.open_mcp_id().map(str::to_owned),
             board: screen.board_filters().clone(),
         })
         .unwrap_or_default()

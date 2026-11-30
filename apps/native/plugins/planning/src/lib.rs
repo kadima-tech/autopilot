@@ -11,6 +11,7 @@ mod breakouts;
 mod conversations;
 mod header;
 mod in_flight;
+mod mcps;
 mod memory;
 mod note;
 mod plugin;
@@ -130,6 +131,7 @@ pub struct PlanningScreen {
     note_editor: Entity<TextInput>,
     note_busy: bool,
     note_error: Option<String>,
+    mcps: mcps::McpTab,
     memory: Loaded<MemorySearchResponse>,
     memory_query: Entity<TextInput>,
     memory_status: usize,
@@ -277,6 +279,7 @@ impl PlanningScreen {
             note_editor,
             note_busy: false,
             note_error: None,
+            mcps: mcps::McpTab::new(cx),
             memory: Loaded::default(),
             memory_query,
             memory_status: 0,
@@ -366,6 +369,7 @@ impl PlanningScreen {
             self.note_open = Loaded::default();
             self.note_draft = false;
             self.notes_selected.clear();
+            self.mcps.reset();
             self.memory = Loaded::default();
             self.memory_detail = Loaded::default();
             self.memory_contexts.clear();
@@ -409,6 +413,10 @@ impl PlanningScreen {
                 }
                 // A ticket's status is what its initiative items show.
                 self.load(cx);
+                // A run's report of a server it could not reach, or a PM save.
+                if self.tab == PlanningTab::Mcps {
+                    self.load_mcps(cx);
+                }
             }
             StreamMessage::Other(kind) if kind == "notes" && self.tab == PlanningTab::Notes => {
                 self.load_notes(cx);
@@ -526,6 +534,12 @@ impl PlanningScreen {
                     || self.notes.value.is_none() =>
             {
                 self.load_notes(cx);
+            }
+            PlanningTab::Mcps
+                if self.project.as_deref() != Some(self.mcps.list.key.as_str())
+                    || self.mcps.list.value.is_none() =>
+            {
+                self.load_mcps(cx);
             }
             PlanningTab::Memory
                 if self.project.as_deref() != Some(self.memory.key.as_str())
@@ -764,6 +778,7 @@ impl PlanningScreen {
             PlanningTab::Breakouts => Some(self.render_breakouts(cx)),
             PlanningTab::Notes => Some(self.render_notes(cx)),
             PlanningTab::Memory => Some(self.render_memory(cx)),
+            PlanningTab::Mcps => Some(self.render_mcps(cx)),
             PlanningTab::Board => Some(self.render_board(cx)),
             PlanningTab::Plan => Some(self.render_plan(cx)),
         };

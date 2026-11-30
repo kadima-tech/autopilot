@@ -300,16 +300,18 @@ pub enum PlanningTab {
     Board,
     Plan,
     Memory,
+    Mcps,
 }
 
 impl PlanningTab {
     /// The project tab row, in the order the user reads it.
-    pub const PRIMARY: [PlanningTab; 5] = [
+    pub const PRIMARY: [PlanningTab; 6] = [
         PlanningTab::Conversation,
         PlanningTab::Breakouts,
         PlanningTab::Board,
         PlanningTab::Notes,
         PlanningTab::Memory,
+        PlanningTab::Mcps,
     ];
 
     /// Tabs that are no longer in the primary row. Their data and views are
@@ -322,12 +324,13 @@ impl PlanningTab {
 
     /// Every tab, primary row first. This is not the row; use
     /// [`PlanningTab::PRIMARY`] for that.
-    pub const ALL: [PlanningTab; 8] = [
+    pub const ALL: [PlanningTab; 9] = [
         PlanningTab::Conversation,
         PlanningTab::Breakouts,
         PlanningTab::Board,
         PlanningTab::Notes,
         PlanningTab::Memory,
+        PlanningTab::Mcps,
         PlanningTab::Decisions,
         PlanningTab::History,
         PlanningTab::Plan,
@@ -341,6 +344,7 @@ impl PlanningTab {
             PlanningTab::Breakouts => "Breakouts",
             PlanningTab::Notes => "Notes",
             PlanningTab::Memory => "Memory",
+            PlanningTab::Mcps => "MCPs",
             PlanningTab::Board => "Board",
             PlanningTab::Plan => "Plan",
         }
@@ -355,6 +359,7 @@ impl PlanningTab {
             PlanningTab::Breakouts => "breakouts",
             PlanningTab::Notes => "notes",
             PlanningTab::Memory => "memory",
+            PlanningTab::Mcps => "mcps",
             PlanningTab::Board => "board",
             PlanningTab::Plan => "plan",
         }
@@ -378,7 +383,10 @@ impl PlanningTab {
     /// Whether the conversation's composer stays under this tab. Notes and
     /// Memory replace the chat, as on the web; the other tabs keep the draft.
     pub fn keeps_composer(self) -> bool {
-        !matches!(self, PlanningTab::Notes | PlanningTab::Memory)
+        !matches!(
+            self,
+            PlanningTab::Notes | PlanningTab::Memory | PlanningTab::Mcps
+        )
     }
 }
 
@@ -1982,11 +1990,12 @@ mod tests {
         let labels: Vec<_> = PlanningTab::PRIMARY.iter().map(|t| t.label()).collect();
         assert_eq!(
             labels,
-            ["Conversation", "Breakouts", "Board", "Notes", "Memory"]
+            ["Conversation", "Breakouts", "Board", "Notes", "Memory", "MCPs"]
         );
         let hidden: Vec<_> = PlanningTab::HIDDEN.iter().map(|t| t.label()).collect();
         assert_eq!(hidden, ["Decisions", "History", "Plan"]);
         assert!(!PlanningTab::Notes.keeps_composer() && !PlanningTab::Memory.keeps_composer());
+        assert!(!PlanningTab::Mcps.keeps_composer());
         assert!(PlanningTab::Board.keeps_composer() && PlanningTab::Plan.keeps_composer());
     }
 

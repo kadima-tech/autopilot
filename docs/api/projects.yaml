@@ -399,6 +399,60 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: not found }
 
+  /api/projects/{id}/mcps:
+    get:
+      summary: List a project's MCP servers
+      description: |
+        The project's own MCP servers for its MCPs tab: each one's state
+        (`configured`, `missing_credentials` or `unavailable`), which of its
+        credentials are stored (never a value) and the agents granted it,
+        plus the agents the project can grant. Writes are the
+        `project.mcp.save`, `project.mcp.remove` and `project.mcp.credential`
+        commands; an agent started in the project is leased only the servers
+        granted to it.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsProjectId"
+      responses:
+        "200":
+          description: The agents that can be granted a server, and the servers.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  projectId: { type: string }
+                  agents:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key: { type: string }
+                        label: { type: string }
+                      required: [key, label]
+                  servers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        description: { type: string }
+                        transport: { type: string, enum: [stdio, http] }
+                        status: { type: string, enum: [configured, missing_credentials, unavailable] }
+                        credentials:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              envVar: { type: string }
+                              label: { type: string }
+                              stored: { type: boolean }
+                            required: [envVar, label, stored]
+                        access: { type: array, items: { type: string } }
+                      required: [id, name, transport, status, credentials, access]
+                required: [projectId, agents, servers]
+        "404":
+          description: No project has that id.
   /api/projects/{id}/ci:
     get:
       summary: Get a project's default-branch CI
