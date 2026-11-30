@@ -583,6 +583,14 @@ pub struct ProjectNoteCreate {
     pub body: String,
 }
 
+/// A person edits an initiative with the same rules as the PM's tool; only a person signs off.
+#[contract]
+pub struct InitiativeEdit {
+    #[contract(id)]
+    pub project_id: String,
+    pub change: crate::initiatives::InitiativeOperation,
+}
+
 #[contract]
 pub struct ProjectNoteUpdate {
     #[contract(id)]
@@ -1164,6 +1172,7 @@ payloads! {
         "projectTask.decideDiscovery" => ProjectTaskDecideDiscovery(ProjectTaskDecideDiscovery),
         "projectNote.create" => ProjectNoteCreate(ProjectNoteCreate),
         "projectNote.update" => ProjectNoteUpdate(ProjectNoteUpdate),
+        "initiative.edit" => InitiativeEdit(InitiativeEdit),
         "projectNote.shape" => ProjectNoteShape(ProjectNoteStep),
         "projectNote.archive" => ProjectNoteArchive(ProjectNoteStep),
         "projectNote.restore" => ProjectNoteRestore(ProjectNoteStep),

@@ -1226,6 +1226,7 @@ export class PlanningService {
             "planning.note": tools.planningUrl,
             "planning.config": tools.planningUrl,
             "planning.memory": tools.planningUrl,
+            "planning.initiative": tools.planningUrl,
           },
         });
         const resolvedTools = grantsForSurface(granted, CHAT_SPECS[leaseSurface].tools);

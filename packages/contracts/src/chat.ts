@@ -36,6 +36,7 @@ export type ToolGrantId =
   | "planning.note"
   | "planning.config"
   | "planning.memory"
+  | "planning.initiative"
   | "memory.propose";
 
 export type { PromptPartId };

@@ -46,6 +46,7 @@ import {
   DesignStage,
 } from "./design-review";
 import { DESIGN_DECISION_MAX_REASON, DesignDecisionSchema } from "./planning";
+import { InitiativeOperationSchema } from "./initiatives";
 import { ConfigurationScope, MAX_CONFIGURATION_VALUE } from "./configuration";
 import type { ChatSurface } from "./chat";
 import type { LeasePurpose } from "./worker-protocol";
@@ -1650,6 +1651,12 @@ export const CommandPayloads = {
     /** Optimistic-concurrency guard; a stale value is a conflict, not a save. */
     expectedRevision: z.number().int().positive().optional(),
   }),
+  /**
+   * A person edits an initiative: rename it, change an owner, add or remove an
+   * item, complete or reopen with linked evidence, or sign it off. The same
+   * rules as the PM's `initiative` tool decide it; only a person signs off.
+   */
+  "initiative.edit": z.object({ projectId: Id, change: InitiativeOperationSchema }),
   "projectNote.shape": z.object({
     projectId: Id,
     noteId: Id,
@@ -4643,6 +4650,7 @@ export * from "./planning";
 
 export * from "./configuration";
 
+export * from "./initiatives";
 export * from "./memory";
 export * from "./memory-content";
 export * from "./stream";
