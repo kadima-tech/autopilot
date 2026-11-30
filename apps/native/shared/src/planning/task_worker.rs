@@ -34,16 +34,12 @@ pub fn worker_payload(
     selection: &HarnessSelection,
     ctx: &PickerContext,
 ) -> Result<Value, String> {
-    if selection.choice == InstanceChoice::Default {
+    let Some(fields) = selection.pinned(ctx)? else {
         return Ok(json!({ "taskId": task_id, "adapter": Value::Null }));
-    }
-    let fields = selection.request(ctx)?;
-    let Some(adapter) = fields.adapter.filter(|adapter| !adapter.is_empty()) else {
-        return Err("Choose a harness instance before saving this ticket's worker.".to_owned());
     };
     Ok(json!({
         "taskId": task_id,
-        "adapter": adapter,
+        "adapter": fields.adapter,
         "model": fields.model,
         "profileId": fields.profile_id,
     }))

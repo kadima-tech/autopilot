@@ -57,6 +57,7 @@ pub mod pr_skill;
 pub mod project_vault;
 pub mod project_workflow;
 pub mod node_turns;
+pub mod node_harness;
 pub mod workflow_events;
 pub mod prompt_parts;
 pub mod routing;

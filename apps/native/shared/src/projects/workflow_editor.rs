@@ -23,7 +23,7 @@ use crate::projects::workflow::{
     default_project_workflow, ProjectWorkflow, ProjectWorkflowSource, ProjectWorkflowView,
 };
 use crate::viewport::Rect;
-use autopilot_contracts::project_workflow::{ProjectWorkflowLink, ProjectWorkflowNode, PROJECT_WORKFLOW_MAX_LINKS, PROJECT_WORKFLOW_MAX_NODES};
+use autopilot_contracts::project_workflow::{ProjectWorkflowLink, ProjectWorkflowNode, ProjectWorkflowNodeHarness, PROJECT_WORKFLOW_MAX_LINKS, PROJECT_WORKFLOW_MAX_NODES};
 pub use autopilot_contracts::workflow_events::{NodeChoice, NodeOption, NodeOptionKind};
 use autopilot_contracts::workflow_events::{builtin_node_containers, is_workflow_event, link_trigger, node_option_value, node_options};
 use serde_json::{json, Map, Value};
@@ -170,6 +170,8 @@ pub struct ContainerOffer {
     /// The actions it accepts as input.
     pub subscribes: Vec<String>,
     pub options: Vec<NodeOption>,
+    /// It runs agent turns on a harness chosen per node (`node.harness`).
+    pub harness_choice: bool,
 }
 
 /// Built-in containers whose plugin is not switched off, then node
@@ -189,6 +191,7 @@ pub fn container_offers(plugins: &[InstalledPlugin]) -> Vec<ContainerOffer> {
             emits: container.emits.clone(),
             subscribes: container.subscribes.clone(),
             options: container.options.clone(),
+            harness_choice: container.harness_choice,
         });
     }
     for plugin in plugins.iter().filter(|plugin| plugin_in_effect(plugin, plugins)) {
@@ -209,6 +212,7 @@ pub fn container_offers(plugins: &[InstalledPlugin]) -> Vec<ContainerOffer> {
                 emits: contribution.emits.iter().filter(|event| is_workflow_event(event)).cloned().collect(),
                 subscribes: contribution.subscribes.iter().filter(|event| is_workflow_event(event)).cloned().collect(),
                 options: node_options(&contribution.options),
+                harness_choice: contribution.harness_choice,
             });
         }
     }
@@ -283,6 +287,8 @@ pub enum EditError {
     NotAccepted { event: String, node: String, accepts: Vec<String> },
     UnknownOption,
     BadValue,
+    /// The node's container does not run agent turns on a chosen harness.
+    NoHarnessChoice,
 }
 
 impl EditError {
@@ -297,6 +303,7 @@ impl EditError {
             Self::UnknownNode => "That node is not one this project's plugins provide.".into(),
             Self::NoTrigger => "The node you are connecting from does not send any action.".into(),
             Self::LeadLocked => LEAD_LOCKED.into(),
+            Self::NoHarnessChoice => "This node does not run on a harness chosen here.".into(),
             Self::NothingAccepted { from, to, accepts } => {
                 format!("{to} accepts none of the actions {from} sends. {}", accepts_sentence(to, accepts))
             }
@@ -341,6 +348,10 @@ pub struct NodeDetails {
     pub report: Option<String>,
     /// What it could report, each marked with whether the lead accepts it.
     pub reports: Vec<ActionChoice>,
+    /// Its container runs agent turns on a harness chosen here.
+    pub harness_choice: bool,
+    /// The harness chosen for it; `None` runs on the project default.
+    pub harness: Option<ProjectWorkflowNodeHarness>,
 }
 
 /// What the inspector shows for a line.
@@ -817,6 +828,17 @@ impl WorkflowCanvas {
         Ok(())
     }
 
+    /// Choose the harness a plugin step runs on; `None` returns it to the project default.
+    pub fn set_harness(&mut self, node_id: &str, harness: Option<ProjectWorkflowNodeHarness>) -> Result<(), EditError> {
+        if !self.offer_for(node_id).is_some_and(|offer| offer.harness_choice) {
+            return Err(EditError::NoHarnessChoice);
+        }
+        let node = self.workflow.nodes.iter_mut().find(|node| node.id == node_id).ok_or(EditError::MissingNode)?;
+        node.harness = harness;
+        self.rebuild();
+        Ok(())
+    }
+
     pub fn node_details(&self, id: &str) -> Option<NodeDetails> {
         let node = self.workflow.nodes.iter().find(|node| node.id == id)?;
         let offer = self.offer_for(id);
@@ -832,6 +854,8 @@ impl WorkflowCanvas {
             lead: node.lead,
             accepts: offer.map(|offer| offer.subscribes.clone()).unwrap_or_default(),
             sends: offer.map(|offer| offer.emits.clone()).unwrap_or_default(),
+            harness_choice: offer.is_some_and(|offer| offer.harness_choice),
+            harness: node.harness.clone(),
             options: offer
                 .map(|offer| {
                     offer
@@ -910,6 +934,7 @@ impl WorkflowCanvas {
             order,
             lead,
             config: None,
+            harness: None,
             rest,
         });
         align_lead(&mut self.workflow);
@@ -1247,8 +1272,30 @@ mod tests {
             emits: vec!["design.approved".into()],
             subscribes: vec!["ticket.ready".into()],
             options: json!([{ "id": "strict", "kind": "toggle", "title": "Strict review" }]),
+            harness_choice: id == "agent",
             ..PluginContribution::default()
         }
+    }
+
+    #[test]
+    fn a_plugin_step_saves_its_harness_and_a_node_without_turns_refuses_one() {
+        let mut canvas = default_canvas();
+        let review = canvas.add_node("acme.review/agent", (0., 0.), None).unwrap();
+        let details = canvas.node_details(&review).unwrap();
+        assert!(details.harness_choice);
+        assert_eq!(details.harness, None, "a new step runs on the project default");
+
+        let chosen = ProjectWorkflowNodeHarness { adapter: "claude".into(), model: Some("opus".into()), profile_id: None };
+        assert!(canvas.set_harness(&review, Some(chosen.clone())).is_ok());
+        assert_eq!(canvas.node_details(&review).unwrap().harness, Some(chosen));
+        let saved = serde_json::to_value(canvas.workflow()).unwrap();
+        let node = saved["nodes"].as_array().unwrap().iter().find(|node| node["id"] == review.as_str()).unwrap().clone();
+        assert_eq!(node["harness"], json!({ "adapter": "claude", "model": "opus" }));
+
+        assert!(canvas.set_harness(&review, None).is_ok());
+        assert_eq!(canvas.node_details(&review).unwrap().harness, None);
+        assert!(!canvas.node_details("design").unwrap().harness_choice);
+        assert_eq!(canvas.set_harness("design", None), Err(EditError::NoHarnessChoice));
     }
 
     fn offers() -> Vec<ContainerOffer> {
@@ -1501,6 +1548,7 @@ mod tests {
             order: 4,
             lead: false,
             config: None,
+            harness: None,
             rest: Map::new(),
         });
         let mut canvas = WorkflowCanvas::showing(workflow, offers());

@@ -63,6 +63,8 @@ struct CatalogContainer {
     emits: Vec<String>,
     #[serde(default)]
     options: Value,
+    #[serde(default)]
+    harness_choice: bool,
     view: Option<String>,
     prompt: Vec<String>,
     tools: Vec<String>,
@@ -100,6 +102,8 @@ pub struct BuiltinContainer {
     pub subscribes: Vec<String>,
     /// Settings a project can change on this node.
     pub options: Vec<NodeOption>,
+    /// It runs agent turns on a harness chosen per node (`node.harness`).
+    pub harness_choice: bool,
 }
 
 /// How a node option is edited.
@@ -251,6 +255,7 @@ pub fn builtin_node_containers() -> &'static [BuiltinContainer] {
                 emits: container.emits.clone(),
                 subscribes: container.subscribes.clone(),
                 options: node_options(&container.options),
+                harness_choice: container.harness_choice,
             })
             .collect()
     })
@@ -351,6 +356,7 @@ fn container_from_contribution(plugin_id: &str, contribution: &Value) -> Option<
         subscribes: string_list(contribution.get("subscribes")).into_iter().filter(|event| event_type(event)).collect(),
         emits: string_list(contribution.get("emits")).into_iter().filter(|event| event_type(event)).collect(),
         options: contribution.get("options").cloned().unwrap_or(Value::Null),
+        harness_choice: contribution.get("harnessChoice").and_then(Value::as_bool).unwrap_or(false),
         view: contribution.get("view").and_then(Value::as_str).map(str::to_string),
         prompt: string_list(contribution.get("prompt")),
         tools: string_list(contribution.get("tools")),

@@ -16,6 +16,7 @@
       "subscribes": ["ticket.ready", "design.approved"],
       "emits": ["ticket.ready", "work.state_changed"],
       "view": "autopilot.planning/view",
+      "harnessChoice": true,
       "prompt": ["role.discovery"],
       "workspace": "scratch",
       "activity": "intent-only",

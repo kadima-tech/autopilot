@@ -6,4 +6,4 @@ mod plugin;
 mod screen;
 
 pub use plugin::WorkflowPlugin;
-pub use screen::{PreviewState, WorkflowScreen};
+pub use screen::{PreviewFixture, PreviewState, WorkflowScreen};

@@ -10,10 +10,11 @@
  * The handler does not start a worker and does not create the child tickets.
  */
 
-import { projectHarnessPolicy, nodeAgentRef, projectWorkflow, type NodeTurnResult } from "@autopilot/contracts";
+import { nodeAgentRef, projectWorkflow, type NodeTurnResult, type ProjectWorkflowNode } from "@autopilot/contracts";
 import { recordedReproduction, type DiscoveryStatus, type ProjectTaskDiscovery } from "@autopilot/contracts/discovery";
 import type { NodeTurnRequest } from "@autopilot/plugin-api";
 import type { Db } from "../../apps/api/src/db";
+import { nodeTurnHarness } from "../../apps/api/src/domain/node-harness";
 import { deliverWorkflowEvent, workflowContainers, type WorkflowPublishResult } from "../../apps/api/src/domain/workflow-dispatch";
 import { DISCOVERY_AGENT, DISCOVERY_INSTRUCTIONS, assessDiscovery, type DiscoveryOutcome, type DiscoverySnapshot, type DiscoveryVerdict } from "./assess";
 import { observeInput, observePackage, type ObserveInput } from "./observe";
@@ -40,11 +41,16 @@ const STATUS: Record<DiscoveryVerdict, DiscoveryStatus> = {
   needs_human: "needs_human",
 };
 
-async function sourceNodeId(db: Db, projectId: string): Promise<string | null> {
+/** The project's discovery node: the first node whose container is discovery's. */
+async function discoveryNode(db: Db, projectId: string): Promise<ProjectWorkflowNode | null> {
   const row = await db.one<{ configuration: unknown }>(`select configuration from projects where id = $1`, [projectId]);
   const view = projectWorkflow(row?.configuration);
   const containers = await workflowContainers(db);
-  return view.workflow.nodes.find((node) => nodeAgentRef(node, containers) === DISCOVERY_AGENT)?.id ?? null;
+  return view.workflow.nodes.find((node) => nodeAgentRef(node, containers) === DISCOVERY_AGENT) ?? null;
+}
+
+async function sourceNodeId(db: Db, projectId: string): Promise<string | null> {
+  return (await discoveryNode(db, projectId))?.id ?? null;
 }
 
 function stored(outcome: DiscoveryOutcome, bug: boolean): Omit<ProjectTaskDiscovery, "label" | "open"> {
@@ -111,17 +117,6 @@ function ticketLine(objective: string, label: string): string | null {
   return match?.[1] ?? null;
 }
 
-async function harnessFor(db: Db, projectId: string): Promise<{ adapter: string; model?: string; profileId: string | null } | null> {
-  const row = await db.one<{ configuration: unknown }>(`select configuration from projects where id = $1`, [projectId]);
-  const configuration = typeof row?.configuration === "string" ? JSON.parse(row.configuration) : row?.configuration;
-  const planning = configuration && typeof configuration === "object" ? (configuration as { planning?: { workerAdapter?: string; workerModel?: string } }).planning : undefined;
-  const policy = projectHarnessPolicy(configuration);
-  const adapter = planning?.workerAdapter?.trim() || policy.defaultHarness;
-  if (!adapter) return null;
-  const model = planning?.workerModel?.trim() || policy.harnessModels[adapter];
-  return { adapter, model, profileId: policy.harnessAccounts[adapter] ?? null };
-}
-
 function objectiveFor(taskId: string, observed: DiscoverySnapshot, payload: Record<string, unknown>): string {
   const repos = observed.repositories.map((repo) => `- ${repo.name} (${repo.id})`).join("\n");
   return [
@@ -176,12 +171,16 @@ async function emitOutcome(
 /**
  * Queue a discovery turn for `ticket.ready`. The verdict is recorded when the
  * worker's JSON comes back. An event this container already emitted is ignored.
+ * The turn runs on the harness chosen for `node` (the node the event was
+ * delivered to, else the project's discovery node), or the project worker
+ * default; one that cannot run is reported as `needs_human`.
  */
 export async function handleTicketReady(
   db: Db,
   projectId: string,
   payload: Record<string, unknown>,
   turns?: DiscoveryTurns,
+  node?: ProjectWorkflowNode | null,
 ): Promise<DiscoveryReceipt> {
   if (payload.fromDiscovery === true) {
     return {
@@ -193,7 +192,8 @@ export async function handleTicketReady(
     };
   }
   const taskId = typeof payload.taskId === "string" ? payload.taskId.trim() : "";
-  const nodeId = await sourceNodeId(db, projectId);
+  const target = node ?? (await discoveryNode(db, projectId));
+  const nodeId = target?.id ?? null;
   const emit = (body: Record<string, unknown>) =>
     deliverWorkflowEvent(db, {
       projectId,
@@ -211,9 +211,9 @@ export async function handleTicketReady(
     const delivery = await emit({ verdict: "needs_human", headline });
     return { verdict: "needs_human", headline, repoId: null, delivery };
   }
-  const harness = await harnessFor(db, projectId);
-  if (!harness) {
-    const headline = "This project has no worker harness, so discovery cannot inspect the package.";
+  const harness = await nodeTurnHarness(db, projectId, target, "Discovery");
+  if ("error" in harness) {
+    const headline = harness.error;
     const delivery = await emit({ verdict: "needs_human", headline });
     return { verdict: "needs_human", headline, repoId: null, delivery };
   }
@@ -229,7 +229,7 @@ export async function handleTicketReady(
     projectTaskId: taskId,
     adapter: harness.adapter,
     ...(harness.model ? { model: harness.model } : {}),
-    profileId: harness.profileId,
+    ...(harness.profileId ? { profileId: harness.profileId } : {}),
     title: `Discovery: ${observed.package.title}`.slice(0, 200),
     objective,
     instructions: [DISCOVERY_INSTRUCTIONS],
