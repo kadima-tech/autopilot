@@ -20,6 +20,7 @@ import {
   DISCOVERY_STATE_LABELS,
 } from "@autopilot/contracts/discovery";
 import type { Db } from "../db";
+import { PROPOSE_ACCESS_COMMAND } from "./investigate";
 
 type Row = Record<string, any>;
 
@@ -397,6 +398,7 @@ export function unaskedBlockProblem(input: DiscoveryRecordInput, asked: string[]
     '- an app or a computer: --target "<app>" --computer <name> --scope "<what and why>" (also when the computer is offline now)',
     "- Autopilot's own runs, checkouts and tool errors: --kind control-plane --scope \"<why>\"",
     '- a database, API or deployment: --kind system --target "<name>" --grant <environment> --scope "<why>"',
+    `- an environment no grant covers yet (a cloud project, a database, an API): ${PROPOSE_ACCESS_COMMAND}`,
     "- one of the user's logins: --kind login --login <gcloud|aws|…> --scope \"<why>\"",
     "Record blocked once the user declined, or the access they approved still cannot reach what you need (for example the computer is still offline). If no request can give this access, say why in unrequestable.",
   ].join("\n");
@@ -410,6 +412,8 @@ export function accessRequestLine(body: Record<string, unknown>, result: { ok: b
   const what =
     kind === "control_plane"
       ? "Autopilot control plane"
+      : kind === "identity"
+        ? `agent identity ${word(body.identity) || "(unnamed)"} for ${word(body.environment) || "an environment"}`
       : kind === "login"
         ? `${word(body.login) || name || "a"} login${word(body.computer) ? ` on ${word(body.computer)}` : ""}`
         : kind === "system"

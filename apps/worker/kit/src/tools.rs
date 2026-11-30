@@ -17,7 +17,8 @@
 //! autopilot repo switch …       repo.switch: move the ticket to another repository of the project
 //! autopilot status [--json]     workstream.status: read the work's state as the platform recorded it
 //! autopilot planning <tool> …   planning.<tool>: PM and breakout project tools
-//! autopilot investigate …       investigate: look at a computer, an app on it or a live system, under the user's permission rules
+//! autopilot investigate …       investigate: look at a computer, an app on it or a live system, under the user's permission rules,
+//!                               and propose an agent identity for an environment the run has no access to yet
 //! autopilot tool <key> …        a tool a plugin provides (files it returns are written to .autopilot/tool-files)
 //! autopilot approval hook       Claude Code's PreToolUse hook
 //! ```
@@ -230,6 +231,7 @@ const USAGE: &str = "usage:
   autopilot investigate request --kind system --target \"<name>\" --grant <grant id|environment> [--env VAR] --scope \"<what and why>\"
   autopilot investigate request --kind control-plane --scope \"<why>\"   (then read runtimes|checkouts|tool-errors)
   autopilot investigate request --kind login --login <gcloud|aws|…> [--computer <c>] --scope \"<why>\"
+  autopilot investigate propose --environment \"<name>\" --kind \"<what it is>\" --identity \"<agent identity>\" --setup manual|pull_request|both [--step \"<owner>: <step>\"]... [--found \"...\"]
   autopilot investigate read --target <name> [--computer <c>] [--lines N] <path|url>
   autopilot investigate run --target <name> [--computer <c>] -- <command>
   autopilot investigate watch --target <name> [--computer <c>] [--label \"...\"] [--for SECONDS] (--log PATH | -- <command>)
