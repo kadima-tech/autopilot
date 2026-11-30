@@ -9,12 +9,17 @@ import {
   CiResponder,
   acceptHook,
   attachFailingLogs,
+  attributionFrom,
+  branchFailureFor,
+  branchPorts,
   ciDispatch,
   engineerThroughWorkflow,
   ensureEngineeringHandler,
+  findMergeCulprit,
   pollLinkedDefaultBranches,
   publishCiStatus,
   readDefaultBranch,
+  respondToBranchFailure,
   signalFromStatusPayload,
   watchedRepositories,
   type CiTarget,
@@ -22,6 +27,7 @@ import {
 } from "../../apps/api/src/domain/ci-responder";
 import type { Db } from "../../apps/api/src/db";
 import { listPlugins } from "../../apps/api/src/domain/workspace";
+import { setBranchCiFailedListener } from "../../apps/api/src/domain/ci-observation";
 
 let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -37,6 +43,7 @@ function responder(db: Db, storage: PluginStorage, log: (message: string) => voi
     read: (target) => readDefaultBranch(db, target.repositoryId),
     logs: (target, runs) => attachFailingLogs(db, target.repositoryId, runs),
     workstream: (id) => dispatch?.workstream(id) ?? Promise.resolve(null),
+    culprit: (target, sha) => findMergeCulprit(db, target.repositoryId, sha),
     open: (work) => engineerThroughWorkflow(db, work.projectId, work.nodeId ?? null, work),
     record: (work) => dispatch?.record(work) ?? Promise.resolve({ taskId: null }),
     close: async (work) => {
@@ -55,6 +62,7 @@ export async function onCiStatus(
   projectId: string,
   payload: Record<string, unknown>,
   nodeId: string | undefined,
+  config?: Record<string, unknown>,
 ): Promise<void> {
   const repositoryId = typeof payload.repositoryId === "string" ? payload.repositoryId : "";
   if (!repositoryId) return;
@@ -66,6 +74,7 @@ export async function onCiStatus(
     slug: typeof payload.slug === "string" ? payload.slug : null,
     branch: typeof payload.branch === "string" ? payload.branch : "main",
     nodeId,
+    attribution: attributionFrom(config),
   };
   await responder(db, storage, log).receive(target, signalFromStatusPayload(payload));
 }
@@ -85,9 +94,13 @@ async function publishHook(db: Db, notice: HookNotice): Promise<void> {
   }
 }
 
-async function poll(db: Db, storage: PluginStorage): Promise<void> {
+async function pluginEnabled(db: Db): Promise<boolean> {
   const plugins = await listPlugins(db);
-  const enabled = plugins.some((plugin) => plugin.manifest.id === CI_PLUGIN_ID && plugin.enabled);
+  return plugins.some((plugin) => plugin.manifest.id === CI_PLUGIN_ID && plugin.enabled);
+}
+
+async function poll(db: Db, storage: PluginStorage): Promise<void> {
+  const enabled = await pluginEnabled(db);
   await pollLinkedDefaultBranches({
     enabled,
     targets: enabled ? await watchedRepositories(db) : [],
@@ -109,7 +122,13 @@ export default defineTrustedPlugin({
       capability: CI_CAPABILITY,
       event: "ci.status_changed",
       handle: ({ projectId, payload, delivery, log }) =>
-        onCiStatus(db, host.storage, log, projectId, payload, delivery?.to.id),
+        onCiStatus(db, host.storage, log, projectId, payload, delivery?.to.id, delivery?.config),
+    });
+    // A ticket's branch read red: only a workflow that lists Ticket branch CI acts on it.
+    setBranchCiFailedListener(async (workstreamId) => {
+      if (!(await pluginEnabled(db))) return;
+      const failure = await branchFailureFor(db, workstreamId);
+      if (failure) await respondToBranchFailure(branchPorts(db, host.storage, host.log), failure);
     });
     const interval = ciPollIntervalMs();
     if (interval > 0) {

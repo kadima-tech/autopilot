@@ -71,7 +71,7 @@ Integrations, harnesses and agents shipped with the control plane. Each runs in 
 | Component | Name | Kind | What it is |
 | --- | --- | --- | --- |
 | [`plugins/canvas`](../../../plugins/canvas/plugin.json) | `autopilot.canvas` | Plugin | A canvas the user and the design agent edit together: the app as it is, and proposed directions for new features. |
-| [`plugins/ci-responder`](../../../plugins/ci-responder/plugin.json) | `autopilot.ci-responder` | Plugin | When a project's default branch goes red, start one engineer to fix it. Opt in by adding this node to the project's workflow. It has no screen of its own. |
+| [`plugins/ci-responder`](../../../plugins/ci-responder/plugin.json) | `autopilot.ci-responder` | Plugin | CI triggers for a project's workflow. Main branch CI starts one fixer when a merge breaks the default branch; Ticket branch CI sends a ticket's failing checks back to the engineer who owns it. Nothing happens until the project's workflow lists the trigger and links it on. No node has a screen of its own. |
 | [`plugins/discovery`](../../../plugins/discovery/plugin.json) | `autopilot.discovery` | Plugin | Judges a work package against every repository in the project before engineering starts. A project opts in by listing the node. |
 | [`plugins/github`](../../../plugins/github/plugin.json) | `autopilot.github` | Plugin | GitHub Issues as a tracker, GitHub as a forge for pull requests, and bug reports filed as GitHub issues. |
 | [`plugins/gitlab`](../../../plugins/gitlab/plugin.json) | `autopilot.gitlab` | Plugin | GitLab as a forge for merge requests. |

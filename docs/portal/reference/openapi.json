@@ -16633,6 +16633,29 @@
                       }
                     ]
                   }
+                },
+                "harness": {
+                  "type": "object",
+                  "properties": {
+                    "adapter": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "model": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 160
+                    },
+                    "profileId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 160
+                    }
+                  },
+                  "required": [
+                    "adapter"
+                  ]
                 }
               },
               "required": [
@@ -16761,6 +16784,24 @@
                         ]
                       },
                       "description": "Values for the options its container declares (`NodeOption`), by option id. An option left out uses its default; a key the container no longer declares is kept as written and ignored."
+                    },
+                    "harness": {
+                      "type": "object",
+                      "properties": {
+                        "adapter": {
+                          "type": "string"
+                        },
+                        "model": {
+                          "type": "string"
+                        },
+                        "profileId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "adapter"
+                      ],
+                      "description": "The harness this step runs on, for a container that declares `harnessChoice`. Absent means the project worker default."
                     }
                   },
                   "required": [

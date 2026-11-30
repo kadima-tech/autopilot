@@ -9,6 +9,10 @@
 //!                               a workflow with the Review and Discovery plugin steps,
 //!                               on a project whose worker default is that harness · opus;
 //!                               Review has no choice, so it shows the default it runs on
+//!   … --ci                 the default workflow with both CI triggers: Main branch CI →
+//!                               CI fix → Engineering, and Ticket branch CI → Engineering
+//!   … --ci --menu          the Add node menu, CI triggers first
+//!   … --ci --node branch   the Ticket branch CI trigger's attempts
 //!   … --steps --fleet-harness <id> --node discovery
 //!                               Discovery's saved choice (`--discovery-harness`, default
 //!                               `unavailable`, which the fleet does not offer)
@@ -62,6 +66,29 @@ fn with_steps(discovery_harness: &str) -> ProjectWorkflow {
     serde_json::from_value(workflow).expect("a workflow")
 }
 
+/// The default workflow with the CI plugin's triggers placed and linked on.
+fn with_ci() -> ProjectWorkflow {
+    let mut workflow = serde_json::to_value(default_project_workflow()).expect("workflow serialises");
+    let nodes = workflow["nodes"].as_array_mut().expect("nodes");
+    let at = |x: f64, y: f64| json!({ "x": x, "y": y });
+    nodes.push(json!({ "id": "main", "title": "Main branch CI", "plugin": "autopilot.ci-responder", "agent": "autopilot.ci-responder/main", "order": 5, "lead": false, "position": at(36., 360.) }));
+    nodes.push(json!({ "id": "fix", "title": "CI fix", "plugin": "autopilot.ci-responder", "agent": "autopilot.ci-responder/fix", "order": 6, "lead": false, "position": at(320., 360.) }));
+    nodes.push(json!({ "id": "branch", "title": "Ticket branch CI", "plugin": "autopilot.ci-responder", "agent": "autopilot.ci-responder/branch", "order": 7, "lead": false, "position": at(320., 480.) }));
+    let links = workflow["links"].as_array_mut().expect("links");
+    links.push(json!({ "from": "main", "to": "fix", "trigger": "ci.status_changed" }));
+    links.push(json!({ "from": "fix", "to": "engineering", "trigger": "ticket.ready" }));
+    links.push(json!({ "from": "branch", "to": "engineering", "trigger": "ci.branch_failed" }));
+    serde_json::from_value(workflow).expect("a workflow")
+}
+
+fn ci_fixture() -> PreviewFixture {
+    PreviewFixture {
+        plugins: vec![plugin(include_str!("../../../../../plugins/ci-responder/plugin.json"))],
+        workflow: Some(with_ci()),
+        project: None,
+    }
+}
+
 fn steps_fixture(fleet_harness: &str, discovery_harness: &str) -> PreviewFixture {
     PreviewFixture {
         plugins: vec![
@@ -97,10 +124,12 @@ fn fleet(id: &str) -> Vec<Harness> {
 fn main() {
     let mut state = PreviewState::Plain;
     let mut steps = false;
+    let mut ci = false;
     let mut fleet_harness = "fixture".to_owned();
     let mut discovery_harness = "unavailable".to_owned();
     let capture = harness::fixture_flags(|arg, value| match arg {
         "--steps" => steps = true,
+        "--ci" => ci = true,
         "--fleet-harness" => fleet_harness = value().unwrap_or_default(),
         "--discovery-harness" => discovery_harness = value().unwrap_or_default(),
         "--menu" => state = PreviewState::Menu,
@@ -115,7 +144,13 @@ fn main() {
         // Nothing listens on this port: the catalog shows the fixture's harnesses.
         let catalog = harness_picker::init(ApiClient::new("http://127.0.0.1:9"), cx);
         catalog.update(cx, |catalog, cx| catalog.show(fleet(&fleet_harness), Vec::new(), cx));
-        let fixture = if steps { steps_fixture(&fleet_harness, &discovery_harness) } else { PreviewFixture::default() };
+        let fixture = if ci {
+            ci_fixture()
+        } else if steps {
+            steps_fixture(&fleet_harness, &discovery_harness)
+        } else {
+            PreviewFixture::default()
+        };
         let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

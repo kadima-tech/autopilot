@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
-import { PluginManifest, containerFromContribution, type CommandInput } from "@autopilot/contracts";
+import {
+  DEFAULT_PROJECT_WORKFLOW,
+  PluginManifest,
+  ProjectWorkflowSchema,
+  WORKFLOW_EVENT_TYPES,
+  builtinNodeContainers,
+  containerFromContribution,
+  containersInEffect,
+  routeWorkflowEvent,
+  type CommandInput,
+} from "@autopilot/contracts";
 import { readFileSync } from "node:fs";
 import type { Db } from "../db";
 import type { CommandResult } from "./commands";
+import { ciObserver, setBranchCiFailedListener } from "./ci-observation";
+import type { EventStore } from "./store";
+import { registerWorkflowHandler } from "./workflow-hooks";
 import {
   CI_AGENT,
   CI_CAPABILITY,
@@ -28,6 +41,22 @@ import {
   parseHook,
   signalFromScope,
   verifyHookSignature,
+  BRANCH_FAILED_EVENT,
+  CI_BRANCH_TRIGGER,
+  CI_MAIN_TRIGGER,
+  ENGINEERING_AGENT,
+  attributionFrom,
+  branchFixMessage,
+  decideBranch,
+  findMergeCulprit,
+  handleBranchFailed,
+  mainCiNode,
+  publishCiStatus,
+  respondToBranchFailure,
+  type BranchFailure,
+  type BranchPorts,
+  type CiAttribution,
+  type MergeCulprit,
   type CiSignal,
   type CiTarget,
   type FailingRun,
@@ -68,7 +97,15 @@ function target(): CiTarget {
   };
 }
 
-function harness(initial: CiSignal | null) {
+const CULPRIT: MergeCulprit = {
+  workstreamId: "ws_merged",
+  taskId: "task_merged",
+  title: "Add billing export",
+  prUrl: "https://github.com/acme/app/pull/42",
+  prNumber: 42,
+};
+
+function harness(initial: CiSignal | null, options: { culprit?: MergeCulprit | null; attribution?: CiAttribution } = {}) {
   const opened: Array<{ title: string; objective: string }> = [];
   const closed: Array<{ taskId: string; taskStatus: string }> = [];
   const recorded: Array<{ title: string }> = [];
@@ -76,11 +113,13 @@ function harness(initial: CiSignal | null) {
   let read = initial;
   let workstream: WorkstreamSnap | null = null;
   let openResult: OpenedWork = { taskId: "task_1", workstreamId: "ws_1", state: "started", message: "started" };
+  let culprit = options.culprit === undefined ? CULPRIT : options.culprit;
   const responder = new CiResponder({
-    targets: async () => [target()],
+    targets: async () => [{ ...target(), ...(options.attribution ? { attribution: options.attribution } : {}) }],
     read: async () => read,
     logs: async (_target, runs) => runs,
     workstream: async () => workstream,
+    culprit: async () => culprit,
     open: async (work) => {
       opened.push(work);
       return openResult;
@@ -109,6 +148,9 @@ function harness(initial: CiSignal | null) {
     },
     setOpen(next: OpenedWork) {
       openResult = next;
+    },
+    setCulprit(next: MergeCulprit | null) {
+      culprit = next;
     },
   };
 }
@@ -383,7 +425,7 @@ test("dispatch creates a ticket and starts it, and close stops the run", async (
   assert.ok(actors.every((actor) => actor === CI_RESPONDER_ACTOR));
 });
 
-test("a red default-branch head starts a fix with no merge to attribute", () => {
+test("a red default-branch workflow_run hook is a failure notice for that commit", () => {
   const notice = parseHook("workflow_run", {
     action: "completed",
     workflow_run: {
@@ -445,9 +487,18 @@ test("the backup poll defaults to 15 minutes and can be turned down or off", () 
   assert.equal(ciPollIntervalMs({ CI_RESPONDER_POLL_MS: "nope" }), CI_POLL_MS);
 });
 
+function ciManifest() {
+  return PluginManifest.parse(JSON.parse(readFileSync(new URL("../../../../plugins/ci-responder/plugin.json", import.meta.url), "utf8")));
+}
+
+function ciContainer(id: string) {
+  const manifest = ciManifest();
+  const contribution = manifest.contributes.find((entry) => (entry as { id?: string }).id === id);
+  return containerFromContribution(manifest.id, contribution as Record<string, unknown>);
+}
+
 test("the plugin contributes a ci node that subscribes to ci.status_changed and emits ticket.ready", () => {
-  const manifest = PluginManifest.parse(JSON.parse(readFileSync(new URL("../../../../plugins/ci-responder/plugin.json", import.meta.url), "utf8")));
-  const container = containerFromContribution(manifest.id, manifest.contributes[0] as Record<string, unknown>);
+  const container = ciContainer("fix");
   assert.equal(container?.id, CI_AGENT);
   assert.equal(container?.capability, CI_CAPABILITY);
   assert.deepEqual(container?.subscribes, ["ci.status_changed"]);
@@ -491,6 +542,7 @@ function statusLane(initial: CiSignal) {
     read: async () => reading,
     logs: async (_target, runs) => runs,
     workstream: async () => workstream,
+    culprit: async () => CULPRIT,
     open: async () => {
       opened.push("start");
       return { taskId: "task_1", workstreamId: "ws_1", state: "started", message: "started" };
@@ -659,4 +711,320 @@ test("the backup poll skips a project that has not opted in", async () => {
     0,
   );
   assert.equal(reads, 1);
+});
+
+/* ── Triggers in the workflow ──────────────────────────────────────────── */
+
+function ciWorkflow(extra: { nodes?: Record<string, unknown>[]; links?: Record<string, unknown>[] } = {}) {
+  return {
+    version: 1,
+    name: "With CI",
+    entry: "planning",
+    nodes: [
+      { id: "planning", title: "Planning", plugin: "autopilot.planning", agent: "autopilot.planning/pm", order: 0, lead: true },
+      { id: "engineering", title: "Engineering", plugin: "autopilot.engineering", agent: ENGINEERING_AGENT, order: 1, lead: false },
+      ...(extra.nodes ?? []),
+    ],
+    links: [{ from: "planning", to: "engineering", trigger: "ticket.ready" }, ...(extra.links ?? [])],
+  };
+}
+
+const MAIN_NODES = [
+  { id: "main", title: "Main branch CI", plugin: "autopilot.ci-responder", agent: CI_MAIN_TRIGGER, order: 2, lead: false },
+  { id: "fix", title: "CI fix", plugin: "autopilot.ci-responder", agent: CI_AGENT, order: 3, lead: false, config: { attribution: "any" } },
+];
+const MAIN_LINKS = [
+  { from: "main", to: "fix", trigger: "ci.status_changed" },
+  { from: "fix", to: "engineering", trigger: "ticket.ready" },
+];
+const BRANCH_NODE = { id: "branch", title: "Ticket branch CI", plugin: "autopilot.ci-responder", agent: CI_BRANCH_TRIGGER, order: 4, lead: false, config: { attempts: 3 } };
+const BRANCH_LINK = { from: "branch", to: "engineering", trigger: BRANCH_FAILED_EVENT };
+
+function ciContainers() {
+  const manifest = ciManifest();
+  return containersInEffect([{ id: manifest.id, contributes: manifest.contributes as Record<string, unknown>[] }]);
+}
+
+test("the CI plugin contributes two triggers: they accept nothing and send a CI event", () => {
+  const main = ciContainer("main");
+  const branch = ciContainer("branch");
+  assert.equal(main?.id, CI_MAIN_TRIGGER);
+  assert.deepEqual(main?.subscribes, []);
+  assert.deepEqual(main?.emits, ["ci.status_changed"]);
+  assert.equal(branch?.id, CI_BRANCH_TRIGGER);
+  assert.deepEqual(branch?.subscribes, []);
+  assert.deepEqual(branch?.emits, [BRANCH_FAILED_EVENT]);
+  assert.equal(branch?.options.find((option) => option.id === "attempts")?.default, 2);
+  assert.equal(ciContainer("fix")?.options.find((option) => option.id === "attribution")?.default, "merge");
+  assert.ok(WORKFLOW_EVENT_TYPES.includes(BRANCH_FAILED_EVENT as (typeof WORKFLOW_EVENT_TYPES)[number]));
+  assert.ok(builtinNodeContainers().find((container) => container.id === ENGINEERING_AGENT)?.subscribes.includes(BRANCH_FAILED_EVENT));
+});
+
+test("a red main runs Main branch CI → CI fix → Engineering only along the links the workflow draws", () => {
+  const workflow = ProjectWorkflowSchema.parse(ciWorkflow({ nodes: MAIN_NODES, links: MAIN_LINKS }));
+  const containers = ciContainers();
+  const status = routeWorkflowEvent(workflow, { type: "ci.status_changed", sourceNodeId: "main" }, containers);
+  assert.deepEqual(status.map((delivery) => [delivery.to.id, delivery.agent]), [["fix", CI_AGENT]]);
+  assert.equal(attributionFrom(status[0]!.config), "any");
+  const ready = routeWorkflowEvent(workflow, { type: "ticket.ready", sourceNodeId: "fix" }, containers);
+  assert.deepEqual(ready.map((delivery) => delivery.to.id), ["engineering"]);
+  assert.equal(attributionFrom({}), "merge");
+});
+
+test("a red ticket branch runs Ticket branch CI → Engineering, the engineer that owns it", () => {
+  const workflow = ProjectWorkflowSchema.parse(ciWorkflow({ nodes: [BRANCH_NODE], links: [BRANCH_LINK] }));
+  const deliveries = routeWorkflowEvent(workflow, { type: BRANCH_FAILED_EVENT, sourceNodeId: "branch" }, ciContainers());
+  assert.deepEqual(deliveries.map((delivery) => [delivery.to.id, delivery.capability]), [["engineering", "engineering"]]);
+  assert.equal(deliveries[0]!.config.attempts, undefined, "engineering has no attempts option; the trigger's is read by the plugin");
+});
+
+test("neither behaviour is on by default: only a saved workflow that lists the trigger is watched", () => {
+  assert.equal(mainCiNode({}), null, "the default workflow lists no CI trigger");
+  assert.equal(mainCiNode({ workflow: ciWorkflow() }), null);
+  assert.deepEqual(mainCiNode({ workflow: ciWorkflow({ nodes: MAIN_NODES, links: MAIN_LINKS }) }), { nodeId: "main", trigger: true });
+  const legacy = ciWorkflow({ nodes: [MAIN_NODES[1]!] });
+  assert.deepEqual(mainCiNode({ workflow: legacy }), { nodeId: "fix", trigger: false }, "a workflow saved before triggers keeps its CI fix");
+  assert.equal(
+    routeWorkflowEvent(DEFAULT_PROJECT_WORKFLOW, { type: BRANCH_FAILED_EVENT }, ciContainers()).some((delivery) => delivery.capability === "engineering"),
+    false,
+    "the default workflow does not send a red ticket branch to an engineer",
+  );
+});
+
+test("Main branch CI is the source a status is published from", async () => {
+  const published: Array<Record<string, unknown>> = [];
+  const db = {
+    async one(sql: string) {
+      if (sql.includes("from projects")) return { configuration: { workflow: ciWorkflow({ nodes: MAIN_NODES, links: MAIN_LINKS }) } };
+      return null;
+    },
+    async rows() {
+      return [];
+    },
+  } as unknown as Db;
+  registerWorkflowHandler({
+    agent: CI_AGENT,
+    capability: "ci",
+    event: "ci.status_changed",
+    handle: async (ctx) => {
+      published.push({ to: ctx.delivery.to.id, from: ctx.delivery.from?.id, sha: ctx.payload.sha });
+    },
+  });
+  await publishCiStatus(db, { ...target(), sourceNodeId: "main" }, failed("abc123def456"));
+  assert.deepEqual(published, [{ to: "fix", from: "main", sha: "abc123def456" }]);
+});
+
+/* ── Attribution ───────────────────────────────────────────────────────── */
+
+test("a merge that breaks main starts one fix whose brief names the failing checks and the culprit merge", async () => {
+  const fix = harness(failed("abc123def456", "77"));
+  await fix.responder.tick();
+  assert.equal(fix.opened.length, 1);
+  const brief = fix.opened[0]!.objective;
+  assert.match(brief, /https:\/\/ci\.example\/runs\/77/);
+  assert.match(brief, /Culprit: the merge of #42 "Add billing export" \(https:\/\/github\.com\/acme\/app\/pull\/42\) at `abc123def456`/);
+  assert.match(brief, /ticket task_merged/);
+});
+
+test("a red main no merge explains is reported once, not guessed at, and green closes the report", async () => {
+  const fix = harness(failed("abc123def456"), { culprit: null });
+  await fix.responder.tick();
+  await fix.responder.tick();
+  assert.equal(fix.opened.length, 0, "no fixer is started for a breakage no merge explains");
+  assert.equal(fix.recorded.length, 1);
+  assert.match(fix.recorded[0]!.title, /Needs you: main CI is red with no merge to blame \(abc123d\)/);
+  fix.setRead({ status: "passed", sha: "abc123def456", runs: [] });
+  await fix.responder.tick();
+  assert.deepEqual(fix.closed, [{ taskId: "task_needs_you", workstreamId: null, taskStatus: "done", reason: "The default branch main is green again." }]);
+});
+
+test("a CI fix node set to any red head starts a fix with no merge to attribute", async () => {
+  const fix = harness(failed("abc123def456"), { culprit: null, attribution: "any" });
+  await fix.responder.tick();
+  assert.equal(fix.opened.length, 1);
+  assert.equal(fix.recorded.length, 0);
+  assert.doesNotMatch(fix.opened[0]!.objective, /Culprit/);
+});
+
+test("green merges never start a fix", async () => {
+  const fix = harness({ status: "passed", sha: "abc123def456", runs: [] });
+  await fix.responder.tick();
+  assert.equal(fix.opened.length + fix.recorded.length + fix.closed.length, 0);
+});
+
+test("recovery: a fix that lands turns main green, closes the fix and lets a later breakage start again", async () => {
+  const fix = harness(failed("abc123def456"));
+  await fix.responder.tick();
+  fix.setWorkstream({ status: "done", archived: false });
+  fix.setRead({ status: "passed", sha: "f1x000000000", runs: [] });
+  await fix.responder.tick();
+  assert.equal(fix.closed[0]?.taskId, "task_1");
+  assert.equal(fix.closed[0]?.taskStatus, "done");
+  fix.setRead(failed("bbb222ccc333"));
+  await fix.responder.tick();
+  assert.equal(fix.opened.length, 2, "a new breakage is a new attempt, not an escalation");
+});
+
+test("the culprit is the workstream whose merged change request has the red commit as its merge", async () => {
+  const seen: unknown[][] = [];
+  const db = {
+    async one(_sql: string, params: unknown[]) {
+      seen.push(params);
+      return params[1] === "abc123def456"
+        ? { id: "ws_merged", project_task_id: "task_merged", title: "Add billing export", pr_url: "https://github.com/acme/app/pull/42", pr_number: 42 }
+        : null;
+    },
+  } as unknown as Pick<Db, "one">;
+  assert.deepEqual(await findMergeCulprit(db, "repo_1", "ABC123DEF456"), CULPRIT);
+  assert.equal(await findMergeCulprit(db, "repo_1", "0000000"), null);
+  assert.equal(await findMergeCulprit(db, "repo_1", "  "), null);
+  assert.deepEqual(seen[0], ["repo_1", "abc123def456"]);
+});
+
+/* ── A ticket's branch ─────────────────────────────────────────────────── */
+
+function branchLane(initial: CiSignal | null, options: { attempts?: number; delivered?: boolean } = {}) {
+  const sent: Array<Record<string, unknown>> = [];
+  const recorded: Array<{ title: string; objective: string }> = [];
+  let reading = initial;
+  const failure: BranchFailure = {
+    projectId: "proj_1",
+    workstreamId: "ws_ticket",
+    repositoryId: "repo_1",
+    branch: "agent/billing-export",
+    title: "Add billing export",
+    nodeId: "branch",
+    attempts: options.attempts ?? 2,
+  };
+  const ports: BranchPorts = {
+    read: async () => reading,
+    logs: async (_failure, runs) => runs.map((item) => ({ ...item, log: "expected 2, got 3\nGITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123" })),
+    send: async (_failure, payload) => {
+      sent.push(payload);
+      return options.delivered ?? true;
+    },
+    record: async (work) => {
+      recorded.push(work);
+      return { taskId: "task_branch_needs_you" };
+    },
+    storage: memory(),
+    log: () => undefined,
+  };
+  return {
+    sent,
+    recorded,
+    respond: () => respondToBranchFailure(ports, failure),
+    setReading(signal: CiSignal | null) {
+      reading = signal;
+    },
+  };
+}
+
+test("a red ticket branch goes back to its engineer once per failing commit", async () => {
+  const lane = branchLane(failed("aaa111bbb222", "5"));
+  assert.equal(await lane.respond(), "send");
+  assert.equal(await lane.respond(), "dedupe", "the same red commit is not sent twice");
+  assert.equal(lane.sent.length, 1);
+  assert.deepEqual(
+    { workstreamId: lane.sent[0]!.workstreamId, sha: lane.sent[0]!.sha, attempt: lane.sent[0]!.attempt, attempts: lane.sent[0]!.attempts },
+    { workstreamId: "ws_ticket", sha: "aaa111bbb222", attempt: 1, attempts: 2 },
+  );
+});
+
+test("a ticket branch that stays red is escalated after its attempts, once, instead of looping", async () => {
+  const lane = branchLane(failed("sha_one_0001"), { attempts: 2 });
+  await lane.respond();
+  lane.setReading(failed("sha_two_0002"));
+  assert.equal(await lane.respond(), "send");
+  lane.setReading(failed("sha_three_03"));
+  assert.equal(await lane.respond(), "escalate");
+  lane.setReading(failed("sha_four_004"));
+  assert.equal(await lane.respond(), "dedupe");
+  assert.equal(lane.sent.length, 2);
+  assert.equal(lane.recorded.length, 1);
+  assert.match(lane.recorded[0]!.title, /Needs you: Add billing export CI is still red \(sha_thr\)/);
+  assert.match(lane.recorded[0]!.objective, /after 2 automatic retries/);
+});
+
+test("a green or running ticket branch is left alone, and a red one no link carries is not counted", async () => {
+  assert.equal(await branchLane({ status: "passed", sha: "abc", runs: [] }).respond(), "ignore");
+  assert.equal(await branchLane({ status: "running", sha: "abc", runs: [] }).respond(), "ignore");
+  const unlinked = branchLane(failed("abc123def456"), { delivered: false });
+  assert.equal(await unlinked.respond(), "ignore");
+  assert.equal(await unlinked.respond(), "ignore", "nothing was sent, so nothing is deduped either");
+  assert.equal(unlinked.recorded.length, 0);
+});
+
+test("branch decisions", () => {
+  const fresh = { sha: null, attempts: 0, escalationTaskId: null };
+  assert.equal(decideBranch(failed("a"), fresh, 2), "send");
+  assert.equal(decideBranch({ status: "failed", sha: "", runs: [] }, fresh, 2), "dedupe");
+  assert.equal(decideBranch(failed("a"), { ...fresh, sha: "a", attempts: 1 }, 2), "dedupe");
+  assert.equal(decideBranch(failed("b"), { ...fresh, sha: "a", attempts: 2 }, 2), "escalate");
+  assert.equal(decideBranch(failed("c"), { sha: "b", attempts: 2, escalationTaskId: "t" }, 2), "dedupe");
+  assert.equal(decideBranch(failed("a"), fresh, 0), "send", "at least one attempt");
+  assert.equal(decideBranch(null, fresh, 2), "ignore");
+});
+
+test("the engineer is told in its own workstream, with the failing runs and no credentials", async () => {
+  const commands: Array<{ input: CommandInput; actor: string | undefined }> = [];
+  setCiResponderCommands({
+    async execute(input, actor) {
+      commands.push({ input, actor });
+      return { ok: true, result: {} };
+    },
+    async startProjectTask() {
+      throw new Error("a red ticket branch does not start a new ticket");
+    },
+  });
+  const result = await handleBranchFailed({
+    payload: {
+      workstreamId: "ws_ticket",
+      branch: "agent/billing-export",
+      sha: "aaa111bbb222",
+      runs: [{ ...run("5"), log: "expected 2, got 3\nGITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123" }],
+      attempt: 1,
+      attempts: 2,
+    },
+  });
+  assert.deepEqual(result, { sent: true });
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0]!.input.type, "workstream.message");
+  assert.equal(commands[0]!.actor, CI_RESPONDER_ACTOR);
+  const payload = commands[0]!.input.payload as { workstreamId: string; text: string };
+  assert.equal(payload.workstreamId, "ws_ticket");
+  assert.match(payload.text, /CI failed on this ticket's branch `agent\/billing-export` at `aaa111bbb222` \(automatic retry 1 of 2\)/);
+  assert.match(payload.text, /https:\/\/ci\.example\/runs\/5/);
+  assert.match(payload.text, /expected 2, got 3/);
+  assert.match(payload.text, /Do not force-push/);
+  assert.doesNotMatch(payload.text, /ghp_/);
+  assert.deepEqual(await handleBranchFailed({ payload: {} }), { sent: false, error: "The failure names no workstream." });
+  assert.equal(branchFixMessage({ branch: "b", sha: "", runs: [], attempt: 1, attempts: 1 }).includes("No individual failing run"), true);
+});
+
+test("a workstream's CI newly read as failed is handed to the branch listener; a repeat or a pass is not", async () => {
+  const told: string[] = [];
+  setBranchCiFailedListener(async (id) => {
+    told.push(id);
+  });
+  let stored: unknown = null;
+  const db = {
+    async one() {
+      return { ci_status: stored };
+    },
+  } as unknown as Db;
+  const events = {
+    async append(_id: string, appended: Array<{ payload: unknown }>) {
+      stored = appended[0]!.payload;
+    },
+  } as unknown as EventStore;
+  const observe = ciObserver(db, events);
+  const red = { state: "ok", status: "failed", conclusion: "failure", verifiedAt: null };
+  await observe("ws_ticket", { state: "ok", status: "running", conclusion: null, verifiedAt: null });
+  await observe("ws_ticket", red);
+  await observe("ws_ticket", red);
+  await observe("ws_ticket", { state: "ok", status: "passed", conclusion: "success", verifiedAt: null });
+  await observe("ws_ticket", { state: "error", status: "failed", conclusion: null, verifiedAt: null });
+  setBranchCiFailedListener(null);
+  assert.deepEqual(told, ["ws_ticket"]);
 });

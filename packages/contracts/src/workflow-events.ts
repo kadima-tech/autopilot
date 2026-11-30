@@ -33,6 +33,7 @@ const WORKFLOW_CAPABILITY = /^[a-z][a-z0-9]*(\.[a-z0-9_]+)*$/;
  */
 export const WORKFLOW_EVENT_TYPES = [
   "ci.status_changed",
+  "ci.branch_failed",
   "pr.opened",
   "pr.updated",
   "work.state_changed",
