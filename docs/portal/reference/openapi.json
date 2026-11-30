@@ -14924,6 +14924,10 @@
           "updatedAt": {
             "type": "string"
           },
+          "failed": {
+            "type": "boolean",
+            "description": "The discovery step itself failed (its agent turn could not run or finish, e.g. the harness is not assigned) rather than asking a person something. Such a record is never briefed to an agent as a decision waiting on the user."
+          },
           "label": {
             "type": "string",
             "description": "The state in words: one wording for the board, the ticket and the conversation."
@@ -14949,6 +14953,7 @@
           "decision",
           "workstreamId",
           "updatedAt",
+          "failed",
           "label",
           "open"
         ],

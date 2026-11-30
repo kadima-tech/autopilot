@@ -843,6 +843,37 @@ test('a session is not resumed on another harness, and a failed resume restarts 
  assert.equal(state.mode,'fresh');assert.equal(state.turn,1);assert.equal(state.harnessSessionId,'sess-3');
 });
 
+test('a fresh turn on another computer carries the recent exchange inline, with the conversation first in its context file',async t=>{
+ const f=await fixture();t.after(f.close);
+ await finishTurn(f,f.lease,'sess-1');
+ await f.db.rows(`update chat_turns set runtime_id='elsewhere' where id=$1`,[f.lease.runId]);
+ await f.service.message(f.conversation.id,{text:'The design for that ticket is done, pick it up',requestId:'second'});
+ const moved=(await f.service.lease('rt',['codex']))!;
+ assert.equal(moved.resumeSessionId,null,'a fresh session');
+ const message=moved.task.message??'';
+ assert.match(message,/Help me plan/,'the earlier user message is inline');
+ assert.match(message,new RegExp(`Reply from ${f.lease.runId}`),'and the PM reply that "that ticket" refers to');
+ assert.match(message,/The design for that ticket is done/);
+ assert.match(message,/context file/,'it says where the rest of the conversation is');
+ const objective=moved.task.objective;
+ assert.ok(objective.indexOf('Help me plan')<objective.indexOf('"needsDecision"'),'the conversation comes before the brief, so a cut-short read still has it');
+});
+
+test('a fresh turn carries at most the last ten messages, and always everything since the last reply',async t=>{
+ const f=await fixture();t.after(f.close);
+ let lease:any=f.lease;
+ for(let i=2;i<=8;i++){
+  await finishTurn(f,lease,`sess-${i}`);
+  await f.db.rows(`update chat_turns set runtime_id='elsewhere' where id=$1`,[lease.runId]);
+  await f.service.message(f.conversation.id,{text:`Message ${i}`,requestId:`m${i}`});
+  lease=(await f.service.lease('rt',['codex']))!;
+ }
+ const message=lease.task.message??'';
+ const quoted=(message.match(/"text": "/g)??[]).length;
+ assert.equal(quoted,10,'ten messages');
+ assert.match(message,/Message 8/);assert.doesNotMatch(message,/Help me plan/,'the oldest fall out');
+});
+
 test('a PM reads a page the user links: its fetch goes through the project tool approvals and the card is in the PM chat',async t=>{
  // Issue #624: the PM lease carried no approval endpoint, so headless Claude
  // refused WebFetch with nobody to ask and the PM could not open the link.

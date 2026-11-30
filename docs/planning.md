@@ -28,6 +28,13 @@ cannot find the session starts a new one; the resumed input tells the agent to
 read `autopilot planning context --input '{"turn":"full"}'`, which returns the
 brief and the recent conversation, when its context lacks the earlier turns.
 
+A fresh session has no memory of earlier turns, so its prompt carries the last
+ten user and PM messages inline (`FRESH_TURN_MESSAGES`, plus everything since
+the PM's last reply), enough to resolve "that ticket". The full conversation
+comes first in its context file, ahead of the brief, so a read that stops early
+still has it; the agent reads the file when the recent messages do not settle
+what the user means.
+
 A fresh session starts from a project brief
 (`apps/api/src/domain/planning-brief.ts`) selected by relevance rather than age:
 the plan and instructions; what needs a decision (pending proposals, workstreams
