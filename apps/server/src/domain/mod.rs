@@ -13,6 +13,7 @@ pub mod project_workflow;
 pub mod references;
 pub mod routing;
 pub mod runtime_capabilities;
+pub mod stages;
 pub mod store;
 pub mod tools;
 pub mod workspace;

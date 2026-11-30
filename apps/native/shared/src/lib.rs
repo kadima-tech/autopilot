@@ -99,6 +99,7 @@ pub mod refs;
 pub mod routing;
 /// Runtime identity and approval: the contracts' implementation.
 pub use autopilot_contracts::runtime_identity;
+pub mod stages;
 pub mod stream;
 pub mod surface;
 pub mod task_snapshot;
