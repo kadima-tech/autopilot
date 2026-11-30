@@ -751,6 +751,9 @@ create table if not exists node_turns (
   project_id       text not null references projects(id) on delete cascade,
   agent            text not null,
   workstream_id    text references workstreams(id) on delete set null,
+  -- The ticket a turn judges before any workstream exists (Discovery), so
+  -- the workstream started on it later lists the turn among its stages.
+  project_task_id  text references project_tasks(id) on delete set null,
   status           text not null default 'queued',
   adapter          text not null,
   model            text not null default '',
@@ -2552,6 +2555,8 @@ export const MIGRATIONS: string[] = [
  evidence jsonb not null default '[]'::jsonb,
  created_at timestamptz not null default now()
 );`,
+  // A node turn can name the ticket it judges (Discovery runs before any workstream).
+  `alter table node_turns add column if not exists project_task_id text references project_tasks(id) on delete set null`,
 ];
 
 /**

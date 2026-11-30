@@ -61,6 +61,7 @@ pub mod workflow_events;
 pub mod prompt_parts;
 pub mod routing;
 pub mod runtime_identity;
+pub mod stages;
 pub mod stream;
 pub mod supervisor;
 pub mod workstream_presentation;

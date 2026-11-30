@@ -153,6 +153,12 @@ export interface NodeTurnRequest {
   projectId: string;
   /** When set, the turn resumes the harness session of this workstream. */
   workstreamId?: string | null;
+  /**
+   * The ticket this turn is about, when it runs before any workstream exists
+   * (Discovery). The workstream later started on that ticket shows the turn
+   * as one of its stages.
+   */
+  projectTaskId?: string | null;
   adapter: string;
   model?: string;
   profileId?: string | null;

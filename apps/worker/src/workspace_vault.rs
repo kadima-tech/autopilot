@@ -85,6 +85,8 @@ pub trait VolumeDriver: Send + Sync {
     async fn create(&self, container: &Path, passphrase: &str) -> anyhow::Result<()>;
     /// Fails when the passphrase is wrong.
     async fn mount(&self, container: &Path, mount_point: &Path, passphrase: &str) -> anyhow::Result<()>;
+    /// Something is mounted at `mount_point` already.
+    fn is_mounted(&self, mount_point: &Path) -> bool;
     async fn unmount(&self, mount_point: &Path) -> anyhow::Result<()>;
     /// Delete the ciphertext.
     async fn destroy(&self, container: &Path) -> anyhow::Result<()>;
@@ -97,6 +99,24 @@ async fn run<S: AsRef<str>>(binary: &str, args: &[S], stdin: Option<&str>) -> an
 
 fn text(path: &Path) -> String {
     path.display().to_string()
+}
+
+/// A mount point sits on another device than the directory it is in.
+fn mounted_at(mount_point: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Some(parent) = mount_point.parent() else { return false };
+        match (std::fs::metadata(mount_point), std::fs::metadata(parent)) {
+            (Ok(point), Ok(parent)) => point.dev() != parent.dev(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = mount_point;
+        false
+    }
 }
 
 /// macOS: an AES-256 encrypted APFS sparsebundle.
@@ -136,6 +156,10 @@ impl VolumeDriver for SparsebundleDriver {
         run("hdiutil", &args, Some(passphrase)).await
     }
 
+    fn is_mounted(&self, mount_point: &Path) -> bool {
+        mounted_at(mount_point)
+    }
+
     async fn unmount(&self, mount_point: &Path) -> anyhow::Result<()> {
         run("hdiutil", &["detach".to_owned(), "-force".to_owned(), text(mount_point)], None).await
     }
@@ -171,6 +195,10 @@ impl VolumeDriver for GocryptfsDriver {
     async fn mount(&self, container: &Path, mount_point: &Path, passphrase: &str) -> anyhow::Result<()> {
         private_dir(mount_point).await?;
         run("gocryptfs", &["-q".to_owned(), text(container), text(mount_point)], Some(passphrase)).await
+    }
+
+    fn is_mounted(&self, mount_point: &Path) -> bool {
+        mounted_at(mount_point)
     }
 
     async fn unmount(&self, mount_point: &Path) -> anyhow::Result<()> {
@@ -211,12 +239,15 @@ pub struct OpenWorkspace {
     pub root: PathBuf,
     pub encrypted: bool,
     driver: Option<Arc<dyn VolumeDriver>>,
+    /// This worker mounted the volume, so stopping unmounts it. A mount found
+    /// already in place may belong to a worker still running on it.
+    owns_mount: bool,
 }
 
 impl OpenWorkspace {
-    /// Unmount; the ciphertext stays.
+    /// Unmount a volume this worker mounted; the ciphertext stays.
     pub async fn close(&self) {
-        if let (true, Some(driver)) = (self.encrypted, self.driver.as_ref()) {
+        if let (true, true, Some(driver)) = (self.encrypted, self.owns_mount, self.driver.as_ref()) {
             let _ = driver.unmount(&self.root).await;
         }
     }
@@ -278,7 +309,7 @@ pub async fn open_workspace(
     driver: Option<Arc<dyn VolumeDriver>>,
     log: &(dyn Fn(&str) + Sync),
 ) -> anyhow::Result<OpenWorkspace> {
-    let plain = || OpenWorkspace { root: data_dir.to_path_buf(), encrypted: false, driver: None };
+    let plain = || OpenWorkspace { root: data_dir.to_path_buf(), encrypted: false, driver: None, owns_mount: false };
     let container = container_path(data_dir);
     let volume_exists = driver.as_ref().is_some_and(|driver| driver.exists(&container));
 
@@ -316,8 +347,16 @@ pub async fn open_workspace(
     let mount_point = mount_path(data_dir);
     tokio::fs::create_dir_all(data_dir).await?;
 
+    let already_mounted = volume_exists && driver.is_mounted(&mount_point);
     if volume_exists {
         if driver.mount(&container, &mount_point, &passphrase).await.is_err() {
+            if already_mounted {
+                bail!(
+                    "the encrypted workspace is already mounted at {} and this worker's key does not open it; \
+                     stop the worker using it, or unmount it, and start again",
+                    mount_point.display()
+                );
+            }
             if mode != EncryptionMode::Reset {
                 bail!(
                     "the encrypted workspace cannot be unlocked with this device's key (the key was lost or replaced); the data is unrecoverable. \
@@ -337,8 +376,11 @@ pub async fn open_workspace(
             migrate_into_volume(data_dir, &mount_point).await?;
         }
     }
+    if already_mounted {
+        log("the encrypted workspace was already mounted; this worker leaves it mounted when it stops");
+    }
     log(&format!("checkouts are encrypted at rest ({}); unlocked with this device's key", driver.kind()));
-    Ok(OpenWorkspace { root: mount_point, encrypted: true, driver: Some(driver) })
+    Ok(OpenWorkspace { root: mount_point, encrypted: true, driver: Some(driver), owns_mount: !already_mounted })
 }
 
 /// Revocation: unmount and delete the volume so the ciphertext is gone from this machine.
@@ -408,6 +450,9 @@ mod tests {
             self.mounted.lock().unwrap().insert(mount_point.to_path_buf(), container.to_path_buf());
             Ok(())
         }
+        fn is_mounted(&self, mount_point: &Path) -> bool {
+            self.mounted.lock().unwrap().contains_key(mount_point)
+        }
         async fn unmount(&self, mount_point: &Path) -> anyhow::Result<()> {
             self.mounted.lock().unwrap().remove(mount_point);
             Ok(())
@@ -452,7 +497,7 @@ mod tests {
     async fn another_key_cannot_open_it_and_reset_starts_fresh() {
         let dir = tempfile::tempdir().unwrap();
         let driver = FakeDriver::new(true);
-        open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap().close().await;
         let refused = open_workspace(dir.path(), &key(2), EncryptionMode::Auto, Some(driver.clone()), &quiet).await;
         assert!(refused.err().unwrap().to_string().contains("cannot be unlocked"));
         let off = open_workspace(dir.path(), &key(2), EncryptionMode::Off, Some(driver.clone()), &quiet).await;
@@ -482,6 +527,30 @@ mod tests {
         assert!(!auto.encrypted);
         assert!(open_workspace(dir.path(), &key(1), EncryptionMode::On, Some(FakeDriver::new(false)), &quiet).await.is_err());
         assert!(!open_workspace(dir.path(), &key(1), EncryptionMode::Off, None, &quiet).await.unwrap().encrypted);
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_found_the_volume_mounted_leaves_it_mounted() {
+        let dir = tempfile::tempdir().unwrap();
+        let driver = FakeDriver::new(true);
+        let first = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        let second = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        assert!(second.encrypted);
+        second.close().await;
+        assert!(driver.is_mounted(&first.root), "the first worker's workspace is still mounted");
+        first.close().await;
+        assert!(!driver.is_mounted(&first.root), "the worker that mounted it unmounts it");
+    }
+
+    #[tokio::test]
+    async fn a_mounted_volume_is_never_reset_by_a_worker_with_another_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let driver = FakeDriver::new(true);
+        let first = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        let refused = open_workspace(dir.path(), &key(2), EncryptionMode::Reset, Some(driver.clone()), &quiet).await;
+        assert!(refused.err().unwrap().to_string().contains("already mounted"));
+        assert!(driver.exists(&container_path(dir.path())), "the volume in use is kept");
+        assert!(driver.is_mounted(&first.root));
     }
 
     #[tokio::test]
