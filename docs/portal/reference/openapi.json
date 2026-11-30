@@ -9384,10 +9384,12 @@
         "type": "string",
         "enum": [
           "done",
+          "cancelled",
           "active",
           "open",
           "watching"
         ],
+        "description": "`done` and `cancelled` are read from a linked ticket's status, never set: a cancelled ticket is closed without delivery.",
         "x-generated": "typescript"
       },
       "InitiativeItemView": {

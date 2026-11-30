@@ -161,8 +161,16 @@ const TICKET_STATUS_LABELS: Record<string, string> = {
   cancelled: "Cancelled",
 };
 
-const ITEM_STATE_LABELS: Record<InitiativeItemState, string> = { open: "Open", watching: "Watching", active: "Active", done: "Done" };
-const ITEM_STATE_TONES: Record<InitiativeItemState, InitiativeTone> = { open: "attention", watching: "info", active: "info", done: "good" };
+const ITEM_STATE_LABELS: Record<InitiativeItemState, string> = { open: "Open", watching: "Watching", active: "Active", done: "Done", cancelled: "Cancelled" };
+const ITEM_STATE_TONES: Record<InitiativeItemState, InitiativeTone> = { open: "attention", watching: "info", active: "info", done: "good", cancelled: "info" };
+
+/** Closed: done, or a linked ticket that was cancelled. Only done items prove anything. */
+const closed = (item: { state: InitiativeItemState }) => item.state === "done" || item.state === "cancelled";
+
+/** A linked ticket's board status as the item's state: Done is done, Cancelled is closed without delivery. */
+function ticketItemState(status: unknown): InitiativeItemState {
+  return status === "done" ? "done" : status === "cancelled" ? "cancelled" : "open";
+}
 const EVENTS_SHOWN = 30;
 
 const linksTicket = (item: { kind: InitiativeItemKind; taskId: string | null }) => item.taskId !== null && (item.kind === "ticket" || item.kind === "follow_up");
@@ -266,7 +274,7 @@ async function ticketsFor(db: Db, projectId: string, rows: Row[]): Promise<Map<s
 function itemView(item: StoredItem, tickets: Map<string, Row>): InitiativeItemView {
   const ticket = linksTicket(item) ? tickets.get(item.taskId!) : undefined;
   // A linked ticket is done only when the board says so, whatever was claimed.
-  const state: InitiativeItemState = linksTicket(item) ? (ticket?.status === "done" ? "done" : "open") : item.state;
+  const state: InitiativeItemState = linksTicket(item) ? ticketItemState(ticket?.status) : item.state;
   const stateLabel = linksTicket(item)
     ? ticket ? TICKET_STATUS_LABELS[ticket.status] ?? String(ticket.status) : "Ticket missing"
     : ITEM_STATE_LABELS[state];
@@ -302,7 +310,7 @@ function initiativeView(row: Row, tickets: Map<string, Row>, events: Row[]): Ini
   const stored = json<Partial<Record<InitiativePhase, StoredPhase>>>(row.phases, {});
   const phases: InitiativePhaseView[] = INITIATIVE_PHASES.map((phase) => {
     const own = items.filter((item) => item.phase === phase);
-    const open = own.filter((item) => item.state !== "done");
+    const open = own.filter((item) => !closed(item));
     const completed = stored[phase];
     return {
       phase,
@@ -317,7 +325,7 @@ function initiativeView(row: Row, tickets: Map<string, Row>, events: Row[]): Ini
   });
   const signedOff = json<InitiativeView["signedOff"]>(row.signed_off, null);
   const status = initiativeStatus(phases, !!signedOff);
-  const openItems = items.filter((item) => item.state !== "done");
+  const openItems = items.filter((item) => !closed(item));
   const firstOpen = INITIATIVE_PHASES.flatMap((phase) => openItems.filter((item) => item.phase === phase))[0];
   const firstPhase = phases.find((phase) => phase.required && !phase.done);
   const headline =
@@ -546,7 +554,7 @@ export async function applyInitiativeOperation(db: Db, projectId: string, change
         }
         const phase = change.phase!;
         const tickets = await ticketsFor(tx, projectId, [{ items }]);
-        const open = items.map((item) => itemView(item, tickets)).filter((item) => item.phase === phase && item.state !== "done");
+        const open = items.map((item) => itemView(item, tickets)).filter((item) => item.phase === phase && !closed(item));
         if (open.length > 0) {
           throw new InitiativeRefusal(
             `${INITIATIVE_PHASE_LABELS[phase]} is not complete: ${open.map((item) => `"${item.title}" is ${item.stateLabel}`).join(", ")}. It stays open until each is done.`,

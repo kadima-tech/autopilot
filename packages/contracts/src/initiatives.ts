@@ -24,7 +24,8 @@ export type InitiativeItemKind = (typeof INITIATIVE_ITEM_KINDS)[number];
 
 /** The states an item can be set to directly. `done` is only reached through `complete`, with evidence. */
 export const INITIATIVE_SETTABLE_STATES = ["open", "watching", "active"] as const;
-export type InitiativeItemState = (typeof INITIATIVE_SETTABLE_STATES)[number] | "done";
+/** `done` and `cancelled` are read from a linked ticket's status, never set: a cancelled ticket is closed without delivery. */
+export type InitiativeItemState = (typeof INITIATIVE_SETTABLE_STATES)[number] | "done" | "cancelled";
 
 /** `user` is a person's own attributed confirmation; the PM cannot use it. */
 export const INITIATIVE_EVIDENCE_KINDS = ["run", "pr", "check", "brief", "ticket", "user"] as const;
