@@ -9,10 +9,11 @@
 //!                               a workflow with the Review and Discovery plugin steps,
 //!                               on a project whose worker default is that harness · opus;
 //!                               Review has no choice, so it shows the default it runs on
-//!   … --ci                 the default workflow with both CI triggers: Main branch CI →
-//!                               CI fix → Engineering, and Ticket branch CI → Engineering
-//!   … --ci --menu          the Add node menu, CI triggers first
-//!   … --ci --node branch   the Ticket branch CI trigger's attempts
+//!   … --ci                 CI through Engineering: Main branch CI → Engineering, and
+//!                               Engineering's ci.failed looped back to Engineering
+//!   … --ci --menu          the Add node menu, the CI trigger first
+//!   … --ci --node engineering   Engineering's CI retries option
+//!   … --ci --node main     Main branch CI's attribution option
 //!   … --steps --fleet-harness <id> --node discovery
 //!                               Discovery's saved choice (`--discovery-harness`, default
 //!                               `unavailable`, which the fleet does not offer)
@@ -66,18 +67,15 @@ fn with_steps(discovery_harness: &str) -> ProjectWorkflow {
     serde_json::from_value(workflow).expect("a workflow")
 }
 
-/// The default workflow with the CI plugin's triggers placed and linked on.
+/// The default workflow with CI going through Engineering: Main branch CI
+/// sends a red main into it, and its own `ci.failed` loops back to it.
 fn with_ci() -> ProjectWorkflow {
     let mut workflow = serde_json::to_value(default_project_workflow()).expect("workflow serialises");
     let nodes = workflow["nodes"].as_array_mut().expect("nodes");
-    let at = |x: f64, y: f64| json!({ "x": x, "y": y });
-    nodes.push(json!({ "id": "main", "title": "Main branch CI", "plugin": "autopilot.ci-responder", "agent": "autopilot.ci-responder/main", "order": 5, "lead": false, "position": at(36., 360.) }));
-    nodes.push(json!({ "id": "fix", "title": "CI fix", "plugin": "autopilot.ci-responder", "agent": "autopilot.ci-responder/fix", "order": 6, "lead": false, "position": at(320., 360.) }));
-    nodes.push(json!({ "id": "branch", "title": "Ticket branch CI", "plugin": "autopilot.ci-responder", "agent": "autopilot.ci-responder/branch", "order": 7, "lead": false, "position": at(320., 480.) }));
+    nodes.push(json!({ "id": "main", "title": "Main branch CI", "plugin": "autopilot.ci-responder", "agent": "autopilot.ci-responder/main", "order": 5, "lead": false, "position": { "x": 320., "y": 400. } }));
     let links = workflow["links"].as_array_mut().expect("links");
-    links.push(json!({ "from": "main", "to": "fix", "trigger": "ci.status_changed" }));
-    links.push(json!({ "from": "fix", "to": "engineering", "trigger": "ticket.ready" }));
-    links.push(json!({ "from": "branch", "to": "engineering", "trigger": "ci.branch_failed" }));
+    links.push(json!({ "from": "main", "to": "engineering", "trigger": "ci.status_changed" }));
+    links.push(json!({ "from": "engineering", "to": "engineering", "trigger": "ci.failed" }));
     serde_json::from_value(workflow).expect("a workflow")
 }
 

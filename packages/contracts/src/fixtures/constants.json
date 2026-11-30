@@ -3036,7 +3036,7 @@
   "WORKER_PROTOCOL_VERSION": 2,
   "WORKFLOW_EVENT_TYPES": [
     "ci.status_changed",
-    "ci.branch_failed",
+    "ci.failed",
     "pr.opened",
     "pr.updated",
     "work.state_changed",

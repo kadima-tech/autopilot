@@ -410,7 +410,8 @@ impl WorkflowScreen {
                 let Some(local) = local else { return };
                 let world = self.viewport.to_world(local.0, local.1);
                 match self.canvas.id_at(self.canvas.hit(world.0, world.1)).map(str::to_owned) {
-                    Some(to) if to == from => {}
+                    // Back on the node it left: a loop when the node can make one, otherwise nothing.
+                    Some(to) if to == from && !self.canvas.can_loop(&from) => {}
                     Some(to) => {
                         let result = self.canvas.connect(&from, &to);
                         self.settle(result, cx);

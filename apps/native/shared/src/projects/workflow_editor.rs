@@ -313,7 +313,7 @@ impl EditError {
         match self {
             Self::NodeLimit => "This workflow already has as many nodes as it can hold.".into(),
             Self::LinkLimit => "This workflow already has as many links as it can hold.".into(),
-            Self::SelfLink => "A node cannot connect to itself.".into(),
+            Self::SelfLink => "A node connects to itself only to loop back an action it both sends and accepts.".into(),
             Self::DuplicateLink => "Those nodes are already connected.".into(),
             Self::MissingNode => "That node is no longer on the canvas.".into(),
             Self::MissingLink => "That line is no longer on the canvas.".into(),
@@ -677,10 +677,19 @@ impl WorkflowCanvas {
         true
     }
 
+    /// Whether a line from `node` dropped back on it makes a loop: it sends
+    /// something it accepts. Anywhere else a drop on itself is no edit.
+    pub fn can_loop(&self, node: &str) -> bool {
+        self.choices(node, node).iter().any(|choice| choice.accepted)
+    }
+
     /// Link two nodes with the first action the source sends that the target
     /// accepts, and the first response the target sends that the source accepts.
+    /// A node links to itself only to loop back something it both sends and
+    /// accepts (Engineering's `ci.failed`); a loop carries no response.
     pub fn connect(&mut self, from: &str, to: &str) -> Result<(), EditError> {
-        if from == to {
+        let looped = from == to;
+        if looped && !self.can_loop(from) {
             return Err(EditError::SelfLink);
         }
         if self.workflow.nodes.iter().all(|node| node.id != from) || self.workflow.nodes.iter().all(|node| node.id != to) {
@@ -711,7 +720,7 @@ impl WorkflowCanvas {
         let response = self
             .offer_for(from)
             .zip(self.offer_for(to))
-            .filter(|_| !into_lead)
+            .filter(|_| !into_lead && !looped)
             .and_then(|(source, target)| target.emits.iter().find(|event| source.subscribes.contains(event) && !answered_already(event)).cloned());
         self.workflow.links.push(ProjectWorkflowLink {
             from: from.to_owned(),
@@ -1511,36 +1520,34 @@ mod tests {
     }
 
     #[test]
-    fn ci_triggers_are_offered_first_and_model_both_ci_behaviours() {
+    fn ci_goes_through_engineering_from_a_trigger_and_a_loop() {
         let mut canvas = ci_canvas();
         let listed = canvas.catalog(None);
-        let triggers: Vec<_> = listed.iter().take_while(|node| node.role == NodeRole::Trigger).map(|node| node.title.as_str()).collect();
-        assert_eq!(triggers, ["Main branch CI", "Ticket branch CI"], "triggers lead the Add node menu");
+        assert_eq!(listed[0].title, "Main branch CI", "the trigger leads the Add node menu");
+        assert_eq!(listed[0].role, NodeRole::Trigger);
         assert_eq!(listed[0].subtitle, "sends ci.status_changed");
-        assert!(listed.iter().any(|node| node.title == "CI fix" && node.role == NodeRole::Step));
+        assert!(listed.iter().all(|node| node.title != "CI fix"), "no separate fix node: Engineering takes it");
 
-        // A merge that breaks main: Main branch CI → CI fix → Engineering.
+        // A merge that breaks main: an external event into the same Engineering flow as a ticket.
         let main = canvas.add_node("autopilot.ci-responder/main", (0., 300.), None).unwrap();
-        let fix = canvas.add_node("autopilot.ci-responder/fix", (300., 300.), None).unwrap();
-        canvas.connect(&main, &fix).unwrap();
-        canvas.connect(&fix, "engineering").unwrap();
-        assert_eq!(canvas.workflow().links[link_index(&canvas, &main, &fix)].trigger.as_deref(), Some("ci.status_changed"));
-        assert_eq!(canvas.workflow().links[link_index(&canvas, &fix, "engineering")].trigger.as_deref(), Some("ticket.ready"));
+        canvas.connect(&main, "engineering").unwrap();
+        assert_eq!(canvas.workflow().links[link_index(&canvas, &main, "engineering")].trigger.as_deref(), Some("ci.status_changed"));
+        assert_eq!(canvas.node_details(&main).unwrap().options[0].0.id, "attribution");
 
-        // A ticket's red branch: Ticket branch CI → Engineering, the engineer that owns it.
-        let branch = canvas.add_node("autopilot.ci-responder/branch", (0., 420.), None).unwrap();
-        canvas.connect(&branch, "engineering").unwrap();
-        assert_eq!(canvas.workflow().links[link_index(&canvas, &branch, "engineering")].trigger.as_deref(), Some("ci.branch_failed"));
-        let attempts = canvas.node_details(&branch).unwrap().options;
-        assert_eq!(canvas.node_details(&branch).unwrap().reports_to, None, "a trigger has nothing to report to the lead");
-        assert_eq!(attempts.iter().map(|(option, value)| (option.id.as_str(), value.clone())).collect::<Vec<_>>(), [("attempts", json!(2))]);
+        // A ticket's red branch: Engineering's ci.failed, looped back to Engineering.
+        canvas.connect("engineering", "engineering").unwrap();
+        let looped = &canvas.workflow().links[link_index(&canvas, "engineering", "engineering")];
+        assert_eq!(looped.trigger.as_deref(), Some("ci.failed"));
+        assert_eq!(looped.response, None, "a loop carries no response");
+        let options = canvas.node_details("engineering").unwrap().options;
+        assert!(options.iter().any(|(option, value)| option.id == "ci-attempts" && value == &json!(2)));
+        assert!(canvas.edge_paths().iter().any(|path| path.label.as_deref() == Some("ci.failed")), "the loop is drawn");
 
-        // Triggers stay triggers, and nothing can send into one.
+        // Triggers stay triggers; a loop needs something the node sends and accepts.
         assert_eq!(canvas.node(&main).unwrap().role, NodeRole::Trigger);
-        assert_eq!(canvas.node(&branch).unwrap().role, NodeRole::Trigger);
-        assert_eq!(canvas.node(&fix).unwrap().role, NodeRole::Step);
         assert!(matches!(canvas.connect("planning", &main), Err(EditError::NothingAccepted { .. })));
-        assert!(canvas.catalog(Some("planning")).iter().all(|node| node.role != NodeRole::Trigger));
+        assert!(canvas.can_loop("engineering") && !canvas.can_loop("design"));
+        assert_eq!(canvas.connect("design", "design"), Err(EditError::SelfLink));
         round_trips(&canvas);
     }
 

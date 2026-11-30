@@ -3,9 +3,11 @@
  * ticket's branch.
  *
  * Detection, deduplication and dispatch only. The workflow decides whether
- * anything happens. A red default branch is published from the Main branch
- * CI trigger (`ci.status_changed`), only for a project whose workflow lists
- * it; a link carries it on to CI fix. A red ticket branch is an output of
+ * anything happens. Both go through Engineering, the same flow as a ticket;
+ * only what starts it differs. A red default branch is an external event:
+ * the Main branch CI trigger publishes `ci.status_changed`, only for a
+ * project whose workflow lists it, and a link carries it to Engineering,
+ * which opens one fix workstream. A red ticket branch is an output of
  * the Engineering node that owns the ticket (`ci.failed`), published only
  * when a link carries it out of that node: looped back to Engineering, the
  * engineer works on it again. With no link nothing starts.
@@ -17,7 +19,7 @@
  *
  * The red commit is tied to the merged pull request that produced it. A red
  * default branch no merge explains is reported to a person rather than
- * guessed at, unless the CI fix node is set to fix any red head. The
+ * guessed at, unless the Main branch CI trigger is set to any red head. The
  * project's autonomy approval is not waited on: a start that comes back
  * parked is released immediately.
  *
@@ -143,6 +145,10 @@ const COLLECTION = "watches";
 export const CI_RESPONDER_ACTOR = "ci-responder";
 /** The container a project opts into. Installing the plugin does not add the node. */
 export const CI_PLUGIN_ID = "autopilot.ci-responder";
+/**
+ * The CI fix node of workflows saved before Engineering took
+ * `ci.status_changed` itself. No longer offered; a saved one still routes.
+ */
 export const CI_AGENT = `${CI_PLUGIN_ID}/fix`;
 /** The trigger a project lists to have its default branch's CI published (`ci.status_changed`). */
 export const CI_MAIN_TRIGGER = `${CI_PLUGIN_ID}/main`;
@@ -982,9 +988,12 @@ export function publishCiStatus(db: Db, target: CiTarget, signal: CiSignal): Pro
   });
 }
 
-/** The CI fix node's `attribution` option as delivered. Anything else is `merge`. */
-export function attributionFrom(config: Record<string, unknown> | undefined): CiAttribution {
-  return config?.attribution === "any" ? "any" : "merge";
+/**
+ * The `attribution` option of the node a status came from (Main branch CI),
+ * or of a CI fix node saved before it moved there. Anything else is `merge`.
+ */
+export function attributionFrom(...configs: Array<Record<string, unknown> | undefined>): CiAttribution {
+  return configs.some((config) => config?.attribution === "any") ? "any" : "merge";
 }
 
 const READINGS = "readings";

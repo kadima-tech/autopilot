@@ -41,8 +41,9 @@ import {
   parseHook,
   signalFromScope,
   verifyHookSignature,
-  BRANCH_FAILED_EVENT,
-  CI_BRANCH_TRIGGER,
+  CI_ATTEMPTS_OPTION,
+  CI_FAILED_EVENT,
+  ciFailedSource,
   CI_MAIN_TRIGGER,
   ENGINEERING_AGENT,
   attributionFrom,
@@ -497,15 +498,6 @@ function ciContainer(id: string) {
   return containerFromContribution(manifest.id, contribution as Record<string, unknown>);
 }
 
-test("the plugin contributes a ci node that subscribes to ci.status_changed and emits ticket.ready", () => {
-  const container = ciContainer("fix");
-  assert.equal(container?.id, CI_AGENT);
-  assert.equal(container?.capability, CI_CAPABILITY);
-  assert.deepEqual(container?.subscribes, ["ci.status_changed"]);
-  assert.deepEqual(container?.emits, ["ticket.ready"]);
-  assert.equal(container?.view, undefined);
-});
-
 test("ticket.ready from a red default branch starts an engineer immediately", async () => {
   const commands: CommandInput[] = [];
   setCiResponderCommands({
@@ -713,7 +705,7 @@ test("the backup poll skips a project that has not opted in", async () => {
   assert.equal(reads, 1);
 });
 
-/* ── Triggers in the workflow ──────────────────────────────────────────── */
+/* ── CI in the workflow: both go through Engineering ──────────────────── */
 
 function ciWorkflow(extra: { nodes?: Record<string, unknown>[]; links?: Record<string, unknown>[] } = {}) {
   return {
@@ -722,80 +714,70 @@ function ciWorkflow(extra: { nodes?: Record<string, unknown>[]; links?: Record<s
     entry: "planning",
     nodes: [
       { id: "planning", title: "Planning", plugin: "autopilot.planning", agent: "autopilot.planning/pm", order: 0, lead: true },
-      { id: "engineering", title: "Engineering", plugin: "autopilot.engineering", agent: ENGINEERING_AGENT, order: 1, lead: false },
+      { id: "engineering", title: "Engineering", plugin: "autopilot.engineering", agent: ENGINEERING_AGENT, order: 1, lead: false, config: { "ci-attempts": 3 } },
       ...(extra.nodes ?? []),
     ],
     links: [{ from: "planning", to: "engineering", trigger: "ticket.ready" }, ...(extra.links ?? [])],
   };
 }
 
-const MAIN_NODES = [
-  { id: "main", title: "Main branch CI", plugin: "autopilot.ci-responder", agent: CI_MAIN_TRIGGER, order: 2, lead: false },
-  { id: "fix", title: "CI fix", plugin: "autopilot.ci-responder", agent: CI_AGENT, order: 3, lead: false, config: { attribution: "any" } },
-];
-const MAIN_LINKS = [
-  { from: "main", to: "fix", trigger: "ci.status_changed" },
-  { from: "fix", to: "engineering", trigger: "ticket.ready" },
-];
-const BRANCH_NODE = { id: "branch", title: "Ticket branch CI", plugin: "autopilot.ci-responder", agent: CI_BRANCH_TRIGGER, order: 4, lead: false, config: { attempts: 3 } };
-const BRANCH_LINK = { from: "branch", to: "engineering", trigger: BRANCH_FAILED_EVENT };
+const MAIN_NODE = { id: "main", title: "Main branch CI", plugin: "autopilot.ci-responder", agent: CI_MAIN_TRIGGER, order: 2, lead: false, config: { attribution: "any" } };
+const MAIN_LINK = { from: "main", to: "engineering", trigger: "ci.status_changed" };
+/** Engineering's `ci.failed` looped back to itself: the engineer that owns the ticket works on it again. */
+const CI_FAILED_LOOP = { from: "engineering", to: "engineering", trigger: CI_FAILED_EVENT };
 
 function ciContainers() {
   const manifest = ciManifest();
   return containersInEffect([{ id: manifest.id, contributes: manifest.contributes as Record<string, unknown>[] }]);
 }
 
-test("the CI plugin contributes two triggers: they accept nothing and send a CI event", () => {
+test("the CI plugin contributes only the Main branch CI trigger; Engineering sends and accepts ci.failed", () => {
+  const manifest = ciManifest();
+  assert.deepEqual(manifest.contributes.map((entry) => (entry as { id: string }).id), ["main"], "no separate CI fix node is offered");
   const main = ciContainer("main");
-  const branch = ciContainer("branch");
   assert.equal(main?.id, CI_MAIN_TRIGGER);
   assert.deepEqual(main?.subscribes, []);
   assert.deepEqual(main?.emits, ["ci.status_changed"]);
-  assert.equal(branch?.id, CI_BRANCH_TRIGGER);
-  assert.deepEqual(branch?.subscribes, []);
-  assert.deepEqual(branch?.emits, [BRANCH_FAILED_EVENT]);
-  assert.equal(branch?.options.find((option) => option.id === "attempts")?.default, 2);
-  assert.equal(ciContainer("fix")?.options.find((option) => option.id === "attribution")?.default, "merge");
-  assert.ok(WORKFLOW_EVENT_TYPES.includes(BRANCH_FAILED_EVENT as (typeof WORKFLOW_EVENT_TYPES)[number]));
-  assert.ok(builtinNodeContainers().find((container) => container.id === ENGINEERING_AGENT)?.subscribes.includes(BRANCH_FAILED_EVENT));
+  assert.equal(main?.options.find((option) => option.id === "attribution")?.default, "merge");
+  const engineering = builtinNodeContainers().find((container) => container.id === ENGINEERING_AGENT);
+  assert.ok(engineering?.subscribes.includes("ci.status_changed"));
+  assert.ok(engineering?.subscribes.includes(CI_FAILED_EVENT));
+  assert.ok(engineering?.emits.includes(CI_FAILED_EVENT));
+  assert.equal(engineering?.options.find((option) => option.id === CI_ATTEMPTS_OPTION)?.default, 2);
+  assert.ok(WORKFLOW_EVENT_TYPES.includes(CI_FAILED_EVENT as (typeof WORKFLOW_EVENT_TYPES)[number]));
 });
 
-test("a red main runs Main branch CI → CI fix → Engineering only along the links the workflow draws", () => {
-  const workflow = ProjectWorkflowSchema.parse(ciWorkflow({ nodes: MAIN_NODES, links: MAIN_LINKS }));
-  const containers = ciContainers();
-  const status = routeWorkflowEvent(workflow, { type: "ci.status_changed", sourceNodeId: "main" }, containers);
-  assert.deepEqual(status.map((delivery) => [delivery.to.id, delivery.agent]), [["fix", CI_AGENT]]);
-  assert.equal(attributionFrom(status[0]!.config), "any");
-  const ready = routeWorkflowEvent(workflow, { type: "ticket.ready", sourceNodeId: "fix" }, containers);
-  assert.deepEqual(ready.map((delivery) => delivery.to.id), ["engineering"]);
-  assert.equal(attributionFrom({}), "merge");
+test("a red main goes Main branch CI → Engineering, with the trigger's attribution", () => {
+  const workflow = ProjectWorkflowSchema.parse(ciWorkflow({ nodes: [MAIN_NODE], links: [MAIN_LINK] }));
+  const status = routeWorkflowEvent(workflow, { type: "ci.status_changed", sourceNodeId: "main" }, ciContainers());
+  assert.deepEqual(status.map((delivery) => [delivery.from?.id, delivery.to.id, delivery.agent]), [["main", "engineering", ENGINEERING_AGENT]]);
+  assert.equal(attributionFrom(status[0]!.from?.config, status[0]!.config), "any");
+  assert.equal(attributionFrom(undefined, {}), "merge");
 });
 
-test("a red ticket branch runs Ticket branch CI → Engineering, the engineer that owns it", () => {
-  const workflow = ProjectWorkflowSchema.parse(ciWorkflow({ nodes: [BRANCH_NODE], links: [BRANCH_LINK] }));
-  const deliveries = routeWorkflowEvent(workflow, { type: BRANCH_FAILED_EVENT, sourceNodeId: "branch" }, ciContainers());
-  assert.deepEqual(deliveries.map((delivery) => [delivery.to.id, delivery.capability]), [["engineering", "engineering"]]);
-  assert.equal(deliveries[0]!.config.attempts, undefined, "engineering has no attempts option; the trigger's is read by the plugin");
+test("a red ticket branch is Engineering's ci.failed, looped back to Engineering", () => {
+  const workflow = ProjectWorkflowSchema.parse(ciWorkflow({ links: [CI_FAILED_LOOP] }));
+  assert.equal(ciFailedSource(workflow)?.id, "engineering");
+  const deliveries = routeWorkflowEvent(workflow, { type: CI_FAILED_EVENT, sourceNodeId: "engineering" }, ciContainers());
+  assert.deepEqual(deliveries.map((delivery) => [delivery.from?.id, delivery.to.id, delivery.capability]), [["engineering", "engineering", "engineering"]]);
+  assert.equal(deliveries[0]!.config[CI_ATTEMPTS_OPTION], 3);
 });
 
-test("neither behaviour is on by default: only a saved workflow that lists the trigger is watched", () => {
+test("neither behaviour is on by default: only a saved workflow that draws it acts", () => {
   assert.equal(mainCiNode({}), null, "the default workflow lists no CI trigger");
   assert.equal(mainCiNode({ workflow: ciWorkflow() }), null);
-  assert.deepEqual(mainCiNode({ workflow: ciWorkflow({ nodes: MAIN_NODES, links: MAIN_LINKS }) }), { nodeId: "main", trigger: true });
-  const legacy = ciWorkflow({ nodes: [MAIN_NODES[1]!] });
-  assert.deepEqual(mainCiNode({ workflow: legacy }), { nodeId: "fix", trigger: false }, "a workflow saved before triggers keeps its CI fix");
-  assert.equal(
-    routeWorkflowEvent(DEFAULT_PROJECT_WORKFLOW, { type: BRANCH_FAILED_EVENT }, ciContainers()).some((delivery) => delivery.capability === "engineering"),
-    false,
-    "the default workflow does not send a red ticket branch to an engineer",
-  );
+  assert.deepEqual(mainCiNode({ workflow: ciWorkflow({ nodes: [MAIN_NODE], links: [MAIN_LINK] }) }), { nodeId: "main", trigger: true });
+  const legacy = ciWorkflow({ nodes: [{ id: "fix", title: "CI fix", plugin: "autopilot.ci-responder", agent: CI_AGENT, order: 3, lead: false }] });
+  assert.deepEqual(mainCiNode({ workflow: legacy }), { nodeId: "fix", trigger: false }, "a workflow saved with CI fix keeps it");
+  assert.equal(ciFailedSource(DEFAULT_PROJECT_WORKFLOW), null, "the default workflow does not send ci.failed anywhere");
+  assert.equal(ciFailedSource(ProjectWorkflowSchema.parse(ciWorkflow())), null);
 });
 
-test("Main branch CI is the source a status is published from", async () => {
+test("Main branch CI is the source a status is published from, and Engineering receives it", async () => {
   const published: Array<Record<string, unknown>> = [];
   const db = {
     async one(sql: string) {
-      if (sql.includes("from projects")) return { configuration: { workflow: ciWorkflow({ nodes: MAIN_NODES, links: MAIN_LINKS }) } };
+      if (sql.includes("from projects")) return { configuration: { workflow: ciWorkflow({ nodes: [MAIN_NODE], links: [MAIN_LINK] }) } };
       return null;
     },
     async rows() {
@@ -803,15 +785,15 @@ test("Main branch CI is the source a status is published from", async () => {
     },
   } as unknown as Db;
   registerWorkflowHandler({
-    agent: CI_AGENT,
-    capability: "ci",
+    agent: ENGINEERING_AGENT,
+    capability: "engineering",
     event: "ci.status_changed",
     handle: async (ctx) => {
       published.push({ to: ctx.delivery.to.id, from: ctx.delivery.from?.id, sha: ctx.payload.sha });
     },
   });
   await publishCiStatus(db, { ...target(), sourceNodeId: "main" }, failed("abc123def456"));
-  assert.deepEqual(published, [{ to: "fix", from: "main", sha: "abc123def456" }]);
+  assert.deepEqual(published, [{ to: "engineering", from: "main", sha: "abc123def456" }]);
 });
 
 /* ── Attribution ───────────────────────────────────────────────────────── */
@@ -838,7 +820,7 @@ test("a red main no merge explains is reported once, not guessed at, and green c
   assert.deepEqual(fix.closed, [{ taskId: "task_needs_you", workstreamId: null, taskStatus: "done", reason: "The default branch main is green again." }]);
 });
 
-test("a CI fix node set to any red head starts a fix with no merge to attribute", async () => {
+test("a Main branch CI trigger set to any red head starts a fix with no merge to attribute", async () => {
   const fix = harness(failed("abc123def456"), { culprit: null, attribution: "any" });
   await fix.responder.tick();
   assert.equal(fix.opened.length, 1);
@@ -1027,4 +1009,41 @@ test("a workstream's CI newly read as failed is handed to the branch listener; a
   await observe("ws_ticket", { state: "error", status: "failed", conclusion: null, verifiedAt: null });
   setBranchCiFailedListener(null);
   assert.deepEqual(told, ["ws_ticket"]);
+});
+
+test("a status delivered to Engineering opens one fix workstream itself, with the culprit in its brief", async () => {
+  const { onCiStatus } = await import("../../../../plugins/ci-responder/server");
+  const commands: CommandInput[] = [];
+  let starts = 0;
+  setCiResponderCommands({
+    async execute(input) {
+      commands.push(input);
+      return { ok: true, result: { taskId: "task_fix" } };
+    },
+    async startProjectTask() {
+      starts += 1;
+      return { ok: true, result: { taskId: "task_fix", workstreamId: "ws_fix", startState: "started" } };
+    },
+  });
+  const db = {
+    async one(sql: string) {
+      if (sql.includes("mergeCommitSha")) {
+        return { id: "ws_merged", project_task_id: "task_merged", title: "Add billing export", pr_url: "https://github.com/acme/app/pull/42", pr_number: 42 };
+      }
+      return null;
+    },
+    async rows() {
+      return [];
+    },
+  } as unknown as Db;
+  const workflow = ProjectWorkflowSchema.parse(ciWorkflow({ nodes: [{ ...MAIN_NODE, config: {} }], links: [MAIN_LINK] }));
+  const [delivery] = routeWorkflowEvent(workflow, { type: "ci.status_changed", sourceNodeId: "main" }, ciContainers());
+  const payload = ciStatusPayload({ ...target(), key: "proj_direct:repo_1", projectId: "proj_direct" }, failed("abc123def456", "77"));
+  const storage = { ...memory(), delete: async () => undefined, list: async () => [] } as unknown as Parameters<typeof onCiStatus>[1];
+  await onCiStatus(db, storage, () => undefined, "proj_direct", payload, delivery);
+  await onCiStatus(db, storage, () => undefined, "proj_direct", payload, delivery);
+  assert.equal(starts, 1, "one breakage, one fix");
+  const created = commands.find((command) => command.type === "projectTask.create")?.payload as { objective: string };
+  assert.match(created.objective, /Culprit: the merge of #42/);
+  assert.match(created.objective, /https:\/\/ci\.example\/runs\/77/);
 });
