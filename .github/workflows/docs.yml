@@ -34,7 +34,7 @@ jobs:
   publish:
     needs: check
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     env:
       TOKEN: ${{ secrets.PORTAL_DISPATCH_TOKEN }}
     steps:
