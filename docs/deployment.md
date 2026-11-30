@@ -356,7 +356,8 @@ docker buildx build -f deploy/docker/Dockerfile --target worker --platform linux
 The harness CLIs sit in a layer that doesn't depend on the source, so code changes reuse it. Pass `--build-arg HARNESS_CLI_REFRESH=$(date -u +%F)` to re-resolve `latest` (CI does this daily). Pin harness versions with `--build-arg CLAUDE_CODE_VERSION=…`,
 `CODEX_VERSION=…`, `OPENCODE_VERSION=…` (default `latest`). Add
 `--platform linux/arm64,linux/amd64` for a multi-arch image. The API image
-serves only the API; run the native app against its URL. In-app updates
+runs `autopilot-server`, which owns the port and starts the TypeScript API
+behind it (`docs/server.md`), and serves only the API; run the native app against its URL. In-app updates
 (`git pull`) do not apply to containers; update by pushing a new image and
 redeploying.
 

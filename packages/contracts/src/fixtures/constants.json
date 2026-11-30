@@ -2421,6 +2421,7 @@
     "needs_project": "Needs a project",
     "failed": "Failed"
   },
+  "OFFERED_DEFAULTS_KEY": "offeredDefaults",
   "OS_LABELS": {
     "darwin": "macOS",
     "win32": "Windows",

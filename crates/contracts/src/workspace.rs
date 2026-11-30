@@ -4,7 +4,7 @@
 //! `packages/contracts/src/workspace.defaults.json` is the default setup; the
 //! TypeScript, the native client and this module all read that one file.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::OnceLock;
 
 use indexmap::IndexMap;
@@ -415,6 +415,42 @@ pub fn enabled_contributions(plugins: &[InstalledPlugin]) -> IndexMap<String, &P
     available
 }
 
+/// Every default slot entry a saved layout has been offered, so one the user removed stays removed.
+pub const OFFERED_DEFAULTS_KEY: &str = "offeredDefaults";
+
+/// A saved layout with the default slot entries it has not been offered yet,
+/// each placed after its nearest predecessor in the default order. A slot the
+/// saved layout does not list is left alone; a layout saved before the record
+/// existed is offered every default it lacks, once. Port of `withNewDefaults`.
+pub fn with_new_defaults(layout: &Layout) -> Layout {
+    let offered: BTreeSet<String> = layout
+        .rest
+        .get(OFFERED_DEFAULTS_KEY)
+        .and_then(Value::as_array)
+        .map(|entries| entries.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default();
+    let mut slots = layout.slots.clone();
+    for (slot, defaults) in &default_layout().slots {
+        let Some(entries) = slots.get_mut(slot) else { continue };
+        for (index, entry) in defaults.iter().enumerate() {
+            if entries.contains(entry) || offered.contains(entry) || entries.len() >= 64 {
+                continue;
+            }
+            let at = defaults[..index]
+                .iter()
+                .rev()
+                .find_map(|earlier| entries.iter().position(|present| present == earlier))
+                .map_or(0, |position| position + 1);
+            entries.insert(at, entry.clone());
+        }
+    }
+    let mut all = offered;
+    all.extend(default_layout().slots.values().flatten().cloned());
+    let mut rest = layout.rest.clone();
+    rest.insert(OFFERED_DEFAULTS_KEY.to_owned(), Value::Array(all.into_iter().map(Value::String).collect()));
+    Layout { slots, rest, ..layout.clone() }
+}
+
 /// The layout a client renders: views, slot entries and intent targets whose
 /// plugin is disabled or gone are dropped; a layout left with no main view
 /// falls back to the default layout's views that are still available.
@@ -466,6 +502,41 @@ pub fn resolve_layout(layout: &Layout, plugins: &[InstalledPlugin]) -> Layout {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    const DETAIL: &str = "autopilot.engineering/detail";
+
+    fn tabs(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| format!("autopilot.engineering/{id}")).collect()
+    }
+
+    fn with_detail(layout: &Layout, ids: &[&str]) -> Layout {
+        let mut layout = layout.clone();
+        layout.slots.insert(DETAIL.into(), tabs(ids));
+        layout
+    }
+
+    #[test]
+    fn a_layout_saved_before_a_tab_existed_gains_it_after_its_predecessor_once() {
+        let saved = with_detail(default_layout(), &["activity", "task", "changes", "memory", "ci"]);
+        let upgraded = with_new_defaults(&saved);
+        assert_eq!(upgraded.slots[DETAIL], tabs(&["activity", "task", "stages", "changes", "memory", "ci"]));
+        let offered = upgraded.rest[OFFERED_DEFAULTS_KEY].as_array().unwrap();
+        assert!(offered.contains(&json!("autopilot.engineering/stages")));
+
+        let removed = with_detail(&upgraded, &["activity", "task", "changes", "memory", "ci"]);
+        assert_eq!(with_new_defaults(&removed).slots[DETAIL], tabs(&["activity", "task", "changes", "memory", "ci"]));
+    }
+
+    #[test]
+    fn new_defaults_leave_the_default_layout_and_unlisted_slots_as_they_are() {
+        assert_eq!(with_new_defaults(default_layout()).slots, default_layout().slots);
+        let mut unlisted = default_layout().clone();
+        unlisted.slots.shift_remove(DETAIL);
+        assert!(!with_new_defaults(&unlisted).slots.contains_key(DETAIL));
+        let wire = serde_json::to_value(with_new_defaults(default_layout())).unwrap();
+        let back: Layout = crate::parse(&wire).expect("the record survives the schema");
+        assert!(back.rest[OFFERED_DEFAULTS_KEY].is_array());
+    }
 
     fn installed(manifest: &PluginManifest, enabled: bool) -> InstalledPlugin {
         InstalledPlugin { manifest: manifest.clone(), enabled, builtin: true, server: None, provides: None }

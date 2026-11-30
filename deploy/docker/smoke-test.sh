@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Smoke-test built images: auth refusal, health, auth enforcement, worker
-# enrollment and one scripted run end to end.
+# enrollment, one scripted run end to end and a route only the Rust server serves.
 #
 #   deploy/docker/smoke-test.sh <api-image> <worker-image>
 set -euo pipefail
@@ -83,5 +83,14 @@ for _ in $(seq 1 60); do
   sleep 3
 done
 [ "$state" = ready_to_merge ] || fail "run did not reach ready_to_merge (last: ${state:-none})"
+
+echo "== the Rust server answers its own routes"
+# Only autopilot-server serves the stages route; the TypeScript API has no twin.
+ws=$(api http://127.0.0.1:3001/api/workstreams | node -e '
+  const j = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  process.stdout.write((j.workstreams ?? j).find((w) => w.title === "Smoke test")?.id ?? "");')
+[ -n "$ws" ] || fail "the smoke workstream has no id"
+[ "$(status -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:3001/api/workstreams/$ws/stages")" = 200 ] \
+  || fail "GET /api/workstreams/:id/stages was not 200: the image is not running autopilot-server"
 
 echo "OK: images passed the smoke test"

@@ -2,6 +2,14 @@
 
 ## Maintenance Log
 
+### 2026-11-30 — The API image runs the Rust server on Debian 13; new default tabs reach saved layouts
+
+- **Why:** the Stages tab (#700) merged but never showed on the cluster. Its route exists only in `autopilot-server`, while the API image ran the TypeScript API alone (404), and a saved layout never gained a tab added after it was saved.
+- **Image:** one `rust-build` stage builds the worker and `autopilot-server`; the API target runs the server, which starts the TypeScript API from `/app` behind it. The PGlite engine's binaries need glibc 2.38, so both images moved from Debian 12 (bookworm) to 13 (trixie). A cross build installs the target's zlib. The cargo target cache was renamed (`-v2`) and `HOME` moved inside it, because a cached build pointed at a PGlite download outside the cache that was gone.
+- **Layouts:** `withNewDefaults` / `with_new_defaults` (contracts, both languages, same tests) add a default slot entry a saved layout lacks after its predecessor, and record what was offered in `offeredDefaults`, so a tab the user removes stays removed. Both `loadWorkspace`s apply it to the stored layout.
+- **Verified:** both images built locally (arm64) and passed `deploy/docker/smoke-test.sh`, which now also requires a Rust-only route (stages) to answer 200; the API image also served the Rust and forwarded routes against an external Postgres 17 with `DATABASE_URL`. Contracts (TypeScript and Rust), server tests with parity, the API workspace tests, typecheck, clippy and the docs check pass.
+- **Watch:** the first deploy runs the server against the cluster database; `/api/version` shows the commit, and the server logs `[server] database DATABASE_URL` at start.
+
 ### 2026-11-25 — The Rust server owns `POST /api/commands`; settings and layout commands moved
 
 - **Why not the MCP endpoint, as planned:** its tools read project, ticket and note views and run planning and commands, none of which are ported, so the bridge alone did not unblock it. Commands are what most writes go through, so the dispatch moved first.

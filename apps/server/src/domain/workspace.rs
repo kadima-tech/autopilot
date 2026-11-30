@@ -4,7 +4,7 @@
 //! still the TypeScript API's: it starts and stops their code.
 
 use autopilot_contracts::stream::StreamHintKind;
-use autopilot_contracts::workspace::{builtin_plugins, default_layout, resolve_layout, InstalledPlugin, Layout, PluginManifest, WorkspaceConfig};
+use autopilot_contracts::workspace::{builtin_plugins, default_layout, resolve_layout, with_new_defaults, InstalledPlugin, Layout, PluginManifest, WorkspaceConfig};
 use serde_json::Value;
 use sqlx::{PgPool, Row};
 
@@ -60,7 +60,9 @@ pub async fn load_workspace(db: &PgPool) -> sqlx::Result<WorkspaceConfig> {
         Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
         other => other.clone(),
     });
-    let layout = stored.and_then(|value| autopilot_contracts::parse_opt::<Layout>(&value)).unwrap_or_else(|| default_layout().clone());
+    let layout = stored
+        .and_then(|value| autopilot_contracts::parse_opt::<Layout>(&value))
+        .map_or_else(|| default_layout().clone(), |saved| with_new_defaults(&saved));
     let resolved = resolve_layout(&layout, &plugins);
     Ok(WorkspaceConfig { plugins, layout, resolved, revision: row.map_or(0, |(_, revision)| i64::from(revision)) })
 }

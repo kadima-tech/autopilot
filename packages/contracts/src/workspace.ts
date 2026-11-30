@@ -298,6 +298,35 @@ export function enabledContributions(plugins: readonly InstalledPlugin[]): Map<s
   return available;
 }
 
+/** Every default slot entry a saved layout has been offered, so one the user removed stays removed. */
+export const OFFERED_DEFAULTS_KEY = "offeredDefaults";
+
+/**
+ * A saved layout with the default slot entries it has not been offered yet,
+ * each placed after its nearest predecessor in the default order (a new tab
+ * appears for users whose layout predates it). A slot the saved layout does
+ * not list is left alone: it already shows every tab. A layout saved before
+ * the record existed is offered every default it lacks, once.
+ */
+export function withNewDefaults(layout: Layout): Layout {
+  const recorded = (layout as Record<string, unknown>)[OFFERED_DEFAULTS_KEY];
+  const offered = new Set(Array.isArray(recorded) ? recorded.filter((entry): entry is string => typeof entry === "string") : []);
+  const slots: Record<string, string[]> = { ...layout.slots };
+  for (const [slot, defaults] of Object.entries(DEFAULT_LAYOUT.slots)) {
+    const saved = slots[slot];
+    if (!saved) continue;
+    const entries = [...saved];
+    defaults.forEach((entry, index) => {
+      if (entries.includes(entry) || offered.has(entry) || entries.length >= 64) return;
+      const before = defaults.slice(0, index).reverse().find((earlier) => entries.includes(earlier));
+      entries.splice(before === undefined ? 0 : entries.indexOf(before) + 1, 0, entry);
+    });
+    slots[slot] = entries;
+  }
+  const all = Object.values(DEFAULT_LAYOUT.slots).flat();
+  return { ...layout, slots, [OFFERED_DEFAULTS_KEY]: [...new Set([...offered, ...all])].sort() };
+}
+
 /**
  * The layout a client renders: views, slot entries and intent targets whose
  * plugin is disabled or gone are dropped, so a layout saved before a plugin
