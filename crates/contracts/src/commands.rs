@@ -835,6 +835,8 @@ pub struct DesignPrototypeRun {
     pub harness: Option<String>,
     #[contract(trim, max = 200)]
     pub model: Option<String>,
+    #[contract(trim, min = 1, max = 200)]
+    pub profile_id: Option<String>,
     #[contract(max = 20000, default)]
     pub notes: String,
 }
@@ -907,6 +909,12 @@ pub struct DesignDesignPick {
     pub option_id: String,
     #[contract(max = 4000, default)]
     pub note: String,
+    #[contract(trim, min = 1)]
+    pub harness: Option<String>,
+    #[contract(trim, max = 200)]
+    pub model: Option<String>,
+    #[contract(trim, min = 1, max = 200)]
+    pub profile_id: Option<String>,
 }
 
 #[contract]

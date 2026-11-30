@@ -1329,6 +1329,23 @@ function attachPrototypeLink(
   };
 }
 
+/** The harness, model and account a design action was asked to run on; left out, routing decides. */
+export interface DesignHarnessChoice {
+  harness?: string;
+  model?: string;
+  /** An imported account of `harness`; the project's assigned account when omitted. */
+  profileId?: string;
+}
+
+/** The choice as the fields `runDesignStage` takes, leaving out what is not chosen. */
+export function designHarnessFields(choice: DesignHarnessChoice): DesignHarnessChoice {
+  return {
+    ...(choice.harness ? { harness: choice.harness } : {}),
+    ...(choice.model?.trim() ? { model: choice.model.trim() } : {}),
+    ...(choice.profileId ? { profileId: choice.profileId } : {}),
+  };
+}
+
 export async function runDesignStage(
   db: Db,
   payload: {
@@ -1921,7 +1938,7 @@ export async function decideDesignGate(
     versionId: string;
     directionId?: string;
     note?: string;
-  },
+  } & DesignHarnessChoice,
   actorId = "local-user",
 ): Promise<DesignCommandResult> {
   const reviewRow = await db.one<Row>(`select * from design_reviews where id = $1`, [payload.reviewId]);
@@ -2111,9 +2128,7 @@ export async function sendDesignMessage(
     {
       reviewId: payload.reviewId,
       stage,
-      ...(payload.harness ? { harness: payload.harness } : {}),
-      ...(payload.model?.trim() ? { model: payload.model.trim() } : {}),
-      ...(payload.profileId ? { profileId: payload.profileId } : {}),
+      ...designHarnessFields(payload),
       notes: payload.text,
       attachments: payload.attachments ?? [],
     },
@@ -2132,7 +2147,7 @@ export async function sendDesignMessage(
  */
 export async function pickDesignOption(
   db: Db,
-  payload: { reviewId: string; optionId: string; note?: string },
+  payload: { reviewId: string; optionId: string; note?: string } & DesignHarnessChoice,
   actorId = "local-user",
 ): Promise<DesignCommandResult> {
   const review = await loadDesignReviewView(db, payload.reviewId);
@@ -2176,6 +2191,7 @@ export async function pickDesignOption(
   const spec = await runDesignStage(db, {
     reviewId: payload.reviewId,
     stage: "spec",
+    ...designHarnessFields(payload),
     notes: `Chosen design: ${name}.${payload.note?.trim() ? ` ${payload.note.trim()}` : ""}`,
   });
   if (!spec.ok) return spec;
@@ -2366,10 +2382,8 @@ export async function runDesignPrototype(
   payload: {
     reviewId: string;
     directionId: string;
-    harness?: string;
-    model?: string;
     notes?: string;
-  },
+  } & DesignHarnessChoice,
   execution: DesignStageExecution = {},
 ): Promise<DesignCommandResult> {
   const review = await loadDesignReviewView(db, payload.reviewId);
@@ -2431,8 +2445,7 @@ export async function runDesignPrototype(
     {
       reviewId: payload.reviewId,
       stage: "spec",
-      ...(payload.harness ? { harness: payload.harness } : {}),
-      ...(payload.model?.trim() ? { model: payload.model.trim() } : {}),
+      ...designHarnessFields(payload),
       notes: payload.notes?.trim() || `Clickable prototype for ${name}.`,
       prototype: true,
     },

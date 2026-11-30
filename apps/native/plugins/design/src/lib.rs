@@ -32,7 +32,7 @@ use autopilot_shared::chat::{approval_ids, open_approvals, ChatRef, ChatSurface,
 use autopilot_shared::design::questions::answer_entry;
 use autopilot_shared::design::{
     design_composer, design_groups, design_tasks, empty_note, message_payload, next_step,
-    pick_command, row_meta, row_tone, stage_label, step_command, DesignGroup, DesignOption,
+    pick_command, with_selected_harness, row_meta, row_tone, stage_label, step_command, DesignGroup, DesignOption,
     DesignReview, DesignTab, ProjectTask, OPEN_OPTIONS,
 };
 use autopilot_shared::present::palette::{NEW_DESIGN, SEARCH_PLACEHOLDER};
@@ -591,7 +591,16 @@ impl DesignScreen {
         if self.picking.is_some() {
             return;
         }
+        let harness = match open.chat.read(cx).selected_harness(cx) {
+            Ok(harness) => harness,
+            Err(message) => {
+                self.pick_error = Some(message);
+                cx.notify();
+                return;
+            }
+        };
         let (kind, payload) = pick_command(&open.id, &option);
+        let payload = with_selected_harness(payload, &harness);
         let source = open.chat.read(cx).source().clone();
         self.picking = Some(option.id.clone());
         self.pick_error = None;

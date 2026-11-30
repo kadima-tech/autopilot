@@ -1667,6 +1667,12 @@ pub fn message_payload(review_id: &str, text: &str, harness: &RequestFields) -> 
     payload
 }
 
+/// A design command's payload with what the composer has selected (see [`apply_harness`]).
+pub fn with_selected_harness(mut payload: Value, fields: &RequestFields) -> Value {
+    apply_harness(&mut payload, fields);
+    payload
+}
+
 impl ApiClient {
     pub fn project_tasks(&self) -> ApiResult<Vec<ProjectTask>> {
         #[derive(Deserialize, Default)]
@@ -1859,6 +1865,23 @@ mod tests {
         assert_eq!(gate["harness"], "claude");
         let (_, plain) = step_command(&review(None), "stage", &RequestFields::default()).unwrap();
         assert!(plain.get("harness").is_none() && plain.get("model").is_none());
+    }
+
+    #[test]
+    fn a_prototype_runs_on_the_selected_harness() {
+        let chosen = RequestFields {
+            adapter: Some("codex".into()),
+            profile_id: Some("prof_work".into()),
+            model: None,
+        };
+        let payload = with_selected_harness(prototype_payload("r1", "d1"), &chosen);
+        assert_eq!(payload["harness"], "codex");
+        assert_eq!(payload["profileId"], "prof_work");
+        assert_eq!(payload["model"], json!(HARNESS_DEFAULT_MODEL));
+        assert_eq!(
+            with_selected_harness(prototype_payload("r1", "d1"), &RequestFields::default()),
+            prototype_payload("r1", "d1")
+        );
     }
 
     #[test]
