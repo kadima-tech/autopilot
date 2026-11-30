@@ -139,11 +139,34 @@ impl PlanningScreen {
         (chat, vec![intents, sent])
     }
 
-    /// Switch to a conversation and show it, as opening a breakout does on
-    /// the web.
+    /// Switch to a conversation and show it: a breakout on the Breakouts
+    /// tab, as that tab's subview, a PM thread on the Conversation tab.
     pub(super) fn open_conversation(&mut self, id: String, cx: &mut Context<Self>) {
+        let breakout = self.conversation(&id).is_some_and(|c| c.is_breakout());
         self.select(id, cx);
-        self.set_tab(PlanningTab::Conversation, cx);
+        self.set_tab(Self::tab_for(breakout), cx);
+    }
+
+    /// The tab a conversation lives on.
+    fn tab_for(breakout: bool) -> PlanningTab {
+        if breakout {
+            PlanningTab::Breakouts
+        } else {
+            PlanningTab::Conversation
+        }
+    }
+
+    /// Close the open breakout and go back to the Breakouts list.
+    pub(super) fn back_to_breakouts(&mut self, cx: &mut Context<Self>) {
+        if self.close_thread() {
+            if let Some(project) = &self.project {
+                if let Some((pm, _)) = &self.chat {
+                    self.remembered.insert(project.clone(), pm.id.clone());
+                }
+            }
+            cx.emit(ScreenEvent::Changed);
+        }
+        self.set_tab(PlanningTab::Breakouts, cx);
     }
 
     pub(super) fn create(&mut self, cx: &mut Context<Self>) {
@@ -301,7 +324,7 @@ impl PlanningScreen {
             Ok(breakout) => {
                 self.breakout_dialog = false;
                 self.want = Some(breakout.conversation_id);
-                self.tab = PlanningTab::Conversation;
+                self.tab = Self::tab_for(true);
                 self.load(cx);
                 cx.emit(ScreenEvent::Changed);
             }

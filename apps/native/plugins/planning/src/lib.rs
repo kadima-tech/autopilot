@@ -176,10 +176,11 @@ impl PlanningScreen {
     }
 
     /// The conversation the open tab shows and its composer sends to: the
-    /// open breakout on the Conversation tab, the PM thread everywhere else.
+    /// open breakout on the Breakouts tab, where it is a subview in place of
+    /// the list, and the PM thread everywhere else.
     fn shown(&self) -> Option<&(PlanningConversation, Chat)> {
         match self.tab {
-            PlanningTab::Conversation => self.thread.as_ref().or(self.chat.as_ref()),
+            PlanningTab::Breakouts => self.thread.as_ref().or(self.chat.as_ref()),
             _ => self.chat.as_ref(),
         }
     }
@@ -504,11 +505,6 @@ impl PlanningScreen {
 
     /// "Ask PM": the outcome goes into the PM composer, in the conversation.
     fn ask_pm(&mut self, draft: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.thread.is_some() {
-            if let Some(id) = self.chat.as_ref().map(|(c, _)| c.id.clone()) {
-                self.select(id, cx);
-            }
-        }
         if self.tab != PlanningTab::Conversation {
             self.set_tab(PlanningTab::Conversation, cx);
         }
@@ -788,6 +784,8 @@ impl PlanningScreen {
                 chat.is_none().then(|| self.render_no_conversation(cx))
             }
             PlanningTab::History => Some(self.render_history(cx)),
+            // An open breakout is the tab's subview, in place of the list.
+            PlanningTab::Breakouts if self.thread.is_some() => None,
             PlanningTab::Breakouts => Some(self.render_breakouts(cx)),
             PlanningTab::Notes => Some(self.render_notes(cx)),
             PlanningTab::Memory => Some(self.render_memory(cx)),
@@ -818,7 +816,7 @@ impl PlanningScreen {
             .children(body)
             .when_some(
                 chat.filter(|_| on_own_tab && self.tab.keeps_composer()),
-                |el, chat| match refinement.filter(|_| self.tab == PlanningTab::Conversation) {
+                |el, chat| match refinement.filter(|_| self.tab == PlanningTab::Breakouts) {
                     // A refinement session has its own arrangement: notes,
                     // conversation and drafts together.
                     Some(session) => el.child(self.render_refinement(session, chat, cx)),

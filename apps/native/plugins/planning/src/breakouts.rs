@@ -93,7 +93,6 @@ impl PlanningScreen {
     }
 
     pub(super) fn render_breakouts(&self, cx: &mut Context<Self>) -> AnyElement {
-        let open = self.thread.as_ref().map(|(c, _)| c.clone());
         let breakouts = self
             .overview
             .as_ref()
@@ -104,28 +103,14 @@ impl PlanningScreen {
         let filter = self.breakout_filter;
         let shown = filter_breakouts(&breakouts, &query, filter);
 
-        let parent = open
-            .as_ref()
-            .filter(|c| c.is_breakout())
-            .and_then(|c| breakouts.iter().find(|b| b.conversation_id == c.id))
-            .map(|b| b.parent_conversation_id.clone());
-        let action = match parent {
-            Some(parent) => Some(
-                Button::new("breakouts-back", "Back to PM thread")
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.open_conversation(parent.clone(), cx)
-                    }))
-                    .into_any_element(),
-            ),
-            None if self.can_open_breakout() => Some(
-                Button::new("breakouts-new", "+ New breakout")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.show_breakout_dialog(window, cx)
-                    }))
-                    .into_any_element(),
-            ),
-            None => None,
-        };
+        // An open breakout replaces this list, so the list only starts one.
+        let action = self.can_open_breakout().then(|| {
+            Button::new("breakouts-new", "+ New breakout")
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.show_breakout_dialog(window, cx)
+                }))
+                .into_any_element()
+        });
         let head = div()
             .flex()
             .items_center()
@@ -186,12 +171,10 @@ impl PlanningScreen {
         } else {
             body = body.children(shown.into_iter().map(|b| {
                 let id = b.conversation_id.clone();
-                let current = open.as_ref().is_some_and(|c| c.id == id);
                 let button = Button::new(
                     SharedString::from(format!("breakout-{id}")),
-                    if current { "Showing" } else { "Open breakout" },
+                    "Open breakout",
                 )
-                .disabled(current)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.open_conversation(id.clone(), cx)
                 }));
