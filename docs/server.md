@@ -33,6 +33,12 @@ autopilot-server ── ported routes ──────────────
   starts. The server listens only after that, so its routes always see the
   current schema. The schema moves to Rust with the last routes.
 
+The Docker image's API target runs `autopilot-server` the same way: it finds
+the checkout at `AUTOPILOT_REPO_ROOT=/app` and starts the TypeScript API from
+it. Its base is Debian 13, since the embedded PGlite engine needs glibc 2.38
+or later; the smoke test (`deploy/docker/smoke-test.sh`) checks a Rust-only
+route answers.
+
 ## The database
 
 With `DATABASE_URL` set (the cluster), both sides use that Postgres.
@@ -151,9 +157,9 @@ When the stream itself moves to Rust, the TypeScript publishers switch to
 | Built-in harness plugins in effect (registry) | Rust (`src/plugins.rs`), read from the same `plugins/*/definition.json` as the worker |
 | Tools (`/api/tools*`, 8 routes) | Rust, held by the parity test |
 | MCP settings (`GET /api/mcp`, clients, grants, calls; 8 routes) | Rust, held by the parity test. `POST /api/mcp`, the protocol, is still TypeScript: it writes notes and broadcasts |
-| References (`GET /api/references`) | Rust, held to the TypeScript handler by `tests/references.rs`. The TypeScript handler stays because the Docker image runs the TypeScript API alone; without it every reference in chat read as unavailable there |
+| References (`GET /api/references`) | Rust, held to the TypeScript handler by `tests/references.rs`. The TypeScript handler stays as the reference `tests/references.rs` holds the Rust to |
 | Project workflow (`GET`/`PUT /api/projects/:id/workflow`) | Rust only, new here (no TypeScript handler); `tests/project_workflow.rs`. Stored at `projects.configuration.workflow`; `project.update` keeps it (`keepProjectWorkflow`) |
-| Workstream stages (`GET /api/workstreams/:id/stages`) | Rust only, new here (no TypeScript handler); `tests/stages.rs`. Discovery, the runs and Review, read from `project_tasks.discovery`, `runs` and `node_turns` (`domain/stages.rs`). A control plane running the TypeScript API alone answers 404 and the Stages tab says so |
+| Workstream stages (`GET /api/workstreams/:id/stages`) | Rust only, new here (no TypeScript handler); `tests/stages.rs`. Discovery, the runs and Review, read from `project_tasks.discovery`, `runs` and `node_turns` (`domain/stages.rs`). A control plane running the TypeScript API alone (`AUTOPILOT_API=typescript`) answers 404 and the Stages tab says so |
 | Memory reads and sharing (search, detail, index state, candidates, run contexts; 7 routes) | Rust, held by the parity test |
 | `GET /api/settings`, and saving them (`PUT`/`POST`) | Rust, held by the parity test |
 | `POST /api/commands` | Rust owns the route and runs the ported command types (`domain::commands::PORTED`): `app.settings.update`, `layout.save`, `layout.reset`. Every other type is forwarded to the TypeScript API byte for byte, with its idempotency key |
@@ -167,9 +173,6 @@ Known gaps:
 
 - Harnesses defined by an **installed** (isolated) plugin are put in effect
   only by the TypeScript API. Built-in harness plugins are read by both.
-- The Docker image (`deploy/docker`) still runs the TypeScript API directly.
-  Switching it to `autopilot-server` is a separate change, because it is what
-  the cluster runs.
 - `PUT /api/routing/selection` writes the project's *effective*
   configuration back, resolving the global harness defaults into the
   project's own. The port keeps that behaviour for parity; it should be fixed
