@@ -168,6 +168,12 @@ export interface NodeContainer {
   emits: string[];
   /** Settings a project can change on this node. */
   options: NodeOption[];
+  /**
+   * The node runs agent turns on a harness the project chooses per node on the
+   * workflow screen (`node.harness`, `nodeHarnessChoice`). A built-in surface
+   * with its own composer picker leaves it off.
+   */
+  harnessChoice: boolean;
   prompt: PromptPartId[];
   tools: ToolGrantId[];
   widgets: ChatSpec["widgets"];
@@ -184,6 +190,7 @@ export interface NodeContainer {
 
 const BUILTIN: readonly NodeContainer[] = catalog.containers.map((container) => ({
   ...container,
+  harnessChoice: (container as { harnessChoice?: unknown }).harnessChoice === true,
   options: nodeOptions((container as { options?: unknown }).options),
 })) as unknown as NodeContainer[];
 
@@ -308,6 +315,7 @@ export function containerFromContribution(pluginId: string, contribution: Record
     subscribes: stringList(contribution.subscribes).filter((event) => WORKFLOW_EVENT_TYPE.test(event)),
     emits: stringList(contribution.emits).filter((event) => WORKFLOW_EVENT_TYPE.test(event)),
     options: nodeOptions(contribution.options),
+    harnessChoice: contribution.harnessChoice === true,
     prompt: stringList(contribution.prompt) as PromptPartId[],
     tools: stringList(contribution.tools) as ToolGrantId[],
     widgets: stringList(contribution.widgets) as ChatSpec["widgets"],

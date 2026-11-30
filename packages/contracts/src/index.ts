@@ -4683,6 +4683,7 @@ export * from "./workspace";
 export * from "./project-workflow";
 export * from "./workflow-events";
 export * from "./node-turns";
+export * from "./node-harness";
 
 /** How many agents a computer runs at once when nothing says otherwise. */
 export const DEFAULT_AGENTS_PER_COMPUTER = 4;

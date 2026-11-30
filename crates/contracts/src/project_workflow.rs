@@ -35,6 +35,20 @@ fn node_config_value_schema() -> Schema {
     Schema::union(vec![Schema::boolean(), Schema::number(), Schema::string().max(400usize)])
 }
 
+/// The harness a plugin step runs its agent turns on, chosen on the workflow
+/// screen. Absent means the project worker default ([`node_harness_choice`]).
+/// An unset account is the project's assigned one; an unset model is the
+/// project's saved model or the harness default.
+#[contract]
+pub struct ProjectWorkflowNodeHarness {
+    #[contract(trim, min = 1, max = 80)]
+    pub adapter: String,
+    #[contract(trim, min = 1, max = 160)]
+    pub model: Option<String>,
+    #[contract(trim, min = 1, max = 160)]
+    pub profile_id: Option<String>,
+}
+
 /// One node the project opted into: a plugin container and the view it opens.
 #[contract]
 pub struct ProjectWorkflowNode {
@@ -64,6 +78,9 @@ pub struct ProjectWorkflowNode {
     /// declares is kept and ignored.
     #[contract(schema = Schema::record_keyed(local_id(), node_config_value_schema()))]
     pub config: Option<IndexMap<String, Value>>,
+    /// The harness this step runs on, for a container that declares
+    /// `harnessChoice`. Absent means the project worker default.
+    pub harness: Option<ProjectWorkflowNodeHarness>,
     /// Fields this build does not know, kept as written.
     #[contract(rest)]
     pub rest: Map<String, Value>,

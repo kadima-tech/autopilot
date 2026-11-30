@@ -116,6 +116,33 @@ export async function taskWorkerAvailability(db: Db): Promise<TaskWorkerAvailabi
 }
 
 /**
+ * Whether an explicit harness/account/model choice can run now, through the
+ * same resolver a run start uses: the harness must be installed on an online
+ * runtime, allowed for the project, its model must be offered, and its
+ * account must have a working credential. Returns the model the run uses, or
+ * the sentence that names the missing piece. Never substitutes another harness.
+ */
+export function checkWorkerChoice(
+  choice: { adapter: string; model: string | null; profileId: string | null },
+  policy: ProjectHarnessPolicy,
+  fleet: TaskWorkerAvailability,
+): { adapter: string; model: string | null } | { error: string } {
+  const resolved = resolveHarness(
+    HARNESS_SPECS.workstream,
+    policy,
+    { adapter: choice.adapter, model: choice.model ?? undefined },
+    fleet.availability,
+  );
+  if ("error" in resolved) return { error: resolved.error };
+  if (resolved.adapter !== "scripted") {
+    const configured = fleet.accounts.get(choice.adapter) ?? [];
+    if (!configured.length) return { error: accountRequired(choice.adapter) };
+    if (choice.profileId && !configured.includes(choice.profileId)) return { error: accountNotConfigured(choice.adapter) };
+  }
+  return { adapter: resolved.adapter, model: resolved.model };
+}
+
+/**
  * The ticket's choice as the task page reads it.
  *
  * An explicit choice is checked through the same resolver the run start uses:
@@ -143,22 +170,8 @@ export function taskWorkerView(
     };
   }
 
-  let blocking: string | null = null;
-  const resolved = resolveHarness(
-    HARNESS_SPECS.workstream,
-    policy,
-    { adapter: explicit.adapter, model: explicit.model ?? undefined },
-    fleet.availability,
-  );
-  if ("error" in resolved) {
-    blocking = resolved.error;
-  } else if (resolved.adapter !== "scripted") {
-    const configured = fleet.accounts.get(explicit.adapter) ?? [];
-    if (!configured.length) blocking = accountRequired(explicit.adapter);
-    else if (explicit.profileId && !configured.includes(explicit.profileId)) {
-      blocking = accountNotConfigured(explicit.adapter);
-    }
-  }
+  const checked = checkWorkerChoice(explicit, policy, fleet);
+  const blocking = "error" in checked ? checked.error : null;
   return {
     explicit: true,
     adapter: explicit.adapter,

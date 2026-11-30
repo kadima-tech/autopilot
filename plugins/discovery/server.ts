@@ -18,7 +18,7 @@ export default defineTrustedPlugin({
       agent: DISCOVERY_AGENT,
       capability: DISCOVERY_CAPABILITY,
       event: "ticket.ready",
-      handle: (ctx) => handleTicketReady(host.core.db, ctx.projectId, ctx.payload, host.turns),
+      handle: (ctx) => handleTicketReady(host.core.db, ctx.projectId, ctx.payload, host.turns, ctx.delivery?.to),
     });
   },
 });
