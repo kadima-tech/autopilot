@@ -11,7 +11,7 @@ use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
 
 impl PlanningScreen {
     pub(super) fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let conversation = self.chat.as_ref().map(|(c, _)| c);
+        let conversation = self.shown().map(|(c, _)| c);
         let breakout = conversation.and_then(|conversation| {
             self.overview
                 .iter()

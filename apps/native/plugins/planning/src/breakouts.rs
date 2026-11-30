@@ -93,7 +93,7 @@ impl PlanningScreen {
     }
 
     pub(super) fn render_breakouts(&self, cx: &mut Context<Self>) -> AnyElement {
-        let open = self.chat.as_ref().map(|(c, _)| c.clone());
+        let open = self.thread.as_ref().map(|(c, _)| c.clone());
         let breakouts = self
             .overview
             .as_ref()

@@ -9,7 +9,7 @@ use autopilot_shared::api::ApiResult;
 use autopilot_shared::planning::{
     autonomy_settings, PlanningBreakout, PlanningConversation, PlanningTab, PlanningTarget,
 };
-use gpui::{prelude::*, Context};
+use gpui::{prelude::*, Context, Subscription};
 use std::sync::Arc;
 
 impl PlanningScreen {
@@ -24,29 +24,99 @@ impl PlanningScreen {
         self.conversations().iter().find(|c| c.id == id)
     }
 
+    /// The newest PM thread.
+    fn newest_pm(&self) -> Option<&PlanningConversation> {
+        self.conversations()
+            .iter()
+            .find(|c| !c.is_breakout() && !c.is_external())
+    }
+
     /// The newest PM thread, else the newest conversation, as the web picks.
     pub(super) fn default_conversation(&self) -> Option<String> {
-        let list = self.conversations();
-        list.iter()
-            .find(|c| !c.is_breakout() && !c.is_external())
-            .or_else(|| list.first())
+        self.newest_pm()
+            .or_else(|| self.conversations().first())
             .map(|c| c.id.clone())
     }
 
+    /// The PM thread a breakout hangs from, else the newest one.
+    fn breakout_parent(&self, breakout: &str) -> Option<PlanningConversation> {
+        self.overview
+            .iter()
+            .flat_map(|o| &o.breakouts)
+            .find(|b| b.conversation_id == breakout)
+            .and_then(|b| self.conversation(&b.parent_conversation_id))
+            .or_else(|| self.newest_pm())
+            .cloned()
+    }
+
+    /// Open `id`. A breakout opens as a thread inside its PM thread, which
+    /// stays the conversation of every other tab; a PM or external thread
+    /// replaces the screen's conversation and closes any open breakout.
     pub(super) fn select(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(conversation) = self.conversation(&id).cloned() else {
             return;
         };
-        if let Some((current, _)) = &mut self.chat {
+        let changed = if conversation.is_breakout() {
+            let parent = self
+                .breakout_parent(&conversation.id)
+                .is_some_and(|parent| self.fill(false, parent, cx));
+            self.fill(true, conversation, cx) || parent
+        } else {
+            let closed = self.close_thread();
+            self.fill(false, conversation, cx) || closed
+        };
+        if !changed {
+            return;
+        }
+        if let Some(project) = &self.project {
+            self.remembered.insert(project.clone(), id);
+        }
+        self.sync_references(cx);
+        self.write_error = None;
+        self.sync_transcript(cx);
+        self.load_tab(cx);
+        cx.emit(ScreenEvent::Changed);
+        cx.notify();
+    }
+
+    /// Close the open breakout thread; true when one was open.
+    pub(super) fn close_thread(&mut self) -> bool {
+        self._thread_subs.clear();
+        self.thread.take().is_some()
+    }
+
+    /// Put `conversation` in the breakout slot (`thread`) or the PM one.
+    /// False when that slot already holds it; only its record is refreshed.
+    fn fill(&mut self, thread: bool, conversation: PlanningConversation, cx: &mut Context<Self>) -> bool {
+        let slot = if thread { &mut self.thread } else { &mut self.chat };
+        if let Some((current, _)) = slot {
             if current.id == conversation.id {
                 *current = conversation;
-                return;
+                return false;
             }
         }
+        let (chat, subs) = self.chat_for(&conversation, cx);
+        if thread {
+            self.thread = Some((conversation, chat));
+            self._thread_subs = subs;
+        } else {
+            self.chat = Some((conversation, chat));
+            self._chat_subs = subs;
+        }
+        true
+    }
+
+    /// A chat over `conversation`, with what the screen does on its intents
+    /// and sends.
+    fn chat_for(
+        &self,
+        conversation: &PlanningConversation,
+        cx: &mut Context<Self>,
+    ) -> (super::Chat, Vec<Subscription>) {
         let backend = Arc::new(PlanningBackend::new(conversation.clone()));
         let client = self.client.clone();
         let source = cx.new(|cx| ApiChatSource::new(client, backend, cx));
-        self._intents = Some(cx.subscribe(&source, |this, _, intent: &ChatIntent, cx| {
+        let intents = cx.subscribe(&source, |this, _, intent: &ChatIntent, cx| {
             match PlanningTarget::parse(&intent.target) {
                 Some(PlanningTarget::Breakout { conversation_id }) => {
                     this.open_conversation(conversation_id, cx);
@@ -60,22 +130,13 @@ impl PlanningScreen {
                 }
                 _ => {}
             }
-        }));
+        });
         let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
-        if let Some(project) = &self.project {
-            self.remembered.insert(project.clone(), id);
-        }
-        self._chat_events = Some(cx.subscribe(&chat, |this, _, _: &ChatEvent, cx| {
+        let sent = cx.subscribe(&chat, |this, _, _: &ChatEvent, cx| {
             // The message carried the references; they are spent.
             this.clear_references(cx);
-        }));
-        self.chat = Some((conversation, chat));
-        self.sync_references(cx);
-        self.write_error = None;
-        self.sync_transcript(cx);
-        self.load_tab(cx);
-        cx.emit(ScreenEvent::Changed);
-        cx.notify();
+        });
+        (chat, vec![intents, sent])
     }
 
     /// Switch to a conversation and show it, as opening a breakout does on
@@ -179,18 +240,12 @@ impl PlanningScreen {
         );
     }
 
-    /// The PM thread a refinement session hangs from: the open one, or the
-    /// parent of the open breakout, else the newest PM thread.
+    /// The PM thread a refinement session hangs from: the open one (the
+    /// parent of an open breakout), else the newest PM thread.
     fn pm_thread_id(&self) -> Option<String> {
         let (conversation, _) = self.chat.as_ref()?;
-        if conversation.is_breakout() {
-            self.overview
-                .iter()
-                .flat_map(|o| &o.breakouts)
-                .find(|b| b.conversation_id == conversation.id)
-                .map(|b| b.parent_conversation_id.clone())
-        } else if conversation.is_external() {
-            self.default_conversation()
+        if conversation.is_external() {
+            self.newest_pm().map(|c| c.id.clone())
         } else {
             Some(conversation.id.clone())
         }
