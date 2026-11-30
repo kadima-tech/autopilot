@@ -10,6 +10,8 @@ import {
   enabledContributions,
   manifestProblem,
   resolveLayout,
+  withNewDefaults,
+  OFFERED_DEFAULTS_KEY,
   unapprovedPermissions,
   type InstalledPlugin,
 } from "./workspace";
@@ -221,4 +223,27 @@ test("worker code must ask to run on workers, and asking is not approval", () =>
   assert.deepEqual(unapprovedPermissions(asks, ["worker:execute"]), []);
   const later = PluginManifest.parse({ ...future, worker: { entry: "worker.mjs", api: 99 }, permissions: ["worker:execute"] });
   assert.match(manifestProblem(later) ?? "", /worker plugin API 99/);
+});
+
+const DETAIL = "autopilot.engineering/detail";
+const tab = (id: string) => `autopilot.engineering/${id}`;
+
+test("a layout saved before a tab existed gains it after its predecessor, once", () => {
+  const saved = Layout.parse({ ...DEFAULT_LAYOUT, slots: { ...DEFAULT_LAYOUT.slots, [DETAIL]: ["activity", "task", "changes", "memory", "ci"].map(tab) } });
+  const upgraded = withNewDefaults(saved);
+  assert.deepEqual(upgraded.slots[DETAIL], ["activity", "task", "stages", "changes", "memory", "ci"].map(tab));
+  assert.ok(((upgraded as Record<string, unknown>)[OFFERED_DEFAULTS_KEY] as string[]).includes(tab("stages")));
+
+  // The user then removes it and saves: it stays removed.
+  const removed = Layout.parse({ ...upgraded, slots: { ...upgraded.slots, [DETAIL]: ["activity", "task", "changes", "memory", "ci"].map(tab) } });
+  assert.deepEqual(withNewDefaults(removed).slots[DETAIL], ["activity", "task", "changes", "memory", "ci"].map(tab));
+});
+
+test("new defaults leave the default layout and unlisted slots as they are", () => {
+  assert.deepEqual(withNewDefaults(DEFAULT_LAYOUT).slots, DEFAULT_LAYOUT.slots);
+  const { [DETAIL]: _dropped, ...rest } = DEFAULT_LAYOUT.slots;
+  const unlisted = Layout.parse({ ...DEFAULT_LAYOUT, slots: rest });
+  assert.equal(withNewDefaults(unlisted).slots[DETAIL], undefined);
+  const roundTrip = Layout.parse(withNewDefaults(DEFAULT_LAYOUT));
+  assert.ok(Array.isArray((roundTrip as Record<string, unknown>)[OFFERED_DEFAULTS_KEY]), "the record survives the schema");
 });
