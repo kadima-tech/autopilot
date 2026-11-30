@@ -5,11 +5,13 @@
 //!   … --node design      the inspector for a node, with its options
 //!   … --link planning    the inspector for the first line out of a node
 //!   … --drop design      the Add menu after a line from a node is dropped on empty canvas
-//!   … --steps --node review     a workflow with the Review and Discovery plugin steps,
-//!                               on a project whose worker default is Claude Code · opus;
+//!   … --steps --fleet-harness <id> --node review
+//!                               a workflow with the Review and Discovery plugin steps,
+//!                               on a project whose worker default is that harness · opus;
 //!                               Review has no choice, so it shows the default it runs on
-//!   … --steps --node discovery  Discovery's saved choice (`--discovery-harness`, default
-//!                               `codex`, which this fleet does not offer, so it is unavailable)
+//!   … --steps --fleet-harness <id> --node discovery
+//!                               Discovery's saved choice (`--discovery-harness`, default
+//!                               `unavailable`, which the fleet does not offer)
 
 use autopilot_plugin_workflow::{PreviewFixture, PreviewState, WorkflowScreen};
 use autopilot_shared::api::{ApiClient, Harness, Project};
@@ -60,7 +62,7 @@ fn with_steps(discovery_harness: &str) -> ProjectWorkflow {
     serde_json::from_value(workflow).expect("a workflow")
 }
 
-fn steps_fixture(discovery_harness: &str) -> PreviewFixture {
+fn steps_fixture(fleet_harness: &str, discovery_harness: &str) -> PreviewFixture {
     PreviewFixture {
         plugins: vec![
             plugin(include_str!("../../../../../plugins/review/plugin.json")),
@@ -71,7 +73,7 @@ fn steps_fixture(discovery_harness: &str) -> PreviewFixture {
             serde_json::from_value::<Project>(json!({
                 "id": "proj_fixture",
                 "name": "Autopilot",
-                "configuration": { "planning": { "workerAdapter": "claude", "workerModel": "opus" } }
+                "configuration": { "planning": { "workerAdapter": fleet_harness, "workerModel": "opus" } }
             }))
             .expect("a project"),
         ),
@@ -79,11 +81,11 @@ fn steps_fixture(discovery_harness: &str) -> PreviewFixture {
 }
 
 /// One harness this computer offers, with its models.
-fn fleet() -> Vec<Harness> {
+fn fleet(id: &str) -> Vec<Harness> {
     serde_json::from_value(json!([{
-        "id": "claude", "name": "Claude Code", "installed": true, "status": "ready", "adapter": "claude",
+        "id": id, "name": "Fixture harness", "installed": true, "status": "ready", "adapter": id,
         "profiles": [{ "id": "prof_work", "name": "Work", "fileCount": 3, "account": { "kind": "vault", "status": "ready" } }],
-        "instances": [{ "id": "i1", "harnessId": "claude", "runtimeId": "rt_1", "name": "Work", "profileId": "prof_work" }],
+        "instances": [{ "id": "i1", "harnessId": id, "runtimeId": "rt_1", "name": "Work", "profileId": "prof_work" }],
         "models": { "status": "ok", "models": [
             { "id": "opus", "label": "Opus", "default": false },
             { "id": "sonnet", "label": "Sonnet", "default": true }
@@ -95,9 +97,11 @@ fn fleet() -> Vec<Harness> {
 fn main() {
     let mut state = PreviewState::Plain;
     let mut steps = false;
-    let mut discovery_harness = "codex".to_owned();
+    let mut fleet_harness = "fixture".to_owned();
+    let mut discovery_harness = "unavailable".to_owned();
     let capture = harness::fixture_flags(|arg, value| match arg {
         "--steps" => steps = true,
+        "--fleet-harness" => fleet_harness = value().unwrap_or_default(),
         "--discovery-harness" => discovery_harness = value().unwrap_or_default(),
         "--menu" => state = PreviewState::Menu,
         "--node" => state = PreviewState::Node(value().unwrap_or_default()),
@@ -110,8 +114,8 @@ fn main() {
         autopilot_ui::init(cx);
         // Nothing listens on this port: the catalog shows the fixture's harnesses.
         let catalog = harness_picker::init(ApiClient::new("http://127.0.0.1:9"), cx);
-        catalog.update(cx, |catalog, cx| catalog.show(fleet(), Vec::new(), cx));
-        let fixture = if steps { steps_fixture(&discovery_harness) } else { PreviewFixture::default() };
+        catalog.update(cx, |catalog, cx| catalog.show(fleet(&fleet_harness), Vec::new(), cx));
+        let fixture = if steps { steps_fixture(&fleet_harness, &discovery_harness) } else { PreviewFixture::default() };
         let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
