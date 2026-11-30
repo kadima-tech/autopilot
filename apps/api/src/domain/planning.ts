@@ -52,6 +52,7 @@ import { InitiativeOperationSchema, MemoryToolSchema, type MemorySelection } fro
 import { applyInitiativeOperation, initiativesForContext, listInitiatives } from "./initiatives";
 import { TURN_BRIEF_HINT, countBy, turnBrief } from "./planning-brief";
 import { ACTIVE_WORKSTREAM_SQL } from "./workstream-activity";
+import { projectRepositorySync, repositoryFreshness } from "./repository-freshness";
 import { WORKSTREAM_CONVERSATION_LIMIT, WORKSTREAM_CONVERSATION_TYPES, WORKSTREAM_NOT_IN_PROJECT, clipMessage, latestWorkstreamReplies, pmMessageForWorkstream, pmWorkstream, workstreamMessages } from "./planning-workstreams";
 import { RESUMED_TURN_HINT, planSession, reportedSession, sessionState, startedSession, unseenEvents, type SessionPlan } from "./planning-session";
 import { TOOL_APPROVAL_PATH, checkToolAccess, grantsForSurface, leaseHasPinnedTools, pinLeaseTools, resolveLeaseToolGrants } from "./tools";
@@ -1177,7 +1178,12 @@ export class PlanningService {
     const listed = workstreams.slice(0,50);
     const replies = await latestWorkstreamReplies(this.db,listed.map(w=>w.id));
     const initiatives = initiativesForContext(await listInitiatives(this.db,projectId));
-    return {plan:await this.plan(projectId),initiatives,recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:(event.type===PM_REPORT_EVENT&&typeof event.payload?.text==="string"?event.payload.text:JSON.stringify(event.payload)).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch})),applications:pmApplications(await resolvedApplications(this.db,projectId))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,counts:{tasks:countBy(tasks,"status"),workstreams:countBy(workstreams,"status"),notes:countBy(notes,"status")},tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,applicationId:task.applicationId,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,discovery:task.discovery,investigation:task.investigation,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:listed.map(w=>pmWorkstream(w,replies.get(w.id))),archivedWorkstreams:archivedWorkstreams.map(w=>({id:w.id,projectTaskId:w.project_task_id??null,title:w.title})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
+    // What the forge last said about each workstream's branch, change request
+    // and CI, and how fresh that is: the status alone can lag the repository.
+    const freshness = await repositoryFreshness(this.db,listed.map(w=>w.id));
+    const pmWorkstreams = listed.map(w=>pmWorkstream(w,replies.get(w.id),freshness.get(w.id)));
+    const repositorySync = await projectRepositorySync(this.db,projectId,pmWorkstreams);
+    return {repositorySync,plan:await this.plan(projectId),initiatives,recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:(event.type===PM_REPORT_EVENT&&typeof event.payload?.text==="string"?event.payload.text:JSON.stringify(event.payload)).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch})),applications:pmApplications(await resolvedApplications(this.db,projectId))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,counts:{tasks:countBy(tasks,"status"),workstreams:countBy(workstreams,"status"),notes:countBy(notes,"status")},tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,applicationId:task.applicationId,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,discovery:task.discovery,investigation:task.investigation,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:pmWorkstreams,archivedWorkstreams:archivedWorkstreams.map(w=>({id:w.id,projectTaskId:w.project_task_id??null,title:w.title})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
   }
   /**
    * A PM/breakout turn's bounded memory selection. The query is the latest
@@ -1498,8 +1504,9 @@ export class PlanningService {
     const view=await loadWorkstreamView(this.db,workstreamId);
     const events=(await this.transcript({surface:"workstream",id:workstreamId},{limit:WORKSTREAM_CONVERSATION_LIMIT,types:WORKSTREAM_CONVERSATION_TYPES})).reverse();
     const replies=await latestWorkstreamReplies(this.db,[workstreamId]);
+    const freshness=await repositoryFreshness(this.db,[workstreamId]);
     return {
-      workstream:{...pmWorkstream(view??{id:workstreamId},replies.get(workstreamId)),archived:Boolean(row.archived)},
+      workstream:{...pmWorkstream(view??{id:workstreamId},replies.get(workstreamId),freshness.get(workstreamId)),archived:Boolean(row.archived)},
       hasEarlier:events.length===WORKSTREAM_CONVERSATION_LIMIT,
       conversation:workstreamMessages(events),
     };
