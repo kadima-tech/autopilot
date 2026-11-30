@@ -359,7 +359,10 @@ export class PluginRuntime {
     provided.workflow = workflow;
     provided.turns = turns;
     provided.tools = registered.map((tool) => ({
-      entry: this.entryFor(manifest, tool),
+      entry: {
+        ...this.entryFor(manifest, tool),
+        ...(typeof tool.available === "function" ? { available: (projectId: string) => tool.available!({ projectId }) } : {}),
+      },
       call: (input, caller) => tool.handler(input, { ...caller, storage, log }),
     }));
     return provided;

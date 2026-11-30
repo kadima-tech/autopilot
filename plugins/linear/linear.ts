@@ -105,6 +105,18 @@ async function linearIntegrationForProject(db: Db, projectId: string): Promise<R
   );
 }
 
+/** The project's Linear connection settings, with the key it was given (or the environment's); null when it has none. */
+export async function linearConfigForProject(
+  db: Db,
+  projectId: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<LinearConfig | null> {
+  const integration = await linearIntegrationForProject(db, projectId);
+  if (!integration) return null;
+  const config = parseLinearConfig(integration.config ?? {}, env);
+  return config.apiKey ? config : null;
+}
+
 /** Linear's file host: uploads there need the API key; the key goes nowhere else. */
 export function linearImageRequest(rawUrl: string, apiKey: string): { url: string; headers: Record<string, string> } | null {
   let url: URL;

@@ -47,6 +47,8 @@ export interface PluginToolEntry {
   permission: string;
   parameters: ToolParameter[];
   roles: ToolRole[];
+  /** Whether a project can use the tool now; a lease in a project where it is false does not carry it. */
+  available?: (projectId: string) => Promise<boolean>;
 }
 
 let pluginTools = new Map<string, PluginToolEntry>();
@@ -784,6 +786,9 @@ export async function resolveLeaseToolGrants(
     // library row outlives a disabled plugin, the live entry does not.
     const plugin = pluginTools.get(grant.handler);
     if (plugin && input.apiBaseUrl) {
+      // A tool that works through a connection the project does not have
+      // (Linear in a project without it) would only fail when called.
+      if (plugin.available && !(await plugin.available(input.projectId).catch(() => false))) continue;
       grants.push({
         id: grant.key,
         url: `${input.apiBaseUrl}${PLUGIN_TOOL_PATH}/${encodeURIComponent(grant.key)}`,
