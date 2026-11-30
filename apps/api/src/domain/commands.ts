@@ -66,6 +66,7 @@ import {
   type AccessRun,
 } from "./access-grants";
 import { effectiveConfiguration, loadHarnessFallbackOrder, saveAppSettings } from "./app-settings";
+import { desktopTool, type DesktopHub } from "./virtual-desktop";
 import { configuredAccounts, noteCredentialOutcome } from "./accounts";
 import {
   revokeConfigurationValue,
@@ -816,6 +817,8 @@ export class CommandService {
         }
         case "projectTask.decideDiscovery":
           return await this.decideProjectTaskDiscovery(input.payload, actorId);
+        case "projectTask.chooseDiscoveryOption":
+          return await this.chooseProjectTaskDiscoveryOption(input.payload, actorId);
         case "projectTask.worker":
           return await this.setProjectTaskWorker(input.payload);
         case "projectTask.assign":
@@ -1616,6 +1619,26 @@ export class CommandService {
   }
 
   /**
+   * `autopilot desktop <op>`: the run's virtual desktop, on the computer the
+   * run is on. Offered only when the project turned it on (opt-in, off by default).
+   */
+  async desktopTool(input: { token?: string; op: string; body: Record<string, unknown> }): Promise<AccessToolResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished; its virtual desktop was deleted with it");
+    if (!access.ok) return access;
+    const { lease, run, ws } = access;
+    const denied = await this.verifyRunToolAccess(lease, "desktop", String(ws.project_id));
+    if (denied) return denied;
+    const hub = this.hub as (RuntimeSink & Partial<DesktopHub>) | null;
+    return desktopTool(
+      this.db,
+      hub && typeof hub.desktopExec === "function" ? (hub as unknown as DesktopHub) : null,
+      { projectId: String(ws.project_id), runId: String(run.id), runtimeId: lease.runtime_id ? String(lease.runtime_id) : null },
+      input.op,
+      input.body,
+    );
+  }
+
+  /**
    * `autopilot investigate note`: a repeat report's investigation run writes
    * why the earlier fixes didn't hold on the ticket. It lands on the ticket
    * and in the run's conversation; the engineering run starts once this run
@@ -1838,6 +1861,56 @@ export class CommandService {
       if (!sent.ok) return sent;
     }
     return { ok: true };
+  }
+
+  /**
+   * The user chose an approach on the ticket page. Wherever discovery ran,
+   * the choice lands where the workstream's card would have sent it:
+   *
+   * - A run that recorded the options waits on its choice approval: the choice
+   *   resolves that approval, so it reaches the same run (or, once that run
+   *   ended, its workstream as the user's message).
+   * - The separate Discovery step has no run waiting: the choice settles
+   *   discovery on the ticket and engineering starts through the board's own
+   *   start path, briefed with the chosen approach.
+   */
+  private async chooseProjectTaskDiscoveryOption(
+    payload: CommandPayload<"projectTask.chooseDiscoveryOption">,
+    actorId: string,
+  ): Promise<CommandResult> {
+    const text = payload.text?.trim() || undefined;
+    const waiting = await this.db.one<Row>(
+      `select * from approvals
+        where action = $1 and status = 'pending' and scope->>'projectTaskId' = $2
+        order by requested_at desc limit 1`,
+      [DISCOVERY_CHOICE_ACTION, payload.taskId],
+    );
+    if (waiting) {
+      const answered = await this.answerDiscoveryChoice(waiting, "approved", text, payload.option, actorId);
+      return answered.ok ? { ok: true, result: { taskId: payload.taskId, workstreamId: String(waiting.workstream_id) } } : answered;
+    }
+    const chosen = await chooseDiscoveryOption(this.db, payload.taskId, { option: payload.option ?? null, text: text ?? null }, actorId);
+    if (!chosen.ok) return chosen;
+    const workstreamId = chosen.discovery.workstreamId;
+    if (workstreamId) {
+      // A run recorded these options but nothing waits on them any more: the
+      // choice continues the work in that workstream, as the card would.
+      await this.store.append(
+        workstreamId,
+        [{ type: "discovery.recorded", payload: { projectTaskId: payload.taskId, status: chosen.discovery.status, message: chosen.message } }],
+        actorId,
+      );
+      this.boardChanged();
+      const sent = await this.messageToWorkstream(workstreamId, discoveryChoiceAnswer(chosen.discovery, "approved", text), actorId);
+      return sent.ok ? { ok: true, result: { taskId: payload.taskId, workstreamId } } : sent;
+    }
+    this.boardChanged();
+    this.projectsChanged();
+    // The person chose on discovery's result: the start goes straight to
+    // engineering rather than offering the ticket to discovery again, which
+    // would replace the choice with a fresh judgement.
+    const start = await this.startProjectTask(payload.taskId, actorId, "discovery", { fromWorkflow: true });
+    return { ok: true, result: { taskId: payload.taskId, ...(start.ok ? start.result : { startError: start.error }) } };
   }
 
   /**

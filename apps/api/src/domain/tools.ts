@@ -304,6 +304,23 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     roles: ["engineering"],
   },
   {
+    key: "desktop",
+    name: "Drive a virtual desktop",
+    description:
+      "Start a throwaway virtual desktop on the run's computer (the project picks a Linux container, a Linux micro virtual machine or a macOS virtual machine), open the app under test in it, take screenshots, click, type and run commands there, so the agent tests GUI and macOS apps without touching the user's own screen, input or apps. Offered only in projects that turned the virtual desktop on; the worker deletes the desktop when the run ends.",
+    permission: "computer:virtual-desktop",
+    parameters: [
+      param("operation", "string", "start, status, screenshot, click, type, key, exec, open or stop.", true),
+      param("x", "number", "For click: the x coordinate in the screenshot's pixels."),
+      param("y", "number", "For click: the y coordinate in the screenshot's pixels."),
+      param("text", "string", "For type: the text to type."),
+      param("key", "string", "For key: a key with optional modifiers, such as cmd+q, ctrl+q or return."),
+      param("command", "string", "For exec: the shell command to run inside the desktop."),
+      param("path", "string", "For open: the app or executable to open, as a path in the run's checkout."),
+    ],
+    roles: ["engineering"],
+  },
+  {
     key: "workstream.status",
     name: "Read this work's state",
     description:
@@ -323,7 +340,7 @@ const BUILTIN_TOOLS: BuildinTool[] = [
  * at all. A revoked grant keeps its row, so an upgrade never resurrects it; a
  * grant that was never seeded has no row, so an upgrade can add it.
  */
-export const SEED_VERSION = 11;
+export const SEED_VERSION = 12;
 
 /** Each built-in tool as `key:role,role`, sorted: what a seed version installs. */
 export function builtinToolSeed(): string[] {

@@ -71,6 +71,7 @@ pub mod tool_approval;
 pub mod tools;
 pub mod vault_settings;
 pub mod views;
+pub mod virtual_desktop;
 pub mod visual_evidence;
 pub mod voice;
 pub mod worker;

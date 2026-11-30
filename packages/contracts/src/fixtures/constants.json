@@ -635,7 +635,8 @@
     "playbook.record",
     "repo.switch",
     "investigate",
-    "workstream.status"
+    "workstream.status",
+    "desktop"
   ],
   "CREDENTIAL_AAD": "autopilot.harness-credential.v1",
   "CREDENTIAL_AEAD_ALGORITHM": "xchacha20poly1305-ietf",
@@ -2272,6 +2273,7 @@
     "install",
     "uninstall"
   ],
+  "MACOS_GUEST_LIMIT": 2,
   "MANIFEST_VERSION": 1,
   "MAX_AGENTS_PER_COMPUTER": 64,
   "MAX_ATTACHMENTS": 6,
@@ -2957,6 +2959,26 @@
   "VIEW_PLACEMENTS": [
     "main",
     "preferences"
+  ],
+  "VIRTUAL_DESKTOP_CONFIG_KEY": "virtualDesktop",
+  "VIRTUAL_DESKTOP_DEFAULT_KIND": "container",
+  "VIRTUAL_DESKTOP_KINDS": [
+    "container",
+    "microvm",
+    "macos"
+  ],
+  "VIRTUAL_DESKTOP_LINUX_IMAGE": "autopilot-desktop-linux",
+  "VIRTUAL_DESKTOP_MACOS_IMAGE": "ghcr.io/cirruslabs/macos-sequoia-vanilla:latest",
+  "VIRTUAL_DESKTOP_OPS": [
+    "start",
+    "status",
+    "screenshot",
+    "click",
+    "type",
+    "key",
+    "exec",
+    "open",
+    "stop"
   ],
   "VOICE_CHAT_ID": "voice",
   "VOICE_FILLER": [

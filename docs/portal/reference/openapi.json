@@ -7525,6 +7525,61 @@
         "description": "One materially different approach discovery found: what it changes, what a person would still do by hand, the repositories it touches, its rough size, and the user's constraints it breaks.",
         "x-generated": "typescript"
       },
+      "DiscoveryOptionCard": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "number",
+            "description": "1-based, the number the user chooses by."
+          },
+          "title": {
+            "type": "string"
+          },
+          "size": {
+            "type": "string"
+          },
+          "changes": {
+            "type": "string"
+          },
+          "manual": {
+            "type": "string",
+            "description": "What is left by hand, or that nothing is."
+          },
+          "hasManualSteps": {
+            "type": "boolean",
+            "description": "Whether the option leaves anything for a person to do by hand."
+          },
+          "repositories": {
+            "type": "string"
+          },
+          "risk": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "breaks": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The constraints it breaks, or null."
+          }
+        },
+        "required": [
+          "number",
+          "title",
+          "size",
+          "changes",
+          "manual",
+          "hasManualSteps",
+          "repositories",
+          "risk",
+          "breaks"
+        ],
+        "description": "One option in words, as the workstream's choice card shows it and the conversation and the agent read it. The server sends these lines with the card, so every surface says the same thing.",
+        "x-generated": "typescript"
+      },
       "DiscoveryPackage": {
         "type": "object",
         "properties": {
@@ -14969,9 +15024,102 @@
         "description": "The design loop state shown on a design ticket. This is derived from the one design review attached to the ticket, so the board, the ticket page and the project Design index cannot disagree.",
         "x-generated": "typescript"
       },
-      "ProjectTaskDiscovery": {
+      "ProjectTaskDiscoveryChoice": {
         "type": "object",
         "properties": {
+          "option": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "description": "The chosen option's number (1-based); null when the user wrote their own approach."
+          },
+          "title": {
+            "type": "string",
+            "description": "The chosen option's title, or \"Your own approach\"."
+          },
+          "text": {
+            "type": "string",
+            "description": "What the user wrote: their own approach, or a note beside an option."
+          },
+          "decidedBy": {
+            "type": "string"
+          },
+          "decidedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "option",
+          "title",
+          "text",
+          "decidedBy",
+          "decidedAt"
+        ],
+        "description": "What the user chose among the options: one of them, or their own approach.",
+        "x-generated": "typescript"
+      },
+      "ProjectTaskDiscoveryDecision": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/DiscoveryDecisionKind"
+          },
+          "decidedBy": {
+            "type": "string"
+          },
+          "decidedAt": {
+            "type": "string"
+          },
+          "accepted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The risks the user accepted; empty for a split."
+          },
+          "packages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiscoveryPackage"
+            },
+            "description": "The packages recorded as tickets; empty when the risk was accepted."
+          },
+          "createdTaskIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The tickets the split created, in package order."
+          }
+        },
+        "required": [
+          "kind",
+          "decidedBy",
+          "decidedAt",
+          "accepted",
+          "packages",
+          "createdTaskIds"
+        ],
+        "description": "What the user decided, by whom and when. Stays on the ticket.",
+        "x-generated": "typescript"
+      },
+      "ProjectTaskDiscoveryView": {
+        "type": "object",
+        "properties": {
+          "optionCards": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiscoveryOptionCard"
+            }
+          },
+          "choiceLine": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The approach the user chose, in one line; null until they choose."
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -15126,6 +15274,8 @@
           }
         },
         "required": [
+          "optionCards",
+          "choiceLine",
           "status",
           "inspected",
           "couldNotInspect",
@@ -15148,87 +15298,7 @@
           "label",
           "open"
         ],
-        "description": "A ticket's discovery result, as the board and the ticket page read it.",
-        "x-generated": "typescript"
-      },
-      "ProjectTaskDiscoveryChoice": {
-        "type": "object",
-        "properties": {
-          "option": {
-            "type": [
-              "null",
-              "number"
-            ],
-            "description": "The chosen option's number (1-based); null when the user wrote their own approach."
-          },
-          "title": {
-            "type": "string",
-            "description": "The chosen option's title, or \"Your own approach\"."
-          },
-          "text": {
-            "type": "string",
-            "description": "What the user wrote: their own approach, or a note beside an option."
-          },
-          "decidedBy": {
-            "type": "string"
-          },
-          "decidedAt": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "option",
-          "title",
-          "text",
-          "decidedBy",
-          "decidedAt"
-        ],
-        "description": "What the user chose among the options: one of them, or their own approach.",
-        "x-generated": "typescript"
-      },
-      "ProjectTaskDiscoveryDecision": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "$ref": "#/components/schemas/DiscoveryDecisionKind"
-          },
-          "decidedBy": {
-            "type": "string"
-          },
-          "decidedAt": {
-            "type": "string"
-          },
-          "accepted": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The risks the user accepted; empty for a split."
-          },
-          "packages": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DiscoveryPackage"
-            },
-            "description": "The packages recorded as tickets; empty when the risk was accepted."
-          },
-          "createdTaskIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The tickets the split created, in package order."
-          }
-        },
-        "required": [
-          "kind",
-          "decidedBy",
-          "decidedAt",
-          "accepted",
-          "packages",
-          "createdTaskIds"
-        ],
-        "description": "What the user decided, by whom and when. Stays on the ticket.",
+        "description": "Discovery as a ticket view carries it: the record plus each option in the words the workstream's choice card shows, and the choice in one line, so the ticket page renders them and never rewords them.",
         "x-generated": "typescript"
       },
       "ProjectTaskInvestigation": {
@@ -15521,7 +15591,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/ProjectTaskDiscovery"
+                "$ref": "#/components/schemas/ProjectTaskDiscoveryView"
               }
             ],
             "description": "What the engineering agent found before it started implementing, and what the user decided about it. Null on tickets that have had no discovery, including every non-engineering ticket."
@@ -15849,7 +15919,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/ProjectTaskDiscovery"
+                "$ref": "#/components/schemas/ProjectTaskDiscoveryView"
               }
             ],
             "description": "What the engineering agent found before it started implementing, and what the user decided about it. Null on tickets that have had no discovery, including every non-engineering ticket."
@@ -26927,6 +26997,148 @@
         ],
         "x-served-by": "typescript",
         "x-source": "apps/api/src/plugins/routes.ts"
+      }
+    },
+    "/api/agent/tools/desktop/{op}": {
+      "post": {
+        "summary": "Drive the run's virtual desktop",
+        "description": "One `autopilot desktop` operation on the run's virtual desktop: a\nthrowaway sandbox on the computer the run is on, where the agent\nlaunches, sees and drives the app under test instead of the user's\nscreen. Offered only when the project turned it on\n(`configuration.virtualDesktop.enabled`; off by default). The project\npicks the kind (`configuration.virtualDesktop.kind`): `container` (a\nLinux desktop under Docker, the default and lightest), `microvm` (the\nsame Linux desktop in its own lightweight virtual machine under\nApple's `container`) or `macos` (a macOS virtual machine under Tart;\nat most two per Mac). The control plane relays the operation to that\ncomputer's worker (`desktop.exec`), which owns the desktop and deletes\nit when the run ends. `start` boots it (or says why it cannot: its\nruntime missing or stopped, the image still being prepared, or the Mac\nalready running its two macOS guests), `status`, `screenshot` (a PNG\nin `result.screenshot`), `click` (`x`, `y`, `button`, `double`),\n`type` (`text`), `key` (`key`, such as `cmd+q` or `ctrl+q`), `exec`\n(`command`, `timeoutSeconds`), `open` (`path` in the run's checkout,\n`args`) and `stop`. An operation never falls back to the user's own\nscreen.\n",
+        "security": [
+          {
+            "leaseToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "op",
+            "in": "path",
+            "required": true,
+            "description": "The operation.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "start",
+                "status",
+                "screenshot",
+                "click",
+                "type",
+                "key",
+                "exec",
+                "open",
+                "stop"
+              ]
+            },
+            "example": "status"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "The operation's arguments; `token` may carry the run token.",
+                "additionalProperties": true
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What the desktop did.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "detail": {
+                          "type": "string",
+                          "description": "What happened",
+                          "in one sentence.": null
+                        },
+                        "output": {
+                          "type": "string",
+                          "description": "What to show the agent: for `exec`, what the command printed."
+                        },
+                        "screenshot": {
+                          "type": "object",
+                          "description": "The desktop's screen, for `screenshot`.",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "mimeType": {
+                              "type": "string",
+                              "const": "image/png"
+                            },
+                            "data": {
+                              "type": "string",
+                              "description": "The PNG",
+                              "base64.": null
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "mimeType",
+                            "data"
+                          ]
+                        },
+                        "exitCode": {
+                          "type": "integer",
+                          "description": "For `exec`: the command's exit status."
+                        }
+                      },
+                      "required": [
+                        "detail",
+                        "output"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "result"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "result": {
+                    "detail": "No desktop is running for this run. The guest image is ready.",
+                    "output": "No desktop is running for this run. The guest image is ready."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The operation is unknown, the project has the virtual desktop turned off, the tool is not granted to this run, the run has finished, or the desktop could not do it (the message says why; nothing ran on the user's screen).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentToolError"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown desktop operation: reboot. Use start, status, screenshot, click, type, key, exec, open, stop."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentRunTokenRefused"
+          }
+        },
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts"
       }
     },
     "/api/agent/tools/discovery": {

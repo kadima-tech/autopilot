@@ -1,19 +1,24 @@
 //! Discovery on the ticket page, inside the Now section: what the engineering
-//! agent inspected, why it stopped (missing access, or a split to decide) and
-//! the user's three choices — split as suggested, adjust the split, or accept
-//! the risk and proceed. The decision is recorded on the ticket with who and
-//! when, and stays visible. Wording and rules come from the server and
-//! `autopilot_shared::planning::discovery`; this only draws them.
+//! agent inspected, why it stopped (missing access, a split to decide, or
+//! approaches to choose among) and what the user can do about it. For a split:
+//! split as suggested, adjust the split, or accept the risk and proceed. For
+//! options: choose one, or write your own, which reaches the run waiting on it
+//! just as the workstream's card does. The decision is recorded on the ticket
+//! with who and when, and stays visible. Wording and rules come from the
+//! server and `autopilot_shared::planning::discovery`; this only draws them.
 
 use super::{field, read};
 use crate::PlanningScreen;
+use autopilot_chat::widgets::choice_option;
 use autopilot_kit::screen;
 use autopilot_shared::api::command_outcome;
 use autopilot_shared::design::{ProjectTask, TaskDiscovery};
 use autopilot_shared::planning::board::move_outcome;
+use autopilot_shared::chat::choice::{choose_label, constraints_line};
 use autopilot_shared::planning::discovery::{
-    accept_payload, accept_summary, can_decide, can_proceed_anyway, discovery_of, drafts,
-    evidence, needs_person_line, receipt, split_payload, PackageDraft, DECIDE_FAILED,
+    accept_payload, accept_summary, can_choose, can_decide, can_proceed_anyway, choose_payload,
+    discovery_of, drafts, evidence, needs_person_line, options_line, receipt, split_payload,
+    PackageDraft, CHOOSE_FAILED, DECIDE_FAILED,
 };
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, TextInput};
@@ -40,6 +45,8 @@ pub(super) enum DiscoveryStep {
     Adjust,
     /// Reviewing the risk that would be accepted.
     Accept,
+    /// Writing their own approach instead of one of the options.
+    Own,
 }
 
 /// The discovery form's state on the open ticket.
@@ -50,6 +57,8 @@ pub(super) struct DiscoveryForm {
     pub(super) evidence_open: bool,
     /// The adjust step's title and risk inputs, one pair per package.
     pub(super) edits: Vec<(Entity<TextInput>, Entity<TextInput>)>,
+    /// The user's own approach, while they write it.
+    pub(super) own: Option<Entity<TextInput>>,
 }
 
 impl DiscoveryForm {
@@ -60,6 +69,7 @@ impl DiscoveryForm {
             error: None,
             evidence_open: false,
             edits: Vec::new(),
+            own: None,
         }
     }
 }
@@ -149,6 +159,13 @@ impl PlanningScreen {
         self.set_discovery_step(Some(DiscoveryStep::Adjust), cx);
     }
 
+    /// Open the "write your own approach" step with an empty field.
+    fn begin_own(&mut self, cx: &mut Context<Self>) {
+        self.board.discovery.own =
+            Some(cx.new(|cx| TextInput::new("How should the agent solve it?", cx)));
+        self.set_discovery_step(Some(DiscoveryStep::Own), cx);
+    }
+
     fn set_discovery_step(&mut self, step: Option<DiscoveryStep>, cx: &mut Context<Self>) {
         self.board.discovery.step = step;
         self.board.discovery.error = None;
@@ -160,6 +177,28 @@ impl PlanningScreen {
     /// the board's own start path (so worker-start approval still applies).
     fn decide_discovery(
         &mut self,
+        payload: Result<serde_json::Value, &'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.send_discovery("projectTask.decideDiscovery", DECIDE_FAILED, payload, cx);
+    }
+
+    /// Send the user's choice of approach. The server hands it to the run
+    /// waiting on it, as the workstream's card would; when no run waits (the
+    /// separate Discovery step) the ticket starts with it.
+    fn choose_discovery(
+        &mut self,
+        payload: Result<serde_json::Value, &'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.send_discovery("projectTask.chooseDiscoveryOption", CHOOSE_FAILED, payload, cx);
+    }
+
+    /// Send one discovery command; its outcome shows on the ticket.
+    fn send_discovery(
+        &mut self,
+        command: &'static str,
+        failed: &'static str,
         payload: Result<serde_json::Value, &'static str>,
         cx: &mut Context<Self>,
     ) {
@@ -180,10 +219,10 @@ impl PlanningScreen {
         screen::fetch(
             &self.client,
             cx,
-            move |client| client.command("projectTask.decideDiscovery", payload),
+            move |client| client.command(command, payload),
             move |this, result, cx| {
                 this.board.discovery.busy = false;
-                match command_outcome(result, DECIDE_FAILED) {
+                match command_outcome(result, failed) {
                     Ok(result) => {
                         this.board.discovery.step = None;
                         this.board.discovery.error = None;
@@ -248,7 +287,7 @@ impl PlanningScreen {
                     Some(DiscoveryStep::Split) => {
                         block.child(self.render_split(&id, &packages, cx))
                     }
-                    None => block
+                    None | Some(DiscoveryStep::Own) => block
                         .child(subheading("Proposed work packages"))
                         .child(package_cards(&packages))
                         .child(self.render_evidence(discovery, cx))
@@ -296,6 +335,41 @@ impl PlanningScreen {
                         .child(error)
                 }))
             }
+            "options_proposed" => {
+                let block = div().flex().flex_col().gap(px(10.)).child(
+                    panel(base.amber)
+                        .child(heading(&discovery.label, base.amber))
+                        .child(dim(options_line(discovery)))
+                        .children(constraints_line(&discovery.constraints).map(|line| {
+                            div().text_size(text::small()).text_color(color(base.amber)).child(line)
+                        })),
+                );
+                let block = match self.board.discovery.step {
+                    Some(DiscoveryStep::Own) => block.child(self.render_own(&id, cx)),
+                    _ => block
+                        .child(subheading("Approaches to choose from"))
+                        .child(self.render_options(&id, discovery, cx))
+                        .child(self.render_evidence(discovery, cx)),
+                };
+                block.children(self.board.discovery.error.clone().map(|error| {
+                    div()
+                        .text_size(text::small())
+                        .text_color(color(base.red))
+                        .child(error)
+                }))
+            }
+            "option_chosen" => div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    panel(base.line)
+                        .child(heading(&discovery.label, base.green))
+                        .children(discovery.choice_line.clone().map(|line| {
+                            div().text_color(color(base.text)).child(format!("Chosen: {line}"))
+                        })),
+                )
+                .child(self.render_evidence(discovery, cx)),
             "risk_accepted" | "split_recorded" => {
                 let accepted = discovery.status == "risk_accepted";
                 let recorded: Vec<PackageDraft> = discovery
@@ -417,6 +491,63 @@ impl PlanningScreen {
                 ),
             )
             .into_any_element()
+    }
+
+    /// Every approach with its Choose button, then "Write your own". Choosing
+    /// sends at once, as on the workstream's card.
+    fn render_options(&self, id: &str, discovery: &TaskDiscovery, cx: &mut Context<Self>) -> AnyElement {
+        let busy = self.board.discovery.busy;
+        let enabled = can_choose(discovery) && !busy;
+        let options = discovery.option_cards.iter().map(|option| {
+            let (id, number) = (id.to_owned(), option.number);
+            let choose = Button::new(
+                SharedString::from(format!("task-detail-discovery-choose-{number}")),
+                choose_label(option),
+            )
+            .disabled(!enabled)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.choose_discovery(choose_payload(&id, Some(number), ""), cx)
+            }));
+            choice_option(option, choose)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children(options)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        Button::new("task-detail-discovery-own", "Write your own")
+                            .disabled(!enabled)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.begin_own(cx))),
+                    )
+                    .child(dim("Describe another approach; the agent continues with it.".to_owned()).text_size(text::small())),
+            )
+            .into_any_element()
+    }
+
+    /// Write your own approach, then send it.
+    fn render_own(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
+        let Some(own) = self.board.discovery.own.clone() else {
+            return div().into_any_element();
+        };
+        let id = id.to_owned();
+        self.confirm_step(
+            "Write your own approach",
+            field("Your approach", &own),
+            "The agent implements this instead of the options discovery listed.",
+            "Send my approach",
+            move |this: &mut Self, cx: &mut Context<Self>| {
+                let text = read(&own, cx);
+                this.choose_discovery(choose_payload(&id, None, &text), cx)
+            },
+            cx,
+        )
     }
 
     /// The way out of a discovery that needs a person: proceed without it.

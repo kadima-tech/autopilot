@@ -12,6 +12,7 @@ mod catalog;
 mod checkout;
 mod config;
 mod control;
+mod desktop;
 mod detect;
 mod forge_access;
 mod git_progress;
@@ -136,6 +137,10 @@ async fn shut_down(shared: &Arc<state::Shared>, code: i32) {
         shared.log(&format!("{} run(s) did not finish pushing within {}s; their work stays in this computer's checkouts", shared.active_count(), SHUTDOWN_PUSH_LIMIT.as_secs()));
     }
     shared.sleep.stop();
+    // A virtual desktop left running would hold one of the Mac's two macOS guest slots.
+    for name in desktop::sweep().await {
+        shared.log(&format!("deleted the virtual desktop {name} as the worker stops"));
+    }
     // A sandbox left behind keeps a container and its credentials around.
     autopilot_worker_kit::openshell::reap_sandboxes();
     let workspace = shared.workspace.lock().unwrap_or_else(|p| p.into_inner()).take();
@@ -227,6 +232,13 @@ async fn serve() -> i32 {
             shut_down(&updating, self_update::UPDATE_EXIT_CODE).await;
         });
     }
+    let sweeping = shared.clone();
+    tokio::spawn(async move {
+        // A worker that crashed left its runs' desktops behind; no run owns them now.
+        for name in desktop::sweep().await {
+            sweeping.log(&format!("deleted the virtual desktop {name}, left by an earlier worker"));
+        }
+    });
     control::run(shared).await;
     0
 }

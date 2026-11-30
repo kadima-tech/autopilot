@@ -33,6 +33,8 @@ export interface ObserveInput {
   dependencies?: DiscoverySnapshot["dependencies"];
   signals?: DiscoverySignal[];
   reproduction?: DiscoverySnapshot["reproduction"];
+  /** The approaches the turn found; `assessDiscovery` checks them. */
+  options?: DiscoverySnapshot["options"];
 }
 
 const ACTIVE = new Set<string>(ACTIVE_WORKSTREAM_STATUSES);
@@ -197,6 +199,7 @@ export async function observePackage(db: Db, projectId: string, taskId: string, 
     proposal: input.proposal ?? null,
     design,
     reproduction: input.reproduction ?? storedReproduction(stored),
+    options: input.options ?? [],
   };
 }
 

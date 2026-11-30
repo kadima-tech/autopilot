@@ -597,6 +597,22 @@ pub struct ProjectTaskDecideDiscovery {
     pub packages: Vec<DiscoveryPackageInput>,
 }
 
+/// Choose among the approaches discovery offered on a ticket, from the ticket
+/// page: one by number, or the user's own in `text`. A run waiting on the
+/// choice receives it, as from the workstream's card; when nothing waits (the
+/// separate Discovery step), the ticket starts with it.
+#[contract]
+pub struct ProjectTaskChooseDiscoveryOption {
+    #[contract(id)]
+    pub task_id: String,
+    /// The chosen approach (1-based). Left out with `text`, the user chose their own approach.
+    #[contract(min = 1, max = crate::discovery::DISCOVERY_OPTIONS_MAX)]
+    pub option: Option<i64>,
+    /// The user's own approach, or a note beside the chosen option.
+    #[contract(trim, max = crate::discovery::DISCOVERY_OPTION_TEXT_MAX)]
+    pub text: Option<String>,
+}
+
 #[contract]
 pub struct ProjectNoteCreate {
     #[contract(id)]
@@ -1202,6 +1218,7 @@ payloads! {
         "projectTask.skipDesign" => ProjectTaskSkipDesign(ProjectTaskSkipDesign),
         "projectTask.reenableDesign" => ProjectTaskReenableDesign(TaskRef),
         "projectTask.decideDiscovery" => ProjectTaskDecideDiscovery(ProjectTaskDecideDiscovery),
+        "projectTask.chooseDiscoveryOption" => ProjectTaskChooseDiscoveryOption(ProjectTaskChooseDiscoveryOption),
         "projectNote.create" => ProjectNoteCreate(ProjectNoteCreate),
         "projectNote.update" => ProjectNoteUpdate(ProjectNoteUpdate),
         "initiative.edit" => InitiativeEdit(InitiativeEdit),

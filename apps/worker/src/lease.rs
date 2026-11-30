@@ -347,6 +347,10 @@ async fn run_lease_with(
         Ok(done) => push(&lease, &git, None).await.map(|report| (done, report)).map_err(Failure::Push),
         Err(err) => Err(Failure::Turn(err)),
     };
+    // The run's virtual desktop ends with it, whether it completed, failed or was cancelled.
+    if let Some(name) = crate::desktop::release_run(&lease.run_id).await {
+        sink.log(&format!("deleted the virtual desktop {name}"));
+    }
     let usage = || reportable_usage(&sink.usage.lock().unwrap_or_else(|p| p.into_inner()), started.elapsed().as_millis() as f64);
     let redactor = sink.redactor();
     match outcome {
@@ -535,6 +539,7 @@ async fn turn(
     if chat.workspace == ChatWorkspace::Scratch {
         tokio::fs::create_dir_all(&worktree).await?;
     }
+    crate::desktop::register_run(&lease.run_id, &worktree).await;
     // The base is recorded before the harness starts, so review can name the
     // exact commit this run fetched rather than the branch it expected.
     sink.emit(

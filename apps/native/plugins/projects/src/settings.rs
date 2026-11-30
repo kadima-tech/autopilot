@@ -238,12 +238,14 @@ impl ProjectsScreen {
             )
             .children(self.reorder.banners());
         let applications = self.applications_panel(project, cx);
+        let desktop = self.virtual_desktop_panel(project, cx);
         div()
             .flex()
             .flex_col()
             .gap(px(10.))
             .child(details)
             .child(applications)
+            .child(desktop)
             .child(place)
             .into_any_element()
     }

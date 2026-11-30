@@ -28,11 +28,13 @@ export * from "./tool-approval";
 export * from "./github-access";
 export * from "./access-grants";
 export * from "./investigate";
+export * from "./virtual-desktop";
 import { VisualEvidence } from "./visual-evidence";
 import { APPLICATION_NAME_MAX, applicationIdSchema, type ProjectApplication } from "./applications";
-import { DISCOVERY_OPTIONS_MAX, DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
+import { DISCOVERY_OPTIONS_MAX, DiscoveryChoiceSchema, DiscoveryDecisionSchema, type ProjectTaskDiscoveryView } from "./discovery";
 export { DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION } from "./discovery";
 import type { ProjectTaskInvestigation } from "./repeat-report";
+import type { VirtualDesktopKind, VirtualDesktopOp } from "./virtual-desktop";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
 import type { AccountState } from "./accounts";
 import { AttachmentRef, Id, ImageOutput, MAX_ATTACHMENTS, type AttachmentData } from "./attachments";
@@ -1647,6 +1649,13 @@ export const CommandPayloads = {
    */
   "projectTask.decideDiscovery": DiscoveryDecisionSchema,
   /**
+   * Choose among the approaches discovery offered on a ticket, from the
+   * ticket page: one by number, or the user's own in `text`. A run waiting
+   * on the choice receives it, as from the workstream's card; when nothing
+   * waits (the separate Discovery step), the ticket starts with it.
+   */
+  "projectTask.chooseDiscoveryOption": DiscoveryChoiceSchema,
+  /**
    * Rough notes are project-scoped scratch material above the planning board.
    *
    * Every note command carries the project id so a note can never be read or
@@ -2676,7 +2685,7 @@ export interface ProjectTaskView {
    * the user decided about it. Null on tickets that have had no discovery,
    * including every non-engineering ticket.
    */
-  discovery: ProjectTaskDiscovery | null;
+  discovery: ProjectTaskDiscoveryView | null;
   /** A repeat report's investigation: why the earlier fixes didn't hold. Null on any other ticket. */
   investigation: ProjectTaskInvestigation | null;
   /**
@@ -4212,6 +4221,10 @@ export type WorkerHello = {
     investigate?: boolean;
     /** Opens `investigate.exec` grant credentials into the command's environment; older workers must not receive one. */
     investigateLive?: boolean;
+    /** Runs `desktop.exec`: it can start a virtual desktop for a run; older workers must not receive one. */
+    desktop?: boolean;
+    /** The kinds of virtual desktop it can start; absent with `desktop` means only `macos`, the one kind older workers have. */
+    desktopKinds?: string[];
     /** The commit the worker was built from, when its supervisor knows it. */
     commit?: string;
     /** Why its supervisor cannot update it to the latest main (local changes, another branch, a failed build). */
@@ -4671,6 +4684,26 @@ export type ControlToWorker =
       /** Stop a running `investigate.exec`; it answers with its result so far. */
       type: "investigate.stop";
       requestId: string;
+    }
+  | {
+      /**
+       * One operation on a run's virtual desktop (`autopilot desktop <op>`),
+       * answered with `workspace.exec.result`: `output` says what happened and
+       * a screenshot travels as `screenshot`. The worker owns the desktop and
+       * deletes it when the run ends. Sent only to a runtime that advertised
+       * `desktop`, and only for a run in a project that turned it on.
+       */
+      type: "desktop.exec";
+      requestId: string;
+      runId: string;
+      op: VirtualDesktopOp;
+      /** Which kind of desktop `start` boots. */
+      kind: VirtualDesktopKind;
+      /** The image `start` boots. */
+      image: string;
+      /** The operation's arguments: `x`/`y`/`button`/`double` (click), `text` (type), `key`, `command` (exec), `path` (open). */
+      args: Record<string, unknown>;
+      timeoutMs: number;
     }
   | {
       /** The answer to `broker.token`: a short-lived access token, or why there is none. */

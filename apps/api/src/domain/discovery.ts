@@ -9,6 +9,7 @@ import {
   discoveryOptionCard,
   discoveryOptionText,
   discoveryOptionsProblem,
+  discoveryView,
   normalizedViolations,
   userConstraints,
   REPRODUCTION_HOWS,
@@ -27,6 +28,7 @@ import {
   type DiscoveryPackage,
   type DiscoveryRecordInput,
   type ProjectTaskDiscoveryChoice,
+  type ProjectTaskDiscoveryView,
   type DiscoveryStatus,
   type ProjectTaskDiscovery,
   type ProjectTaskDiscoveryDecision,
@@ -130,6 +132,12 @@ function asDecision(value: any): ProjectTaskDiscoveryDecision | null {
   };
 }
 
+/** Discovery as the ticket view shows it: the record with its options and choice in words. */
+export function discoveryViewFromRow(row: Row): ProjectTaskDiscoveryView | null {
+  const discovery = discoveryFromRow(row);
+  return discovery ? discoveryView(discovery) : null;
+}
+
 /** The stored record, or null when the ticket has none (or it does not apply). */
 export function discoveryFromRow(row: Row): ProjectTaskDiscovery | null {
   if (!discoveryApplies(row)) return null;
@@ -218,7 +226,7 @@ export function discoveryStartBlock(row: Row): string | null {
     return "This ticket was split into work packages. Start one of the packages instead.";
   }
   if (discovery.status === "options_proposed") {
-    return "Discovery found materially different approaches and is waiting for your choice. Choose one in its workstream before starting a worker.";
+    return "Discovery found materially different approaches and is waiting for your choice. Choose one on the ticket before starting a worker.";
   }
   // A ticket discovery could not settle starts again: the start re-runs
   // discovery, which is how a person retries a failed or unanswered one.

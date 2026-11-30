@@ -30,6 +30,7 @@ function snap(over: Partial<DiscoverySnapshot> = {}): DiscoverySnapshot {
     proposal: null,
     design: { status: "not_required" },
     reproduction: null,
+    options: [],
     ...over,
   };
 }
@@ -359,4 +360,21 @@ test("the instructions tell the agent to read every repository and not to implem
   assert.match(DISCOVERY_INSTRUCTIONS, /every repository/i);
   assert.match(DISCOVERY_INSTRUCTIONS, /do not implement/i);
   assert.match(DISCOVERY_INSTRUCTIONS, /choose the verdict/i);
+});
+
+test("materially different approaches are options, after a block, a question or a split", () => {
+  const options = [
+    { title: "Runbook", changes: "Marks it applied.", manualSteps: ["Run migrate resolve"], repositories: [], size: "small" as const, risk: "", violates: [] },
+    { title: "Resolve mode", changes: "Adds a resolve mode.", manualSteps: [], repositories: [], size: "medium" as const, risk: "", violates: [] },
+  ];
+  const offered = outcome(snap({ options }));
+  assert.equal(offered.verdict, "options");
+  assert.equal(offered.options?.length, 2);
+  assert.equal(offered.brief, null, "nothing is handed to engineering before the choice");
+
+  assert.equal(outcome(snap({ options, couldNotInspect: ["the queue"] })).verdict, "blocked");
+  assert.equal(outcome(snap({ options, questions: ["Which queue?"] })).verdict, "needs_human");
+  assert.equal(outcome(snap({ options: [options[0]!] })).verdict, "ready", "one approach is no choice");
+  const malformed = assessDiscovery(snap({ options: [{ title: "No size" } as never, options[1]!] }));
+  assert.equal(malformed.ok, false);
 });

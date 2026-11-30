@@ -21,7 +21,7 @@ import {
   type WorkspaceCheckout,
   type WorkspaceTransport,
 } from "@autopilot/contracts";
-import { WORKER_PROTOCOL_VERSION, agentsPerComputer, readLeaseMessage, type WorkerPluginPackage } from "@autopilot/contracts";
+import { WORKER_PROTOCOL_VERSION, agentsPerComputer, isVirtualDesktopKind, readLeaseMessage, type VirtualDesktopKind, type VirtualDesktopOp, type WorkerPluginPackage } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { type AuthConfig, workerAuthorized } from "./auth";
 import { claimRuntimeIdentity } from "./runtime-identity";
@@ -155,6 +155,8 @@ interface SocketEntry {
   investigate: boolean;
   /** Opens grant credentials for live-system investigation commands. */
   investigateLive: boolean;
+  /** The kinds of virtual desktop it runs `desktop.exec` for; empty when it runs none. */
+  desktopKinds: string[];
   protocol: number;
   /** The worker process behind this socket; a restart gets a new id. */
   incarnation: string | null;
@@ -170,6 +172,13 @@ function leasable(entry: SocketEntry): boolean {
 function advertisedTransports(capabilities: Record<string, unknown> | null | undefined): WorkspaceTransport[] {
   const listed = Array.isArray(capabilities?.workspaces) ? capabilities.workspaces : ["shared"];
   return listed.filter((value): value is WorkspaceTransport => value === "shared" || value === "git");
+}
+
+/** The virtual desktop kinds a worker runs: a worker from before kinds advertised only `desktop` and runs macOS ones. */
+export function advertisedDesktopKinds(capabilities: { desktop?: boolean; desktopKinds?: unknown } | null | undefined): string[] {
+  if (capabilities?.desktop !== true) return [];
+  if (!Array.isArray(capabilities.desktopKinds)) return ["macos"];
+  return capabilities.desktopKinds.filter((kind): kind is string => isVirtualDesktopKind(kind));
 }
 
 const HEARTBEAT_MS = 5000;
@@ -605,6 +614,52 @@ export class WorkerHub {
     });
   }
 
+  /**
+   * One operation on a run's virtual desktop, on the computer the run is on.
+   * Never sent elsewhere: a desktop must not start on another computer, and
+   * never on the user's own screen.
+   */
+  desktopExec(input: {
+    runtimeId: string;
+    runId: string;
+    op: VirtualDesktopOp;
+    kind: VirtualDesktopKind;
+    image: string;
+    args: Record<string, unknown>;
+    timeoutMs: number;
+  }): Promise<RuntimeRequestResult> {
+    const entry = this.sockets.get(input.runtimeId);
+    if (!entry || entry.ws.readyState !== WebSocket.OPEN) {
+      return Promise.resolve({ ok: false, detail: `The computer ${input.runtimeId} this run is on is not connected, so no virtual desktop can start.` });
+    }
+    if (!entry.desktopKinds.includes(input.kind)) {
+      const what = entry.desktopKinds.length ? `a ${input.kind} virtual desktop` : "a virtual desktop";
+      return Promise.resolve({
+        ok: false,
+        detail: `The worker on ${input.runtimeId} is too old to run ${what}; it updates itself to the latest main, or the user updates it. Nothing was started on the user's own screen.`,
+      });
+    }
+    const seconds = Math.max(1, Math.round(input.timeoutMs / 1000));
+    return this.requestRuntime({
+      runtimeId: input.runtimeId,
+      doing: `running desktop ${input.op}`,
+      nobody: "No runtime is online.",
+      // A little longer than the worker's own limit, so its answer arrives first.
+      timeoutMs: input.timeoutMs + 15_000,
+      timeoutDetail: `The computer did not answer desktop ${input.op} within ${seconds} seconds.`,
+      message: (requestId) => ({
+        type: "desktop.exec",
+        requestId,
+        runId: input.runId,
+        op: input.op,
+        kind: input.kind,
+        image: input.image,
+        args: input.args,
+        timeoutMs: input.timeoutMs,
+      }),
+    });
+  }
+
   /** End a running `investigateExec`; its result arrives with the output so far. */
   stopInvestigation(runtimeId: string, requestId: string): boolean {
     const entry = this.sockets.get(runtimeId);
@@ -779,6 +834,7 @@ export class WorkerHub {
             checkoutOnDemand: msg.capabilities?.checkoutOnDemand === true,
             investigate: msg.capabilities?.investigate === true,
             investigateLive: msg.capabilities?.investigateLive === true,
+            desktopKinds: advertisedDesktopKinds(msg.capabilities),
             protocol,
             incarnation:
               typeof msg.incarnation === "string" && msg.incarnation.trim()

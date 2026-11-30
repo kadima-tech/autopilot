@@ -257,6 +257,20 @@ export const DiscoveryDecisionSchema = z.object({
   packages: z.array(DiscoveryPackageSchema).max(DISCOVERY_PACKAGES_MAX).default([]),
 });
 
+/**
+ * The user's choice among discovery's options from the ticket page
+ * (`projectTask.chooseDiscoveryOption`): one option by number, or their own
+ * approach in `text`. While a run waits on the choice it reaches that run,
+ * exactly as choosing on the workstream's card does.
+ */
+export const DiscoveryChoiceSchema = z.object({
+  taskId: Id,
+  /** The chosen approach (1-based). Leave it out and give `text` to choose your own approach. */
+  option: z.number().int().min(1).max(DISCOVERY_OPTIONS_MAX).optional(),
+  /** The user's own approach, or a note beside the chosen option. */
+  text: z.string().trim().max(DISCOVERY_OPTION_TEXT_MAX).optional(),
+});
+
 /** The words the ticket, the board and the conversation share for a state. */
 export const DISCOVERY_STATE_LABELS: Record<DiscoveryStatus, string> = {
   discovering: "Discovering",
@@ -490,6 +504,25 @@ export function discoveryChoiceLine(choice: Pick<ProjectTaskDiscoveryChoice, "op
   if (choice.option == null) return `Your own approach: ${choice.text}`;
   const head = `${choice.option}. ${choice.title}`;
   return choice.text ? `${head} — ${choice.text}` : head;
+}
+
+/**
+ * Discovery as a ticket view carries it: the record plus each option in the
+ * words the workstream's choice card shows, and the choice in one line, so
+ * the ticket page renders them and never rewords them.
+ */
+export interface ProjectTaskDiscoveryView extends ProjectTaskDiscovery {
+  optionCards: DiscoveryOptionCard[];
+  /** The approach the user chose, in one line; null until they choose. */
+  choiceLine: string | null;
+}
+
+export function discoveryView(discovery: ProjectTaskDiscovery): ProjectTaskDiscoveryView {
+  return {
+    ...discovery,
+    optionCards: discovery.options.map(discoveryOptionCard),
+    choiceLine: discovery.choice ? discoveryChoiceLine(discovery.choice) : null,
+  };
 }
 
 /**

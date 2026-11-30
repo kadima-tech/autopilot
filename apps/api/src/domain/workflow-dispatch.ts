@@ -67,7 +67,7 @@ export async function deliverWorkflowEvent(db: Db, event: WorkflowPublish): Prom
   return { deliveries, results };
 }
 
-const DISCOVERY_VERDICTS = ["ready", "split", "blocked", "needs_human"] as const;
+const DISCOVERY_VERDICTS = ["ready", "split", "options", "blocked", "needs_human"] as const;
 
 interface DiscoveryJudgement {
   verdict: (typeof DISCOVERY_VERDICTS)[number];

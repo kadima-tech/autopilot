@@ -5,13 +5,15 @@
  * and emits the next event from the node's own id:
  *
  * - `ready` emits `ticket.ready` toward whatever the project linked (engineering)
- * - `split`, `blocked` and `needs_human` emit `work.state_changed`
+ * - `split`, `options`, `blocked` and `needs_human` emit `work.state_changed`;
+ *   on `options` the ticket waits for the user's choice on its ticket page,
+ *   and the choice starts engineering with the chosen approach
  *
  * The handler does not start a worker and does not create the child tickets.
  */
 
 import { nodeAgentRef, projectWorkflow, type NodeTurnResult, type ProjectWorkflowNode } from "@autopilot/contracts";
-import { recordedReproduction, type DiscoveryStatus, type ProjectTaskDiscovery } from "@autopilot/contracts/discovery";
+import { recordedReproduction, userConstraints, type DiscoveryStatus, type ProjectTaskDiscovery } from "@autopilot/contracts/discovery";
 import type { NodeTurnRequest } from "@autopilot/plugin-api";
 import type { Db } from "../../apps/api/src/db";
 import { nodeTurnHarness } from "../../apps/api/src/domain/node-harness";
@@ -37,6 +39,7 @@ export interface DiscoveryTurns {
 const STATUS: Record<DiscoveryVerdict, DiscoveryStatus> = {
   ready: "proceed",
   split: "split_proposed",
+  options: "options_proposed",
   blocked: "blocked",
   needs_human: "needs_human",
 };
@@ -53,7 +56,7 @@ async function sourceNodeId(db: Db, projectId: string): Promise<string | null> {
   return (await discoveryNode(db, projectId))?.id ?? null;
 }
 
-function stored(outcome: DiscoveryOutcome, bug: boolean): Omit<ProjectTaskDiscovery, "label" | "open"> {
+function stored(outcome: DiscoveryOutcome, bug: boolean, constraints: string[]): Omit<ProjectTaskDiscovery, "label" | "open"> {
   const status = STATUS[outcome.verdict];
   const blocked = outcome.verdict === "blocked";
   const missing = blocked ? outcome.blockers.map((item) => item.unblock ?? item.summary).join(" ") : null;
@@ -63,7 +66,7 @@ function stored(outcome: DiscoveryOutcome, bug: boolean): Omit<ProjectTaskDiscov
     couldNotInspect: outcome.reasons.filter((item) => item.code === "could_not_inspect" || item.code === "repo_unreadable" || item.code === "repo_not_read").map((item) => item.summary),
     risks: outcome.brief?.risks ?? outcome.blockers.map((item) => item.summary),
     summary: outcome.headline,
-    recommendation: outcome.verdict === "ready" ? "proceed" : outcome.verdict === "split" ? "split" : null,
+    recommendation: outcome.verdict === "ready" ? "proceed" : outcome.verdict === "split" || outcome.verdict === "options" ? outcome.verdict : null,
     missingAccess: missing ? missing.slice(0, 1000) : null,
     asked: [],
     unrequestable: outcome.verdict === "needs_human" ? outcome.headline.slice(0, 1000) : null,
@@ -83,9 +86,9 @@ function stored(outcome: DiscoveryOutcome, bug: boolean): Omit<ProjectTaskDiscov
         })
       : null,
     decision: null,
-    // The discovery step records verdicts only; a choice of approach is asked in the run.
-    options: [],
-    constraints: [],
+    // Approaches to choose among wait on the ticket for the user's choice.
+    options: outcome.options ?? [],
+    constraints,
     choice: null,
     workstreamId: null,
     updatedAt: new Date().toISOString(),
@@ -94,8 +97,8 @@ function stored(outcome: DiscoveryOutcome, bug: boolean): Omit<ProjectTaskDiscov
   };
 }
 
-async function save(db: Db, taskId: string, outcome: DiscoveryOutcome, bug: boolean): Promise<void> {
-  const record = stored(outcome, bug);
+async function save(db: Db, taskId: string, outcome: DiscoveryOutcome, bug: boolean, constraints: string[]): Promise<void> {
+  const record = stored(outcome, bug, constraints);
   await db.rows(`update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1`, [taskId, JSON.stringify(record)]);
 }
 
@@ -134,7 +137,7 @@ function objectiveFor(taskId: string, observed: DiscoverySnapshot, payload: Reco
     "Repositories in this project. Read every one, not only the one the ticket names:",
     repos || "(none)",
     "",
-    "Write discovery.json only. Include summary, inspected, couldNotInspect, risks, questions, touches, proposal or null, gaps, signals (ci, contracts, read per repository), and reproduction or null. Do not choose the verdict and do not implement.",
+    "Write discovery.json only. Include summary, inspected, couldNotInspect, risks, questions, touches, proposal or null, gaps, signals (ci, contracts, read per repository), reproduction or null, and options (two or more materially different approaches, or empty). Do not choose the verdict or the approach, and do not implement.",
   ].join("\n");
 }
 
@@ -145,9 +148,10 @@ async function emitOutcome(
   outcome: DiscoveryOutcome,
   bug: boolean,
   payload: Record<string, unknown>,
+  constraints: string[] = [],
 ): Promise<DiscoveryJudgement> {
   const nodeId = await sourceNodeId(db, projectId);
-  await save(db, taskId, outcome, bug);
+  await save(db, taskId, outcome, bug, constraints);
   const emit = (type: "ticket.ready" | "work.state_changed", body: Record<string, unknown>) =>
     deliverWorkflowEvent(db, { projectId, type, sourceNodeId: nodeId, payload: { ...body, taskId, fromDiscovery: true } });
   if (outcome.verdict === "ready" && outcome.brief) {
@@ -168,6 +172,7 @@ async function emitOutcome(
     questions: outcome.questions,
     children: outcome.children,
     withheldSplit: outcome.withheldSplit,
+    ...(outcome.options ? { options: outcome.options } : {}),
   });
   return judgement(outcome, null, delivery);
 }
@@ -269,6 +274,7 @@ export async function onDiscoveryResult(db: Db, result: NodeTurnResult): Promise
     ...(Array.isArray(found.dependencies) ? { dependencies: found.dependencies as ObserveInput["dependencies"] } : {}),
     ...(Array.isArray(found.signals) ? { signals: found.signals as ObserveInput["signals"] } : {}),
     ...(found.reproduction && typeof found.reproduction === "object" ? { reproduction: found.reproduction as ObserveInput["reproduction"] } : {}),
+    ...(Array.isArray(found.options) ? { options: found.options as ObserveInput["options"] } : {}),
   };
   const observed = await observePackage(db, projectId, taskId, input);
   if (typeof observed === "string") return emitOutcome(db, projectId, taskId, needsHuman(observed), false, payload);
@@ -283,7 +289,9 @@ export async function onDiscoveryResult(db: Db, result: NodeTurnResult): Promise
   };
   const assessed = assessDiscovery(snapshot);
   if (!assessed.ok) return emitOutcome(db, projectId, taskId, needsHuman(assessed.error), observed.package.bug, payload);
-  return emitOutcome(db, projectId, taskId, assessed.outcome, observed.package.bug, payload);
+  // The constraints the ticket states, which an option that breaks one quotes.
+  const constraints = userConstraints(observed.package.objective);
+  return emitOutcome(db, projectId, taskId, assessed.outcome, observed.package.bug, payload, constraints);
 }
 
 /** The reason code of an outcome that is discovery failing, not discovery asking. */

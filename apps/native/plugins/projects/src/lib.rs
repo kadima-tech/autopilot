@@ -27,6 +27,7 @@ mod settings;
 mod supervisor;
 mod tools;
 mod vault;
+mod virtual_desktop;
 
 pub use plugin::ProjectsPlugin;
 
@@ -109,6 +110,7 @@ pub struct ProjectsScreen {
     /// The open project's applications panel: its name field and last write.
     application_field: Option<applications::ApplicationsField>,
     applications: WriteStatus,
+    virtual_desktop: WriteStatus,
     dialog: Option<(Entity<ProjectDialog>, Subscription)>,
     agents: Option<Entity<agents::AgentsPanel>>,
     tools: Option<Entity<tools::ToolsPanel>>,
@@ -188,6 +190,7 @@ impl ProjectsScreen {
             reorder: WriteStatus::default(),
             application_field: None,
             applications: WriteStatus::default(),
+            virtual_desktop: WriteStatus::default(),
             dialog: None,
             agents: None,
             tools: None,

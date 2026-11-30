@@ -1,0 +1,15 @@
+#!/bin/sh
+# Start the desktop: a virtual X screen, a window manager, and a VNC server
+# for it. The worker reads the screen and sends input over VNC only.
+set -eu
+: "${VNC_PASSWORD:?the worker sets VNC_PASSWORD}"
+Xvfb :0 -screen 0 "${SCREEN_SIZE:-1440x900x24}" -nolisten tcp -ac >/tmp/xvfb.log 2>&1 &
+i=0
+until xdpyinfo -display :0 >/dev/null 2>&1; do
+  i=$((i + 1))
+  [ "$i" -gt 100 ] && { echo "the X server did not start" >&2; cat /tmp/xvfb.log >&2; exit 1; }
+  sleep 0.1
+done
+xsetroot -display :0 -solid '#2f3b47' || true
+openbox >/tmp/openbox.log 2>&1 &
+exec x11vnc -display :0 -rfbport 5900 -forever -shared -passwd "$VNC_PASSWORD" -noxdamage -nopw -quiet -o /tmp/x11vnc.log
