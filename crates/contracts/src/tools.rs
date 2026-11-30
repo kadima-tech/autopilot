@@ -47,6 +47,7 @@ pub const CORE_TOOL_HANDLERS: &[&str] = &[
     "planning.note",
     "planning.config",
     "planning.memory",
+    "planning.initiative",
     "memory.propose",
     "discovery.record",
     "playbook.record",

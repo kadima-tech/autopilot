@@ -116,6 +116,7 @@ import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { resolvePolicyRoute } from "./routing";
 import type { ChatEngine } from "./chat/engine";
 import { newId } from "./ids";
+import { InitiativeRefusal, applyInitiativeOperation } from "./initiatives";
 import {
   autoContinueEnabled,
   decideRunPause,
@@ -814,6 +815,23 @@ export class CommandService {
           return await this.assignProjectTask(input.payload);
         case "projectTask.ignore":
           return await this.setProjectTaskIgnored(input.payload);
+        case "initiative.edit": {
+          // A person edits the same record the PM keeps, under the same rules.
+          try {
+            const projectId = String(input.payload.projectId);
+            const result = await applyInitiativeOperation(this.db, projectId, input.payload.change, {
+              kind: "user",
+              id: actorId,
+              // A single-user install: the person at this app is "You".
+              name: actorId === "local-user" ? "You" : actorId,
+            });
+            this.store.bus.emit("message", { kind: "planning", projectId, conversationId: "" });
+            return { ok: true, result: { message: result.message, initiative: result.initiative } };
+          } catch (err) {
+            if (err instanceof InitiativeRefusal) return { ok: false, error: err.message };
+            throw err;
+          }
+        }
         case "projectNote.create": {
           const result = await this.createProjectNote(input.payload);
           if (result.ok) this.notesChanged(String(input.payload.projectId));

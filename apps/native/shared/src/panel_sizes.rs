@@ -52,8 +52,8 @@ pub mod panels {
     pub const PROJECTS_LIST: PanelSpec = panel("projects.list", 320., 220., 560.);
     /// The section list on a project's settings.
     pub const PROJECTS_SETTINGS_NAV: PanelSpec = panel("projects.settingsNav", 196., 150., 360.);
-    /// Planning's active-work panel beside the chat.
-    pub const PLANNING_CONTEXT: PanelSpec = panel("planning.context", 300., 220., 560.);
+    /// Planning's In flight panel of initiatives beside the PM conversation.
+    pub const PLANNING_IN_FLIGHT: PanelSpec = panel("planning.inFlight", 520., 300., 720.);
     /// Planning's list of notes.
     pub const PLANNING_NOTES: PanelSpec = panel("planning.notes", 340., 220., 600.);
     /// The source note and drafts beside a refinement chat.
@@ -72,7 +72,7 @@ pub mod panels {
         DESIGN_ANNOTATIONS,
         PROJECTS_LIST,
         PROJECTS_SETTINGS_NAV,
-        PLANNING_CONTEXT,
+        PLANNING_IN_FLIGHT,
         PLANNING_NOTES,
         PLANNING_REFINEMENT,
         CANVAS_INSPECTOR,
@@ -179,14 +179,14 @@ pub const HANDLE_HINT: &str = "Drag to resize · double-click to reset";
 
 #[cfg(test)]
 mod tests {
-    use super::panels::{ENGINEERING_SIDEBAR as SIDEBAR, PLANNING_CONTEXT};
+    use super::panels::{ENGINEERING_SIDEBAR as SIDEBAR, PLANNING_IN_FLIGHT};
     use super::*;
 
     #[test]
     fn a_project_with_nothing_saved_shows_the_defaults() {
         let sizes = PanelSizes::default();
         assert_eq!(sizes.width(Some("proj_1"), &SIDEBAR), 320.);
-        assert_eq!(sizes.width(None, &PLANNING_CONTEXT), 300.);
+        assert_eq!(sizes.width(None, &PLANNING_IN_FLIGHT), 520.);
     }
 
     #[test]
@@ -221,12 +221,12 @@ mod tests {
     fn resetting_returns_to_the_default_and_forgets_the_width() {
         let mut sizes = PanelSizes::default();
         sizes.set(Some("p"), &SIDEBAR, 400.);
-        sizes.set(Some("p"), &PLANNING_CONTEXT, 400.);
+        sizes.set(Some("p"), &PLANNING_IN_FLIGHT, 400.);
         assert!(sizes.reset(Some("p"), &SIDEBAR));
         assert_eq!(sizes.width(Some("p"), &SIDEBAR), 320.);
         assert!(!sizes.reset(Some("p"), &SIDEBAR));
         assert!(sizes.reset_all(Some("p")));
-        assert_eq!(sizes.width(Some("p"), &PLANNING_CONTEXT), 300.);
+        assert_eq!(sizes.width(Some("p"), &PLANNING_IN_FLIGHT), 520.);
         assert!(sizes.is_empty());
     }
 

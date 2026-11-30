@@ -113,6 +113,10 @@ insert into planning_actions (id, conversation_id, turn_id, request_key, action,
   ('pact_1', 'pconv_1', 'pturn_1', 'req_1', '{"type": "create_task"}', 'asked');
 insert into configuration_requests (id, project_id, conversation_id, turn_id, request_key, name, purpose, destination, secret, required, requested_scope, status, value_scope, set_by, set_at) values
   ('cfg_1', 'proj_1', 'pconv_1', 'pturn_1', 'jev-api-key', 'Jev API key', 'Routing', 'Jev model routing', true, true, 'project', 'set', 'project', 'local-user', now());
+insert into project_initiatives (id, project_id, title, owner, items, phases, request_key) values
+  ('init_1', 'proj_1', 'API rate limiting', 'Platform', '[{"id":"item_1","kind":"check","title":"Retry path","owner":"QA","taskId":null,"state":"open","evidence":[]}]', '{}', 'rate-limiting');
+insert into project_initiative_events (id, initiative_id, project_id, actor_kind, actor_id, actor_name, conversation_id, operation, summary) values
+  ('ievt_1', 'init_1', 'proj_1', 'pm', 'pturn_1', 'Project manager', 'pconv_1', 'create', 'Started tracking');
 insert into planning_breakouts (id, project_id, parent_conversation_id, conversation_id, title, problem) values
   ('brk_1', 'proj_1', 'pconv_1', 'pconv_2', 'Focus', 'A problem');
 insert into note_refinement_sessions (id, project_id, conversation_id) values ('nrs_1', 'proj_1', 'pconv_1');

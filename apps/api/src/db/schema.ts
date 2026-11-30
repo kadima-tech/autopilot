@@ -1180,6 +1180,41 @@ create table if not exists pm_report_cursor (
  seq bigint not null
 );
 
+-- Initiatives: the PM's living account of one outcome above its tickets
+-- (domain/initiatives.ts). Ticket status stays on project_tasks; an
+-- initiative only reads it. Every change is a row in the events table.
+create table if not exists project_initiatives (
+ id text primary key,
+ project_id text not null references projects(id) on delete cascade,
+ title text not null,
+ summary text not null default '',
+ owner text not null default '',
+ -- Items and completed phases, each with the evidence that was verified.
+ items jsonb not null default '[]'::jsonb,
+ phases jsonb not null default '{}'::jsonb,
+ signed_off jsonb,
+ request_key text,
+ revision integer not null default 1,
+ created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now()
+);
+create table if not exists project_initiative_events (
+ id text primary key,
+ initiative_id text not null references project_initiatives(id) on delete cascade,
+ project_id text not null references projects(id) on delete cascade,
+ actor_kind text not null,
+ actor_id text,
+ actor_name text not null,
+ conversation_id text,
+ operation text not null,
+ summary text not null,
+ evidence jsonb not null default '[]'::jsonb,
+ created_at timestamptz not null default now()
+);
+create unique index if not exists project_initiatives_request_idx on project_initiatives(project_id, request_key) where request_key is not null;
+create index if not exists project_initiatives_project_idx on project_initiatives(project_id, updated_at);
+create index if not exists project_initiative_events_idx on project_initiative_events(initiative_id, created_at);
+
 -- A refinement session is the scope of one PM refinement run. Notes and their
 -- per-session state live here so the surface survives a reload; the proposals
 -- themselves stay in planning_actions rather than a second proposal store.
@@ -2492,6 +2527,34 @@ export const MIGRATIONS: string[] = [
   `alter table sessions add column if not exists node_turn_id text`,
   `alter table sessions add column if not exists workstream_id text`,
   `alter table sessions alter column run_id drop not null`,
+  `create table if not exists project_initiatives (
+ id text primary key,
+ project_id text not null references projects(id) on delete cascade,
+ title text not null,
+ summary text not null default '',
+ owner text not null default '',
+ -- Items and completed phases, each with the evidence that was verified.
+ items jsonb not null default '[]'::jsonb,
+ phases jsonb not null default '{}'::jsonb,
+ signed_off jsonb,
+ request_key text,
+ revision integer not null default 1,
+ created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now()
+);`,
+  `create table if not exists project_initiative_events (
+ id text primary key,
+ initiative_id text not null references project_initiatives(id) on delete cascade,
+ project_id text not null references projects(id) on delete cascade,
+ actor_kind text not null,
+ actor_id text,
+ actor_name text not null,
+ conversation_id text,
+ operation text not null,
+ summary text not null,
+ evidence jsonb not null default '[]'::jsonb,
+ created_at timestamptz not null default now()
+);`,
   // A node turn can name the ticket it judges (Discovery runs before any workstream).
   `alter table node_turns add column if not exists project_task_id text references project_tasks(id) on delete set null`,
 ];

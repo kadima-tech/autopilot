@@ -10,7 +10,7 @@
       "subscribes": ["work.reported", "work.state_changed"],
       "emits": ["design.requested", "ticket.ready", "direction.proposed"],
       "prompt": ["role.pm", "tool.planning.pm", "ui.a2ui"],
-      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory"],
+      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative"],
       "widgets": ["planning.action", "planning.refinement", "planning.breakout", "planning.focus", "config.request", "pm.report", "approval", "run.progress", "tool.call", "error"],
       "composer": {
         "attachments": true,

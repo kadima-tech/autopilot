@@ -11,7 +11,7 @@ export function registerPlanningRoutes(app: FastifyInstance, planning: PlanningS
       return reply.code(err instanceof ChatError?err.status:/not found/i.test(error)?404:/token/i.test(error)?401:400).send({ok:false,error});
     }
   };
-  app.get<{Params:{projectId:string}}>("/api/projects/:projectId/planning",(req,reply)=>respond(reply,async()=>({conversations:await planning.list(req.params.projectId),settings:await planning.settings(req.params.projectId),plan:await planning.plan(req.params.projectId),breakouts:await planning.listBreakouts(req.params.projectId)})));
+  app.get<{Params:{projectId:string}}>("/api/projects/:projectId/planning",(req,reply)=>respond(reply,async()=>({conversations:await planning.list(req.params.projectId),settings:await planning.settings(req.params.projectId),plan:await planning.plan(req.params.projectId),breakouts:await planning.listBreakouts(req.params.projectId),initiatives:await planning.initiatives(req.params.projectId)})));
   app.post<{Params:{projectId:string}}>("/api/projects/:projectId/planning",(req,reply)=>respond(reply,async()=>{
     const body=z.object({title:z.string().trim().min(1).max(160).default("Project manager")}).parse(req.body??{});
     return {ok:true,conversation:await planning.create(req.params.projectId,body.title)};
