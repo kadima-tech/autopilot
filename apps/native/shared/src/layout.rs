@@ -590,7 +590,7 @@ mod tests {
             config
                 .resolved
                 .slot_ids("autopilot.engineering/detail", "autopilot.engineering"),
-            ["activity", "task", "changes", "memory", "ci"]
+            ["activity", "task", "stages", "changes", "memory", "ci"]
         );
         assert!(config
             .resolved
@@ -602,10 +602,10 @@ mod tests {
     fn a_views_tabs_follow_the_layout_and_never_come_out_empty() {
         let mut layout = WorkspaceConfig::default().resolved;
         // The Check tab is contributed but left out of the default layout.
-        let all = ["activity", "task", "changes", "memory", "verify", "ci"];
+        let all = ["activity", "task", "stages", "changes", "memory", "verify", "ci"];
         let tabs =
             |layout: &Layout| layout.slot_tabs("autopilot.engineering", "detail", &all, |tab| tab);
-        assert_eq!(tabs(&layout), ["activity", "task", "changes", "memory", "ci"]);
+        assert_eq!(tabs(&layout), ["activity", "task", "stages", "changes", "memory", "ci"]);
         layout.slots.insert(
             "autopilot.engineering/detail".into(),
             vec![

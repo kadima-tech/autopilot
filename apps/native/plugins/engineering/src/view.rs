@@ -17,6 +17,7 @@ use crate::fork::ForkDialog;
 use autopilot_kit::widgets;
 use autopilot_chat::WidgetRegistry;
 use autopilot_kit::ci_panel::{CiEvent, CiPanel};
+use autopilot_kit::stages_panel::{StagesEvent, StagesPanel};
 use autopilot_kit::verify_inspector::VerifyInspector;
 use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
@@ -44,6 +45,8 @@ const CHAT_SLOT: &str = "chat";
 enum Tab {
     Activity,
     Task,
+    /// Discovery and Review either side of the implementation.
+    Stages,
     Changes,
     Memory,
     /// Run the tests, run the app and take a screenshot from the playbook.
@@ -53,9 +56,10 @@ enum Tab {
 }
 
 impl Tab {
-    const ALL: [Tab; 6] = [
+    const ALL: [Tab; 7] = [
         Tab::Activity,
         Tab::Task,
+        Tab::Stages,
         Tab::Changes,
         Tab::Memory,
         Tab::Verify,
@@ -66,6 +70,7 @@ impl Tab {
         match self {
             Tab::Activity => "activity",
             Tab::Task => "task",
+            Tab::Stages => "stages",
             Tab::Changes => "changes",
             Tab::Memory => "memory",
             Tab::Verify => "verify",
@@ -77,6 +82,7 @@ impl Tab {
         match self {
             Tab::Activity => "Activity",
             Tab::Task => "Run",
+            Tab::Stages => "Stages",
             Tab::Changes => "Changes",
             Tab::Memory => "Memory",
             Tab::Verify => "Check",
@@ -129,6 +135,9 @@ pub struct EngineeringScreen {
     /// The CI tab: the selected work's branch runs and their logs.
     ci: Entity<CiPanel>,
     _ci: Subscription,
+    /// The Stages tab: Discovery, the implementation and Review.
+    stages: Entity<StagesPanel>,
+    _stages: Subscription,
     /// The run, build and test steps beside Activity, shown while the work
     /// waits in review or the merge queue (`verify::shows_steps`).
     inspector: Entity<VerifyInspector>,
@@ -157,12 +166,18 @@ impl EngineeringScreen {
             }
             cx.notify();
         });
+        let stages = cx.new(|_| StagesPanel::new(context.client.clone()));
+        let stage_events = cx.subscribe(&stages, |this, _, event: &StagesEvent, _| match event {
+            StagesEvent::OpenTicket(id) => this.open_stage_ticket(id),
+        });
         let inspector = cx.new(|_| VerifyInspector::new(context.client.clone()));
         let mut screen = Self {
             others,
             verify,
             ci,
             _ci: ci_events,
+            stages,
+            _stages: stage_events,
             inspector,
             client: context.client,
             links: context.links,

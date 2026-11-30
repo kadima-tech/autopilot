@@ -40,6 +40,12 @@
           "slot": "autopilot.engineering/detail"
         },
         {
+          "id": "stages",
+          "kind": "tab",
+          "title": "Stages",
+          "slot": "autopilot.engineering/detail"
+        },
+        {
           "id": "changes",
           "kind": "tab",
           "title": "Changes",
@@ -438,6 +444,7 @@
       "autopilot.engineering/detail": [
         "autopilot.engineering/activity",
         "autopilot.engineering/task",
+        "autopilot.engineering/stages",
         "autopilot.engineering/changes",
         "autopilot.engineering/memory",
         "autopilot.engineering/ci"
