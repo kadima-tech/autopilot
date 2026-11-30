@@ -2,7 +2,8 @@
 
 Planning is a persistent project-manager conversation with the same palette,
 controls, type scale and resizable panes as Engineering. The right-hand panel
-lists the project's active work. A proposal that needs a decision is a card in
+of the Conversation tab is **In flight**: the project's initiatives (see
+Initiatives below). A proposal that needs a decision is a card in
 the conversation with Apply change and Dismiss; there is no separate decision
 panel or Decisions tab, and the PM prompt says so. The full planning board is the
 Board tab.
@@ -83,6 +84,7 @@ autopilot planning focus --input '{"panel":"task","taskId":"ptask_…","reason":
 autopilot planning focus --input '{"panel":"workers","workstreamId":"ws_…","reason":"This worker needs your attention"}'
 autopilot planning action --input-file proposal.json
 autopilot planning note --input '{"operation":"create","requestKey":"…","notes":[{"title":"","body":"A rough note"}]}'
+autopilot planning initiative --input-file change.json
 ```
 
 `note` is capture, not a board proposal. It writes one raw `project_notes` row
@@ -96,6 +98,50 @@ instead of guessing. A batch can partially succeed. `requestKey` plus the note
 index is idempotent: retrying the same request returns the notes already filed
 and only creates items that failed. Note capture never creates a ticket, starts
 a worker or changes autonomy.
+
+### Initiatives
+
+An initiative is the PM's living account of one outcome above its tickets
+(`apps/api/src/domain/initiatives.ts`, tables `project_initiatives` and
+`project_initiative_events`). It is project-owned, so every conversation reads
+the same record: the brief and `autopilot planning context` carry it as
+`initiatives`, and the Conversation tab shows it in the **In flight** panel
+beside the chat.
+
+It composes what already exists: `ticket` and `follow_up` items link a
+ticket, and `check`, `watch`, `flag` and `cleanup` items name what has to be
+verified, observed or removed, each with an owner. It walks four phases,
+implementation, verification, observation and cleanup, and reads at a glance
+as the first open phase: In progress, Needs a check, Watching, Needs cleanup,
+then Ready for sign-off and Signed off. Implementation is always required;
+the other phases are required once something is tracked in them.
+
+```sh
+autopilot planning initiative --input '{"operation":"create","requestKey":"…","title":"API rate limiting","owner":"Platform","items":[{"kind":"ticket","taskId":"ptask_…"},{"kind":"check","title":"Retry-path regression","owner":"QA"}]}'
+autopilot planning initiative --input '{"operation":"complete","initiativeId":"init_…","phase":"implementation","evidence":[{"kind":"pr","ref":"ws_…","note":"limiter merged"}]}'
+```
+
+The rules, the same for the PM's tool and the user's `initiative.edit`
+command:
+
+- An item or a phase is only completed with linked evidence the server
+  verifies against its own records: `run` (a completed run of the project),
+  `pr` (a workstream whose PR merged), `check` (a workstream whose CI
+  passed), `brief` (a workstream with a completed worker report) or `ticket`
+  (a Done ticket). `user` is a person's own attributed confirmation and is
+  refused from the PM. Anything else is refused with what the record says,
+  and nothing is written.
+- A phase cannot close while one of its items is open, so a partial
+  implementation keeps the initiative visibly open. A phase that was closed
+  reads open again when one of its items reopens.
+- Ticket status is the delivery truth. A ticket item's state is read from its
+  ticket on every read; the initiative never writes `project_tasks`, and
+  completing a ticket item directly is refused.
+- Only a person signs off, and only an initiative that is ready. A
+  signed-off initiative keeps the evidence that proved it complete and who
+  signed it off; it changes again only after it is reopened.
+- Every accepted change is an event naming who made it (the PM's
+  conversation or the person), what it did and the evidence it linked.
 
 A focus payload contains `panel` (`plan`, `board`, `workers`, `task`, `decision`),
 `reason`, and optional `taskId`, `workstreamId`, or `actionId`. A task panel requires

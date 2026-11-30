@@ -36,7 +36,7 @@ test("the seeded catalog keeps the tools each role already had", async (t) => {
   t.after(f.close);
 
   const tools = await listToolDefinitions(f.db);
-  assert.equal(tools.length, 16);
+  assert.equal(tools.length, 17);
   const pr = byKey(tools, "pr.open");
   assert.equal(pr.currentVersion, 1);
   assert.equal(pr.executable, true);
@@ -45,6 +45,10 @@ test("the seeded catalog keeps the tools each role already had", async (t) => {
     pr.grants.filter((grant) => !grant.revokedAt).map((grant) => `${grant.scopeKind}:${grant.scopeId}`).sort(),
     ["role:engineering"],
   );
+
+  // The initiative record is the PM thread's alone.
+  const initiative = byKey(tools, "planning.initiative");
+  assert.deepEqual(initiative.grants.filter((grant) => !grant.revokedAt).map((grant) => grant.scopeId), ["pm"]);
 
   const pm = byKey(tools, "planning.plan");
   assert.ok(pm.grants.some((grant) => grant.scopeId === "pm" && !grant.revokedAt));

@@ -48,7 +48,8 @@ import { listHarnessViews, loadProjectView, listWorkstreamViews, loadWorkstreamV
 import { createPmNotes } from "./pm-notes";
 import { createConfigurationRequest } from "./configuration";
 import type { MemoryService } from "./memory";
-import { MemoryToolSchema, type MemorySelection } from "@autopilot/contracts";
+import { InitiativeOperationSchema, MemoryToolSchema, type MemorySelection } from "@autopilot/contracts";
+import { applyInitiativeOperation, initiativesForContext, listInitiatives } from "./initiatives";
 import { TURN_BRIEF_HINT, countBy, turnBrief } from "./planning-brief";
 import { ACTIVE_WORKSTREAM_SQL } from "./workstream-activity";
 import { WORKSTREAM_CONVERSATION_LIMIT, WORKSTREAM_CONVERSATION_TYPES, WORKSTREAM_NOT_IN_PROJECT, clipMessage, latestWorkstreamReplies, pmMessageForWorkstream, pmWorkstream, workstreamMessages } from "./planning-workstreams";
@@ -106,7 +107,7 @@ export const messageSchema = z.object({
   message: "Write a message first",
   path: ["text"],
 });
-export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan", "refine", "note", "memory", "config"]), input: z.unknown().optional() });
+export const toolSchema = z.object({ tool: z.enum(["context", "focus", "action", "plan", "refine", "note", "memory", "config", "initiative"]), input: z.unknown().optional() });
 /**
  * The context read is either unscoped, narrowed to one task in this project,
  * or a search of the project's tickets.
@@ -1152,7 +1153,8 @@ export class PlanningService {
     const memoryCandidates = this.memory ? await this.memory.listCandidates(projectId, "pending", 10) : [];
     const listed = workstreams.slice(0,50);
     const replies = await latestWorkstreamReplies(this.db,listed.map(w=>w.id));
-    return {plan:await this.plan(projectId),recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:(event.type===PM_REPORT_EVENT&&typeof event.payload?.text==="string"?event.payload.text:JSON.stringify(event.payload)).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch})),applications:pmApplications(await resolvedApplications(this.db,projectId))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,counts:{tasks:countBy(tasks,"status"),workstreams:countBy(workstreams,"status"),notes:countBy(notes,"status")},tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,applicationId:task.applicationId,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,discovery:task.discovery,investigation:task.investigation,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:listed.map(w=>pmWorkstream(w,replies.get(w.id))),archivedWorkstreams:archivedWorkstreams.map(w=>({id:w.id,projectTaskId:w.project_task_id??null,title:w.title})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
+    const initiatives = initiativesForContext(await listInitiatives(this.db,projectId));
+    return {plan:await this.plan(projectId),initiatives,recentPlanning:recentPlanning.reverse().map(event=>({type:event.type,payload:(event.type===PM_REPORT_EVENT&&typeof event.payload?.text==="string"?event.payload.text:JSON.stringify(event.payload)).slice(0,1200)})),pendingActions:pendingActions.map(a=>({id:a.id,action:object(a.action),reason:a.reason,createdAt:toIso(a.created_at)!})),project:{id:project.id,name:project.name,description:project.description?.slice(0,4000),repositories:project.repositories?.map(r=>({id:r.id,name:r.name,defaultBranch:r.defaultBranch})),applications:pmApplications(await resolvedApplications(this.db,projectId))},settings,harnesses,conventions:settings.instructions??"",taskCount:tasks.length,counts:{tasks:countBy(tasks,"status"),workstreams:countBy(workstreams,"status"),notes:countBy(notes,"status")},tasks:tasks.slice(0,100).map(task=>({id:task.id,title:task.title,status:task.status,kind:task.kind,applicationId:task.applicationId,needsDesign:task.needsDesign,designBlock:task.designBlock?{designTaskId:task.designBlock.designTaskId,designTaskTitle:task.designBlock.designTaskTitle,stage:task.designBlock.stage}:null,discovery:task.discovery,investigation:task.investigation,externalIdentifier:task.externalIdentifier,externalState:task.externalState,worker:task.worker.label,workerBlocking:task.worker.blocking,progress:task.progress})),noteCount:notes.length,notes:notes.slice(0,100).map(note=>({id:note.id,title:note.title,status:note.status,excerpt:note.excerpt,producedTickets:note.producedTickets,dismissedReason:note.dismissedReason})),workstreams:listed.map(w=>pmWorkstream(w,replies.get(w.id))),archivedWorkstreams:archivedWorkstreams.map(w=>({id:w.id,projectTaskId:w.project_task_id??null,title:w.title})),...(selectedMemory?{memory:{memoryIds:selectedMemory.memoryIds,note:selectedMemory.note}}:{}),memoryCandidates,observedAt:new Date().toISOString()};
   }
   /**
    * A PM/breakout turn's bounded memory selection. The query is the latest
@@ -1556,6 +1558,7 @@ export class PlanningService {
     if(request.tool==="refine") return this.refineTool(t,c,request.input);
     if(request.tool==="note") return this.noteTool(t,c,request.input);
     if(request.tool==="memory") return this.memoryTool(t,c,request.input);
+    if(request.tool==="initiative") return this.initiativeTool(t,c,request.input);
     if(request.tool==="config") return this.configTool(t,c,request.input);
     if(request.tool==="focus") {
       const focus=PlanningFocusSchema.parse(request.input);
@@ -1671,6 +1674,28 @@ export class PlanningService {
    * Project memory. `search` is a local index read for the PM and breakouts;
    * `assess` is the only durable write and is refused outside a PM thread.
    */
+  /**
+   * The initiative record: the PM's living account of each outcome. Only the
+   * PM thread writes it; every completion is checked against linked evidence
+   * and an unsupported claim comes back as a refusal the PM must relay.
+   */
+  private async initiativeTool(t: Row, c: Row, input: unknown) {
+    if (c.kind !== "pm") throw new Error("Only the PM thread keeps initiatives. Read them from context here.");
+    const change = InitiativeOperationSchema.parse(input);
+    // A refusal is thrown like any tool error, so the PM reads why.
+    const result = await applyInitiativeOperation(this.db, String(t.project_id), change, {
+      kind: "pm",
+      id: String(t.id),
+      name: "Project manager",
+      conversationId: String(c.id),
+    });
+    this.changed(String(t.project_id), String(c.id));
+    return { ok: true, result: { message: result.message, duplicate: result.duplicate, initiative: result.initiative } };
+  }
+  /** The project's initiatives, for the In flight panel. */
+  async initiatives(projectId: string) {
+    return listInitiatives(this.db, projectId);
+  }
   private async memoryTool(t: Row, c: Row, input: unknown) {
     if (!this.memory) throw new Error("Project memory is not available in this build");
     const request = MemoryToolSchema.parse(input ?? {});
