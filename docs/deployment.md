@@ -325,6 +325,9 @@ targets and runs `deploy/docker/smoke-test.sh` against them on every pull reques
 and push. On `main` (and `v*` tags) it pushes multi-arch (`linux/amd64`,
 `linux/arm64`) images to Artifact Registry, tagged with the full commit SHA and
 `latest` (plus the version for tags). Deploy a SHA tag to know exactly what runs.
+A newer push cancels the run still going for an older commit on the same
+branch, so `latest` is always the newest commit, and a commit pushed over before
+its run finished has no SHA tag of its own.
 
 The smoke test runs anywhere with Docker, so the published images can be checked
 on another machine before deploying:

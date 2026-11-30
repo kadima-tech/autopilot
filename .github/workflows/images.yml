@@ -6,21 +6,22 @@ on:
     tags: ["v*"]
   pull_request:
     # The native app, docs and prose are not part of either image, and nothing
-    # in this workflow tests them. Main still builds every commit: deploys wait
-    # for an image of the commit they deploy.
+    # in this workflow tests them. Main has no path filter: its newest commit
+    # always gets an image, whatever it touched.
     paths-ignore:
       - "apps/native/**"
       - "docs/**"
       - "**/*.md"
   workflow_dispatch:
 
-# A newer push to a pull request cancels its older run. Every main commit runs
-# to completion and in parallel with the previous one; only publishing is
-# serialised (see the publish job), so a main run no longer queues behind the
-# previous run's tests.
+# One run per ref: a newer push to main or to a pull request cancels the run
+# still going for the older commit. An older run can then never publish after
+# a newer one and leave `latest` on the older image, and no runner time goes to
+# an image that is replaced as soon as it is pushed. A superseded main commit
+# gets no image of its own; deploys follow `latest`.
 concurrency:
-  group: images-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
 
 # Docker's layer cache. A runner far from GitHub's cache (ours at home) fetches
 # it at a crawl, so BUILD_CACHE_REGISTRY names a registry beside that runner to
@@ -206,11 +207,6 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: [check, contracts-rust, worker-rust, worker-windows, server-rust, api-tests, smoke]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    # Publishes run one at a time per ref; a newer commit's publish replaces a
-    # waiting older one, so `latest` always ends on the newest commit.
-    concurrency:
-      group: images-publish-${{ github.ref }}-${{ matrix.target }}
-      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
