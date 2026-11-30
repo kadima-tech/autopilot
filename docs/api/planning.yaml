@@ -44,7 +44,8 @@ paths:
                       - $ref: "#/components/schemas/PlanningPlan"
                       - type: "null"
                   breakouts: { type: array, items: { $ref: "#/components/schemas/PlanningBreakout" } }
-                required: [conversations, settings, plan, breakouts]
+                  initiatives: { type: array, items: { $ref: "#/components/schemas/InitiativeView" } }
+                required: [conversations, settings, plan, breakouts, initiatives]
               example:
                 conversations:
                   - { id: pconv_c692105db0, projectId: proj_notes, title: Project manager, updatedAt: "2026-11-27T02:24:51.427Z", kind: pm }
@@ -52,6 +53,7 @@ paths:
                 settings: { autonomy: review, maxWorkers: 2, autoContinue: true }
                 plan: null
                 breakouts: []
+                initiatives: []
         "404":
           $ref: "#/components/responses/PlanningProjectNotFound"
     post:

@@ -180,6 +180,44 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: not found }
 
+  /api/workstreams/{id}/stages:
+    get:
+      summary: Get the workstream's stages
+      description: |
+        The Discovery, implementation and Review stages of the workstream, in
+        the order the work passes them, each with its state worded by the
+        server, its log and what it concluded. Served by the Rust server only.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: The stages.
+          x-unverified: true
+          x-unverified-reason: Served by the Rust server only; the contract tests run the TypeScript API.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkStages" }
+              example:
+                workstreamId: ws_3f2a9c1d0e
+                stages:
+                  - kind: review
+                    title: Review
+                    state: needs_you
+                    stateLabel: Needs you
+                    headline: Review passed
+                    detail: "PR #214"
+                    at: null
+                    log: [{ at: null, text: Review queued }]
+                    report: null
+        "404":
+          description: No workstream has that id.
+          x-unverified: true
+          x-unverified-reason: Served by the Rust server only; the contract tests run the TypeScript API.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown workstream. }
+
   /api/workstreams/{id}/change:
     get:
       summary: Read the workstream's change request
@@ -903,6 +941,60 @@ components:
       schema: { type: string }
       example: step_3a73efc28ebb4402
   schemas:
+    WorkStages:
+      type: object
+      properties:
+        workstreamId: { type: string }
+        stages: { type: array, items: { $ref: "#/components/schemas/WorkStage" } }
+      required: [workstreamId, stages]
+    WorkStage:
+      type: object
+      properties:
+        kind: { type: string, enum: [discovery, implementation, review] }
+        title: { type: string, description: '"Discovery", "Implementation", "Review".' }
+        state: { type: string, enum: [pending, running, complete, needs_you, failed], description: "`needs_you`: stopped on a person's decision." }
+        stateLabel: { type: string, description: "`state` in words." }
+        headline: { type: string, description: What it concluded, as a heading. }
+        detail: { type: [string, "null"], description: The short line under the title in a list. }
+        at: { type: [string, "null"], description: When it last changed. }
+        log:
+          type: array
+          items:
+            type: object
+            properties:
+              at: { type: [string, "null"] }
+              text: { type: string }
+            required: [at, text]
+        report:
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/WorkStageReport"
+      required: [kind, title, state, stateLabel, headline, detail, at, log, report]
+    WorkStageReport:
+      type: object
+      description: What a stage concluded apart from any pull request.
+      properties:
+        title: { type: string }
+        summary: { type: string }
+        sections:
+          type: array
+          items:
+            type: object
+            properties:
+              title: { type: string }
+              items: { type: array, items: { type: string } }
+            required: [title, items]
+        ticketsTitle: { type: [string, "null"] }
+        tickets:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: [string, "null"], description: Absent for a package proposed and not yet a ticket. }
+              title: { type: string }
+            required: [title]
+        footnote: { type: [string, "null"] }
+      required: [title, summary, sections, ticketsTitle, tickets, footnote]
     WorkstreamsArchiveResult:
       type: object
       properties:

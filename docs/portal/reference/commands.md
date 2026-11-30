@@ -4,7 +4,7 @@
 
 Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload": { … } }`, optionally with an `x-idempotency-key` header so a retry replays the first answer instead of running twice. The payload is validated by the command's zod schema in [`packages/contracts/src/index.ts`](../../../packages/contracts/src/index.ts); a field with a default may be left out. The Rust server owns the route: the types it has ported ([`PORTED`](../../../apps/server/src/domain/commands.rs)) run there, and every other type is forwarded to the TypeScript API unchanged.
 
-96 command types, 3 of them served by Rust.
+97 command types, 3 of them served by Rust.
 
 | Group | Commands |
 | --- | --- |
@@ -18,6 +18,7 @@ Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload":
 | [device](#device) | `device.register` |
 | [projectTask](#projecttask) | `projectTask.create`, `projectTask.update`, `projectTask.worker`, `projectTask.assign`, `projectTask.ignore`, `projectTask.reorder`, `projectTask.delete`, `projectTask.skipDesign`, `projectTask.reenableDesign`, `projectTask.decideDiscovery` |
 | [projectNote](#projectnote) | `projectNote.create`, `projectNote.update`, `projectNote.shape`, `projectNote.archive`, `projectNote.restore`, `projectNote.promote`, `projectNote.refineCreate`, `projectNote.refineUpdate`, `projectNote.transfer` |
+| [initiative](#initiative) | `initiative.edit` |
 | [config](#config) | `config.value.save`, `config.value.revoke` |
 | [design](#design) | `design.review.start`, `design.stage.run`, `design.count.set`, `design.direction.decide`, `design.prototype.run`, `design.gate.decide`, `design.ticket.start`, `design.message.send`, `design.design.pick` |
 | [app](#app) | `app.settings.update`, `app.update` |
@@ -904,6 +905,19 @@ Served by the TypeScript API.
 | `noteId` | string | yes |  | Not empty. |
 | `targetProjectId` | string | yes |  | Not empty. |
 | `expectedRevision` | integer |  |  |  |
+
+## initiative
+
+### initiative.edit
+
+A person edits an initiative: rename it, change an owner, add or remove an item, complete or reopen with linked evidence, or sign it off. The same rules as the PM's `initiative` tool decide it; only a person signs off.
+
+Served by the TypeScript API.
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `projectId` | string | yes |  | Not empty. |
+| `change` | object | yes |  |  |
 
 ## config
 

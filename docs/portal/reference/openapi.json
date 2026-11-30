@@ -9288,6 +9288,380 @@
         ],
         "x-generated": "zod"
       },
+      "InitiativeEventView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "actorKind": {
+            "type": "string",
+            "enum": [
+              "user",
+              "pm"
+            ]
+          },
+          "actorName": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InitiativeEvidence"
+            }
+          },
+          "at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "actorKind",
+          "actorName",
+          "operation",
+          "summary",
+          "evidence",
+          "at"
+        ],
+        "x-generated": "typescript"
+      },
+      "InitiativeEvidence": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "check",
+              "brief",
+              "user",
+              "run",
+              "pr",
+              "ticket"
+            ]
+          },
+          "ref": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "description": "What a reader sees: the source and, after a dot, what it shows."
+          },
+          "note": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "verifiedAt": {
+            "type": "string"
+          },
+          "verifiedBy": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "ref",
+          "label",
+          "note",
+          "url",
+          "verifiedAt",
+          "verifiedBy"
+        ],
+        "description": "Evidence as it was verified and stored.",
+        "x-generated": "typescript"
+      },
+      "InitiativeItemState": {
+        "type": "string",
+        "enum": [
+          "done",
+          "active",
+          "open",
+          "watching"
+        ],
+        "x-generated": "typescript"
+      },
+      "InitiativeItemView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "check",
+              "flag",
+              "cleanup",
+              "ticket",
+              "follow_up",
+              "watch"
+            ]
+          },
+          "kindLabel": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "implementation",
+              "verification",
+              "observation",
+              "cleanup"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/InitiativeItemState"
+          },
+          "stateLabel": {
+            "type": "string",
+            "description": "For a linked ticket, its board status (\"In review\"); else the state."
+          },
+          "tone": {
+            "$ref": "#/components/schemas/InitiativeTone"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InitiativeEvidence"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "kindLabel",
+          "phase",
+          "title",
+          "owner",
+          "taskId",
+          "state",
+          "stateLabel",
+          "tone",
+          "evidence"
+        ],
+        "x-generated": "typescript"
+      },
+      "InitiativePhaseView": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": [
+              "implementation",
+              "verification",
+              "observation",
+              "cleanup"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "done": {
+            "type": "boolean",
+            "description": "Completed with evidence, and none of its items has opened since."
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InitiativeEvidence"
+            }
+          },
+          "completedAt": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "completedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "openItems": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The items still keeping this phase open."
+          }
+        },
+        "required": [
+          "phase",
+          "label",
+          "required",
+          "done",
+          "evidence",
+          "completedAt",
+          "completedBy",
+          "openItems"
+        ],
+        "x-generated": "typescript"
+      },
+      "InitiativeTone": {
+        "type": "string",
+        "enum": [
+          "info",
+          "attention",
+          "good"
+        ],
+        "description": "Colour family a client draws a state in: `attention` waits on someone, `good` is settled.",
+        "x-generated": "typescript"
+      },
+      "InitiativeView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "in_progress",
+              "ready",
+              "needs_check",
+              "watching",
+              "needs_cleanup",
+              "signed_off"
+            ]
+          },
+          "statusLabel": {
+            "type": "string"
+          },
+          "tone": {
+            "$ref": "#/components/schemas/InitiativeTone"
+          },
+          "headline": {
+            "type": "string",
+            "description": "One line on what is still open, for the row under the title."
+          },
+          "openItems": {
+            "type": "number"
+          },
+          "phases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InitiativePhaseView"
+            }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InitiativeItemView"
+            }
+          },
+          "signedOff": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "by": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "by",
+                  "at",
+                  "note"
+                ]
+              }
+            ]
+          },
+          "proof": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InitiativeEvidence"
+            },
+            "description": "Every piece of evidence the completed phases and items rest on."
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/InitiativeEventView"
+              }
+            ],
+            "description": "The newest change, preferring one that linked evidence."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InitiativeEventView"
+            }
+          },
+          "revision": {
+            "type": "number"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "summary",
+          "owner",
+          "status",
+          "statusLabel",
+          "tone",
+          "headline",
+          "openItems",
+          "phases",
+          "items",
+          "signedOff",
+          "proof",
+          "latest",
+          "events",
+          "revision",
+          "updatedAt"
+        ],
+        "x-generated": "typescript"
+      },
       "InstallableHarness": {
         "type": "object",
         "properties": {
@@ -16467,7 +16841,8 @@
           "tool.planning.pm",
           "tool.planning.breakout",
           "design.handoff",
-          "context.file"
+          "context.file",
+          "ui.a2ui"
         ],
         "description": "Prompt text every Autopilot agent run is built from, keyed by part. A chat surface declares which parts it grants; `composePrompt` lays them out for the harness. Harnesses with a real system-prompt channel take `system` plus `task`; single-channel harnesses take `combined`.",
         "x-generated": "typescript"
@@ -20504,6 +20879,7 @@
           "planning.note",
           "planning.config",
           "planning.memory",
+          "planning.initiative",
           "memory.propose"
         ],
         "x-generated": "typescript"
@@ -22031,6 +22407,191 @@
           "revision"
         ],
         "x-generated": "typescript"
+      },
+      "WorkStage": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "discovery",
+              "implementation",
+              "review"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "description": "\"Discovery\", \"Implementation\", \"Review\"."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "complete",
+              "needs_you",
+              "failed"
+            ],
+            "description": "`needs_you`: stopped on a person's decision."
+          },
+          "stateLabel": {
+            "type": "string",
+            "description": "`state` in words."
+          },
+          "headline": {
+            "type": "string",
+            "description": "What it concluded",
+            "as a heading.": null
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The short line under the title in a list."
+          },
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it last changed."
+          },
+          "log": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "text"
+              ]
+            }
+          },
+          "report": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkStageReport"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "title",
+          "state",
+          "stateLabel",
+          "headline",
+          "detail",
+          "at",
+          "log",
+          "report"
+        ]
+      },
+      "WorkStageReport": {
+        "type": "object",
+        "description": "What a stage concluded apart from any pull request.",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "title",
+                "items"
+              ]
+            }
+          },
+          "ticketsTitle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tickets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Absent for a package proposed and not yet a ticket."
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "title"
+              ]
+            }
+          },
+          "footnote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "sections",
+          "ticketsTitle",
+          "tickets",
+          "footnote"
+        ]
+      },
+      "WorkStages": {
+        "type": "object",
+        "properties": {
+          "workstreamId": {
+            "type": "string"
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkStage"
+            }
+          }
+        },
+        "required": [
+          "workstreamId",
+          "stages"
+        ]
       },
       "WorkstreamEventPage": {
         "type": "object",
@@ -36650,13 +37211,20 @@
                       "items": {
                         "$ref": "#/components/schemas/PlanningBreakout"
                       }
+                    },
+                    "initiatives": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/InitiativeView"
+                      }
                     }
                   },
                   "required": [
                     "conversations",
                     "settings",
                     "plan",
-                    "breakouts"
+                    "breakouts",
+                    "initiatives"
                   ]
                 },
                 "example": {
@@ -36682,7 +37250,8 @@
                     "autoContinue": true
                   },
                   "plan": null,
-                  "breakouts": []
+                  "breakouts": [],
+                  "initiatives": []
                 }
               }
             }
@@ -41864,6 +42433,85 @@
         ],
         "x-served-by": "rust",
         "x-source": "apps/server/src/routes/memory.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/stages": {
+      "get": {
+        "summary": "Get the workstream's stages",
+        "description": "The Discovery, implementation and Review stages of the workstream, in\nthe order the work passes them, each with its state worded by the\nserver, its log and what it concluded. Served by the Rust server only.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WorkstreamsId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The stages.",
+            "x-unverified": true,
+            "x-unverified-reason": "Served by the Rust server only; the contract tests run the TypeScript API.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkStages"
+                },
+                "example": {
+                  "workstreamId": "ws_3f2a9c1d0e",
+                  "stages": [
+                    {
+                      "kind": "review",
+                      "title": "Review",
+                      "state": "needs_you",
+                      "stateLabel": "Needs you",
+                      "headline": "Review passed",
+                      "detail": "PR #214",
+                      "at": null,
+                      "log": [
+                        {
+                          "at": null,
+                          "text": "Review queued"
+                        }
+                      ],
+                      "report": null
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "No workstream has that id.",
+            "x-unverified": true,
+            "x-unverified-reason": "Served by the Rust server only; the contract tests run the TypeScript API.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown workstream."
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/stages.rs",
         "security": [
           {
             "operatorToken": []
