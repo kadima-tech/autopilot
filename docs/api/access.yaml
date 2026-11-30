@@ -1,0 +1,955 @@
+# Credentials, access and investigations: see docs/api/openapi.yaml for how this file is used.
+tag:
+  name: Credentials, access and investigations
+  description: |
+    The credential broker and vault, environment access grants, and the
+    investigation rules and targets that let agents look at running systems.
+    Every secret here arrives as the native app's ciphertext under the install
+    vault key; no route returns a credential value, and only the rotation read
+    returns ciphertext. Grants and investigation targets are proposed by an
+    agent during a run (through the agent tools) and decided as approvals;
+    these routes read them and carry out the operator's own actions on them.
+
+paths:
+  /api/vault:
+    get:
+      summary: Read the vault
+      description: |
+        The install vault's recovery wrap and the devices that hold a wrapped
+        copy of its key, for the native app to display it and to restore it on
+        a fresh device with the recovery key. `vault` is null until the app
+        creates it. No key, credential value or credential ciphertext is
+        returned.
+      responses:
+        "200":
+          description: The vault, or null when none exists yet.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  vault:
+                    oneOf:
+                      - $ref: "#/components/schemas/VaultView"
+                      - type: "null"
+                required: [vault]
+              example:
+                vault:
+                  id: vault_install
+                  recoveryWrap:
+                    v: 1
+                    alg: hkdf-sha256+xchacha20poly1305-ietf
+                    salt: bEdXAJ7GF3KMlK2uYWkv1Q
+                    nonce: PlKElziIfi0_d7S5vze0bRpc5Lzba5Yh
+                    ciphertext: GQOJC6YSNks2aAtLFcc03TiwUpH1zNFvVrl1hSiREic85lFOVsPcBk0kTdp1jwOs
+                  recipients:
+                    - { kind: runtime, id: rt_local, fingerprint: rtfp-7DBA-9FD7-A48B-B515-4344 }
+                  createdAt: "2026-11-27T02:23:21.936Z"
+                  updatedAt: "2026-11-27T02:23:21.936Z"
+
+  /api/vault/settings:
+    get:
+      summary: Read the vault's Settings view
+      description: |
+        Everything Settings shows about the vault in one read: each stored
+        harness credential (metadata only, with the profiles that share it),
+        every runtime and client device that can hold a wrapped key, the same
+        devices grouped by computer, the vault itself and its audit ledger of
+        approvals, revocations, rotations and broker actions. No credential
+        value or ciphertext.
+      responses:
+        "200":
+          description: The Settings view.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VaultSettingsView" }
+              example:
+                vault: null
+                credentials: []
+                devices:
+                  - kind: runtime
+                    id: rt_local
+                    name: local-runtime
+                    host: localhost
+                    os: linux
+                    arch: x64
+                    machineId: null
+                    publicKey: null
+                    fingerprint: null
+                    approvalState: pending
+                    approvedBy: null
+                    approvedAt: null
+                    removedAt: null
+                    online: false
+                    lastSeen: null
+                    createdAt: "2026-11-27T02:23:21.652Z"
+                    wrapped: false
+                computers: []
+                audit:
+                  - id: audit_047a95df12
+                    action: broker.vault.seal
+                    subjectKind: vault
+                    subjectId: broker_install
+                    subjectLabel: Credential broker
+                    actorId: local-user
+                    detail: { fingerprint: bkfp-3f2a9c01d4e5b6a7c8d9 }
+                    createdAt: "2026-11-27T02:23:21.958Z"
+
+  /api/vault/rotation:
+    get:
+      summary: Read every vaulted ciphertext for a key rotation
+      description: |
+        The ciphertext of every secret under the vault key: harness
+        credentials, live broker accounts, stored access-grant credentials and
+        project vault files, with the current recipients. The native app reads
+        this only to rotate the vault key: it opens each value locally,
+        re-encrypts it under a new key and sends the result back as one
+        `harness.vault.rotate` command. The control plane never sees a key or
+        a plaintext value on this path.
+      responses:
+        "200":
+          description: The ciphertexts to re-encrypt.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VaultRotationView" }
+              example:
+                credentials: []
+                brokerAccounts:
+                  - id: bracct_500a7f20ea
+                    harnessId: codex
+                    displayName: Work
+                    ciphertext:
+                      v: 1
+                      alg: xchacha20poly1305-ietf
+                      nonce: jvchPmn2FCtsx-cPIrXF1Ir14qJr65TI
+                      ciphertext: xrSc3LVWZWohMmlidwO-aDJ6fCj-54ku2tgYxQObyVaZomT5xNQkJA
+                accessGrants: []
+                projectFiles: []
+                recipients: []
+
+  /api/access-grants:
+    get:
+      summary: List a project's access grants
+      description: |
+        The project's environment access grants, oldest first, in every state
+        (revoked and declined included). A grant is created when an agent
+        proposes an identity for an environment; its identity is then decided
+        as an approval, and the setup steps and credential are finished here.
+      parameters:
+        - name: projectId
+          in: query
+          required: true
+          description: The project whose grants to list.
+          schema: { type: string }
+          example: proj_notes
+      responses:
+        "200":
+          description: The grants.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  grants: { type: array, items: { $ref: "#/components/schemas/AccessGrantView" } }
+                required: [grants]
+              example:
+                grants:
+                  - id: gnt_a07ee5d245
+                    projectId: proj_notes
+                    environment: Notes / Staging
+                    kind: cloud project
+                    identity: autopilot-reader
+                    state: setup_pending
+                    stateLabel: Identity approved · Setup pending
+                    setupMode: manual
+                    setup:
+                      - { id: step_1, owner: Repository maintainer, text: Grant the role, kind: manual, done: false }
+                      - id: credential
+                        owner: Environment administrator
+                        text: Store the issued agent credential for this environment in the vault.
+                        kind: credential
+                        done: false
+                    approvedBy: local-user
+                    approvedAt: "2026-11-27T02:24:59.580Z"
+                    lastUsedAt: null
+                    revokedAt: null
+                    createdAt: "2026-11-27T02:24:59.543Z"
+        "400":
+          description: "`projectId` is missing or blank."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: projectId is required }
+
+  /api/access-grants/{id}/credential:
+    post:
+      summary: Store a grant's credential
+      description: |
+        Stores the credential issued for the grant's agent identity, as the
+        native app's ciphertext under the vault key, and marks the grant's
+        credential step done. When every other step is done too, the grant
+        becomes `ready` and later runs read through it without asking. Storing
+        again replaces the ciphertext (a credential rotation). The server never
+        sees the plaintext. Audited.
+      parameters:
+        - $ref: "#/components/parameters/AccessGrantId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ciphertext: { $ref: "#/components/schemas/CredentialCiphertext" }
+              required: [ciphertext]
+            example:
+              ciphertext:
+                v: 1
+                alg: xchacha20poly1305-ietf
+                nonce: 49XvoGIQ-Wh0yBF8U5yT365pNafpwW52
+                ciphertext: nSpx1E5fqPoySLFZW48hG7UAvy2XKrtXYPbh5XcgwE-MhQIRM0JamA
+      responses:
+        "200":
+          description: The grant as it stands now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessGrantResult" }
+              example:
+                ok: true
+                grant:
+                  id: gnt_a07ee5d245
+                  projectId: proj_notes
+                  environment: Notes / Staging
+                  kind: cloud project
+                  identity: autopilot-reader
+                  state: ready
+                  stateLabel: Read access retained
+                  setupMode: manual
+                  setup:
+                    - { id: step_1, owner: Repository maintainer, text: Grant the role, kind: manual, done: true }
+                    - id: credential
+                      owner: Environment administrator
+                      text: Store the issued agent credential for this environment in the vault.
+                      kind: credential
+                      done: true
+                  approvedBy: local-user
+                  approvedAt: "2026-11-27T02:24:59.580Z"
+                  lastUsedAt: null
+                  revokedAt: null
+                  createdAt: "2026-11-27T02:24:59.543Z"
+        "400":
+          description: |
+            The grant is unknown, its identity is not approved (it is awaiting
+            approval, declined or revoked), `ciphertext` is not a ciphertext
+            envelope, or no vault exists yet.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Approve the agent identity before storing its credential }
+
+  /api/access-grants/{id}/steps/{stepId}/complete:
+    post:
+      summary: Mark a grant's setup step done
+      description: |
+        Records that the user performed one manual setup step of a grant
+        whose identity is approved, such as merging the configuration PR or a
+        console step. When it was the last step left, the grant becomes
+        `ready`. The credential step cannot be completed this way: it is done
+        only when the credential is stored.
+      parameters:
+        - $ref: "#/components/parameters/AccessGrantId"
+        - name: stepId
+          in: path
+          required: true
+          description: The step's id within the grant (`step_1`, `step_2`, …).
+          schema: { type: string }
+          example: step_1
+      responses:
+        "200":
+          description: The grant as it stands now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessGrantResult" }
+        "400":
+          description: |
+            The grant is unknown or not waiting for setup, the step is
+            unknown, or it is the credential step.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Store the credential in the vault to finish this step }
+
+  /api/access-grants/{id}/revoke:
+    post:
+      summary: Revoke an access grant
+      description: |
+        Revokes the grant and deletes its credential ciphertext, so no later
+        run can read through it; a new proposal starts a new grant. Revoking a
+        revoked grant changes nothing and answers the same way. Audited.
+      parameters:
+        - $ref: "#/components/parameters/AccessGrantId"
+      responses:
+        "200":
+          description: The revoked grant.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessGrantResult" }
+        "404":
+          description: No grant has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown access grant }
+
+  /api/access-inventory:
+    get:
+      summary: List every access grant
+      description: |
+        Settings › External access: every environment access grant across
+        projects, newest first, each with its project's name, the read scope
+        the agent described, the conversation that asked, the identity
+        approval waiting on the user (if any) and the writes approved through
+        it. Approving and revoking go through the approval and revoke routes.
+      responses:
+        "200":
+          description: The grants.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  grants: { type: array, items: { $ref: "#/components/schemas/AccessInventoryEntry" } }
+                required: [grants]
+              example:
+                grants:
+                  - id: gnt_a07ee5d245
+                    projectId: proj_notes
+                    environment: Notes / Staging
+                    kind: cloud project
+                    identity: autopilot-reader
+                    state: awaiting_identity
+                    stateLabel: Awaiting identity approval
+                    setupMode: manual
+                    setup:
+                      - id: credential
+                        owner: Environment administrator
+                        text: Store the issued agent credential for this environment in the vault.
+                        kind: credential
+                        done: false
+                    approvedBy: null
+                    approvedAt: null
+                    lastUsedAt: null
+                    revokedAt: null
+                    createdAt: "2026-11-27T02:24:59.543Z"
+                    projectName: Notes API
+                    readScope: Set up this agent identity through manual steps. Read access becomes retained after setup verification.
+                    source: Look into the staging errors
+                    pendingApprovalId: apv_d2ce150ed8
+                    writes: []
+
+  /api/broker/settings:
+    get:
+      summary: Read the credential broker's settings
+      description: |
+        Whether the broker is available (the API has `AUTOPILOT_BROKER_SECRET_KEY`),
+        its X25519 public key for the native app to seal the vault key to,
+        whether the vault key is sealed to it, every subscription account and,
+        per subscription harness, the account in use, its billing label and
+        the action the user should take. Metadata only: no refresh token,
+        access token or ciphertext.
+      responses:
+        "200":
+          description: The broker's settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrokerSettingsView" }
+              examples:
+                available:
+                  summary: A configured broker with one account
+                  value:
+                    available: true
+                    detail: null
+                    publicKey: "x25519:HbB1DKGM8QBKVIPPOViVAJEL-js_XTL3oAXGLQ3B_zs"
+                    vaultKeySealed: true
+                    accounts:
+                      - &account
+                        id: bracct_500a7f20ea
+                        profileId: null
+                        harnessId: codex
+                        harnessName: Codex
+                        displayName: Work
+                        accountId: acct-1
+                        planType: plus
+                        status: active
+                        statusReason: null
+                        reconnectReason: null
+                        billingEvidence: unverified
+                        billingLabel: Subscription usage (unverified)
+                        accessTokenExpiresAt: null
+                        lastRefreshAt: null
+                        lastMintAt: null
+                        revokedAt: null
+                        createdAt: "2026-11-27T02:23:21.952Z"
+                        updatedAt: "2026-11-27T02:23:21.952Z"
+                    harnesses:
+                      - { harnessId: codex, harnessName: Codex, account: *account, billingLabel: Subscription usage (unverified), action: null }
+                      - { harnessId: grok, harnessName: Grok, account: null, billingLabel: API credits, action: Connect a subscription account }
+                unavailable:
+                  summary: No broker key configured
+                  value:
+                    available: false
+                    detail: Set AUTOPILOT_BROKER_SECRET_KEY (or _FILE) in the API environment to start the credential broker.
+                    publicKey: null
+                    vaultKeySealed: false
+                    accounts: []
+                    harnesses:
+                      - { harnessId: codex, harnessName: Codex, account: null, billingLabel: API credits, action: Connect a subscription account }
+                      - { harnessId: grok, harnessName: Grok, account: null, billingLabel: API credits, action: Connect a subscription account }
+
+  /api/broker/vault-key:
+    post:
+      summary: Seal the vault key to the broker
+      description: |
+        Stores the install vault key sealed to the broker's public key (from
+        `GET /api/broker/settings`), so the broker can open account
+        ciphertext in memory when it refreshes a token. The API never receives
+        the plaintext key, and it does not check the envelope against its own
+        key here: a wrong envelope fails at the next refresh. Replaces any
+        earlier envelope. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                envelope: { $ref: "#/components/schemas/SealedBoxEnvelope" }
+                fingerprint:
+                  type: string
+                  description: The broker key fingerprint the app sealed to (`bkfp-…`), kept for display. Trimmed and cut to 200 characters.
+              required: [envelope]
+            example:
+              envelope:
+                v: 1
+                alg: x25519-xsalsa20-poly1305-sealedbox
+                ephemeralPublicKey: "x25519:WnUuytNKqONWLT3hqoBhUfu2E0ojl4epoRNylQPf4FU"
+                ciphertext: GQOJC6YSNks2aAtLFcc03TiwUpH1zNFvVrl1hSiREic85lFOVsPcBk0kTdp1jwOsGQOJC6YSNks2aAtLFcc03Q
+              fingerprint: bkfp-3f2a9c01d4e5b6a7c8d9
+      responses:
+        "200":
+          description: Sealed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  fingerprint: { type: [string, "null"], description: The fingerprint as stored; null when none was sent. }
+                required: [ok, fingerprint]
+              example: { ok: true, fingerprint: bkfp-3f2a9c01d4e5b6a7c8d9 }
+        "400":
+          description: "`envelope` is missing or is not a sealed-box envelope."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: The sealed vault key is malformed }
+
+  /api/broker/accounts:
+    post:
+      summary: Connect a subscription account
+      description: |
+        Connects a Codex or Grok subscription account to the credential
+        broker. The refresh token arrives as the native app's ciphertext under
+        the vault key, so the vault must exist. Connecting the same vendor
+        account again (same harness and `accountId`) is a reconnect: it keeps
+        the account's id, clears its failure state and bumps its generation so
+        leases issued before cannot mint. Connected runtimes are told the
+        vault changed. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                harnessId: { type: string, enum: [codex, grok], description: The subscription harness. }
+                accountId: { type: string, minLength: 1, description: The vendor account id (`chatgptAccountId` for Codex); not a secret. Cut to 200 characters. }
+                ciphertext: { $ref: "#/components/schemas/CredentialCiphertext" }
+                displayName: { type: string, description: "Shown in Settings; defaults to `<harness> account`. Cut to 120 characters." }
+                planType: { type: string, description: The vendor plan, such as `plus`. Cut to 60 characters. }
+                profileId: { type: string, description: The harness profile this account is added as; it must exist and belong to the same harness. }
+                tokenEndpoint: { type: string, description: The vendor's OAuth token endpoint; defaults to the harness's. }
+                clientId: { type: string, description: The OAuth client id; defaults to the harness's. }
+                oauthScope: { type: string, description: The OAuth scope; defaults to the harness's. }
+              required: [harnessId, accountId, ciphertext]
+            example:
+              harnessId: codex
+              accountId: acct-1
+              displayName: Work
+              planType: plus
+              ciphertext:
+                v: 1
+                alg: xchacha20poly1305-ietf
+                nonce: jvchPmn2FCtsx-cPIrXF1Ir14qJr65TI
+                ciphertext: xrSc3LVWZWohMmlidwO-aDJ6fCj-54ku2tgYxQObyVaZomT5xNQkJA
+      responses:
+        "200":
+          description: The account as saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessBrokerAccountResult" }
+              example:
+                ok: true
+                account: *account
+        "400":
+          description: |
+            The harness has no subscription sign-in, `accountId` is missing,
+            `ciphertext` is not a ciphertext envelope, no vault exists yet, or
+            `profileId` names no profile of that harness.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Only Codex and Grok support subscription accounts }
+
+  /api/broker/accounts/{id}/reconnect:
+    post:
+      summary: Reconnect a subscription account
+      description: |
+        Gives an existing account (revoked or needing a reconnect included) a
+        new refresh-token `ciphertext`, keeping its id, harness and vendor
+        account; the other fields keep their values unless given. Like
+        connecting, it clears the failure state and bumps the generation.
+        Connected runtimes are told the vault changed. Audited.
+      parameters:
+        - $ref: "#/components/parameters/AccessBrokerAccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ciphertext: { $ref: "#/components/schemas/CredentialCiphertext" }
+                displayName: { type: string }
+                planType: { type: string }
+                tokenEndpoint: { type: string }
+                clientId: { type: string }
+                oauthScope: { type: string }
+              required: [ciphertext]
+            example:
+              ciphertext:
+                v: 1
+                alg: xchacha20poly1305-ietf
+                nonce: 49XvoGIQ-Wh0yBF8U5yT365pNafpwW52
+                ciphertext: nSpx1E5fqPoySLFZW48hG7UAvy2XKrtXYPbh5XcgwE-MhQIRM0JamA
+      responses:
+        "200":
+          description: The account as saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessBrokerAccountResult" }
+        "400":
+          description: "`ciphertext` is not a ciphertext envelope, or the vault no longer exists."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: The refresh token must be the native app's ciphertext envelope }
+        "404":
+          description: No account has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown subscription account }
+
+  /api/broker/accounts/{id}/revoke:
+    post:
+      summary: Revoke a subscription account
+      description: |
+        Revokes the account: its refresh and access token ciphertexts are
+        destroyed and its generation bumped, so a lease issued earlier can no
+        longer mint, and any refresh in flight is abandoned. Connected
+        runtimes are told the vault changed. Audited.
+      parameters:
+        - $ref: "#/components/parameters/AccessBrokerAccountId"
+      responses:
+        "200":
+          description: The revoked account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessBrokerAccountResult" }
+        "404":
+          description: No account has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown subscription account }
+
+  /api/broker/accounts/{id}/billing-evidence:
+    post:
+      summary: Record a live billing test
+      description: |
+        Records that a live billing test passed for the account, so the app
+        labels its runs `Subscription usage` instead of `Subscription usage
+        (unverified)`. Only this explicit operator action does so: a token
+        that mints proves nothing about how the vendor billed it. Audited.
+      parameters:
+        - $ref: "#/components/parameters/AccessBrokerAccountId"
+      responses:
+        "200":
+          description: The account with its evidence recorded.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessBrokerAccountResult" }
+        "404":
+          description: No account has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown subscription account }
+
+  /api/investigations:
+    get:
+      summary: Read the investigation settings
+      description: |
+        Settings › Access: the investigation targets agents have asked for
+        (not revoked), the permission rules, each project's investigation
+        mode, and the approved computers a rule can name.
+      responses:
+        "200":
+          description: The investigation settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessInvestigationsOverview" }
+              example:
+                targets:
+                  - id: itg_7173b13c8a
+                    projectId: proj_notes
+                    projectName: Notes API
+                    name: Dev box
+                    kind: computer
+                    runtimeId: rt_local
+                    computer: local
+                    scope: Read the logs
+                    logs: [/tmp/x.log]
+                    dataDir: null
+                    process: null
+                    port: null
+                    cwd: /tmp
+                    grantId: null
+                    environment: null
+                    envVar: null
+                    login: null
+                    reach: computer
+                    state: approved
+                    approvedBy: local-user
+                    approvedAt: "2026-11-27T02:24:59.638Z"
+                    lastUsedAt: null
+                    lastUsedFor: null
+                    createdAt: "2026-11-27T02:24:59.626Z"
+                rules:
+                  - id: irl_5c1d2e3f4a
+                    level: user
+                    behavior: allow
+                    pattern: Run(git status)
+                    projectId: null
+                    projectName: null
+                    runtimeId: null
+                    computer: null
+                    createdBy: local-user
+                    createdAt: "2026-11-27T02:25:01.120Z"
+                projects:
+                  - { id: proj_notes, name: Notes API, mode: ask }
+                computers:
+                  - { runtimeId: rt_local, name: local, online: true }
+
+  /api/investigations/mode:
+    post:
+      summary: Set a project's investigation mode
+      description: |
+        Sets the default for commands no rule decides in one project: `ask`
+        (every command asks), `acceptReads` (reads run, other commands ask) or
+        `bypass` (nothing asks). Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId: { type: string, description: The project. }
+                mode: { type: string, enum: [ask, acceptReads, bypass] }
+              required: [projectId, mode]
+            example: { projectId: proj_notes, mode: acceptReads }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400":
+          description: The mode is not one of the three, or the project is unknown.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Mode is ask, acceptReads or bypass" }
+
+  /api/investigations/rules:
+    post:
+      summary: Add an investigation rule
+      description: |
+        Adds a permission rule, in Claude Code's model: a `level` (a user rule
+        applies everywhere, a project rule to one project, a computer rule to
+        one computer), a `behavior` (allow, ask or deny) and a `pattern`:
+        `Run(<command glob>)`, `Read(<path glob>)` or `Fetch(<url glob>)`, or
+        the bare tool for any. Neither `projectId` nor `runtimeId` is checked
+        against what exists. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                level: { type: string, enum: [user, project, computer] }
+                behavior: { type: string, enum: [allow, ask, deny] }
+                pattern:
+                  type: string
+                  pattern: "^(Run|Read|Fetch)(\\(.*\\))?$"
+                  description: The rule, such as `Run(git status)` or `Read(~/Library/Logs/**)`. Trimmed and cut to 2000 characters.
+                projectId: { type: string, description: The project a project rule belongs to; required for `project`, and narrows any other level to that project. }
+                runtimeId: { type: string, description: The computer a computer rule belongs to; required for `computer`, and narrows any other level to that computer. }
+              required: [level, behavior, pattern]
+            example: { level: project, behavior: allow, pattern: Run(git status), projectId: proj_notes }
+      responses:
+        "200":
+          description: The rule was added.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  id: { type: string, description: "The new rule's id (`irl_…`)." }
+                required: [ok, id]
+              example: { ok: true, id: irl_5c1d2e3f4a }
+        "400":
+          description: |
+            The level, behavior or pattern is not valid, or a project or
+            computer rule does not name its project or computer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "A rule is Run(…), Read(…) or Fetch(…), such as Run(git status) or Read(~/Library/Logs/**)" }
+
+  /api/investigations/rules/{id}:
+    post:
+      summary: Set an investigation rule's reach
+      description: |
+        Narrows a rule to the computer it was written for (`computer`) or
+        widens it to every computer of its project (`project`). A rule never
+        written for one computer cannot be narrowed, and a computer rule
+        cannot be widened. Audited.
+      parameters:
+        - $ref: "#/components/parameters/AccessInvestigationRuleId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccessReachInput" }
+            example: { reach: project }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400":
+          description: |
+            The reach is not `computer` or `project`, the rule is unknown, or
+            the rule cannot take that reach.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: This rule was not written for one computer; add a rule for the computer instead }
+
+  /api/investigations/rules/{id}/revoke:
+    post:
+      summary: Delete an investigation rule
+      description: Deletes the rule. Audited.
+      parameters:
+        - $ref: "#/components/parameters/AccessInvestigationRuleId"
+      responses:
+        "200":
+          description: Deleted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400":
+          description: No rule has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Unknown rule }
+
+  /api/investigations/targets/{id}:
+    post:
+      summary: Set an investigation target's reach
+      description: |
+        Sets where the target's approval applies: the computer it was asked
+        for (`computer`) or every computer the project uses (`project`).
+        Audited.
+      parameters:
+        - $ref: "#/components/parameters/AccessInvestigationTargetId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccessReachInput" }
+            example: { reach: project }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400":
+          description: The reach is not `computer` or `project`, or the target is unknown or revoked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Unknown target }
+
+  /api/investigations/targets/{id}/revoke:
+    post:
+      summary: Revoke an investigation target
+      description: |
+        Revokes the target, so the next read of it asks for approval again,
+        even in a run that is going on now. Audited.
+      parameters:
+        - $ref: "#/components/parameters/AccessInvestigationTargetId"
+      responses:
+        "200":
+          description: Revoked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400":
+          description: No target has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Unknown target }
+
+  /api/investigations/watches/{id}/stop:
+    post:
+      summary: Stop an investigation watch
+      description: |
+        Stops a running watch (a log or command an agent is following on a
+        computer) on the user's behalf, from the watching bar. The worker is
+        told to stop; if the computer is gone, the watch ends at once. A watch
+        that already stopped answers the same way. Watches live in the API's
+        memory, so none survives a restart.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "The watch's id (`iwt_…`)."
+          schema: { type: string }
+          example: iwt_13fc7f150a
+      responses:
+        "200":
+          description: The watch is stopped or stopping.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  state: { type: string, const: stopped }
+                  message: { type: string, description: "`Stopped by the user`, or `Already stopped.`" }
+                required: [ok, state, message]
+              example: { ok: true, state: stopped, message: Stopped by the user }
+        "400":
+          description: No running or recent watch has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Unknown watch }
+
+components:
+  parameters:
+    AccessGrantId:
+      name: id
+      in: path
+      required: true
+      description: "The grant's id (`gnt_…`)."
+      schema: { type: string }
+      example: gnt_a07ee5d245
+    AccessBrokerAccountId:
+      name: id
+      in: path
+      required: true
+      description: "The subscription account's id (`bracct_…`)."
+      schema: { type: string }
+      example: bracct_500a7f20ea
+    AccessInvestigationRuleId:
+      name: id
+      in: path
+      required: true
+      description: "The rule's id (`irl_…`)."
+      schema: { type: string }
+      example: irl_5c1d2e3f4a
+    AccessInvestigationTargetId:
+      name: id
+      in: path
+      required: true
+      description: "The target's id (`itg_…`)."
+      schema: { type: string }
+      example: itg_7173b13c8a
+  schemas:
+    AccessGrantResult:
+      type: object
+      properties:
+        ok: { type: boolean, const: true }
+        grant: { $ref: "#/components/schemas/AccessGrantView" }
+      required: [ok, grant]
+    AccessBrokerAccountResult:
+      type: object
+      properties:
+        ok: { type: boolean, const: true }
+        account: { $ref: "#/components/schemas/BrokerAccountView" }
+      required: [ok, account]
+    AccessReachInput:
+      type: object
+      properties:
+        reach:
+          type: string
+          enum: [computer, project]
+          description: "`computer`: only the computer it was asked or written for. `project`: every computer the project uses."
+      required: [reach]
+    AccessInvestigationsOverview:
+      type: object
+      properties:
+        targets: { type: array, items: { $ref: "#/components/schemas/InvestigationTargetView" }, description: Targets that are not revoked, newest first. }
+        rules: { type: array, items: { $ref: "#/components/schemas/InvestigationRuleView" }, description: Every rule, oldest first. }
+        projects:
+          type: array
+          description: Every project with its investigation mode.
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              mode: { type: string, enum: [ask, acceptReads, bypass] }
+            required: [id, name, mode]
+        computers:
+          type: array
+          description: The approved computers (runtimes) a rule can name.
+          items:
+            type: object
+            properties:
+              runtimeId: { type: string }
+              name: { type: string }
+              online: { type: boolean }
+            required: [runtimeId, name, online]
+      required: [targets, rules, projects, computers]

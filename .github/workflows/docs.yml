@@ -1,0 +1,47 @@
+name: Docs
+
+# The developer portal is generated from and checked against the code
+# (tools/dev-portal). Every pull request runs the check, whatever it touches:
+# a route, command, crate or MCP tool added without its docs fails here, and so
+# does a page that names a file, script or identifier the code no longer has.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: docs-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm docs:check
+      - run: pnpm --filter @autopilot/dev-portal test
+
+  # Tells the portal site (apps/docs in kadima-tech/autopilot-web) to rebuild from this
+  # commit. Needs the PORTAL_DISPATCH_TOKEN secret: a token allowed to create
+  # repository dispatch events on that repository. Without it this is skipped.
+  publish:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      TOKEN: ${{ secrets.PORTAL_DISPATCH_TOKEN }}
+    steps:
+      - if: env.TOKEN != ''
+        run: |
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/kadima-tech/autopilot-web/dispatches \
+            -d "{\"event_type\":\"autopilot-docs\",\"client_payload\":{\"sha\":\"$GITHUB_SHA\"}}"

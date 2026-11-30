@@ -15,7 +15,7 @@ SIGINT/SIGTERM. The passphrase is HKDF-SHA256 of the runtime's X25519 device key
 (`apps/worker/src/identity.rs`, the key the control plane approves),
 so there is no second key store. An approved device unlocks at start with no
 prompt. What a worker can read at runtime is unchanged; archiving a workstream
-still deletes its worktree (`releaseGitWorktrees`, inside the volume).
+still deletes its worktree (`release_git_worktrees` in `apps/worker/src/workspace.rs`, inside the volume).
 
 ## One worker per data directory
 

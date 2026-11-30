@@ -1,7 +1,7 @@
 [package]
 name = "autopilot-shared"
 version = "0.1.0"
-description = "API client, surface routing and theme tokens shared by the Tauri shell and native views"
+description = "Pure logic the native app's crates share: the API client, surface routing, theme tokens and the lenient read models, with unit tests"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true

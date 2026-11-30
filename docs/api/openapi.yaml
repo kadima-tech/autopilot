@@ -1,0 +1,109 @@
+# The Autopilot control plane's HTTP API, as OpenAPI 3.1.
+#
+# This file holds what every area shares; each area's routes are documented in
+# docs/api/<area>.yaml, listed in "x-areas" in the order the reference shows
+# them. tools/dev-portal bundles them into docs/portal/reference/openapi.json
+# and adds, from the code, each operation's security (unless the route is
+# exempt from the operator token), which process serves it, and every schema
+# named with $ref but defined in no area: those come from the contracts' zod
+# schemas and TypeScript types of that name. See docs/portal/contributing-docs.md.
+openapi: 3.1.0
+info:
+  title: Autopilot control plane API
+  version: "1"
+  summary: Projects, workstreams, runs, plugins and settings of one Autopilot control plane.
+  description: |
+    One HTTP API on one port serves the native app, workers, agent runs and
+    external MCP clients. Reads are `GET` routes returning JSON; most writes
+    are commands (`POST /api/commands`). Bodies are JSON and times are ISO 8601
+    UTC strings.
+
+    Every route and every response here is checked against the code: the
+    route list is read from the code that registers each route, schemas named
+    after a contract type are generated from it, and the contract tests in
+    `tools/dev-portal/src/contract` hold the running API to every documented
+    response. A response marked unverified has no test exercising it yet.
+servers:
+  - url: http://127.0.0.1:3001
+    description: A local stack (`pnpm dev`)
+x-areas:
+  - system
+  - core
+  - projects
+  - workstreams
+  - planning
+  - design
+  - memory
+  - computers
+  - routing
+  - access
+  - tools
+  - agent
+  - mcp
+  - transport
+
+components:
+  securitySchemes:
+    operatorToken:
+      type: http
+      scheme: bearer
+      description: |
+        The operator token (`AUTOPILOT_API_TOKEN`). Only enforced when it is set;
+        a local stack binds to 127.0.0.1 and asks for nothing.
+    operatorSession:
+      type: apiKey
+      in: cookie
+      name: autopilot_session
+      description: |
+        The session cookie `POST /api/auth/login` sets from the operator token.
+        A write carrying only the cookie must come from the same origin.
+    leaseToken:
+      type: http
+      scheme: bearer
+      description: |
+        A run's or chat turn's own token, given to it with its lease. Agents send
+        it through the `autopilot` CLI inside the run.
+    mcpClientToken:
+      type: http
+      scheme: bearer
+      description: An external MCP client's token (`apmcp_…`), minted once by `POST /api/mcp/clients`.
+
+  schemas:
+    Error:
+      type: object
+      description: "A refusal. Most routes also send `ok: false`."
+      properties:
+        ok: { type: boolean, const: false }
+        error: { type: string, description: A sentence saying what went wrong. }
+      required: [error]
+    FastifyError:
+      type: object
+      description: An error raised before or outside a handler (an unparseable body, an uncaught exception).
+      properties:
+        statusCode: { type: integer }
+        code: { type: string }
+        error: { type: string }
+        message: { type: string }
+      required: [statusCode, error, message]
+
+  responses:
+    Unauthorized:
+      description: |
+        The operator token is required (`AUTOPILOT_API_TOKEN` is set) and the
+        request carried neither it nor a valid session cookie.
+      headers:
+        x-autopilot-auth: { description: Always `required`., schema: { type: string, const: required } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: authentication required }
+    NotFound:
+      description: Nothing with that id.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    BadRequest:
+      description: The request is invalid; `error` names the first problem.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }

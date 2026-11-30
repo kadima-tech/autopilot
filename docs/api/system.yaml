@@ -1,0 +1,678 @@
+# System and session: see docs/api/openapi.yaml for how this file is used.
+tag:
+  name: System and session
+  description: |
+    Health, the running build and its updates, signing in with the operator
+    token, install-wide settings, recorded usage, diagnostics, and the
+    GitHub-backed routes the native app uses for its own dev builds and bug
+    reports.
+
+paths:
+  /api/app-releases/assets/{id}:
+    get:
+      summary: Download a native dev build
+      description: |
+        Streams one release asset of the Autopilot repository (the native app's
+        dev build bundle), downloaded from GitHub with the control plane's own
+        GitHub credential, since the repository is private. The app takes the
+        id from `GET /api/app-releases/dev`. The repository is
+        `AUTOPILOT_APP_RELEASE_REPO` when set.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The release asset's numeric id on GitHub.
+          schema: { type: string, pattern: "^[0-9]+$" }
+          example: "1007"
+      responses:
+        "200":
+          description: The asset's bytes, with GitHub's `content-length` when it sent one.
+          x-unverified: true
+          x-unverified-reason: Downloads a release asset from GitHub, which needs a GitHub credential and network access.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "400":
+          description: The id is not a number.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: An asset id is a number }
+        "502":
+          description: |
+            The control plane has no GitHub credential, GitHub rejected it, or
+            GitHub did not answer the download with the asset.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                ok: false
+                error: The control plane has no GitHub credential to read Autopilot's dev builds. Set GITHUB_TOKEN (or GH_TOKEN) for the API process, or run `gh auth login`.
+
+  /api/app-releases/dev:
+    get:
+      summary: Read the newest native dev build
+      description: |
+        The newest dev build of the native app: the highest-numbered `dev-`
+        prerelease of the Autopilot repository on GitHub whose notes carry the
+        build's facts, with its version, build number, commit, `sha256` and
+        bundle asset. `release` is null when there is none. Read with the
+        control plane's GitHub credential, since the repository is private.
+      responses:
+        "200":
+          description: The newest dev build, or null.
+          x-unverified: true
+          x-unverified-reason: Reads the repository's releases from GitHub, which needs a GitHub credential and network access.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DevBuildAnswer" }
+              example:
+                release:
+                  tag: dev-412
+                  version: 0.1.0
+                  build: 412
+                  commit: 3f1c9a2b7d4e5f60718293a4b5c6d7e8f9012345
+                  publishedAt: "2026-11-27T10:00:00Z"
+                  url: https://github.com/kadima-tech/autopilot/releases/tag/dev-412
+                  sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+                  asset: { id: 1007, name: Autopilot-dev-412.zip, size: 48211200 }
+        "502":
+          description: The control plane has no GitHub credential, GitHub rejected it, or reading the releases failed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                ok: false
+                error: The control plane has no GitHub credential to read Autopilot's dev builds. Set GITHUB_TOKEN (or GH_TOKEN) for the API process, or run `gh auth login`.
+
+  /api/auth/login:
+    post:
+      summary: Sign in with the operator token
+      description: |
+        Checks `token` against the operator token (`AUTOPILOT_API_TOKEN`) and,
+        when it matches, sets the `autopilot_session` cookie (HttpOnly,
+        SameSite=Lax, 30 days; Secure over HTTPS), which then stands in for the
+        token. A request carrying an `Origin` must come from the same origin. A
+        refusal is delayed by 400 ms. When the control plane has no operator
+        token, nothing is checked and the answer says `required: false`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token: { type: string, description: The operator token. Surrounding spaces are ignored. }
+              required: [token]
+            example: { token: 3c9f0e7a1b2d4c6e8f0a1b2c3d4e5f60 }
+      responses:
+        "200":
+          description: |
+            Signed in, with the cookie in `set-cookie`; or, with no operator
+            token configured, `required: false` and no cookie.
+          headers:
+            set-cookie:
+              description: "`autopilot_session=…; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`, when signing in."
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  required: { type: boolean, const: false, description: Present only when the control plane needs no token. }
+                required: [ok]
+              examples:
+                signedIn: { summary: Signed in, value: { ok: true } }
+                noToken: { summary: No operator token configured, value: { ok: true, required: false } }
+        "401":
+          description: The token is missing or wrong, or the request came from another origin.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: invalid token }
+
+  /api/auth/logout:
+    post:
+      summary: Sign out
+      description: Clears the `autopilot_session` cookie. It needs no credential and always succeeds.
+      security: []
+      responses:
+        "200":
+          description: Signed out; `set-cookie` expires the cookie.
+          headers:
+            set-cookie:
+              description: "`autopilot_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+
+  /api/auth/session:
+    get:
+      summary: Read the session state
+      description: |
+        Whether the control plane requires the operator token (`required`) and
+        whether this request's bearer token or session cookie would be
+        accepted (`authenticated`). It needs no credential, so a client calls it
+        first to decide whether to ask for the token. With no operator token
+        configured, every request is authenticated.
+      security: []
+      responses:
+        "200":
+          description: The session state.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  required: { type: boolean, description: Whether the operator token is required. }
+                  authenticated: { type: boolean, description: Whether this request's credentials are accepted. }
+                required: [required, authenticated]
+              example: { required: true, authenticated: false }
+
+  /api/bug-reports:
+    post:
+      summary: File a bug report
+      description: |
+        Files the report as an issue with the `bug` label in the Autopilot
+        repository (`AUTOPILOT_BUG_REPORT_REPO` when set), with the control
+        plane's GitHub credential. The body is built from `description` and the
+        app's `context`; a screenshot is committed to the repository's
+        `bug-report-assets` branch and linked, and `earlierIssues`, with earlier
+        reports of the same failing call, are linked with their pull requests.
+        Whatever could not be done (the screenshot, the label, reading earlier
+        issues) is listed in `warnings` rather than failing the report. With
+        `AUTOPILOT_BUG_REPORT_DRY_RUN` set, nothing is sent to GitHub and the
+        answer carries the body that would have been filed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BugReportRequest" }
+      responses:
+        "200":
+          description: Filed (or, in a dry run, built), with any warnings.
+          x-unverified: true
+          x-unverified-reason: Files an issue on GitHub, which needs a GitHub credential and network access.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BugReportResult" }
+              example:
+                ok: true
+                dryRun: false
+                issue: { number: 612, url: https://github.com/kadima-tech/autopilot/issues/612 }
+                screenshotUrl: null
+                warnings: []
+                earlier: []
+                body: "<!-- autopilot:bug-report v1 -->\n\nThe board does not refresh."
+        "400":
+          description: The body is not a valid report (the first problem is named), or the screenshot is not a PNG, JPEG or WebP data URL, is empty or is over 8 MB.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "Invalid bug report — title: A title is required" }
+        "502":
+          description: The control plane has no GitHub credential, GitHub rejected it, or creating the issue failed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                ok: false
+                error: No GitHub credential is available to file the issue. Set GITHUB_TOKEN (or GH_TOKEN) for the API process, or run `gh auth login`.
+
+  /api/debug/leases:
+    get:
+      summary: List recent leases
+      description: |
+        The 50 most recently created lease rows, newest first, as stored (snake
+        case columns), for debugging run dispatch. Each row is the whole
+        stored lease, including the tokens it hands its run.
+      responses:
+        "200":
+          description: The lease rows.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SystemLeaseRow" }
+              example: []
+
+  /api/debug/memory:
+    get:
+      summary: Read the API's memory use
+      description: |
+        The API process's Node memory usage in bytes, its uptime and the number
+        of listeners on the event bus. Every open event stream holds one
+        listener, so a count that keeps climbing while no client is open points
+        at a leaked stream.
+      responses:
+        "200":
+          description: The figures.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rss: { type: integer, description: Resident set size. }
+                  heapTotal: { type: integer }
+                  heapUsed: { type: integer }
+                  external: { type: integer }
+                  arrayBuffers: { type: integer }
+                  uptimeSeconds: { type: integer }
+                  busListeners: { type: integer, description: Listeners on the event bus. }
+                required: [rss, heapTotal, heapUsed, external, arrayBuffers, uptimeSeconds, busListeners]
+              example:
+                rss: 580694016
+                heapTotal: 90230784
+                heapUsed: 63993112
+                external: 218159827
+                arrayBuffers: 53353598
+                uptimeSeconds: 6
+                busListeners: 2
+
+  /api/debug/projection/{id}:
+    get:
+      summary: Read a workstream's projection
+      description: |
+        The workstream as the views project it, and how many events its log
+        holds, for checking a projection against the log. An unknown id gives
+        a null workstream and no events rather than a 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The workstream's id (`ws_…`).
+          schema: { type: string }
+          example: ws_7a2f6d318b
+      responses:
+        "200":
+          description: The projection and the event count.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  workstream:
+                    oneOf:
+                      - $ref: "#/components/schemas/WorkstreamView"
+                      - type: "null"
+                  eventCount: { type: integer, description: Events in the workstream's log. }
+                required: [workstream, eventCount]
+              example: { workstream: null, eventCount: 0 }
+
+  /api/debug/runs/{id}:
+    get:
+      summary: Read a run's recovery evidence
+      description: |
+        One run with what a restart or a lost lease leaves behind: the stored
+        run row, its recovery checkpoint, its worktrees, a summary of its
+        workstream and its full event log in order. Rows are as stored, in snake
+        case, with times as ISO strings.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The run's id (`run_…`).
+          schema: { type: string }
+          example: run_9d3662807d
+      responses:
+        "200":
+          description: The run and its evidence.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  run: { $ref: "#/components/schemas/SystemRunRow" }
+                  checkpoint:
+                    description: The run's recovery checkpoint (the stored `run_checkpoints` row); null before the run first reports progress.
+                    oneOf:
+                      - $ref: "#/components/schemas/SystemRunCheckpointRow"
+                      - type: "null"
+                  worktrees:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        path: { type: string }
+                        branch: { type: [string, "null"] }
+                        base_ref: { type: [string, "null"] }
+                        status: { type: string }
+                        createdAt: { type: [string, "null"], format: date-time }
+                      required: [id, path, branch, base_ref, status, createdAt]
+                  workstream:
+                    description: The run's workstream, with how many runs it and the run's task have; null if it is gone.
+                    oneOf:
+                      - type: object
+                        properties:
+                          id: { type: string }
+                          pr_url: { type: [string, "null"] }
+                          pr_number: { type: [integer, "null"] }
+                          pr_provider: { type: [string, "null"] }
+                          run_count: { type: integer }
+                          task_run_count: { type: integer }
+                        required: [id, pr_url, pr_number, pr_provider, run_count, task_run_count]
+                      - type: "null"
+                  events:
+                    type: array
+                    description: The run's events, oldest first.
+                    items:
+                      type: object
+                      properties:
+                        seq: { type: integer }
+                        type: { type: string, description: "The event type, such as `run.queued`." }
+                        payload: { type: object, description: The event's payload. }
+                        actorId: { type: string }
+                        createdAt: { type: string, format: date-time }
+                      required: [seq, type, payload, actorId, createdAt]
+                required: [run, checkpoint, worktrees, workstream, events]
+              example:
+                run:
+                  id: run_9d3662807d
+                  task_id: task_2883310304
+                  workstream_id: ws_7a2f6d318b
+                  attempt: 1
+                  status: queued
+                  adapter: scripted
+                  model: scripted/deterministic
+                  runtime_id: null
+                  started_at: null
+                  finished_at: null
+                  created_at: "2026-11-27T10:00:00.000Z"
+                worktrees: []
+                workstream: { id: ws_7a2f6d318b, pr_url: null, pr_number: null, pr_provider: null, run_count: 1, task_run_count: 1 }
+                checkpoint: null
+                events:
+                  - seq: 4
+                    type: run.queued
+                    payload: { runId: run_9d3662807d, taskId: task_2883310304, attempt: 1, adapter: scripted, model: scripted/deterministic }
+                    actorId: local-user
+                    createdAt: "2026-11-27T10:00:00.004Z"
+        "404":
+          description: No run has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown run }
+
+  /api/health:
+    get:
+      summary: Check health
+      description: Answers as soon as the API is up, with the server's clock. It needs no credential.
+      security: []
+      responses:
+        "200":
+          description: The API is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  now: { type: string, format: date-time, description: The server's time. }
+                required: [ok, now]
+              example: { ok: true, now: "2026-11-27T10:00:00.000Z" }
+
+  /api/settings:
+    get:
+      summary: Read the install's settings
+      description: |
+        The settings that apply to the whole install: automatic updates, the
+        harness fallback order, the harness defaults every project inherits,
+        and whether an install-wide Jev key is configured (never the key).
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppSettings" }
+              example: { autoUpdate: true, jev: { configured: false, source: null } }
+    post:
+      summary: Save the install's settings (POST)
+      description: The same as `PUT /api/settings`, for clients that cannot send a PUT.
+      requestBody:
+        $ref: "#/components/requestBodies/SystemSettingsUpdate"
+      responses:
+        "200":
+          $ref: "#/components/responses/SystemSettingsSaved"
+        "400":
+          $ref: "#/components/responses/SystemSettingsRefused"
+    put:
+      summary: Save the install's settings
+      description: |
+        Saves the settings given, through the `app.settings.update` command;
+        the ones left out keep their values. `jevApiKey` stores the install-wide
+        Jev key (null or empty revokes it) and is never returned.
+      requestBody:
+        $ref: "#/components/requestBodies/SystemSettingsUpdate"
+      responses:
+        "200":
+          $ref: "#/components/responses/SystemSettingsSaved"
+        "400":
+          $ref: "#/components/responses/SystemSettingsRefused"
+
+  /api/updates:
+    get:
+      summary: Check for updates
+      description: |
+        Fetches `main` from the checkout's `origin` and compares it with the
+        running commit: `behind` is true when origin has commits this build
+        does not, listed newest first (at most 20). This poll is also the
+        automatic-update tick: when automatic updates are on, the build is
+        behind and no run is active, the update is applied here (`applied`),
+        and the process restarts; with a run active it waits
+        (`waitingForRun`). A failed fetch is not an error status: the answer
+        carries `error`, with `behind: false`.
+      responses:
+        "200":
+          description: The update status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SystemUpdateCheck" }
+              examples:
+                behind:
+                  summary: Behind origin, waiting for a run
+                  value:
+                    behind: true
+                    currentSha: 3f1c9a2b7d4e5f60718293a4b5c6d7e8f9012345
+                    remoteSha: 8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b
+                    commits: [{ sha: 8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b, subject: Fix the board refresh, date: "2026-11-27T09:00:00+00:00" }]
+                    autoUpdate: true
+                    activeRuns: 1
+                    waitingForRun: true
+                    applied: false
+                fetchFailed:
+                  summary: origin could not be fetched
+                  value:
+                    behind: false
+                    currentSha: ""
+                    remoteSha: ""
+                    commits: []
+                    error: " Please make sure you have the correct access rights and the repository exists."
+                    autoUpdate: true
+                    activeRuns: 0
+                    waitingForRun: false
+                    applied: false
+
+  /api/usage:
+    get:
+      summary: Read recorded usage
+      description: |
+        What runs consumed (tokens, cost, time) as their harnesses reported it,
+        per run, per task and per harness and model, for the status bar and its
+        detail view. A run whose harness reported nothing counts as
+        unavailable, not as zero. `since` wins over `period`.
+      parameters:
+        - name: projectId
+          in: query
+          description: Only this project's runs.
+          schema: { type: string }
+          example: proj_notes
+        - name: since
+          in: query
+          description: Only runs since this time, in epoch milliseconds (the app's session start). Ignored unless a positive number.
+          schema: { type: integer, minimum: 1 }
+          example: 1795773600000
+        - name: period
+          in: query
+          description: Only runs in the last 7 (`week`) or 30 (`month`) days. Any other value means all time.
+          schema: { type: string, enum: [week, month] }
+      responses:
+        "200":
+          description: The usage report.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  usage: { $ref: "#/components/schemas/UsageReport" }
+                required: [usage]
+              example:
+                usage:
+                  projectId: proj_notes
+                  since: null
+                  until: "2026-11-27T10:00:00.000Z"
+                  totals: { inputTokens: null, outputTokens: null, costUsd: null, durationMs: null, runs: 0, measuredRuns: 0, unavailableRuns: 0 }
+                  runs: []
+                  byTask: []
+                  byHarness: []
+                  updatedAt: null
+        "404":
+          description: "`projectId` names no project."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: unknown project }
+
+  /api/version:
+    get:
+      summary: Read the running build
+      description: |
+        The commit the API process started from, its branch and when it
+        started. `sha` falls back to `AUTOPILOT_COMMIT` in a container image
+        without git, and both are empty when neither is known.
+      responses:
+        "200":
+          description: The running build.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppVersion" }
+              example: { sha: 3f1c9a2b7d4e5f60718293a4b5c6d7e8f9012345, branch: main, startedAt: "2026-11-27T09:58:12.000Z" }
+
+components:
+  requestBodies:
+    SystemSettingsUpdate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            description: The settings to change; at least one.
+            properties:
+              autoUpdate: { type: boolean, description: Apply updates automatically while no run is active. }
+              harnessFallbackOrder:
+                type: array
+                maxItems: 32
+                items: { type: string, minLength: 1, maxLength: 80 }
+                description: Harnesses every chat surface tries, in order, when nothing else picks one. Duplicates are dropped.
+              harnessDefaults:
+                type: object
+                description: Replaces the harness defaults every project inherits; checked like a project's harness settings.
+              jevApiKey:
+                type: [string, "null"]
+                maxLength: 512
+                description: The install-wide Jev key. Write-only; null or empty revokes it.
+          example: { autoUpdate: false }
+  responses:
+    SystemSettingsSaved:
+      description: The settings as saved.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ok: { type: boolean, const: true }
+              result:
+                type: object
+                properties:
+                  settings: { $ref: "#/components/schemas/AppSettings" }
+                required: [settings]
+            required: [ok, result]
+          example: { ok: true, result: { settings: { autoUpdate: false, jev: { configured: false, source: null } } } }
+    SystemSettingsRefused:
+      description: |
+        The body is not valid for `app.settings.update` (the first problem is
+        named), names no setting or an unknown one, or a value is invalid.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: No settings provided }
+  schemas:
+    SystemUpdateCheck:
+      type: object
+      properties:
+        behind: { type: boolean, description: Whether origin's main has commits the running build lacks. False once an update was applied. }
+        currentSha: { type: string, description: The running commit; empty when unknown. }
+        remoteSha: { type: string, description: Origin's main; empty when it could not be read. }
+        commits:
+          type: array
+          description: The commits the build is behind, newest first, at most 20.
+          items: { $ref: "#/components/schemas/UpdateCommit" }
+        error: { type: string, description: "Why origin could not be compared, such as a failed fetch: the last three lines of git's error output." }
+        autoUpdate: { type: boolean, description: Whether automatic updates are on. }
+        activeRuns: { type: integer, description: Chat turns queued, leased, running or recovering, which hold an update back. }
+        waitingForRun: { type: boolean, description: An automatic update is due but waits for the active runs. }
+        applied: { type: boolean, description: This poll applied the update; the process restarts. }
+        autoUpdateError: { type: string, description: Why the automatic update this poll tried failed. }
+      required: [behind, currentSha, remoteSha, commits, autoUpdate, activeRuns, waitingForRun, applied]
+    SystemLeaseRow:
+      type: object
+      description: A stored `leases` row. Further columns may appear as the schema grows.
+      properties:
+        id: { type: string }
+        run_id: { type: string }
+        runtime_id: { type: string }
+        epoch: { type: integer, description: The fencing epoch. }
+        status: { type: string }
+        expires_at: { type: [string, "null"], format: date-time }
+        created_at: { type: [string, "null"], format: date-time }
+      required: [id, run_id, runtime_id, epoch, status, expires_at, created_at]
+      additionalProperties: true
+    SystemRunRow:
+      type: object
+      description: The stored `runs` row, with its times as ISO strings. Only the main columns are listed; the row carries every column.
+      properties:
+        id: { type: string }
+        task_id: { type: string }
+        workstream_id: { type: string }
+        attempt: { type: integer }
+        status: { type: string }
+        adapter: { type: string }
+        model: { type: [string, "null"] }
+        runtime_id: { type: [string, "null"] }
+        started_at: { type: [string, "null"], format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+        created_at: { type: [string, "null"], format: date-time }
+      required: [id, task_id, workstream_id, attempt, status, adapter, started_at, finished_at, created_at]
+      additionalProperties: true
+    SystemRunCheckpointRow:
+      type: object
+      description: The stored `run_checkpoints` row, with its times as ISO strings. Only the main columns are listed.
+      properties:
+        run_id: { type: string }
+        workstream_id: { type: string }
+        branch: { type: [string, "null"] }
+        worktree_path: { type: [string, "null"] }
+        steps_done: { type: integer }
+        steps_total: { type: integer }
+        safe_point: { type: string }
+        interruptions: { type: integer }
+        recoveries: { type: integer }
+        last_interrupted_at: { type: [string, "null"], format: date-time }
+        last_resumed_at: { type: [string, "null"], format: date-time }
+        updated_at: { type: [string, "null"], format: date-time }
+      required: [run_id, workstream_id]
+      additionalProperties: true
