@@ -3,6 +3,7 @@ import {
   VIRTUAL_DESKTOP_OPS,
   isVirtualDesktopOp,
   projectVirtualDesktop,
+  type VirtualDesktopKind,
   type VirtualDesktopOp,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
@@ -22,6 +23,7 @@ export interface DesktopHub {
     runtimeId: string;
     runId: string;
     op: VirtualDesktopOp;
+    kind: VirtualDesktopKind;
     image: string;
     args: Record<string, unknown>;
     timeoutMs: number;
@@ -86,6 +88,7 @@ export async function desktopTool(
     runtimeId: caller.runtimeId,
     runId: caller.runId,
     op,
+    kind: setting.kind,
     image: setting.image,
     args,
     timeoutMs: opTimeout(op, body),
@@ -102,19 +105,49 @@ export async function desktopTool(
   };
 }
 
+/** What each kind of desktop is, as the run brief names it. */
+const KIND_BRIEF: Record<VirtualDesktopKind, { what: string; use: string; share: string; open: string; keys: string; limit: string }> = {
+  container: {
+    what: "a throwaway Linux desktop in a container on the run's computer",
+    use: "Use it to launch, see and click through GUI apps (Linux builds, browsers, Electron or cross-platform apps)",
+    share: "/workspace",
+    open: "an executable or script from this checkout",
+    keys: "ctrl+q|return|…",
+    limit: "Containers have no fixed limit; each takes up to 2 CPUs and 4 GB.",
+  },
+  microvm: {
+    what: "a throwaway Linux desktop in its own lightweight virtual machine on the run's computer",
+    use: "Use it to launch, see and click through GUI apps (Linux builds, browsers, Electron or cross-platform apps)",
+    share: "/workspace",
+    open: "an executable or script from this checkout",
+    keys: "ctrl+q|return|…",
+    limit: "Micro virtual machines have no fixed limit; each takes up to 2 CPUs and 4 GB.",
+  },
+  macos: {
+    what: "a throwaway macOS virtual machine on the run's computer",
+    use: "Use it to launch, see and click through GUI and macOS apps (including Autopilot's own native app)",
+    share: "/Volumes/My Shared Files/worktree",
+    open: "an app, bundle or executable from this checkout",
+    keys: "cmd+q|return|…",
+    limit: `At most ${MACOS_GUEST_LIMIT} macOS desktops run on one Mac at once; when the limit is reached \`start\` says so.`,
+  },
+};
+
 /** What an engineering run with the desktop tool is told. */
-export function desktopPrompt(): string {
+export function desktopPrompt(kind: VirtualDesktopKind): string {
+  const brief = KIND_BRIEF[kind];
+  const linux = kind !== "macos";
   return `\n\n## Test in a virtual desktop
 
-This project runs apps under test in a virtual desktop: a throwaway macOS virtual machine on the run's computer. Use it to launch, see and click through GUI and macOS apps (including Autopilot's own native app) instead of the user's screen. Never open windows, move the pointer or type on the user's own desktop; if the desktop cannot start, say so and stop there rather than falling back to the user's computer.
+This project runs apps under test in a virtual desktop: ${brief.what}. ${brief.use} instead of the user's screen. Never open windows, move the pointer or type on the user's own desktop; if the desktop cannot start, say so and stop there rather than falling back to the user's computer.${linux ? " It runs Linux: build the app for Linux (inside the desktop with `exec`, or in this checkout when it targets Linux) — a macOS-only app needs the project's desktop set to macOS." : ""}
 
-    autopilot desktop start                    boot it (the first start downloads the guest image; status shows progress)
-    autopilot desktop open <path> [-- args…]   open an app, bundle or executable from this checkout inside it
+    autopilot desktop start                    boot it (the first start prepares the image; status shows progress)
+    autopilot desktop open <path> [-- args…]   open ${brief.open} inside it
     autopilot desktop screenshot [--out f.png] capture its screen; publish it with autopilot image add
     autopilot desktop click <x> <y> [--right] [--double]   coordinates in the screenshot's pixels
-    autopilot desktop type "<text>"   ·   autopilot desktop key <cmd+q|return|…>
+    autopilot desktop type "<text>"   ·   autopilot desktop key <${brief.keys}>
     autopilot desktop exec -- <command>        run a shell command inside it
     autopilot desktop status   ·   autopilot desktop stop
 
-Build the app in this checkout first: the checkout is shared into the desktop read-only, and \`open\` copies what you name out of it. A server the app needs must listen on an address the desktop can reach (\`status\` names this computer's address as seen from inside); 127.0.0.1 inside the desktop is the desktop itself. At most ${MACOS_GUEST_LIMIT} macOS desktops run on one Mac at once; when the limit is reached \`start\` says so. The desktop is deleted when this run ends, whatever happens, so take the screenshots you need before you finish.`;
+The checkout is shared into the desktop read-only at ${brief.share}, and \`open\` copies what you name out of it. A server the app needs must listen on an address the desktop can reach (\`status\` names this computer's address as seen from inside); 127.0.0.1 inside the desktop is the desktop itself. ${brief.limit} The desktop is deleted when this run ends, whatever happens, so take the screenshots you need before you finish.`;
 }

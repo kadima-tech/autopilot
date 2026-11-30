@@ -307,14 +307,14 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     key: "desktop",
     name: "Drive a virtual desktop",
     description:
-      "Start a throwaway virtual desktop (a macOS virtual machine) on the run's computer, open the app under test in it, take screenshots, click, type and run commands there, so the agent tests GUI and macOS apps without touching the user's own screen, input or apps. Offered only in projects that turned the virtual desktop on; the worker deletes the desktop when the run ends.",
+      "Start a throwaway virtual desktop on the run's computer (the project picks a Linux container, a Linux micro virtual machine or a macOS virtual machine), open the app under test in it, take screenshots, click, type and run commands there, so the agent tests GUI and macOS apps without touching the user's own screen, input or apps. Offered only in projects that turned the virtual desktop on; the worker deletes the desktop when the run ends.",
     permission: "computer:virtual-desktop",
     parameters: [
       param("operation", "string", "start, status, screenshot, click, type, key, exec, open or stop.", true),
       param("x", "number", "For click: the x coordinate in the screenshot's pixels."),
       param("y", "number", "For click: the y coordinate in the screenshot's pixels."),
       param("text", "string", "For type: the text to type."),
-      param("key", "string", "For key: a key with optional modifiers, such as cmd+q or return."),
+      param("key", "string", "For key: a key with optional modifiers, such as cmd+q, ctrl+q or return."),
       param("command", "string", "For exec: the shell command to run inside the desktop."),
       param("path", "string", "For open: the app or executable to open, as a path in the run's checkout."),
     ],

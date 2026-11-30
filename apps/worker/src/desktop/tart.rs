@@ -3,24 +3,20 @@
 //!
 //! Tart is the user's install (Homebrew `cirruslabs/cli/tart`), never
 //! bundled. Every machine the worker makes is named with
-//! [`VM_PREFIX`], so one left by a worker that crashed is found and deleted
+//! [`super::NAME_PREFIX`], so one left by a worker that crashed is found and deleted
 //! when the next one starts.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
 use autopilot_worker_kit::binaries::which_all;
 use autopilot_worker_kit::command::{self, CommandOptions, CommandOutput};
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
-/// Every machine a worker starts is named `autopilot-desktop-<run>`.
-pub const VM_PREFIX: &str = "autopilot-desktop-";
+use super::prepare;
 
 /// The folder the run's checkout is shared as, read-only.
 pub const SHARE_TAG: &str = "worktree";
@@ -28,17 +24,11 @@ pub const SHARE_TAG: &str = "worktree";
 /// Where a macOS guest mounts the shared folders.
 pub const GUEST_SHARE_ROOT: &str = "/Volumes/My Shared Files";
 
-/// The machine name for a run.
-pub fn vm_name(run_id: &str) -> String {
-    let safe: String = run_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
-    format!("{VM_PREFIX}{safe}")
-}
-
 /// Why this computer cannot run a virtual desktop, or `None` when it can.
 pub fn host_unsupported() -> Option<String> {
     if !(cfg!(target_os = "macos") && cfg!(target_arch = "aarch64")) {
         return Some(format!(
-            "virtual desktops need an Apple Silicon Mac (Apple's Virtualization.framework); this computer runs {} on {}",
+            "this kind of virtual desktop needs an Apple Silicon Mac (Apple's Virtualization.framework); this computer runs {} on {}",
             std::env::consts::OS,
             std::env::consts::ARCH
         ));
@@ -135,82 +125,27 @@ impl Tart {
         let _ = self.tart(&["delete", name], Duration::from_secs(120)).await;
     }
 
-    /// Pull `image` in the background, once; `pull_status` reports how far it got.
+    /// Pull `image` in the background, once; [`pull_status`] reports how far it got.
     pub fn start_pull(&self, image: &str) {
-        {
-            let mut table = pulls().lock().unwrap_or_else(|p| p.into_inner());
-            if table.get(image).is_some_and(|pull| pull.lock().unwrap_or_else(|p| p.into_inner()).error.is_none()) {
-                return;
-            }
-            table.insert(image.to_owned(), Arc::new(Mutex::new(Pull::default())));
-        }
-        let state = pulls().lock().unwrap_or_else(|p| p.into_inner()).get(image).cloned().expect("just inserted");
         let (bin, image) = (self.bin.clone(), image.to_owned());
-        tokio::spawn(async move {
-            let result = pull(&bin, &image, &state).await;
-            match result {
-                Ok(()) => {
-                    pulls().lock().unwrap_or_else(|p| p.into_inner()).remove(&image);
-                }
-                Err(err) => state.lock().unwrap_or_else(|p| p.into_inner()).error = Some(err.to_string()),
-            }
+        prepare::start(&pull_key(&image), move |progress| async move {
+            prepare::run_reporting(&bin, &["pull".into(), image.clone()], None, &progress, &format!("downloading {image}")).await
         });
     }
 }
 
-/// A background `tart pull`: its last progress line, or why it failed.
-#[derive(Default)]
-pub struct Pull {
-    pub progress: String,
-    pub error: Option<String>,
-}
-
-fn pulls() -> &'static Mutex<HashMap<String, Arc<Mutex<Pull>>>> {
-    static PULLS: OnceLock<Mutex<HashMap<String, Arc<Mutex<Pull>>>>> = OnceLock::new();
-    PULLS.get_or_init(Default::default)
+fn pull_key(image: &str) -> String {
+    format!("tart:{image}")
 }
 
 /// How a pull of `image` is going: `None` when none runs or ran.
 pub fn pull_status(image: &str) -> Option<Result<String, String>> {
-    let pulls = pulls().lock().unwrap_or_else(|p| p.into_inner());
-    let pull = pulls.get(image)?.lock().unwrap_or_else(|p| p.into_inner());
-    Some(match &pull.error {
-        Some(error) => Err(error.clone()),
-        None => Ok(if pull.progress.is_empty() { "starting".to_owned() } else { pull.progress.clone() }),
-    })
+    prepare::status(&pull_key(image))
 }
 
 /// Forget a failed pull so the next start tries again.
 pub fn forget_failed_pull(image: &str) {
-    let mut pulls = pulls().lock().unwrap_or_else(|p| p.into_inner());
-    if pulls.get(image).is_some_and(|pull| pull.lock().unwrap_or_else(|p| p.into_inner()).error.is_some()) {
-        pulls.remove(image);
-    }
-}
-
-async fn pull(bin: &Path, image: &str, state: &Arc<Mutex<Pull>>) -> Result<()> {
-    let mut child = Command::new(bin).args(["pull", image]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn()?;
-    let stdout = child.stdout.take().expect("piped stdout");
-    let mut lines = BufReader::new(stdout).lines();
-    let mut last = String::new();
-    while let Some(line) = lines.next_line().await? {
-        let line = line.trim().to_owned();
-        if !line.is_empty() {
-            state.lock().unwrap_or_else(|p| p.into_inner()).progress = line.clone();
-            last = line;
-        }
-    }
-    let status = child.wait().await?;
-    if !status.success() {
-        let mut stderr = String::new();
-        if let Some(mut err) = child.stderr.take() {
-            use tokio::io::AsyncReadExt;
-            let _ = err.read_to_string(&mut stderr).await;
-        }
-        let reason = stderr.lines().rfind(|line| !line.trim().is_empty()).unwrap_or(&last).trim().to_owned();
-        bail!("downloading {image} failed: {reason}");
-    }
-    Ok(())
+    prepare::forget_failed(&pull_key(image))
 }
 
 fn last_line(out: &CommandOutput) -> String {
@@ -252,12 +187,6 @@ pub fn limit_refusal(limit: usize, running: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn names_a_machine_after_its_run() {
-        assert_eq!(vm_name("run_1a2b"), "autopilot-desktop-run_1a2b");
-        assert_eq!(vm_name("run/../x"), "autopilot-desktop-run----x");
-    }
 
     #[test]
     fn reads_tart_list() {

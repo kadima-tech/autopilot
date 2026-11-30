@@ -134,7 +134,7 @@ test("agent endpoints answer as documented", async (t) => {
   await api.run("project.addRepository", { projectId: "proj_notes", name: "billing", sourcePath: secondRepo });
 
   const worker = await connectWorker(t, api, {
-    capabilities: { adapters: ["scripted", "codex"], models: [], cwdWorktrees: true, maxConcurrent: 4, protocol: 2, supervisorChat: true, voiceChat: true, desktop: true },
+    capabilities: { adapters: ["scripted", "codex"], models: [], cwdWorktrees: true, maxConcurrent: 4, protocol: 2, supervisorChat: true, voiceChat: true, desktop: true, desktopKinds: ["container", "microvm", "macos"] },
   });
 
   // The vault, and a Codex subscription account in it.
@@ -203,6 +203,7 @@ test("agent endpoints answer as documented", async (t) => {
   const desktopCall = api.call("post", "/api/agent/tools/desktop/{op}", { params: { op: "status" }, token, body: {} });
   const desktopRequest = await worker.waitFor(() => worker.messages.find((message) => message.type === "desktop.exec"), "the desktop.exec request");
   assert.equal(desktopRequest.runId, run.runId);
+  assert.equal(desktopRequest.kind, "container", "the project's kind, the lightest by default");
   worker.send({ type: "workspace.exec.result", requestId: desktopRequest.requestId, ok: true, detail: "No desktop is running for this run.", output: "No desktop is running for this run." });
   assert.equal((await desktopCall).status, 200);
   assert.equal((await api.call("post", "/api/agent/tools/desktop/{op}", { params: { op: "reboot" }, token, body: {} })).status, 400);

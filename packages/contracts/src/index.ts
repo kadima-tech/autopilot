@@ -34,7 +34,7 @@ import { APPLICATION_NAME_MAX, applicationIdSchema, type ProjectApplication } fr
 import { DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
 export { DISCOVERY_ACCESS_ACTION } from "./discovery";
 import type { ProjectTaskInvestigation } from "./repeat-report";
-import type { VirtualDesktopOp } from "./virtual-desktop";
+import type { VirtualDesktopKind, VirtualDesktopOp } from "./virtual-desktop";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
 import type { AccountState } from "./accounts";
 import { AttachmentRef, Id, ImageOutput, MAX_ATTACHMENTS, type AttachmentData } from "./attachments";
@@ -4187,6 +4187,8 @@ export type WorkerHello = {
     investigateLive?: boolean;
     /** Runs `desktop.exec`: it can start a virtual desktop for a run; older workers must not receive one. */
     desktop?: boolean;
+    /** The kinds of virtual desktop it can start; absent with `desktop` means only `macos`, the one kind older workers have. */
+    desktopKinds?: string[];
     /** The commit the worker was built from, when its supervisor knows it. */
     commit?: string;
     /** Why its supervisor cannot update it to the latest main (local changes, another branch, a failed build). */
@@ -4654,7 +4656,9 @@ export type ControlToWorker =
       requestId: string;
       runId: string;
       op: VirtualDesktopOp;
-      /** The guest image `start` boots. */
+      /** Which kind of desktop `start` boots. */
+      kind: VirtualDesktopKind;
+      /** The image `start` boots. */
       image: string;
       /** The operation's arguments: `x`/`y`/`button`/`double` (click), `text` (type), `key`, `command` (exec), `path` (open). */
       args: Record<string, unknown>;

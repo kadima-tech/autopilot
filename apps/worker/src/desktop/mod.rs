@@ -1,20 +1,28 @@
-//! A run's virtual desktop (`desktop.exec`): a throwaway macOS virtual
-//! machine where the agent starts, sees and drives the app under test,
-//! instead of the user's own screen, input and apps.
+//! A run's virtual desktop (`desktop.exec`): a throwaway sandbox where the
+//! agent starts, sees and drives the app under test, instead of the user's
+//! own screen, input and apps.
 //!
-//! The worker owns every desktop. One run has at most one; it is a
-//! copy-on-write clone of the project's guest image, booted with no window
-//! on the host. Its screen and input go through the machine's own VNC
-//! server on loopback ([`rfb`]); commands run in it over SSH ([`guest`]);
-//! the run's checkout is shared into it read-only. When the lease ends,
-//! however it ends, [`release_run`] stops and deletes it, and a worker that
-//! starts deletes any left by one that crashed ([`sweep`]).
+//! Three kinds, lightest first (the project picks one):
+//! - `container`: a Linux desktop in a Docker container ([`linux`]);
+//! - `microvm`: the same Linux desktop in its own lightweight virtual machine
+//!   under Apple's `container` ([`linux`]);
+//! - `macos`: a copy-on-write clone of a macOS guest under Tart ([`tart`]),
+//!   reached over SSH ([`guest`]). Apple allows two per Mac.
 //!
-//! When a desktop cannot start (no Tart, no Apple Silicon, the guest image
-//! still downloading, or Apple's limit of two macOS guests reached) the
-//! call fails and says why. Nothing ever falls back to the user's screen.
+//! Every kind shows its screen and takes input through a VNC server only the
+//! worker reaches ([`rfb`]); none opens a window or sends input on the host.
+//! The worker owns every desktop. One run has at most one; the run's checkout
+//! is shared into it read-only. When the lease ends, however it ends,
+//! [`release_run`] deletes it, and a worker that starts deletes any left by
+//! one that crashed ([`sweep`]).
+//!
+//! When a desktop cannot start (its runtime missing or stopped, the image
+//! still being prepared, or the Mac already running its two macOS guests)
+//! the call fails and says why. Nothing ever falls back to the user's screen.
 
 mod guest;
+mod linux;
+mod prepare;
 mod rfb;
 mod tart;
 
@@ -24,31 +32,90 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
-use autopilot_contracts::virtual_desktop::{is_virtual_desktop_op, MACOS_GUEST_LIMIT, VIRTUAL_DESKTOP_DEFAULT_IMAGE};
+use autopilot_contracts::virtual_desktop::{is_virtual_desktop_op, DesktopKind, MACOS_GUEST_LIMIT, VIRTUAL_DESKTOP_LINUX_IMAGE, VIRTUAL_DESKTOP_MACOS_IMAGE};
 use autopilot_contracts::worker::{DesktopExec, ExecScreenshot, WorkspaceExecResult};
+use autopilot_worker_kit::command::CommandOutput;
 use base64::Engine;
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Child;
 
+use linux::Runtime;
 use tart::Tart;
 
 /// How much of a guest command's output goes back to the agent.
 const OUTPUT_LIMIT: usize = 64 * 1024;
 
-/// How long a desktop may take to boot and sign in.
+/// How long a macOS desktop may take to boot and sign in.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(240);
+
+/// How long a Linux desktop's screen may take to come up.
+const LINUX_BOOT_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Every desktop a worker starts, of any kind, is named `autopilot-desktop-<run>`.
+pub const NAME_PREFIX: &str = "autopilot-desktop-";
+
+/// The desktop name for a run.
+pub fn desktop_name(run_id: &str) -> String {
+    let safe: String = run_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
+    format!("{NAME_PREFIX}{safe}")
+}
+
+/// The kinds this worker can start; each says why when its runtime is missing.
+pub const SUPPORTED_KINDS: [DesktopKind; 3] = DesktopKind::ALL;
 
 /// One run's desktop while it runs.
 struct Desktop {
     name: String,
+    kind: DesktopKind,
     image: String,
-    ip: String,
     vnc: rfb::Endpoint,
     started: Instant,
-    /// `tart run`; killed with the desktop.
-    process: Child,
     shots: u32,
+    guest: Guest,
+}
+
+/// How the worker reaches inside a desktop, by kind.
+enum Guest {
+    /// A macOS guest: `tart run` (killed with the desktop) and its address for SSH.
+    Mac { ip: String, process: Child },
+    /// A Linux container or micro VM, and this computer's address as seen from inside it.
+    Linux { runtime: Runtime, host: String },
+}
+
+impl Desktop {
+    fn keymap(&self) -> rfb::Keymap {
+        match self.guest {
+            Guest::Mac { .. } => rfb::Keymap::MacGuest,
+            Guest::Linux { .. } => rfb::Keymap::X11,
+        }
+    }
+
+    /// Why the desktop is gone, when it stopped on its own.
+    async fn gone(&mut self) -> Option<String> {
+        match &mut self.guest {
+            Guest::Mac { process, .. } => process.try_wait().ok().flatten().map(|status| status.to_string()),
+            Guest::Linux { runtime, .. } => (!runtime.running(&self.name).await).then(|| "it is no longer running".to_owned()),
+        }
+    }
+
+    /// Run `script` inside the desktop as its user.
+    async fn run_script(&self, script: &str, timeout: Duration) -> Result<CommandOutput> {
+        match &self.guest {
+            Guest::Mac { ip, .. } => {
+                let out = guest::ssh(ip, script, timeout).await?;
+                guest::ensure_ran(&out)?;
+                Ok(out)
+            }
+            Guest::Linux { runtime, .. } => {
+                let out = runtime.exec(&self.name, script, timeout).await;
+                if out.spawn_failed {
+                    bail!("could not run {} on this computer: {}", runtime.engine.label(), out.stderr.trim());
+                }
+                Ok(out)
+            }
+        }
+    }
 }
 
 /// What a run's desktop is, or is becoming.
@@ -84,25 +151,39 @@ pub async fn release_run(run_id: &str) -> Option<String> {
     Some(name)
 }
 
-async fn destroy(mut desktop: Desktop) {
-    if let Ok(tart) = Tart::find() {
-        tart.destroy(&desktop.name).await;
+async fn destroy(desktop: Desktop) {
+    match desktop.guest {
+        Guest::Mac { mut process, .. } => {
+            if let Ok(tart) = Tart::find() {
+                tart.destroy(&desktop.name).await;
+            }
+            let _ = process.kill().await;
+        }
+        Guest::Linux { runtime, .. } => runtime.destroy(&desktop.name).await,
     }
-    let _ = desktop.process.kill().await;
 }
 
-/// Delete desktops a previous worker left behind: no run owns them any more.
+/// Delete desktops a previous worker left behind, of every kind: no run owns them any more.
 pub async fn sweep() -> Vec<String> {
-    let Ok(tart) = Tart::find() else { return Vec::new() };
-    let Ok(listed) = tart.list().await else { return Vec::new() };
     let owned: Vec<String> = {
         let runs = runs().lock().unwrap_or_else(|p| p.into_inner());
-        runs.keys().map(|run| tart::vm_name(run)).collect()
+        runs.keys().map(|run| desktop_name(run)).collect()
     };
     let mut removed = Vec::new();
-    for vm in listed.into_iter().filter(|vm| vm.name.starts_with(tart::VM_PREFIX) && !owned.contains(&vm.name)) {
-        tart.destroy(&vm.name).await;
-        removed.push(vm.name);
+    if let Ok(tart) = Tart::find() {
+        if let Ok(listed) = tart.list().await {
+            for vm in listed.into_iter().filter(|vm| vm.name.starts_with(NAME_PREFIX) && !owned.contains(&vm.name)) {
+                tart.destroy(&vm.name).await;
+                removed.push(vm.name);
+            }
+        }
+    }
+    for engine in [linux::Engine::Docker, linux::Engine::AppleContainer] {
+        let Some(runtime) = Runtime::installed(engine) else { continue };
+        for name in runtime.list().await.into_iter().filter(|name| !owned.contains(name)) {
+            runtime.destroy(&name).await;
+            removed.push(name);
+        }
     }
     removed
 }
@@ -149,16 +230,30 @@ fn done(detail: impl Into<String>) -> Done {
     Done { output: detail.clone(), detail, ..Default::default() }
 }
 
+/// The kind a request asks for; a control plane from before kinds sends none and meant macOS.
+fn request_kind(request: &DesktopExec) -> Result<DesktopKind> {
+    if request.kind.is_empty() {
+        return Ok(DesktopKind::MacOs);
+    }
+    DesktopKind::parse(&request.kind).ok_or_else(|| anyhow!("unknown kind of desktop {:?}", request.kind))
+}
+
+/// The refusal every failed start ends with.
+fn not_started(reason: &str) -> anyhow::Error {
+    anyhow!("No virtual desktop could start: {reason}. Nothing was started on the user's own screen.")
+}
+
 async fn run_op(request: &DesktopExec) -> Result<Done> {
     if !is_virtual_desktop_op(&request.op) {
         bail!("unknown desktop operation {:?}", request.op);
     }
+    let kind = request_kind(request)?;
     let entry = entry(&request.run_id);
     let mut run = entry.lock().await;
     let args = &request.args;
     match request.op.as_str() {
-        "start" => start(&mut run, &request.run_id, &request.image).await,
-        "status" => status(&run, &request.image).await,
+        "start" => start(&mut run, &request.run_id, kind, &request.image).await,
+        "status" => status(&run, kind, &request.image).await,
         "stop" => Ok(match run.desktop.take() {
             Some(desktop) => {
                 let name = desktop.name.clone();
@@ -169,10 +264,12 @@ async fn run_op(request: &DesktopExec) -> Result<Done> {
         }),
         op => {
             let desktop = run.desktop.as_mut().ok_or_else(|| anyhow!("no desktop is running for this run: start one with `autopilot desktop start`"))?;
-            if let Ok(Some(status)) = desktop.process.try_wait() {
+            if let Some(why) = desktop.gone().await {
                 let name = desktop.name.clone();
-                run.desktop = None;
-                bail!("the desktop {name} stopped on its own ({status}); start a new one with `autopilot desktop start`");
+                if let Some(desktop) = run.desktop.take() {
+                    destroy(desktop).await;
+                }
+                bail!("the desktop {name} stopped on its own ({why}); start a new one with `autopilot desktop start`");
             }
             match op {
                 "screenshot" => screenshot(desktop).await,
@@ -193,13 +290,13 @@ async fn run_op(request: &DesktopExec) -> Result<Done> {
                 "type" => {
                     let text = text_arg(args, "text").ok_or_else(|| anyhow!("give the text to type"))?;
                     let mut vnc = rfb::Vnc::connect(&desktop.vnc).await?;
-                    vnc.text(&text).await?;
+                    vnc.text(&text, desktop.keymap()).await?;
                     vnc.settle().await;
                     Ok(done(format!("Typed {} characters.", text.chars().count())))
                 }
                 "key" => {
-                    let spec = text_arg(args, "key").ok_or_else(|| anyhow!("name a key, for example return or cmd+q"))?;
-                    let chord = rfb::parse_chord(&spec)?;
+                    let spec = text_arg(args, "key").ok_or_else(|| anyhow!("name a key, for example return, cmd+q or ctrl+q"))?;
+                    let chord = rfb::parse_chord(&spec, desktop.keymap())?;
                     let mut vnc = rfb::Vnc::connect(&desktop.vnc).await?;
                     vnc.chord(&chord).await?;
                     vnc.settle().await;
@@ -208,8 +305,7 @@ async fn run_op(request: &DesktopExec) -> Result<Done> {
                 "exec" => {
                     let command = text_arg(args, "command").ok_or_else(|| anyhow!("give the command to run in the desktop"))?;
                     let limit = Duration::from_millis(request.timeout_ms.max(1_000) as u64);
-                    let out = guest::ssh(&desktop.ip, &command, limit).await?;
-                    guest::ensure_ran(&out)?;
+                    let out = desktop.run_script(&command, limit).await?;
                     let code = if out.timed_out { None } else { Some(out.code as i64) };
                     let detail = match code {
                         Some(0) => "The command exited 0.".to_owned(),
@@ -220,15 +316,19 @@ async fn run_op(request: &DesktopExec) -> Result<Done> {
                 }
                 "open" => {
                     let path = text_arg(args, "path").ok_or_else(|| anyhow!("name the app or file to open, as a path in the run's checkout"))?;
-                    let source = guest_path(run.worktree.as_deref(), &path)?;
                     let app_args: Vec<String> = args
                         .get("args")
                         .and_then(Value::as_array)
                         .map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect())
                         .unwrap_or_default();
+                    let worktree = run.worktree.clone();
                     let desktop = run.desktop.as_mut().expect("checked above");
-                    let out = guest::ssh(&desktop.ip, &guest::open_script(&source, &app_args)?, Duration::from_secs(300)).await?;
-                    guest::ensure_ran(&out)?;
+                    let source = guest_path(worktree.as_deref(), share_root(desktop.kind), &path)?;
+                    let script = match desktop.guest {
+                        Guest::Mac { .. } => guest::open_script(&source, &app_args)?,
+                        Guest::Linux { .. } => linux::open_script(&source, &app_args),
+                    };
+                    let out = desktop.run_script(&script, Duration::from_secs(300)).await?;
                     if !out.ok() || !out.stdout.contains("opened") {
                         bail!("could not open {path} in the desktop: {}", guest::command_output(&out, 4096).trim());
                     }
@@ -240,53 +340,138 @@ async fn run_op(request: &DesktopExec) -> Result<Done> {
     }
 }
 
-async fn start(run: &mut RunEntry, run_id: &str, image: &str) -> Result<Done> {
-    if let Some(desktop) = run.desktop.as_mut() {
-        if desktop.process.try_wait().ok().flatten().is_none() {
-            return Ok(done(format!("The desktop {} is already running. {}", desktop.name, describe(desktop))));
+async fn start(run: &mut RunEntry, run_id: &str, kind: DesktopKind, image: &str) -> Result<Done> {
+    if let Some(mut desktop) = run.desktop.take() {
+        if desktop.gone().await.is_none() {
+            let message = if desktop.kind == kind {
+                format!("The desktop {} is already running. {}", desktop.name, describe(&desktop))
+            } else {
+                format!(
+                    "The desktop {} is already running as a {} desktop; the project now asks for {}. Stop it with `autopilot desktop stop` first to start the other kind. {}",
+                    desktop.name,
+                    kind_label(desktop.kind),
+                    kind_label(kind),
+                    describe(&desktop)
+                )
+            };
+            run.desktop = Some(desktop);
+            return Ok(done(message));
         }
-        run.desktop = None;
+        destroy(desktop).await;
     }
-    let tart = Tart::find().map_err(|reason| anyhow!("No virtual desktop could start: {reason}. Nothing was started on the user's own screen."))?;
+    let name = desktop_name(run_id);
+    let desktop = match kind {
+        DesktopKind::MacOs => start_mac(&name, image, run.worktree.as_deref()).await?,
+        _ => start_linux(&name, kind, image, run.worktree.as_deref()).await?,
+    };
+    let message = format!("Started the {} desktop {name} from {image}. {}", kind_label(kind), describe(&desktop));
+    run.desktop = Some(desktop);
+    Ok(done(message))
+}
+
+/// How the agent and the user read a kind.
+fn kind_label(kind: DesktopKind) -> &'static str {
+    match kind {
+        DesktopKind::Container => "Linux container",
+        DesktopKind::MicroVm => "Linux micro virtual machine",
+        DesktopKind::MacOs => "macOS virtual machine",
+    }
+}
+
+/// Where the checkout appears inside a desktop of `kind`.
+fn share_root(kind: DesktopKind) -> String {
+    if kind.is_linux() {
+        linux::GUEST_SHARE.to_owned()
+    } else {
+        format!("{}/{}", tart::GUEST_SHARE_ROOT, tart::SHARE_TAG)
+    }
+}
+
+/// Where preparing an image stands, starting it when nothing runs. A failure
+/// is reported once and then forgotten, so the next start tries again.
+fn preparing(status: Option<Result<String, String>>, start: impl FnOnce(), forget: impl FnOnce()) -> Result<String, String> {
+    match status {
+        None => {
+            start();
+            Ok("starting".to_owned())
+        }
+        Some(Err(error)) => {
+            forget();
+            Err(error)
+        }
+        Some(progress) => progress,
+    }
+}
+
+/// The refusal while an image is still being prepared, or why preparing it failed.
+fn still_preparing(image: &str, size: &str, progress: Result<String, String>) -> Result<Done> {
+    let progress = progress.map_err(|error| not_started(&error))?;
+    bail!(
+        "The image {image} is not on this computer yet, so no desktop started. Autopilot is preparing it now ({size}{progress}). \
+         Run `autopilot desktop status` to follow it and `autopilot desktop start` again once it is done. Nothing was started on the user's own screen."
+    )
+}
+
+async fn start_linux(name: &str, kind: DesktopKind, image: &str, worktree: Option<&Path>) -> Result<Desktop> {
+    let engine = linux::Engine::for_kind(kind).expect("a Linux kind");
+    let runtime = Runtime::find(engine).await.map_err(|reason| not_started(&reason))?;
+    let tag = linux::image_tag(image);
+    if !runtime.has_image(&tag).await {
+        let progress = preparing(runtime.prepare_status(image), || runtime.start_prepare(image), || runtime.forget_failed_prepare(image));
+        let size = if image == VIRTUAL_DESKTOP_LINUX_IMAGE { "a one-off build of about 1 GB, a few minutes; " } else { "" };
+        still_preparing(&tag, size, progress)?;
+    }
+    // A desktop with this name can only be an earlier attempt of this run.
+    runtime.destroy(name).await;
+    let password = linux::screen_password();
+    let booted = async {
+        runtime.run(name, image, &password, worktree).await?;
+        let (vnc, host) = runtime.endpoint(name, &password).await?;
+        runtime.wait_ready(name, &vnc, LINUX_BOOT_TIMEOUT).await?;
+        Ok::<_, anyhow::Error>((vnc, host))
+    }
+    .await;
+    match booted {
+        Ok((vnc, host)) => Ok(Desktop {
+            name: name.to_owned(),
+            kind,
+            image: image.to_owned(),
+            vnc,
+            started: Instant::now(),
+            shots: 0,
+            guest: Guest::Linux { runtime, host },
+        }),
+        Err(err) => {
+            runtime.destroy(name).await;
+            Err(not_started(&autopilot_worker_kit::error_text(&err)))
+        }
+    }
+}
+
+async fn start_mac(name: &str, image: &str, worktree: Option<&Path>) -> Result<Desktop> {
+    let tart = Tart::find().map_err(|reason| not_started(&reason))?;
     if !tart.has_image(image).await? {
-        tart::forget_failed_pull(image);
-        let progress = match tart::pull_status(image) {
-            Some(Err(error)) => bail!("No virtual desktop could start: {error}. Nothing was started on the user's own screen."),
-            Some(Ok(progress)) => progress,
-            None => {
-                tart.start_pull(image);
-                "starting".to_owned()
-            }
-        };
-        let size = if image == VIRTUAL_DESKTOP_DEFAULT_IMAGE { "about 25 GB; " } else { "" };
-        bail!(
-            "The guest image {image} is not on this computer yet, so no desktop started. Autopilot is downloading it now ({size}{progress}). \
-             Run `autopilot desktop status` to follow it and `autopilot desktop start` again once it is done. Nothing was started on the user's own screen."
-        );
+        let progress = preparing(tart::pull_status(image), || tart.start_pull(image), || tart::forget_failed_pull(image));
+        let size = if image == VIRTUAL_DESKTOP_MACOS_IMAGE { "about 25 GB; " } else { "" };
+        still_preparing(image, size, progress)?;
     }
     let running = tart.running().await?;
     if running.len() >= MACOS_GUEST_LIMIT {
         bail!(tart::limit_refusal(MACOS_GUEST_LIMIT, &running.join(", ")));
     }
-
-    let name = tart::vm_name(run_id);
     // A machine with this name can only be an earlier attempt of this run.
-    tart.destroy(&name).await;
-    tart.clone_image(image, &name).await?;
-    match boot(&tart, &name, image, run.worktree.as_deref()).await {
-        Ok(desktop) => {
-            let message = format!("Started the desktop {name} from {image}. {}", describe(&desktop));
-            run.desktop = Some(desktop);
-            Ok(done(message))
-        }
+    tart.destroy(name).await;
+    tart.clone_image(image, name).await?;
+    match boot_mac(&tart, name, image, worktree).await {
+        Ok(desktop) => Ok(desktop),
         Err(err) => {
-            tart.destroy(&name).await;
-            Err(anyhow!("No virtual desktop could start: {}. Nothing was started on the user's own screen.", autopilot_worker_kit::error_text(&err)))
+            tart.destroy(name).await;
+            Err(not_started(&autopilot_worker_kit::error_text(&err)))
         }
     }
 }
 
-async fn boot(tart: &Tart, name: &str, image: &str, worktree: Option<&Path>) -> Result<Desktop> {
+async fn boot_mac(tart: &Tart, name: &str, image: &str, worktree: Option<&Path>) -> Result<Desktop> {
     let mut process = tart.spawn_run(name, worktree)?;
     let stdout = process.stdout.take().expect("piped stdout");
     let stderr = process.stderr.take().expect("piped stderr");
@@ -325,40 +510,78 @@ async fn boot(tart: &Tart, name: &str, image: &str, worktree: Option<&Path>) -> 
     .ok_or_else(|| anyhow!("the virtual machine did not open its screen"))?;
     let ip = tart.ip(name).await?;
     guest::wait_ready(&ip, BOOT_TIMEOUT).await?;
-    Ok(Desktop { name: name.to_owned(), image: image.to_owned(), ip, vnc, started: Instant::now(), process, shots: 0 })
+    Ok(Desktop {
+        name: name.to_owned(),
+        kind: DesktopKind::MacOs,
+        image: image.to_owned(),
+        vnc,
+        started: Instant::now(),
+        shots: 0,
+        guest: Guest::Mac { ip, process },
+    })
 }
 
 /// What the agent needs to know about a running desktop.
 fn describe(desktop: &Desktop) -> String {
-    let host = desktop.ip.rsplit_once('.').map(|(net, _)| format!("{net}.1")).unwrap_or_default();
+    let (address, host) = match &desktop.guest {
+        Guest::Mac { ip, .. } => (format!("Its address is {ip}; "), ip.rsplit_once('.').map(|(net, _)| format!("{net}.1")).unwrap_or_default()),
+        Guest::Linux { host, .. } => (String::new(), host.clone()),
+    };
+    let inside = if address.is_empty() { "From inside it" } else { "from inside it" };
+    let tools = if desktop.kind.is_linux() { " It runs Debian with Chromium; `sudo apt-get install` adds what the app needs." } else { "" };
     format!(
-        "Its address is {ip}; from inside it, this computer is {host} (a server the app needs must listen there, not only on 127.0.0.1). \
-         The run's checkout is in the desktop, read-only, at {share}/{tag}. Up for {secs}s.",
-        ip = desktop.ip,
-        share = tart::GUEST_SHARE_ROOT,
-        tag = tart::SHARE_TAG,
+        "{address}{inside}, this computer is {host} (a server the app needs must listen there, not only on 127.0.0.1). \
+         The run's checkout is in the desktop, read-only, at {share}.{tools} Up for {secs}s.",
+        share = share_root(desktop.kind),
         secs = desktop.started.elapsed().as_secs(),
     )
 }
 
-async fn status(run: &RunEntry, image: &str) -> Result<Done> {
+async fn status(run: &RunEntry, kind: DesktopKind, image: &str) -> Result<Done> {
     if let Some(desktop) = run.desktop.as_ref() {
-        return Ok(done(format!("The desktop {} is running ({}). {}", desktop.name, desktop.image, describe(desktop))));
+        return Ok(done(format!("The {} desktop {} is running ({}). {}", kind_label(desktop.kind), desktop.name, desktop.image, describe(desktop))));
     }
-    let tart = match Tart::find() {
-        Ok(tart) => tart,
-        Err(reason) => return Ok(done(format!("No desktop is running, and none can start here: {reason}."))),
-    };
-    let mut lines = vec!["No desktop is running for this run.".to_owned()];
-    match tart::pull_status(image) {
-        Some(Ok(progress)) => lines.push(format!("The guest image {image} is downloading: {progress}.")),
-        Some(Err(error)) => lines.push(format!("Downloading the guest image failed: {error}. `autopilot desktop start` tries again.")),
-        None if !tart.has_image(image).await? => lines.push(format!("The guest image {image} is not on this computer; `autopilot desktop start` downloads it.")),
-        None => lines.push(format!("The guest image {image} is ready.")),
+    let mut lines = vec![format!("No desktop is running for this run. The project's desktop is a {}.", kind_label(kind))];
+    if kind == DesktopKind::MacOs {
+        let tart = match Tart::find() {
+            Ok(tart) => tart,
+            Err(reason) => return Ok(done(format!("{} None can start here: {reason}.", lines[0]))),
+        };
+        lines.push(image_line(image, tart::pull_status(image), tart.has_image(image).await?));
+        let running = tart.running().await?;
+        lines.push(format!(
+            "{} of {MACOS_GUEST_LIMIT} macOS virtual machines run on this Mac now{}.",
+            running.len(),
+            if running.is_empty() { String::new() } else { format!(" ({})", running.join(", ")) }
+        ));
+    } else {
+        let engine = linux::Engine::for_kind(kind).expect("a Linux kind");
+        let runtime = match Runtime::find(engine).await {
+            Ok(runtime) => runtime,
+            Err(reason) => return Ok(done(format!("{} None can start here: {reason}.", lines[0]))),
+        };
+        let tag = linux::image_tag(image);
+        lines.push(image_line(&tag, runtime.prepare_status(image), runtime.has_image(&tag).await));
+        let running = runtime.list().await;
+        lines.push(format!(
+            "{} Autopilot desktops run under {} now; there is no fixed limit (each takes up to {} CPUs and {}B of memory).",
+            running.len(),
+            engine.label(),
+            linux::CPUS,
+            linux::MEMORY.to_uppercase()
+        ));
     }
-    let running = tart.running().await?;
-    lines.push(format!("{} of {MACOS_GUEST_LIMIT} macOS virtual machines run on this Mac now{}.", running.len(), if running.is_empty() { String::new() } else { format!(" ({})", running.join(", ")) }));
     Ok(done(lines.join(" ")))
+}
+
+/// Whether the image is ready, being prepared, or failed.
+fn image_line(image: &str, preparing: Option<Result<String, String>>, present: bool) -> String {
+    match preparing {
+        Some(Ok(progress)) => format!("The image {image} is being prepared: {progress}."),
+        Some(Err(error)) => format!("Preparing the image failed: {error}. `autopilot desktop start` tries again."),
+        None if !present => format!("The image {image} is not on this computer; `autopilot desktop start` prepares it."),
+        None => format!("The image {image} is ready."),
+    }
 }
 
 async fn screenshot(desktop: &mut Desktop) -> Result<Done> {
@@ -389,8 +612,8 @@ fn coordinate(args: &Map<String, Value>, key: &str) -> Result<u16> {
     Ok(number.round() as u16)
 }
 
-/// Where a file of the run's checkout appears inside the desktop.
-fn guest_path(worktree: Option<&Path>, path: &str) -> Result<String> {
+/// Where a file of the run's checkout appears inside the desktop, under `share`.
+fn guest_path(worktree: Option<&Path>, share: String, path: &str) -> Result<String> {
     let worktree = worktree.ok_or_else(|| anyhow!("this run has no checkout to open a file from"))?;
     let raw = Path::new(path);
     let full = if raw.is_absolute() { raw.to_path_buf() } else { worktree.join(raw) };
@@ -398,7 +621,7 @@ fn guest_path(worktree: Option<&Path>, path: &str) -> Result<String> {
     let root = worktree.canonicalize().unwrap_or_else(|_| worktree.to_path_buf());
     let relative = full.strip_prefix(&root).map_err(|_| anyhow!("{path} is outside the run's checkout; only the checkout is shared into the desktop"))?;
     let relative = relative.to_string_lossy().replace('\\', "/");
-    Ok(format!("{}/{}/{}", tart::GUEST_SHARE_ROOT, tart::SHARE_TAG, relative))
+    Ok(format!("{share}/{relative}"))
 }
 
 #[cfg(test)]
@@ -411,12 +634,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("target/debug")).unwrap();
         std::fs::write(dir.path().join("target/debug/app"), b"").unwrap();
-        assert_eq!(guest_path(Some(dir.path()), "target/debug/app").unwrap(), "/Volumes/My Shared Files/worktree/target/debug/app");
+        let mac = || share_root(DesktopKind::MacOs);
+        assert_eq!(guest_path(Some(dir.path()), mac(), "target/debug/app").unwrap(), "/Volumes/My Shared Files/worktree/target/debug/app");
         let absolute = dir.path().join("target/debug/app");
-        assert_eq!(guest_path(Some(dir.path()), absolute.to_str().unwrap()).unwrap(), "/Volumes/My Shared Files/worktree/target/debug/app");
-        assert!(guest_path(Some(dir.path()), "/etc/hosts").unwrap_err().to_string().contains("outside the run's checkout"));
-        assert!(guest_path(Some(dir.path()), "missing").is_err());
-        assert!(guest_path(None, "x").is_err());
+        assert_eq!(guest_path(Some(dir.path()), mac(), absolute.to_str().unwrap()).unwrap(), "/Volumes/My Shared Files/worktree/target/debug/app");
+        assert_eq!(guest_path(Some(dir.path()), share_root(DesktopKind::Container), "target/debug/app").unwrap(), "/workspace/target/debug/app");
+        assert!(guest_path(Some(dir.path()), mac(), "/etc/hosts").unwrap_err().to_string().contains("outside the run's checkout"));
+        assert!(guest_path(Some(dir.path()), mac(), "missing").is_err());
+        assert!(guest_path(None, mac(), "x").is_err());
     }
 
     #[test]
@@ -435,6 +660,7 @@ mod tests {
             request_id: "q".into(),
             run_id: "run_test_none".into(),
             op: "screenshot".into(),
+            kind: "container".into(),
             image: "img".into(),
             args: Map::new(),
             timeout_ms: 5_000,
@@ -442,17 +668,55 @@ mod tests {
         let result = handle(&request).await;
         assert!(!result.ok);
         assert!(result.detail.contains("autopilot desktop start"), "{}", result.detail);
-        let unknown = handle(&DesktopExec { op: "format".into(), ..request }).await;
+        let unknown = handle(&DesktopExec { op: "format".into(), ..request.clone() }).await;
         assert!(unknown.detail.contains("unknown desktop operation"));
+        let odd = handle(&DesktopExec { kind: "vmware".into(), ..request }).await;
+        assert!(odd.detail.contains("unknown kind of desktop"), "{}", odd.detail);
     }
 
-    /// Boots a real desktop. Needs Tart and the guest image on an Apple Silicon Mac:
+    #[test]
+    fn a_request_without_a_kind_is_from_before_kinds_and_means_macos() {
+        let request = |kind: &str| DesktopExec {
+            request_id: "q".into(),
+            run_id: "r".into(),
+            op: "start".into(),
+            kind: kind.into(),
+            image: "img".into(),
+            args: Map::new(),
+            timeout_ms: 1_000,
+        };
+        assert_eq!(request_kind(&request("")).unwrap(), DesktopKind::MacOs);
+        assert_eq!(request_kind(&request("microvm")).unwrap(), DesktopKind::MicroVm);
+    }
+
+    #[test]
+    fn a_failed_preparation_is_reported_once_then_retried() {
+        let (started, forgot) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+        let call = |status| preparing(status, || started.set(started.get() + 1), || forgot.set(forgot.get() + 1));
+        assert_eq!(call(None), Ok("starting".into()));
+        assert_eq!(call(Some(Ok("step 3/5".into()))), Ok("step 3/5".into()));
+        assert_eq!(call(Some(Err("no space left on device".into()))), Err("no space left on device".into()));
+        assert_eq!((started.get(), forgot.get()), (1, 1));
+        let refused = still_preparing("img", "", Err("building failed: no space left on device".into())).err().expect("refused").to_string();
+        assert!(refused.starts_with("No virtual desktop could start: building failed: no space left on device."), "{refused}");
+    }
+
+    #[test]
+    fn names_a_desktop_after_its_run() {
+        assert_eq!(desktop_name("run_1a2b"), "autopilot-desktop-run_1a2b");
+        assert_eq!(desktop_name("run/../x"), "autopilot-desktop-run----x");
+    }
+
+    /// Boots a real desktop of `AUTOPILOT_DESKTOP_KIND` (default macos: Tart and the
+    /// guest image on an Apple Silicon Mac; container: a running Docker; microvm:
+    /// Apple's container, started):
     /// `AUTOPILOT_DESKTOP_LIVE=<dir with an executable named app> cargo test -p autopilot-worker live_desktop -- --ignored --nocapture`.
     #[tokio::test]
     #[ignore]
     async fn live_desktop() {
         let checkout = PathBuf::from(std::env::var("AUTOPILOT_DESKTOP_LIVE").expect("AUTOPILOT_DESKTOP_LIVE names a checkout"));
-        let image = std::env::var("AUTOPILOT_DESKTOP_IMAGE").unwrap_or_else(|_| VIRTUAL_DESKTOP_DEFAULT_IMAGE.into());
+        let kind = DesktopKind::parse(&std::env::var("AUTOPILOT_DESKTOP_KIND").unwrap_or_else(|_| "macos".into())).expect("a kind");
+        let image = std::env::var("AUTOPILOT_DESKTOP_IMAGE").unwrap_or_else(|_| kind.default_image().into());
         let out_dir = std::env::var("AUTOPILOT_DESKTOP_SHOTS").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
         let run = "run_live_test";
         register_run(run, &checkout).await;
@@ -460,6 +724,7 @@ mod tests {
             request_id: format!("q-{op}"),
             run_id: run.into(),
             op: op.into(),
+            kind: kind.as_str().into(),
             image: image.clone(),
             args: args.as_object().cloned().unwrap_or_default(),
             timeout_ms,
@@ -470,12 +735,21 @@ mod tests {
             std::fs::write(&path, base64::engine::general_purpose::STANDARD.decode(data).unwrap()).unwrap();
             eprintln!("wrote {}", path.display());
         };
-        let started = handle(&call("start", json!({}), 600_000)).await;
-        eprintln!("start: {} {}", started.ok, started.detail);
+        // The first start prepares the image in the background; ask again until it is there.
+        let begun = Instant::now();
+        let started = loop {
+            let started = handle(&call("start", json!({}), 600_000)).await;
+            eprintln!("start ({}s): {} {}", begun.elapsed().as_secs(), started.ok, started.detail);
+            if started.ok || !started.detail.contains("preparing it now") || begun.elapsed() > Duration::from_secs(1_800) {
+                break started;
+            }
+            tokio::time::sleep(Duration::from_secs(15)).await;
+        };
         assert!(started.ok, "{}", started.detail);
         let status = handle(&call("status", json!({}), 60_000)).await;
         eprintln!("status: {}", status.detail);
-        let exec = handle(&call("exec", json!({ "command": "sw_vers -productVersion" }), 60_000)).await;
+        let probe = if kind.is_linux() { "uname -sr; cat /etc/debian_version" } else { "sw_vers -productVersion" };
+        let exec = handle(&call("exec", json!({ "command": probe }), 60_000)).await;
         eprintln!("exec: {} {:?}", exec.detail, exec.output);
         assert_eq!(exec.exit_code, Some(0));
         let opened = handle(&call("open", json!({ "path": "app" }), 300_000)).await;
@@ -510,8 +784,12 @@ mod tests {
         let released = release_run(run).await;
         eprintln!("released: {released:?}");
         assert!(released.is_some());
-        let tart = Tart::find().unwrap();
-        assert!(!tart.list().await.unwrap().iter().any(|vm| vm.name == tart::vm_name(run)), "the desktop is deleted");
+        let name = desktop_name(run);
+        let left = match linux::Engine::for_kind(kind) {
+            Some(engine) => Runtime::installed(engine).unwrap().list().await,
+            None => Tart::find().unwrap().list().await.unwrap().into_iter().map(|vm| vm.name).collect(),
+        };
+        assert!(!left.contains(&name), "the desktop is deleted");
     }
 
     /// With both macOS guest slots taken, `start` refuses and says why:
@@ -519,7 +797,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn live_guest_limit() {
-        let image = std::env::var("AUTOPILOT_DESKTOP_IMAGE").unwrap_or_else(|_| VIRTUAL_DESKTOP_DEFAULT_IMAGE.into());
+        let image = std::env::var("AUTOPILOT_DESKTOP_IMAGE").unwrap_or_else(|_| VIRTUAL_DESKTOP_MACOS_IMAGE.into());
         let tart = Tart::find().unwrap();
         let others = ["limit-probe-a", "limit-probe-b"];
         let mut processes = Vec::new();
@@ -538,6 +816,7 @@ mod tests {
             request_id: "q".into(),
             run_id: "run_live_limit".into(),
             op: "start".into(),
+            kind: "macos".into(),
             image,
             args: Map::new(),
             timeout_ms: 120_000,
@@ -550,7 +829,7 @@ mod tests {
         eprintln!("start: {}", refused.detail);
         assert!(!refused.ok);
         assert!(refused.detail.contains("already runs 2 macOS virtual machines (limit-probe-a, limit-probe-b)"), "{}", refused.detail);
-        assert!(!tart.list().await.unwrap().iter().any(|vm| vm.name == tart::vm_name("run_live_limit")), "nothing was cloned for the refused run");
+        assert!(!tart.list().await.unwrap().iter().any(|vm| vm.name == desktop_name("run_live_limit")), "nothing was cloned for the refused run");
     }
 
     #[tokio::test]

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { VIRTUAL_DESKTOP_DEFAULT_IMAGE } from "@autopilot/contracts";
+import { VIRTUAL_DESKTOP_LINUX_IMAGE } from "@autopilot/contracts";
 import { openMemoryDb } from "../db/testing";
 import type { AppUpdater } from "./app-update";
 import { WorkstreamTurnSource } from "./chat/sources/workstream";
@@ -13,6 +13,7 @@ import { CommandService } from "./commands";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import type { DesktopHub } from "./virtual-desktop";
+import { advertisedDesktopKinds } from "./worker-hub";
 
 const run = promisify(execFile);
 
@@ -102,17 +103,36 @@ test("a project that turned it on gets the tool, and calls reach the run's compu
   assert.equal((shot as unknown as { result: { screenshot: { name: string } } }).result.screenshot.name, "desktop-1.png");
 
   assert.deepEqual(
-    f.calls.map((call) => [call.op, call.runtimeId, call.runId === String(lease.runId), call.image]),
+    f.calls.map((call) => [call.op, call.runtimeId, call.runId === String(lease.runId), call.kind, call.image]),
     [
-      ["start", "rt_1", true, VIRTUAL_DESKTOP_DEFAULT_IMAGE],
-      ["click", "rt_1", true, VIRTUAL_DESKTOP_DEFAULT_IMAGE],
-      ["screenshot", "rt_1", true, VIRTUAL_DESKTOP_DEFAULT_IMAGE],
+      ["start", "rt_1", true, "container", VIRTUAL_DESKTOP_LINUX_IMAGE],
+      ["click", "rt_1", true, "container", VIRTUAL_DESKTOP_LINUX_IMAGE],
+      ["screenshot", "rt_1", true, "container", VIRTUAL_DESKTOP_LINUX_IMAGE],
     ],
   );
   assert.deepEqual(f.calls[1]!.args, { x: 10, y: 20, double: true }, "an operation carries only its own arguments");
 
   const unknown = await f.commands.desktopTool({ token: lease.tools!.token, op: "format", body: {} });
   assert.equal(unknown.ok, false);
+});
+
+test("the project's kind and image reach the computer, and the brief matches the kind", async (t) => {
+  const f = await fixture(t, { enabled: true, kind: "macos", image: "example/mac:1", linuxImage: "example/linux:1" });
+  const lease = await f.lease();
+  assert.match(lease.task.objective, /throwaway macOS virtual machine/);
+  assert.match(lease.task.objective, /At most 2 macOS desktops/);
+  const started = await f.commands.desktopTool({ token: lease.tools!.token, op: "start", body: {} });
+  assert.equal(started.ok, true, started.error);
+  assert.deepEqual([f.calls[0]!.kind, f.calls[0]!.image], ["macos", "example/mac:1"]);
+});
+
+test("a Linux desktop's brief says it runs Linux and has no fixed limit", async (t) => {
+  const f = await fixture(t, { enabled: true, kind: "microvm" });
+  const lease = await f.lease();
+  assert.match(lease.task.objective, /its own lightweight virtual machine/);
+  assert.match(lease.task.objective, /It runs Linux/);
+  assert.match(lease.task.objective, /no fixed limit/);
+  assert.doesNotMatch(lease.task.objective, /At most 2 macOS/);
 });
 
 test("turning the desktop off applies to a run already under way", async (t) => {
@@ -128,4 +148,11 @@ test("turning the desktop off applies to a run already under way", async (t) => 
   const stopped = await f.commands.desktopTool({ token: lease.tools!.token, op: "stop", body: {} });
   assert.equal(stopped.ok, true);
   assert.deepEqual(f.calls.map((call) => call.op), ["stop"]);
+});
+
+test("a worker's desktop kinds: none without the capability, macOS only from a worker that predates kinds", () => {
+  assert.deepEqual(advertisedDesktopKinds(undefined), []);
+  assert.deepEqual(advertisedDesktopKinds({ desktop: false, desktopKinds: ["container"] }), []);
+  assert.deepEqual(advertisedDesktopKinds({ desktop: true }), ["macos"]);
+  assert.deepEqual(advertisedDesktopKinds({ desktop: true, desktopKinds: ["container", "microvm", "vmware"] }), ["container", "microvm"]);
 });

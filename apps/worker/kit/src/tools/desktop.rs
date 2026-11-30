@@ -60,7 +60,7 @@ pub(super) fn parse(args: &[String]) -> Result<(String, Value, Option<PathBuf>),
             body.insert("text".into(), json!(text));
         }
         "key" => {
-            let [key] = rest else { return Err("desktop key needs one key, such as return or cmd+q".into()) };
+            let [key] = rest else { return Err("desktop key needs one key, such as return, ctrl+q or cmd+q".into()) };
             body.insert("key".into(), json!(key));
         }
         "exec" => {

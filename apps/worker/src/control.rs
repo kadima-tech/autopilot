@@ -117,6 +117,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
             investigate: Some(true),
             investigate_live: Some(true),
             desktop: Some(true),
+            desktop_kinds: Some(crate::desktop::SUPPORTED_KINDS.iter().map(|kind| kind.as_str().to_owned()).collect()),
             commit: autopilot_worker_kit::env::raw_var(crate::self_update::COMMIT_ENV).filter(|commit| !commit.trim().is_empty()),
             update_note: autopilot_worker_kit::env::raw_var(crate::self_update::NOTE_ENV).filter(|note| !note.trim().is_empty()),
         },

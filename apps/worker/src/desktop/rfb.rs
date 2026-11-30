@@ -143,8 +143,11 @@ impl Vnc {
     async fn read_frame(&mut self) -> Result<Frame> {
         let mut rgb = vec![0u8; self.width as usize * self.height as usize * 3];
         // A resize arrives as its own update; ask again until pixels come.
-        for _ in 0..4 {
-            self.request_update().await?;
+        // x11vnc (the Linux desktops) answers every full request with only
+        // the screen's size, so after two of those ask for what changed,
+        // which it answers with the whole screen.
+        for attempt in 0..4 {
+            self.request_update(attempt >= 2).await?;
             let mut painted = false;
             loop {
                 match self.stream.read_u8().await? {
@@ -198,8 +201,8 @@ impl Vnc {
         bail!("the desktop's screen sent no picture")
     }
 
-    async fn request_update(&mut self) -> Result<()> {
-        let mut message = vec![3u8, 0, 0, 0, 0, 0];
+    async fn request_update(&mut self, incremental: bool) -> Result<()> {
+        let mut message = vec![3u8, incremental as u8, 0, 0, 0, 0];
         message.extend_from_slice(&self.width.to_be_bytes());
         message.extend_from_slice(&self.height.to_be_bytes());
         self.stream.write_all(&message).await?;
@@ -284,10 +287,10 @@ impl Vnc {
         Ok(())
     }
 
-    /// Type text one character at a time; uppercase letters and shifted symbols hold Shift.
-    pub async fn text(&mut self, text: &str) -> Result<()> {
+    /// Type text one character at a time, as [`char_chord`] presses each.
+    pub async fn text(&mut self, text: &str, keymap: Keymap) -> Result<()> {
         for ch in text.chars() {
-            self.chord(&char_chord(ch)).await?;
+            self.chord(&char_chord(ch, keymap)).await?;
         }
         Ok(())
     }
@@ -332,6 +335,34 @@ const CONTROL: u32 = 0xffe3;
 // types "˜".
 const OPTION: u32 = 0xffe7;
 const COMMAND: u32 = 0xffe9;
+// An X server (the Linux desktops) reads keysyms as named.
+const SUPER_L: u32 = 0xffeb;
+const ALT_L: u32 = 0xffe9;
+
+/// Which keysyms the desktop's VNC server reads as Command and Option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keymap {
+    /// Virtualization.framework's server in a macOS guest.
+    MacGuest,
+    /// x11vnc on an X server: cmd/super is Super, alt/option is Alt.
+    X11,
+}
+
+impl Keymap {
+    fn command(self) -> u32 {
+        match self {
+            Keymap::MacGuest => COMMAND,
+            Keymap::X11 => SUPER_L,
+        }
+    }
+
+    fn option(self) -> u32 {
+        match self {
+            Keymap::MacGuest => OPTION,
+            Keymap::X11 => ALT_L,
+        }
+    }
+}
 
 /// US-layout characters typed with Shift held, and the key that carries them.
 const SHIFTED: &[(char, char)] = &[
@@ -339,12 +370,20 @@ const SHIFTED: &[(char, char)] = &[
     ('_', '-'), ('+', '='), ('{', '['), ('}', ']'), ('|', '\\'), (':', ';'), ('"', '\''), ('<', ','), ('>', '.'), ('?', '/'), ('~', '`'),
 ];
 
-/// How one character is typed.
-pub fn char_chord(ch: char) -> Chord {
+/// How one character is typed. A macOS guest's server reads keys as
+/// keycaps, so uppercase letters and shifted symbols hold Shift; x11vnc
+/// reads the character itself and works out the modifiers (holding Shift
+/// there would be undone, and `!` would arrive as `1`).
+pub fn char_chord(ch: char, keymap: Keymap) -> Chord {
     match ch {
         '\n' => return Chord { modifiers: vec![], key: 0xff0d },
         '\t' => return Chord { modifiers: vec![], key: 0xff09 },
         _ => {}
+    }
+    let code = ch as u32;
+    let keysym = |code: u32| if (0x20..0x7f).contains(&code) { code } else { 0x0100_0000 | code };
+    if keymap == Keymap::X11 {
+        return Chord { modifiers: vec![], key: keysym(code) };
     }
     if ch.is_ascii_uppercase() {
         return Chord { modifiers: vec![SHIFT], key: ch.to_ascii_lowercase() as u32 };
@@ -352,8 +391,7 @@ pub fn char_chord(ch: char) -> Chord {
     if let Some((_, base)) = SHIFTED.iter().find(|(shifted, _)| *shifted == ch) {
         return Chord { modifiers: vec![SHIFT], key: *base as u32 };
     }
-    let code = ch as u32;
-    Chord { modifiers: vec![], key: if (0x20..0x7f).contains(&code) { code } else { 0x0100_0000 | code } }
+    Chord { modifiers: vec![], key: keysym(code) }
 }
 
 /// A named key: `return`, `escape`, `f5`, a single character…
@@ -379,23 +417,23 @@ fn named_key(name: &str) -> Option<u32> {
             }
             let mut chars = name.chars();
             let (Some(ch), None) = (chars.next(), chars.next()) else { return None };
-            return Some(char_chord(ch.to_ascii_lowercase()).key);
+            return Some(char_chord(ch.to_ascii_lowercase(), Keymap::MacGuest).key);
         }
     };
     Some(key)
 }
 
 /// Parse `cmd+shift+s`, `return`, `ctrl+c`: modifiers, then one key.
-pub fn parse_chord(spec: &str) -> Result<Chord> {
+pub fn parse_chord(spec: &str, keymap: Keymap) -> Result<Chord> {
     let parts: Vec<String> = spec.split('+').map(|part| part.trim().to_ascii_lowercase()).collect();
     let Some((key, modifiers)) = parts.split_last() else { bail!("name a key, for example return or cmd+q") };
     let mut held = Vec::new();
     for modifier in modifiers {
         held.push(match modifier.as_str() {
-            "cmd" | "command" | "meta" | "super" => COMMAND,
+            "cmd" | "command" | "meta" | "super" | "win" => keymap.command(),
             "shift" => SHIFT,
             "ctrl" | "control" => CONTROL,
-            "alt" | "option" | "opt" => OPTION,
+            "alt" | "option" | "opt" => keymap.option(),
             other => bail!("unknown modifier {other:?}: use cmd, shift, ctrl or option"),
         });
     }
@@ -441,20 +479,29 @@ mod tests {
 
     #[test]
     fn parses_key_chords() {
-        assert_eq!(parse_chord("cmd+q").unwrap(), Chord { modifiers: vec![COMMAND], key: 'q' as u32 });
-        assert_eq!(parse_chord("Ctrl+Shift+Tab").unwrap(), Chord { modifiers: vec![CONTROL, SHIFT], key: 0xff09 });
-        assert_eq!(parse_chord("return").unwrap().key, 0xff0d);
-        assert_eq!(parse_chord("f5").unwrap().key, 0xffc2);
-        assert!(parse_chord("hyper+q").is_err());
-        assert!(parse_chord("cmd+nothing").is_err());
+        let mac = Keymap::MacGuest;
+        assert_eq!(parse_chord("cmd+q", mac).unwrap(), Chord { modifiers: vec![COMMAND], key: 'q' as u32 });
+        assert_eq!(parse_chord("Ctrl+Shift+Tab", mac).unwrap(), Chord { modifiers: vec![CONTROL, SHIFT], key: 0xff09 });
+        assert_eq!(parse_chord("return", mac).unwrap().key, 0xff0d);
+        assert_eq!(parse_chord("f5", mac).unwrap().key, 0xffc2);
+        assert!(parse_chord("hyper+q", mac).is_err());
+        assert!(parse_chord("cmd+nothing", mac).is_err());
+        // On an X server the modifiers are what they are called.
+        assert_eq!(parse_chord("super+a", Keymap::X11).unwrap().modifiers, vec![SUPER_L]);
+        assert_eq!(parse_chord("alt+f4", Keymap::X11).unwrap(), Chord { modifiers: vec![ALT_L], key: 0xffc1 });
     }
 
     #[test]
     fn types_shifted_characters_with_shift() {
-        assert_eq!(char_chord('A'), Chord { modifiers: vec![SHIFT], key: 'a' as u32 });
-        assert_eq!(char_chord('?'), Chord { modifiers: vec![SHIFT], key: '/' as u32 });
-        assert_eq!(char_chord('a'), Chord { modifiers: vec![], key: 'a' as u32 });
-        assert_eq!(char_chord('é').key, 0x0100_00e9);
+        let mac = Keymap::MacGuest;
+        assert_eq!(char_chord('A', mac), Chord { modifiers: vec![SHIFT], key: 'a' as u32 });
+        assert_eq!(char_chord('?', mac), Chord { modifiers: vec![SHIFT], key: '/' as u32 });
+        assert_eq!(char_chord('a', mac), Chord { modifiers: vec![], key: 'a' as u32 });
+        assert_eq!(char_chord('é', mac).key, 0x0100_00e9);
+        // An X server gets the character itself.
+        assert_eq!(char_chord('!', Keymap::X11), Chord { modifiers: vec![], key: '!' as u32 });
+        assert_eq!(char_chord('T', Keymap::X11), Chord { modifiers: vec![], key: 'T' as u32 });
+        assert_eq!(char_chord('\n', Keymap::X11).key, 0xff0d);
     }
 
     #[test]

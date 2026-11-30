@@ -2935,7 +2935,14 @@
     "preferences"
   ],
   "VIRTUAL_DESKTOP_CONFIG_KEY": "virtualDesktop",
-  "VIRTUAL_DESKTOP_DEFAULT_IMAGE": "ghcr.io/cirruslabs/macos-sequoia-vanilla:latest",
+  "VIRTUAL_DESKTOP_DEFAULT_KIND": "container",
+  "VIRTUAL_DESKTOP_KINDS": [
+    "container",
+    "microvm",
+    "macos"
+  ],
+  "VIRTUAL_DESKTOP_LINUX_IMAGE": "autopilot-desktop-linux",
+  "VIRTUAL_DESKTOP_MACOS_IMAGE": "ghcr.io/cirruslabs/macos-sequoia-vanilla:latest",
   "VIRTUAL_DESKTOP_OPS": [
     "start",
     "status",

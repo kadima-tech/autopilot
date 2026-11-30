@@ -891,6 +891,7 @@ export class WorkstreamTurnSource implements TurnSource {
       [wsId],
     );
     const projectConfiguration = await effectiveConfiguration(this.db, projectConfigRow?.configuration);
+    const virtualDesktop = projectVirtualDesktop(projectConfiguration);
     // A project with another repository lets the agent move there when this
     // checkout turns out to be the wrong one; a conflict-fix run repairs this
     // branch and never moves.
@@ -913,7 +914,7 @@ export class WorkstreamTurnSource implements TurnSource {
         investigate: `${this.apiBaseUrl}/api/agent/tools/investigate`,
         "workstream.status": `${this.apiBaseUrl}/api/agent/tools/status`,
         // Opt-in per project: without it the run has no desktop tool and tests as before.
-        desktop: projectVirtualDesktop(projectConfiguration).enabled ? `${this.apiBaseUrl}/api/agent/tools/desktop` : null,
+        desktop: virtualDesktop.enabled ? `${this.apiBaseUrl}/api/agent/tools/desktop` : null,
       },
     });
     // The prompt is built from the advertised URLs, so a revoked tool must not
@@ -1027,7 +1028,7 @@ export class WorkstreamTurnSource implements TurnSource {
     if (granted.has("playbook.record")) task.objective += playbookRecordPrompt(playbook);
     if (granted.has("repo.switch")) task.objective += repoSwitchPrompt(projectRepoList, project?.repo_id);
     if (granted.has("investigate")) task.objective += investigatePrompt();
-    if (granted.has("desktop")) task.objective += desktopPrompt();
+    if (granted.has("desktop")) task.objective += desktopPrompt(virtualDesktop.kind);
     // A second report of the same failure starts with an investigation run,
     // which needs the investigate tool; the run after it is briefed with the
     // note. Without the tool the ticket runs as any other.
