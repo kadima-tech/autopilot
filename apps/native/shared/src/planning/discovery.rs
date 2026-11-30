@@ -1,15 +1,19 @@
 //! Discovery on a ticket: what the engineering agent inspected before it
-//! implemented, and the decision the user takes when it recommends a split.
+//! implemented, the decision the user takes when it recommends a split, and
+//! the approach they choose when it offers options.
 //!
-//! The server owns the state's wording (`TaskDiscovery::label`) and the rules;
-//! this module only reads it for the board card and the ticket's Now section,
-//! and builds the one command the user can send,
-//! `projectTask.decideDiscovery`. Nothing here starts, splits or implements.
+//! The server owns the state's wording (`TaskDiscovery::label`, each option's
+//! card) and the rules; this module only reads it for the board card and the
+//! ticket's Now section, and builds the commands the user can send,
+//! `projectTask.decideDiscovery` and `projectTask.chooseDiscoveryOption`.
+//! Nothing here starts, splits or implements.
 
 use crate::design::{DiscoveryPackage, ProjectTask, TaskDiscovery};
 use serde_json::{json, Value};
 
 pub const DECIDE_FAILED: &str = "Could not record the decision.";
+pub const CHOOSE_FAILED: &str = "Could not send your choice.";
+pub const CHOOSE_NOTHING: &str = "Choose one of the approaches, or write your own.";
 pub const SPLIT_NEEDS_TWO: &str =
     "A split needs at least two work packages, each with a title and the risk it removes.";
 
@@ -48,6 +52,40 @@ pub fn headline(task: &ProjectTask) -> Option<String> {
 /// Whether the user can split, adjust or accept: only an open split.
 pub fn can_decide(discovery: &TaskDiscovery) -> bool {
     discovery.status == "split_proposed"
+}
+
+/// Whether the user can choose an approach: only open options.
+pub fn can_choose(discovery: &TaskDiscovery) -> bool {
+    discovery.status == "options_proposed" && !discovery.option_cards.is_empty()
+}
+
+/// What open options say on the ticket: what discovery found, and that the
+/// work waits for the choice wherever discovery ran.
+pub fn options_line(discovery: &TaskDiscovery) -> String {
+    let summary = discovery.summary.trim();
+    let found = if summary.is_empty() {
+        "Discovery found materially different ways to solve this ticket."
+    } else {
+        summary
+    };
+    format!("{found} Implementation waits for your choice: choose an approach, or write your own.")
+}
+
+/// `projectTask.chooseDiscoveryOption`: option `number`, or the user's own
+/// approach in `text` when `number` is `None`. A note beside an option rides
+/// along; an empty own approach is refused here with the server's words.
+pub fn choose_payload(task_id: &str, number: Option<u32>, text: &str) -> Result<Value, &'static str> {
+    let text = text.trim();
+    let mut payload = json!({ "taskId": task_id });
+    match number {
+        Some(number) => payload["option"] = json!(number),
+        None if text.is_empty() => return Err(CHOOSE_NOTHING),
+        None => {}
+    }
+    if !text.is_empty() {
+        payload["text"] = json!(text);
+    }
+    Ok(payload)
 }
 
 /// Whether the user can proceed without a split: discovery needs a person
@@ -368,5 +406,55 @@ mod tests {
             receipt(&d).unwrap(),
             "Ada · 2026-11-18 · Created Make delivery idempotent and Route through the queue."
         );
+    }
+
+    fn options() -> TaskDiscovery {
+        serde_json::from_value(serde_json::json!({
+            "status": "options_proposed",
+            "summary": "P3009 blocks deploys.",
+            "label": "Needs you · Choose an approach",
+            "open": true,
+            "constraints": ["No database operations by hand"],
+            "optionCards": [
+                { "number": 1, "title": "Runbook", "size": "Small", "changes": "Changes: Marks it applied.",
+                  "manual": "You would still do by hand: Run migrate resolve", "hasManualSteps": true,
+                  "repositories": "Repositories: this repository only", "risk": null,
+                  "breaks": "Breaks your constraint: \"No database operations by hand\"" },
+                { "number": 2, "title": "Resolve mode", "size": "Medium", "changes": "Changes: Adds a resolve mode.",
+                  "manual": "No manual steps: nothing is left for a person to do by hand.", "hasManualSteps": false,
+                  "repositories": "Repositories: iam-service", "risk": "Risk: Shared runner.", "breaks": null }
+            ],
+            "choiceLine": null
+        }))
+        .expect("a discovery view")
+    }
+
+    #[test]
+    fn open_options_are_read_in_the_servers_words_and_can_be_chosen() {
+        let d = options();
+        assert!(can_choose(&d));
+        assert!(!can_decide(&d));
+        assert_eq!(d.option_cards.len(), 2);
+        assert_eq!(d.option_cards[0].tags(), vec![("needs_action", "Manual steps"), ("failed", "Breaks a constraint")]);
+        assert_eq!(
+            options_line(&d),
+            "P3009 blocks deploys. Implementation waits for your choice: choose an approach, or write your own."
+        );
+        let chosen = TaskDiscovery { status: "option_chosen".into(), choice_line: Some("2. Resolve mode".into()), ..d };
+        assert!(!can_choose(&chosen));
+    }
+
+    #[test]
+    fn a_choice_sends_an_option_by_number_or_the_users_own_approach() {
+        assert_eq!(choose_payload("ptask_1", Some(2), "  ").unwrap(), serde_json::json!({ "taskId": "ptask_1", "option": 2 }));
+        assert_eq!(
+            choose_payload("ptask_1", Some(1), " Staging first. ").unwrap(),
+            serde_json::json!({ "taskId": "ptask_1", "option": 1, "text": "Staging first." })
+        );
+        assert_eq!(
+            choose_payload("ptask_1", None, "Flag it in the deploy job.").unwrap(),
+            serde_json::json!({ "taskId": "ptask_1", "text": "Flag it in the deploy job." })
+        );
+        assert_eq!(choose_payload("ptask_1", None, " "), Err(CHOOSE_NOTHING));
     }
 }

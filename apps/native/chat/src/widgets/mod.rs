@@ -20,7 +20,7 @@ pub use activity::Activity;
 pub use agent_stream::{GitCommit, RunProgress, TestResult};
 pub use tool::ToolCallRow;
 pub use approval::{
-    approval_command, Approval, ALWAYS_ALLOW, APPROVE, AUTO_APPROVE, DENY, INVESTIGATION_ACTIONS, INVESTIGATION_CARD,
+    approval_command, choice_option, Approval, ALWAYS_ALLOW, APPROVE, AUTO_APPROVE, DENY, INVESTIGATION_ACTIONS, INVESTIGATION_CARD,
 };
 pub use card::AttentionCard;
 pub use config::ConfigurationRequest;

@@ -345,3 +345,50 @@ test("a discovery turn that failed (an unassigned harness) is not a decision: th
     await db.close();
   }
 });
+
+test("approaches that differ are offered as options: the ticket waits for the user's choice and nothing reaches engineering", async () => {
+  const db = await project();
+  try {
+    await db.rows(`update project_tasks set objective = $1 where id = 'ptask_1'`, [
+      'Deliver through the queue.\n\n## Constraints you stated\n- "No database operations by hand"',
+    ]);
+    await deliverWorkflowEvent(db, {
+      projectId: "proj_1",
+      type: "ticket.ready",
+      sourceNodeId: "planning",
+      payload: { taskId: "ptask_1", actorId: "user_1", trigger: "board" },
+    });
+    const options = [
+      { title: "Backfill by hand", changes: "Adds the queue; old rows are moved once.", manualSteps: ["Run the backfill SQL"], size: "small", violates: ["no database operations by hand"] },
+      { title: "Backfill in a migration", changes: "Adds the queue and a migration that moves old rows.", manualSteps: [], repositories: ["api"], size: "medium", risk: "A long migration." },
+    ];
+    const judged = await finish(db, { summary: "Old rows must move to the queue.", inspected: ["api"], repoId: "repo_api", options });
+    assert.equal(judged?.verdict, "options");
+    assert.equal(
+      judged?.delivery.deliveries.some((delivery) => delivery.capability === "engineering"),
+      false,
+      "nothing starts until the user chooses",
+    );
+    const stored = await db.one<{ discovery: Record<string, any> }>(`select discovery from project_tasks where id = 'ptask_1'`);
+    assert.equal(stored?.discovery.status, "options_proposed");
+    assert.equal(stored?.discovery.recommendation, "options");
+    assert.equal(stored?.discovery.options.length, 2);
+    assert.deepEqual(stored?.discovery.options[0].violates, ["No database operations by hand"], "quoted as the ticket states it");
+    assert.deepEqual(stored?.discovery.constraints, ["No database operations by hand"]);
+    // An engineering run started anyway is told the choice is open and waits.
+    const prepared = await prepareDiscoveryRun(db, "ptask_1", "ws_later");
+    assert.match(prepared.prompt, /Approaches to choose from:\n1\. Backfill by hand \(Small\)/);
+
+    // One approach alone is no choice: the package is judged as if none were listed.
+    await deliverWorkflowEvent(db, {
+      projectId: "proj_1",
+      type: "ticket.ready",
+      sourceNodeId: "planning",
+      payload: { taskId: "ptask_1", actorId: "user_1", trigger: "board" },
+    });
+    const single = await finish(db, { summary: "Old rows must move to the queue.", inspected: ["api"], repoId: "repo_api", options: [options[1]] });
+    assert.equal(single?.verdict, "ready");
+  } finally {
+    await db.close();
+  }
+});

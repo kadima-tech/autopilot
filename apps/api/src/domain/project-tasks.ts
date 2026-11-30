@@ -35,7 +35,7 @@ import { loadHarnessDefaults } from "./app-settings";
 import { toIso } from "../db";
 import { normalizeDesignIntent, normalizeDesignMode, ensureLegacyDesignReviewsMigrated } from "./design-tickets";
 import { designSkipFromRow } from "./project-task-start";
-import { discoveryFromRow } from "./discovery";
+import { discoveryViewFromRow } from "./discovery";
 import { investigationFromRow } from "./repeat-report";
 import { trackerDriver, trackerLabels } from "./trackers";
 import { getProjectTaskOriginNote } from "./project-notes";
@@ -547,7 +547,7 @@ function mapTask(
     designTicket: designTicketLink(designMeta, designTicket),
     designBlock: designBlockFor(designMeta, row, designTicket, featureReview),
     designSkip: String(row.kind ?? "feature") === "design" ? null : designSkipFromRow(row),
-    discovery: discoveryFromRow(row),
+    discovery: discoveryViewFromRow(row),
     investigation: investigationFromRow(row),
     // Display state only. A local ticket can never be ignored, so a stray flag
     // on one is not surfaced and the board keeps it visible.

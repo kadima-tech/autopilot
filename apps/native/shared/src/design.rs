@@ -10,6 +10,7 @@ use crate::chat::{
     ChatEntry, ChatEntryKind, ChatRole, ChatWidgetData, ComposerPlaceholder, ComposerSpec,
     WidgetKind,
 };
+use crate::chat::choice::ChoiceOption;
 use crate::de;
 use crate::harness::RequestFields;
 use crate::images::AttachmentRef;
@@ -229,7 +230,8 @@ pub struct DiscoveryDecision {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskDiscovery {
-    /// `discovering`, `blocked`, `proceed`, `split_proposed`, `risk_accepted`, `split_recorded` or `needs_human`.
+    /// `discovering`, `blocked`, `proceed`, `split_proposed`, `risk_accepted`,
+    /// `split_recorded`, `needs_human`, `options_proposed` or `option_chosen`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::vec")]
@@ -249,6 +251,16 @@ pub struct TaskDiscovery {
     pub packages: Vec<DiscoveryPackage>,
     #[serde(deserialize_with = "de::opt")]
     pub decision: Option<DiscoveryDecision>,
+    /// The approaches to choose among, each in the words the workstream's
+    /// choice card shows (`optionCards`).
+    #[serde(deserialize_with = "de::vec")]
+    pub option_cards: Vec<ChoiceOption>,
+    /// The constraints the user stated, verbatim.
+    #[serde(deserialize_with = "de::vec")]
+    pub constraints: Vec<String>,
+    /// The approach the user chose, in one line; `None` until they choose.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub choice_line: Option<String>,
     #[serde(deserialize_with = "de::string")]
     pub label: String,
     /// The run waits on the user and nothing may be implemented.

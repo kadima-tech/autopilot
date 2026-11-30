@@ -239,45 +239,51 @@ impl Approval {
             .into_any_element()
     }
 
-    /// One option: its title, size and tags, the facts, and its Choose button.
+    /// One option with the card's Choose button.
     fn option(ctx: &WidgetCx, approval: &str, option: &ChoiceOption) -> AnyElement {
-        let base = theme().base;
-        let choose = Self::button(ctx, approval, &choose_decision(option.number), choose_label(option));
-        let choose = if option.breaks.is_some() { choose } else { choose.primary() };
-        div()
-            .flex()
-            .gap(px(10.))
-            .p(px(10.))
-            .rounded(px(5.))
-            .border_1()
-            .border_color(color(base.line))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{}. {}", option.number, option.title)))
-                            .child(Pill::new("backlog", option.size.clone()))
-                            .children(option.tags().into_iter().map(|(status, label)| Pill::new(status, label))),
-                    )
-                    .children(option.facts().into_iter().map(|fact| {
-                        div().text_size(text::small()).text_color(color(base.dim)).child(fact.to_owned())
-                    }))
-                    .when_some(option.breaks.clone(), |el, breaks| {
-                        el.child(div().text_size(text::small()).text_color(color(base.red)).child(breaks))
-                    }),
-            )
-            .child(div().flex_none().child(choose))
-            .into_any_element()
+        choice_option(option, Self::button(ctx, approval, &choose_decision(option.number), choose_label(option)))
     }
+}
+
+/// One of discovery's approaches: its title, size and tags, the facts, and
+/// the button that chooses it (primary unless it breaks a constraint). The
+/// workstream's choice card and the ticket page draw options with it.
+pub fn choice_option(option: &ChoiceOption, choose: Button) -> AnyElement {
+    let base = theme().base;
+    let choose = if option.breaks.is_some() { choose } else { choose.primary() };
+    div()
+        .flex()
+        .gap(px(10.))
+        .p(px(10.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(color(base.line))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{}. {}", option.number, option.title)))
+                        .child(Pill::new("backlog", option.size.clone()))
+                        .children(option.tags().into_iter().map(|(status, label)| Pill::new(status, label))),
+                )
+                .children(option.facts().into_iter().map(|fact| {
+                    div().text_size(text::small()).text_color(color(base.dim)).child(fact.to_owned())
+                }))
+                .when_some(option.breaks.clone(), |el, breaks| {
+                    el.child(div().text_size(text::small()).text_color(color(base.red)).child(breaks))
+                }),
+        )
+        .child(div().flex_none().child(choose))
+        .into_any_element()
 }
 
 impl ChatWidget for Approval {

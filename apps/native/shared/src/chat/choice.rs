@@ -91,11 +91,17 @@ impl DiscoveryChoice {
 
     /// The user's constraints in one line, or `None` when they stated none.
     pub fn constraints_line(&self) -> Option<String> {
-        (!self.constraints.is_empty()).then(|| {
-            let quoted: Vec<String> = self.constraints.iter().map(|c| format!("\"{c}\"")).collect();
-            format!("Your constraints: {}", quoted.join("; "))
-        })
+        constraints_line(&self.constraints)
     }
+}
+
+/// The user's constraints in one line, or `None` when they stated none; the
+/// choice card and the ticket page say it the same way.
+pub fn constraints_line(constraints: &[String]) -> Option<String> {
+    (!constraints.is_empty()).then(|| {
+        let quoted: Vec<String> = constraints.iter().map(|c| format!("\"{c}\"")).collect();
+        format!("Your constraints: {}", quoted.join("; "))
+    })
 }
 
 const CHOOSE_DECISION: &str = "choose:";

@@ -726,7 +726,7 @@ test("the user writes their own approach; a choice made after the run ended cont
   const result = (await f.record({ recommendation: "options", inspected, options: approaches })).result as Record<string, any>;
   // Starting the ticket again while the choice is open is refused with where to choose.
   const row = await f.db.one<Row>(`select * from project_tasks where id = 'ptask_1'`);
-  assert.match(discoveryStartBlock(row!) ?? "", /waiting for your choice\. Choose one in its workstream/);
+  assert.match(discoveryStartBlock(row!) ?? "", /waiting for your choice\. Choose one on the ticket/);
 
   await f.db.rows(`update runs set status = 'completed', finished_at = now() where id = 'run_1'`);
   await f.store.append("ws_1", [{ type: "run.completed", payload: { runId: "run_1", summary: "Waiting on a choice", images: [] } }], "worker");
@@ -763,4 +763,70 @@ test("the user writes their own approach; a choice made after the run ended cont
   assert.match(prompt, /## Discovery is done/);
   assert.match(prompt, /Add the resolve step to the deploy job only/);
   assert.equal((await f.stored())?.status, "option_chosen");
+});
+
+test("choosing on the ticket page reaches the run waiting on the choice, as the workstream's card does", async (t) => {
+  const f = await fixture(t);
+  await prepareDiscoveryRun(f.db, "ptask_1", "ws_1", brief);
+  const result = (await f.record({ recommendation: "options", summary: "P3009 blocks deploys.", inspected, options: approaches })).result as Record<string, any>;
+
+  // The ticket view lists every option in the card's own words.
+  const view = await getProjectTaskView(f.db, "ptask_1");
+  assert.equal(view?.discovery?.optionCards.length, 2);
+  assert.equal(view?.discovery?.optionCards[1]?.manual, "No manual steps: nothing is left for a person to do by hand.");
+  assert.equal(view?.discovery?.choiceLine, null);
+
+  const chose = await f.commands.execute(
+    parseCommand({ type: "projectTask.chooseDiscoveryOption", payload: { taskId: "ptask_1", option: 2 } } as any),
+    "Sjaak Meulen",
+  );
+  assert.equal(chose.ok, true, chose.error);
+  // The waiting run hears it through its own approval, as from the workstream.
+  const status = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: result.approvalId });
+  assert.equal((status.result as any).decision, "allow");
+  assert.match(String((status.result as any).message), /The user chose option 2:\n2\. Resolve mode in the migration runner/);
+  assert.equal((await f.projection()).attentions.length, 0);
+  const after = await getProjectTaskView(f.db, "ptask_1");
+  assert.equal(after?.discovery?.status, "option_chosen");
+  assert.equal(after?.discovery?.choiceLine, "2. Resolve mode in the migration runner");
+
+  // A choice is made once.
+  const again = await f.commands.execute(
+    parseCommand({ type: "projectTask.chooseDiscoveryOption", payload: { taskId: "ptask_1", option: 1 } } as any),
+    "Sjaak Meulen",
+  );
+  assert.equal(again.ok, false);
+});
+
+test("options from the separate Discovery step wait on the ticket, and the choice starts engineering with that approach", async (t) => {
+  const f = await fixture(t);
+  await seedAccounts(f.db);
+  // The Discovery step recorded the options on the ticket; no run waits on them.
+  await f.db.rows(`delete from runs`);
+  await f.db.rows(`update workstreams set archived = true`);
+  await f.db.rows(`update project_tasks set status = 'planned', discovery = $1::jsonb where id = 'ptask_1'`, [
+    JSON.stringify({ status: "options_proposed", summary: "P3009 blocks deploys.", inspected, recommendation: "options", options: approaches, constraints: [], workstreamId: null }),
+  ]);
+  const row = await f.db.one<Row>(`select * from project_tasks where id = 'ptask_1'`);
+  assert.match(discoveryStartBlock(row!) ?? "", /Choose one on the ticket/);
+
+  const refused = await f.commands.execute(
+    parseCommand({ type: "projectTask.chooseDiscoveryOption", payload: { taskId: "ptask_1" } } as any),
+    "Sjaak Meulen",
+  );
+  assert.equal(refused.ok, false, "nothing chosen is refused");
+  const chose = await f.commands.execute(
+    parseCommand({ type: "projectTask.chooseDiscoveryOption", payload: { taskId: "ptask_1", option: 1, text: "Only on staging first." } } as any),
+    "Sjaak Meulen",
+  );
+  assert.equal(chose.ok, true, chose.error);
+  const chosen = await f.stored();
+  assert.equal(chosen?.status, "option_chosen");
+  assert.equal(chosen?.choice?.option, 1);
+  assert.equal(chosen?.choice?.text, "Only on staging first.");
+  // The start went to engineering, and its run is briefed with the chosen approach.
+  assert.equal((await f.db.one<Row>(`select status from project_tasks where id = 'ptask_1'`))?.status, "in_progress");
+  const { prompt } = await prepareDiscoveryRun(f.db, "ptask_1", "ws_next");
+  assert.match(prompt, /The user chose option 1:\n1\. /);
+  assert.match(prompt, /The user added: Only on staging first\./);
 });
