@@ -49,6 +49,7 @@ pub mod investigate;
 pub mod mcp;
 pub mod memory;
 pub mod memory_content;
+pub mod note_text;
 pub mod mentions;
 pub mod payloads;
 pub mod planning;

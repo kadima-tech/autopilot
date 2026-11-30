@@ -1,5 +1,7 @@
 import {
-  PROJECT_NOTE_EXCERPT_LENGTH,
+  UNTITLED_NOTE,
+  projectNoteExcerpt,
+  projectNoteTitle,
   type NoteRoutingBasis,
   type ProjectNoteStatus,
   type ProjectNoteSummary,
@@ -35,53 +37,9 @@ function noteStatus(value: unknown): ProjectNoteStatus {
     : "raw";
 }
 
-/** Strip Markdown markers line by line; line breaks are kept. */
-function plainMarkdown(text: string): string {
-  return String(text ?? "")
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
-    .replace(/^[ \t]*>[ \t]?/gm, "")
-    .replace(/^[ \t]*([-*+]|\d+[.)])[ \t]+(\[[ xX]\][ \t]+)?/gm, "")
-    .replace(/[*_~]/g, "");
-}
-
-/** Cut one line to `max` characters, at a word boundary when one is near. */
-function clip(line: string, max: number): string {
-  if (line.length <= max) return line;
-  const cut = line.slice(0, Math.max(0, max - 1));
-  const space = cut.lastIndexOf(" ");
-  return `${(space >= max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.-]+$/, "")}…`;
-}
-
-/** Collapse Markdown-ish text into one readable line without shipping the body. */
-export function projectNoteExcerpt(body: string, max = PROJECT_NOTE_EXCERPT_LENGTH): string {
-  const plain = plainMarkdown(body).replace(/\s+/g, " ").trim();
-  if (plain.length <= max) return plain;
-  return `${plain.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
-}
-
-/** What a note with no title and no readable text is called. */
-export const UNTITLED_NOTE = "Untitled note";
-/** A generated title stays short enough to scan in a list. */
-export const GENERATED_NOTE_TITLE_LENGTH = 80;
-
-/**
- * The title a note is stored with: the one given, else one generated from the
- * body's first readable line. Every note write goes through this, so a note
- * always has a title to list, search and name its breakout after.
- */
-export function projectNoteTitle(title: unknown, body: unknown): string {
-  const given = String(title ?? "").trim();
-  if (given) return given;
-  const line = plainMarkdown(String(body ?? ""))
-    .split("\n")
-    .map((part) => part.replace(/\s+/g, " ").trim())
-    .find((part) => /[\p{L}\p{N}]/u.test(part));
-  return line ? clip(line, GENERATED_NOTE_TITLE_LENGTH) : UNTITLED_NOTE;
-}
+// The excerpt and generated-title rules are shared with the Rust server, so
+// they live in the contracts (`note-text.ts`), held identical by vectors.
+export { GENERATED_NOTE_TITLE_LENGTH, UNTITLED_NOTE, projectNoteExcerpt, projectNoteTitle } from "@autopilot/contracts";
 
 /** The title of the breakout a refinement of `notes` is worked in. */
 export function refinementBreakoutTitle(notes: ReadonlyArray<{ title: string; body?: string }>): string {
