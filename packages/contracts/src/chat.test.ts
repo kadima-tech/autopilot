@@ -14,7 +14,8 @@ import {
   type ToolCallView,
 } from "./chat";
 import { designQuestionsText, type DesignReviewView, type DesignVersionView } from "./design-review";
-import { capEventPayload, EVENT_TEXT_LIMITS, parseEvent, type StoredEvent } from "./index";
+import { capEventPayload, CommandPayloads, EVENT_TEXT_LIMITS, parseEvent, type StoredEvent } from "./index";
+import { SUPERVISOR_ID } from "./supervisor";
 import type { NoteRefinementSession, PlanningAction, PlanningBreakout, PlanningEvent } from "./planning";
 
 /*
@@ -605,4 +606,12 @@ test("a design reply keeps the images it carried", () => {
   const entries = chatEntriesFromDesignEvents(review, rows);
   const entry = entries.find((candidate) => candidate.key === "event-1");
   assert.deepEqual(entry?.attachments, [{ id: "att_2", name: "brief.png", mimeType: "image/png", size: 9 }]);
+});
+
+test("the Head of Product keeps a harness choice, but sends and stops only through its own routes", () => {
+  const ref = { surface: "supervisor", id: SUPERVISOR_ID };
+  assert.equal(CommandPayloads["chat.harness.select"].safeParse({ ref, adapter: "codex", model: "gpt-5" }).success, true);
+  assert.equal(CommandPayloads["chat.harness.select"].safeParse({ ref, adapter: null }).success, true);
+  assert.equal(CommandPayloads["chat.send"].safeParse({ ref, text: "Hi", requestKey: "k" }).success, false);
+  assert.equal(CommandPayloads["chat.stop"].safeParse({ ref }).success, false);
 });
